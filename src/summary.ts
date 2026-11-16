@@ -235,6 +235,19 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
 
     // 格式化
     try {
+      const numLen = (spec: ValueSpec): number => {
+        if (spec.agg === "count") return String(data.length).length;
+        let sumAbs = 0;
+        if (spec.field >= 0) {
+          for (const row of data) {
+            const raw = rawVal(row[spec.field]);
+            const n = typeof raw === "number" ? raw : Number(String(raw ?? "").replace(/[,\s¥￥%]/g, ""));
+            if (isFinite(n)) sumAbs += Math.abs(n);
+          }
+        }
+        const scaled = sumAbs / div;
+        return scaled.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).length;
+      };
       const head = target.getRange(0, 0, 1, width);
       head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
       target.getRange(height - 1, 0, 1, width).setFontWeight("bold").setBackgroundColor("#eef3fe");
@@ -247,11 +260,23 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
         for (const ch of s) w += /[\u4e00-\u9fa5]/.test(ch) ? 2 : 1;
         return w;
       };
+      const specAt = (k: number): ValueSpec | null => {
+        if (k < R) return null;
+        const rel = k - R;
+        if (!hasCol) return rel < specs.length ? specs[rel] : null;
+        if (rel >= valueCols) return null; // 行总计/总计列
+        return specs[rel % specs.length];
+      };
+      const maxSpecLen = Math.max(0, ...specs.map(numLen));
       for (let k = 0; k < width; k++) {
         let maxLen = 6;
         for (const row of grid) maxLen = Math.max(maxLen, estWidth(row[k]));
         if (k < R) maxLen = Math.max(maxLen, estWidth(String(headers[rowFields[k]] ?? "")));
-        const px = Math.min(280, Math.max(90, maxLen * 8 + 24));
+        const spec = specAt(k);
+        if (spec) maxLen = Math.max(maxLen, numLen(spec));
+        else if (k >= R) maxLen = Math.max(maxLen, maxSpecLen); // 总计列
+        let px = Math.min(320, Math.max(90, maxLen * 8 + 24));
+        if (k >= R) px = Math.max(px, 120); // 数值列最小宽度，避免 ####
         target.setColumnWidth?.(k, px);
       }
       const numPattern = `#,##0.${"0".repeat(decimals)}`;

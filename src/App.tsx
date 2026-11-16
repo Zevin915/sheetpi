@@ -2097,7 +2097,7 @@ export default function App() {
       )}
 
       {fieldMenu && (
-        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170} hoverClose={false}>
+        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170}>
           <div className="popover-title">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
           {([
             ["行字段", () => {

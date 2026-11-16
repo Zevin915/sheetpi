@@ -1239,16 +1239,39 @@ try:
       chip.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, relatedTarget: document.body }));
       await new Promise(r => setTimeout(r, 300));
       const stayed = !!document.querySelector('.popover');
-      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '行字段')?.click();
-      await new Promise(r => setTimeout(r, 350));
-      const closed = !document.querySelector('.popover');
-      const badges = [...document.querySelectorAll('.chip-badges')].map(e => e.textContent);
       [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
-      return { hoverMenu, stayed, closed, badges };
+      return { hoverMenu, stayed };
     })()""")
     check(r.get("hoverMenu"), "悬停字段自动弹出菜单")
-    check(r.get("stayed"), "移开字段菜单不消失")
-    check(r.get("closed") and any("行" in b for b in r.get("badges") or []), f"点选项应用并关闭: {r.get('badges')}")
+    check(not r.get("stayed"), "鼠标移开字段菜单立即消失")
+
+    # 15.24 汇总表列宽：金额列不被 #### 截断，备注不影响第一列宽度
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('列宽测试', 12, 4);
+      t.getRange(0, 0, 4, 2).setValues([
+        ['account_period', 'sum_amount'],
+        ['202601', 11211855.87],
+        ['202602', 2188827.85],
+        ['202603', 5762667.58],
+      ]);
+      wb.setActiveSheet(t);
+      t.setActiveRange(t.getRange(0, 0, 4, 2));
+      await new Promise(r => setTimeout(r, 400));
+      const res = S.buildSummary({ rowFields: [0], valueField: 1, agg: 'sum', decimals: 2 });
+      await new Promise(r => setTimeout(r, 900));
+      const sum = wb.getSheetByName(res.sheetName);
+      return {
+        w0: sum.getColumnWidth ? sum.getColumnWidth(0) : null,
+        w1: sum.getColumnWidth ? sum.getColumnWidth(1) : null,
+        b2: String(sum.getRange(1, 1).getDisplayValue()),
+        note: String(sum.getRange(6, 0).getDisplayValue()),
+      };
+    })()""")
+    check(isinstance(r.get("w1"), (int, float)) and r["w1"] >= 120, f"金额列宽足够: {r.get('w1')}")
+    check("###" not in str(r.get("b2")), f"金额不显示 ####: {r.get('b2')}")
+    check(isinstance(r.get("w0"), (int, float)) and r["w0"] < 220, f"备注不影响第一列宽度: {r.get('w0')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
