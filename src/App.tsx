@@ -1082,7 +1082,8 @@ export default function App() {
     if (isActive && dirtyRef.current && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
     const nextList = list.filter((d) => d.key !== key);
     if (nextList.length === 0) {
-      const n = blankName(docsRef.current.map((d) => d.name));
+      // 关闭最后一个标签：新空白工作簿从 工作簿1 开始，避免在 1/2 之间来回跳
+      const n = blankName([]);
       const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false };
       syncDocs([doc]);
       applyDoc(doc);

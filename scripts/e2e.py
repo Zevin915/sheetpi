@@ -1060,6 +1060,32 @@ try:
     check(r.get("plus") == "+" and r.get("line0") == 0, f"列分组折叠 +: {r}")
     check(r.get("minus") == "−" and r.get("line1") == 1, f"列分组展开 − 与连线: {r}")
 
+    # 15.19 关闭最后一个标签：命名稳定，不再 1/2 来回跳
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      window.confirm = () => true; // 测试环境跳过未保存确认
+      const out = [];
+      // 关到只剩一个标签
+      for (let i = 0; i < 6; i++) {
+        const close = document.querySelector('.doc-tab.active .doc-close') || document.querySelector('.doc-tab .doc-close');
+        close?.click();
+        await new Promise(r => setTimeout(r, 600));
+        // 若只剩一个，继续关（会新建空白）
+        out.push(document.querySelector('.doc-tab.active .doc-name')?.textContent ?? null);
+        if (document.querySelectorAll('.doc-tab').length === 1) break;
+      }
+      // 连续关闭最后一个标签 3 次，名称应保持 工作簿1.xlsx
+      for (let i = 0; i < 3; i++) {
+        const close = document.querySelector('.doc-tab.active .doc-close');
+        close?.click();
+        await new Promise(r => setTimeout(r, 700));
+      }
+      out.push(document.querySelector('.doc-tab.active .doc-name')?.textContent ?? null);
+      out.push(document.querySelectorAll('.doc-tab').length);
+      return out;
+    })()""")
+    check(r[-1] == 1 and r[-2] == "工作簿1.xlsx", f"关闭最后一个标签名称稳定: {r[-3:]}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
