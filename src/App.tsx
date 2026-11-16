@@ -64,6 +64,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
   anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
 }) {
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
+  const menuRef = useRef<HTMLDivElement>(null);
   const leaveTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -85,6 +86,16 @@ function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
       ? Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))
       : Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
     setPos({ top: r.bottom + 6, left });
+    // 下方空间不足时向上翻转，避免菜单被窗口底部挡住
+    const flip = () => {
+      const h = menuRef.current?.offsetHeight ?? 0;
+      if (!h) return;
+      setPos((p) => {
+        if (p.top + h + 8 <= window.innerHeight) return p;
+        return { ...p, top: Math.max(8, r.top - h - 6) };
+      });
+    };
+    const flipTimer = window.setTimeout(flip, 0);
     const onDocDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest(".popover") || anchor.contains(t)) return;
@@ -98,12 +109,14 @@ function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
     anchor.addEventListener("mouseleave", onAnchorLeave);
     return () => {
       window.clearTimeout(t);
+      window.clearTimeout(flipTimer);
       document.removeEventListener("mousedown", onDocDown);
       anchor.removeEventListener("mouseleave", onAnchorLeave);
     };
   }, [anchor, onClose, width, align]);
   return createPortal(
     <div
+      ref={menuRef}
       className="popover"
       style={{ top: pos.top, left: pos.left, width }}
       onMouseEnter={() => window.clearTimeout(leaveTimer.current)}
@@ -1965,9 +1978,25 @@ export default function App() {
           <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">生成汇总表</div>
             <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
-            <div className="assign-summary">
-              <div className="assign-row">
-                <span className="assign-label">行</span>
+            <div className="pivot-preview">
+              <div className="pv-corner">透视布局</div>
+              <div className="pv-cell pv-col">
+                <span className="pv-label">列</span>
+                <div className="assign-tags">
+                  {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择</span>}
+                  {sumCfg.colFields.map((i, idx) => (
+                    <span key={i} className="assign-tag">
+                      {summaryFieldsState[i] || `第${i + 1}列`}
+                      <button className="tag-move" title="上移" onClick={() => moveField("col", idx, -1)}>↑</button>
+                      <button className="tag-move" title="下移" onClick={() => moveField("col", idx, 1)}>↓</button>
+                      <button className="tag-x" title="移除"
+                        onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>×</button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="pv-cell pv-row">
+                <span className="pv-label">行</span>
                 <div className="assign-tags">
                   {sumCfg.rowFields.length === 0 && <span className="assign-empty">未选择</span>}
                   {sumCfg.rowFields.map((i, idx) => (
@@ -1981,23 +2010,8 @@ export default function App() {
                   ))}
                 </div>
               </div>
-              <div className="assign-row">
-                <span className="assign-label">列</span>
-                <div className="assign-tags">
-                  {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择（不按列分组）</span>}
-                  {sumCfg.colFields.map((i, idx) => (
-                    <span key={i} className="assign-tag">
-                      {summaryFieldsState[i] || `第${i + 1}列`}
-                      <button className="tag-move" title="上移" onClick={() => moveField("col", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("col", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
-                        onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>×</button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="assign-row">
-                <span className="assign-label">值</span>
+              <div className="pv-cell pv-value">
+                <span className="pv-label">值</span>
                 <div className="assign-tags">
                   {sumCfg.values.length === 0 && <span className="assign-empty">未选择</span>}
                   {sumCfg.values.map((v, idx) => (
@@ -2037,7 +2051,7 @@ export default function App() {
                 })}
               </div>
               <div className="field-cloud-hint">
-                <span className="type-dot num" /> 数值型（默认求和）　<span className="type-dot txt" /> 文本型（默认计数）
+                <span className="type-dot txt" /> 文本型（默认计数）　<span className="type-dot num" /> 数值型（默认求和）
               </div>
             </div>
             <div className="modal-row">

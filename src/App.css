@@ -482,6 +482,8 @@ body {
 
 /* ================= 通用弹层 ================= */
 .popover {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   position: fixed; z-index: 3000;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -964,7 +966,7 @@ body { background: var(--bg); }
 .field-cloud-hint { margin-top: 8px; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
 
 /* 汇总弹窗：上移 + 排序按钮 + 类型配色 */
-.summary-mask { align-items: flex-start !important; padding-top: 6vh; }
+.summary-mask { align-items: flex-start !important; padding-top: 2vh; }
 .assign-tag { cursor: default; }
 .tag-move {
   border: none; background: transparent; color: var(--text-3);
@@ -975,3 +977,33 @@ body { background: var(--bg); }
 .field-chip-btn.txt { color: #1f57e8; background: #eef4ff; border-color: rgba(47,107,255,.3); }
 .type-dot.num { background: #d9480f; }
 .type-dot.txt { background: #2f6bff; }
+
+/* 透视布局预览 */
+.pivot-preview {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+  background: var(--surface-2);
+}
+.pv-corner {
+  padding: 8px 10px; font-size: 11px; color: var(--text-3);
+  background: var(--surface-2);
+  display: flex; align-items: center;
+  border-right: 1px solid var(--border);
+}
+.pv-cell {
+  padding: 7px 9px; min-height: 40px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: flex; align-items: flex-start; gap: 6px;
+}
+.pv-cell.pv-col { border-top: none; }
+.pv-cell.pv-row { border-right: 1px solid var(--border); }
+.pv-label {
+  flex: none; width: 16px; padding-top: 4px;
+  font-size: 11px; color: var(--text-3);
+}
+.pv-value { background: var(--surface); }

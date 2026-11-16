@@ -369,10 +369,11 @@ try:
       await new Promise(r => setTimeout(r, 300));
       const modal = document.querySelector('.modal');
       if (!modal) return { error: '弹窗未出现' };
-      const assignRows = [...modal.querySelectorAll('.assign-row')];
+      const pvCol = modal.querySelector('.pv-col');
+      const pvRow = modal.querySelector('.pv-row');
       const defaults = [
-        assignRows[0] ? assignRows[0].querySelectorAll('.assign-tag').length : 0,
-        assignRows[1] ? assignRows[1].querySelectorAll('.assign-tag').length : 0,
+        pvRow ? pvRow.querySelectorAll('.assign-tag').length : 0,
+        pvCol ? pvCol.querySelectorAll('.assign-tag').length : 0,
       ];
       // 无默认选择：手动指定行字段 + 数值字段求和
       const pick = async (chip, item) => {
@@ -1185,10 +1186,10 @@ try:
       };
       await pick(0, '行字段');
       await pick(1, '行字段');
-      const before = [...document.querySelectorAll('.assign-row')][0].querySelectorAll('.assign-tag')[0]?.textContent;
-      [...document.querySelectorAll('.assign-row')][0].querySelectorAll('.tag-move')[2]?.click(); // 第二个字段的上移
+      const before = document.querySelector('.pv-row .assign-tag')?.textContent;
+      document.querySelectorAll('.pv-row .tag-move')[2]?.click(); // 第二个字段的上移
       await new Promise(r => setTimeout(r, 300));
-      const after = [...[...document.querySelectorAll('.assign-row')][0].querySelectorAll('.assign-tag')].map(t => t.textContent);
+      const after = [...document.querySelectorAll('.pv-row .assign-tag')].map(t => t.textContent);
       [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
       return { before, after };
     })()""")
