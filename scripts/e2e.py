@@ -553,7 +553,7 @@ try:
       await new Promise(r => setTimeout(r, 300));
       document.querySelector('.formatbar .fb-color')?.click(); await new Promise(r => setTimeout(r, 350));
       out.swatches = document.querySelectorAll('.palette-swatch').length;
-      document.querySelectorAll('.palette-swatch')[6]?.click();
+      document.querySelectorAll('.palette-swatch')[7]?.click();
       await new Promise(r => setTimeout(r, 400));
       out.fontColor = sheet.getRange(1, 1).getCellStyle()?.color?.rgb;
       // 剪贴板 copy / paste（先写入已知内容）
@@ -784,6 +784,74 @@ try:
     check(r.get("popoverCount") == 1 and bool(r.get("paletteGone")), f"同时只有一个弹层: count={r.get('popoverCount')} paletteGone={r.get('paletteGone')}")
     check(r["items"] == ["左对齐", "居中", "右对齐"], f"悬停对齐按钮弹出三项: {r['items']}")
     check(r["halign"] == "center", f"对齐菜单点击生效: {r['halign']}")
+
+    # 15.14 三行布局 / 多选输入回车填充 / 美化切换 / 背景色“无” / 公式栏展开
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      out.rows = {
+        titlebar: !!document.querySelector('.titlebar'),
+        actionbar: !!document.querySelector('.actionbar'),
+        formulabar: !!document.querySelector('.formulabar'),
+      };
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      // 多选输入 888 回车填充（输入会被重定向到公式栏）
+      sheet.setActiveRange(sheet.getRange(1, 0, 3, 1));
+      await new Promise(r => setTimeout(r, 400));
+      out.redirect = typeof document.querySelector('.fb-formula-input')?.focus === 'function';
+      return out;
+    })()""")
+    check(all(r["rows"].values()), f"三行布局: {r['rows']}")
+    # 真实按键：选区后输入 888，回车填满
+    send("Input.dispatchKeyEvent", {"type": "keyDown", "text": "8", "unmodifiedText": "8", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    send("Input.dispatchKeyEvent", {"type": "keyDown", "text": "8", "unmodifiedText": "8", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    send("Input.dispatchKeyEvent", {"type": "keyDown", "text": "8", "unmodifiedText": "8", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    time.sleep(0.4)
+    check(evalexpr("document.querySelector('.fb-formula-input')?.value") == "888", "多选后输入被重定向到公式栏")
+    send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    time.sleep(0.8)
+    r = evalexpr("[1,2,3].map(r=>window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
+    check(r == ["888", "888", "888"], f"回车填充整个选区: {r}")
+
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      // 美化表头 → 再点还原
+      sheet.setActiveRange(sheet.getRange(0, 0, 4, 3));
+      await new Promise(r => setTimeout(r, 300));
+      const btn = () => [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('一键美化表头'));
+      btn().click(); await new Promise(r => setTimeout(r, 600));
+      out.beautifyOn = sheet.getRange(0, 0).getCellStyle()?.background?.rgb;
+      btn().click(); await new Promise(r => setTimeout(r, 600));
+      out.beautifyOff = sheet.getRange(0, 0).getCellStyle()?.background?.rgb ?? null;
+      // 背景色“无”
+      sheet.getRange(0, 0).setBackgroundColor('#ff0000');
+      sheet.setActiveRange(sheet.getRange(0, 0));
+      await new Promise(r => setTimeout(r, 300));
+      const bgBtn = document.querySelectorAll('.formatbar .fb-color')[1];
+      bgBtn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      out.swatches = document.querySelectorAll('.palette-swatch').length;
+      [...document.querySelectorAll('.palette-swatch')].find(el => el.textContent === '无')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      out.bgNone = sheet.getRange(0, 0).getCellStyle()?.background?.rgb ?? null;
+      // 公式栏展开
+      const expand = document.querySelector('.fb-expand');
+      const before = document.querySelector('.fb-formula-input').getBoundingClientRect().height;
+      expand?.click(); await new Promise(r => setTimeout(r, 400));
+      const after = document.querySelector('.fb-formula-input').getBoundingClientRect().height;
+      out.expanded = after > before;
+      expand?.click(); await new Promise(r => setTimeout(r, 300));
+      out.collapsed = Math.round(document.querySelector('.fb-formula-input').getBoundingClientRect().height) === Math.round(before);
+      return out;
+    })()""")
+    check(str(r["beautifyOn"]).upper().endswith("1F2937"), f"美化表头生效: {r['beautifyOn']}")
+    check(r["beautifyOff"] is None, f"再点还原表头: {r['beautifyOff']}")
+    check(r["swatches"] == 25 and r["bgNone"] is None, f"背景色“无”生效: {r['swatches']} / {r['bgNone']}")
+    check(bool(r["expanded"]) and bool(r["collapsed"]), f"公式栏展开/收起: {r['expanded']}/{r['collapsed']}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

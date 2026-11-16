@@ -318,6 +318,7 @@ export default function App() {
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => setPop(null);
   const painterRef = useRef<any>(null);
+  const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
@@ -434,8 +435,8 @@ export default function App() {
   const applyUnderline = () => withRange((r) => r.setFontLine(fmt.underline ? "none" : "underline"));
   const applyFont = (ff: string) => withRange((r) => r.setFontFamily(ff));
   const applySize = (fs: number) => withRange((r) => r.setFontSize(fs));
-  const applyColor = (c: string) => withRange((r) => r.setFontColor(c));
-  const applyBg = (c: string) => withRange((r) => r.setBackgroundColor(c));
+  const applyColor = (c: string) => withRange((r) => r.setFontColor(c || null));
+  const applyBg = (c: string) => withRange((r) => r.setBackgroundColor(c || null));
   const applyHAlign = (a: "left" | "center" | "right") => withRange((r) => r.setHorizontalAlignment(a));
   const applyVAlign = (a: string) => withRange((r) => r.setVerticalAlignment(a));
   const applyWrap = () => withRange((r) => r.setWrap(!fmt.wrap));
@@ -504,7 +505,12 @@ export default function App() {
     } catch (e: any) { showToast("冻结失败：" + (e?.message ?? e)); }
   };
 
-  /** 一键美化表头：冻结首行 + 深色底 + 浅色字 + 加粗 */
+  const headerPrevRef = useRef<null | {
+    startRow: number; startCol: number; endCol: number;
+    bg: string | null; color: string | null; bold: boolean; frozenRows: number;
+  }>(null);
+
+  /** 一键美化表头：再点一次还原 */
   const beautifyHeader = () => {
     const api = getAPI() as any;
     const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
@@ -515,13 +521,36 @@ export default function App() {
       const endCol = ir?.endColumn ?? Math.max(0, (sheet.getMaxColumns?.() ?? 12) - 1);
       const headerRow = ir?.startRow ?? 0;
       const header = sheet.getRange(headerRow, startCol, 1, endCol - startCol + 1);
+
+      const prev = headerPrevRef.current;
+      const isOurs = prev && prev.startRow === headerRow && prev.startCol === startCol
+        && String(header.getBackground()).replace("#", "").toUpperCase() === "1F2937";
+      if (prev && isOurs) {
+        // 还原
+        header.setBackgroundColor(prev.bg ?? null);
+        header.setFontColor(prev.color ?? null);
+        header.setFontWeight(prev.bold ? "bold" : "normal");
+        sheet.setFrozenRows?.(prev.frozenRows ?? 0);
+        headerPrevRef.current = null;
+        dirtyRef.current = true; setDirty(true); setStatus("未保存");
+        showToast("已还原表头");
+        return;
+      }
+
+      const st = header.getCellStyle?.() ?? {};
+      headerPrevRef.current = {
+        startRow: headerRow, startCol: startCol, endCol: endCol,
+        bg: st.background?.rgb ?? null,
+        color: st.color?.rgb ?? null,
+        bold: !!st.bold,
+        frozenRows: sheet.getFrozenRowRange?.()?.endRow != null ? (sheet.getFrozenRowRange()?.endRow ?? -1) + 1 : 0,
+      };
       header.setBackgroundColor("#1f2937");
       header.setFontColor("#ffffff");
       header.setFontWeight("bold");
-      // 固定表头：冻结表头所在行的下一行（表头在第一行时即冻结首行）
       sheet.setFrozenRows?.(headerRow + 1);
       dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast("已美化表头并冻结首行");
+      showToast("已美化表头并冻结首行（再点一次还原）");
     } catch (e: any) {
       showToast("美化表头失败：" + (e?.message ?? e));
     }
@@ -724,8 +753,8 @@ export default function App() {
   ];
   const applyPalette = (c: string) => {
     if (!pop || (pop.kind !== "color" && pop.kind !== "bg")) return;
-    if (pop.kind === "color") applyColor(c);
-    else applyBg(c);
+    if (pop.kind === "color") applyColor(c || "#000000");
+    else applyBg(c || "");
     closePop();
   };
   const applyNumFmt = (pattern: string) => withRange((r) => {
@@ -1016,6 +1045,31 @@ export default function App() {
     };
   }, [activeRange]);
 
+  /* 单元格编辑缓冲：Univer 编辑器的文本不在 DOM 里，按键阶段自行累积，
+     供 ⌘Enter 一次填满选区使用（支持中文 composition） */
+  useEffect(() => {
+    const isEditing = () => {
+      const ae = document.activeElement as HTMLElement | null;
+      return !!ae && (ae.isContentEditable || ae.getAttribute?.("contenteditable") === "true");
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!isEditing()) { editBufferRef.current = ""; return; }
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") return;
+      if (e.key === "Backspace") { editBufferRef.current = editBufferRef.current.slice(0, -1); return; }
+      if (e.key === "Enter" || e.key === "Tab") { editBufferRef.current = ""; return; }
+      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) editBufferRef.current += e.key;
+    };
+    const onCompositionEnd = (e: CompositionEvent) => {
+      if (isEditing() && e.data) editBufferRef.current += e.data;
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("compositionend", onCompositionEnd, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("compositionend", onCompositionEnd, true);
+    };
+  }, []);
+
   /* 选区填充快捷键：Cmd/Ctrl+Enter 用输入值填满选区；Cmd/Ctrl+D 向下复制填充 */
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -1023,7 +1077,6 @@ export default function App() {
       const target = e.target as HTMLElement | null;
       const inInput = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
       if (meta && e.key === "Enter") {
-        // 公式栏内由自身的 onKeyDown 处理；这里处理画布编辑态
         if (inInput) return;
         const r = activeRange();
         if (!r) return;
@@ -1045,6 +1098,29 @@ export default function App() {
           showToast("已填充整个选区");
         } catch { /* ignore */ }
       }
+      // 多选区域直接敲字：把输入接到公式栏，回车/Cmd+Enter 填满选区
+      if (!meta && !e.altKey && !inInput) {
+        const printable = e.key.length === 1 && !e.ctrlKey;
+        const decimal = e.key === "Backspace";
+        if (printable || decimal) {
+          const r = activeRange();
+          const ir = r?.getRange?.();
+          const area = ir ? (ir.endRow - ir.startRow + 1) * (ir.endColumn - ir.startColumn + 1) : 1;
+          if (area > 1) {
+            e.preventDefault();
+            const input = document.querySelector(".fb-formula-input") as HTMLTextAreaElement | null;
+            if (input) {
+              // 公式栏未聚焦时，第一次按键直接覆盖（不拼接单元格原值）
+              const base = formulaFocus ? formulaText : "";
+              const next = decimal ? base.slice(0, -1) : base + e.key;
+              setFormulaText(next);
+              setFormulaFocus(true);
+              input.focus();
+            }
+            return;
+          }
+        }
+      }
       if (meta && !e.shiftKey && (e.key === "d" || e.key === "D")) {
         if (inInput) return;
         const r = activeRange();
@@ -1063,9 +1139,9 @@ export default function App() {
         } catch { /* ignore */ }
       }
     };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
-  }, [activeRange, showToast]);
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [activeRange, showToast, formulaText, formulaFocus]);
 
   /* 应用界面偏好：图标尺寸 / 主题 */
   useEffect(() => {
@@ -1402,7 +1478,21 @@ export default function App() {
           onChange={(e) => setFormulaText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !(e.metaKey || e.ctrlKey)) {
-              e.preventDefault(); commitFormula(); (e.target as HTMLTextAreaElement).blur(); return;
+              e.preventDefault();
+              const r0 = activeRange();
+              const ir0 = r0?.getRange?.();
+              const area0 = ir0 ? (ir0.endRow - ir0.startRow + 1) * (ir0.endColumn - ir0.startColumn + 1) : 1;
+              if (area0 > 1) {
+                const text = formulaText;
+                const values = Array.from({ length: ir0!.endRow - ir0!.startRow + 1 }, () =>
+                  Array.from({ length: ir0!.endColumn - ir0!.startColumn + 1 }, () => text === "" ? null : text));
+                if (typeof text === "string" && text.startsWith("=")) r0!.setFormulas?.(values); else r0!.setValues(values);
+                dirtyRef.current = true; setDirty(true); setStatus("未保存");
+                showToast("已填充整个选区");
+              } else {
+                commitFormula();
+              }
+              (e.target as HTMLTextAreaElement).blur(); return;
             }
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
@@ -1615,6 +1705,8 @@ export default function App() {
         <Popover anchor={pop.anchor} onClose={closePop} width={236}>
           <div className="popover-title">{pop.kind === "color" ? "字体颜色" : "背景颜色"}</div>
           <div className="palette-grid">
+            <button key="none" className="palette-swatch palette-none" title="无（清除）"
+              onClick={() => applyPalette("")}>无</button>
             {PALETTE.map((c) => (
               <button key={c} className="palette-swatch" title={c} style={{ background: c }} onClick={() => applyPalette(c)} />
             ))}
