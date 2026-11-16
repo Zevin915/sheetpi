@@ -70,7 +70,12 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
 
-  const sheets: any[] = wb.worksheets.map((ws, i) => worksheetToData(ws, i));
+  const sheets: any[] = wb.worksheets.map((ws, i) => {
+    const data: any = worksheetToData(ws, i);
+    const st = (ws as any).state;
+    data.hidden = st === "veryHidden" ? 2 : st === "hidden" ? 1 : 0;
+    return data;
+  });
   // 读取 Excel 分组（outline）→ 应用内分组模型
   const groups: any[] = [];
   wb.worksheets.forEach((ws, i) => {
@@ -320,9 +325,12 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   const order: string[] = snapshot.sheetOrder ?? sheets.map((s: any) => s.id);
 
   const groups: any[] = snapshot.__groups ?? [];
+  const anyVisible = sheets.some((s: any) => !s.hidden);
   for (const sheetId of order) {
     const sd = sheets.find((s: any) => s.id === sheetId) ?? sheets[0];
     const ws = wb.addWorksheet(sd.name || "Sheet1");
+    // Excel 要求至少一个可见工作表；隐藏态写入 state
+    (ws as any).state = sd.hidden === 2 ? "veryHidden" : sd.hidden === 1 && anyVisible ? "hidden" : "visible";
     writeSheet(ws, sd, snapshot.styles ?? {});
     const sheetGroups = groups.filter((g) => g.sheetId === sheetId || (!g.sheetId && sheetId === order[0]));
     if (sheetGroups.length) {

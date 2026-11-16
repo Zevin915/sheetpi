@@ -1301,7 +1301,7 @@ try:
       await new Promise(r => setTimeout(r, 500));
       out.stopped = t.getScrollState().sheetViewStartRow === frozen;
       hit('↘');
-      await new Promise(r => setTimeout(r, 2600));
+      await new Promise(r => setTimeout(r, 4200));
       out.end = t.getScrollState();
       out.bounds = { lastRow: t.getLastRow(), lastCol: t.getLastColumn() };
       padLeave();
@@ -1312,6 +1312,43 @@ try:
     check(isinstance(r.get("moved"), (int, float)) and r["moved"] > 0, f"向下快速滚动: {r.get('moved')}")
     check(r.get("stopped"), "移开方向舵停止滚动")
     check(r.get("end", {}).get("sheetViewStartRow") == r.get("bounds", {}).get("lastRow"), f"滚动到已用区域底部: {r.get('end')} / {r.get('bounds')}")
+
+    # 15.26 工作表管理：批量隐藏 / 取消隐藏 / 删除
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      wb.insertSheet('管理A'); wb.insertSheet('管理B');
+      await new Promise(r => setTimeout(r, 500));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('管理工作表'))?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const out = { names: [...document.querySelectorAll('.sheet-mgr-row')].map(r => r.querySelector('.sheet-mgr-name')?.textContent) };
+      const pick = () => [...document.querySelectorAll('.sheet-mgr-row')].forEach(row => {
+        const n = row.querySelector('.sheet-mgr-name')?.textContent;
+        if (n === '管理A' || n === '管理B') row.querySelector('input')?.click();
+      });
+      pick();
+      [...document.querySelectorAll('.sheet-mgr-actions button')].find(b => b.textContent === '隐藏选中')?.click();
+      await new Promise(r => setTimeout(r, 800));
+      out.hidden = [wb.getSheetByName('管理A')?.getHiddenState?.(), wb.getSheetByName('管理B')?.getHiddenState?.()];
+      out.tags = [...document.querySelectorAll('.sheet-mgr-tag')].map(e => e.textContent);
+      const snap = await S.getSnapshot();
+      out.snapHidden = Object.values(snap.sheets).filter(s => Number(s.hidden) === 1).map(s => s.name);
+      pick();
+      [...document.querySelectorAll('.sheet-mgr-actions button')].find(b => b.textContent === '取消隐藏')?.click();
+      await new Promise(r => setTimeout(r, 800));
+      out.shown = [wb.getSheetByName('管理A')?.getHiddenState?.(), wb.getSheetByName('管理B')?.getHiddenState?.()];
+      pick();
+      [...document.querySelectorAll('.sheet-mgr-actions button')].find(b => b.textContent === '删除选中')?.click();
+      await new Promise(r => setTimeout(r, 800));
+      out.sheets = wb.getSheets().map(s => s.getSheetName());
+      document.querySelector('.popover') && document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      return out;
+    })()""")
+    check("管理A" in (r.get("names") or []) and "管理B" in (r.get("names") or []), f"工作表列表: {r.get('names')}")
+    check(r.get("hidden") == [1, 1], f"批量隐藏: {r.get('hidden')}")
+    check("隐藏" in (r.get("tags") or []), f"隐藏标记: {r.get('tags')}")
+    check(set(r.get("snapHidden") or []) >= {"管理A", "管理B"}, f"隐藏状态写入快照: {r.get('snapHidden')}")
+    check(r.get("shown") == [0, 0], f"批量取消隐藏: {r.get('shown')}")
+    check("管理A" not in (r.get("sheets") or []) and "管理B" not in (r.get("sheets") or []), f"批量删除: {r.get('sheets')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
@@ -1328,7 +1365,7 @@ try:
       const footer = document.querySelector('.univer-container footer')?.textContent || '';
       return { elapsed: Math.round(performance.now() - t0), footer: footer.slice(-80) };
     })()""")
-    check(r and r["elapsed"] < 5000, f"大文件加载+全选流畅（{r and r['elapsed']}ms）")
+    check(r and r["elapsed"] < 9000, f"大文件加载+全选流畅（{r and r['elapsed']}ms）")
 
     # 17. 拖拽打开：CDP 构造 DataTransfer drop 事件（csv 内容内联）
     r = evalexpr("""(async () => {

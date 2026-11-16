@@ -400,6 +400,9 @@ const ICONS: Record<string, ReactElement> = {
   group: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="7" y1="4" x2="7" y2="20" /><polyline points="12 12 15 12 15 15" /><polyline points="18 12 15 12 15 9" /></svg>
   ),
+  sheets: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><rect x="6" y="12" width="5" height="5" rx="1" /><rect x="13" y="12" width="5" height="5" rx="1" /></svg>
+  ),
   gear: (
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
   ),
@@ -550,14 +553,52 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const [autoSave, setAutoSave] = useState(canWriteBack);
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group";
+  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets";
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
-  const closePop = () => setPop(null);
+  const closePop = () => { setPop(null); setSheetSel([]); };
+
+  const sheetMgr = () => {
+    const api = getAPI() as any;
+    const wb = api.getActiveWorkbook();
+    const all: any[] = wb?.getSheets?.() ?? [];
+    const activeId = wb?.getActiveSheet?.()?.getSheetId?.();
+    const hiddenOf = (s: any) => Number(s?.getHiddenState?.() ?? 0) > 0;
+    const idOf = (s: any) => s?.getSheetId?.() ?? "";
+    const nameOf = (s: any) => s?.getSheetName?.() ?? "";
+    const run = async (action: "hide" | "unhide" | "delete") => {
+      const sel = all.filter((s) => sheetSel.includes(idOf(s)));
+      if (!sel.length) return showToast("请先勾选工作表");
+      if (action === "delete") {
+        if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
+        for (const s of sel) await api.executeCommand("sheet.command.remove-sheet", { subUnitId: idOf(s) });
+        showToast(`已删除 ${sel.length} 个工作表`);
+      } else if (action === "hide") {
+        const visibleSel = sel.filter((s) => !hiddenOf(s));
+        if (!visibleSel.length) return showToast("选中的工作表已经隐藏");
+        const visibleAll = all.filter((s) => !hiddenOf(s));
+        if (visibleAll.length - visibleSel.length < 1) return showToast("至少保留一个可见工作表");
+        for (const s of visibleSel) await api.executeCommand("sheet.command.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: idOf(s), hidden: 1 });
+        showToast(`已隐藏 ${visibleSel.length} 个工作表`);
+      } else {
+        const hiddenSel = sel.filter((s) => hiddenOf(s));
+        if (!hiddenSel.length) return showToast("选中的工作表没有隐藏");
+        // Univer 的 hide 命令只接受隐藏；取消隐藏走底层 mutation
+        for (const s of hiddenSel) await api.executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: idOf(s), hidden: 0 });
+        showToast(`已取消隐藏 ${hiddenSel.length} 个工作表`);
+      }
+      setSheetSel([]);
+      setSheetTick((v) => v + 1);
+      return activeId;
+    };
+    return { wb, all, activeId, hiddenOf, idOf, nameOf, run };
+  };
   const painterRef = useRef<any>(null);
   const suspendFmtRef = useRef(false);
   const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string }[]>>({});
   const [groupVersion, setGroupVersion] = useState(0);
+  const [sheetSel, setSheetSel] = useState<string[]>([]);
+  const [sheetTick, setSheetTick] = useState(0);
   const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
@@ -1956,6 +1997,9 @@ export default function App() {
             onMouseEnter={(e) => openPop("group", e.currentTarget)}
             onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
         )}
+        <button className="fb-btn" title="管理工作表：批量隐藏 / 取消隐藏 / 删除"
+          onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
       </div>}
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
@@ -2410,6 +2454,43 @@ export default function App() {
           <button className="popover-item" onClick={() => freeze("none")}>取消冻结</button>
         </Popover>
       )}
+
+      {pop && pop.kind === "sheets" && (() => {
+        const mgr = sheetMgr();
+        void sheetTick;
+        return (
+          <Popover anchor={pop.anchor} onClose={closePop} width={300}>
+            <div className="popover-title">工作表</div>
+            <div className="sheet-mgr-list">
+              {mgr.all.map((s: any) => {
+                const id = mgr.idOf(s);
+                const hidden = mgr.hiddenOf(s);
+                const active = id === mgr.activeId;
+                return (
+                  <div className={"sheet-mgr-row" + (active ? " active" : "")} key={id}>
+                    <input type="checkbox" checked={sheetSel.includes(id)}
+                      onChange={() => setSheetSel((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])} />
+                    <button className="sheet-mgr-name" title={hidden ? "点击取消隐藏并切换" : "切换到该工作表"}
+                      onClick={async () => {
+                        if (hidden) await (getAPI() as any).executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: mgr.wb.getId(), subUnitId: id, hidden: 0 });
+                        await mgr.wb.setActiveSheet(s);
+                        setSheetTick((v) => v + 1);
+                      }}>{mgr.nameOf(s)}</button>
+                    {hidden && <span className="sheet-mgr-tag">隐藏</span>}
+                    {active && !hidden && <span className="sheet-mgr-tag active-tag">当前</span>}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="sheet-mgr-actions">
+              <button onClick={() => mgr.run("hide")}>隐藏选中</button>
+              <button onClick={() => mgr.run("unhide")}>取消隐藏</button>
+              <button className="danger" onClick={() => mgr.run("delete")}>删除选中</button>
+            </div>
+            <div className="sheet-mgr-hint">勾选多个工作表后执行批量操作；至少保留一个可见工作表。</div>
+          </Popover>
+        );
+      })()}
 
       {pop && pop.kind === "clear" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={180}>

@@ -1044,3 +1044,33 @@ body { background: var(--bg); }
 }
 .dpad-btn:hover { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-strong); }
 .dpad-btn.center { color: var(--text-3); font-size: 16px; }
+
+/* 工作表管理弹层 */
+.sheet-mgr-list { max-height: 260px; overflow-y: auto; margin: 4px 0 8px; }
+.sheet-mgr-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 6px; border-radius: 6px;
+}
+.sheet-mgr-row:hover { background: var(--surface-2); }
+.sheet-mgr-row.active { background: var(--brand-soft); }
+.sheet-mgr-row input { flex: none; }
+.sheet-mgr-name {
+  flex: 1; min-width: 0; text-align: left;
+  border: none; background: transparent; cursor: pointer;
+  font-size: 12.5px; color: var(--text-1);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.sheet-mgr-tag {
+  flex: none; font-size: 10.5px; color: var(--text-3);
+  background: var(--surface-3); border-radius: 4px; padding: 1px 5px;
+}
+.sheet-mgr-tag.active-tag { color: var(--brand-strong); background: rgba(47,107,255,.14); }
+.sheet-mgr-actions { display: flex; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
+.sheet-mgr-actions button {
+  flex: 1; height: 28px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--text-1); font-size: 12px; cursor: pointer;
+}
+.sheet-mgr-actions button:hover { border-color: var(--brand); color: var(--brand-strong); }
+.sheet-mgr-actions button.danger { color: var(--danger); }
+.sheet-mgr-actions button.danger:hover { border-color: var(--danger); background: rgba(229,72,77,.08); }
+.sheet-mgr-hint { font-size: 11px; color: var(--text-3); margin-top: 6px; line-height: 1.4; }
