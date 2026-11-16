@@ -375,6 +375,32 @@ body {
 .fb-btn.on { background: var(--brand-soft); color: var(--brand-strong); }
 .fb-btn .icon-svg svg { width: calc(var(--icon-size) - 1px); height: calc(var(--icon-size) - 1px); }
 .fb-txt { font-size: 12px; white-space: nowrap; }
+
+/* B/I/U 固定字盒，保证视觉尺寸一致 */
+.fb-btn .glyph {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: calc(var(--icon-size, 16px) - 2px);
+  height: calc(var(--icon-size, 16px) - 2px);
+  line-height: 1; font-size: calc(var(--icon-size, 16px) - 4px);
+  color: var(--text-1);
+}
+.fb-btn .glyph b, .fb-btn .glyph i, .fb-btn .glyph u { font-size: inherit; }
+.btn-on .glyph, .fb-btn.on .glyph { color: var(--brand-strong); }
+.glyph-b { font-weight: 700; }
+.glyph-i { font-style: italic; font-family: Georgia, "Times New Roman", serif; }
+.glyph-u { text-decoration: underline; text-underline-offset: 2px; }
+
+/* 下拉：与图标按钮同高、居中 */
+.actionbar .fb-select {
+  height: var(--btn-size, 30px);
+  font-size: 12.5px;
+  line-height: normal;
+  padding: 0 2px 0 6px;
+  color: var(--text-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+}
+.actionbar .fb-select:hover { background: var(--surface-2); }
 .fb-numfmt-icon { font-size: 11px; font-weight: 600; letter-spacing: -0.3px; }
 .popover-item.active { background: var(--brand-soft); color: var(--brand-strong); }
 
