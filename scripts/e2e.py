@@ -1221,6 +1221,35 @@ try:
     check(checks.get("sum_amount") is True, f"千分位金额识别为数值: {checks}")
     check(checks.get("real_num") is True, f"数字单元格识别为数值: {checks}")
 
+    # 15.23 字段菜单：悬停自动弹出、不因移开字段而消失、点选项应用
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('悬停菜单测试', 10, 3);
+      t.getRange(0, 0, 3, 2).setValues([['名称', '金额'], ['a', 1], ['b', 2]]);
+      wb.setActiveSheet(t);
+      t.setActiveRange(t.getRange(0, 0, 3, 2));
+      await new Promise(r => setTimeout(r, 400));
+      [...document.querySelectorAll('.actionbar button[title]')].find(b => b.getAttribute('title').includes('汇总表'))?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const chip = document.querySelector('.field-chip-btn');
+      chip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      const hoverMenu = !!document.querySelector('.popover');
+      chip.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 300));
+      const stayed = !!document.querySelector('.popover');
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '行字段')?.click();
+      await new Promise(r => setTimeout(r, 350));
+      const closed = !document.querySelector('.popover');
+      const badges = [...document.querySelectorAll('.chip-badges')].map(e => e.textContent);
+      [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
+      return { hoverMenu, stayed, closed, badges };
+    })()""")
+    check(r.get("hoverMenu"), "悬停字段自动弹出菜单")
+    check(r.get("stayed"), "移开字段菜单不消失")
+    check(r.get("closed") and any("行" in b for b in r.get("badges") or []), f"点选项应用并关闭: {r.get('badges')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

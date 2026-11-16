@@ -60,8 +60,9 @@ const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
 ];
 
 /** 通用弹层：固定定位 + Portal，避免被 overflow 容器裁切 */
-function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
+function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true }: {
   anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
+  hoverClose?: boolean;
 }) {
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -106,14 +107,14 @@ function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
       leaveTimer.current = window.setTimeout(onClose, 70);
     };
     const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
-    anchor.addEventListener("mouseleave", onAnchorLeave);
+    if (hoverClose) anchor.addEventListener("mouseleave", onAnchorLeave);
     return () => {
       window.clearTimeout(t);
       window.clearTimeout(flipTimer);
       document.removeEventListener("mousedown", onDocDown);
-      anchor.removeEventListener("mouseleave", onAnchorLeave);
+      if (hoverClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
     };
-  }, [anchor, onClose, width, align]);
+  }, [anchor, onClose, width, align, hoverClose]);
   return createPortal(
     <div
       ref={menuRef}
@@ -121,6 +122,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
       style={{ top: pos.top, left: pos.left, width }}
       onMouseEnter={() => window.clearTimeout(leaveTimer.current)}
       onMouseLeave={() => {
+        if (!hoverClose) return;
         window.clearTimeout(leaveTimer.current);
         leaveTimer.current = window.setTimeout(onClose, 70);
       }}
@@ -512,6 +514,7 @@ export default function App() {
   const [summaryFieldTypes, setSummaryFieldTypes] = useState<boolean[]>([]);
   const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   const [typeOverrides, setTypeOverrides] = useState<Record<number, boolean>>({});
+  const fieldHoverTimer = useRef<number | undefined>(undefined);
   const [sumCfg, setSumCfg] = useState<{
     rowFields: number[]; colFields: number[];
     values: { field: number; agg: Agg }[];
@@ -2043,6 +2046,15 @@ export default function App() {
                     <button key={i}
                       className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
                       title={h || `第${i + 1}列`}
+                      onMouseEnter={(e) => {
+                        window.clearTimeout(fieldHoverTimer.current);
+                        const el = e.currentTarget;
+                        fieldHoverTimer.current = window.setTimeout(() => {
+                          if (!document.body.contains(el)) return;
+                          setFieldMenu({ anchor: el, index: i });
+                        }, 140);
+                      }}
+                      onMouseLeave={() => window.clearTimeout(fieldHoverTimer.current)}
                       onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
                       {h || `第${i + 1}列`}
                       {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
@@ -2085,7 +2097,7 @@ export default function App() {
       )}
 
       {fieldMenu && (
-        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170}>
+        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170} hoverClose={false}>
           <div className="popover-title">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
           {([
             ["行字段", () => {
