@@ -330,6 +330,15 @@ function DpadControl() {
       try { sheet.scrollToCell(nr, nc, 0); } catch { stop(); }
     }, 40);
   };
+  const jumpSheet = (dir: -1 | 1) => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const visible = (wb?.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0);
+      if (!visible.length) return;
+      const target = dir < 0 ? visible[0] : visible[visible.length - 1];
+      wb.setActiveSheet(target);
+    } catch { /* ignore */ }
+  };
   const sectors: { label: string; dx: number; dy: number; cls: string }[] = [
     { label: "↖", dx: -1, dy: -1, cls: "nw" }, { label: "↑", dx: 0, dy: -1, cls: "n" }, { label: "↗", dx: 1, dy: -1, cls: "ne" },
     { label: "←", dx: -1, dy: 0, cls: "w" }, { label: "·", dx: 0, dy: 0, cls: "center" }, { label: "→", dx: 1, dy: 0, cls: "e" },
@@ -338,7 +347,11 @@ function DpadControl() {
   if (!footer) return null;
   return createPortal(
     <>
-      <button className="footer-dpad-btn" title="方向舵：快速滚动表格" onClick={() => setOpen((v) => !v)}><span className="dpad-ico">✥</span> 方向舵</button>
+      <div className="footer-dpad-group">
+        <button className="footer-jump-btn" title="回到第一个工作表" onClick={() => jumpSheet(-1)}>⇤</button>
+        <button className="footer-dpad-btn" title="方向舵：快速滚动表格" onClick={() => setOpen((v) => !v)}><span className="dpad-ico">✥</span> 方向舵</button>
+        <button className="footer-jump-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>⇥</button>
+      </div>
       {open && createPortal(
         <div className="dpad" onMouseLeave={stop}>
           <div className="dpad-title">方向舵<span className="dpad-hint">鼠标停住即滚动</span>
@@ -414,6 +427,9 @@ const ICONS: Record<string, ReactElement> = {
   ),
   group: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="7" y1="4" x2="7" y2="20" /><polyline points="12 12 15 12 15 15" /><polyline points="18 12 15 12 15 9" /></svg>
+  ),
+  toc: (
+    <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="20" y2="6" /><line x1="8" y1="12" x2="20" y2="12" /><line x1="8" y1="18" x2="20" y2="18" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></svg>
   ),
   sheets: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><rect x="6" y="12" width="5" height="5" rx="1" /><rect x="13" y="12" width="5" height="5" rx="1" /></svg>
@@ -614,6 +630,7 @@ export default function App() {
   const [groupVersion, setGroupVersion] = useState(0);
   const [sheetSel, setSheetSel] = useState<string[]>([]);
   const [sheetTick, setSheetTick] = useState(0);
+  const tocRef = useRef<Record<string, { sheetId: string; rows: Record<number, string> }>>({});
   const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
@@ -664,6 +681,79 @@ export default function App() {
   const resetFeatures = () => {
     setFeatures({ ...ALL_ON });
     localStorage.removeItem("sheetx.features");
+  };
+
+  const buildToc = async () => {
+    try {
+      const api = getAPI() as any;
+      const wb = api.getActiveWorkbook();
+      if (!wb) return;
+      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => !/^目录(_\d+)?$/.test(String(s.getSheetName?.() ?? "")));
+      let name = "目录";
+      let n = 1;
+      while (wb.getSheetByName?.(name)) { name = `目录_${n}`; n++; }
+      const target = wb.create(name, Math.max(sheets.length + 8, 20), 5);
+      const header = ["序号", "工作表", "链接", "状态", "数据行数"];
+      target.getRange(0, 0, 1, 5).setValues([header]);
+      const rows: any[][] = sheets.map((s: any, i: number) => [
+        i + 1,
+        s.getSheetName(),
+        "打开",
+        Number(s.getHiddenState?.() ?? 0) > 0 ? "隐藏" : "可见",
+        (() => {
+          const lr = Number(s.getLastRow?.() ?? 0);
+          const first = String(s.getRange?.(0, 0)?.getDisplayValue?.() ?? "");
+          return lr === 0 && !first ? 0 : lr + 1;
+        })(),
+      ]);
+      if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
+      // 链接列：Excel 可点击的内部链接公式（Univer 内显示“打开”，点单元格也会跳转）
+      sheets.forEach((s: any, i: number) => {
+        const nm = String(s.getSheetName()).replace(/'/g, "''");
+        target.getRange(i + 1, 2).setFormula(`=HYPERLINK("#'${nm}'!A1","打开")`);
+      });
+      try {
+        const head = target.getRange(0, 0, 1, 5);
+        head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
+        target.setFrozenRows?.(1);
+        target.setColumnWidth?.(0, 60);
+        target.setColumnWidth?.(1, 220);
+        target.setColumnWidth?.(2, 80);
+        target.setColumnWidth?.(3, 80);
+        target.setColumnWidth?.(4, 100);
+        target.getRange(1, 2, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
+        target.getRange(1, 0, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
+        target.getRange(1, 2, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
+      } catch { /* ignore */ }
+      const map: Record<number, string> = {};
+      sheets.forEach((s: any, i: number) => { map[i + 1] = s.getSheetId(); });
+      tocRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
+      await wb.setActiveSheet(target);
+      showToast(`已生成目录：${sheets.length} 个工作表`);
+    } catch (e) {
+      showToast("生成目录失败：" + String(e));
+    }
+  };
+
+  const tocJump = () => {
+    try {
+      const api = getAPI() as any;
+      const wb = api.getActiveWorkbook();
+      const sheet = wb?.getActiveSheet?.();
+      if (!sheet || !String(sheet.getSheetName?.() ?? "").startsWith("目录")) return;
+      const toc = tocRef.current[activeKeyRef.current];
+      if (!toc || toc.sheetId !== sheet.getSheetId()) return;
+      const sel = sheet.getSelection?.();
+      const range = sel?.getActiveRange?.();
+      if (!range) return;
+      const row = range.getRow();
+      const col = range.getColumn();
+      if (col !== 2) return;
+      const targetId = toc.rows[row];
+      if (!targetId) return;
+      const target = wb.getSheetBySheetId?.(targetId);
+      if (target) { wb.setActiveSheet(target); showToast(`已跳转到「${target.getSheetName()}」`); }
+    } catch { /* ignore */ }
   };
 
   const showToast = useCallback((msg: string) => {
@@ -2018,6 +2108,7 @@ export default function App() {
         <button className="fb-btn" title="管理工作表：批量隐藏 / 取消隐藏 / 删除"
           onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
           onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
+        <button className="fb-btn" title="一键生成目录：列出所有工作表，点击“打开”跳转" onClick={() => void buildToc()}><Icon name="toc" /></button>
       </div>}
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
@@ -2090,7 +2181,7 @@ export default function App() {
           ref={containerRef}
           className="univer-container"
           id="univer-container"
-          onMouseUp={() => { if (painterOn) applyPainter(); }}
+          onMouseUp={() => { if (painterOn) applyPainter(); else tocJump(); }}
         />
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}

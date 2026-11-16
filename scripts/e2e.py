@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """CDP 驱动的浏览器集成测试：加载 xlsx -> 校验快照 -> 设置选区 -> 文本转数值 -> 校验结果"""
-import json, os, subprocess, time, urllib.request, sys
+import json, os, subprocess, time, urllib.request, sys, socket, tempfile
 from websocket import create_connection
 
 URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
 
-# 启动 headless Chrome（带远程调试）
-port = int(os.environ.get("SHEETX_CDP_PORT", "9333"))
+# 每次使用全新浏览器配置与随机端口：避免上次会话恢复拖慢/污染测试
+_sock = socket.socket()
+_sock.bind(("127.0.0.1", 0))
+port = _sock.getsockname()[1]
+_sock.close()
+profile = tempfile.mkdtemp(prefix="sheetx-e2e-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900", f"--remote-debugging-port={port}",
-    "--no-first-run", "--user-data-dir=/tmp/sheetx-chrome", "about:blank",
+    "--no-first-run", f"--user-data-dir={profile}", "about:blank",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     time.sleep(2)
@@ -1372,6 +1376,41 @@ try:
     check(r2.get("top", 0) > 0, f"列表内部滚动: {r2.get('top')}")
     check(r2.get("open"), "滚动时工作表弹层不消失")
     check(r2.get("win") == 0, f"滚动不穿透页面: {r2.get('win')}")
+
+    # 15.28 一键目录 + 首/末工作表按钮
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      wb.insertSheet('目录测试A'); wb.insertSheet('目录测试B');
+      await new Promise(r => setTimeout(r, 600));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('一键生成目录'))?.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const toc = wb.getActiveSheet();
+      const out = { name: toc.getSheetName(), grid: toc.getRange(0, 0, Math.max(toc.getLastRow() + 1, 5), 5).getDisplayValues(), formula: toc.getRange(1, 2).getFormula?.() };
+      // 点链接列跳转
+      const targetName = String(out.grid[1][1]);
+      toc.setActiveRange(toc.getRange(1, 2));
+      await new Promise(r => setTimeout(r, 300));
+      document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 500));
+      out.jumped = wb.getActiveSheet().getSheetName();
+      out.targetName = targetName;
+      // 首/末按钮
+      document.querySelector('.footer-jump-btn[title="回到第一个工作表"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      out.first = wb.getActiveSheet().getSheetName();
+      document.querySelector('.footer-jump-btn[title="跳到最后一个工作表"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      out.last = wb.getActiveSheet().getSheetName();
+      out.firstSheet = wb.getSheets()[0].getSheetName();
+      out.lastSheet = wb.getSheets().slice(-1)[0].getSheetName();
+      return out;
+    })()""")
+    check(r.get("name") == "目录" and r["grid"][0] == ["序号", "工作表", "链接", "状态", "数据行数"], f"目录表头: {r.get('grid', [None])[0]}")
+    check("HYPERLINK" in str(r.get("formula")) and "打开" in str(r["grid"][1][2]), f"目录链接公式: {r.get('formula')}")
+    check(any(x[1] == "目录测试A" for x in r.get("grid") or []), f"目录列出工作表: {[x[1] for x in (r.get('grid') or [])]}")
+    check(r.get("jumped") == r.get("targetName"), f"点击链接跳转: {r.get('jumped')} / {r.get('targetName')}")
+    check(r.get("first") == r.get("firstSheet"), f"首工作表按钮: {r.get('first')} / {r.get('firstSheet')}")
+    check(r.get("last") == r.get("lastSheet"), f"末工作表按钮: {r.get('last')} / {r.get('lastSheet')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

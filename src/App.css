@@ -1014,8 +1014,21 @@ body { background: var(--bg); }
 }
 
 /* 底栏方向舵 */
-.footer-dpad-btn {
+.footer-dpad-group {
   position: absolute; right: 560px; bottom: 6px;
+  display: inline-flex; align-items: center; gap: 3px;
+  z-index: 8;
+}
+.footer-jump-btn {
+  height: 24px; width: 24px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text-2);
+  cursor: pointer; font-size: 12px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.footer-jump-btn:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.footer-dpad-btn {
+  position: static;
   height: 24px; padding: 0 9px;
   border: 1px solid var(--border); border-radius: 6px;
   background: var(--surface); color: var(--text-2);
