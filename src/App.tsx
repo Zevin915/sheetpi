@@ -271,6 +271,82 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
   );
 }
 
+/** 底栏方向舵：鼠标停在八个方向之一，快速滚动；到已用区域边缘停止 */
+function DpadControl() {
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  const stop = () => {
+    if (timerRef.current) window.clearInterval(timerRef.current);
+    timerRef.current = undefined;
+  };
+  useEffect(() => {
+    let t: number | undefined;
+    const find = () => {
+      const el = document.querySelector(".univer-container footer") as HTMLElement | null;
+      if (el) setFooter(el);
+      else t = window.setTimeout(find, 500);
+    };
+    find();
+    return () => { window.clearTimeout(t); stop(); };
+  }, []);
+  const start = (dx: number, dy: number) => {
+    stop();
+    let sheet: any;
+    try { sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.(); } catch { /* ignore */ }
+    if (!sheet) return;
+    const lastRow = Math.max(0, Number(sheet.getLastRow?.() ?? 0));
+    const lastCol = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
+    let lastReq = { r: -1, c: -1 };
+    timerRef.current = window.setInterval(() => {
+      let st: any;
+      try { st = sheet.getScrollState?.(); } catch { /* ignore */ }
+      if (!st) { stop(); return; }
+      const r = st.sheetViewStartRow ?? 0;
+      const c = st.sheetViewStartColumn ?? 0;
+      const nr = Math.max(0, Math.min(lastRow, r + dy * 5));
+      const nc = Math.max(0, Math.min(lastCol, c + dx * 3));
+      // 到边（或渲染器已无法继续滚动）就停，避免空转
+      const atV = dy === 0 || (dy < 0 ? r <= 0 : r >= lastRow);
+      const atH = dx === 0 || (dx < 0 ? c <= 0 : c >= lastCol);
+      if ((nr === r && nc === c) || (atV && atH)) { stop(); return; }
+      if (nr === lastReq.r && nc === lastReq.c) { stop(); return; }
+      lastReq = { r: nr, c: nc };
+      try { sheet.scrollToCell(nr, nc, 0); } catch { stop(); }
+    }, 40);
+  };
+  const sectors: { label: string; dx: number; dy: number; cls: string }[] = [
+    { label: "↖", dx: -1, dy: -1, cls: "nw" }, { label: "↑", dx: 0, dy: -1, cls: "n" }, { label: "↗", dx: 1, dy: -1, cls: "ne" },
+    { label: "←", dx: -1, dy: 0, cls: "w" }, { label: "·", dx: 0, dy: 0, cls: "center" }, { label: "→", dx: 1, dy: 0, cls: "e" },
+    { label: "↙", dx: -1, dy: 1, cls: "sw" }, { label: "↓", dx: 0, dy: 1, cls: "s" }, { label: "↘", dx: 1, dy: 1, cls: "se" },
+  ];
+  if (!footer) return null;
+  return createPortal(
+    <>
+      <button className="footer-dpad-btn" title="方向舵：快速滚动表格" onClick={() => setOpen((v) => !v)}>✥</button>
+      {open && createPortal(
+        <div className="dpad" onMouseLeave={stop}>
+          <div className="dpad-title">方向舵<span className="dpad-hint">鼠标停住即滚动</span>
+            <button className="dpad-close" title="关闭" onClick={() => { stop(); setOpen(false); }}>×</button>
+          </div>
+          <div className="dpad-grid">
+            {sectors.map((sec) => (
+              <button key={sec.cls}
+                className={"dpad-btn " + sec.cls}
+                title={sec.dx === 0 && sec.dy === 0 ? "停止" : "按住方向快速滚动"}
+                onMouseEnter={() => { if (sec.dx || sec.dy) start(sec.dx, sec.dy); else stop(); }}
+                onClick={() => { if (!sec.dx && !sec.dy) stop(); }}
+              >{sec.label}</button>
+            ))}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>,
+    footer,
+  );
+}
+
 /* ---------- 图标（16px 线性 SVG，按钮统一尺寸） ---------- */
 const ICONS: Record<string, ReactElement> = {
   new: (
@@ -1960,6 +2036,7 @@ export default function App() {
           onToggle={toggleGroup}
         />
         <FooterSum info={sumInfo} />
+        <DpadControl />
         <ColOutlineOverlay
           key={`col-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "col" && (!g.sheetId || g.sheetId === activeSheetId()))}
