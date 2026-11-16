@@ -598,3 +598,28 @@ body { background: var(--bg); }
   color: var(--text-3); cursor: pointer; font-size: 12px;
 }
 .fb-expand:hover { background: var(--surface-2); color: var(--text-1); }
+
+/* 标题行/动作行按钮基础样式（不依赖 .topbar 作用域） */
+.titlebar button,
+.actionbar button {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: none; outline: none;
+  background: transparent; color: var(--text-1);
+  cursor: pointer; font-size: 13px;
+  border-radius: var(--radius-s);
+  transition: background 0.12s ease;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.titlebar button:hover,
+.actionbar button:hover { background: var(--surface-2); }
+.titlebar button:active,
+.actionbar button:active { background: var(--surface-3); }
+.titlebar button:focus-visible,
+.actionbar button:focus-visible { box-shadow: 0 0 0 2px rgba(47,107,255,.35); }
+
+.actionbar .fb-select,
+.actionbar .fb-btn,
+.actionbar .fb-color { height: var(--btn-size, 30px); }
+.actionbar .fb-select { border-color: transparent; background: transparent; }
+.actionbar .fb-select:hover { background: var(--surface-2); }

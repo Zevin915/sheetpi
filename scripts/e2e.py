@@ -358,7 +358,7 @@ try:
       const sheet = wb.getSheetByName('测试');
       sheet.setActiveRange(sheet.getRange(0, 0, 5, 5));
       await new Promise(r => setTimeout(r, 300));
-      const btn = document.querySelector('.topbar button[title*="汇总表"]');
+      const btn = document.querySelector('button[title*="汇总表"]');
       if (!btn) return { error: '汇总表按钮未找到' };
       btn.click();
       await new Promise(r => setTimeout(r, 300));
@@ -573,7 +573,8 @@ try:
       // Cmd+Enter 填充
       sheet.setActiveRange(sheet.getRange(22, 0, 3, 1));
       const input = document.querySelector('.fb-formula-input');
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      const proto = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
       input.focus(); setter.call(input, '批量'); input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
       await new Promise(r => setTimeout(r, 450));
