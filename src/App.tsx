@@ -498,6 +498,7 @@ export default function App() {
   const [summaryFieldsState, setSummaryFieldsState] = useState<string[] | null>(null);
   const [summaryFieldTypes, setSummaryFieldTypes] = useState<boolean[]>([]);
   const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
+  const [typeOverrides, setTypeOverrides] = useState<Record<number, boolean>>({});
   const [sumCfg, setSumCfg] = useState<{
     rowFields: number[]; colFields: number[];
     values: { field: number; agg: Agg }[];
@@ -1641,19 +1642,40 @@ export default function App() {
       const values = range?.getValues?.();
       if (Array.isArray(values) && values.length > 1) {
         const body = values.slice(1);
+        const isNumericCell = (v: any): boolean => {
+          if (typeof v === "number") {
+            // 年月（YYYYMM）/日期（YYYYMMDD）整数视为分类/期间，不是数值
+            if (Number.isInteger(v)) {
+              const s6 = String(v);
+              if (/^(19|20|21)\d{2}(0[1-9]|1[0-2])$/.test(s6)) return false;
+              if (/^(19|20|21)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(s6)) return false;
+            }
+            return true;
+          }
+          if (typeof v !== "string") return false;
+          const t = v.trim();
+          if (!t) return false;
+          // 纯整数编号（如 202601、订单号）视为文本
+          if (/^-?\d+$/.test(t)) return false;
+          // 带小数点 / 千分位 / 百分号 / 货币符号的数字字符串视为数值
+          if (/^-?[\d,]+(\.\d+)?%?$/.test(t)) return true;
+          if (/^[-+]?[¥$€£]?\s*-?[\d,]+(\.\d+)?%?$/.test(t)) return true;
+          return false;
+        };
         typeFlags = info.headers.map((_, c) => {
           let nums = 0, nonEmpty = 0;
           for (const row of body) {
             const v = row[c]?.v ?? row[c];
             if (v === null || v === undefined || v === "") continue;
             nonEmpty++;
-            if (typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)))) nums++;
+            if (isNumericCell(v)) nums++;
           }
           return nonEmpty > 0 && nums / nonEmpty >= 0.8;
         });
       }
     } catch { /* ignore */ }
     setSummaryFieldTypes(typeFlags);
+    setTypeOverrides({});
     setSumCfg((prev) => ({
       ...prev,
       rowFields: [],
@@ -1996,7 +2018,7 @@ export default function App() {
               <div className="field-cloud-title">字段（点击选择角色）</div>
               <div className="field-cloud-chips">
                 {summaryFieldsState.map((h, i) => {
-                  const isNum = !!summaryFieldTypes[i];
+                  const isNum = typeOverrides[i] ?? !!summaryFieldTypes[i];
                   const v = sumCfg.values.find((x) => x.field === i);
                   const badges = [
                     sumCfg.rowFields.includes(i) ? "行" : "",
@@ -2073,6 +2095,19 @@ export default function App() {
               {AGG_LABEL[a]}{sumCfg.values.find((x) => x.field === fieldMenu.index)?.agg === a ? " ✓" : ""}
             </button>
           ))}
+          <div className="popover-title">字段类型（自动识别不准时手动改）</div>
+          <button className="popover-item" onClick={() => {
+            setTypeOverrides((o) => ({ ...o, [fieldMenu.index]: true }));
+            setFieldMenu(null);
+          }}>视为数值 {((typeOverrides[fieldMenu.index] ?? summaryFieldTypes[fieldMenu.index]) === true) ? "✓" : ""}</button>
+          <button className="popover-item" onClick={() => {
+            setTypeOverrides((o) => ({ ...o, [fieldMenu.index]: false }));
+            setFieldMenu(null);
+          }}>视为文本 {((typeOverrides[fieldMenu.index] ?? summaryFieldTypes[fieldMenu.index]) === false) ? "✓" : ""}</button>
+          <button className="popover-item" onClick={() => {
+            setTypeOverrides((o) => { const n = { ...o }; delete n[fieldMenu.index]; return n; });
+            setFieldMenu(null);
+          }}>恢复自动识别</button>
           <button className="popover-item" onClick={() => {
             const i = fieldMenu.index;
             setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i), colFields: p.colFields.filter((x) => x !== i), values: p.values.filter((x) => x.field !== i) }));

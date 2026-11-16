@@ -1195,6 +1195,31 @@ try:
     check(r and r.get("before") and r["before"].startswith("名称"), f"行字段初始顺序: {r.get('before')}")
     check(r and r.get("after") and r["after"][0].startswith("城市"), f"行字段上移后顺序: {r.get('after')}")
 
+    # 15.22 类型识别：纯整数编号=文本，带千分位/小数的金额=数值
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('类型测试', 12, 5);
+      t.getRange(0, 0, 4, 3).setValues([
+        ['account_period', 'sum_amount', 'real_num'],
+        ['202601', '2,188,827.85', 100],
+        ['202602', '3,603,297.10', 200],
+        ['202603', '5,762,667.58', 300],
+      ]);
+      wb.setActiveSheet(t);
+      t.setActiveRange(t.getRange(0, 0, 4, 3));
+      await new Promise(r => setTimeout(r, 500));
+      [...document.querySelectorAll('.actionbar button[title]')].find(b => b.getAttribute('title').includes('汇总表'))?.click();
+      await new Promise(r => setTimeout(r, 700));
+      const out = [...document.querySelectorAll('.field-chip-btn')].map(el => ({ name: el.textContent, num: el.classList.contains('num') }));
+      [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
+      return out;
+    })()""")
+    checks = {x["name"]: x["num"] for x in r}
+    check(checks.get("account_period") is False, f"整数编号识别为文本: {checks}")
+    check(checks.get("sum_amount") is True, f"千分位金额识别为数值: {checks}")
+    check(checks.get("real_num") is True, f"数字单元格识别为数值: {checks}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
