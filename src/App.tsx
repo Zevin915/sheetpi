@@ -151,7 +151,7 @@ const ICONS: Record<string, ReactElement> = {
     <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1" /><line x1="4" y1="9" x2="20" y2="9" /><line x1="4" y1="15" x2="20" y2="15" /><line x1="9" y1="4" x2="9" y2="20" /><line x1="15" y1="4" x2="15" y2="20" /></svg>
   ),
   bgfill: (
-    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 13h16" stroke-width="3" /></svg>
+    <svg viewBox="0 0 24 24"><path d="M18.5 10.5 11 3 3.6 10.4a1.6 1.6 0 0 0 0 2.3l4.8 4.8a1.6 1.6 0 0 0 2.3 0z" /><path d="M8 3.6 12.4 8" /><path d="M2.5 12.5h13" /><path d="M20.5 15.5c0 1.6-1.4 1.6-1.4 3.2a1.4 1.4 0 0 0 2.8 0c0-1.6-1.4-1.6-1.4-3.2z" /></svg>
   ),
   valignTop: (
     <svg viewBox="0 0 24 24"><line x1="4" y1="4" x2="20" y2="4" /><line x1="7" y1="10" x2="17" y2="10" /><line x1="7" y1="15" x2="17" y2="15" /></svg>
@@ -254,11 +254,12 @@ const ICON_SIZES: { key: IconSizeKey; label: string; icon: number; btn: number }
   { key: "large", label: "大", icon: 19, btn: 34 },
   { key: "xlarge", label: "特大", icon: 22, btn: 38 },
 ];
-type ThemeKey = "light" | "warm" | "cool";
+type ThemeKey = "light" | "warm" | "cool" | "dark";
 const THEMES: { key: ThemeKey; label: string }[] = [
-  { key: "light", label: "简约白" },
+  { key: "light", label: "浅色" },
   { key: "warm", label: "暖灰" },
   { key: "cool", label: "青灰" },
+  { key: "dark", label: "深色" },
 ];
 interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean }
 const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false };

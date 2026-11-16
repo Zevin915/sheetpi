@@ -380,14 +380,19 @@ body {
 
 .fb-color {
   position: relative; display: inline-flex; flex-direction: column;
-  align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0;
+  align-items: center; justify-content: center; gap: 1px;
+  width: var(--btn-size, 30px); height: var(--btn-size, 30px);
+  padding: 0; line-height: 1;
   border: none; background: transparent;
   border-radius: 6px;
   cursor: pointer; flex: none;
 }
 .fb-color:hover { background: var(--surface-2); }
+.fb-color:active { background: var(--surface-3); }
 .fb-color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.fb-color .icon-svg { width: calc(var(--icon-size, 16px) - 2px); height: calc(var(--icon-size, 16px) - 2px); }
+.fb-color .icon-svg svg { width: 100%; height: 100%; }
+.fb-color-a { font-size: calc(var(--icon-size, 16px) - 2px); }
 .fb-color-a { font-weight: 600; font-size: 13px; line-height: 1; }
 .fb-color .icon-svg svg { width: 15px; height: 15px; }
 .fb-color-bar { width: 14px; height: 3px; border-radius: 2px; margin-top: 1px; box-shadow: inset 0 0 0 1px rgba(16, 20, 28, 0.16); }
@@ -509,11 +514,22 @@ body {
   --border: rgba(80, 50, 20, 0.12);
 }
 :root[data-theme="cool"] {
-  --bg: #eef2f7; --surface: #ffffff; --surface-2: #eef2f7; --surface-3: #e0e7ef;
-  --text-1: #1b2530; --text-2: #556577; --text-3: #8f9cae;
-  --brand: #2563eb; --brand-strong: #1d4ed8; --brand-soft: #e3ecff;
-  --border: rgba(20, 40, 70, 0.1);
+  --bg: #e6edf6; --surface: #f8fbff; --surface-2: #e9f0f9; --surface-3: #d9e4f1;
+  --text-1: #182333; --text-2: #4c5f75; --text-3: #8494a8;
+  --brand: #1d6fd8; --brand-strong: #1557ad; --brand-soft: #dceafe;
+  --border: rgba(20, 40, 70, 0.12);
 }
+:root[data-theme="dark"] {
+  --bg: #16181c; --surface: #1e2126; --surface-2: #272b31; --surface-3: #32373f;
+  --text-1: #e8eaee; --text-2: #aab1bb; --text-3: #757d88;
+  --brand: #5b8cff; --brand-strong: #7aa2ff; --brand-soft: rgba(91, 140, 255, 0.18);
+  --border: rgba(255, 255, 255, 0.09);
+  --shadow-s: 0 1px 2px rgba(0,0,0,.4);
+  --shadow-m: 0 4px 16px rgba(0,0,0,.45);
+  --shadow-l: 0 12px 40px rgba(0,0,0,.55);
+}
+:root[data-theme="dark"] .formulabar .fb-formula-input { color: var(--text-1); }
+:root[data-theme="dark"] .univer-container { background: #f7f8fa; }
 body { background: var(--bg); }
 
 /* 汇总表：多选字段 */

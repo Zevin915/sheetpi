@@ -500,11 +500,22 @@ try:
       await new Promise(r => setTimeout(r, 300));
       const segBtns = [...modal.querySelectorAll('.seg-btn')];
       segBtns.find(b => b.textContent === '大')?.click();
-      segBtns.find(b => b.textContent === '暖灰')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const bgLight = getComputedStyle(document.body).backgroundColor;
+      segBtns.find(b => b.textContent === '青灰')?.click();
       await new Promise(r => setTimeout(r, 400));
+      const bgCool = getComputedStyle(document.body).backgroundColor;
+      const coolApplied = bgCool !== bgLight && document.documentElement.dataset.theme === 'cool';
+      segBtns.find(b => b.textContent === '深色')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const darkApplied = document.documentElement.dataset.theme === 'dark';
+      const bgDark = getComputedStyle(document.body).backgroundColor;
+      segBtns.find(b => b.textContent === '暖灰')?.click();
+      await new Promise(r => setTimeout(r, 300));
       const iconVar = getComputedStyle(document.documentElement).getPropertyValue('--icon-size').trim();
       const theme = document.documentElement.dataset.theme;
       const fbBtnHeight = Math.round(document.querySelector('.formatbar .fb-btn')?.getBoundingClientRect().height ?? 0);
+
       // 通用页
       modal.querySelectorAll('.settings-tab')[2]?.click();
       await new Promise(r => setTimeout(r, 250));
@@ -516,7 +527,7 @@ try:
       const done = [...(modal.querySelectorAll('.settings-foot button') || [])].find(b => b.textContent === '完成');
       done?.click();
       await new Promise(r => setTimeout(r, 300));
-      return { open: !!modal, tabs, groups, before, after, restored, closed: !document.querySelector('.settings-modal'), iconVar, theme, fbBtnHeight, hasDefaultOpen, shortcuts };
+      return { open: !!modal, tabs, groups, before, after, restored, closed: !document.querySelector('.settings-modal'), iconVar, theme, fbBtnHeight, hasDefaultOpen, shortcuts, coolApplied, darkApplied, bgDark };
     })()""")
     check(bool(r["open"]), "设置弹窗可打开")
     check(r["tabs"] == ["功能显示", "外观", "通用", "快捷键"], f"设置选项卡: {r['tabs']}")
@@ -525,6 +536,8 @@ try:
     check(r["restored"] == r["before"], f"恢复默认: {r['restored']}")
     check(r.get("iconVar") == "19px" and r.get("fbBtnHeight") == 34, f"图标大小跟随: {r.get('iconVar')}/{r.get('fbBtnHeight')}")
     check(r.get("theme") == "warm", f"主题切换: {r.get('theme')}")
+    check(bool(r.get("coolApplied")), f"青灰主题生效: {r.get('coolApplied')}")
+    check(bool(r.get("darkApplied")) and r.get("bgDark") not in (None, "rgba(0, 0, 0, 0)"), f"深色主题生效: {r.get('bgDark')}")
     check(bool(r.get("hasDefaultOpen")), "通用页含默认打开选项")
     check(r.get("shortcuts", 0) >= 6, f"快捷键页条目: {r.get('shortcuts')}")
     check(bool(r["closed"]), "完成按钮关闭弹窗")
