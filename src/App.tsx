@@ -168,6 +168,9 @@ const ICONS: Record<string, ReactElement> = {
   painter: (
     <svg viewBox="0 0 24 24"><path d="M9 3h6l1 8H8z" /><path d="M8 11h8v4H8z" /><rect x="9" y="15" width="6" height="6" rx="1" /></svg>
   ),
+  gear: (
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+  ),
   tools: (
     <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6" /><circle cx="9" cy="6" r="2" /><line x1="4" y1="12" x2="20" y2="12" /><circle cx="15" cy="12" r="2" /><line x1="4" y1="18" x2="20" y2="18" /><circle cx="11" cy="18" r="2" /></svg>
   ),
@@ -321,6 +324,7 @@ export default function App() {
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
@@ -1364,7 +1368,9 @@ export default function App() {
           </label>
         )}
         {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
-        <button className="icon-btn" title="设置：选择要显示的功能" onClick={() => setShowSettings(true)}>⚙</button>
+        <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
+          <Icon name="gear" />
+        </button>
       </div>
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
@@ -1609,68 +1615,100 @@ export default function App() {
       {showSettings && (
         <div className="modal-mask" onClick={() => setShowSettings(false)}>
           <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">显示哪些功能</div>
-            <div className="modal-hint">勾选的功能会出现在顶栏/界面中；选择保存在本机，下次打开仍然生效。</div>
-            {FEATURE_GROUPS.map((g) => (
-              <div className="settings-group" key={g.title}>
-                <div className="settings-group-title">{g.title}</div>
-                <div className="settings-grid">
-                  {g.items.map((f) => (
-                    <label key={f.key} className="settings-item">
-                      <input type="checkbox" checked={has(f.key)} onChange={() => toggleFeature(f.key)} />
-                      <span>{f.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ))}
-            <div className="settings-group">
-              <div className="settings-group-title">外观</div>
-              <div className="pref-row">
-                <span className="pref-label">图标大小</span>
-                <div className="seg">
-                  {ICON_SIZES.map((x) => (
-                    <button key={x.key}
-                      className={"seg-btn" + (uiPrefs.iconSize === x.key ? " on" : "")}
-                      onClick={() => updateUiPrefs({ iconSize: x.key })}>{x.label}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="pref-row">
-                <span className="pref-label">风格</span>
-                <div className="seg">
-                  {THEMES.map((t) => (
-                    <button key={t.key}
-                      className={"seg-btn" + (uiPrefs.theme === t.key ? " on" : "")}
-                      onClick={() => updateUiPrefs({ theme: t.key })}>{t.label}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="pref-row">
-                <label className="pref-check">
-                  <input type="checkbox" checked={uiPrefs.defaultOpen}
-                    onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
-                  默认用本应用打开 xlsx / csv
-                </label>
-                <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
+            <div className="settings-head">
+              <span>设置</span>
+              <button className="settings-close" title="关闭" onClick={() => setShowSettings(false)}>×</button>
+            </div>
+            <div className="settings-body">
+              <nav className="settings-nav">
+                {([
+                  ["features", "功能显示"],
+                  ["appearance", "外观"],
+                  ["general", "通用"],
+                  ["shortcuts", "快捷键"],
+                ] as const).map(([k, label]) => (
+                  <button key={k} className={"settings-tab" + (settingsTab === k ? " on" : "")}
+                    onClick={() => setSettingsTab(k)}>{label}</button>
+                ))}
+              </nav>
+              <div className="settings-pane">
+                {settingsTab === "features" && (
+                  <>
+                    <div className="pane-hint">勾选的功能会显示在第二行工具栏；选择保存在本机。</div>
+                    {FEATURE_GROUPS.map((g) => (
+                      <div className="settings-group" key={g.title}>
+                        <div className="settings-group-title">{g.title}</div>
+                        <div className="settings-grid">
+                          {g.items.map((f) => (
+                            <label key={f.key} className="settings-item">
+                              <input type="checkbox" checked={has(f.key)} onChange={() => toggleFeature(f.key)} />
+                              <span>{f.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {settingsTab === "appearance" && (
+                  <>
+                    <div className="pane-hint">调整界面密度与配色，立即生效。</div>
+                    <div className="pref-row">
+                      <span className="pref-label">图标大小</span>
+                      <div className="seg">
+                        {ICON_SIZES.map((x) => (
+                          <button key={x.key}
+                            className={"seg-btn" + (uiPrefs.iconSize === x.key ? " on" : "")}
+                            onClick={() => updateUiPrefs({ iconSize: x.key })}>{x.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="pref-row">
+                      <span className="pref-label">风格</span>
+                      <div className="seg">
+                        {THEMES.map((t) => (
+                          <button key={t.key}
+                            className={"seg-btn" + (uiPrefs.theme === t.key ? " on" : "")}
+                            onClick={() => updateUiPrefs({ theme: t.key })}>{t.label}</button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {settingsTab === "general" && (
+                  <>
+                    <div className="pane-hint">默认行为与启动选项。</div>
+                    <div className="pref-row">
+                      <label className="pref-check">
+                        <input type="checkbox" checked={uiPrefs.defaultOpen}
+                          onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
+                        默认用本应用打开 xlsx / csv
+                      </label>
+                      <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
+                    </div>
+                  </>
+                )}
+
+                {settingsTab === "shortcuts" && (
+                  <>
+                    <div className="pane-hint">常用操作快捷键。</div>
+                    <div className="shortcut-grid">
+                      <span><kbd>⌘S</kbd> 保存</span>
+                      <span><kbd>⌘O</kbd> 打开</span>
+                      <span><kbd>⌘C / ⌘V</kbd> 复制 / 粘贴</span>
+                      <span><kbd>⌘X</kbd> 剪切</span>
+                      <span><kbd>⌘Enter</kbd> 填满选区</span>
+                      <span><kbd>⌘D</kbd> 向下填充</span>
+                      <span><kbd>Enter</kbd>（多选时输入后）填满选区</span>
+                      <span><kbd>Esc</kbd> 取消格式刷</span>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
-
-            <div className="settings-group">
-              <div className="settings-group-title">快捷键</div>
-              <div className="shortcut-grid">
-                <span><kbd>⌘S</kbd> 保存</span>
-                <span><kbd>⌘O</kbd> 打开</span>
-                <span><kbd>⌘C / ⌘V</kbd> 复制 / 粘贴</span>
-                <span><kbd>⌘X</kbd> 剪切</span>
-                <span><kbd>⌘Enter</kbd> 把输入值填满选区</span>
-                <span><kbd>⌘D</kbd> 用首行向下填充</span>
-                <span>拖动选区右下角小方块：自动序列/复制填充</span>
-                <span><kbd>Esc</kbd> 取消格式刷</span>
-              </div>
-            </div>
-
-            <div className="modal-actions">
+            <div className="settings-foot">
               <button onClick={resetFeatures}>恢复默认</button>
               <button className="primary" onClick={() => setShowSettings(false)}>完成</button>
             </div>

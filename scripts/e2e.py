@@ -477,12 +477,13 @@ try:
     check(r["activeName"] == "季度销售表.xlsx" or r["activeName"] is not None, f"切换标签成功: {r.get('activeName')}")
     check(r["afterClose"] == r["afterAdd"] - 1, f"关闭标签: {r['afterAdd']}→{r['afterClose']}")
 
-    # 15.7 设置弹窗：打开、分组、勾选隐藏按钮、恢复默认
+    # 15.7 设置弹窗：多级选项卡（功能/外观/通用/快捷键）、勾选隐藏按钮、恢复默认
     r = evalexpr("""(async () => {
       const gear = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('设置'));
       gear?.click();
       await new Promise(r => setTimeout(r, 400));
       const modal = document.querySelector('.settings-modal');
+      const tabs = [...(modal?.querySelectorAll('.settings-tab') || [])].map(e => e.textContent);
       const groups = [...(modal?.querySelectorAll('.settings-group-title') || [])].map(e => e.textContent);
       const before = document.querySelectorAll('.actionbar .txt-btn').length;
       const cb = [...(modal?.querySelectorAll('.settings-item') || [])]
@@ -490,20 +491,44 @@ try:
       cb?.click();
       await new Promise(r => setTimeout(r, 300));
       const after = document.querySelectorAll('.actionbar .txt-btn').length;
-      const reset = [...(modal?.querySelectorAll('button') || [])].find(b => b.textContent.includes('恢复默认'));
+      const reset = [...(modal?.querySelectorAll('.settings-foot button') || [])].find(b => b.textContent.includes('恢复默认'));
       reset?.click();
       await new Promise(r => setTimeout(r, 300));
       const restored = document.querySelectorAll('.actionbar .txt-btn').length;
-      const done = [...(document.querySelector('.settings-modal')?.querySelectorAll('button') || [])].find(b => b.textContent === '完成');
+      // 外观页：图标大小 + 主题
+      modal.querySelectorAll('.settings-tab')[1]?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const segBtns = [...modal.querySelectorAll('.seg-btn')];
+      segBtns.find(b => b.textContent === '大')?.click();
+      segBtns.find(b => b.textContent === '暖灰')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const iconVar = getComputedStyle(document.documentElement).getPropertyValue('--icon-size').trim();
+      const theme = document.documentElement.dataset.theme;
+      const fbBtnHeight = Math.round(document.querySelector('.formatbar .fb-btn')?.getBoundingClientRect().height ?? 0);
+      // 通用页
+      modal.querySelectorAll('.settings-tab')[2]?.click();
+      await new Promise(r => setTimeout(r, 250));
+      const hasDefaultOpen = !!modal.querySelector('.pref-check input');
+      // 快捷键页
+      modal.querySelectorAll('.settings-tab')[3]?.click();
+      await new Promise(r => setTimeout(r, 250));
+      const shortcuts = modal.querySelectorAll('kbd').length;
+      const done = [...(modal.querySelectorAll('.settings-foot button') || [])].find(b => b.textContent === '完成');
       done?.click();
       await new Promise(r => setTimeout(r, 300));
-      return { open: !!modal, groups, before, after, restored, closed: !document.querySelector('.settings-modal') };
+      return { open: !!modal, tabs, groups, before, after, restored, closed: !document.querySelector('.settings-modal'), iconVar, theme, fbBtnHeight, hasDefaultOpen, shortcuts };
     })()""")
-    check(bool(r["open"]), "设置弹窗可打开（齿轮不再无反应）")
-    check(r["groups"] == ["文件", "数据处理", "界面", "外观", "快捷键"], f"设置分组: {r['groups']}")
+    check(bool(r["open"]), "设置弹窗可打开")
+    check(r["tabs"] == ["功能显示", "外观", "通用", "快捷键"], f"设置选项卡: {r['tabs']}")
+    check(r["groups"] == ["文件", "数据处理", "界面"], f"功能页分组: {r['groups']}")
     check(r["after"] == r["before"] - 1, f"取消勾选后按钮隐藏: {r['before']}→{r['after']}")
     check(r["restored"] == r["before"], f"恢复默认: {r['restored']}")
+    check(r.get("iconVar") == "19px" and r.get("fbBtnHeight") == 34, f"图标大小跟随: {r.get('iconVar')}/{r.get('fbBtnHeight')}")
+    check(r.get("theme") == "warm", f"主题切换: {r.get('theme')}")
+    check(bool(r.get("hasDefaultOpen")), "通用页含默认打开选项")
+    check(r.get("shortcuts", 0) >= 6, f"快捷键页条目: {r.get('shortcuts')}")
     check(bool(r["closed"]), "完成按钮关闭弹窗")
+    evalexpr("""(() => { localStorage.removeItem('sheetx.ui'); return true; })()""")
 
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
@@ -668,16 +693,6 @@ try:
       document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       await new Promise(r => setTimeout(r, 600));
       out.painter = { bold: !!sheet.getRange(0, 2).getCellStyle()?.bold, bg: sheet.getRange(0, 2).getCellStyle()?.background?.rgb };
-      // 设置：图标大小 + 主题
-      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('设置'))?.click();
-      await new Promise(r => setTimeout(r, 350));
-      const segBtns = [...document.querySelectorAll('.settings-modal .seg-btn')];
-      segBtns.find(b => b.textContent === '大')?.click();
-      segBtns.find(b => b.textContent === '暖灰')?.click();
-      await new Promise(r => setTimeout(r, 400));
-      out.iconVar = getComputedStyle(document.documentElement).getPropertyValue('--icon-size').trim();
-      out.theme = document.documentElement.dataset.theme;
-      out.fbBtnHeight = Math.round(document.querySelector('.formatbar .fb-btn')?.getBoundingClientRect().height ?? 0);
       return out;
     })()""")
     c = r["scale"]
@@ -685,9 +700,6 @@ try:
     check(r["dup"] == [True, False, True, False], f"重复值标记: {r['dup']}")
     check(bool(r.get("stats")) and r["stats"][0][0] == "列" and r["stats"][1][0] == "名称", f"描述统计表: {r.get('stats', [])[:1]}")
     check(bool(r["painter"]["bold"]) and str(r["painter"]["bg"]).endswith("ff0000"), f"格式刷: {r['painter']}")
-    check(r.get("iconVar") == "19px", f"图标大小设置: {r.get('iconVar')}")
-    check(r.get("fbBtnHeight") == 34, f"格式栏按钮跟随图标大小: {r.get('fbBtnHeight')}")
-    check(r.get("theme") == "warm", f"主题切换: {r.get('theme')}")
     # 恢复默认界面设置，避免影响后续
     evalexpr("""(() => { localStorage.removeItem('sheetx.ui'); return true; })()""")
 

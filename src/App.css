@@ -633,3 +633,54 @@ body { background: var(--bg); }
     linear-gradient(45deg, #eee 25%, #fff 25%, #fff 75%, #eee 75%);
   background-size: 8px 8px; background-position: 0 0, 4px 4px;
 }
+
+/* ================= 设置：多级选项卡 ================= */
+.settings-gear { width: calc(var(--btn-size, 30px) + 4px); height: calc(var(--btn-size, 30px) + 4px); }
+.settings-gear .icon-svg, .settings-gear .icon-svg svg { width: calc(var(--icon-size, 16px) + 2px); height: calc(var(--icon-size, 16px) + 2px); }
+
+.settings-modal {
+  width: 640px; max-width: calc(100vw - 48px);
+  height: 480px; max-height: calc(100vh - 80px);
+  display: flex; flex-direction: column;
+  padding: 0; overflow: hidden;
+}
+.settings-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px 10px; font-size: 15px; font-weight: 600;
+  border-bottom: 1px solid var(--border); flex: none;
+}
+.settings-close {
+  border: none; background: transparent; color: var(--text-3);
+  font-size: 18px; cursor: pointer; border-radius: 6px; width: 28px; height: 28px;
+}
+.settings-close:hover { background: var(--surface-2); color: var(--text-1); }
+.settings-body { display: flex; flex: 1; min-height: 0; }
+.settings-nav {
+  width: 132px; flex: none;
+  padding: 8px; display: flex; flex-direction: column; gap: 2px;
+  border-right: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.settings-tab {
+  text-align: left; border: none; background: transparent;
+  padding: 9px 12px; border-radius: 8px;
+  font-size: 13px; color: var(--text-2); cursor: pointer;
+}
+.settings-tab:hover { background: rgba(0,0,0,.04); color: var(--text-1); }
+.settings-tab.on { background: var(--surface); color: var(--brand-strong); font-weight: 500; box-shadow: var(--shadow-s); }
+.settings-pane {
+  flex: 1; min-width: 0; overflow-y: auto;
+  padding: 14px 18px;
+}
+.pane-hint { font-size: 12px; color: var(--text-3); margin-bottom: 12px; line-height: 1.5; }
+.settings-pane .settings-group { margin-bottom: 12px; }
+.settings-foot {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 10px 16px; border-top: 1px solid var(--border); flex: none;
+}
+.settings-foot button {
+  height: 30px; padding: 0 16px; border: none; border-radius: 8px;
+  background: var(--surface-2); color: var(--text-1); cursor: pointer; font-size: 13px;
+}
+.settings-foot button:hover { background: var(--surface-3); }
+.settings-foot button.primary { background: var(--brand); color: #fff; }
