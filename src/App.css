@@ -786,3 +786,36 @@ body { background: var(--bg); }
   position: absolute; left: 0; right: 0; top: 20px; height: 1px;
   background: rgba(0,0,0,.28);
 }
+
+/* ================= 汇总表弹窗排版 ================= */
+.summary-modal {
+  width: 560px; max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  padding: 18px 22px 14px;
+}
+.summary-modal .modal-hint { margin-bottom: 16px; }
+.summary-modal .modal-row { align-items: center; gap: 10px; margin-bottom: 10px; }
+.summary-modal .modal-row > label:first-child { width: 72px; flex: none; font-size: 12.5px; color: var(--text-2); }
+.summary-modal .field-chips { flex: 1; gap: 6px; }
+.summary-modal .field-chip { max-width: 170px; padding: 5px 12px; }
+
+.summary-modal .value-agg-row .value-name {
+  flex: 1; min-width: 0;
+  font-size: 12.5px; color: var(--text-1);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.summary-modal .value-agg-row .agg-select {
+  flex: 0 0 132px; width: 132px;
+  height: 30px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); font-size: 12.5px; color: var(--text-1);
+}
+.summary-modal .unit-select { flex: 0 0 120px; width: 120px; height: 30px; }
+.summary-modal .decimal-select { flex: 0 0 76px; width: 76px; height: 30px; }
+.summary-modal .inline-label { width: auto !important; margin: 0 0 0 4px; font-size: 12.5px; color: var(--text-2); flex: none; }
+.summary-modal .split-check { flex: 1; white-space: normal; line-height: 1.5; font-size: 12.5px; }
+.summary-modal .split-row { align-items: flex-start; }
+.summary-modal .split-row > label:first-child { padding-top: 2px; }
+.summary-modal .modal-actions { margin-top: 16px; }
+.summary-modal .field-hint { margin-top: 2px; }

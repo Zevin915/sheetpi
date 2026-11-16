@@ -1845,14 +1845,14 @@ export default function App() {
 
       {showSummary && summaryFieldsState && (
         <div className="modal-mask" onClick={() => setShowSummary(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">生成汇总表</div>
             <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
             <div className="modal-row modal-row-top">
               <label>行字段</label>
               <div className="field-chips">
                 {summaryFieldsState.map((h, i) => (
-                  <label key={i} className={"field-chip" + (sumCfg.rowFields.includes(i) ? " on" : "")}>
+                  <label key={i} className={"field-chip" + (sumCfg.rowFields.includes(i) ? " on" : "")} title={h || `第${i + 1}列`}>
                     <input type="checkbox" checked={sumCfg.rowFields.includes(i)}
                       onChange={() => setSumCfg((p) => ({
                         ...p,
@@ -1869,7 +1869,7 @@ export default function App() {
               <label>列字段</label>
               <div className="field-chips">
                 {summaryFieldsState.map((h, i) => (
-                  <label key={i} className={"field-chip" + (sumCfg.colFields.includes(i) ? " on" : "")}>
+                  <label key={i} className={"field-chip" + (sumCfg.colFields.includes(i) ? " on" : "")} title={h || `第${i + 1}列`}>
                     <input type="checkbox" checked={sumCfg.colFields.includes(i)}
                       onChange={() => setSumCfg((p) => ({
                         ...p,
@@ -1904,10 +1904,12 @@ export default function App() {
               </div>
             </div>
             {sumCfg.values.map((v, idx) => (
-              <div className="modal-row" key={`v${v.field}`}>
+              <div className="modal-row value-agg-row" key={`v${v.field}`}>
                 <label>{idx === 0 ? "聚合方式" : ""}</label>
-                <span className="value-name">{summaryFieldsState[v.field] || `第${v.field + 1}列`}</span>
-                <select value={v.agg} onChange={(e) => setSumCfg((p) => ({
+                <span className="value-name" title={summaryFieldsState[v.field] || `第${v.field + 1}列`}>
+                  {summaryFieldsState[v.field] || `第${v.field + 1}列`}
+                </span>
+                <select className="agg-select" value={v.agg} onChange={(e) => setSumCfg((p) => ({
                   ...p,
                   values: p.values.map((x, k) => k === idx ? { ...x, agg: e.target.value as Agg } : x),
                 }))}>
@@ -1917,23 +1919,23 @@ export default function App() {
             ))}
             <div className="modal-row">
               <label>金额单位</label>
-              <select value={sumCfg.unit} onChange={(e) => setSumCfg((p) => ({ ...p, unit: e.target.value as "yuan" | "wan" | "yi" }))}>
+              <select className="unit-select" value={sumCfg.unit} onChange={(e) => setSumCfg((p) => ({ ...p, unit: e.target.value as "yuan" | "wan" | "yi" }))}>
                 <option value="yuan">元</option>
                 <option value="wan">万元</option>
                 <option value="yi">亿元</option>
               </select>
-              <label className="inline-label">小数位</label>
-              <select value={sumCfg.decimals} onChange={(e) => setSumCfg((p) => ({ ...p, decimals: Number(e.target.value) }))}>
+              <span className="inline-label">小数位</span>
+              <select className="decimal-select" value={sumCfg.decimals} onChange={(e) => setSumCfg((p) => ({ ...p, decimals: Number(e.target.value) }))}>
                 {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
             {sumCfg.values.length > 1 && (
-              <div className="modal-row">
+              <div className="modal-row split-row">
                 <label>多值</label>
-                <label className="pref-check">
+                <label className="pref-check split-check">
                   <input type="checkbox" checked={sumCfg.split}
                     onChange={(e) => setSumCfg((p) => ({ ...p, split: e.target.checked }))} />
-                  拆分为多个汇总表（每个值字段一张）
+                  <span>拆分为多个汇总表（每个值字段一张）</span>
                 </label>
               </div>
             )}
