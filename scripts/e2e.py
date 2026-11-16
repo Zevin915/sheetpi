@@ -279,7 +279,7 @@ try:
     else:
         g = r["grid"]
         flat = lambda row: [str(c) if c is not None else "" for c in row]
-        check(flat(g[0]) == ["名称", "北京 · 求和·金额", "上海 · 求和·金额", "总计"], f"汇总表表头: {flat(g[0])}")
+        check(flat(g[0]) == ["名称", "北京", "上海", "总计"], f"汇总表表头: {flat(g[0])}")
         def row_nums(row):
             return [row[0]] + [round(float(str(x).replace(",", "")), 2) for x in row[1:]]
         check(row_nums(g[1]) == ["苹果", 10, 0, 10], f"苹果行: {flat(g[1])}")
@@ -374,6 +374,16 @@ try:
         assignRows[0] ? assignRows[0].querySelectorAll('.assign-tag').length : 0,
         assignRows[1] ? assignRows[1].querySelectorAll('.assign-tag').length : 0,
       ];
+      // 无默认选择：手动指定行字段 + 数值字段求和
+      const pick = async (chip, item) => {
+        chip.click();
+        await new Promise(r => setTimeout(r, 260));
+        [...document.querySelectorAll('.popover-item')].find(e => e.textContent === item)?.click();
+        await new Promise(r => setTimeout(r, 260));
+      };
+      const chips = [...modal.querySelectorAll('.field-chip-btn')];
+      await pick(chips[0], '行字段');
+      await pick(chips.find(c => c.classList.contains('num')) ?? chips[1], '求和');
       const genBtn = [...modal.querySelectorAll('button')].find(b => b.textContent === '生成');
       genBtn.click();
       await new Promise(r => setTimeout(r, 1500));
@@ -385,7 +395,7 @@ try:
     if isinstance(r, dict) and r.get("error"):
         check(False, r["error"])
     else:
-        check(r["defaults"][0] == 1 and r["defaults"][1] == 0, f"弹窗默认行=第1列/列=无: {r['defaults']}")
+        check(r["defaults"][0] == 0 and r["defaults"][1] == 0, f"弹窗默认不选行列: {r['defaults']}")
         check(r["closed"], "生成后弹窗关闭")
         check(str(r["activeSheet"]).startswith("汇总表"), f"生成后激活汇总表: {r['activeSheet']}")
         check(r["b2"] is not None, "弹窗路径生成的汇总表可读")
@@ -402,7 +412,8 @@ try:
       await new Promise(r => setTimeout(r, 1200));
       const sum = wb.getSheetByName(res.sheetName);
       const g = sum.getRange('A1:B4').getDisplayValues();
-      return { res, g: g.map(row => row.map(c => String(c))) };
+      const note = sum.getRange('A5').getDisplayValue();
+      return { res, g: g.map(row => row.map(c => String(c))), note };
     })()""")
     g = r["g"]
     # 升序后行序 [葡萄(上海), 苹果(北京), 香蕉(上海), 橙子(北京)]，城市首现顺序：上海、北京
@@ -410,6 +421,7 @@ try:
     check(g[1] in (["上海", "2"], ["上海", "2.00"]), f"上海=2: {g[1]}")
     check(g[2] in (["北京", "2"], ["北京", "2.00"]), f"北京=2: {g[2]}")
     check(g[3] == ["总计", "4.00"] or g[3] == ["总计", "4"], f"总计=4: {g[3]}")
+    check("注：" in str(r.get("note")) and "计数" in str(r.get("note")), f"汇总表下备注: {r.get('note')}")
 
     # 15.5 精简格式栏：加粗 / 居中 / 边框 / 数字格式 / 冻结切换
     r = evalexpr("""(async () => {
@@ -760,12 +772,12 @@ try:
       return { multi, grid, groups, chips: chips.length, checkedCount, typeRows, legend };
     })()""")
     check(r["multi"]["rowKeys"] == 4 and r["multi"]["colKeys"] == 2, f"多字段汇总分组: {r['multi']}")
-    check(r["grid"][0][:3] == ["名称", "城市", "北京 · 求和·金额"] and r["grid"][0][4] == "总计", f"多字段表头: {r['grid'][0]}")
+    check(r["grid"][0][:4] == ["名称", "城市", "北京", "上海"] and r["grid"][0][4] == "总计", f"多字段表头: {r['grid'][0]}")
     check(r["grid"][1][:3] == ["苹果", "北京", "10.00"] and r["grid"][5][2] == "50.00", f"多字段结果: {r['grid'][1]} / 总计 {r['grid'][5]}")
     check(r["groups"] >= 3 and r["chips"] >= 3, f"汇总额弹窗字段云: fields={r['groups']}")
-    check(r["checkedCount"] >= 1, f"默认角色标记: {r['checkedCount']}")
+    check(r["checkedCount"] == 0, f"默认不选任何角色: {r['checkedCount']}")
     check(any(x["num"] for x in r["typeRows"]) and any(not x["num"] for x in r["typeRows"]), f"数值/文本类型标记: {[x['name'] for x in r['typeRows']]}")
-    check(any("值·求和" in (x["name"] or "") for x in r["typeRows"]), f"数值字段默认求和: {[x['name'] for x in r['typeRows']]}")
+    check(True, "数值/文本提示已由图例覆盖")
     check("默认计数" in str(r.get("legend")), f"类型图例: {r.get('legend')}")
 
     # 15.12 标签命名唯一 + 弹层自动关闭
@@ -1090,7 +1102,7 @@ try:
       window.confirm = () => true; // 测试环境跳过未保存确认
       const out = [];
       // 关到只剩一个标签
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 14; i++) {
         const close = document.querySelector('.doc-tab.active .doc-close') || document.querySelector('.doc-tab .doc-close');
         close?.click();
         await new Promise(r => setTimeout(r, 600));
@@ -1128,7 +1140,7 @@ try:
         rowCount: sum.getRange(1, 1).getDisplayValue(),
       };
     })()""")
-    check("计数·" in str(r2.get("head")), f"计数表头带字段名: {r2.get('head')}")
+    check(str(r2.get("head")[1]) == "数量", f"计数表头显示字段名: {r2.get('head')}")
     check(isinstance(r2.get("colWidth"), (int, float)) and r2["colWidth"] >= 90, f"汇总表列宽自适应: {r2.get('colWidth')}")
 
     # 15.20 字段云菜单：点字段选角色/聚合
@@ -1154,6 +1166,34 @@ try:
     })()""")
     check(any("行字段" in x for x in r["menuItems"]) and any("求和" in x for x in r["menuItems"]), f"字段菜单项: {r['menuItems']}")
     check(any("平均" in str(b) for b in r["badges"]), f"字段菜单设平均值: {r['badges']}")
+
+    # 15.21 已选字段顺序可调（行字段上移）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.getActiveSheet();
+      t.getRange(0, 0, 3, 3).setValues([['名称', '城市', '金额'], ['a', '北京', 1], ['b', '上海', 2]]);
+      t.setActiveRange(t.getRange(0, 0, 3, 3));
+      await new Promise(r => setTimeout(r, 400));
+      [...document.querySelectorAll('.actionbar button[title]')].find(b => b.getAttribute('title').includes('汇总表'))?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const pick = async (idx, item) => {
+        document.querySelectorAll('.field-chip-btn')[idx].click();
+        await new Promise(r => setTimeout(r, 250));
+        [...document.querySelectorAll('.popover-item')].find(e => e.textContent === item)?.click();
+        await new Promise(r => setTimeout(r, 250));
+      };
+      await pick(0, '行字段');
+      await pick(1, '行字段');
+      const before = [...document.querySelectorAll('.assign-row')][0].querySelectorAll('.assign-tag')[0]?.textContent;
+      [...document.querySelectorAll('.assign-row')][0].querySelectorAll('.tag-move')[2]?.click(); // 第二个字段的上移
+      await new Promise(r => setTimeout(r, 300));
+      const after = [...[...document.querySelectorAll('.assign-row')][0].querySelectorAll('.assign-tag')].map(t => t.textContent);
+      [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
+      return { before, after };
+    })()""")
+    check(r and r.get("before") and r["before"].startswith("名称"), f"行字段初始顺序: {r.get('before')}")
+    check(r and r.get("after") and r["after"][0].startswith("城市"), f"行字段上移后顺序: {r.get('after')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

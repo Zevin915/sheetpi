@@ -176,16 +176,20 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     const grid: any[][] = Array.from({ length: height }, () => Array(width).fill(null));
 
     rowFields.forEach((f, i) => { grid[0][i] = String(headers[f] ?? `字段${i + 1}`); });
+    const fieldShort = (spec: ValueSpec) =>
+      spec.field >= 0 ? String(headers[spec.field] ?? "") : (spec.agg === "count" ? "计数" : "值");
     let c = R;
     if (hasCol) {
       for (let j = 0; j < colKeys.length; j++) {
+        const ck = colKeys[j].join(" / ");
         for (const spec of specs) {
-          grid[0][c++] = `${colKeys[j].join(" / ")} · ${valueLabel(spec)}`;
+          // 单值字段：表头只显示列类别；多值字段才附带字段名（聚合方式放到表下备注）
+          grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldShort(spec)}` : ck;
         }
       }
       grid[0][c] = "总计";
     } else {
-      for (const spec of specs) grid[0][c++] = valueLabel(spec);
+      for (const spec of specs) grid[0][c++] = specs.length > 1 ? fieldShort(spec) : `${fieldShort(spec)}`;
     }
     if (specs.length > 1 && hasCol) grid[0][width - 1] = "总计";
     rowKeys.forEach((combo, i) => combo.forEach((v, f) => { grid[i + 1][f] = v; }));
@@ -220,6 +224,14 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
       const totals: string[] = specs.map((_, k) => `=SUM(${colLetter(R + k)}2:${colLetter(R + k)}${height - 1})`);
       target.getRange(height - 1, R, 1, totals.length).setFormulas([totals]);
     }
+
+    // 表下备注：值字段与聚合、单位、小数位
+    try {
+      const unitLabel = unit === "yuan" ? "元" : unit === "wan" ? "万元" : "亿元";
+      const note = `注：值 ${specs.map((sp) => `${fieldShort(sp)}（${AGG_LABEL[sp.agg]}）`).join("、")}；单位：${unitLabel}；小数位：${decimals}`;
+      const noteCell = target.getRange(height, 0);
+      noteCell.setValue(note).setFontColor("#6b7280");
+    } catch { /* ignore */ }
 
     // 格式化
     try {

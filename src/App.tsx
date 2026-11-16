@@ -1632,7 +1632,6 @@ export default function App() {
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
     setSummaryFieldsState(info.headers);
-    let firstNumeric = -1;
     let typeFlags: boolean[] = [];
     try {
       const api = getAPI() as any;
@@ -1652,22 +1651,40 @@ export default function App() {
           }
           return nonEmpty > 0 && nums / nonEmpty >= 0.8;
         });
-        firstNumeric = typeFlags.findIndex(Boolean);
       }
     } catch { /* ignore */ }
     setSummaryFieldTypes(typeFlags);
     setSumCfg((prev) => ({
       ...prev,
-      rowFields: [0],
+      rowFields: [],
       colFields: [],
-      values: [{ field: firstNumeric >= 0 ? firstNumeric : 0, agg: firstNumeric >= 0 ? "sum" : "count" }],
+      values: [],
       unit: "yuan", decimals: 2, split: false,
     }));
     setShowSummary(true);
   };
 
+  const moveField = (kind: "row" | "col" | "value", index: number, dir: -1 | 1) => {
+    setSumCfg((p) => {
+      if (kind === "value") {
+        const arr = [...p.values];
+        const j = index + dir;
+        if (j < 0 || j >= arr.length) return p;
+        [arr[index], arr[j]] = [arr[j], arr[index]];
+        return { ...p, values: arr };
+      }
+      const key = kind === "row" ? "rowFields" : "colFields";
+      const arr = [...p[key]];
+      const j = index + dir;
+      if (j < 0 || j >= arr.length) return p;
+      [arr[index], arr[j]] = [arr[j], arr[index]];
+      return { ...p, [key]: arr };
+    });
+  };
+
   const onBuildSummary = () => {
     try {
+      if (!sumCfg.rowFields.length) { showToast("请先选择行字段"); return; }
       if (!sumCfg.values.length) { showToast("请至少选择一个值字段"); return; }
       const r: SummaryResult = buildSummary({
         rowFields: sumCfg.rowFields,
@@ -1931,11 +1948,14 @@ export default function App() {
                 <span className="assign-label">行</span>
                 <div className="assign-tags">
                   {sumCfg.rowFields.length === 0 && <span className="assign-empty">未选择</span>}
-                  {sumCfg.rowFields.map((i) => (
-                    <button key={i} className="assign-tag" title="点击移除"
-                      onClick={() => setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i) }))}>
-                      {summaryFieldsState[i] || `第${i + 1}列`} ×
-                    </button>
+                  {sumCfg.rowFields.map((i, idx) => (
+                    <span key={i} className="assign-tag">
+                      {summaryFieldsState[i] || `第${i + 1}列`}
+                      <button className="tag-move" title="上移" onClick={() => moveField("row", idx, -1)}>↑</button>
+                      <button className="tag-move" title="下移" onClick={() => moveField("row", idx, 1)}>↓</button>
+                      <button className="tag-x" title="移除"
+                        onClick={() => setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i) }))}>×</button>
+                    </span>
                   ))}
                 </div>
               </div>
@@ -1943,11 +1963,14 @@ export default function App() {
                 <span className="assign-label">列</span>
                 <div className="assign-tags">
                   {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择（不按列分组）</span>}
-                  {sumCfg.colFields.map((i) => (
-                    <button key={i} className="assign-tag" title="点击移除"
-                      onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>
-                      {summaryFieldsState[i] || `第${i + 1}列`} ×
-                    </button>
+                  {sumCfg.colFields.map((i, idx) => (
+                    <span key={i} className="assign-tag">
+                      {summaryFieldsState[i] || `第${i + 1}列`}
+                      <button className="tag-move" title="上移" onClick={() => moveField("col", idx, -1)}>↑</button>
+                      <button className="tag-move" title="下移" onClick={() => moveField("col", idx, 1)}>↓</button>
+                      <button className="tag-x" title="移除"
+                        onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>×</button>
+                    </span>
                   ))}
                 </div>
               </div>
@@ -1955,10 +1978,12 @@ export default function App() {
                 <span className="assign-label">值</span>
                 <div className="assign-tags">
                   {sumCfg.values.length === 0 && <span className="assign-empty">未选择</span>}
-                  {sumCfg.values.map((v) => (
+                  {sumCfg.values.map((v, idx) => (
                     <span key={v.field} className="assign-tag value-tag">
                       {summaryFieldsState[v.field] || `第${v.field + 1}列`}
                       <span className="tag-agg">{AGG_LABEL[v.agg]}</span>
+                      <button className="tag-move" title="上移" onClick={() => moveField("value", idx, -1)}>↑</button>
+                      <button className="tag-move" title="下移" onClick={() => moveField("value", idx, 1)}>↓</button>
                       <button className="tag-x" title="移除"
                         onClick={() => setSumCfg((p) => ({ ...p, values: p.values.filter((x) => x.field !== v.field) }))}>×</button>
                     </span>

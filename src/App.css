@@ -962,3 +962,16 @@ body { background: var(--bg); }
   white-space: nowrap;
 }
 .field-cloud-hint { margin-top: 8px; font-size: 11.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
+
+/* 汇总弹窗：上移 + 排序按钮 + 类型配色 */
+.summary-mask { align-items: flex-start !important; padding-top: 6vh; }
+.assign-tag { cursor: default; }
+.tag-move {
+  border: none; background: transparent; color: var(--text-3);
+  cursor: pointer; font-size: 11px; padding: 0 1px; line-height: 1;
+}
+.tag-move:hover { color: var(--brand-strong); }
+.field-chip-btn.num { color: #b42318; background: #fff1ec; border-color: rgba(217, 72, 15, .35); }
+.field-chip-btn.txt { color: #1f57e8; background: #eef4ff; border-color: rgba(47,107,255,.3); }
+.type-dot.num { background: #d9480f; }
+.type-dot.txt { background: #2f6bff; }
