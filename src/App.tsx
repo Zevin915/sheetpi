@@ -4,7 +4,7 @@ import { initUniver, getAPI } from "./univer";
 import {
   openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
-  saveBackup, getBackup, clearBackup,
+  saveBackup, getBackup, clearBackup, saveSession, loadSession,
 } from "./files";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
@@ -1188,6 +1188,36 @@ export default function App() {
 
   const refreshRecents = useCallback(() => { listRecents().then(setRecents).catch(() => {}); }, []);
 
+  /** 把当前打开的标签保存到 IndexedDB，刷新后恢复 */
+  const persistSession = useCallback(async () => {
+    try {
+      if (!sessionReadyRef.current) return;
+      if (!docsRef.current.length) return;
+      const activeSnap = await getSnapshot();
+      const activeKey = activeKeyRef.current;
+      const list = docsRef.current.map((d) => {
+        const snap = d.key === activeKey && activeSnap ? activeSnap : d.snapshot;
+        return { name: d.name, ref: d.ref, snapshot: snap, dirty: d.key === activeKey ? dirtyRef.current : d.dirty };
+      });
+      const activeName = docsRef.current.find((d) => d.key === activeKey)?.name;
+      // 快照过大时跳过（避免拖慢 IndexedDB）
+      try { await saveSession(list, activeName); } catch { /* ignore */ }
+    } catch { /* ignore */ }
+  }, [getSnapshot]);
+
+  const lastPersistRef = useRef(0);
+  const sessionReadyRef = useRef(false);
+  useEffect(() => {
+    if (!initedRef.current) return;
+    const t = window.setTimeout(() => {
+      const now = Date.now();
+      if (now - lastPersistRef.current < 4000) return;
+      lastPersistRef.current = now;
+      void persistSession();
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [docs, activeKey, groupVersion, persistSession]);
+
   /* 初始化 Univer */
   useEffect(() => {
     if (initedRef.current || !containerRef.current) return;
@@ -1195,6 +1225,26 @@ export default function App() {
     const api = initUniver(containerRef.current);
     markLoading();
     api.createWorkbook(blankSnapshot());
+
+    // 刷新后恢复上次打开的标签
+    loadSession().then((sess) => {
+      sessionReadyRef.current = true;
+      if (!sess?.docs?.length) return;
+      const restored: Doc[] = sess.docs
+        .filter((x) => x?.snapshot)
+        .map((x) => ({
+          key: docKeyFor(x.ref),
+          name: x.name,
+          ref: x.ref ?? null,
+          snapshot: x.snapshot,
+          dirty: !!x.dirty,
+        }));
+      if (!restored.length) return;
+      syncDocs(restored);
+      const target = restored.find((d) => d.name === sess.activeName) ?? restored[0];
+      applyDoc(target);
+      showToast(`已恢复上次打开的 ${restored.length} 个文件`);
+    }).catch(() => { sessionReadyRef.current = true; });
     refreshRecents();
     getBackup().then((b) => { if (b) setBackupOffer({ name: b.name, ts: b.ts }); }).catch(() => {});
 

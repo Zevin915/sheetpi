@@ -34,11 +34,12 @@ function extFilter() {
 
 function idb(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
-    const req = indexedDB.open("sheetx", 2);
+    const req = indexedDB.open("sheetx", 3);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains("recents")) db.createObjectStore("recents", { keyPath: "name" });
       if (!db.objectStoreNames.contains("backups")) db.createObjectStore("backups");
+      if (!db.objectStoreNames.contains("session")) db.createObjectStore("session");
     };
     req.onsuccess = () => res(req.result);
     req.onerror = () => rej(req.error);
@@ -64,6 +65,34 @@ export async function addRecent(name: string, ref: FileRef) {
 export async function removeRecent(name: string) {
   const db = await idb();
   db.transaction("recents", "readwrite").objectStore("recents").delete(name);
+}
+
+/* ---------- 会话恢复（刷新后自动恢复打开的标签） ---------- */
+
+export interface SessionDoc { name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; }
+
+export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<void> {
+  const db = await idb();
+  await new Promise<void>((res, rej) => {
+    const req = db.transaction("session", "readwrite").objectStore("session")
+      .put({ docs: docs.slice(0, 5), activeName, ts: Date.now() }, "open");
+    req.onsuccess = () => res();
+    req.onerror = () => rej(req.error);
+  });
+}
+
+export async function loadSession(): Promise<{ docs: SessionDoc[]; activeName?: string } | null> {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const req = db.transaction("session").objectStore("session").get("open");
+    req.onsuccess = () => res((req.result as any) ?? null);
+    req.onerror = () => rej(req.error);
+  });
+}
+
+export async function clearSession(): Promise<void> {
+  const db = await idb();
+  db.transaction("session", "readwrite").objectStore("session").delete("open");
 }
 
 /* ---------- 崩溃恢复备份 ---------- */

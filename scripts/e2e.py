@@ -1215,6 +1215,24 @@ try:
     check(r["toast"] == "只支持 .xlsx / .csv 文件", f"非表格文件提示: {r['toast']!r}")
     check(r["a1"] == "名字", "非表格文件不影响当前内容")
 
+    # 19. 刷新恢复会话：重载页面后标签自动回来
+    before = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const docs = S.docs().map(d => d.name);
+      await new Promise(r => setTimeout(r, 5000)); // 等会话落盘
+      return docs;
+    })()""")
+    send("Page.reload", {"ignoreCache": True})
+    time.sleep(9)
+    after = evalexpr("""(() => ({
+      tabs: [...document.querySelectorAll('.doc-tab .doc-name')].map(n => n.textContent.trim()),
+      count: window.__SHEETX__?.api?.getActiveWorkbook ? 1 : 0,
+      status: document.querySelector('.status')?.textContent ?? '',
+    }))()""")
+    check(isinstance(after, dict) and len(after.get("tabs") or []) == len(before or []), f"刷新恢复标签数: {len(before or [])} -> {len(after.get('tabs') or [])}")
+    check(isinstance(after, dict) and set(before or []) <= set(after.get("tabs") or []), f"刷新恢复标签名: {after.get('tabs')}")
+    check(isinstance(after, dict) and bool(after.get("count")), "刷新后工作簿可继续编辑")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64
