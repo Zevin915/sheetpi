@@ -645,7 +645,7 @@ try:
     })()""")
     check(bool(r["merged"]) and bool(r["unmerged"]), "合并按钮可切换为拆分")
     check(bool(r["borderAdded"]) and bool(r["borderCleared"]), "边框按钮可加可清")
-    check(r["freezeItems"] == ["冻结首行", "冻结首列", "冻结到当前行", "取消冻结"], f"冻结菜单项: {r['freezeItems']}")
+    check(all(k in r["freezeItems"] for k in ["冻结首行", "冻结首列", "冻结到当前行", "冻结到当前列", "冻结到当前行和列", "取消冻结"]), f"冻结菜单项: {r['freezeItems']}")
     check(r.get("frozenCol") == 0, f"冻结首列生效: {r.get('frozenCol')}")
     check(r.get("swatches", 0) >= 20, f"预设色板: {r.get('swatches')} 色")
     check(str(r.get("fontColor")).lower().endswith("e5484d"), f"色板应用字体色: {r.get('fontColor')}")
@@ -877,6 +877,65 @@ try:
     check(r["beautifyOff"] is None, f"再点还原表头: {r['beautifyOff']}")
     check(r["swatches"] == 25 and r["bgNone"] is None, f"背景色“无”生效: {r['swatches']} / {r['bgNone']}")
     check(bool(r["expanded"]) and bool(r["collapsed"]), f"公式栏展开/收起: {r['expanded']}/{r['collapsed']}")
+
+    # 15.15 冻结到当前列/行列 + 数据分组（持久分组，可折叠/展开/删除）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      const openFreeze = () => {
+        const b = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('冻结'));
+        b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      };
+      const item = (t) => [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes(t));
+      sheet.setActiveRange(sheet.getRange(2, 2));
+      await new Promise(r => setTimeout(r, 300));
+      openFreeze(); await new Promise(r => setTimeout(r, 350));
+      out.freezeItems = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
+      item('当前列')?.click(); await new Promise(r => setTimeout(r, 500));
+      out.col = sheet.getFrozenColumnRange?.();
+      openFreeze(); await new Promise(r => setTimeout(r, 300));
+      item('当前行和列')?.click(); await new Promise(r => setTimeout(r, 500));
+      out.rows = sheet.getFrozenRowRange?.();
+      out.cols = sheet.getFrozenColumnRange?.();
+      // 建立行分组并折叠
+      sheet.setActiveRange(sheet.getRange(1, 0, 3, 1));
+      await new Promise(r => setTimeout(r, 300));
+      const openGroup = () => {
+        const b = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('分组'));
+        b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      };
+      openGroup(); await new Promise(r => setTimeout(r, 350));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('新建行分组'))?.click();
+      await new Promise(r => setTimeout(r, 700));
+      const snap1 = await S.api.getActiveWorkbook().save();
+      const sh1 = Array.isArray(snap1.sheets) ? snap1.sheets[0] : Object.values(snap1.sheets)[0];
+      out.collapsedHidden = [1, 2, 3].map(r => sh1.rowData?.[r]?.hd === 1);
+      // 菜单里能看到分组（已折叠）
+      openGroup(); await new Promise(r => setTimeout(r, 350));
+      out.menu1 = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
+      [...document.querySelectorAll('.group-toggle')][0]?.click();
+      await new Promise(r => setTimeout(r, 700));
+      const snap2 = await S.api.getActiveWorkbook().save();
+      const sh2 = Array.isArray(snap2.sheets) ? snap2.sheets[0] : Object.values(snap2.sheets)[0];
+      out.expandedShown = [1, 2, 3].map(r => (sh2.rowData?.[r]?.hd === 1) === false);
+      // 再折叠 → 删除分组
+      openGroup(); await new Promise(r => setTimeout(r, 350));
+      [...document.querySelectorAll('.group-toggle')][0]?.click();
+      await new Promise(r => setTimeout(r, 600));
+      openGroup(); await new Promise(r => setTimeout(r, 350));
+      [...document.querySelectorAll('.group-del')][0]?.click();
+      await new Promise(r => setTimeout(r, 700));
+      openGroup(); await new Promise(r => setTimeout(r, 350));
+      out.groupsAfterDelete = document.querySelectorAll('.group-toggle').length;
+      return out;
+    })()""")
+    check(all(k in r["freezeItems"] for k in ["冻结到当前列", "冻结到当前行和列"]), f"冻结菜单新增项: {r['freezeItems']}")
+    check(r.get("col") and r["col"]["endColumn"] == 1, f"冻结到当前列: {r.get('col')}")
+    check(r.get("rows") and r["rows"]["endRow"] == 1 and r.get("cols") and r["cols"]["endColumn"] == 1, f"冻结到当前行列: {r.get('rows')} / {r.get('cols')}")
+    check(r["collapsedHidden"] == [True, True, True], f"新建分组并折叠: {r['collapsedHidden']}")
+    check(any("已折叠" in x for x in r["menu1"]), f"分组列表显示: {r['menu1']}")
+    check(r["expandedShown"] == [True, True, True], f"分组展开恢复: {r['expandedShown']}")
+    check(r.get("groupsAfterDelete") == 0, f"删除分组: {r.get('groupsAfterDelete')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

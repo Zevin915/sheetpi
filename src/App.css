@@ -734,3 +734,12 @@ body { background: var(--bg); }
 }
 .settings-foot button:hover { background: var(--surface-3); }
 .settings-foot button.primary { background: var(--brand); color: #fff; }
+
+/* 分组列表行 */
+.group-row { display: flex; align-items: center; }
+.group-row .group-toggle { flex: 1; }
+.group-del {
+  border: none; background: transparent; color: var(--text-3);
+  width: 26px; height: 26px; border-radius: 6px; cursor: pointer;
+}
+.group-del:hover { background: rgba(229,72,77,.1); color: var(--danger); }

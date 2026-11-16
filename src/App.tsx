@@ -168,6 +168,9 @@ const ICONS: Record<string, ReactElement> = {
   painter: (
     <svg viewBox="0 0 24 24"><path d="M14.5 3.5 20.5 9.5 12 18H6v-6z" /><path d="M13 5 19 11" /><path d="M4 21c2-2 2-4 0-6" /></svg>
   ),
+  group: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><line x1="7" y1="4" x2="7" y2="20" /><polyline points="12 12 15 12 15 15" /><polyline points="18 12 15 12 15 9" /></svg>
+  ),
   gear: (
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
   ),
@@ -216,6 +219,7 @@ const FEATURE_GROUPS = [
       { key: "beautify", label: "一键美化表头" },
       { key: "filter", label: "筛选" },
       { key: "freeze", label: "冻结窗格" },
+      { key: "group", label: "数据分组（折叠/展开）" },
       { key: "text2num", label: "文本转数值" },
       { key: "sort", label: "升序 / 降序" },
       { key: "summary", label: "汇总表" },
@@ -317,11 +321,12 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const [autoSave, setAutoSave] = useState(canWriteBack);
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align";
+  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group";
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => setPop(null);
   const painterRef = useRef<any>(null);
+  const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean }[]>>({});
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -489,7 +494,7 @@ export default function App() {
   });
 
   /** 冻结：首行/首列/到当前行/取消 */
-  const freeze = (kind: "row" | "col" | "here" | "none") => {
+  const freeze = (kind: "row" | "col" | "here" | "colHere" | "bothHere" | "none") => {
     closePop();
     const api = getAPI() as any;
     const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
@@ -502,6 +507,18 @@ export default function App() {
         const row = ir?.startRow ?? 0;
         sheet.setFrozenRows?.(row);
         showToast(row > 0 ? `已冻结前 ${row} 行` : "当前在第 1 行，无冻结效果");
+      } else if (kind === "colHere") {
+        const ir = activeRange()?.getRange?.();
+        const col = ir?.startColumn ?? 0;
+        sheet.setFrozenColumns?.(col);
+        showToast(col > 0 ? `已冻结前 ${col} 列` : "当前在第 1 列，无冻结效果");
+      } else if (kind === "bothHere") {
+        const ir = activeRange()?.getRange?.();
+        const row = ir?.startRow ?? 0;
+        const col = ir?.startColumn ?? 0;
+        sheet.setFrozenRows?.(row);
+        sheet.setFrozenColumns?.(col);
+        showToast(`已冻结前 ${row} 行 / 前 ${col} 列`);
       } else {
         sheet.setFrozenRows?.(0);
         sheet.setFrozenColumns?.(0);
@@ -747,6 +764,81 @@ export default function App() {
     } catch (e: any) { showToast("格式刷失败：" + (e?.message ?? e)); }
     setPainterOn(false); painterRef.current = null;
     return true;
+  };
+
+  /** 数据分组：分组定义持久保存，可反复折叠/展开（折叠期间该组行/列不显示） */
+  type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean };
+  const groupsOf = (): Group[] => groupsRef.current[activeKeyRef.current] ?? [];
+  const saveGroups = (list: Group[]) => {
+    groupsRef.current[activeKeyRef.current] = list;
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+  };
+  const applyGroupVisibility = (g: Group, collapsed: boolean) => {
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    if (!sheet) return;
+    if (g.kind === "row") {
+      if (collapsed) sheet.hideRows(g.start, g.count); else sheet.showRows(g.start, g.count);
+    } else {
+      if (collapsed) sheet.hideColumns(g.start, g.count); else sheet.showColumns(g.start, g.count);
+    }
+  };
+  const createGroup = (kind: "row" | "col") => {
+    closePop();
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    const ir = activeRange()?.getRange?.();
+    if (!sheet || !ir) return showToast("请先选择行或列");
+    try {
+      const list = [...groupsOf()];
+      if (kind === "row") {
+        const count = ir.endRow - ir.startRow + 1;
+        const g: Group = { id: `r${Date.now()}`, kind, start: ir.startRow, count,
+          label: `第 ${ir.startRow + 1}-${ir.endRow + 1} 行`, collapsed: true };
+        sheet.hideRows(g.start, g.count);
+        list.push(g);
+        showToast(`已建立分组 ${g.label} 并折叠`);
+      } else {
+        const count = ir.endColumn - ir.startColumn + 1;
+        const g: Group = { id: `c${Date.now()}`, kind, start: ir.startColumn, count,
+          label: `${colLetter(ir.startColumn)}-${colLetter(ir.endColumn)} 列`, collapsed: true };
+        sheet.hideColumns(g.start, g.count);
+        list.push(g);
+        showToast(`已建立分组 ${g.label} 并折叠`);
+      }
+      saveGroups(list);
+    } catch (e: any) { showToast("分组失败：" + (e?.message ?? e)); }
+  };
+  const toggleGroup = (id: string) => {
+    closePop();
+    const list = groupsOf();
+    const g = list.find((x) => x.id === id);
+    if (!g) return;
+    try {
+      applyGroupVisibility(g, !g.collapsed);
+      g.collapsed = !g.collapsed;
+      saveGroups([...list]);
+      showToast(g.collapsed ? `已折叠 ${g.label}` : `已展开 ${g.label}`);
+    } catch (e: any) { showToast("操作失败：" + (e?.message ?? e)); }
+  };
+  const removeGroup = (id: string) => {
+    closePop();
+    const list = groupsOf();
+    const g = list.find((x) => x.id === id);
+    if (!g) return;
+    try {
+      if (g.collapsed) applyGroupVisibility(g, false);
+      saveGroups(list.filter((x) => x.id !== id));
+      showToast(`已删除分组 ${g.label}`);
+    } catch (e: any) { showToast("删除失败：" + (e?.message ?? e)); }
+  };
+  const expandAllGroups = () => {
+    closePop();
+    try {
+      groupsOf().forEach((g) => { if (g.collapsed) { applyGroupVisibility(g, false); g.collapsed = false; } });
+      saveGroups([...groupsOf()]);
+      showToast("已展开所有分组");
+    } catch (e: any) { showToast("展开失败：" + (e?.message ?? e)); }
   };
 
   /** 预设色板 */
@@ -1469,6 +1561,11 @@ export default function App() {
             onMouseEnter={(e) => openPop("freeze", e.currentTarget)}
             onClick={(e) => (pop?.kind === "freeze" ? closePop() : openPop("freeze", e.currentTarget))}><Icon name="freeze" /></button>
         )}
+        {has("group") && (
+          <button className="fb-btn" title="分组：折叠/展开选中行列"
+            onMouseEnter={(e) => openPop("group", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
+        )}
       </div>}
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
@@ -1799,6 +1896,8 @@ export default function App() {
           <button className="popover-item" onClick={() => freeze("row")}>冻结首行</button>
           <button className="popover-item" onClick={() => freeze("col")}>冻结首列</button>
           <button className="popover-item" onClick={() => freeze("here")}>冻结到当前行</button>
+          <button className="popover-item" onClick={() => freeze("colHere")}>冻结到当前列</button>
+          <button className="popover-item" onClick={() => freeze("bothHere")}>冻结到当前行和列</button>
           <button className="popover-item" onClick={() => freeze("none")}>取消冻结</button>
         </Popover>
       )}
@@ -1809,6 +1908,24 @@ export default function App() {
           <button className="popover-item" onClick={() => clearSelection("content")}>清除内容</button>
           <button className="popover-item" onClick={() => clearSelection("format")}>清除格式</button>
           <button className="popover-item" onClick={() => clearSelection("all")}>全部清除</button>
+        </Popover>
+      )}
+
+      {pop && pop.kind === "group" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={230}>
+          <div className="popover-title">数据分组</div>
+          <button className="popover-item" onClick={() => createGroup("row")}>新建行分组（选中行）</button>
+          <button className="popover-item" onClick={() => createGroup("col")}>新建列分组（选中列）</button>
+          {groupsOf().length > 0 && <button className="popover-item" onClick={expandAllGroups}>展开全部分组</button>}
+          {groupsOf().length > 0 && <div className="popover-title">分组列表</div>}
+          {groupsOf().map((g) => (
+            <div key={g.id} className="group-row">
+              <button className="popover-item group-toggle" onClick={() => toggleGroup(g.id)}>
+                {g.collapsed ? "▸" : "▾"} {g.label}{g.collapsed ? "（已折叠）" : ""}
+              </button>
+              <button className="group-del" title="删除分组" onClick={() => removeGroup(g.id)}>×</button>
+            </div>
+          ))}
         </Popover>
       )}
 
