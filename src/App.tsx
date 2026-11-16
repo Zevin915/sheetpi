@@ -1432,7 +1432,7 @@ export default function App() {
         <button className="fb-color" title="字体颜色"
           onMouseEnter={(e) => openPop("color", e.currentTarget)}
           onClick={(e) => (pop?.kind === "color" ? closePop() : openPop("color", e.currentTarget))}>
-          <span className="fb-color-a" style={{ color: fmt.color }}>A</span>
+          <span className="fb-color-a">A</span>
           <span className="fb-color-bar" style={{ background: fmt.color }} />
         </button>
         <button className="fb-color" title="背景色"
