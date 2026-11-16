@@ -981,7 +981,7 @@ body { background: var(--bg); }
 /* 透视布局预览 */
 .pivot-preview {
   display: grid;
-  grid-template-columns: 104px 1fr;
+  grid-template-columns: minmax(150px, 42%) 1fr;
   border: 1px solid var(--border);
   border-radius: 10px;
   overflow: hidden;
@@ -1007,3 +1007,8 @@ body { background: var(--bg); }
   font-size: 11px; color: var(--text-3);
 }
 .pv-value { background: var(--surface); }
+/* 预览区里的字段标签完整显示，不省略 */
+.pivot-preview .assign-tag {
+  max-width: 100%; white-space: normal; text-align: left; line-height: 1.45;
+  overflow: visible; text-overflow: clip;
+}
