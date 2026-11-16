@@ -69,7 +69,12 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
   const leaveTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    const onScroll = () => onClose();
+    const onScroll = (e: Event) => {
+      // 弹层内部列表滚动不关闭弹层，只有外部页面滚动才关闭
+      const t = e.target as Node | null;
+      if (menuRef.current && t && menuRef.current.contains(t)) return;
+      onClose();
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", onScroll);
@@ -120,6 +125,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
     <div
       ref={menuRef}
       className="popover"
+      onWheel={(e) => e.stopPropagation()}
       style={{ top: pos.top, left: pos.left, width }}
       onMouseEnter={() => window.clearTimeout(leaveTimer.current)}
       onMouseLeave={() => {

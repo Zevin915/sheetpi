@@ -1076,3 +1076,7 @@ body { background: var(--bg); }
 .sheet-mgr-actions button.danger { color: var(--danger); }
 .sheet-mgr-actions button.danger:hover { border-color: var(--danger); background: rgba(229,72,77,.08); }
 .sheet-mgr-hint { font-size: 11px; color: var(--text-3); margin-top: 6px; line-height: 1.4; }
+
+/* 弹层内部滚动不穿透到表格 */
+.popover { overscroll-behavior: contain; }
+.sheet-mgr-list { overscroll-behavior: contain; }

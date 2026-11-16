@@ -1350,6 +1350,29 @@ try:
     check(r.get("shown") == [0, 0], f"批量取消隐藏: {r.get('shown')}")
     check("管理A" not in (r.get("sheets") or []) and "管理B" not in (r.get("sheets") or []), f"批量删除: {r.get('sheets')}")
 
+    # 15.27 工作表弹层内部滚动：列表可滚、弹层不消失、页面不跟着滚
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      for (let i = 0; i < 14; i++) wb.insertSheet('滚动测试' + i);
+      await new Promise(r => setTimeout(r, 700));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('管理工作表'))?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const list = document.querySelector('.sheet-mgr-list');
+      const rect = list?.getBoundingClientRect();
+      return { open: !!document.querySelector('.sheet-mgr-row'), rows: document.querySelectorAll('.sheet-mgr-row').length,
+               x: rect ? rect.x + rect.width / 2 : 0, y: rect ? rect.y + 40 : 0, h: list?.clientHeight, sh: list?.scrollHeight };
+    })()""")
+    check(r.get("open") and r.get("sh", 0) > r.get("h", 0), f"工作表列表可溢出: {r.get('rows')} 行 / {r.get('sh')}>{r.get('h')}")
+    send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": r["x"], "y": r["y"], "deltaX": 0, "deltaY": 200})
+    time.sleep(0.7)
+    r2 = evalexpr("""(() => {
+      const list = document.querySelector('.sheet-mgr-list');
+      return { open: !!document.querySelector('.sheet-mgr-row'), top: list?.scrollTop ?? 0, win: window.scrollY };
+    })()""")
+    check(r2.get("top", 0) > 0, f"列表内部滚动: {r2.get('top')}")
+    check(r2.get("open"), "滚动时工作表弹层不消失")
+    check(r2.get("win") == 0, f"滚动不穿透页面: {r2.get('win')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
