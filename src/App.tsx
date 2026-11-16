@@ -496,6 +496,8 @@ export default function App() {
     hAlign: "general", vAlign: "bottom", wrap: false,
   });
   const [summaryFieldsState, setSummaryFieldsState] = useState<string[] | null>(null);
+  const [summaryFieldTypes, setSummaryFieldTypes] = useState<boolean[]>([]);
+  const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   const [sumCfg, setSumCfg] = useState<{
     rowFields: number[]; colFields: number[];
     values: { field: number; agg: Agg }[];
@@ -1581,6 +1583,7 @@ export default function App() {
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
     setSummaryFieldsState(info.headers);
     let firstNumeric = -1;
+    let typeFlags: boolean[] = [];
     try {
       const api = getAPI() as any;
       const sheet = api.getActiveWorkbook().getActiveSheet();
@@ -1588,11 +1591,21 @@ export default function App() {
       const range = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       const values = range?.getValues?.();
       if (Array.isArray(values) && values.length > 1) {
-        for (let c = 0; c < info.headers.length; c++) {
-          if (values.slice(1).some((row: any[]) => typeof (row[c]?.v ?? row[c]) === "number")) { firstNumeric = c; break; }
-        }
+        const body = values.slice(1);
+        typeFlags = info.headers.map((_, c) => {
+          let nums = 0, nonEmpty = 0;
+          for (const row of body) {
+            const v = row[c]?.v ?? row[c];
+            if (v === null || v === undefined || v === "") continue;
+            nonEmpty++;
+            if (typeof v === "number" || (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)))) nums++;
+          }
+          return nonEmpty > 0 && nums / nonEmpty >= 0.8;
+        });
+        firstNumeric = typeFlags.findIndex(Boolean);
       }
     } catch { /* ignore */ }
+    setSummaryFieldTypes(typeFlags);
     setSumCfg((prev) => ({
       ...prev,
       rowFields: [0],
@@ -1863,75 +1876,73 @@ export default function App() {
           <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">生成汇总表</div>
             <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
-            <div className="modal-row modal-row-top">
-              <label>行字段</label>
-              <div className="field-chips">
-                {summaryFieldsState.map((h, i) => (
-                  <label key={i} className={"field-chip" + (sumCfg.rowFields.includes(i) ? " on" : "")} title={h || `第${i + 1}列`}>
-                    <input type="checkbox" checked={sumCfg.rowFields.includes(i)}
-                      onChange={() => setSumCfg((p) => ({
-                        ...p,
-                        rowFields: p.rowFields.includes(i)
-                          ? p.rowFields.filter((x) => x !== i)
-                          : [...p.rowFields, i].sort((a, b) => a - b),
-                      }))} />
-                    {h || `第${i + 1}列`}
-                  </label>
-                ))}
+            <div className="assign-summary">
+              <div className="assign-row">
+                <span className="assign-label">行</span>
+                <div className="assign-tags">
+                  {sumCfg.rowFields.length === 0 && <span className="assign-empty">未选择</span>}
+                  {sumCfg.rowFields.map((i) => (
+                    <button key={i} className="assign-tag" title="点击移除"
+                      onClick={() => setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i) }))}>
+                      {summaryFieldsState[i] || `第${i + 1}列`} ×
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="assign-row">
+                <span className="assign-label">列</span>
+                <div className="assign-tags">
+                  {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择（不按列分组）</span>}
+                  {sumCfg.colFields.map((i) => (
+                    <button key={i} className="assign-tag" title="点击移除"
+                      onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>
+                      {summaryFieldsState[i] || `第${i + 1}列`} ×
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="assign-row">
+                <span className="assign-label">值</span>
+                <div className="assign-tags">
+                  {sumCfg.values.length === 0 && <span className="assign-empty">未选择</span>}
+                  {sumCfg.values.map((v) => (
+                    <span key={v.field} className="assign-tag value-tag">
+                      {summaryFieldsState[v.field] || `第${v.field + 1}列`}
+                      <span className="tag-agg">{AGG_LABEL[v.agg]}</span>
+                      <button className="tag-x" title="移除"
+                        onClick={() => setSumCfg((p) => ({ ...p, values: p.values.filter((x) => x.field !== v.field) }))}>×</button>
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
-            <div className="modal-row modal-row-top">
-              <label>列字段</label>
-              <div className="field-chips">
-                {summaryFieldsState.map((h, i) => (
-                  <label key={i} className={"field-chip" + (sumCfg.colFields.includes(i) ? " on" : "")} title={h || `第${i + 1}列`}>
-                    <input type="checkbox" checked={sumCfg.colFields.includes(i)}
-                      onChange={() => setSumCfg((p) => ({
-                        ...p,
-                        colFields: p.colFields.includes(i)
-                          ? p.colFields.filter((x) => x !== i)
-                          : [...p.colFields, i].sort((a, b) => a - b),
-                      }))} />
-                    {h || `第${i + 1}列`}
-                  </label>
-                ))}
-                <span className="field-hint">都不选 = 不按列分组</span>
-              </div>
-            </div>
-            <div className="modal-row modal-row-top">
-              <label>值字段</label>
-              <div className="field-chips">
+
+            <div className="field-cloud">
+              <div className="field-cloud-title">字段（点击选择角色）</div>
+              <div className="field-cloud-chips">
                 {summaryFieldsState.map((h, i) => {
-                  const on = sumCfg.values.some((v) => v.field === i);
+                  const isNum = !!summaryFieldTypes[i];
+                  const v = sumCfg.values.find((x) => x.field === i);
+                  const badges = [
+                    sumCfg.rowFields.includes(i) ? "行" : "",
+                    sumCfg.colFields.includes(i) ? "列" : "",
+                    v ? `值·${AGG_LABEL[v.agg]}` : "",
+                  ].filter(Boolean);
                   return (
-                    <label key={i} className={"field-chip" + (on ? " on" : "")} title={h || `第${i + 1}列`}>
-                      <input type="checkbox" checked={on}
-                        onChange={() => setSumCfg((p) => ({
-                          ...p,
-                          values: on
-                            ? p.values.filter((v) => v.field !== i)
-                            : [...p.values, { field: i, agg: "sum" as Agg }],
-                        }))} />
+                    <button key={i}
+                      className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
+                      title={h || `第${i + 1}列`}
+                      onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
                       {h || `第${i + 1}列`}
-                    </label>
+                      {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
+                    </button>
                   );
                 })}
               </div>
-            </div>
-            {sumCfg.values.map((v, idx) => (
-              <div className="modal-row value-agg-row" key={`v${v.field}`}>
-                <label>{idx === 0 ? "聚合方式" : ""}</label>
-                <span className="value-name" title={summaryFieldsState[v.field] || `第${v.field + 1}列`}>
-                  {summaryFieldsState[v.field] || `第${v.field + 1}列`}
-                </span>
-                <select className="agg-select" value={v.agg} onChange={(e) => setSumCfg((p) => ({
-                  ...p,
-                  values: p.values.map((x, k) => k === idx ? { ...x, agg: e.target.value as Agg } : x),
-                }))}>
-                  {(Object.keys(AGG_LABEL) as Agg[]).map((a) => <option key={a} value={a}>{AGG_LABEL[a]}</option>)}
-                </select>
+              <div className="field-cloud-hint">
+                <span className="type-dot num" /> 数值型（默认求和）　<span className="type-dot txt" /> 文本型（默认计数）
               </div>
-            ))}
+            </div>
             <div className="modal-row">
               <label>金额单位</label>
               <select className="unit-select" value={sumCfg.unit} onChange={(e) => setSumCfg((p) => ({ ...p, unit: e.target.value as "yuan" | "wan" | "yi" }))}>
@@ -1960,6 +1971,39 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {fieldMenu && (
+        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170}>
+          <div className="popover-title">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
+          {([
+            ["行字段", () => {
+              const i = fieldMenu.index;
+              setSumCfg((p) => ({ ...p, rowFields: p.rowFields.includes(i) ? p.rowFields.filter((x) => x !== i) : [...p.rowFields, i].sort((a, b) => a - b) }));
+            }],
+            ["列字段", () => {
+              const i = fieldMenu.index;
+              setSumCfg((p) => ({ ...p, colFields: p.colFields.includes(i) ? p.colFields.filter((x) => x !== i) : [...p.colFields, i].sort((a, b) => a - b) }));
+            }],
+          ] as [string, () => void][]).map(([label, fn]) => (
+            <button key={label} className="popover-item" onClick={() => { fn(); setFieldMenu(null); }}>{label}</button>
+          ))}
+          <div className="popover-title">作为值</div>
+          {(Object.keys(AGG_LABEL) as Agg[]).map((a) => (
+            <button key={a} className="popover-item" onClick={() => {
+              const i = fieldMenu.index;
+              setSumCfg((p) => ({ ...p, values: [...p.values.filter((x) => x.field !== i), { field: i, agg: a }] }));
+              setFieldMenu(null);
+            }}>
+              {AGG_LABEL[a]}{sumCfg.values.find((x) => x.field === fieldMenu.index)?.agg === a ? " ✓" : ""}
+            </button>
+          ))}
+          <button className="popover-item" onClick={() => {
+            const i = fieldMenu.index;
+            setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i), colFields: p.colFields.filter((x) => x !== i), values: p.values.filter((x) => x.field !== i) }));
+            setFieldMenu(null);
+          }}>清除该字段</button>
+        </Popover>
       )}
 
       {showSettings && (

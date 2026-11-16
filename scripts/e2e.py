@@ -369,10 +369,10 @@ try:
       await new Promise(r => setTimeout(r, 300));
       const modal = document.querySelector('.modal');
       if (!modal) return { error: '弹窗未出现' };
-      const groups = [...modal.querySelectorAll('.field-chips')];
+      const assignRows = [...modal.querySelectorAll('.assign-row')];
       const defaults = [
-        groups[0] ? [...groups[0].querySelectorAll('.field-chip')].filter(c => c.classList.contains('on')).length : 0,
-        groups[1] ? [...groups[1].querySelectorAll('.field-chip')].filter(c => c.classList.contains('on')).length : 0,
+        assignRows[0] ? assignRows[0].querySelectorAll('.assign-tag').length : 0,
+        assignRows[1] ? assignRows[1].querySelectorAll('.assign-tag').length : 0,
       ];
       const genBtn = [...modal.querySelectorAll('button')].find(b => b.textContent === '生成');
       genBtn.click();
@@ -747,17 +747,26 @@ try:
       await new Promise(r => setTimeout(r, 700));
       [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('汇总表'))?.click();
       await new Promise(r => setTimeout(r, 500));
-      const chips = [...document.querySelectorAll('.modal .field-chip')];
-      const groups = document.querySelectorAll('.modal .field-chips').length;
-      const checkedCount = chips.filter(c => c.classList.contains('on')).length;
+      const fieldBtns = [...document.querySelectorAll('.modal .field-chip-btn')];
+      const badges = [...document.querySelectorAll('.modal .chip-badges')];
+      const checkedCount = badges.length;
+      const chips = fieldBtns; const groups = fieldBtns.length;
+      const typeRows = fieldBtns.map((el) => ({
+        name: el.textContent,
+        num: el.classList.contains('num'),
+      }));
+      const legend = document.querySelector('.field-cloud-hint')?.textContent ?? '';
       [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
-      return { multi, grid, groups, chips: chips.length, checkedCount };
+      return { multi, grid, groups, chips: chips.length, checkedCount, typeRows, legend };
     })()""")
     check(r["multi"]["rowKeys"] == 4 and r["multi"]["colKeys"] == 2, f"多字段汇总分组: {r['multi']}")
     check(r["grid"][0][:3] == ["名称", "城市", "北京 · 求和·金额"] and r["grid"][0][4] == "总计", f"多字段表头: {r['grid'][0]}")
     check(r["grid"][1][:3] == ["苹果", "北京", "10.00"] and r["grid"][5][2] == "50.00", f"多字段结果: {r['grid'][1]} / 总计 {r['grid'][5]}")
-    check(r["groups"] >= 3 and r["chips"] >= 4, f"汇总额弹窗多选 UI: groups={r['groups']} chips={r['chips']}")
-    check(r["checkedCount"] >= 1, f"默认已选行字段: {r['checkedCount']}")
+    check(r["groups"] >= 3 and r["chips"] >= 3, f"汇总额弹窗字段云: fields={r['groups']}")
+    check(r["checkedCount"] >= 1, f"默认角色标记: {r['checkedCount']}")
+    check(any(x["num"] for x in r["typeRows"]) and any(not x["num"] for x in r["typeRows"]), f"数值/文本类型标记: {[x['name'] for x in r['typeRows']]}")
+    check(any("值·求和" in (x["name"] or "") for x in r["typeRows"]), f"数值字段默认求和: {[x['name'] for x in r['typeRows']]}")
+    check("默认计数" in str(r.get("legend")), f"类型图例: {r.get('legend')}")
 
     # 15.12 标签命名唯一 + 弹层自动关闭
     r = evalexpr("""(async () => {
@@ -1121,6 +1130,30 @@ try:
     })()""")
     check("计数·" in str(r2.get("head")), f"计数表头带字段名: {r2.get('head')}")
     check(isinstance(r2.get("colWidth"), (int, float)) and r2["colWidth"] >= 90, f"汇总表列宽自适应: {r2.get('colWidth')}")
+
+    # 15.20 字段云菜单：点字段选角色/聚合
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.getActiveSheet();
+      t.getRange(0, 0, 3, 2).setValues([['名称', '金额'], ['a', 1], ['b', 2]]);
+      t.setActiveRange(t.getRange(0, 0, 3, 2));
+      await new Promise(r => setTimeout(r, 400));
+      [...document.querySelectorAll('.actionbar button[title]')].find(b => b.getAttribute('title').includes('汇总表'))?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const chips = [...document.querySelectorAll('.field-chip-btn')];
+      const target = chips.find(c => !c.classList.contains('num')) || chips[0];
+      target.click();
+      await new Promise(r => setTimeout(r, 350));
+      const menuItems = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '平均')?.click();
+      await new Promise(r => setTimeout(r, 350));
+      const badges = [...document.querySelectorAll('.chip-badges')].map(e => e.textContent);
+      [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
+      return { menuItems, badges };
+    })()""")
+    check(any("行字段" in x for x in r["menuItems"]) and any("求和" in x for x in r["menuItems"]), f"字段菜单项: {r['menuItems']}")
+    check(any("平均" in str(b) for b in r["badges"]), f"字段菜单设平均值: {r['badges']}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
