@@ -1,0 +1,390 @@
+// xlsx ⇄ Univer 快照 双向转换（exceljs）
+import ExcelJS from "exceljs";
+
+import type { Worksheet } from "exceljs";
+
+/* ---------- 工具 ---------- */
+
+/** Excel ARGB（8 位）→ Univer/CSS 颜色（#RRGGBB） */
+function argbToRgb(argb?: string): string | undefined {
+  if (!argb) return undefined;
+  const c = argb.length === 8 ? argb.slice(2) : argb;
+  return c.startsWith("#") ? c : "#" + c;
+}
+
+/** Univer/CSS 颜色（#RRGGBB）→ Excel ARGB */
+function rgbToArgb(rgb?: string): string | undefined {
+  if (!rgb) return undefined;
+  const c = rgb.replace(/^#/, "");
+  return c.length === 8 ? c : "FF" + c;
+}
+
+function excelDateToSerial(d: Date): number {
+  const utc = Date.UTC(
+    d.getFullYear(), d.getMonth(), d.getDate(),
+    d.getHours(), d.getMinutes(), d.getSeconds(),
+  );
+  return Math.round(utc / 86400000) + 25569;
+}
+
+function serialToDate(serial: number): Date {
+  return new Date(Math.round((serial - 25569) * 86400000));
+}
+
+function colLetterToIndex(s: string): number {
+  let n = 0;
+  for (const ch of s.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+function parseRangeString(r: string) {
+  const m = r.toUpperCase().match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
+  if (!m) return null;
+  const c1 = colLetterToIndex(m[1]);
+  const r1 = parseInt(m[2], 10) - 1;
+  const c2 = m[3] ? colLetterToIndex(m[3]) : c1;
+  const r2 = m[4] ? parseInt(m[4], 10) - 1 : r1;
+  return {
+    startRow: Math.min(r1, r2), endRow: Math.max(r1, r2),
+    startColumn: Math.min(c1, c2), endColumn: Math.max(c1, c2),
+  };
+}
+
+// exceljs 边框样式 -> Univer BorderStyleTypes（枚举值）
+const BORDER_MAP: Record<string, number> = {
+  thin: 1, hair: 2, dotted: 3, dashed: 4, dashDot: 5, dashDotDot: 6,
+  double: 7, medium: 8, mediumDashed: 9, mediumDashDot: 10,
+  mediumDashDotDot: 11, slantDashDot: 12, thick: 13,
+};
+const BORDER_MAP_REV: Record<number, string> = Object.fromEntries(
+  Object.entries(BORDER_MAP).map(([k, v]) => [v, k]),
+);
+
+// exceljs 对齐 -> Univer 枚举值（HorizontalAlign: 1 左 2 中 3 右；VerticalAlign: 1 上 2 中 3 下）
+const H_ALIGN: Record<string, number> = { left: 1, center: 2, right: 3, justify: 4 };
+const V_ALIGN: Record<string, number> = { top: 1, middle: 2, bottom: 3 };
+
+/* ---------- xlsx -> Univer 快照 ---------- */
+
+export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+
+  const sheets: any[] = wb.worksheets.map((ws, i) => worksheetToData(ws, i));
+  const uid = "sx" + Math.random().toString(36).slice(2, 8);
+  return {
+    id: uid,
+    name: uid,
+    sheetOrder: sheets.map((s) => s.id),
+    sheets,
+    styles: collectStyles(sheets),
+    appVersion: "1.0",
+  } as unknown as any;
+}
+
+// 样式统一收集：Univer 的 styles 是 Record<id, IStyleData>，单元格用 s = styleId 引用
+function collectStyles(sheets: any[]): Record<string, any> {
+  const all: Record<string, any> = {};
+  let n = 0;
+  const keyMap = new Map<string, string>();
+  for (const sheet of sheets) {
+    const cellData = (sheet as any).cellData ?? {};
+    for (const r of Object.keys(cellData)) {
+      for (const c of Object.keys(cellData[r])) {
+        const cell = cellData[r][c];
+        if (cell && cell.__style) {
+          const key = JSON.stringify(cell.__style);
+          let id = keyMap.get(key);
+          if (id === undefined) {
+            id = `default${n++}`;
+            all[id] = cell.__style;
+            keyMap.set(key, id);
+          }
+          cell.s = id;
+          delete cell.__style;
+        }
+      }
+    }
+  }
+  return all;
+}
+
+function worksheetToData(ws: Worksheet, idx: number): any {
+  const cellData: Record<number, Record<number, any>> = {};
+  const styleList: any[] = []; // 局部暂存，后面统一搬进全局（这里直接内联 style，最后 collect）
+  const styleKeyIdx = new Map<string, number>();
+
+  const eachCell = (row: number, col: number, cell: ExcelJS.Cell) => {
+    const d: any = {};
+    const v: any = cell.value;
+    let pattern: string | undefined;
+    if (v === null || v === undefined) {
+      // 可能只有样式
+    } else if (typeof v === "object") {
+      if ("formula" in (v as any) || "sharedFormula" in (v as any)) {
+        const f = (v as any).formula || (v as any).sharedFormula || "";
+        d.f = "=" + String(f).replace(/^=/, "");
+        const res = (v as any).result;
+        if (typeof res === "number") { d.v = res; d.t = 2; }
+        else if (typeof res === "string" && res !== "") { d.v = res; d.t = 1; }
+      } else if (v instanceof Date) {
+        d.v = excelDateToSerial(v); d.t = 2;
+        pattern = cell.style.numFmt || "yyyy-mm-dd";
+      } else if (Array.isArray((v as any).richText)) {
+        d.v = (v as any).richText.map((rt: any) => rt.text).join("");
+      } else if ("hyperlink" in (v as any)) {
+        d.v = (v as any).text ?? "";
+      } else if ("error" in (v as any)) {
+        d.v = (v as any).error ?? "";
+      }
+    } else if (typeof v === "number") {
+      d.v = v; d.t = 2;
+    } else if (typeof v === "boolean") {
+      d.v = v; d.t = 3;
+    } else {
+      d.v = String(v); d.t = 1;
+    }
+    if (cell.style.numFmt && !pattern) pattern = cell.style.numFmt;
+
+    const st = buildStyle(cell, pattern, styleList, styleKeyIdx);
+    if (st !== undefined) d.__style = st;
+    if (d.v !== undefined || d.f || d.__style) {
+      (cellData[row] ??= {})[col] = d;
+    }
+  };
+
+  ws.eachRow({ includeEmpty: true }, (row, rowNo) => {
+    row.eachCell({ includeEmpty: true }, (cell, colNo) => eachCell(rowNo - 1, colNo - 1, cell));
+  });
+
+  // 合并单元格
+  const mergeData = ((ws.model as any).merges ?? [])
+    .map((m: string) => parseRangeString(m))
+    .filter(Boolean) as any[];
+
+  // 列宽 / 行高（Univer 单位是像素）
+  const columnData: Record<number, { w: number }> = {};
+  ws.columns.forEach((col: any, i: number) => {
+    if (col && typeof col.width === "number" && col.width > 0) {
+      columnData[i] = { w: Math.round(col.width * 7.5) };
+    }
+  });
+  const rowData: Record<number, { h: number }> = {};
+  ws.eachRow({ includeEmpty: false }, (row, rowNo) => {
+    if (typeof row.height === "number" && row.height > 0) {
+      rowData[rowNo - 1] = { h: Math.round(row.height * 4 / 3) };
+    }
+  });
+
+  // 冻结（Univer IFreeze: xSplit/ySplit + startRow/startColumn）
+  let freeze: any = { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 };
+  const view = (ws.views ?? [])[0] as any;
+  if (view && view.state === "frozen") {
+    const xs = view.xSplit || 0, ys = view.ySplit || 0;
+    freeze = { xSplit: xs, ySplit: ys, startRow: ys, startColumn: xs };
+  }
+
+  return {
+    id: "sheet" + (idx + 1),
+    name: ws.name,
+    cellData,
+    mergeData,
+    columnData,
+    rowData,
+    freeze,
+    rowCount: ws.rowCount + 20,
+    columnCount: ws.columnCount + 5,
+  } as unknown as any;
+}
+
+function buildStyle(
+  cell: ExcelJS.Cell,
+  pattern: string | undefined,
+  styleList: any[],
+  styleKeyIdx: Map<string, number>,
+): any | undefined {
+  const s = cell.style ?? {};
+  const font = s.font ?? {};
+  const fill = s.fill as any;
+  const align = s.alignment ?? {};
+  const border = s.border ?? {};
+
+  const hasBg = fill && fill.type === "pattern" && fill.pattern === "solid" && fill.fgColor?.argb;
+  // Univer 紧凑样式字段：bd 的每边 { s: BorderStyleTypes, cl: {rgb} }
+  const bd: any = {};
+  const SIDE_KEY: Record<string, string> = { top: "t", bottom: "b", left: "l", right: "r" };
+  for (const side of ["top", "bottom", "left", "right"] as const) {
+    const b = (border as any)[side];
+    if (b && b.style && BORDER_MAP[b.style]) {
+      bd[SIDE_KEY[side]] = { s: BORDER_MAP[b.style], cl: { rgb: argbToRgb(b.color?.argb) || "#000000" } };
+    }
+  }
+
+  const st: any = {};
+  if (font.name) st.ff = font.name;
+  if (font.size) st.fs = font.size;
+  if (font.bold) st.bl = 1;
+  if (font.italic) st.it = 1;
+  if (font.underline) st.ul = { s: 1 };
+  if (font.strike) st.st = { s: 1 };
+  const fc = argbToRgb((font.color as any)?.argb);
+  if (fc) st.cl = { rgb: fc };
+  if (hasBg) st.bg = { rgb: argbToRgb(fill.fgColor.argb) };
+
+  if (align.horizontal && H_ALIGN[align.horizontal]) st.ht = H_ALIGN[align.horizontal];
+  if (align.vertical && V_ALIGN[align.vertical]) st.vt = V_ALIGN[align.vertical];
+  if (align.wrapText) st.tb = 3; // WrapStrategy.WRAP
+
+  if (Object.keys(bd).length) st.bd = bd;
+  if (pattern) st.n = { pattern };
+
+  if (!Object.keys(st).length) return undefined;
+
+  const key = JSON.stringify(st);
+  if (!styleKeyIdx.has(key)) {
+    styleKeyIdx.set(key, styleList.length);
+    styleList.push(st);
+  }
+  return st;
+}
+
+/* ---------- Univer 快照 -> xlsx ---------- */
+
+export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
+  const wb = new ExcelJS.Workbook();
+  const sheets = Array.isArray(snapshot.sheets) ? snapshot.sheets : Object.values(snapshot.sheets ?? {});
+  const order: string[] = snapshot.sheetOrder ?? sheets.map((s: any) => s.id);
+
+  for (const sheetId of order) {
+    const sd = sheets.find((s: any) => s.id === sheetId) ?? sheets[0];
+    const ws = wb.addWorksheet(sd.name || "Sheet1");
+    writeSheet(ws, sd, snapshot.styles ?? {});
+  }
+  const out = await wb.xlsx.writeBuffer();
+  return out as ArrayBuffer;
+}
+
+function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
+  const cellData = sd.cellData ?? {};
+
+  for (const r of Object.keys(cellData)) {
+    for (const c of Object.keys(cellData[r])) {
+      const cell = cellData[r][c];
+      if (!cell) continue;
+      const row = Number(r) + 1;
+      const col = Number(c) + 1;
+      const ec = ws.getCell(row, col);
+
+      if (typeof cell.f === "string" && cell.f) {
+        ec.value = { formula: cell.f.replace(/^=/, ""), result: cell.v } as any;
+      } else if (typeof cell.v === "number") {
+        // 日期格式还原为 Date，保证 Excel 里显示正常
+        const st = getStyle(cell.s, styles);
+        const p = st?.n?.pattern ?? st?.numberFormat?.pattern ?? "";
+        if (/y+|m+|d+/i.test(p) && /h+|s+/i.test(p) === false && p.includes("y")) {
+          ec.value = serialToDate(cell.v);
+        } else {
+          ec.value = cell.v;
+        }
+      } else if (typeof cell.v === "boolean") {
+        ec.value = cell.v;
+      } else if (cell.v !== undefined && cell.v !== null) {
+        ec.value = String(cell.v);
+      }
+
+      const st = getStyle(cell.s, styles);
+      if (st) applyExcelStyle(ec, st);
+    }
+  }
+
+  // 合并
+  for (const m of sd.mergeData ?? []) {
+    try {
+      ws.mergeCells(
+        m.startRow + 1, m.startColumn + 1,
+        m.endRow + 1, m.endColumn + 1,
+      );
+    } catch { /* 忽略非法合并 */ }
+  }
+
+  // 列宽 / 行高
+  for (const c of Object.keys(sd.columnData ?? {})) {
+    const w = sd.columnData[c]?.w;
+    if (w) ws.getColumn(Number(c) + 1).width = Math.round(w / 7.5 * 10) / 10;
+  }
+  for (const r of Object.keys(sd.rowData ?? {})) {
+    const h = sd.rowData[r]?.h;
+    if (h) ws.getRow(Number(r) + 1).height = Math.round(h * 3 / 4 * 10) / 10;
+  }
+
+  // 冻结（兼容旧快照的 x/y 与 Univer 的 xSplit/ySplit）
+  const fz = sd.freeze ?? {};
+  const xs = fz.xSplit ?? fz.x ?? 0;
+  const ys = fz.ySplit ?? fz.y ?? 0;
+  if (xs > 0 || ys > 0) {
+    ws.views = [{ state: "frozen", xSplit: xs, ySplit: ys }];
+  }
+}
+
+function getStyle(s: any, styles: any): any | null {
+  if (s === undefined || s === null) return null;
+  if (typeof s === "string") {
+    if (styles && !Array.isArray(styles)) return styles[s] ?? null;
+    const m = s.match(/^default(\d+)$/);
+    if (m) return (styles as any[])[Number(m[1])] ?? null;
+    return null;
+  }
+  if (typeof s === "number") return (styles as any[])[s] ?? null;
+  return s; // 内联样式对象
+}
+
+function applyExcelStyle(ec: ExcelJS.Cell, st: any) {
+  // 兼容 Univer 紧凑字段（ff/fs/bl/it/ul/st/cl/bg/ht/vt/tb/bd/n）与旧的展开字段
+  const font: any = {};
+  if (st.bl) font.bold = true;
+  if (st.it) font.italic = true;
+  if (st.ul?.s) font.underline = true;
+  if (st.st?.s) font.strike = true;
+  if (st.fs) font.size = st.fs;
+  if (st.ff) font.name = st.ff;
+  const fontColor = st.cl?.rgb ?? st.font?.color?.rgb;
+  if (fontColor) font.color = { argb: rgbToArgb(fontColor) };
+  if (Object.keys(font).length) ec.font = font;
+
+  const bg = st.bg?.rgb ?? st.background?.rgb;
+  if (bg) {
+    ec.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rgbToArgb(bg) } } as any;
+  }
+
+  const align: any = {};
+  const ht = st.ht ?? H_ALIGN[st.horizontalAlignment];
+  if (ht) align.horizontal = H_ALIGN_REV_NUM[ht] ?? "left";
+  const vt = st.vt ?? V_ALIGN[st.verticalAlignment];
+  if (vt) align.vertical = V_ALIGN_REV_NUM[vt] ?? "bottom";
+  if (st.tb === 3 || st.wrapStrategy === "wrap") align.wrapText = true;
+  if (Object.keys(align).length) ec.alignment = align;
+
+  const b = st.bd ?? st.borders ?? {};
+  const SIDE_KEY: Record<string, string> = { top: "t", bottom: "b", left: "l", right: "r" };
+  const border: any = {};
+  for (const side of ["top", "bottom", "left", "right"]) {
+    const bs = b[side] ?? b[SIDE_KEY[side]];
+    if (bs && (bs.s ?? bs.style)) {
+      const styleNum = typeof bs.s === "number" ? bs.s : null;
+      const styleName = styleNum != null
+        ? (BORDER_MAP_REV[styleNum] ?? "thin")
+        : (String(bs.style).length > 2 ? "thin" : (BORDER_MAP_REV[Number(bs.style)] ?? "thin"));
+      border[side] = {
+        style: styleName,
+        color: { argb: rgbToArgb(bs.cl?.rgb ?? bs.color?.rgb) || "FF000000" },
+      };
+    }
+  }
+  if (Object.keys(border).length) ec.border = border;
+
+  const numfmt = st.n?.pattern ?? st.numberFormat?.pattern;
+  if (numfmt) ec.numFmt = numfmt;
+}
+
+const H_ALIGN_REV_NUM: Record<number, string> = { 1: "left", 2: "center", 3: "right", 4: "justify" };
+const V_ALIGN_REV_NUM: Record<number, string> = { 1: "top", 2: "middle", 3: "bottom" };

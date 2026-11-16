@@ -1,0 +1,1698 @@
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { initUniver, getAPI } from "./univer";
+import {
+  openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
+  listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
+  saveBackup, getBackup, clearBackup,
+} from "./files";
+import { textToNumbers } from "./text2num";
+import { sortSelection } from "./sort";
+import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
+import "./App.css";
+
+function blankName(existing: string[] = []) {
+  let n = 1;
+  while (existing.includes(`工作簿${n}.xlsx`)) n++;
+  return `工作簿${n}.xlsx`;
+}
+
+function colLetter(n: number): string {
+  let s = "";
+  n += 1;
+  while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
+/** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */
+function blankSnapshot(sheetName = "Sheet1") {
+  const uid = "sx" + Math.random().toString(36).slice(2, 8);
+  const sid = "sheet1";
+  return {
+    id: uid,
+    name: uid,
+    sheetOrder: [sid],
+    styles: {},
+    sheets: {
+      [sid]: {
+        id: sid,
+        name: sheetName,
+        rowCount: 1000,
+        columnCount: 26,
+        defaultRowHeight: 24,
+        defaultColumnWidth: 88,
+        cellData: {},
+        freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 },
+      },
+    },
+  };
+}
+
+const FONT_OPTIONS = ["Arial", "PingFang SC", "微软雅黑", "宋体", "黑体", "Helvetica", "Times New Roman", "Georgia", "Courier New"];
+const SIZE_OPTIONS = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36];
+const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
+  { label: "常规", pattern: "" },
+  { label: "数值", pattern: "0.00" },
+  { label: "千分位", pattern: "#,##0.00" },
+  { label: "百分比", pattern: "0.00%" },
+  { label: "日期", pattern: "yyyy-mm-dd" },
+  { label: "货币", pattern: "¥#,##0.00" },
+];
+
+/** 通用弹层：固定定位 + Portal，避免被 overflow 容器裁切 */
+function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
+  anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
+}) {
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
+  const leaveTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onScroll = () => onClose();
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onScroll);
+      window.clearTimeout(leaveTimer.current);
+    };
+  }, [onClose]);
+  useEffect(() => {
+    if (!anchor) return;
+    const r = anchor.getBoundingClientRect();
+    const left = align === "right"
+      ? Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))
+      : Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+    setPos({ top: r.bottom + 6, left });
+    const onDocDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest(".popover") || anchor.contains(t)) return;
+      onClose();
+    };
+    const onAnchorLeave = () => {
+      window.clearTimeout(leaveTimer.current);
+      leaveTimer.current = window.setTimeout(onClose, 70);
+    };
+    const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
+    anchor.addEventListener("mouseleave", onAnchorLeave);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("mousedown", onDocDown);
+      anchor.removeEventListener("mouseleave", onAnchorLeave);
+    };
+  }, [anchor, onClose, width, align]);
+  return createPortal(
+    <div
+      className="popover"
+      style={{ top: pos.top, left: pos.left, width }}
+      onMouseEnter={() => window.clearTimeout(leaveTimer.current)}
+      onMouseLeave={() => {
+        window.clearTimeout(leaveTimer.current);
+        leaveTimer.current = window.setTimeout(onClose, 70);
+      }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
+/* ---------- 图标（16px 线性 SVG，按钮统一尺寸） ---------- */
+const ICONS: Record<string, ReactElement> = {
+  new: (
+    <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><polyline points="14 3 14 9 20 9" /><line x1="12" y1="12" x2="12" y2="18" /><line x1="9" y1="15" x2="15" y2="15" /></svg>
+  ),
+  open: (
+    <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+  ),
+  save: (
+    <svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" /><polyline points="17 21 17 13 7 13 7 21" /><polyline points="7 3 7 8 15 8" /></svg>
+  ),
+  saveAs: (
+    <svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><polyline points="14 3 14 9 20 9" /><line x1="12" y1="12" x2="12" y2="18" /><polyline points="9 15 12 18 15 15" /></svg>
+  ),
+  clock: (
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><polyline points="12 7 12 12 16 14" /></svg>
+  ),
+  filter: (
+    <svg viewBox="0 0 24 24"><path d="M22 3H2l8 9.5V19l4 2v-8.5z" /></svg>
+  ),
+  asc: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="14" y2="6" /><line x1="4" y1="12" x2="11" y2="12" /><line x1="4" y1="18" x2="8" y2="18" /><line x1="18" y1="18" x2="18" y2="6" /><polyline points="14 10 18 6 22 10" /></svg>
+  ),
+  beautify: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><rect x="3" y="4" width="18" height="5" fill="currentColor" stroke="none" opacity=".35" /><line x1="3" y1="9" x2="21" y2="9" /></svg>
+  ),
+  merge: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1" /><rect x="14" y="4" width="7" height="16" rx="1" /><line x1="10" y1="12" x2="14" y2="12" /></svg>
+  ),
+  border: (
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1" /><line x1="4" y1="9" x2="20" y2="9" /><line x1="4" y1="15" x2="20" y2="15" /><line x1="9" y1="4" x2="9" y2="20" /><line x1="15" y1="4" x2="15" y2="20" /></svg>
+  ),
+  bgfill: (
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 13h16" stroke-width="3" /></svg>
+  ),
+  valignTop: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="4" x2="20" y2="4" /><line x1="7" y1="10" x2="17" y2="10" /><line x1="7" y1="15" x2="17" y2="15" /></svg>
+  ),
+  valignMiddle: (
+    <svg viewBox="0 0 24 24"><line x1="7" y1="6" x2="17" y2="6" /><line x1="4" y1="12" x2="20" y2="12" /><line x1="7" y1="18" x2="17" y2="18" /></svg>
+  ),
+  valignBottom: (
+    <svg viewBox="0 0 24 24"><line x1="7" y1="9" x2="17" y2="9" /><line x1="7" y1="14" x2="17" y2="14" /><line x1="4" y1="20" x2="20" y2="20" /></svg>
+  ),
+  wrap: (
+    <svg viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="15" y2="12" /><path d="M15 12a3 3 0 0 1 0 6h-3" /><polyline points="14 16 12 18 14 20" /><line x1="3" y1="18" x2="8" y2="18" /></svg>
+  ),
+  painter: (
+    <svg viewBox="0 0 24 24"><path d="M9 3h6l1 8H8z" /><path d="M8 11h8v4H8z" /><rect x="9" y="15" width="6" height="6" rx="1" /></svg>
+  ),
+  tools: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6" /><circle cx="9" cy="6" r="2" /><line x1="4" y1="12" x2="20" y2="12" /><circle cx="15" cy="12" r="2" /><line x1="4" y1="18" x2="20" y2="18" /><circle cx="11" cy="18" r="2" /></svg>
+  ),
+  eraser: (
+    <svg viewBox="0 0 24 24"><path d="M7 21h13" /><path d="M4.6 14.6 13 6.2a2 2 0 0 1 2.8 0l3 3a2 2 0 0 1 0 2.8L11 19.8H7.6z" /><line x1="9" y1="20" x2="9" y2="20" /></svg>
+  ),
+  freeze: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="3" y1="8" x2="21" y2="8" /><line x1="3" y1="13" x2="21" y2="13" /><line x1="9" y1="3" x2="9" y2="21" /></svg>
+  ),
+  alignLeft: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6" /><line x1="4" y1="12" x2="14" y2="12" /><line x1="4" y1="18" x2="18" y2="18" /></svg>
+  ),
+  alignCenter: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6" /><line x1="7" y1="12" x2="17" y2="12" /><line x1="5" y1="18" x2="19" y2="18" /></svg>
+  ),
+  alignRight: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6" /><line x1="10" y1="12" x2="20" y2="12" /><line x1="6" y1="18" x2="20" y2="18" /></svg>
+  ),
+  desc: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="8" y2="6" /><line x1="4" y1="12" x2="11" y2="12" /><line x1="4" y1="18" x2="14" y2="18" /><line x1="18" y1="6" x2="18" y2="18" /><polyline points="14 14 18 18 22 14" /></svg>
+  ),
+};
+
+function Icon({ name }: { name: string }) {
+  return <span className="icon-svg">{ICONS[name] ?? null}</span>;
+}
+
+/* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选） */
+const FEATURE_GROUPS = [
+  {
+    title: "文件",
+    items: [
+      { key: "new", label: "新建" },
+      { key: "open", label: "打开" },
+      { key: "save", label: "保存" },
+      { key: "saveAs", label: "另存为" },
+      { key: "recents", label: "最近打开" },
+    ],
+  },
+  {
+    title: "数据处理",
+    items: [
+      { key: "beautify", label: "一键美化表头" },
+      { key: "filter", label: "筛选" },
+      { key: "freeze", label: "冻结窗格" },
+      { key: "text2num", label: "文本转数值" },
+      { key: "sort", label: "升序 / 降序" },
+      { key: "summary", label: "汇总表" },
+      { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
+    ],
+  },
+  {
+    title: "界面",
+    items: [
+      { key: "formatbar", label: "格式工具栏（字体/颜色/对齐等）" },
+      { key: "autosave", label: "自动保存开关" },
+      { key: "status", label: "保存状态" },
+    ],
+  },
+] as const;
+const FEATURE_DEFS: { key: string; label: string }[] = FEATURE_GROUPS.flatMap((g) => [...g.items] as { key: string; label: string }[]);
+const DEFAULT_OFF = new Set<string>([]);
+type FeatureKey = string;
+const ALL_ON: Record<string, boolean> = Object.fromEntries(
+  FEATURE_DEFS.map((f) => [f.key, !DEFAULT_OFF.has(f.key)]),
+);
+
+function loadFeatures(): Record<string, boolean> {
+  try {
+    return { ...ALL_ON, ...JSON.parse(localStorage.getItem("sheetx.features") ?? "{}") };
+  } catch {
+    return { ...ALL_ON };
+  }
+}
+
+/* ---------- 界面偏好：图标大小 / 风格 ---------- */
+type IconSizeKey = "small" | "normal" | "large" | "xlarge";
+const ICON_SIZES: { key: IconSizeKey; label: string; icon: number; btn: number }[] = [
+  { key: "small", label: "小", icon: 14, btn: 26 },
+  { key: "normal", label: "标准", icon: 16, btn: 30 },
+  { key: "large", label: "大", icon: 19, btn: 34 },
+  { key: "xlarge", label: "特大", icon: 22, btn: 38 },
+];
+type ThemeKey = "light" | "warm" | "cool";
+const THEMES: { key: ThemeKey; label: string }[] = [
+  { key: "light", label: "简约白" },
+  { key: "warm", label: "暖灰" },
+  { key: "cool", label: "青灰" },
+];
+interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean }
+const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false };
+function loadUiPrefs(): UiPrefs {
+  try { return { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") }; }
+  catch { return { ...DEFAULT_UI }; }
+}
+
+/* ---------- 打开的文档（每个标签一个） ---------- */
+interface Doc {
+  key: string;
+  name: string;
+  ref: FileRef | null;
+  snapshot: any;
+  dirty: boolean;
+}
+
+function docKeyFor(ref: FileRef | null) {
+  return ref?.path || (ref?.handle ? `${ref.handle.name}-${Math.random().toString(36).slice(2, 6)}` : "doc-" + Math.random().toString(36).slice(2, 8));
+}
+
+export default function App() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const initedRef = useRef(false);
+
+  const firstName = blankName();
+  const firstDoc: Doc = { key: docKeyFor(null), name: firstName, ref: null, snapshot: blankSnapshot(), dirty: false };
+
+  const docsRef = useRef<Doc[]>([firstDoc]);
+  const activeKeyRef = useRef(firstDoc.key);
+  const dirtyRef = useRef(false);
+  const loadingRef = useRef(false); // 加载/切换文档期间的初始化 mutation 不算用户编辑
+  const guardTimerRef = useRef<number | undefined>(undefined);
+  /** 进入加载态：加载引发的 mutation 会不断续期，静默 600ms 后自动结束 */
+  const markLoading = () => {
+    loadingRef.current = true;
+    window.clearTimeout(guardTimerRef.current);
+    guardTimerRef.current = window.setTimeout(() => {
+      loadingRef.current = false;
+      // 加载态的 mutation 不算修改：把激活标签恢复为“未修改”
+      dirtyRef.current = false;
+      setDirty(false);
+      setStatus("就绪");
+      const key = activeKeyRef.current;
+      docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: false } : d));
+      setDocs(docsRef.current);
+    }, 600);
+  };
+  const nameRef = useRef(firstName);
+  const autoSaveRef = useRef(true);
+
+  const [docs, setDocs] = useState<Doc[]>([firstDoc]);
+  const [activeKey, setActiveKey] = useState(firstDoc.key);
+  const [status, setStatus] = useState("就绪");
+  const [dirty, setDirty] = useState(false);
+  const [autoSave, setAutoSave] = useState(canWriteBack);
+  const [recents, setRecents] = useState<RecentEntry[]>([]);
+  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align";
+  const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
+  const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
+  const closePop = () => setPop(null);
+  const painterRef = useRef<any>(null);
+  const [painterOn, setPainterOn] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
+  const [toast, setToast] = useState("");
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
+  const updateUiPrefs = (patch: Partial<UiPrefs>) => {
+    setUiPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      localStorage.setItem("sheetx.ui", JSON.stringify(next));
+      return next;
+    });
+  };
+  const [dragOver, setDragOver] = useState(false);
+  const [backupOffer, setBackupOffer] = useState<{ name: string; ts: number } | null>(null);
+  const [showSummary, setShowSummary] = useState(false);
+  const [addr, setAddr] = useState("A1");
+  const [formulaText, setFormulaText] = useState("");
+  const [formulaFocus, setFormulaFocus] = useState(false);
+  const [formulaExpanded, setFormulaExpanded] = useState(false);
+  const [fmt, setFmt] = useState({
+    bold: false, italic: false, underline: false,
+    fontFamily: "Arial", fontSize: 11,
+    color: "#1a1d21", bg: "#ffffff",
+    hAlign: "general", vAlign: "bottom", wrap: false,
+  });
+  const [summaryFieldsState, setSummaryFieldsState] = useState<string[] | null>(null);
+  const [sumCfg, setSumCfg] = useState<{ rowFields: number[]; colFields: number[]; valueField: number | null; agg: Agg }>({
+    rowFields: [0], colFields: [], valueField: null, agg: "sum",
+  });
+
+  const has = (k: FeatureKey) => features[k] !== false;
+  const toggleFeature = (k: FeatureKey) => {
+    setFeatures((prev) => {
+      const next = { ...prev, [k]: !prev[k] };
+      localStorage.setItem("sheetx.features", JSON.stringify(next));
+      return next;
+    });
+  };
+  const resetFeatures = () => {
+    setFeatures({ ...ALL_ON });
+    localStorage.removeItem("sheetx.features");
+  };
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 2500);
+  }, []);
+
+  const syncDocs = (next: Doc[]) => {
+    docsRef.current = next;
+    setDocs(next);
+  };
+
+  const patchActive = (patch: Partial<Doc>) => {
+    syncDocs(docsRef.current.map((d) => (d.key === activeKeyRef.current ? { ...d, ...patch } : d)));
+  };
+
+  /** 当前选中区域（多选时取第一个） */
+  const activeRange = useCallback((): any => {
+    try {
+      const api = getAPI() as any;
+      const wb = api.getActiveWorkbook?.();
+      const sheet = wb?.getActiveSheet?.();
+      const sel = sheet?.getSelection?.();
+      const list = sel?.getActiveRangeList?.();
+      const ranges = list?.getRanges?.() ?? [];
+      return ranges[0] ?? sel?.getActiveRange?.() ?? null;
+    } catch {
+      return null; // Univer 尚未初始化
+    }
+  }, []);
+
+  /** 读取当前选区样式，更新格式栏状态 */
+  const refreshFmt = useCallback(() => {
+    const r = activeRange();
+    if (!r) return;
+    try {
+      // 只读取活动区域左上角单元格；大选区（如全选）跳过，避免遍历十几万单元格卡死
+      const ir = r.getRange?.();
+      const rows = ir ? (ir.endRow - ir.startRow + 1) : 1;
+      const cols = ir ? (ir.endColumn - ir.startColumn + 1) : 1;
+      if (rows * cols > 500) return;
+      const st = r.getCellStyle?.();
+      if (!st) return;
+      try {
+        if (ir) setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`);
+        if (!formulaFocus) setFormulaText(r.getFormula?.() || String(r.getDisplayValue?.() ?? ""));
+      } catch { /* ignore */ }
+      setFmt((prev) => ({
+        ...prev,
+        bold: !!st.bold,
+        italic: !!st.italic,
+        underline: !!st.underline,
+        fontFamily: st.fontFamily || prev.fontFamily,
+        fontSize: st.fontSize || prev.fontSize,
+        color: st.color?.rgb ? "#" + st.color.rgb.replace(/^#/, "").slice(-6) : prev.color,
+        bg: st.background?.rgb ? "#" + st.background.rgb.replace(/^#/, "").slice(-6) : prev.bg,
+        hAlign: r.getHorizontalAlignment?.() ?? prev.hAlign,
+        vAlign: r.getVerticalAlignment?.() ?? prev.vAlign,
+      }));
+    } catch { /* 忽略读取失败 */ }
+  }, [activeRange, formulaFocus]);
+
+  /** 对选中区域应用样式；无选区时提示 */
+  const withRange = (fn: (r: any) => void) => {
+    const r = activeRange();
+    if (!r) { showToast("请先选择单元格或区域"); return; }
+    try { fn(r); } catch (e: any) { showToast("操作失败：" + (e?.message ?? e)); }
+  };
+
+
+  const applyBold = () => withRange((r) => r.setFontWeight(fmt.bold ? "normal" : "bold"));
+  const applyItalic = () => withRange((r) => r.setFontStyle(fmt.italic ? "normal" : "italic"));
+  const applyUnderline = () => withRange((r) => r.setFontLine(fmt.underline ? "none" : "underline"));
+  const applyFont = (ff: string) => withRange((r) => r.setFontFamily(ff));
+  const applySize = (fs: number) => withRange((r) => r.setFontSize(fs));
+  const applyColor = (c: string) => withRange((r) => r.setFontColor(c));
+  const applyBg = (c: string) => withRange((r) => r.setBackgroundColor(c));
+  const applyHAlign = (a: "left" | "center" | "right") => withRange((r) => r.setHorizontalAlignment(a));
+  const applyVAlign = (a: string) => withRange((r) => r.setVerticalAlignment(a));
+  const applyWrap = () => withRange((r) => r.setWrap(!fmt.wrap));
+  /** 合并 / 拆分 切换 */
+  const toggleMerge = () => withRange((r) => {
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook().getActiveSheet();
+    const ir = r.getRange();
+    const sheetId = sheet.getSheetId();
+    const wbId = api.getActiveWorkbook().getId();
+    const merged = sheet.getCellMergeData?.(ir.startRow, ir.startColumn);
+    if (merged) {
+      api.executeCommand("sheet.command.remove-worksheet-merge", {
+        unitId: wbId, subUnitId: sheetId, ranges: [ir],
+      });
+      showToast("已拆分单元格");
+    } else {
+      r.merge({ isForceMerge: true });
+      showToast("已合并单元格");
+    }
+  });
+
+  /** 边框：有边框 → 清除；无边框 → 加全边框 */
+  const hasBorder = (r: any) => {
+    try {
+      const st = r.getCellStyle?.();
+      const bd = st?.border ?? {};
+      return Object.keys(bd).length > 0;
+    } catch { return false; }
+  };
+  const toggleBorder = () => withRange((r) => {
+    const api = getAPI() as any;
+    if (hasBorder(r)) {
+      api.executeCommand("sheet.command.set-border-basic", {
+        unitId: api.getActiveWorkbook().getId(),
+        subUnitId: api.getActiveWorkbook().getActiveSheet().getSheetId(),
+        ranges: [r.getRange()],
+        value: { type: "none", style: "none", color: "#000000" },
+      });
+      showToast("已清除边框");
+    } else {
+      r.setBorder(api.Enum.BorderType.ALL, api.Enum.BorderStyleTypes.THIN, "#333333");
+      showToast("已添加全边框");
+    }
+  });
+
+  /** 冻结：首行/首列/到当前行/取消 */
+  const freeze = (kind: "row" | "col" | "here" | "none") => {
+    closePop();
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    if (!sheet) return;
+    try {
+      if (kind === "row") { sheet.setFrozenRows?.(1); showToast("已冻结首行"); }
+      else if (kind === "col") { sheet.setFrozenColumns?.(1); showToast("已冻结首列"); }
+      else if (kind === "here") {
+        const ir = activeRange()?.getRange?.();
+        const row = ir?.startRow ?? 0;
+        sheet.setFrozenRows?.(row);
+        showToast(row > 0 ? `已冻结前 ${row} 行` : "当前在第 1 行，无冻结效果");
+      } else {
+        sheet.setFrozenRows?.(0);
+        sheet.setFrozenColumns?.(0);
+        showToast("已取消冻结");
+      }
+    } catch (e: any) { showToast("冻结失败：" + (e?.message ?? e)); }
+  };
+
+  /** 一键美化表头：冻结首行 + 深色底 + 浅色字 + 加粗 */
+  const beautifyHeader = () => {
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    if (!sheet) return;
+    try {
+      const ir = activeRange()?.getRange?.();
+      const startCol = ir?.startColumn ?? 0;
+      const endCol = ir?.endColumn ?? Math.max(0, (sheet.getMaxColumns?.() ?? 12) - 1);
+      const headerRow = ir?.startRow ?? 0;
+      const header = sheet.getRange(headerRow, startCol, 1, endCol - startCol + 1);
+      header.setBackgroundColor("#1f2937");
+      header.setFontColor("#ffffff");
+      header.setFontWeight("bold");
+      // 固定表头：冻结表头所在行的下一行（表头在第一行时即冻结首行）
+      sheet.setFrozenRows?.(headerRow + 1);
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      showToast("已美化表头并冻结首行");
+    } catch (e: any) {
+      showToast("美化表头失败：" + (e?.message ?? e));
+    }
+  };
+
+  /** 清除：内容 / 格式 / 全部 */
+  const clearSelection = async (kind: "content" | "format" | "all") => {
+    closePop();
+    const api = getAPI() as any;
+    const cmd = kind === "content"
+      ? "sheet.command.clear-selection-content"
+      : kind === "format"
+        ? "sheet.command.clear-selection-format"
+        : "sheet.command.clear-selection-all";
+    try {
+      await api.executeCommand(cmd);
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      showToast(kind === "content" ? "已清除内容" : kind === "format" ? "已清除格式" : "已全部清除");
+    } catch (e: any) { showToast("清除失败：" + (e?.message ?? e)); }
+  };
+
+  /** 选区数值矩阵（返回每列数值数组 + 每格数值） */
+  const selectionNumeric = () => {
+    const r = activeRange();
+    if (!r) return null;
+    const vals = r.getValues?.() ?? [];
+    const nums = vals.map((row: any[]) => row.map((c) => {
+      const v = c && typeof c === "object" ? c.v : c;
+      return typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : null);
+    }));
+    return { r, nums };
+  };
+
+  const colorScale = (dir: "highRed" | "highGreen") => {
+    closePop();
+    const info = selectionNumeric();
+    if (!info) return showToast("请先选择数据区域");
+    const { r, nums } = info;
+    const flat = nums.flat().filter((n: any): n is number => typeof n === "number");
+    if (!flat.length) return showToast("选区里没有数值");
+    const min = Math.min(...flat), max = Math.max(...flat);
+    const span = max - min || 1;
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook().getActiveSheet();
+    const ir = r.getRange();
+    nums.forEach((row: (number | null)[], ri: number) => {
+      row.forEach((v: number | null, ci: number) => {
+        if (typeof v !== "number") return;
+        let t = (v - min) / span; // 0 最小, 1 最大
+        if (dir === "highGreen") t = 1 - t;
+        // 绿 → 黄 → 红
+        let color: string;
+        if (t < 0.5) {
+          const k = t / 0.5;
+          color = `rgb(${Math.round(180 + 75 * k)},${Math.round(230 - 30 * k)},${Math.round(120 - 70 * k)})`;
+        } else {
+          const k = (t - 0.5) / 0.5;
+          color = `rgb(255,${Math.round(200 - 130 * k)},${Math.round(50 + 20 * k)})`;
+        }
+        sheet.getRange(ir.startRow + ri, ir.startColumn + ci).setBackgroundColor(color);
+      });
+    });
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    showToast(dir === "highRed" ? "已应用：越大越红" : "已应用：越小越红");
+  };
+
+  const clearColorScale = () => {
+    closePop();
+    const r = activeRange();
+    if (!r) return;
+    r.setBackgroundColor("#ffffff");
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    showToast("已清除条件格式底色");
+  };
+
+  const markDuplicates = () => {
+    closePop();
+    const r = activeRange();
+    if (!r) return showToast("请先选择要检查的区域");
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook().getActiveSheet();
+    const ir = r.getRange();
+    const vals = r.getValues?.() ?? [];
+    const cols = ir.endColumn - ir.startColumn + 1;
+    let dupCount = 0;
+    if (cols === 1) {
+      // 单列按值判断重复
+      const seen = new Map<string, number[]>();
+      vals.forEach((row: any[], i: number) => {
+        const v = row[0] && typeof row[0] === "object" ? row[0].v : row[0];
+        if (v === null || v === undefined || v === "") return;
+        const k = String(v);
+        (seen.get(k) ?? seen.set(k, []).get(k)!).push(i);
+      });
+      seen.forEach((idx) => {
+        if (idx.length > 1) {
+          dupCount += idx.length;
+          idx.forEach((i) => sheet.getRange(ir.startRow + i, ir.startColumn).setBackgroundColor("rgb(255, 214, 102)"));
+        }
+      });
+    } else {
+      // 多列：整行相同视为重复
+      const seen = new Map<string, number[]>();
+      vals.forEach((row: any[], i: number) => {
+        const key = row.map((c) => String(c && typeof c === "object" ? (c.v ?? "") : (c ?? ""))).join("");
+        (seen.get(key) ?? seen.set(key, []).get(key)!).push(i);
+      });
+      seen.forEach((idx) => {
+        if (idx.length > 1) {
+          dupCount += idx.length;
+          idx.forEach((i) => sheet.getRange(ir.startRow + i, ir.startColumn, 1, cols).setBackgroundColor("rgb(255, 214, 102)"));
+        }
+      });
+    }
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    showToast(dupCount > 0 ? `已标记 ${dupCount} 个重复项` : "未发现重复值");
+  };
+
+  const describeSelection = () => {
+    closePop();
+    const r = activeRange();
+    if (!r) return showToast("请先选择数据区域");
+    const api = getAPI() as any;
+    const wb = api.getActiveWorkbook();
+    const ir = r.getRange();
+    const vals = r.getValues?.() ?? [];
+    if (!vals.length) return;
+    const cols = ir.endColumn - ir.startColumn + 1;
+    const headers: string[] = [];
+    // 第一行若全为文本，当作表头
+    const first = vals[0].map((c: any) => c && typeof c === "object" ? c.v : c);
+    const firstIsText = first.every((v: any) => typeof v === "string" && v.trim() !== "");
+    for (let c = 0; c < cols; c++) {
+      headers.push(firstIsText ? String(first[c] ?? `列${c + 1}`) : `列${c + 1}`);
+    }
+    const body = (firstIsText ? vals.slice(1) : vals) as any[][];
+    const stats = headers.map((h, c) => {
+      const raw = body.map((row) => row[c] && typeof row[c] === "object" ? row[c].v : row[c]);
+      const nonEmpty = raw.filter((v) => v !== null && v !== undefined && v !== "");
+      const nums = nonEmpty.map((v) => Number(v)).filter((n) => !isNaN(n));
+      const sorted = [...nums].sort((a, b) => a - b);
+      const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : "";
+      const uniq = new Set(nonEmpty.map((v) => String(v)));
+      return [h, nonEmpty.length, nums.length, nonEmpty.length - nums.length, uniq.size,
+        nums.length ? Math.min(...nums) : "", nums.length ? Math.max(...nums) : "",
+        nums.length ? nums.reduce((a, b) => a + b, 0) : "",
+        nums.length ? +(nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4) : "", median];
+    });
+    const head = ["列", "非空计数", "数值计数", "文本计数", "去重计数", "最小值", "最大值", "求和", "均值", "中位数"];
+    const data = [head, ...stats];
+    const sumName = "描述统计";
+    let target = wb.getSheetByName?.(sumName);
+    if (!target) target = wb.insertSheet?.(sumName);
+    if (!target) { showToast("创建描述统计表失败"); return; }
+    target.getRange(0, 0, data.length, head.length).setValues(data);
+    target.getRange(0, 0, 1, head.length).setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    wb.setActiveSheet?.(target);
+    showToast(`已在「${sumName}」生成 ${headers.length} 列统计`);
+  };
+
+  /** 格式刷 */
+  const copyFormat = () => {
+    const r = activeRange();
+    if (!r) return showToast("请先选择要复制格式的单元格");
+    try {
+      painterRef.current = r.getCellStyle?.() ?? null;
+      setPainterOn(true);
+      showToast("格式刷已启用：点击目标区域应用（Esc 取消）");
+    } catch { showToast("读取格式失败"); }
+  };
+  const applyPainter = () => {
+    if (!painterOn || !painterRef.current) return false;
+    const r = activeRange();
+    if (!r) return false;
+    const st = painterRef.current;
+    try {
+      if (st.fontFamily) r.setFontFamily(st.fontFamily);
+      if (st.fontSize) r.setFontSize(st.fontSize);
+      r.setFontWeight(st.bold ? "bold" : "normal");
+      r.setFontStyle(st.italic ? "italic" : "normal");
+      r.setFontLine(st.underline ? "underline" : "none");
+      if (st.color?.rgb) r.setFontColor(st.color.rgb);
+      if (st.background?.rgb) r.setBackgroundColor(st.background.rgb);
+      if (st.horizontalAlignment && st.horizontalAlignment !== "general") r.setHorizontalAlignment(st.horizontalAlignment);
+      if (st.verticalAlignment && st.verticalAlignment !== "general") r.setVerticalAlignment(st.verticalAlignment);
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      showToast("已应用格式");
+    } catch (e: any) { showToast("格式刷失败：" + (e?.message ?? e)); }
+    setPainterOn(false); painterRef.current = null;
+    return true;
+  };
+
+  /** 预设色板 */
+  const PALETTE = [
+    "#000000", "#434343", "#666666", "#999999", "#cccccc", "#ffffff",
+    "#e5484d", "#f76b15", "#f5a524", "#f7d154", "#7fd962", "#22c55e",
+    "#0ea5e9", "#2f6bff", "#6366f1", "#a855f7", "#ec4899", "#f43f5e",
+    "#fff1f0", "#fff7e6", "#f6ffed", "#e6f4ff", "#f9f0ff", "#f5f5f5",
+  ];
+  const applyPalette = (c: string) => {
+    if (!pop || (pop.kind !== "color" && pop.kind !== "bg")) return;
+    if (pop.kind === "color") applyColor(c);
+    else applyBg(c);
+    closePop();
+  };
+  const applyNumFmt = (pattern: string) => withRange((r) => {
+    const api = getAPI() as any;
+    const ranges = [r];
+    const values: any[] = [];
+    for (const rg of ranges) {
+      const a1 = rg.getRange?.();
+      const sr = a1?.startRow ?? 0, sc = a1?.startColumn ?? 0;
+      const er = a1?.endRow ?? sr, ec = a1?.endColumn ?? sc;
+      for (let row = sr; row <= er; row++) for (let col = sc; col <= ec; col++) {
+        values.push(pattern ? { row, col, pattern } : { row, col });
+      }
+    }
+    api.executeCommand("sheet.command.numfmt.set.numfmt", { values });
+  });
+  /** 选区变化时同步格式栏状态（轻量轮询，兼容切换文档） */
+  useEffect(() => {
+    refreshFmt();
+    const t = setInterval(refreshFmt, 1200);
+    return () => clearInterval(t);
+  }, [refreshFmt, activeKey]);
+
+  const commitFormula = () => {
+    const r = activeRange();
+    if (!r) return;
+    const text = formulaText;
+    try {
+      if (text.startsWith("=")) r.setFormula(text);
+      else r.setValue(text === "" ? null : text);
+    } catch (e: any) {
+      showToast("写入失败：" + (e?.message ?? e));
+    }
+  };
+
+  const getSnapshot = useCallback(async () => {
+    const api = getAPI() as any;
+    const wb = api.getActiveWorkbook();
+    if (!wb) return null;
+    try { return await wb.save(); } catch { return null; }
+  }, []);
+
+  /** 把当前 Univer 里的内容存回激活标签的快照 */
+  const captureActive = async () => {
+    const snap = await getSnapshot();
+    if (snap) patchActive({ snapshot: snap, dirty: dirtyRef.current });
+    return snap;
+  };
+
+  /** 把某个标签的快照装载进 Univer */
+  const applyDoc = (doc: Doc) => {
+    const api = getAPI() as any;
+    const cur = api.getActiveWorkbook();
+    if (cur) api.disposeUnit(cur.getId());
+    const normalized = Array.isArray(doc.snapshot.sheets)
+      ? { ...doc.snapshot, sheets: Object.fromEntries(doc.snapshot.sheets.map((s: any) => [s.id, s])) }
+      : doc.snapshot;
+    markLoading();
+    api.createWorkbook(normalized);
+    activeKeyRef.current = doc.key;
+    setActiveKey(doc.key);
+    nameRef.current = doc.name;
+    dirtyRef.current = doc.dirty;
+    setDirty(doc.dirty);
+    setStatus(doc.dirty ? "未保存" : "就绪");
+  };
+
+  const switchDoc = async (key: string) => {
+    if (key === activeKeyRef.current) return;
+    const target = docsRef.current.find((d) => d.key === key);
+    if (!target) return;
+    await captureActive();
+    const fresh = docsRef.current.find((d) => d.key === key)!;
+    applyDoc(fresh);
+  };
+
+  const closeDoc = async (key: string) => {
+    const list = docsRef.current;
+    const idx = list.findIndex((d) => d.key === key);
+    if (idx < 0) return;
+    const isActive = key === activeKeyRef.current;
+    if (isActive && dirtyRef.current && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
+    const nextList = list.filter((d) => d.key !== key);
+    if (nextList.length === 0) {
+      const n = blankName(docsRef.current.map((d) => d.name));
+      const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false };
+      syncDocs([doc]);
+      applyDoc(doc);
+      return;
+    }
+    syncDocs(nextList);
+    if (isActive) {
+      const neighbor = nextList[Math.min(idx, nextList.length - 1)];
+      applyDoc(neighbor);
+    }
+  };
+
+  const dedupeName = (fileName: string, ref: FileRef | null) => {
+    const same = docsRef.current.find((d) => {
+      if (ref?.path && d.ref?.path === ref.path) return true;
+      return d.name === fileName;
+    });
+    if (!same) return fileName;
+    // 同一文件（同一路径）直接复用；不同来源同名则编号区分
+    if (ref?.path && same.ref?.path === ref.path) return fileName;
+    if (ref?.handle && same.ref?.handle === ref.handle) return fileName;
+    const base = fileName.replace(/\.(xlsx|csv)$/i, "");
+    let n = 2;
+    while (docsRef.current.some((d) => d.name === `${base} (${n}).xlsx`)) n++;
+    return `${base} (${n}).xlsx`;
+  };
+
+  const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
+    const existing = docsRef.current.find((d) => {
+      if (ref?.path && d.ref?.path === ref.path) return true;
+      if (ref?.handle && d.ref?.handle && (ref.handle as any).isSameEntry) return false;
+      return false;
+    });
+    if (existing) { await captureActive(); await switchDoc(existing.key); return; }
+    await captureActive();
+    const uniqueName = dedupeName(fileName, ref);
+    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false };
+    syncDocs([...docsRef.current, doc]);
+    applyDoc(doc);
+  };
+
+  const doSave = useCallback(async (silent = false) => {
+    const snap = await getSnapshot();
+    if (!snap) return;
+    const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    const ref = activeDoc?.ref ?? null;
+    if (ref && (ref.path || ref.handle)) {
+      try {
+        await writeFileRef(ref, snap);
+        patchActive({ snapshot: snap, dirty: false });
+        dirtyRef.current = false; setDirty(false);
+        clearBackup().catch(() => {});
+        setStatus(`已保存 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`);
+        if (!silent) showToast("已保存");
+      } catch (e: any) {
+        setStatus("保存失败");
+        showToast("保存失败：" + (e?.message ?? e));
+      }
+    } else {
+      const r = await saveAsNew(snap, nameRef.current);
+      if (r?.kind === "saved") {
+        const active = docsRef.current.find((d) => d.key === activeKeyRef.current)!;
+        nameRef.current = r.name;
+        patchActive({ name: r.name, ref: r.ref, dirty: false });
+        await addRecent(r.name, r.ref);
+        refreshRecents();
+        dirtyRef.current = false; setDirty(false);
+        void active;
+      } else if (r?.kind === "downloaded") {
+        showToast(`已下载 ${r.name}（当前环境不支持选择保存位置）`);
+      }
+    }
+  }, [getSnapshot, showToast]);
+
+  const refreshRecents = useCallback(() => { listRecents().then(setRecents).catch(() => {}); }, []);
+
+  /* 初始化 Univer */
+  useEffect(() => {
+    if (initedRef.current || !containerRef.current) return;
+    initedRef.current = true;
+    const api = initUniver(containerRef.current);
+    markLoading();
+    api.createWorkbook(blankSnapshot());
+    refreshRecents();
+    getBackup().then((b) => { if (b) setBackupOffer({ name: b.name, ts: b.ts }); }).catch(() => {});
+
+    const cmdService = (api as any)._commandService;
+    if (cmdService?.onCommandExecuted) {
+      cmdService.onCommandExecuted((commandInfo: any) => {
+        if (commandInfo?.type === 2 /* MUTATION */ && loadingRef.current) { markLoading(); return; }
+        if (commandInfo?.type === 2 /* MUTATION */) {
+          dirtyRef.current = true; setDirty(true);
+          setStatus("未保存");
+          const key = activeKeyRef.current;
+          docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
+          setDocs(docsRef.current);
+        }
+      });
+    }
+
+    // dev-only 调试钩子（自动化集成测试用）
+    if (import.meta.env.DEV) {
+      (window as any).__SHEETX__ = {
+        api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents,
+        loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
+        docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty })),
+        switchDoc,
+        closeDoc,
+      };
+      import("./convert").then((m) => { (window as any).__SHEETX__.xlsxToSnapshot = m.xlsxToSnapshot; });
+      import("./sort").then((m) => { (window as any).__SHEETX__.sortSelection = m.sortSelection; });
+      import("./summary").then((m) => { (window as any).__SHEETX__.buildSummary = m.buildSummary; });
+    }
+  }, [refreshRecents, addDoc]);
+
+  /* 自动保存：活动标签有可写文件 → 写回；否则本地快照备份 */
+  useEffect(() => { autoSaveRef.current = autoSave; }, [autoSave]);
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (!dirtyRef.current) return;
+      const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+      const ref = activeDoc?.ref ?? null;
+      if (autoSaveRef.current && ref && (ref.path || ref.handle)) {
+        doSave(true);
+      } else {
+        getSnapshot().then((snap) => snap && saveBackup(snap, nameRef.current)).catch(() => {});
+      }
+    }, 15000);
+    return () => clearInterval(t);
+  }, [doSave, getSnapshot]);
+
+  /* 剪贴板兜底：Univer 在 iframe/无权限环境下 navigator.clipboard 不可用，
+     这里用 copy/cut/paste 事件里的 clipboardData 直接读写（用户手势内一定可用） */
+  useEffect(() => {
+    const isTextInput = (t: EventTarget | null) =>
+      t instanceof HTMLElement && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+    const toTSV = (rows: any[][]) =>
+      rows.map((row) => row.map((c) => {
+        const v = c && typeof c === "object" ? (c.f !== undefined ? c.f : c.v) : c;
+        return v === null || v === undefined ? "" : String(v);
+      }).join("\t")).join("\n");
+
+    const onCopy = (e: ClipboardEvent) => {
+      if (isTextInput(e.target)) return;
+      const r = activeRange();
+      if (!r) return;
+      try {
+        let vals: any[][];
+        try { vals = r.getFormulas?.() ?? []; } catch { vals = []; }
+        if (!vals || !vals.length || !vals.some((row) => row.some((c) => c))) vals = r.getValues?.() ?? [];
+        const text = toTSV(vals || []);
+        if (!text) return;
+        e.clipboardData?.setData("text/plain", text);
+        e.preventDefault();
+      } catch { /* 交给 Univer 原生处理 */ }
+    };
+    const onCut = (e: ClipboardEvent) => {
+      if (isTextInput(e.target)) return;
+      const r = activeRange();
+      if (!r) return;
+      try {
+        const vals = r.getValues?.() ?? [];
+        const text = toTSV(vals);
+        if (!text) return;
+        e.clipboardData?.setData("text/plain", text);
+        r.setValues(vals.map((row: any[]) => row.map(() => null)));
+        e.preventDefault();
+        dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      } catch { /* ignore */ }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (isTextInput(e.target)) return;
+      const text = e.clipboardData?.getData("text/plain");
+      if (!text) return;
+      const r = activeRange();
+      if (!r) return;
+      const rows = text.replace(/\r/g, "").split("\n");
+      if (rows.length && rows[rows.length - 1] === "") rows.pop();
+      const grid = rows.map((line) => line.split("\t"));
+      try {
+        const api = getAPI() as any;
+        const sheet = api.getActiveWorkbook().getActiveSheet();
+        const ir = r.getRange();
+        const numCols = Math.max(...grid.map((g) => g.length));
+        const target = sheet.getRange(ir.startRow, ir.startColumn, grid.length, numCols);
+        target.setValues(grid.map((row) => row.map((v) => {
+          if (v === "") return null;
+          if (v.startsWith("=")) return v; // setValues 会按公式处理
+          const n = Number(v);
+          return v.trim() !== "" && !isNaN(n) && /^-?\d+(\.\d+)?$/.test(v.trim()) ? n : v;
+        })));
+        e.preventDefault();
+        dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      } catch { /* 交给 Univer 原生处理 */ }
+    };
+    document.addEventListener("copy", onCopy, true);
+    document.addEventListener("cut", onCut, true);
+    document.addEventListener("paste", onPaste, true);
+    return () => {
+      document.removeEventListener("copy", onCopy, true);
+      document.removeEventListener("cut", onCut, true);
+      document.removeEventListener("paste", onPaste, true);
+    };
+  }, [activeRange]);
+
+  /* 选区填充快捷键：Cmd/Ctrl+Enter 用输入值填满选区；Cmd/Ctrl+D 向下复制填充 */
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+      const target = e.target as HTMLElement | null;
+      const inInput = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA");
+      if (meta && e.key === "Enter") {
+        // 公式栏内由自身的 onKeyDown 处理；这里处理画布编辑态
+        if (inInput) return;
+        const r = activeRange();
+        if (!r) return;
+        e.preventDefault();
+        try {
+          const api = getAPI() as any;
+          const sheet = api.getActiveWorkbook().getActiveSheet();
+          const ir = r.getRange();
+          const topLeft = sheet.getRange(ir.startRow, ir.startColumn);
+          const raw = topLeft.getFormula?.() || topLeft.getValue?.();
+          const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
+            Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => raw));
+          if (typeof raw === "string" && raw.startsWith("=")) {
+            r.setFormulas?.(values);
+          } else {
+            r.setValues(values);
+          }
+          dirtyRef.current = true; setDirty(true); setStatus("未保存");
+          showToast("已填充整个选区");
+        } catch { /* ignore */ }
+      }
+      if (meta && !e.shiftKey && (e.key === "d" || e.key === "D")) {
+        if (inInput) return;
+        const r = activeRange();
+        if (!r) return;
+        try {
+          const api = getAPI() as any;
+          const sheet = api.getActiveWorkbook().getActiveSheet();
+          const ir = r.getRange();
+          if (ir.endRow <= ir.startRow) return;
+          e.preventDefault();
+          const topVals = sheet.getRange(ir.startRow, ir.startColumn, 1, ir.endColumn - ir.startColumn + 1).getValues();
+          const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () => topVals[0]);
+          r.setValues(values);
+          dirtyRef.current = true; setDirty(true); setStatus("未保存");
+          showToast("已向下填充（复制首行）");
+        } catch { /* ignore */ }
+      }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [activeRange, showToast]);
+
+  /* 应用界面偏好：图标尺寸 / 主题 */
+  useEffect(() => {
+    const size = ICON_SIZES.find((x) => x.key === uiPrefs.iconSize) ?? ICON_SIZES[1];
+    document.documentElement.style.setProperty("--icon-size", `${size.icon}px`);
+    document.documentElement.style.setProperty("--btn-size", `${size.btn}px`);
+    document.documentElement.dataset.theme = uiPrefs.theme;
+  }, [uiPrefs.iconSize, uiPrefs.theme]);
+
+  /* 离开提醒 */
+  useEffect(() => {
+    const h = (e: BeforeUnloadEvent) => { if (dirtyRef.current) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, []);
+
+  /* 快捷键 */
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); doSave(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); onOpenRef.current?.(); }
+      if (e.key === "Escape" && painterOn) { setPainterOn(false); painterRef.current = null; showToast("已取消格式刷"); }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [doSave]);
+
+  useEffect(() => {
+    document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · Xlsx`;
+  }, [docs, activeKey, dirty]);
+
+  const onOpen = async () => {
+    try {
+      const r = await openFile();
+      if (!r) return;
+      await addDoc(r.snapshot, r.name, r.ref);
+      // 无论是否拿到可写句柄都记录最近打开（input 兜底打开的也能在列表里看到）
+      await addRecent(r.name, r.ref);
+      refreshRecents();
+      if (!canWriteBack || (!r.ref.path && !r.ref.handle)) {
+        showToast("已打开（该方式无写回权限，首次保存请选择位置）");
+      }
+    } catch (e: any) {
+      if (e?.name !== "AbortError") showToast("打开失败：" + (e?.message ?? e));
+    }
+  };
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
+
+  /* 拖拽打开 */
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      setDragOver(true);
+    };
+    const onDragLeave = (e: DragEvent) => { if (!e.relatedTarget) setDragOver(false); };
+    const onDrop = async (e: DragEvent) => {
+      e.preventDefault();
+      setDragOver(false);
+      const files = e.dataTransfer?.files;
+      if (!files?.length) return;
+      try {
+        const r = await openDroppedFiles(files);
+        if (!r) { showToast("只支持 .xlsx / .csv 文件"); return; }
+        await addDoc(r.snapshot, r.name, r.ref);
+        await addRecent(r.name, r.ref);
+        refreshRecents();
+        showToast(`已打开 ${r.name}（首次保存需选择位置）`);
+      } catch (e: any) {
+        showToast("打开失败：" + (e?.message ?? e));
+      }
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [addDoc, showToast, refreshRecents]);
+
+  const onRecent = async (entry: RecentEntry) => {
+    closePop();
+    const r = await openRecent(entry);
+    if (r) {
+      await addDoc(r.snapshot, r.name, r.ref);
+      await addRecent(r.name, r.ref);
+      refreshRecents();
+    } else {
+      showToast("无法直接访问该文件，请重新选择（浏览器未保留授权）");
+      await onOpen();
+    }
+  };
+
+  const onSaveAs = async () => {
+    const snap = await getSnapshot();
+    if (!snap) return;
+    const r = await saveAsNew(snap, nameRef.current);
+    if (r?.kind === "saved") {
+      nameRef.current = r.name;
+      patchActive({ name: r.name, ref: r.ref, dirty: false });
+      await addRecent(r.name, r.ref); refreshRecents();
+      dirtyRef.current = false; setDirty(false); setStatus("已另存为");
+    } else if (r?.kind === "downloaded") {
+      setStatus("已下载");
+      showToast(`已下载 ${r.name}（浏览器不支持选择位置，去下载列表找）`);
+    }
+  };
+
+  const onNew = async () => {
+    await captureActive();
+    const n = blankName(docsRef.current.map((d) => d.name));
+    const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false };
+    syncDocs([...docsRef.current, doc]);
+    applyDoc(doc);
+  };
+
+  const onText2Num = () => {
+    const { changed } = textToNumbers();
+    if (changed > 0) { dirtyRef.current = true; setDirty(true); setStatus("未保存"); showToast(`已转换 ${changed} 个文本为数值`); }
+    else showToast("选中区域没有可转换的文本数字");
+  };
+
+  const onToggleFilter = async () => {
+    const api = getAPI() as any;
+    try {
+      const ok = await api.executeCommand("sheet.command.smart-toggle-filter");
+      if (!ok) showToast("请先选中数据区域（含表头行）");
+    } catch {
+      showToast("筛选不可用");
+    }
+  };
+
+  const onSort = (dir: "asc" | "desc") => {
+    const r = sortSelection(dir);
+    if (r.message) showToast(r.message);
+    else if (r.sorted) {
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      showToast(`已按活动列${dir === "asc" ? "升" : "降"}序排列 ${r.rows} 行${r.skippedHeader ? "（表头未动）" : ""}`);
+    }
+  };
+
+  const onOpenSummary = () => {
+    const info = summaryFields();
+    if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
+    setSummaryFieldsState(info.headers);
+    let valueField: number | null = null;
+    try {
+      const api = getAPI() as any;
+      const sheet = api.getActiveWorkbook().getActiveSheet();
+      const sel = sheet.getSelection();
+      const range = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
+      const values = range?.getValues?.();
+      if (Array.isArray(values) && values.length > 1) {
+        for (let c = 0; c < info.headers.length; c++) {
+          if (values.slice(1).some((row: any[]) => typeof (row[c]?.v ?? row[c]) === "number")) { valueField = c; break; }
+        }
+      }
+    } catch { /* ignore */ }
+    setSumCfg((prev) => ({
+      ...prev,
+      rowFields: [0],
+      colFields: [],
+      valueField,
+      agg: valueField == null ? "count" : prev.agg === "count" ? "sum" : prev.agg,
+    }));
+    setShowSummary(true);
+  };
+
+  const onBuildSummary = () => {
+    try {
+      const r: SummaryResult = buildSummary({
+        rowFields: sumCfg.rowFields,
+        colFields: sumCfg.colFields,
+        valueField: sumCfg.valueField,
+        agg: sumCfg.agg,
+      });
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      setShowSummary(false);
+      showToast(`已生成汇总表：${r.rowKeys} 行 × ${r.colKeys || 1} 列分组（${r.rows} 条数据）`);
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
+
+  return (
+    <div className="app">
+      {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
+      <div className="topbar titlebar">
+        <button
+          className="logo"
+          title="点击全屏 / 再次点击还原"
+          onClick={() => {
+            if (document.fullscreenElement) document.exitFullscreen?.();
+            else document.documentElement.requestFullscreen?.().catch(() => showToast("当前环境不支持全屏"));
+          }}
+        >
+          <span className="logo-badge">X</span>
+          <span className="logo-name">Xlsx</span>
+        </button>
+        <div className="doc-tabs">
+          {docs.map((d) => (
+            <div key={d.key} className={"doc-tab" + (d.key === activeKey ? " active" : "")} title={d.name}>
+              <button className="doc-tab-name" onClick={() => switchDoc(d.key)}>
+                {d.key === activeKey && d.dirty && <span className="doc-dot">●</span>}
+                <span className="doc-name">{d.name}</span>
+              </button>
+              <button className="doc-close" title="关闭" onClick={(e) => { e.stopPropagation(); closeDoc(d.key); }}>×</button>
+            </div>
+          ))}
+          <button className="tab-add" title="新建表格" onClick={onNew}>＋</button>
+        </div>
+        <span className="grow" />
+        {has("autosave") && (
+          <label className="autosave" title="自动保存（定时写回原文件）">
+            <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} />
+            <span className="switch" />
+          </label>
+        )}
+        {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
+        <button className="icon-btn" title="设置：选择要显示的功能" onClick={() => setShowSettings(true)}>⚙</button>
+      </div>
+
+      {/* ---------- 第二行：全部功能按钮 ---------- */}
+      {has("formatbar") && <div className="formatbar actionbar">
+        {has("new") && <button className="icon-btn" title="新建（⌘N）" onClick={onNew}><Icon name="new" /></button>}
+        {has("open") && <button className="icon-btn" title="打开 xlsx / csv（⌘O）" onClick={onOpen}><Icon name="open" /></button>}
+        {has("save") && <button className="icon-btn" title="保存（⌘S）" onClick={() => doSave()}><Icon name="save" /></button>}
+        {has("saveAs") && <button className="icon-btn" title="另存为" onClick={onSaveAs}><Icon name="saveAs" /></button>}
+        {has("recents") && (
+          <button className="icon-btn" title="最近打开"
+            onMouseEnter={(e) => openPop("recents", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "recents" ? closePop() : openPop("recents", e.currentTarget))}>
+            <Icon name="clock" />
+          </button>
+        )}
+        <span className="sep" />
+        {has("beautify") && (
+          <button className="icon-btn" title="一键美化表头：冻结首行 + 深色底 + 白字加粗（再点还原）" onClick={beautifyHeader}><Icon name="beautify" /></button>
+        )}
+        {has("filter") && (
+          <button className="icon-btn" title="筛选：选中数据区（首行表头）后点击" onClick={onToggleFilter}><Icon name="filter" /></button>
+        )}
+        {has("text2num") && (
+          <button className="icon-btn txt-btn" title="文本转数值：'123 / 全角 / 千分位 / ￥99 / 12% → 数值" onClick={onText2Num}>
+            <span className="txt-icon">123</span>
+          </button>
+        )}
+        {has("sort") && (
+          <>
+            <button className="icon-btn" title="按活动列升序排序" onClick={() => onSort("asc")}><Icon name="asc" /></button>
+            <button className="icon-btn" title="按活动列降序排序" onClick={() => onSort("desc")}><Icon name="desc" /></button>
+          </>
+        )}
+        {has("summary") && (
+          <button className="icon-btn txt-btn" title="汇总表：选中数据区后按字段分组汇总" onClick={onOpenSummary}>
+            <span className="txt-icon">Σ</span>
+          </button>
+        )}
+        {has("dataTools") && (
+          <button className="icon-btn" title="数据工具：条件格式 / 标记重复 / 描述统计"
+            onMouseEnter={(e) => openPop("dataTools", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "dataTools" ? closePop() : openPop("dataTools", e.currentTarget))}><Icon name="tools" /></button>
+        )}
+        <span className="sep" />
+        <select className="fb-select fb-font" title="字体" value={fmt.fontFamily}
+          onChange={(e) => { applyFont(e.target.value); setFmt((p) => ({ ...p, fontFamily: e.target.value })); }}>
+          {FONT_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
+        </select>
+        <select className="fb-select fb-size" title="字号" value={fmt.fontSize}
+          onChange={(e) => { const n = Number(e.target.value); applySize(n); setFmt((p) => ({ ...p, fontSize: n })); }}>
+          {SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <span className="fb-sep" />
+        <button className={"fb-btn" + (fmt.bold ? " on" : "")} title="加粗" onClick={() => { applyBold(); setFmt((p) => ({ ...p, bold: !p.bold })); }}><b>B</b></button>
+        <button className={"fb-btn" + (fmt.italic ? " on" : "")} title="斜体" onClick={() => { applyItalic(); setFmt((p) => ({ ...p, italic: !p.italic })); }}><i>I</i></button>
+        <button className={"fb-btn" + (fmt.underline ? " on" : "")} title="下划线" onClick={() => { applyUnderline(); setFmt((p) => ({ ...p, underline: !p.underline })); }}><u>U</u></button>
+        <button className={"fb-btn" + (painterOn ? " on" : "")} title="格式刷：先选源单元格点此，再选目标区域" onClick={copyFormat}><Icon name="painter" /></button>
+        <button className="fb-color" title="字体颜色"
+          onMouseEnter={(e) => openPop("color", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "color" ? closePop() : openPop("color", e.currentTarget))}>
+          <span className="fb-color-a" style={{ color: fmt.color }}>A</span>
+          <span className="fb-color-bar" style={{ background: fmt.color }} />
+        </button>
+        <button className="fb-color" title="背景色"
+          onMouseEnter={(e) => openPop("bg", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "bg" ? closePop() : openPop("bg", e.currentTarget))}>
+          <Icon name="bgfill" />
+          <span className="fb-color-bar" style={{ background: fmt.bg }} />
+        </button>
+        <span className="fb-sep" />
+        <button className="fb-btn"
+          title={`水平对齐（当前：${fmt.hAlign === "center" ? "居中" : fmt.hAlign === "right" ? "右对齐" : "左对齐"}）`}
+          onMouseEnter={(e) => openPop("align", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "align" ? closePop() : openPop("align", e.currentTarget))}>
+          <Icon name={fmt.hAlign === "center" ? "alignCenter" : fmt.hAlign === "right" ? "alignRight" : "alignLeft"} />
+        </button>
+        <button className="fb-btn" title={`垂直对齐（当前：${fmt.vAlign === "top" ? "顶端" : fmt.vAlign === "middle" ? "居中" : "底端"}）`}
+          onMouseEnter={(e) => openPop("valign", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "valign" ? closePop() : openPop("valign", e.currentTarget))}>
+          <Icon name={fmt.vAlign === "top" ? "valignTop" : fmt.vAlign === "middle" ? "valignMiddle" : "valignBottom"} />
+        </button>
+        <button className={"fb-btn" + (fmt.wrap ? " on" : "")} title="自动换行" onClick={() => { applyWrap(); setFmt((p) => ({ ...p, wrap: !p.wrap })); }}><Icon name="wrap" /></button>
+        <button className="fb-btn" title="合并 / 拆分（已合并时点击可拆分）" onClick={toggleMerge}><Icon name="merge" /></button>
+        <button className="fb-btn" title="边框：有边框时点击清除，无边框时添加" onClick={toggleBorder}><Icon name="border" /></button>
+        <button className="fb-btn" title="清除：内容 / 格式 / 全部"
+          onMouseEnter={(e) => openPop("clear", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "clear" ? closePop() : openPop("clear", e.currentTarget))}><Icon name="eraser" /></button>
+        <button className="fb-btn" title="数字格式"
+          onMouseEnter={(e) => openPop("numfmt", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "numfmt" ? closePop() : openPop("numfmt", e.currentTarget))}>
+          <span className="fb-numfmt-icon">0.0</span>
+        </button>
+        {has("freeze") && (
+          <button className="fb-btn" title="冻结行/列"
+            onMouseEnter={(e) => openPop("freeze", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "freeze" ? closePop() : openPop("freeze", e.currentTarget))}><Icon name="freeze" /></button>
+        )}
+      </div>}
+
+      {/* ---------- 第三行：公式栏（可展开） ---------- */}
+      <div className={"formulabar" + (formulaExpanded ? " expanded" : "")}>
+        <span className="fb-addr" title="当前单元格">{addr}</span>
+        <span className="fb-fx">fx</span>
+        <textarea
+          className="fb-formula-input"
+          rows={formulaExpanded ? Math.min(12, Math.max(2, formulaText.split("\n").length + 1)) : 1}
+          value={formulaText}
+          placeholder="输入内容或 =公式；⌘Enter 填满整个选区"
+          onFocus={() => setFormulaFocus(true)}
+          onBlur={() => setFormulaFocus(false)}
+          onChange={(e) => setFormulaText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !(e.metaKey || e.ctrlKey)) {
+              e.preventDefault(); commitFormula(); (e.target as HTMLTextAreaElement).blur(); return;
+            }
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              const r = activeRange();
+              if (r) {
+                const text = formulaText;
+                const ir = r.getRange();
+                const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
+                  Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => text === "" ? null : text));
+                if (typeof text === "string" && text.startsWith("=")) r.setFormulas?.(values); else r.setValues(values);
+                showToast("已填充整个选区");
+              }
+              return;
+            }
+            if (e.key === "Escape") { setFormulaFocus(false); refreshFmt(); }
+          }}
+        />
+        <button className="fb-expand" title={formulaExpanded ? "收起公式栏" : "展开公式栏（查看完整公式）"}
+          onClick={() => setFormulaExpanded((v) => !v)}>{formulaExpanded ? "▴" : "▾"}</button>
+      </div>
+
+      {backupOffer && (
+        <div className="backup-banner">
+          检测到未保存的备份「{backupOffer.name}」（{new Date(backupOffer.ts).toLocaleString("zh-CN", { hour12: false })}）
+          <button className="primary" onClick={async () => {
+            const b = await getBackup();
+            if (b?.snapshot) {
+              await addDoc(b.snapshot, b.name, null);
+              dirtyRef.current = true; setDirty(true); setStatus("已恢复备份");
+            }
+            setBackupOffer(null);
+          }}>恢复</button>
+          <button onClick={async () => { await clearBackup(); setBackupOffer(null); }}>放弃</button>
+        </div>
+      )}
+
+      <div
+        ref={containerRef}
+        className="univer-container"
+        id="univer-container"
+        onMouseUp={() => { if (painterOn) applyPainter(); }}
+      />
+
+      {dragOver && (
+        <div className="drop-overlay">
+          <div className="drop-card">
+            <div className="drop-icon">📄</div>
+            <div>松开以打开 xlsx / csv 文件</div>
+          </div>
+        </div>
+      )}
+
+      {showSummary && summaryFieldsState && (
+        <div className="modal-mask" onClick={() => setShowSummary(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">生成汇总表</div>
+            <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
+            <div className="modal-row modal-row-top">
+              <label>行字段</label>
+              <div className="field-chips">
+                {summaryFieldsState.map((h, i) => (
+                  <label key={i} className={"field-chip" + (sumCfg.rowFields.includes(i) ? " on" : "")}>
+                    <input type="checkbox" checked={sumCfg.rowFields.includes(i)}
+                      onChange={() => setSumCfg((p) => ({
+                        ...p,
+                        rowFields: p.rowFields.includes(i)
+                          ? p.rowFields.filter((x) => x !== i)
+                          : [...p.rowFields, i].sort((a, b) => a - b),
+                      }))} />
+                    {h || `第${i + 1}列`}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="modal-row modal-row-top">
+              <label>列字段</label>
+              <div className="field-chips">
+                {summaryFieldsState.map((h, i) => (
+                  <label key={i} className={"field-chip" + (sumCfg.colFields.includes(i) ? " on" : "")}>
+                    <input type="checkbox" checked={sumCfg.colFields.includes(i)}
+                      onChange={() => setSumCfg((p) => ({
+                        ...p,
+                        colFields: p.colFields.includes(i)
+                          ? p.colFields.filter((x) => x !== i)
+                          : [...p.colFields, i].sort((a, b) => a - b),
+                      }))} />
+                    {h || `第${i + 1}列`}
+                  </label>
+                ))}
+                <span className="field-hint">都不选 = 不按列分组</span>
+              </div>
+            </div>
+            <div className="modal-row">
+              <label>值字段</label>
+              <select value={sumCfg.valueField ?? -1} onChange={(e) => setSumCfg((p) => ({ ...p, valueField: e.target.value === "-1" ? null : Number(e.target.value) }))}>
+                <option value={-1}>（计数时可不选）</option>
+                {summaryFieldsState.map((h, i) => <option key={i} value={i}>{h || `第${i + 1}列`}</option>)}
+              </select>
+            </div>
+            <div className="modal-row">
+              <label>聚合方式</label>
+              <select value={sumCfg.agg} onChange={(e) => setSumCfg((p) => ({ ...p, agg: e.target.value as Agg }))}>
+                {(Object.keys(AGG_LABEL) as Agg[]).map((a) => <option key={a} value={a}>{AGG_LABEL[a]}</option>)}
+              </select>
+            </div>
+            <div className="modal-actions">
+              <button onClick={() => setShowSummary(false)}>取消</button>
+              <button className="primary" onClick={onBuildSummary}>生成</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showSettings && (
+        <div className="modal-mask" onClick={() => setShowSettings(false)}>
+          <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">显示哪些功能</div>
+            <div className="modal-hint">勾选的功能会出现在顶栏/界面中；选择保存在本机，下次打开仍然生效。</div>
+            {FEATURE_GROUPS.map((g) => (
+              <div className="settings-group" key={g.title}>
+                <div className="settings-group-title">{g.title}</div>
+                <div className="settings-grid">
+                  {g.items.map((f) => (
+                    <label key={f.key} className="settings-item">
+                      <input type="checkbox" checked={has(f.key)} onChange={() => toggleFeature(f.key)} />
+                      <span>{f.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="settings-group">
+              <div className="settings-group-title">外观</div>
+              <div className="pref-row">
+                <span className="pref-label">图标大小</span>
+                <div className="seg">
+                  {ICON_SIZES.map((x) => (
+                    <button key={x.key}
+                      className={"seg-btn" + (uiPrefs.iconSize === x.key ? " on" : "")}
+                      onClick={() => updateUiPrefs({ iconSize: x.key })}>{x.label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="pref-row">
+                <span className="pref-label">风格</span>
+                <div className="seg">
+                  {THEMES.map((t) => (
+                    <button key={t.key}
+                      className={"seg-btn" + (uiPrefs.theme === t.key ? " on" : "")}
+                      onClick={() => updateUiPrefs({ theme: t.key })}>{t.label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="pref-row">
+                <label className="pref-check">
+                  <input type="checkbox" checked={uiPrefs.defaultOpen}
+                    onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
+                  默认用本应用打开 xlsx / csv
+                </label>
+                <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
+              </div>
+            </div>
+
+            <div className="settings-group">
+              <div className="settings-group-title">快捷键</div>
+              <div className="shortcut-grid">
+                <span><kbd>⌘S</kbd> 保存</span>
+                <span><kbd>⌘O</kbd> 打开</span>
+                <span><kbd>⌘C / ⌘V</kbd> 复制 / 粘贴</span>
+                <span><kbd>⌘X</kbd> 剪切</span>
+                <span><kbd>⌘Enter</kbd> 把输入值填满选区</span>
+                <span><kbd>⌘D</kbd> 用首行向下填充</span>
+                <span>拖动选区右下角小方块：自动序列/复制填充</span>
+                <span><kbd>Esc</kbd> 取消格式刷</span>
+              </div>
+            </div>
+
+            <div className="modal-actions">
+              <button onClick={resetFeatures}>恢复默认</button>
+              <button className="primary" onClick={() => setShowSettings(false)}>完成</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pop && pop.kind === "recents" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={320}>
+          <div className="popover-title">最近打开</div>
+          {recents.length === 0 && <div className="recents-empty">还没有记录。<br />打开或拖入一个 xlsx / csv 后会出现在这里。</div>}
+          {recents.map((r) => (
+            <div key={r.name} className="recents-item">
+              <button className="recents-open" title={r.name} onClick={() => { closePop(); onRecent(r); }}>
+                <span className="recents-name">{r.name}</span>
+                <span className="recents-time">{new Date(r.ts).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+              </button>
+              <button className="recents-del" title="移除"
+                onClick={async () => { await removeRecent(r.name); refreshRecents(); }}>✕</button>
+            </div>
+          ))}
+          {recents.length > 0 && (
+            <button className="popover-item recents-clear" onClick={async () => {
+              for (const r of recents) await removeRecent(r.name);
+              refreshRecents();
+            }}>清空记录</button>
+          )}
+        </Popover>
+      )}
+
+      {pop && (pop.kind === "color" || pop.kind === "bg") && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={236}>
+          <div className="popover-title">{pop.kind === "color" ? "字体颜色" : "背景颜色"}</div>
+          <div className="palette-grid">
+            {PALETTE.map((c) => (
+              <button key={c} className="palette-swatch" title={c} style={{ background: c }} onClick={() => applyPalette(c)} />
+            ))}
+          </div>
+          <div className="palette-foot">
+            <label className="palette-custom">
+              自定义
+              <input type="color" value={pop.kind === "color" ? fmt.color : fmt.bg}
+                onChange={(e) => applyPalette(e.target.value)} />
+            </label>
+          </div>
+        </Popover>
+      )}
+
+      {pop && pop.kind === "align" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={150}>
+          <div className="popover-title">水平对齐</div>
+          {([["left", "左对齐"], ["center", "居中"], ["right", "右对齐"]] as const).map(([k, label]) => (
+            <button key={k} className={"popover-item" + (fmt.hAlign === k ? " active" : "")}
+              onClick={() => { applyHAlign(k); setFmt((p) => ({ ...p, hAlign: k })); closePop(); }}>
+              {label}{fmt.hAlign === k ? " ✓" : ""}
+            </button>
+          ))}
+        </Popover>
+      )}
+
+      {pop && pop.kind === "valign" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={140}>
+          <div className="popover-title">垂直对齐</div>
+          {([["top", "顶端"], ["middle", "居中"], ["bottom", "底端"]] as const).map(([k, label]) => (
+            <button key={k} className={"popover-item" + (fmt.vAlign === k ? " active" : "")}
+              onClick={() => { applyVAlign(k); setFmt((p) => ({ ...p, vAlign: k })); closePop(); }}>
+              {label}{fmt.vAlign === k ? " ✓" : ""}
+            </button>
+          ))}
+        </Popover>
+      )}
+
+      {pop && pop.kind === "numfmt" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={150}>
+          <div className="popover-title">数字格式</div>
+          {NUMFMT_OPTIONS.map((o) => (
+            <button key={o.label} className="popover-item" onClick={() => { applyNumFmt(o.pattern); closePop(); }}>{o.label}</button>
+          ))}
+        </Popover>
+      )}
+
+      {pop && pop.kind === "freeze" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={200}>
+          <div className="popover-title">冻结窗格</div>
+          <button className="popover-item" onClick={() => freeze("row")}>冻结首行</button>
+          <button className="popover-item" onClick={() => freeze("col")}>冻结首列</button>
+          <button className="popover-item" onClick={() => freeze("here")}>冻结到当前行</button>
+          <button className="popover-item" onClick={() => freeze("none")}>取消冻结</button>
+        </Popover>
+      )}
+
+      {pop && pop.kind === "clear" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={180}>
+          <div className="popover-title">清除</div>
+          <button className="popover-item" onClick={() => clearSelection("content")}>清除内容</button>
+          <button className="popover-item" onClick={() => clearSelection("format")}>清除格式</button>
+          <button className="popover-item" onClick={() => clearSelection("all")}>全部清除</button>
+        </Popover>
+      )}
+
+      {pop && pop.kind === "dataTools" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={230}>
+          <div className="popover-title">数据工具</div>
+          <button className="popover-item" onClick={() => colorScale("highRed")}>条件格式：越大越红</button>
+          <button className="popover-item" onClick={() => colorScale("highGreen")}>条件格式：越小越红</button>
+          <button className="popover-item" onClick={clearColorScale}>清除条件格式底色</button>
+          <button className="popover-item" onClick={markDuplicates}>标记重复值</button>
+          <button className="popover-item" onClick={describeSelection}>数据描述统计</button>
+        </Popover>
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+}

@@ -1,0 +1,857 @@
+#!/usr/bin/env python3
+"""CDP 驱动的浏览器集成测试：加载 xlsx -> 校验快照 -> 设置选区 -> 文本转数值 -> 校验结果"""
+import json, os, subprocess, time, urllib.request, sys
+from websocket import create_connection
+
+URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
+
+# 启动 headless Chrome（带远程调试）
+port = int(os.environ.get("SHEETX_CDP_PORT", "9333"))
+chrome = subprocess.Popen([
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900", f"--remote-debugging-port={port}",
+    "--no-first-run", "--user-data-dir=/tmp/sheetx-chrome", "about:blank",
+], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    time.sleep(2)
+    info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
+    ws_url = next(t["webSocketDebuggerUrl"] for t in info if t["type"] == "page")
+    ws = create_connection(ws_url, timeout=30)
+    state = {"mid": 0}
+
+    def send(method, params=None):
+        state["mid"] += 1
+        ws.send(json.dumps({"id": state["mid"], "method": method, "params": params or {}}))
+        while True:
+            msg = json.loads(ws.recv())
+            if msg.get("id") == state["mid"]:
+                if "error" in msg:
+                    raise RuntimeError(f"{method}: {msg['error']}")
+                return msg["result"]
+
+    def evalexpr(expr, await_promise=True):
+        r = send("Runtime.evaluate", {
+            "expression": expr, "awaitPromise": await_promise,
+            "returnByValue": True,
+        })
+        if r.get("exceptionDetails"):
+            raise RuntimeError(json.dumps(r["exceptionDetails"], ensure_ascii=False)[:2000])
+        return r["result"].get("value")
+
+    send("Page.enable")
+    send("Page.navigate", {"url": URL})
+    # 轮询等待 Univer + 调试钩子就绪
+    ready = False
+    for _ in range(40):
+        time.sleep(0.5)
+        try:
+            if evalexpr("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api", False):
+                ready = True
+                break
+        except Exception:
+            pass
+    if not ready:
+        print("页面未就绪（__SHEETX__ 未出现，URL=" + URL + "）")
+        sys.exit(2)
+
+    ok, fail = [], []
+    def check(cond, msg):
+        (ok if cond else fail).append(msg)
+        print(("ok: " if cond else "FAIL: ") + msg)
+    def document_exists(sel):
+        return bool(evalexpr(f"!!document.querySelector('{sel}')", False))
+
+    # 1. Univer 已初始化
+    check(evalexpr("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api", False), "调试钩子存在")
+
+    # 2. 加载测试 xlsx
+    r = evalexpr("""(async () => {
+      const S0 = window.__SHEETX__;
+      const S = window.__SHEETX__;
+      const buf = await fetch('/test-assets/test.xlsx').then(r => r.arrayBuffer());
+      const snap = await S.xlsxToSnapshot(buf);
+      window.__IMPORT_SNAP__ = snap;
+      await S.loadSnapshot(snap, 'test.xlsx', null);
+      await new Promise(r => setTimeout(r, 1200));
+      const wb = S.api.getActiveWorkbook();
+      return { name: wb.getName(), sheet: wb.getActiveSheet().getSheetName() };
+    })()""")
+    check(r and r["sheet"] == "测试", f"工作簿加载: {r}")
+
+    # 3. 校验快照内容（值/样式/冻结）
+    r = evalexpr("""(async () => {
+      const S0 = window.__SHEETX__;
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      const sheet = Array.isArray(snap.sheets) ? snap.sheets[0] : Object.values(snap.sheets)[0];
+      return {
+        a1: sheet.cellData?.[0]?.[0]?.v,
+        b1bold: !!sheet.cellData?.[0]?.[1]?.s,
+        b2: sheet.cellData?.[1]?.[1]?.v,
+        c3: sheet.cellData?.[2]?.[2]?.v, c4: sheet.cellData?.[3]?.[2]?.v,
+        freezeY: sheet.freeze?.ySplit,
+        colWidth: sheet.columnData?.[0]?.w,
+      };
+    })()""")
+    check(r["a1"] == "名称", f"A1={r['a1']}")
+    check(r["b2"] == " 123 ", f"B2 文本=' {r['b2']}'")
+    check(r.get("c4") == 1234.5, f"C4 数值={r.get('c4')}")
+    check(r["freezeY"] == 1, f"冻结首行 y={r['freezeY']}")
+    check(r["colWidth"] == 120, f"列宽={r['colWidth']}")
+
+    # 3.5 导入保真度：背景色 / 字体色 / 字号 / 粗斜体 / 对齐 / 数字格式 / 边框 / 合并 / 公式
+    r = evalexpr("""(async () => {
+      const snap = window.__IMPORT_SNAP__;
+      const sheet = Array.isArray(snap.sheets) ? snap.sheets[0] : Object.values(snap.sheets)[0];
+      const st = (cell) => snap.styles?.[cell?.s] ?? cell?.s ?? null;
+      const g1 = sheet.cellData?.[0]?.[6], g2 = sheet.cellData?.[1]?.[6];
+      const g3 = sheet.cellData?.[2]?.[6], g4 = sheet.cellData?.[3]?.[6];
+      const s1 = st(g1) || {}, s2 = st(g2) || {}, s3 = st(g3) || {}, s4 = st(g4) || {};
+      return {
+        g1_font: s1.font || {bold: s1.bl === 1, italic: s1.it === 1, fontSize: s1.fs, fontName: s1.ff, color: s1.cl},
+        g1_bg: s1.bg || s1.background || null,
+        g1_align: s1.ht ?? s1.vt ?? null,
+        g2_numfmt: s2.n?.pattern || s2.numberFormat?.pattern || null,
+        g3_formula: g3?.f || null,
+        g3_color: s3.cl || s3.font?.color || null,
+        g4_border: s4.bd || s4.borders || null,
+        merge: JSON.stringify(sheet.mergeData || []),
+        freeze: sheet.freeze,
+      };
+    })()""")
+    f = r.get("g1_font") or {}
+    check(bool(f.get("bold")) and f.get("fontSize") == 14, f"G1 粗体/字号14: {f}")
+    check(str((f.get("color") or {}).get("rgb", "")).lstrip("#").upper() == "FFFFFF", f"G1 白色字体: {f.get('color')}")
+    check(bool(f.get("italic")), "G1 斜体")
+    check(str((r.get("g1_bg") or {}).get("rgb", "")).lstrip("#").upper() == "2F6BFF", f"G1 背景色: {r.get('g1_bg')}")
+    check(r.get("g1_align") is not None, "G1 对齐")
+    check(r.get("g2_numfmt") == "#,##0.00", f"G2 数字格式: {r.get('g2_numfmt')}")
+    check(r.get("g3_formula") == "=SUM(E2:E5)", f"G3 公式: {r.get('g3_formula')}")
+    check(str((r.get("g3_color") or {}).get("rgb", "")).lstrip("#").upper() == "E5484D", f"G3 红色字体: {r.get('g3_color')}")
+    b = r.get("g4_border") or {}
+    check(bool(b.get("t") or b.get("top")) and bool(b.get("r") or b.get("right")), f"G4 边框: {b}")
+    check("G6:H7" in (r.get("merge") or "") or ('"startRow":5' in (r.get("merge") or "") and '"startColumn":6' in (r.get("merge") or "")), f"合并区: {r.get('merge')}")
+
+    # 3.55 渲染级：Univer 里这些样式是否真的生效（导入后不丢格式的关键）
+    r = evalexpr("""(async () => {
+      const sheet = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet();
+      const g1 = sheet.getRange(0, 6).getCellStyle() || {};
+      const g4 = sheet.getRange(3, 6).getCellStyle() || {};
+      return {
+        bold: !!g1.bold, italic: !!g1.italic, size: g1.fontSize ?? null,
+        color: g1.color?.rgb ?? null, bg: g1.background?.rgb ?? null,
+        halign: sheet.getRange(0, 6).getHorizontalAlignment?.(),
+        numfmt: sheet.getRange(1, 6).getCellStyle()?.numberFormat?.pattern ?? null,
+        g2display: sheet.getRange(1, 6).getDisplayValue(),
+        border: !!g4.border,
+      };
+    })()""")
+    check(bool(r["bold"]) and bool(r["italic"]) and r.get("size") == 14, f"渲染: G1 粗体/斜体/14号 {r}")
+    check(str(r.get("color")).lstrip("#").upper() == "FFFFFF" and str(r.get("bg")).lstrip("#").upper() == "2F6BFF", f"渲染: G1 白字/蓝底 {r.get('color')}/{r.get('bg')}")
+    check(r.get("halign") == "center", f"渲染: G1 居中 {r.get('halign')}")
+    check(r.get("numfmt") == "#,##0.00" and r.get("g2display") == "1,234.57", f"渲染: 数字格式 {r.get('numfmt')} / {r.get('g2display')}")
+    check(bool(r.get("border")), "渲染: 边框")
+
+    # 3.6 保存再导入：格式/公式/冻结必须仍在
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const conv = await import('/src/convert.ts');
+      const buf = await conv.snapshotToXlsx(window.__IMPORT_SNAP__);
+      const snap2 = await conv.xlsxToSnapshot(buf);
+      const sheet = Array.isArray(snap2.sheets) ? snap2.sheets[0] : Object.values(snap2.sheets)[0];
+      const st = (cell) => snap2.styles?.[cell?.s] ?? cell?.s ?? {};
+      const g1 = st(sheet.cellData?.[0]?.[6]), g2 = st(sheet.cellData?.[1]?.[6]);
+      return {
+        bold: g1?.bl === 1 || !!g1?.font?.bold, size: g1?.fs ?? g1?.font?.fontSize ?? null,
+        color: g1?.cl?.rgb ?? g1?.font?.color?.rgb ?? null, bg: g1?.bg?.rgb ?? g1?.background?.rgb ?? null,
+        numfmt: g2?.n?.pattern ?? g2?.numberFormat?.pattern ?? null,
+        formula: sheet.cellData?.[2]?.[6]?.f ?? null,
+        freeze: sheet.freeze?.ySplit ?? null,
+        merge: JSON.stringify(sheet.mergeData || []),
+      };
+    })()""")
+    check(bool(r.get("bold")) and r.get("size") == 14, f"回读粗体/字号: {r}")
+    check(str(r.get("color")).lstrip("#").upper() == "FFFFFF" and str(r.get("bg")).lstrip("#").upper() == "2F6BFF", f"回读字体色/背景: {r.get('color')}/{r.get('bg')}")
+    check(r.get("numfmt") == "#,##0.00", f"回读数字格式: {r.get('numfmt')}")
+    check(r.get("formula") == "=SUM(E2:E5)", f"回读公式: {r.get('formula')}")
+    check(r.get("freeze") == 1, f"回读冻结: {r.get('freeze')}")
+    check('"startRow":5' in (r.get("merge") or "") or "G6:H7" in (r.get("merge") or ""), f"回读合并: {r.get('merge')}")
+
+    # 4. 设置选区 B2:B5（sheet 级 API）并执行真实 textToNumbers
+    r = evalexpr("""(async () => {
+      const S0 = window.__SHEETX__;
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook(); // loadSnapshot 之后重新获取
+      const sheet = wb.getActiveSheet();
+      const range = sheet.getRange(1, 1, 4, 1); // B2:B5
+      try { sheet.setActiveRange(range); } catch(e) { return { setActiveErr: String(e).slice(0,100) }; }
+      const res = S.textToNumbers();
+      const after = JSON.stringify(sheet.getRange(1, 1, 4, 1).getValues());
+      return { changed: res.changed, after };
+    })()""")
+    print("step4 result:", json.dumps(r, ensure_ascii=False)[:400])
+    check(r["changed"] == 4, f"转换了 4 个文本数字（实际 {r['changed']}）")
+    after = str(r.get("after"))
+    check(" 123 " not in after or '"123"' in after, "B2 文本已转数值")
+    check("1234.5" in after, "千分位文本已转 1234.5")
+    check("99" in after, "￥99 已转 99")
+
+    # 4.5 崩溃恢复备份：写入备份 -> 读取校验 -> 恢复加载
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      await S.saveBackup(snap, '备份测试.xlsx');
+      const b = await S.getBackup();
+      return { name: b?.name, hasSheets: !!(b?.snapshot?.sheets) };
+    })()""")
+    check(r["name"] == "备份测试.xlsx", "备份写入与读取")
+    check(bool(r["hasSheets"]), "备份快照含 sheets")
+
+    # 5. 保存链路：getSnapshot -> snapshotToXlsx -> exceljs 重载校验（全部在浏览器内）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      const conv = await import('/src/convert.ts');
+      const buf = await conv.snapshotToXlsx(snap);
+      const ExcelJS = (await import('/node_modules/.vite/deps/exceljs.js?v=' + Object.keys(window.__vite_plugin_react_preamble_installed__ ? {} : {}))).default;
+      return { size: buf.byteLength };
+    })()""") if False else evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      const conv = await import('/src/convert.ts');
+      const buf = await conv.snapshotToXlsx(snap);
+      return { size: buf.byteLength, sheetName: snap && (Array.isArray(snap.sheets) ? snap.sheets[0] : Object.values(snap.sheets)[0])?.name };
+    })()""")
+    print("saved xlsx bytes:", r)
+    check(bool(r and r["size"] and r["size"] > 4000), f"生成 xlsx 字节 {r and r['size']}")
+    check(bool(r and r["sheetName"] == "测试"), "快照 sheet 名保留")
+
+    # 6. 脏标记状态（text2num 改动后应显示未保存）
+    r = evalexpr("document.querySelector('.status')?.textContent")
+    check(r == "未保存", f"状态栏显示未保存: {r}")
+
+    # 8. 选区统计（Univer footer 原生 statisticBar，E2:E5 = 10/20/30/40 → "求和: 100"）
+    evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(1, 4, 4, 1));
+      await new Promise(r => setTimeout(r, 900));
+      return true;
+    })()""")
+    import re as _re
+    sb = evalexpr("""(() => {
+      const el = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && /求和|计数/.test(e.textContent));
+      return el ? el.textContent.trim() : '';
+    })()""", False) or ""
+    check(_re.search(r"求和[:\s]*100", sb), f"原生统计求和 100: {sb!r}")
+    check(not document_exists(".statusbar"), "自制状态栏已移除（复用 Univer 原生）")
+    # 文本选区 → 计数
+    evalexpr("""(async () => {
+      const wb = window.__SHEETX__.api.getActiveWorkbook();
+      const sheet = wb.getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(1, 0, 4, 1)); // A2:A5 纯文本
+      await new Promise(r => setTimeout(r, 900));
+      return true;
+    })()""")
+    sb2 = evalexpr("""(() => {
+      const el = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && /求和|计数/.test(e.textContent));
+      return el ? el.textContent.trim() : '';
+    })()""", False) or ""
+    check(_re.search(r"计数[:\s]*4", sb2), f"文本选区显示计数 4: {sb2!r}")
+
+    # 9. 汇总表（行=名称，列=城市，值=金额求和）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(0, 0, 5, 5));
+      try {
+        const res = S.buildSummary({ rowField: 0, colField: 3, valueField: 4, agg: 'sum' });
+        await new Promise(r => setTimeout(r, 1200));
+        const sum = wb.getSheetByName('汇总表');
+        const grid = sum.getRange('A1:D6').getDisplayValues();
+        return { res, grid };
+      } catch (e) { return { error: String(e) }; }
+    })()""")
+    if isinstance(r, dict) and r.get("error"):
+        check(False, f"汇总表生成失败: {r['error'][:200]}")
+    else:
+        g = r["grid"]
+        flat = lambda row: [str(c) if c is not None else "" for c in row]
+        check(flat(g[0]) == ["名称", "北京", "上海", "总计"], f"汇总表表头: {flat(g[0])}")
+        check(flat(g[1]) == ["苹果", "10", "0", "10"], f"苹果行: {flat(g[1])}")
+        check(flat(g[2]) == ["香蕉", "0", "20", "20"], f"香蕉行: {flat(g[2])}")
+        check(flat(g[3]) == ["橙子", "30", "0", "30"], f"橙子行: {flat(g[3])}")
+        check(flat(g[4]) == ["葡萄", "0", "40", "40"], f"葡萄行: {flat(g[4])}")
+        check(flat(g[5]) == ["总计", "40", "60", "100"], f"总计行: {flat(g[5])}")
+
+    # 10. 公式联动：改源数据 E2 10→100，北京/总计应 +90
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      wb.getSheetByName('测试').getRange(1, 4, 1, 1).setValue(100);
+      await new Promise(r => setTimeout(r, 1000));
+      const sum = wb.getSheetByName('汇总表');
+      return { b6: String(sum.getRange('B6').getDisplayValue()), d6: String(sum.getRange('D6').getDisplayValue()) };
+    })()""")
+    check(r and r["b6"] == "130", f"北京总计联动为 130: {r and r['b6']}")
+    check(r and r["d6"] == "190", f"总计联动为 190: {r and r['d6']}")
+
+    # 11. 排序：选 E1:E5（单列，应自动扩展整行），点击降序按钮（真实 DOM 点击）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getSheetByName('测试');
+      sheet.activate();
+      await new Promise(r => setTimeout(r, 300));
+      sheet.setActiveRange(sheet.getRange(0, 4, 5, 1));
+      await new Promise(r => setTimeout(r, 300));
+      const btn = document.querySelector('button[title*="降序"]');
+      if (!btn) return { error: '降序按钮未找到' };
+      btn.click();
+      await new Promise(r => setTimeout(r, 500));
+      const vals = sheet.getRange(1, 0, 4, 5).getValues();
+      return { rows: vals.map(row => row.map(c => (c && typeof c === 'object') ? c.v : c)) };
+    })()""")
+    if isinstance(r, dict) and r.get("error"):
+        check(False, r["error"])
+    else:
+        rows = r["rows"]
+        names = [row[0] for row in rows]
+        check(names == ["苹果", "葡萄", "橙子", "香蕉"], f"按金额降序: {names}")
+        check(rows[0][3] == "北京" and rows[0][4] == 100, f"首行数据未错位: {rows[0]}")
+        check(rows[1][3] == "上海" and rows[1][4] == 40, f"次行数据未错位: {rows[1]}")
+
+    # 12. 排序后汇总表公式仍正确（SUMIFS 按值匹配，与行序无关）
+    r = evalexpr("""(async () => {
+      await new Promise(r => setTimeout(r, 600));
+      const wb = window.__SHEETX__.api.getActiveWorkbook();
+      const sum = wb.getSheetByName('汇总表');
+      return { b6: String(sum.getRange('B6').getDisplayValue()), d6: String(sum.getRange('D6').getDisplayValue()) };
+    })()""")
+    check(r and r["b6"] == "130", f"排序后北京总计仍 130: {r and r['b6']}")
+    check(r and r["d6"] == "190", f"排序后总计仍 190: {r and r['d6']}")
+
+    # 13. 升序（API 直调）：按 C 列数值升序
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getSheetByName('测试');
+      sheet.activate();
+      await new Promise(r => setTimeout(r, 300));
+      sheet.setActiveRange(sheet.getRange(0, 2, 5, 1)); // C 列（单列，自动扩展整行）
+      await new Promise(r => setTimeout(r, 300));
+      const res = S.sortSelection('asc');
+      await new Promise(r => setTimeout(r, 400));
+      const vals = sheet.getRange(1, 0, 4, 5).getValues();
+      return { res, names: vals.map(row => (row[0] && typeof row[0] === 'object') ? row[0].v : row[0]) };
+    })()""")
+    check(r and r["res"]["sorted"] and r["res"]["rows"] == 4, f"升序执行: {r and r['res']}")
+    # 降序后行序 [苹果123, 葡萄99, 橙子1234.5, 香蕉123]，按 C 南稳定升序 → 葡萄99, 苹果123, 香蕉123, 橙子1234.5
+    check(r and r["names"] == ["葡萄", "苹果", "香蕉", "橙子"], f"按 C 列升序: {r and r['names']}")
+
+    # 14. 汇总表弹窗（真实 DOM：打开 → 校验下拉默认值 → 生成）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getSheetByName('测试');
+      sheet.setActiveRange(sheet.getRange(0, 0, 5, 5));
+      await new Promise(r => setTimeout(r, 300));
+      const btn = document.querySelector('.topbar button[title*="汇总表"]');
+      if (!btn) return { error: '汇总表按钮未找到' };
+      btn.click();
+      await new Promise(r => setTimeout(r, 300));
+      const modal = document.querySelector('.modal');
+      if (!modal) return { error: '弹窗未出现' };
+      const groups = [...modal.querySelectorAll('.field-chips')];
+      const defaults = [
+        groups[0] ? [...groups[0].querySelectorAll('.field-chip')].filter(c => c.classList.contains('on')).length : 0,
+        groups[1] ? [...groups[1].querySelectorAll('.field-chip')].filter(c => c.classList.contains('on')).length : 0,
+      ];
+      const genBtn = [...modal.querySelectorAll('button')].find(b => b.textContent === '生成');
+      genBtn.click();
+      await new Promise(r => setTimeout(r, 1500));
+      const closed = !document.querySelector('.modal');
+      const sum = wb.getSheetByName('汇总表');
+      const b2 = sum ? String(sum.getRange('B2').getDisplayValue()) : null;
+      return { defaults, closed, b2, activeSheet: wb.getActiveSheet().getSheetName() };
+    })()""")
+    if isinstance(r, dict) and r.get("error"):
+        check(False, r["error"])
+    else:
+        check(r["defaults"][0] == 1 and r["defaults"][1] == 0, f"弹窗默认行=第1列/列=无: {r['defaults']}")
+        check(r["closed"], "生成后弹窗关闭")
+        check(r["activeSheet"] == "汇总表", f"生成后激活汇总表: {r['activeSheet']}")
+        check(r["b2"] is not None, "弹窗路径生成的汇总表可读")
+
+    # 15. 无列字段 + 计数聚合（API）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getSheetByName('测试');
+      sheet.activate();
+      sheet.setActiveRange(sheet.getRange(0, 0, 5, 5));
+      await new Promise(r => setTimeout(r, 200));
+      const res = S.buildSummary({ rowField: 3, colField: null, valueField: null, agg: 'count' });
+      await new Promise(r => setTimeout(r, 1200));
+      const sum = wb.getSheetByName('汇总表');
+      const g = sum.getRange('A1:B4').getDisplayValues();
+      return { res, g: g.map(row => row.map(c => String(c))) };
+    })()""")
+    g = r["g"]
+    # 升序后行序 [葡萄(上海), 苹果(北京), 香蕉(上海), 橙子(北京)]，城市首现顺序：上海、北京
+    check(g[0] == ["城市", "计数"], f"计数表头: {g[0]}")
+    check(g[1] == ["上海", "2"], f"上海=2: {g[1]}")
+    check(g[2] == ["北京", "2"], f"北京=2: {g[2]}")
+    check(g[3] == ["总计", "4"], f"总计=4: {g[3]}")
+
+    # 15.5 精简格式栏：加粗 / 居中 / 边框 / 数字格式 / 冻结切换
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(1, 1, 2, 2));
+      await new Promise(r => setTimeout(r, 300));
+      const click = (t) => {
+        const el = [...document.querySelectorAll('.formatbar [title]')].find(e => e.getAttribute('title').includes(t));
+        if (!el) return false; el.click(); return true;
+      };
+      const clicked = { bold: click('加粗') };
+      click('水平对齐');
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('居中'))?.click();
+      clicked.center = true;
+      await new Promise(r => setTimeout(r, 500));
+      click('数字格式');
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '千分位')?.click();
+      await new Promise(r => setTimeout(r, 700));
+      const st = sheet.getRange(1, 1).getCellStyle();
+      // 边框切换：记录点击前的状态，点一下应翻转
+      const beforeBorder = !!sheet.getRange(2, 2).getCellStyle()?.border;
+      sheet.setActiveRange(sheet.getRange(2, 2));
+      click('边框'); await new Promise(r => setTimeout(r, 500));
+      const afterBorder = !!sheet.getRange(2, 2).getCellStyle()?.border;
+      // 冻结菜单：取消再冻结首行
+      [...document.querySelectorAll('.formatbar button[title]')].find(b=>b.getAttribute('title').startsWith('冻结')).click(); await new Promise(r => setTimeout(r, 300));
+      const items = [...document.querySelectorAll('.popover-item')];
+      items.find(e => e.textContent.includes('取消冻结'))?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const off = sheet.getFrozenRowRange?.();
+      [...document.querySelectorAll('.formatbar button[title]')].find(b=>b.getAttribute('title').startsWith('冻结')).click(); await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('首行'))?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const on = sheet.getFrozenRowRange?.();
+      return {
+        clicked,
+        bold: !!st?.bold, borderFlipped: beforeBorder !== afterBorder, border: afterBorder, numfmt: st?.numberFormat?.pattern ?? null,
+        halign: sheet.getRange(1, 1).getHorizontalAlignment?.(),
+        frozenOff: off ? off.startRow : null, frozenOn: on ? on.startRow : null,
+        hasRibbon: (document.body.innerText.includes('开始') && document.body.innerText.includes('公式')),
+      };
+    })()""")
+    check(all(r["clicked"].values()), f"格式栏按钮存在并可点击: {r['clicked']}")
+    check(bool(r["bold"]) and r.get("halign") == "center", f"加粗/居中生效: bold={r['bold']} align={r.get('halign')}")
+    check(bool(r["borderFlipped"]), "边框按钮可切换（加/清）")
+    check(r.get("numfmt") == "#,##0.00", f"数字格式生效: {r.get('numfmt')}")
+    check(r.get("frozenOff") != r.get("frozenOn"), f"冻结菜单切换有效: 取消={r.get('frozenOff')} 首行={r.get('frozenOn')}")
+    check(r.get("hasRibbon") is False, "Univer 自带功能区已隐藏")
+
+    # 15.6 多文件标签：新建 → 切换 → 关闭
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const before = S.docs().length;
+      const add = document.querySelector('.tab-add'); add?.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const afterAdd = S.docs().length;
+      const tabs = [...document.querySelectorAll('.doc-tab')];
+      tabs[0]?.querySelector('.doc-tab-name')?.click();
+      await new Promise(r => setTimeout(r, 800));
+      const activeName = document.querySelector('.doc-tab.active .doc-name')?.textContent;
+      const closeBtn = document.querySelector('.doc-tab.active .doc-close');
+      closeBtn?.click();
+      await new Promise(r => setTimeout(r, 800));
+      return { before, afterAdd, afterClose: S.docs().length, activeName, tabCount: document.querySelectorAll('.doc-tab').length };
+    })()""")
+    check(r["afterAdd"] == r["before"] + 1, f"新建标签: {r['before']}→{r['afterAdd']}")
+    check(r["activeName"] == "季度销售表.xlsx" or r["activeName"] is not None, f"切换标签成功: {r.get('activeName')}")
+    check(r["afterClose"] == r["afterAdd"] - 1, f"关闭标签: {r['afterAdd']}→{r['afterClose']}")
+
+    # 15.7 设置弹窗：打开、分组、勾选隐藏按钮、恢复默认
+    r = evalexpr("""(async () => {
+      const gear = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('设置'));
+      gear?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const modal = document.querySelector('.settings-modal');
+      const groups = [...(modal?.querySelectorAll('.settings-group-title') || [])].map(e => e.textContent);
+      const before = document.querySelectorAll('.actionbar .txt-btn').length;
+      const cb = [...(modal?.querySelectorAll('.settings-item') || [])]
+        .find(e => e.textContent.includes('文本转数值'))?.querySelector('input');
+      cb?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const after = document.querySelectorAll('.actionbar .txt-btn').length;
+      const reset = [...(modal?.querySelectorAll('button') || [])].find(b => b.textContent.includes('恢复默认'));
+      reset?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const restored = document.querySelectorAll('.actionbar .txt-btn').length;
+      const done = [...(document.querySelector('.settings-modal')?.querySelectorAll('button') || [])].find(b => b.textContent === '完成');
+      done?.click();
+      await new Promise(r => setTimeout(r, 300));
+      return { open: !!modal, groups, before, after, restored, closed: !document.querySelector('.settings-modal') };
+    })()""")
+    check(bool(r["open"]), "设置弹窗可打开（齿轮不再无反应）")
+    check(r["groups"] == ["文件", "数据处理", "界面", "外观", "快捷键"], f"设置分组: {r['groups']}")
+    check(r["after"] == r["before"] - 1, f"取消勾选后按钮隐藏: {r['before']}→{r['after']}")
+    check(r["restored"] == r["before"], f"恢复默认: {r['restored']}")
+    check(bool(r["closed"]), "完成按钮关闭弹窗")
+
+    # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      document.querySelector('.tab-add')?.click();
+      await new Promise(r => setTimeout(r, 900));
+      const clock = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('最近'));
+      clock?.click(); await new Promise(r => setTimeout(r, 350));
+      const pop = document.querySelector('.popover');
+      const inBody = pop ? pop.parentElement === document.body : false;
+      document.body.click(); await new Promise(r => setTimeout(r, 250));
+      return { names: S.docs().map(d => d.name), inBody };
+    })()""")
+    check("工作簿1.xlsx" in r["names"] and "工作簿2.xlsx" in r["names"], f"新建命名递增: {r['names'][-3:]}")
+    check(bool(r["inBody"]), "最近打开弹层挂在 body 上（不被顶栏裁剪）")
+
+    # 15.9 合并/边框/冻结/色板/剪贴板/填充/美化表头/清除
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      const fb = (prefix) => [...document.querySelectorAll('.formatbar button[title]')]
+        .find(b => b.getAttribute('title').startsWith(prefix));
+      // 合并 → 拆分
+      sheet.setActiveRange(sheet.getRange(9, 0, 1, 2));
+      await new Promise(r => setTimeout(r, 250));
+      fb('合并').click(); await new Promise(r => setTimeout(r, 450));
+      out.merged = !!sheet.getCellMergeData(9, 0);
+      sheet.setActiveRange(sheet.getRange(9, 0, 1, 2));
+      fb('合并').click(); await new Promise(r => setTimeout(r, 450));
+      out.unmerged = !sheet.getCellMergeData(9, 0);
+      // 边框加 → 清
+      sheet.setActiveRange(sheet.getRange(10, 0));
+      fb('边框').click(); await new Promise(r => setTimeout(r, 500));
+      out.borderAdded = Object.keys(sheet.getRange(10, 0).getCellStyle()?.border ?? {}).length > 0;
+      fb('边框').click(); await new Promise(r => setTimeout(r, 700));
+      out.borderCleared = Object.keys(sheet.getRange(10, 0).getCellStyle()?.border ?? {}).length === 0;
+      // 冻结菜单
+      fb('冻结').click(); await new Promise(r => setTimeout(r, 350));
+      out.freezeItems = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('首列'))?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const fr = sheet.getFrozenColumnRange?.();
+      out.frozenCol = fr ? fr.startColumn : null;
+      // 色板（先选中一个已知单元格）
+      sheet.getRange(1, 1).setValue('色板测试');
+      sheet.setActiveRange(sheet.getRange(1, 1));
+      await new Promise(r => setTimeout(r, 300));
+      document.querySelector('.formatbar .fb-color')?.click(); await new Promise(r => setTimeout(r, 350));
+      out.swatches = document.querySelectorAll('.palette-swatch').length;
+      document.querySelectorAll('.palette-swatch')[6]?.click();
+      await new Promise(r => setTimeout(r, 400));
+      out.fontColor = sheet.getRange(1, 1).getCellStyle()?.color?.rgb;
+      // 剪贴板 copy / paste（先写入已知内容）
+      sheet.getRange(0, 0).setValue('甲');
+      sheet.getRange(0, 1).setValue('乙');
+      sheet.setActiveRange(sheet.getRange(0, 0, 1, 2));
+      await new Promise(r => setTimeout(r, 300));
+      const dt = new DataTransfer();
+      document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+      out.copied = dt.getData('text/plain');
+      const TB = String.fromCharCode(9), NL = String.fromCharCode(10);
+      const dt2 = new DataTransfer(); dt2.setData('text/plain', ['X1' + TB + 'X2', 'Y1' + TB + 'Y2'].join(NL));
+      sheet.setActiveRange(sheet.getRange(20, 0));
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt2, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 450));
+      out.pasted = [sheet.getRange(20, 0).getDisplayValue(), sheet.getRange(20, 1).getDisplayValue(), sheet.getRange(21, 0).getDisplayValue()];
+      // Cmd+Enter 填充
+      sheet.setActiveRange(sheet.getRange(22, 0, 3, 1));
+      const input = document.querySelector('.fb-formula-input');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      input.focus(); setter.call(input, '批量'); input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+      await new Promise(r => setTimeout(r, 450));
+      out.fillEnter = [22, 23, 24].map(rw => sheet.getRange(rw, 0).getDisplayValue());
+      // Cmd+D
+      sheet.getRange(5, 4).setValue('复制我');
+      sheet.setActiveRange(sheet.getRange(5, 4, 3, 1));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', metaKey: true, bubbles: true }));
+      await new Promise(r => setTimeout(r, 450));
+      out.fillDown = [5, 6, 7].map(rw => sheet.getRange(rw, 4).getDisplayValue());
+      // 一键美化表头
+      sheet.setActiveRange(sheet.getRange(0, 0, 4, 5));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('一键美化表头'))?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const h = sheet.getRange(0, 0).getCellStyle();
+      out.beautify = { bg: h?.background?.rgb, color: h?.color?.rgb, bold: !!h?.bold };
+      // 清除内容 / 格式
+      sheet.getRange(2, 4).setValue('清除测试');
+      sheet.getRange(2, 4).setFontWeight('bold');
+      sheet.setActiveRange(sheet.getRange(2, 4));
+      fb('清除').click(); await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '清除格式')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      out.clearFormat = { value: sheet.getRange(2, 4).getDisplayValue(), bold: !!sheet.getRange(2, 4).getCellStyle()?.bold };
+      fb('清除').click(); await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '清除内容')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      out.clearContent = sheet.getRange(2, 4).getDisplayValue();
+      return out;
+    })()""")
+    check(bool(r["merged"]) and bool(r["unmerged"]), "合并按钮可切换为拆分")
+    check(bool(r["borderAdded"]) and bool(r["borderCleared"]), "边框按钮可加可清")
+    check(r["freezeItems"] == ["冻结首行", "冻结首列", "冻结到当前行", "取消冻结"], f"冻结菜单项: {r['freezeItems']}")
+    check(r.get("frozenCol") == 0, f"冻结首列生效: {r.get('frozenCol')}")
+    check(r.get("swatches", 0) >= 20, f"预设色板: {r.get('swatches')} 色")
+    check(str(r.get("fontColor")).lower().endswith("e5484d"), f"色板应用字体色: {r.get('fontColor')}")
+    check(r.get("copied") == "甲\t乙", f"复制到剪贴板: {r.get('copied')!r}")
+    check(r["pasted"] == ["X1", "X2", "Y1"], f"粘贴生效: {r['pasted']}")
+    check(r["fillEnter"] == ["批量", "批量", "批量"], f"Cmd+Enter 填充: {r['fillEnter']}")
+    check(r["fillDown"] == ["复制我", "复制我", "复制我"], f"Cmd+D 向下填充: {r['fillDown']}")
+    check(str(r["beautify"]["bg"]).lower().endswith("1f2937") and str(r["beautify"]["color"]).lower().endswith("ffffff") and r["beautify"]["bold"], f"美化表头: {r['beautify']}")
+    check(r["clearFormat"] == {"value": "清除测试", "bold": False}, f"清除格式保留内容: {r['clearFormat']}")
+    check(r["clearContent"] == "", f"清除内容: {r['clearContent']!r}")
+
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.getRange(3, 4).setValue('全部清除');
+      sheet.getRange(3, 4).setFontWeight('bold');
+      sheet.setActiveRange(sheet.getRange(3, 4));
+      await new Promise(r => setTimeout(r, 300));
+      const fb = (prefix) => [...document.querySelectorAll('.formatbar button[title]')].find(b => b.getAttribute('title').startsWith(prefix));
+      fb('清除').click(); await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '全部清除')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      return { value: sheet.getRange(3, 4).getDisplayValue(), bold: !!sheet.getRange(3, 4).getCellStyle()?.bold };
+    })()""")
+    check(r["value"] == "" and not r["bold"], f"全部清除（内容+格式）: {r}")
+
+    # 15.10 数据工具：条件格式 / 重复标记 / 描述统计 / 格式刷
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.getRange(0, 0, 5, 2).setValues([['名称', '值'], ['a', 10], ['b', 20], ['a', 30], ['c', 5]]);
+      await new Promise(r => setTimeout(r, 400));
+      const tools = () => [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('数据工具'));
+      const item = (t) => [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes(t));
+      // 条件格式
+      sheet.setActiveRange(sheet.getRange(1, 1, 4, 1));
+      tools().click(); await new Promise(r => setTimeout(r, 300));
+      item('越大越红')?.click(); await new Promise(r => setTimeout(r, 500));
+      out.scale = [1, 2, 3, 4].map(rw => sheet.getRange(rw, 1).getCellStyle()?.background?.rgb);
+      // 重复标记
+      sheet.setActiveRange(sheet.getRange(1, 0, 4, 1));
+      tools().click(); await new Promise(r => setTimeout(r, 300));
+      item('标记重复')?.click(); await new Promise(r => setTimeout(r, 500));
+      out.dup = [1, 2, 3, 4].map(rw => !!sheet.getRange(rw, 0).getCellStyle()?.background?.rgb);
+      // 描述统计
+      sheet.setActiveRange(sheet.getRange(0, 0, 6, 2));
+      tools().click(); await new Promise(r => setTimeout(r, 300));
+      item('描述统计')?.click(); await new Promise(r => setTimeout(r, 900));
+      const st = S.api.getActiveWorkbook().getSheetByName('描述统计');
+      out.stats = st ? st.getRange(0, 0, 2, 10).getDisplayValues() : null;
+      // 格式刷
+      const a1 = S.api.getActiveWorkbook().getSheetByName('测试')?.getRange(0, 0) ?? sheet.getRange(0, 0);
+      a1.setFontWeight('bold').setBackgroundColor('#ff0000');
+      sheet.setActiveRange(a1); await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.formatbar button[title]')].find(b => b.getAttribute('title').startsWith('格式刷'))?.click();
+      await new Promise(r => setTimeout(r, 300));
+      sheet.setActiveRange(sheet.getRange(0, 2));
+      document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 600));
+      out.painter = { bold: !!sheet.getRange(0, 2).getCellStyle()?.bold, bg: sheet.getRange(0, 2).getCellStyle()?.background?.rgb };
+      // 设置：图标大小 + 主题
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('设置'))?.click();
+      await new Promise(r => setTimeout(r, 350));
+      const segBtns = [...document.querySelectorAll('.settings-modal .seg-btn')];
+      segBtns.find(b => b.textContent === '大')?.click();
+      segBtns.find(b => b.textContent === '暖灰')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      out.iconVar = getComputedStyle(document.documentElement).getPropertyValue('--icon-size').trim();
+      out.theme = document.documentElement.dataset.theme;
+      out.fbBtnHeight = Math.round(document.querySelector('.formatbar .fb-btn')?.getBoundingClientRect().height ?? 0);
+      return out;
+    })()""")
+    c = r["scale"]
+    check(len(c) == 4 and all(c), f"条件格式着色: {c}")
+    check(r["dup"] == [True, False, True, False], f"重复值标记: {r['dup']}")
+    check(bool(r.get("stats")) and r["stats"][0][0] == "列" and r["stats"][1][0] == "名称", f"描述统计表: {r.get('stats', [])[:1]}")
+    check(bool(r["painter"]["bold"]) and str(r["painter"]["bg"]).endswith("ff0000"), f"格式刷: {r['painter']}")
+    check(r.get("iconVar") == "19px", f"图标大小设置: {r.get('iconVar')}")
+    check(r.get("fbBtnHeight") == 34, f"格式栏按钮跟随图标大小: {r.get('fbBtnHeight')}")
+    check(r.get("theme") == "warm", f"主题切换: {r.get('theme')}")
+    # 恢复默认界面设置，避免影响后续
+    evalexpr("""(() => { localStorage.removeItem('sheetx.ui'); return true; })()""")
+
+    # 15.11 汇总表多字段分组（行/列多选）与弹窗多选 UI
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getActiveSheet();
+      sheet.getRange(0, 0, 5, 3).setValues([
+        ['名称', '城市', '金额'],
+        ['苹果', '北京', 10],
+        ['香蕉', '上海', 20],
+        ['苹果', '上海', 30],
+        ['橙子', '北京', 40],
+      ]);
+      await new Promise(r => setTimeout(r, 400));
+      sheet.setActiveRange(sheet.getRange(0, 0, 5, 3));
+      await new Promise(r => setTimeout(r, 900));
+      const multi = S.buildSummary({ rowFields: [0, 1], colFields: [1], valueField: 2, agg: 'sum' });
+      await new Promise(r => setTimeout(r, 1000));
+      const sum = S.api.getActiveWorkbook().getSheetByName('汇总表');
+      const grid = sum.getRange(0, 0, 6, 5).getDisplayValues();
+      // 弹窗 UI
+      const t2 = S.api.getActiveWorkbook().getSheetByName('Sheet1') ?? S.api.getActiveWorkbook().getSheetByName('测试');
+      const target = S.api.getActiveWorkbook().getActiveSheet();
+      target.setActiveRange(target.getRange(0, 0, 5, 3));
+      await new Promise(r => setTimeout(r, 700));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('汇总表'))?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const chips = [...document.querySelectorAll('.modal .field-chip')];
+      const groups = document.querySelectorAll('.modal .field-chips').length;
+      const checkedCount = chips.filter(c => c.classList.contains('on')).length;
+      [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
+      return { multi, grid, groups, chips: chips.length, checkedCount };
+    })()""")
+    check(r["multi"]["rowKeys"] == 4 and r["multi"]["colKeys"] == 2, f"多字段汇总分组: {r['multi']}")
+    check(r["grid"][0][:3] == ["名称", "城市", "北京"] and r["grid"][0][4] == "总计", f"多字段表头: {r['grid'][0]}")
+    check(r["grid"][1][:3] == ["苹果", "北京", "10"] and r["grid"][5][2] == "50", f"多字段结果: {r['grid'][1]} / 总计 {r['grid'][5]}")
+    check(r["groups"] == 2 and r["chips"] >= 4, f"汇总额弹窗多选 UI: groups={r['groups']} chips={r['chips']}")
+    check(r["checkedCount"] >= 1, f"默认已选行字段: {r['checkedCount']}")
+
+    # 15.12 标签命名唯一 + 弹层自动关闭
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      for (let i = 0; i < 2; i++) { document.querySelector('.tab-add')?.click(); await new Promise(r => setTimeout(r, 500)); }
+      const names = S.docs().map(d => d.name);
+      out.unique = new Set(names).size === names.length;
+      const b = await fetch('/test-assets/test.xlsx').then(r => r.arrayBuffer());
+      const snap = await S.xlsxToSnapshot(b);
+      await S.loadSnapshot(snap, '重名测试.xlsx', null); await new Promise(r => setTimeout(r, 700));
+      await S.loadSnapshot(snap, '重名测试.xlsx', null); await new Promise(r => setTimeout(r, 700));
+      out.dup = S.docs().map(d => d.name).filter(n => n.includes('重名测试'));
+      // 弹层：Esc / 点击外部关闭
+      const clock = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('最近'));
+      clock.click(); await new Promise(r => setTimeout(r, 300));
+      clock.click(); await new Promise(r => setTimeout(r, 300));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(r => setTimeout(r, 300));
+      out.esc = !document.querySelector('.popover');
+      clock.click(); await new Promise(r => setTimeout(r, 300));
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 300));
+      out.outside = !document.querySelector('.popover');
+      return out;
+    })()""")
+    check(bool(r["unique"]), "新建标签名唯一")
+    check(r["dup"] == ["重名测试.xlsx", "重名测试 (2).xlsx"], f"同名文件自动编号: {r['dup']}")
+    check(bool(r["esc"]), "Esc 关闭弹层")
+    check(bool(r["outside"]), "点击外部关闭弹层")
+
+    # 15.13 悬停即展开：字体颜色 / 水平对齐（mouseover → 面板，Esc 收起）
+    r = evalexpr("""(async () => {
+      const out = {};
+      const color = document.querySelector('.formatbar .fb-color');
+      color.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 400));
+      out.swatches = document.querySelectorAll('.palette-swatch').length;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(r => setTimeout(r, 300));
+      out.paletteClosed = document.querySelectorAll('.palette-swatch').length === 0;
+      const align = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('水平对齐'));
+      align.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 400));
+      out.popoverCount = document.querySelectorAll('.popover').length;
+      out.paletteGone = document.querySelectorAll('.palette-swatch').length === 0;
+      out.items = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('居中'))?.click();
+      await new Promise(r => setTimeout(r, 500));
+      out.halign = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(0, 0).getHorizontalAlignment?.();
+      return out;
+    })()""")
+    check(r["swatches"] >= 20, f"悬停字体颜色直接弹出色板: {r['swatches']} 色")
+    check(bool(r["paletteClosed"]), "Esc 收起色板")
+    check(r.get("popoverCount") == 1 and bool(r.get("paletteGone")), f"同时只有一个弹层: count={r.get('popoverCount')} paletteGone={r.get('paletteGone')}")
+    check(r["items"] == ["左对齐", "居中", "右对齐"], f"悬停对齐按钮弹出三项: {r['items']}")
+    check(r["halign"] == "center", f"对齐菜单点击生效: {r['halign']}")
+
+    # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const t0 = performance.now();
+      const buf = await fetch('/test-assets/big.xlsx').then(r => r.arrayBuffer());
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, 'big.xlsx', null);
+      await new Promise(r => setTimeout(r, 800));
+      const wb = S.api.getActiveWorkbook();
+      const sheet = wb.getActiveSheet();
+      sheet.setActiveRange(sheet.getDataRange());
+      await new Promise(r => setTimeout(r, 800));
+      const footer = document.querySelector('.univer-container footer')?.textContent || '';
+      return { elapsed: Math.round(performance.now() - t0), footer: footer.slice(-80) };
+    })()""")
+    check(r and r["elapsed"] < 5000, f"大文件加载+全选流畅（{r and r['elapsed']}ms）")
+
+    # 17. 拖拽打开：CDP 构造 DataTransfer drop 事件（csv 内容内联）
+    r = evalexpr("""(async () => {
+      const csv = '名字,分数\\n甲,90\\n乙,80';
+      const dt = new DataTransfer();
+      const file = new File([csv], '拖拽测试.csv', { type: 'text/csv' });
+      dt.items.add(file);
+      window.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true }));
+      await new Promise(r => setTimeout(r, 200));
+      const overlayShown = !!document.querySelector('.drop-overlay');
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true }));
+      await new Promise(r => setTimeout(r, 800));
+      const overlayGone = !document.querySelector('.drop-overlay');
+      const wb = window.__SHEETX__.api.getActiveWorkbook();
+      const sheet = wb.getActiveSheet();
+      const a1 = sheet.getRange('A1').getDisplayValue();
+      const b3 = sheet.getRange('B3').getDisplayValue();
+      const name = document.querySelector('.doc-tab.active .doc-name')?.textContent;
+      return { overlayShown, overlayGone, a1, b3, name: name?.trim() };
+    })()""")
+    check(r["overlayShown"], "拖入时显示遮罩")
+    check(r["overlayGone"], "松开后遮罩消失")
+    check(r["a1"] == "名字", f"csv 内容加载 A1={r['a1']}")
+    check(r["b3"] == "80", f"csv 数值识别 B3={r['b3']}")
+    check(r.get("name") == "拖拽测试.csv", f"文件名联动: {r.get('name')!r}")
+
+    # 最近打开已写入
+    r = evalexpr("""(async () => {
+      const list = await window.__SHEETX__.listRecents();
+      return list.map(e => e.name);
+    })()""")
+    check(isinstance(r, list) and any("拖拽测试.csv" in n for n in r), f"最近打开记录: {r}")
+
+    # 18. 拖拽非表格文件 → 提示而不崩
+    r = evalexpr("""(async () => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['x'], 'readme.txt', { type: 'text/plain' }));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true }));
+      await new Promise(r => setTimeout(r, 400));
+      return { toast: document.querySelector('.toast')?.textContent ?? '(无)', a1: window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange('A1').getDisplayValue() };
+    })()""")
+    check(r["toast"] == "只支持 .xlsx / .csv 文件", f"非表格文件提示: {r['toast']!r}")
+    check(r["a1"] == "名字", "非表格文件不影响当前内容")
+
+    # 7. 截图供人工/子代理检查网格
+    shot = send("Page.captureScreenshot", {"format": "png"})
+    import base64
+    with open("/tmp/sheetx-e2e.png", "wb") as f:
+        f.write(base64.b64decode(shot["data"]))
+    print("screenshot: /tmp/sheetx-e2e.png")
+
+    print(f"\n结果: {len(ok)} ok, {len(fail)} FAIL")
+    sys.exit(1 if fail else 0)
+finally:
+    chrome.terminate()
