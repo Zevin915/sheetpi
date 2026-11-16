@@ -230,6 +230,32 @@ function ColOutlineOverlay({ groups, onToggle }: {
   );
 }
 
+/** 底部状态栏求和（注入 Univer footer，自动 元/万元/亿元） */
+function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    let timer: number | undefined;
+    const find = () => {
+      const el = document.querySelector('.univer-container footer') as HTMLElement | null;
+      if (el) { setFooter(el); return; }
+      timer = window.setTimeout(find, 500);
+    };
+    find();
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!footer || !info) return null;
+  const abs = Math.abs(info.sum);
+  const unit = abs >= 1e8 ? "亿元" : abs >= 1e4 ? "万元" : "元";
+  const scaled = abs >= 1e8 ? info.sum / 1e8 : abs >= 1e4 ? info.sum / 1e4 : info.sum;
+  const text = `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
+  return createPortal(
+    <div className="footer-sum" title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
+      Σ {text}
+    </div>,
+    footer,
+  );
+}
+
 /* ---------- 图标（16px 线性 SVG，按钮统一尺寸） ---------- */
 const ICONS: Record<string, ReactElement> = {
   new: (
@@ -1415,13 +1441,6 @@ export default function App() {
     return () => clearInterval(t);
   }, [activeRange, activeKey]);
 
-  const fmtSum = (sum: number) => {
-    const abs = Math.abs(sum);
-    const unit = abs >= 1e8 ? "亿元" : abs >= 1e4 ? "万元" : "元";
-    const scaled = abs >= 1e8 ? sum / 1e8 : abs >= 1e4 ? sum / 1e4 : sum;
-    return `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
-  };
-
   /* 离开提醒 */
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => { if (dirtyRef.current) { e.preventDefault(); e.returnValue = ""; } };
@@ -1637,11 +1656,6 @@ export default function App() {
             <span className="switch" />
           </label>
         )}
-        {sumInfo && (
-          <span className="status sum-pill" title={`选中 ${sumInfo.count} 个数值，合计 ${sumInfo.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
-            Σ {fmtSum(sumInfo.sum)}
-          </span>
-        )}
         {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
         <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
           <Icon name="gear" />
@@ -1827,6 +1841,7 @@ export default function App() {
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
           onToggle={toggleGroup}
         />
+        <FooterSum info={sumInfo} />
         <ColOutlineOverlay
           key={`col-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "col" && (!g.sheetId || g.sheetId === activeSheetId()))}

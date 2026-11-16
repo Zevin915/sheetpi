@@ -1007,7 +1007,7 @@ try:
       // 选区求和 pill
       sheet.setActiveRange(sheet.getRange(10, 1, 4, 1));
       await new Promise(r => setTimeout(r, 900));
-      out.sumPill = document.querySelector('.sum-pill')?.textContent ?? null;
+      out.sumPill = document.querySelector('.footer-sum')?.textContent ?? null;
       // 汇总表：万元 + 1 位小数 + 双值拆分
       S.api.getActiveWorkbook().setActiveSheet(sheet);
       sheet.setActiveRange(sheet.getRange(0, 0, 5, 3));
@@ -1034,7 +1034,22 @@ try:
     check(r.get("plus") == "+" and r.get("minus") == "−" and r.get("line") == 1, f"± 覆盖层: {r.get('plus')}/{r.get('minus')}/line={r.get('line')}")
     check(isinstance(r.get("statsHead"), list) and "缺失值" in r["statsHead"] and "众数" in r["statsHead"], f"描述统计新增列: {r.get('statsHead')}")
     check(bool(r.get("statsSecond")), "描述统计重名自动 _1")
-    check(bool(r.get("sumPill")) and ("万元" in r["sumPill"] or "元" in r["sumPill"]) and "." in r["sumPill"], f"选区求和 pill: {r.get('sumPill')}")
+    check(bool(r.get("sumPill")) and ("万元" in r["sumPill"] or "元" in r["sumPill"]) and "." in r["sumPill"], f"底部求和 pill: {r.get('sumPill')}")
+
+    ru = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.getRange(0, 3, 3, 1).setValues([[12345], [67890], [100000000]]);
+      sheet.setActiveRange(sheet.getRange(0, 3, 2, 1));
+      await new Promise(r => setTimeout(r, 1000));
+      out.wan = document.querySelector('.footer-sum')?.textContent ?? null;
+      sheet.setActiveRange(sheet.getRange(2, 3, 1, 1));
+      await new Promise(r => setTimeout(r, 1000));
+      out.yi = document.querySelector('.footer-sum')?.textContent ?? null;
+      return out;
+    })()""")
+    check("万元" in str(ru.get("wan")) and "8.02" in str(ru.get("wan")), f"底部求和万元: {ru.get('wan')}")
+    check("亿元" in str(ru.get("yi")) and "1.00" in str(ru.get("yi")), f"底部求和亿元: {ru.get('yi')}")
     check(len(r.get("splitSheets") or []) == 2 and bool(r.get("unique")), f"多值拆分表: {r.get('splitSheets')}")
     check(r.get("colLimit") != "no-error" and "50" in str(r.get("colLimit")), f"列类别上限: {r.get('colLimit')}")
 
