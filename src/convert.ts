@@ -231,6 +231,14 @@ function worksheetToData(ws: Worksheet, idx: number): any {
     if ((row as any).hidden) item.hd = 1;
     if (Object.keys(item).length) rowData[rowNo - 1] = item;
   });
+  // exceljs 的 eachRow 会跳过空白行：单独扫描一遍隐藏状态
+  const rowLimit = ws.rowCount;
+  for (let r = 0; r < rowLimit; r++) {
+    const row = ws.getRow(r + 1);
+    if ((row as any).hidden) {
+      rowData[r] = { ...(rowData[r] ?? {}), hd: 1 };
+    }
+  }
 
   // 冻结（Univer IFreeze: xSplit/ySplit + startRow/startColumn）
   let freeze: any = { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 };
@@ -333,6 +341,9 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
             const row = ws.getRow(r + 1);
             row.outlineLevel = 1;
             row.hidden = !!g.collapsed;
+            // exceljs 不会序列化“没有任何单元格”的空白行，给一个空样式单元格占位
+            const cell = row.getCell(1);
+            if (cell.value === null || cell.value === undefined) cell.style = {};
           }
         } else {
           for (let c = g.start; c < g.start + g.count; c++) {

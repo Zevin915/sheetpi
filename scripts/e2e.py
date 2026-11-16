@@ -959,10 +959,15 @@ try:
       const buf = await conv.snapshotToXlsx(snap);
       const snap2 = await conv.xlsxToSnapshot(buf);
       out.roundtrip = (snap2.__groups || []).map(g => ({ kind: g.kind, start: g.start, count: g.count, collapsed: g.collapsed }));
+      // 重新导入到界面：± 按钮应恢复
+      await S.loadSnapshot(snap2, '分组重开.xlsx', null);
+      await new Promise(r => setTimeout(r, 1500));
+      out.buttons = [...document.querySelectorAll('.outline-btn')].map(b => b.textContent);
       return out;
     })()""")
     check(len(r["groups"]) >= 1 and r["groups"][-1]["kind"] == "row" and r["groups"][-1]["collapsed"], f"快照携带分组: {r['groups']}")
     check(len(r["roundtrip"]) >= 1 and r["roundtrip"][-1]["kind"] == "row" and r["roundtrip"][-1]["collapsed"], f"分组经 xlsx 往返保留: {r['roundtrip']}")
+    check(r.get("buttons") == ["+"], f"重新打开后 ± 按钮恢复: {r.get('buttons')}")
 
     # 15.17 ± 覆盖层 / 描述统计新列与唯一命名 / 选区求和 pill / 汇总表单位与拆分
     r = evalexpr("""(async () => {
@@ -1032,6 +1037,28 @@ try:
     check(bool(r.get("sumPill")) and ("万元" in r["sumPill"] or "元" in r["sumPill"]) and "." in r["sumPill"], f"选区求和 pill: {r.get('sumPill')}")
     check(len(r.get("splitSheets") or []) == 2 and bool(r.get("unique")), f"多值拆分表: {r.get('splitSheets')}")
     check(r.get("colLimit") != "no-error" and "50" in str(r.get("colLimit")), f"列类别上限: {r.get('colLimit')}")
+
+    # 15.18 列分组 ± 覆盖层
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(0, 1, 1, 2)); // B:C
+      await new Promise(r => setTimeout(r, 300));
+      const gb = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('分组'));
+      gb.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('新建列分组'))?.click();
+      await new Promise(r => setTimeout(r, 800));
+      out.plus = document.querySelector('.col-outline-btn')?.textContent;
+      out.line0 = document.querySelectorAll('.col-outline-line').length;
+      document.querySelector('.col-outline-btn')?.click();
+      await new Promise(r => setTimeout(r, 800));
+      out.minus = document.querySelector('.col-outline-btn')?.textContent;
+      out.line1 = document.querySelectorAll('.col-outline-line').length;
+      return out;
+    })()""")
+    check(r.get("plus") == "+" and r.get("line0") == 0, f"列分组折叠 +: {r}")
+    check(r.get("minus") == "−" and r.get("line1") == 1, f"列分组展开 − 与连线: {r}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

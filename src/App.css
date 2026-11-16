@@ -774,3 +774,15 @@ body { background: var(--bg); }
 /* 选区求和 pill */
 .sum-pill { color: var(--text-1); font-variant-numeric: tabular-nums; }
 .sum-pill::before { background: var(--brand); }
+
+/* 列分组 ± 覆盖层（横向连线） */
+.col-outline {
+  position: absolute; left: 0; right: 0; top: 0; height: 24px;
+  pointer-events: none; z-index: 30;
+}
+.col-outline-group { position: absolute; top: 0; height: 24px; pointer-events: none; }
+.col-outline-btn { left: -7px; top: 4px; }
+.col-outline-line {
+  position: absolute; left: 0; right: 0; top: 20px; height: 1px;
+  background: rgba(0,0,0,.28);
+}

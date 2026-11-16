@@ -174,6 +174,62 @@ function RowOutlineOverlay({ groups, onToggle }: {
   );
 }
 
+/** 列分组的 Excel 式 ± 覆盖层（横向连线） */
+function ColOutlineOverlay({ groups, onToggle }: {
+  groups: { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean }[];
+  onToggle: (id: string) => void;
+}) {
+  const [items, setItems] = useState<{ id: string; x: number; w: number; collapsed: boolean; label: string }[]>([]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const tick = () => {
+      try {
+        const api = getAPI() as any;
+        const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+        if (!sheet || !groups.length) { setItems([]); }
+        else {
+          const scroll = sheet.getScrollState?.() ?? { sheetViewStartColumn: 0, offsetX: 0 };
+          const from = scroll.sheetViewStartColumn ?? 0;
+          const widths = (a: number, b: number) => {
+            let sum = 0;
+            for (let c = a; c < b; c++) sum += Number(sheet.getColumnWidth(c) ?? 88) || 0;
+            return sum;
+          };
+          const scrollLeft = widths(0, from) + (scroll.offsetX ?? 0);
+          const headerW = 46;
+          const out: any[] = [];
+          for (const g of groups) {
+            if (g.kind !== "col") continue;
+            const x = headerW + widths(0, g.start) - scrollLeft;
+            const w = g.collapsed ? 0 : widths(g.start, g.start + g.count);
+            if (x < headerW - 6) continue;
+            out.push({ id: g.id, x, w, collapsed: g.collapsed, label: g.label });
+          }
+          setItems(out);
+        }
+      } catch { /* ignore */ }
+      timer = window.setTimeout(tick, 300);
+    };
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [groups]);
+  if (!items.length) return null;
+  return (
+    <div className="col-outline">
+      {items.map((it) => (
+        <div key={it.id} className="col-outline-group" style={{ left: it.x, width: Math.max(it.w, 0) }}>
+          <button
+            className={"outline-btn col-outline-btn" + (it.collapsed ? " collapsed" : "")}
+            title={it.label}
+            onClick={(e) => { e.stopPropagation(); onToggle(it.id); }}
+          >{it.collapsed ? "+" : "−"}</button>
+          {!it.collapsed && <span className="col-outline-line" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ---------- 图标（16px 线性 SVG，按钮统一尺寸） ---------- */
 const ICONS: Record<string, ReactElement> = {
   new: (
@@ -995,6 +1051,10 @@ export default function App() {
     const normalized = Array.isArray(doc.snapshot.sheets)
       ? { ...doc.snapshot, sheets: Object.fromEntries(doc.snapshot.sheets.map((s: any) => [s.id, s])) }
       : doc.snapshot;
+    // 从快照恢复分组（xlsx outline 或上次会话保存的 __groups）
+    const incoming = (doc.snapshot?.__groups ?? []).filter((g: any) => g && g.kind && typeof g.start === "number");
+    groupsRef.current[doc.key] = incoming;
+    setGroupVersion((v) => v + 1);
     markLoading();
     api.createWorkbook(normalized);
     activeKeyRef.current = doc.key;
@@ -1762,8 +1822,13 @@ export default function App() {
           onMouseUp={() => { if (painterOn) applyPainter(); }}
         />
         <RowOutlineOverlay
-          key={`${activeKey}-${groupVersion}`}
+          key={`row-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
+          onToggle={toggleGroup}
+        />
+        <ColOutlineOverlay
+          key={`col-${activeKey}-${groupVersion}`}
+          groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "col" && (!g.sheetId || g.sheetId === activeSheetId()))}
           onToggle={toggleGroup}
         />
       </div>
