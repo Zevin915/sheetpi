@@ -71,6 +71,59 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   await wb.xlsx.load(buffer);
 
   const sheets: any[] = wb.worksheets.map((ws, i) => worksheetToData(ws, i));
+  // 读取 Excel 分组（outline）→ 应用内分组模型
+  const groups: any[] = [];
+  wb.worksheets.forEach((ws, i) => {
+    const sheetId = (sheets[i] as any).id;
+    const rowLimit = Math.max(ws.rowCount, ws.actualRowCount ?? 0); // 固定上限，getRow 会增加 rowCount
+    const colLimit = Math.max(ws.columnCount, (ws.columns?.length ?? 0));
+    // 行分组：连续 outlineLevel>0 的行合并为一个组
+    let runStart = -1, runEnd = -1, runLevel = 0, runHidden = 0, runLen = 0;
+    const flushRow = () => {
+      if (runStart < 0) return;
+      groups.push({
+        id: `x${sheetId}r${runStart}`, sheetId, kind: "row",
+        start: runStart, count: runEnd - runStart + 1,
+        label: `第 ${runStart + 1}-${runEnd + 1} 行`,
+        collapsed: runHidden === runLen,
+      });
+      runStart = -1;
+    };
+    for (let r = 0; r < rowLimit; r++) {
+      const row = ws.getRow(r + 1);
+      const lvl = (row.outlineLevel as number) || 0;
+      if (lvl > 0) {
+        if (runStart < 0) { runStart = r; runEnd = r; runLevel = lvl; runHidden = 0; runLen = 0; }
+        else if (lvl !== runLevel) { flushRow(); runStart = r; runLevel = lvl; runHidden = 0; runLen = 0; }
+        runEnd = r; runLen++;
+        if (row.hidden) runHidden++;
+      } else flushRow();
+    }
+    flushRow();
+    // 列分组
+    let cStart = -1, cEnd = -1, cHidden = 0, cLen = 0;
+    const flushCols = () => {
+      if (cStart < 0) return;
+      groups.push({
+        id: `x${sheetId}c${cStart}`, sheetId, kind: "col",
+        start: cStart, count: cEnd - cStart + 1,
+        label: `${String.fromCharCode(65 + cStart)}-${String.fromCharCode(65 + cEnd)} 列`,
+        collapsed: cHidden === cLen,
+      });
+      cStart = -1;
+    };
+    for (let c = 0; c < colLimit; c++) {
+      const col: any = ws.getColumn(c + 1);
+      const lvl = (col?.outlineLevel as number) || 0;
+      if (lvl > 0) {
+        if (cStart < 0) cStart = c;
+        cEnd = c; cLen++;
+        if ((col as any).hidden) cHidden++;
+      } else flushCols();
+    }
+    flushCols();
+  });
+
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   return {
     id: uid,
@@ -79,6 +132,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     sheets,
     styles: collectStyles(sheets),
     appVersion: "1.0",
+    __groups: groups,
   } as unknown as any;
 }
 
@@ -163,17 +217,19 @@ function worksheetToData(ws: Worksheet, idx: number): any {
     .filter(Boolean) as any[];
 
   // 列宽 / 行高（Univer 单位是像素）
-  const columnData: Record<number, { w: number }> = {};
-  ws.columns.forEach((col: any, i: number) => {
-    if (col && typeof col.width === "number" && col.width > 0) {
-      columnData[i] = { w: Math.round(col.width * 7.5) };
-    }
+  const columnData: Record<number, any> = {};
+  ws.columns?.forEach((col: any, i: number) => {
+    const item: any = {};
+    if (col && typeof col.width === "number" && col.width > 0) item.w = Math.round(col.width * 7.5);
+    if (col?.hidden) item.hd = 1;
+    if (Object.keys(item).length) columnData[i] = item;
   });
-  const rowData: Record<number, { h: number }> = {};
+  const rowData: Record<number, any> = {};
   ws.eachRow({ includeEmpty: false }, (row, rowNo) => {
-    if (typeof row.height === "number" && row.height > 0) {
-      rowData[rowNo - 1] = { h: Math.round(row.height * 4 / 3) };
-    }
+    const item: any = {};
+    if (typeof row.height === "number" && row.height > 0) item.h = Math.round(row.height * 4 / 3);
+    if ((row as any).hidden) item.hd = 1;
+    if (Object.keys(item).length) rowData[rowNo - 1] = item;
   });
 
   // 冻结（Univer IFreeze: xSplit/ySplit + startRow/startColumn）
@@ -255,10 +311,38 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   const sheets = Array.isArray(snapshot.sheets) ? snapshot.sheets : Object.values(snapshot.sheets ?? {});
   const order: string[] = snapshot.sheetOrder ?? sheets.map((s: any) => s.id);
 
+  const groups: any[] = snapshot.__groups ?? [];
   for (const sheetId of order) {
     const sd = sheets.find((s: any) => s.id === sheetId) ?? sheets[0];
     const ws = wb.addWorksheet(sd.name || "Sheet1");
     writeSheet(ws, sd, snapshot.styles ?? {});
+    const sheetGroups = groups.filter((g) => g.sheetId === sheetId || (!g.sheetId && sheetId === order[0]));
+    if (sheetGroups.length) {
+      try {
+        (ws as any).properties = {
+          ...(ws as any).properties,
+          outlineLevelRow: 1,
+          outlineLevelCol: 1,
+          outlineProperties: { summaryBelow: true, summaryRight: true },
+        };
+      } catch { /* ignore */ }
+      for (const g of sheetGroups) {
+        if (!g.count) continue;
+        if (g.kind === "row") {
+          for (let r = g.start; r < g.start + g.count; r++) {
+            const row = ws.getRow(r + 1);
+            row.outlineLevel = 1;
+            row.hidden = !!g.collapsed;
+          }
+        } else {
+          for (let c = g.start; c < g.start + g.count; c++) {
+            const col = ws.getColumn(c + 1);
+            col.outlineLevel = 1;
+            col.hidden = !!g.collapsed;
+          }
+        }
+      }
+    }
   }
   const out = await wb.xlsx.writeBuffer();
   return out as ArrayBuffer;
@@ -309,12 +393,14 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
 
   // 列宽 / 行高
   for (const c of Object.keys(sd.columnData ?? {})) {
-    const w = sd.columnData[c]?.w;
-    if (w) ws.getColumn(Number(c) + 1).width = Math.round(w / 7.5 * 10) / 10;
+    const cd = sd.columnData[c] ?? {};
+    if (cd.w) ws.getColumn(Number(c) + 1).width = Math.round(cd.w / 7.5 * 10) / 10;
+    if (cd.hd) ws.getColumn(Number(c) + 1).hidden = true;
   }
   for (const r of Object.keys(sd.rowData ?? {})) {
-    const h = sd.rowData[r]?.h;
-    if (h) ws.getRow(Number(r) + 1).height = Math.round(h * 3 / 4 * 10) / 10;
+    const rd = sd.rowData[r] ?? {};
+    if (rd.h) ws.getRow(Number(r) + 1).height = Math.round(rd.h * 3 / 4 * 10) / 10;
+    if (rd.hd) ws.getRow(Number(r) + 1).hidden = true;
   }
 
   // 冻结（兼容旧快照的 x/y 与 Univer 的 xSplit/ySplit）

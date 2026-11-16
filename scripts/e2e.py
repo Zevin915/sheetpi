@@ -937,6 +937,28 @@ try:
     check(r["expandedShown"] == [True, True, True], f"分组展开恢复: {r['expandedShown']}")
     check(r.get("groupsAfterDelete") == 0, f"删除分组: {r.get('groupsAfterDelete')}")
 
+    # 15.16 分组写入标准 xlsx outline（Excel/WPS 兼容）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(1, 0, 2, 1));
+      await new Promise(r => setTimeout(r, 300));
+      const b = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('分组'));
+      b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('新建行分组'))?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const snap = await S.getSnapshot();
+      out.groups = (snap.__groups || []).map(g => ({ kind: g.kind, start: g.start, count: g.count, collapsed: g.collapsed }));
+      const conv = await import('/src/convert.ts');
+      const buf = await conv.snapshotToXlsx(snap);
+      const snap2 = await conv.xlsxToSnapshot(buf);
+      out.roundtrip = (snap2.__groups || []).map(g => ({ kind: g.kind, start: g.start, count: g.count, collapsed: g.collapsed }));
+      return out;
+    })()""")
+    check(len(r["groups"]) >= 1 and r["groups"][-1]["kind"] == "row" and r["groups"][-1]["collapsed"], f"快照携带分组: {r['groups']}")
+    check(len(r["roundtrip"]) >= 1 and r["roundtrip"][-1]["kind"] == "row" and r["roundtrip"][-1]["collapsed"], f"分组经 xlsx 往返保留: {r['roundtrip']}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

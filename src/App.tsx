@@ -326,7 +326,7 @@ export default function App() {
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => setPop(null);
   const painterRef = useRef<any>(null);
-  const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean }[]>>({});
+  const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string }[]>>({});
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -767,7 +767,7 @@ export default function App() {
   };
 
   /** 数据分组：分组定义持久保存，可反复折叠/展开（折叠期间该组行/列不显示） */
-  type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean };
+  type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string };
   const groupsOf = (): Group[] => groupsRef.current[activeKeyRef.current] ?? [];
   const saveGroups = (list: Group[]) => {
     groupsRef.current[activeKeyRef.current] = list;
@@ -794,14 +794,14 @@ export default function App() {
       if (kind === "row") {
         const count = ir.endRow - ir.startRow + 1;
         const g: Group = { id: `r${Date.now()}`, kind, start: ir.startRow, count,
-          label: `第 ${ir.startRow + 1}-${ir.endRow + 1} 行`, collapsed: true };
+          label: `第 ${ir.startRow + 1}-${ir.endRow + 1} 行`, collapsed: true, sheetId: sheet.getSheetId() };
         sheet.hideRows(g.start, g.count);
         list.push(g);
         showToast(`已建立分组 ${g.label} 并折叠`);
       } else {
         const count = ir.endColumn - ir.startColumn + 1;
         const g: Group = { id: `c${Date.now()}`, kind, start: ir.startColumn, count,
-          label: `${colLetter(ir.startColumn)}-${colLetter(ir.endColumn)} 列`, collapsed: true };
+          label: `${colLetter(ir.startColumn)}-${colLetter(ir.endColumn)} 列`, collapsed: true, sheetId: sheet.getSheetId() };
         sheet.hideColumns(g.start, g.count);
         list.push(g);
         showToast(`已建立分组 ${g.label} 并折叠`);
@@ -891,7 +891,12 @@ export default function App() {
     const api = getAPI() as any;
     const wb = api.getActiveWorkbook();
     if (!wb) return null;
-    try { return await wb.save(); } catch { return null; }
+    try {
+      const snap = await wb.save();
+      // 把应用内的分组写进快照，保存时由转换层写入 Excel outline
+      snap.__groups = groupsRef.current[activeKeyRef.current] ?? [];
+      return snap;
+    } catch { return null; }
   }, []);
 
   /** 把当前 Univer 里的内容存回激活标签的快照 */
