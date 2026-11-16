@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { initUniver, getAPI } from "./univer";
 import {
@@ -87,16 +87,6 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       ? Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))
       : Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
     setPos({ top: r.bottom + 6, left });
-    // 下方空间不足时向上翻转，避免菜单被窗口底部挡住
-    const flip = () => {
-      const h = menuRef.current?.offsetHeight ?? 0;
-      if (!h) return;
-      setPos((p) => {
-        if (p.top + h + 8 <= window.innerHeight) return p;
-        return { ...p, top: Math.max(8, r.top - h - 6) };
-      });
-    };
-    const flipTimer = window.setTimeout(flip, 0);
     const onDocDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest(".popover") || anchor.contains(t)) return;
@@ -110,11 +100,22 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
     if (hoverClose) anchor.addEventListener("mouseleave", onAnchorLeave);
     return () => {
       window.clearTimeout(t);
-      window.clearTimeout(flipTimer);
       document.removeEventListener("mousedown", onDocDown);
       if (hoverClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
     };
   }, [anchor, onClose, width, align, hoverClose]);
+
+  // 渲染后、绘制前测量并翻转，避免菜单先向下再向上跳
+  useLayoutEffect(() => {
+    if (!anchor || !menuRef.current) return;
+    const h = menuRef.current.offsetHeight;
+    if (!h) return;
+    const r = anchor.getBoundingClientRect();
+    setPos((p) => {
+      if (p.top + h + 8 <= window.innerHeight) return p;
+      return { ...p, top: Math.max(8, r.top - h - 6) };
+    });
+  }, [anchor, width, align]);
   return createPortal(
     <div
       ref={menuRef}
@@ -256,8 +257,12 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
       timer = window.setTimeout(find, 500);
     };
     find();
-    return () => window.clearTimeout(timer);
-  }, []);
+    const keep = window.setInterval(() => {
+      const el = document.querySelector('.univer-container footer') as HTMLElement | null;
+      if (el && el !== footer) setFooter(el);
+    }, 1500);
+    return () => { window.clearTimeout(timer); window.clearInterval(keep); };
+  }, [footer]);
   if (!footer || !info) return null;
   const abs = Math.abs(info.sum);
   const unit = abs >= 1e8 ? "亿元" : abs >= 1e4 ? "万元" : "元";
@@ -288,8 +293,12 @@ function DpadControl() {
       else t = window.setTimeout(find, 500);
     };
     find();
-    return () => { window.clearTimeout(t); stop(); };
-  }, []);
+    const keep = window.setInterval(() => {
+      const el = document.querySelector(".univer-container footer") as HTMLElement | null;
+      if (el && el !== footer) setFooter(el);
+    }, 1500);
+    return () => { window.clearTimeout(t); window.clearInterval(keep); stop(); };
+  }, [footer]);
   const start = (dx: number, dy: number) => {
     stop();
     let sheet: any;
@@ -323,7 +332,7 @@ function DpadControl() {
   if (!footer) return null;
   return createPortal(
     <>
-      <button className="footer-dpad-btn" title="方向舵：快速滚动表格" onClick={() => setOpen((v) => !v)}>✥</button>
+      <button className="footer-dpad-btn" title="方向舵：快速滚动表格" onClick={() => setOpen((v) => !v)}><span className="dpad-ico">✥</span> 方向舵</button>
       {open && createPortal(
         <div className="dpad" onMouseLeave={stop}>
           <div className="dpad-title">方向舵<span className="dpad-hint">鼠标停住即滚动</span>
@@ -1619,7 +1628,10 @@ export default function App() {
           const n = typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : null);
           if (n !== null && isFinite(n)) { sum += n; count++; }
         }
-        setSumInfo(count >= 1 ? { sum, count } : null);
+        setSumInfo((prev) => {
+          if (count < 1) return null;
+          return prev && prev.sum === sum && prev.count === count ? prev : { sum, count };
+        });
       } catch { setSumInfo(null); }
     };
     calc();
@@ -2173,7 +2185,7 @@ export default function App() {
                         fieldHoverTimer.current = window.setTimeout(() => {
                           if (!document.body.contains(el)) return;
                           setFieldMenu({ anchor: el, index: i });
-                        }, 140);
+                        }, 320);
                       }}
                       onMouseLeave={() => window.clearTimeout(fieldHoverTimer.current)}
                       onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
@@ -2459,7 +2471,7 @@ export default function App() {
         const mgr = sheetMgr();
         void sheetTick;
         return (
-          <Popover anchor={pop.anchor} onClose={closePop} width={300}>
+          <Popover anchor={pop.anchor} onClose={closePop} width={300} hoverClose={false}>
             <div className="popover-title">工作表</div>
             <div className="sheet-mgr-list">
               {mgr.all.map((s: any) => {
