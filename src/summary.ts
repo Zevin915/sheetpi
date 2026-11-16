@@ -3,18 +3,25 @@ import { getAPI } from "./univer";
 
 export type Agg = "sum" | "count" | "avg" | "max" | "min";
 
+export interface ValueSpec { field: number; agg: Agg }
+
 export interface SummaryConfig {
-  rowField?: number;         // 兼容旧调用：单个行字段
-  rowFields?: number[];      // 行字段（可多选，按顺序分组）
-  colField?: number | null;  // 兼容旧调用：单个列字段
-  colFields?: number[];      // 列字段（可多选）
-  valueField: number | null; // 值字段（count 可空）
-  agg: Agg;
+  rowField?: number;
+  rowFields?: number[];
+  colField?: number | null;
+  colFields?: number[];
+  valueField?: number | null;
+  values?: ValueSpec[];
+  agg?: Agg;
+  unit?: "yuan" | "wan" | "yi";
+  decimals?: number;
+  split?: boolean;
 }
 
 export interface SummaryResult {
   sheetName: string;
-  rows: number;  // 数据行数（不含表头）
+  sheets: string[];
+  rows: number;
   rowKeys: number;
   colKeys: number;
 }
@@ -26,23 +33,21 @@ const AGG_FN: Record<Agg, string> = {
   sum: "SUMIFS", count: "COUNTIFS", avg: "AVERAGEIFS", max: "MAXIFS", min: "MINIFS",
 };
 
-const MAX_KEYS = 2000; // 行/列唯一值上限，超出拒绝生成
+const MAX_ROWS = 2000;
+const MAX_COLS = 50;
 
 function colLetter(n: number): string {
   let s = "";
   while (n >= 0) { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; }
   return s;
 }
-
 function quoteSheet(name: string): string {
   return /^[A-Za-z0-9_]+$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
 }
-
 function rawVal(cell: any): any {
   return cell && typeof cell === "object" ? (cell as any).v ?? cell : cell;
 }
 
-/** 选区信息：表头字段名 + 尺寸。无选区返回 null */
 export function summaryFields(): { headers: string[]; startRow: number } | null {
   const api = getAPI() as any;
   const wb = api.getActiveWorkbook();
@@ -65,12 +70,28 @@ export function summaryFields(): { headers: string[]; startRow: number } | null 
   return { headers, startRow: range.getRow() };
 }
 
+/** 唯一 sheet 名：汇总表 / 汇总表_1 / 汇总表_2 …，绝不覆盖已有表 */
+function uniqueSheetName(wb: any, base: string): string {
+  const exists = (n: string) => !!wb.getSheetByName?.(n);
+  if (!exists(base)) return base;
+  let i = 1;
+  while (exists(`${base}_${i}`)) i++;
+  return `${base}_${i}`;
+}
+
 export function buildSummary(cfg: SummaryConfig): SummaryResult {
-  const rowFields = cfg.rowFields && cfg.rowFields.length ? cfg.rowFields : [cfg.rowField ?? 0];
-  const colFields = cfg.colFields && cfg.colFields.length ? cfg.colFields : (cfg.colField != null ? [cfg.colField] : []);
-  if (cfg.agg !== "count" && cfg.valueField == null) {
-    throw new Error("该聚合方式需要选择值字段");
+  const rowFields = cfg.rowFields?.length ? cfg.rowFields : [cfg.rowField ?? 0];
+  const colFields = cfg.colFields?.length ? cfg.colFields : (cfg.colField != null ? [cfg.colField] : []);
+  const values: ValueSpec[] = cfg.values?.length
+    ? cfg.values
+    : [{ field: cfg.valueField ?? -1, agg: (cfg.agg ?? "sum") as Agg }];
+  const unit = cfg.unit ?? "yuan";
+  const decimals = Math.max(0, Math.min(6, cfg.decimals ?? 2));
+  const split = !!cfg.split && values.length > 1;
+  for (const v of values) {
+    if (v.agg !== "count" && v.field < 0) throw new Error("该聚合方式需要选择值字段");
   }
+
   const api = getAPI() as any;
   const wb = api.getActiveWorkbook();
   if (!wb) throw new Error("没有打开的工作簿");
@@ -84,15 +105,14 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   if (!range) range = sel?.getActiveRange?.() ?? null;
   if (!range) throw new Error("请先选中数据区域（含表头行）");
 
-  const values: any[][] = range.getValues();
-  if (!Array.isArray(values) || values.length < 2) throw new Error("选区不足两行（需表头 + 数据）");
-  const headers = values[0].map(rawVal);
-  const data = values.slice(1).filter((row) => {
-    return rowFields.every((f) => {
+  const rawValues: any[][] = range.getValues();
+  if (!Array.isArray(rawValues) || rawValues.length < 2) throw new Error("选区不足两行（需表头 + 数据）");
+  const headers = rawValues[0].map(rawVal);
+  const data = rawValues.slice(1).filter((row) =>
+    rowFields.every((f) => {
       const k = rawVal(row[f]);
       return k !== null && k !== undefined && k !== "";
-    });
-  });
+    }));
   if (!data.length) throw new Error("数据行为空");
 
   const keyOf = (v: any) => (typeof v === "number" ? `n:${v}` : `s:${v}`);
@@ -108,100 +128,131 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   };
   const rowKeys = uniqCombos(rowFields);
   const colKeys = colFields.length ? uniqCombos(colFields) : [];
-  if (rowKeys.length > MAX_KEYS) throw new Error(`行字段唯一值过多（${rowKeys.length}），不适合做汇总表`);
-  if (colKeys.length > MAX_KEYS) throw new Error(`列字段唯一值过多（${colKeys.length}），不适合做汇总表`);
+  if (rowKeys.length > MAX_ROWS) throw new Error(`行字段唯一值过多（${rowKeys.length}），不适合做汇总表`);
+  if (colKeys.length > MAX_COLS) throw new Error(`列字段类别过多（${colKeys.length} > ${MAX_COLS}），请减少分组列或先筛选`);
 
   const src = quoteSheet(sheet.getSheetName());
   const r0 = range.getRow(), c0 = range.getColumn();
-  const dataFirst = r0 + 2, dataLast = r0 + values.length;
+  const dataFirst = r0 + 2, dataLast = r0 + rawValues.length;
   const colAbs = (idx: number) => `${src}!$${colLetter(c0 + idx)}$${dataFirst}:$${colLetter(c0 + idx)}$${dataLast}`;
   const rowRanges = rowFields.map(colAbs);
   const colRanges = colFields.map(colAbs);
-  const valueRange = cfg.valueField != null ? colAbs(cfg.valueField) : null;
-
-  const agg = cfg.agg;
-  const fn = AGG_FN[agg];
-  const valueHeader = cfg.valueField != null ? String(headers[cfg.valueField] ?? "") : "";
-  const lit = (v: any): string =>
-    typeof v === "number" ? String(v) : `"${String(v).replace(/"/g, '""')}"`;
-
+  const lit = (v: any) => typeof v === "number" ? String(v) : `"${String(v).replace(/"/g, '""')}"`;
+  const div = unit === "wan" ? 1e4 : unit === "yi" ? 1e8 : 1;
   const R = rowFields.length;
-  const hasCol = colKeys.length > 0;
-  const matrixCols = hasCol ? colKeys.length + 1 : 1;
-  const gridW = R + matrixCols;
-  const gridH = rowKeys.length + 2;
-  const valuesGrid: any[][] = Array.from({ length: gridH }, () => Array(gridW).fill(null));
 
-  // 表头
-  rowFields.forEach((f, i) => { valuesGrid[0][i] = String(headers[f] ?? `字段${i + 1}`); });
-  if (hasCol) {
-    colKeys.forEach((combo, j) => { valuesGrid[0][R + j] = combo.join(" / "); });
-    valuesGrid[0][gridW - 1] = "总计";
-  } else {
-    valuesGrid[0][R] = agg === "count" ? "计数" : `${AGG_LABEL[agg]}·${valueHeader}`;
-  }
-  rowKeys.forEach((combo, i) => { combo.forEach((v, f) => { valuesGrid[i + 1][f] = v; }); });
-  valuesGrid[gridH - 1][0] = "总计";
-  if (hasCol) valuesGrid[gridH - 1][R - 1] = "总计";
-
-  const bodyFormula = (rowIdx: number, colIdx: number | null): string => {
+  const aggExpr = (spec: ValueSpec, rowIdx: number, colIdx: number | null): string => {
     const pairs: string[] = [];
-    const pushRowCriteria = () => {
-      rowFields.forEach((_, f) => pairs.push(rowRanges[f], `$${colLetter(f)}${rowIdx}`));
-    };
-    if (agg === "count") {
-      pushRowCriteria();
+    const pushRows = () => rowFields.forEach((_, f) => pairs.push(rowRanges[f], `$${colLetter(f)}${rowIdx}`));
+    if (spec.agg === "count") {
+      pushRows();
       if (colIdx != null) colFields.forEach((_, f) => pairs.push(colRanges[f], lit(colKeys[colIdx][f])));
-      return `=COUNTIFS(${pairs.join(",")})`;
+      return `COUNTIFS(${pairs.join(",")})`;
     }
-    pairs.push(valueRange!);
-    pushRowCriteria();
+    pairs.push(colAbs(spec.field));
+    pushRows();
     if (colIdx != null) colFields.forEach((_, f) => pairs.push(colRanges[f], lit(colKeys[colIdx][f])));
-    return `=${fn}(${pairs.join(",")})`;
+    const fn = AGG_FN[spec.agg];
+    return `${fn}(${pairs.join(",")})`;
+  };
+  const wrap = (expr: string, spec: ValueSpec): string => {
+    if (spec.agg === "count") return `=ROUND(${expr},0)`;
+    const scaled = div === 1 ? expr : `(${expr})/${div}`;
+    return `=ROUND(${scaled},${decimals})`;
   };
 
-  const SHEET = "汇总表";
-  try {
-    const old = wb.getSheetByName?.(SHEET);
-    if (old) wb.deleteSheet(old);
-  } catch { /* ignore */ }
-  const target = wb.create(SHEET, Math.max(gridH + 20, 60), Math.max(gridW + 5, 10));
-  target.getRange(0, 0, gridH, gridW).setValues(valuesGrid);
+  const valueLabel = (spec: ValueSpec) => {
+    const h = spec.field >= 0 ? String(headers[spec.field] ?? "") : "";
+    return spec.agg === "count" ? "计数" : `${AGG_LABEL[spec.agg]}·${h}`;
+  };
 
-  // 公式
-  if (hasCol) {
+  const created: string[] = [];
+  const writeTable = (target: any, specs: ValueSpec[], sheetLabel: string) => {
+    const hasCol = colKeys.length > 0;
+    const valueCols = hasCol ? specs.length * colKeys.length : specs.length;
+    const width = R + valueCols + (hasCol ? 1 : 0) + (specs.length > 1 ? 1 : 0);
+    const height = rowKeys.length + 2;
+    const grid: any[][] = Array.from({ length: height }, () => Array(width).fill(null));
+
+    rowFields.forEach((f, i) => { grid[0][i] = String(headers[f] ?? `字段${i + 1}`); });
+    let c = R;
+    if (hasCol) {
+      for (let j = 0; j < colKeys.length; j++) {
+        for (const spec of specs) {
+          grid[0][c++] = `${colKeys[j].join(" / ")} · ${valueLabel(spec)}`;
+        }
+      }
+      grid[0][c] = "总计";
+    } else {
+      for (const spec of specs) grid[0][c++] = valueLabel(spec);
+    }
+    if (specs.length > 1 && hasCol) grid[0][width - 1] = "总计";
+    rowKeys.forEach((combo, i) => combo.forEach((v, f) => { grid[i + 1][f] = v; }));
+    grid[height - 1][0] = "总计";
+
+    target.getRange(0, 0, height, width).setValues(grid);
+
+    // 公式
     const body: string[][] = rowKeys.map((_, i) => {
-      const row = colKeys.map((__, j) => bodyFormula(i + 2, j));
-      row.push(`=SUM(${colLetter(R)}${i + 2}:${colLetter(R + colKeys.length - 1)}${i + 2})`);
-      return row;
+      const rowFormulas: string[] = [];
+      if (hasCol) {
+        for (let j = 0; j < colKeys.length; j++) {
+          for (const spec of specs) rowFormulas.push(wrap(aggExpr(spec, i + 2, j), spec));
+        }
+        rowFormulas.push(`=SUM(${colLetter(R)}${i + 2}:${colLetter(R + valueCols - 1)}${i + 2})`);
+        if (specs.length > 1) rowFormulas.push(`=SUM(${colLetter(R + valueCols)}${i + 2}:${colLetter(width - 2)}${i + 2})`);
+      } else {
+        for (const spec of specs) rowFormulas.push(wrap(aggExpr(spec, i + 2, null), spec));
+      }
+      return rowFormulas;
     });
-    target.getRange(1, R, body.length, colKeys.length + 1).setFormulas(body);
-    const totals = [[
-      ...colKeys.map((_, j) => `=SUM(${colLetter(R + j)}2:${colLetter(R + j)}${gridH - 1})`),
-      `=SUM(${colLetter(gridW - 1)}2:${colLetter(gridW - 1)}${gridH - 1})`,
-    ]];
-    target.getRange(gridH - 1, R, 1, colKeys.length + 1).setFormulas(totals);
-  } else {
-    const body: string[][] = rowKeys.map((_, i) => [bodyFormula(i + 2, null)]);
-    target.getRange(1, R, body.length, 1).setFormulas(body);
-    target.getRange(gridH - 1, R, 1, 1).setFormula(`=SUM(${colLetter(R)}2:${colLetter(R)}${gridH - 1})`);
-  }
+    target.getRange(1, R, body.length, valueCols + (hasCol ? 1 : 0) + (specs.length > 1 && hasCol ? 1 : 0)).setFormulas(body);
 
-  // 样式
-  try {
-    const head = target.getRange(0, 0, 1, gridW);
-    head.setFontWeight(true);
-    head.setBackgroundColor?.("#eef3fe");
-    target.getRange(1, 0, rowKeys.length, R).setFontWeight(true);
-    target.getRange(gridH - 1, 0, 1, gridW).setFontWeight(true);
-    if (hasCol) target.getRange(0, gridW - 1, gridH, 1).setFontWeight(true);
-    target.setColumnWidth(0, 160);
-    for (let j = 1; j < gridW; j++) target.setColumnWidth(j, 110);
-  } catch { /* 样式失败不影响结果 */ }
-  try { target.activate?.(); } catch { /* ignore */ }
+    // 总计行
+    if (hasCol) {
+      const totals: string[] = [];
+      for (let k = 0; k < valueCols; k++) totals.push(`=SUM(${colLetter(R + k)}2:${colLetter(R + k)}${height - 1})`);
+      // 总计列（行小计之和）
+      totals.push(`=SUM(${colLetter(R + valueCols)}2:${colLetter(R + valueCols)}${height - 1})`);
+      target.getRange(height - 1, R, 1, totals.length).setFormulas([totals]);
+    } else {
+      const totals: string[] = specs.map((_, k) => `=SUM(${colLetter(R + k)}2:${colLetter(R + k)}${height - 1})`);
+      target.getRange(height - 1, R, 1, totals.length).setFormulas([totals]);
+    }
+
+    // 格式化
+    try {
+      const head = target.getRange(0, 0, 1, width);
+      head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
+      target.getRange(height - 1, 0, 1, width).setFontWeight("bold").setBackgroundColor("#eef3fe");
+      target.getRange(1, 0, rowKeys.length, R).setBackgroundColor("#f7f9fc");
+      target.setFrozenRows?.(1);
+      target.setColumnWidth?.(0, 180);
+      for (let k = R; k < width; k++) target.setColumnWidth?.(k, 120);
+      const numPattern = `#,##0.${"0".repeat(decimals)}`;
+      target.getRange(1, R, height - 1, width - R).setNumberFormat?.(numPattern);
+    } catch { /* ignore */ }
+    void sheetLabel;
+  };
+
+  if (split) {
+    for (const spec of values) {
+      const name = uniqueSheetName(wb, `汇总表_${valueLabel(spec).replace(/[\\/:*?"<>|]/g, "-").slice(0, 20)}`);
+      const target = wb.create(name, Math.max(rowKeys.length + 20, 60), Math.max(colKeys.length + R + 5, 12));
+      writeTable(target, [spec], name);
+      created.push(name);
+    }
+  } else {
+    const name = uniqueSheetName(wb, "汇总表");
+    const target = wb.create(name, Math.max(rowKeys.length + 20, 60), Math.max(colKeys.length * values.length + R + 5, 12));
+    writeTable(target, values, name);
+    created.push(name);
+  }
+  try { wb.getSheetByName?.(created[0])?.activate?.(); } catch { /* ignore */ }
 
   return {
-    sheetName: SHEET,
+    sheetName: created[0],
+    sheets: created,
     rows: data.length,
     rowKeys: rowKeys.length,
     colKeys: colKeys.length,

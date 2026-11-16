@@ -118,6 +118,62 @@ function Popover({ anchor, onClose, width = 260, children, align = "left" }: {
   );
 }
 
+/** 行分组的 Excel 式 ± 覆盖层（Univer 无开源大纲 UI，自行叠加） */
+function RowOutlineOverlay({ groups, onToggle }: {
+  groups: { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean }[];
+  onToggle: (id: string) => void;
+}) {
+  const [items, setItems] = useState<{ id: string; y: number; h: number; collapsed: boolean; label: string }[]>([]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const tick = () => {
+      try {
+        const api = getAPI() as any;
+        const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+        if (!sheet || !groups.length) { setItems([]); }
+        else {
+          const scroll = sheet.getScrollState?.() ?? { sheetViewStartRow: 0, offsetY: 0 };
+          const from = scroll.sheetViewStartRow ?? 0;
+          const heights = (a: number, b: number) => {
+            let sum = 0;
+            for (let r = a; r < b; r++) sum += Number(sheet.getRowHeight(r) ?? 24) || 0;
+            return sum;
+          };
+          const scrollTop = heights(0, from) + (scroll.offsetY ?? 0);
+          const headerH = 24;
+          const out: any[] = [];
+          for (const g of groups) {
+            if (g.kind !== "row") continue;
+            const y = headerH + heights(0, g.start) - scrollTop;
+            const h = g.collapsed ? 0 : heights(g.start, g.start + g.count);
+            if (y < headerH - 6) continue;
+            out.push({ id: g.id, y, h, collapsed: g.collapsed, label: g.label });
+          }
+          setItems(out);
+        }
+      } catch { /* ignore */ }
+      timer = window.setTimeout(tick, 300);
+    };
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [groups]);
+  if (!items.length) return null;
+  return (
+    <div className="row-outline">
+      {items.map((it) => (
+        <div key={it.id} className="outline-group" style={{ top: it.y, height: Math.max(it.h, 0) }}>
+          <button
+            className={"outline-btn" + (it.collapsed ? " collapsed" : "")}
+            title={it.label}
+            onClick={(e) => { e.stopPropagation(); onToggle(it.id); }}
+          >{it.collapsed ? "+" : "−"}</button>
+          {!it.collapsed && <span className="outline-line" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ---------- 图标（16px 线性 SVG，按钮统一尺寸） ---------- */
 const ICONS: Record<string, ReactElement> = {
   new: (
@@ -326,7 +382,10 @@ export default function App() {
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => setPop(null);
   const painterRef = useRef<any>(null);
+  const suspendFmtRef = useRef(false);
   const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string }[]>>({});
+  const [groupVersion, setGroupVersion] = useState(0);
+  const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -355,9 +414,11 @@ export default function App() {
     hAlign: "general", vAlign: "bottom", wrap: false,
   });
   const [summaryFieldsState, setSummaryFieldsState] = useState<string[] | null>(null);
-  const [sumCfg, setSumCfg] = useState<{ rowFields: number[]; colFields: number[]; valueField: number | null; agg: Agg }>({
-    rowFields: [0], colFields: [], valueField: null, agg: "sum",
-  });
+  const [sumCfg, setSumCfg] = useState<{
+    rowFields: number[]; colFields: number[];
+    values: { field: number; agg: Agg }[];
+    unit: "yuan" | "wan" | "yi"; decimals: number; split: boolean;
+  }>({ rowFields: [0], colFields: [], values: [], unit: "yuan", decimals: 2, split: false });
 
   const has = (k: FeatureKey) => features[k] !== false;
   const toggleFeature = (k: FeatureKey) => {
@@ -403,6 +464,7 @@ export default function App() {
 
   /** 读取当前选区样式，更新格式栏状态 */
   const refreshFmt = useCallback(() => {
+    if (suspendFmtRef.current) return;
     const r = activeRange();
     if (!r) return;
     try {
@@ -453,6 +515,8 @@ export default function App() {
   /** 合并 / 拆分 切换 */
   const toggleMerge = () => withRange((r) => {
     const api = getAPI() as any;
+    suspendFmtRef.current = true;
+    window.setTimeout(() => { suspendFmtRef.current = false; }, 800);
     const sheet = api.getActiveWorkbook().getActiveSheet();
     const ir = r.getRange();
     const sheetId = sheet.getSheetId();
@@ -716,16 +780,28 @@ export default function App() {
       const sorted = [...nums].sort((a, b) => a - b);
       const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : "";
       const uniq = new Set(nonEmpty.map((v) => String(v)));
-      return [h, nonEmpty.length, nums.length, nonEmpty.length - nums.length, uniq.size,
+      const missing = raw.length - nonEmpty.length;
+      // 众数：出现次数最多的值（并列取第一个）
+      const freq = new Map<string, number>();
+      nonEmpty.forEach((v) => freq.set(String(v), (freq.get(String(v)) ?? 0) + 1));
+      let mode: any = "";
+      let modeCount = 0;
+      freq.forEach((count, value) => { if (count > modeCount) { modeCount = count; mode = value; } });
+      const modeDisplay = modeCount > 1 ? mode : "";
+      return [h, nonEmpty.length, nums.length, nonEmpty.length - nums.length, missing, uniq.size,
         nums.length ? Math.min(...nums) : "", nums.length ? Math.max(...nums) : "",
         nums.length ? nums.reduce((a, b) => a + b, 0) : "",
-        nums.length ? +(nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4) : "", median];
+        nums.length ? +(nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4) : "", median, modeDisplay];
     });
-    const head = ["列", "非空计数", "数值计数", "文本计数", "去重计数", "最小值", "最大值", "求和", "均值", "中位数"];
+    const head = ["列", "非空计数", "数值计数", "文本计数", "缺失值", "去重计数", "最小值", "最大值", "求和", "均值", "中位数", "众数"];
     const data = [head, ...stats];
-    const sumName = "描述统计";
-    let target = wb.getSheetByName?.(sumName);
-    if (!target) target = wb.insertSheet?.(sumName);
+    let sumName = "描述统计";
+    if (wb.getSheetByName?.(sumName)) {
+      let i = 1;
+      while (wb.getSheetByName?.(`描述统计_${i}`)) i++;
+      sumName = `描述统计_${i}`;
+    }
+    const target = wb.insertSheet?.(sumName);
     if (!target) { showToast("创建描述统计表失败"); return; }
     target.getRange(0, 0, data.length, head.length).setValues(data);
     target.getRange(0, 0, 1, head.length).setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
@@ -771,6 +847,7 @@ export default function App() {
   const groupsOf = (): Group[] => groupsRef.current[activeKeyRef.current] ?? [];
   const saveGroups = (list: Group[]) => {
     groupsRef.current[activeKeyRef.current] = list;
+    setGroupVersion((v) => v + 1);
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
   };
   const applyGroupVisibility = (g: Group, collapsed: boolean) => {
@@ -885,6 +962,10 @@ export default function App() {
     } catch (e: any) {
       showToast("写入失败：" + (e?.message ?? e));
     }
+  };
+
+  const activeSheetId = () => {
+    try { return getAPI().getActiveWorkbook()?.getActiveSheet()?.getSheetId?.() ?? ""; } catch { return ""; }
   };
 
   const getSnapshot = useCallback(async () => {
@@ -1253,6 +1334,33 @@ export default function App() {
     document.documentElement.dataset.theme = uiPrefs.theme;
   }, [uiPrefs.iconSize, uiPrefs.theme]);
 
+  /* 选区求和（自动 元/万元/亿元，2 位小数 + 千分位） */
+  useEffect(() => {
+    const calc = () => {
+      try {
+        const r = activeRange();
+        const vals = r?.getValues?.() ?? [];
+        let sum = 0, count = 0;
+        for (const row of vals) for (const cell of row) {
+          const v = cell && typeof cell === "object" ? cell.v : cell;
+          const n = typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : null);
+          if (n !== null && isFinite(n)) { sum += n; count++; }
+        }
+        setSumInfo(count >= 1 ? { sum, count } : null);
+      } catch { setSumInfo(null); }
+    };
+    calc();
+    const t = setInterval(calc, 800);
+    return () => clearInterval(t);
+  }, [activeRange, activeKey]);
+
+  const fmtSum = (sum: number) => {
+    const abs = Math.abs(sum);
+    const unit = abs >= 1e8 ? "亿元" : abs >= 1e4 ? "万元" : "元";
+    const scaled = abs >= 1e8 ? sum / 1e8 : abs >= 1e4 ? sum / 1e4 : sum;
+    return `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
+  };
+
   /* 离开提醒 */
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => { if (dirtyRef.current) { e.preventDefault(); e.returnValue = ""; } };
@@ -1392,7 +1500,7 @@ export default function App() {
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
     setSummaryFieldsState(info.headers);
-    let valueField: number | null = null;
+    let firstNumeric = -1;
     try {
       const api = getAPI() as any;
       const sheet = api.getActiveWorkbook().getActiveSheet();
@@ -1401,7 +1509,7 @@ export default function App() {
       const values = range?.getValues?.();
       if (Array.isArray(values) && values.length > 1) {
         for (let c = 0; c < info.headers.length; c++) {
-          if (values.slice(1).some((row: any[]) => typeof (row[c]?.v ?? row[c]) === "number")) { valueField = c; break; }
+          if (values.slice(1).some((row: any[]) => typeof (row[c]?.v ?? row[c]) === "number")) { firstNumeric = c; break; }
         }
       }
     } catch { /* ignore */ }
@@ -1409,23 +1517,26 @@ export default function App() {
       ...prev,
       rowFields: [0],
       colFields: [],
-      valueField,
-      agg: valueField == null ? "count" : prev.agg === "count" ? "sum" : prev.agg,
+      values: [{ field: firstNumeric >= 0 ? firstNumeric : 0, agg: firstNumeric >= 0 ? "sum" : "count" }],
+      unit: "yuan", decimals: 2, split: false,
     }));
     setShowSummary(true);
   };
 
   const onBuildSummary = () => {
     try {
+      if (!sumCfg.values.length) { showToast("请至少选择一个值字段"); return; }
       const r: SummaryResult = buildSummary({
         rowFields: sumCfg.rowFields,
         colFields: sumCfg.colFields,
-        valueField: sumCfg.valueField,
-        agg: sumCfg.agg,
+        values: sumCfg.values,
+        unit: sumCfg.unit,
+        decimals: sumCfg.decimals,
+        split: sumCfg.split,
       });
       dirtyRef.current = true; setDirty(true); setStatus("未保存");
       setShowSummary(false);
-      showToast(`已生成汇总表：${r.rowKeys} 行 × ${r.colKeys || 1} 列分组（${r.rows} 条数据）`);
+      showToast(`已生成 ${r.sheets.length > 1 ? `${r.sheets.length} 张汇总表` : "汇总表"}：${r.rowKeys} 行 × ${r.colKeys || 1} 列分组（${r.rows} 条数据）`);
     } catch (e: any) {
       showToast(e?.message ?? String(e));
     }
@@ -1464,6 +1575,11 @@ export default function App() {
             <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} />
             <span className="switch" />
           </label>
+        )}
+        {sumInfo && (
+          <span className="status sum-pill" title={`选中 ${sumInfo.count} 个数值，合计 ${sumInfo.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
+            Σ {fmtSum(sumInfo.sum)}
+          </span>
         )}
         {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
         <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
@@ -1638,12 +1754,19 @@ export default function App() {
         </div>
       )}
 
-      <div
-        ref={containerRef}
-        className="univer-container"
-        id="univer-container"
-        onMouseUp={() => { if (painterOn) applyPainter(); }}
-      />
+      <div className="grid-wrap">
+        <div
+          ref={containerRef}
+          className="univer-container"
+          id="univer-container"
+          onMouseUp={() => { if (painterOn) applyPainter(); }}
+        />
+        <RowOutlineOverlay
+          key={`${activeKey}-${groupVersion}`}
+          groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
+          onToggle={toggleGroup}
+        />
+      </div>
 
       {dragOver && (
         <div className="drop-overlay">
@@ -1694,19 +1817,60 @@ export default function App() {
                 <span className="field-hint">都不选 = 不按列分组</span>
               </div>
             </div>
-            <div className="modal-row">
+            <div className="modal-row modal-row-top">
               <label>值字段</label>
-              <select value={sumCfg.valueField ?? -1} onChange={(e) => setSumCfg((p) => ({ ...p, valueField: e.target.value === "-1" ? null : Number(e.target.value) }))}>
-                <option value={-1}>（计数时可不选）</option>
-                {summaryFieldsState.map((h, i) => <option key={i} value={i}>{h || `第${i + 1}列`}</option>)}
-              </select>
+              <div className="field-chips">
+                {summaryFieldsState.map((h, i) => {
+                  const on = sumCfg.values.some((v) => v.field === i);
+                  return (
+                    <label key={i} className={"field-chip" + (on ? " on" : "")} title={h || `第${i + 1}列`}>
+                      <input type="checkbox" checked={on}
+                        onChange={() => setSumCfg((p) => ({
+                          ...p,
+                          values: on
+                            ? p.values.filter((v) => v.field !== i)
+                            : [...p.values, { field: i, agg: "sum" as Agg }],
+                        }))} />
+                      {h || `第${i + 1}列`}
+                    </label>
+                  );
+                })}
+              </div>
             </div>
+            {sumCfg.values.map((v, idx) => (
+              <div className="modal-row" key={`v${v.field}`}>
+                <label>{idx === 0 ? "聚合方式" : ""}</label>
+                <span className="value-name">{summaryFieldsState[v.field] || `第${v.field + 1}列`}</span>
+                <select value={v.agg} onChange={(e) => setSumCfg((p) => ({
+                  ...p,
+                  values: p.values.map((x, k) => k === idx ? { ...x, agg: e.target.value as Agg } : x),
+                }))}>
+                  {(Object.keys(AGG_LABEL) as Agg[]).map((a) => <option key={a} value={a}>{AGG_LABEL[a]}</option>)}
+                </select>
+              </div>
+            ))}
             <div className="modal-row">
-              <label>聚合方式</label>
-              <select value={sumCfg.agg} onChange={(e) => setSumCfg((p) => ({ ...p, agg: e.target.value as Agg }))}>
-                {(Object.keys(AGG_LABEL) as Agg[]).map((a) => <option key={a} value={a}>{AGG_LABEL[a]}</option>)}
+              <label>金额单位</label>
+              <select value={sumCfg.unit} onChange={(e) => setSumCfg((p) => ({ ...p, unit: e.target.value as "yuan" | "wan" | "yi" }))}>
+                <option value="yuan">元</option>
+                <option value="wan">万元</option>
+                <option value="yi">亿元</option>
+              </select>
+              <label className="inline-label">小数位</label>
+              <select value={sumCfg.decimals} onChange={(e) => setSumCfg((p) => ({ ...p, decimals: Number(e.target.value) }))}>
+                {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
+            {sumCfg.values.length > 1 && (
+              <div className="modal-row">
+                <label>多值</label>
+                <label className="pref-check">
+                  <input type="checkbox" checked={sumCfg.split}
+                    onChange={(e) => setSumCfg((p) => ({ ...p, split: e.target.checked }))} />
+                  拆分为多个汇总表（每个值字段一张）
+                </label>
+              </div>
+            )}
             <div className="modal-actions">
               <button onClick={() => setShowSummary(false)}>取消</button>
               <button className="primary" onClick={onBuildSummary}>生成</button>

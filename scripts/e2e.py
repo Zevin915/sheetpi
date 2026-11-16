@@ -241,7 +241,7 @@ try:
     })()""")
     import re as _re
     sb = evalexpr("""(() => {
-      const el = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && /求和|计数/.test(e.textContent));
+      const el = document.querySelector('.univer-container footer');
       return el ? el.textContent.trim() : '';
     })()""", False) or ""
     check(_re.search(r"求和[:\s]*100", sb), f"原生统计求和 100: {sb!r}")
@@ -255,7 +255,7 @@ try:
       return true;
     })()""")
     sb2 = evalexpr("""(() => {
-      const el = [...document.querySelectorAll('*')].find(e => e.children.length === 0 && /求和|计数/.test(e.textContent));
+      const el = document.querySelector('.univer-container footer');
       return el ? el.textContent.trim() : '';
     })()""", False) or ""
     check(_re.search(r"计数[:\s]*4", sb2), f"文本选区显示计数 4: {sb2!r}")
@@ -269,9 +269,9 @@ try:
       try {
         const res = S.buildSummary({ rowField: 0, colField: 3, valueField: 4, agg: 'sum' });
         await new Promise(r => setTimeout(r, 1200));
-        const sum = wb.getSheetByName('汇总表');
+        const sum = wb.getSheetByName(res.sheetName);
         const grid = sum.getRange('A1:D6').getDisplayValues();
-        return { res, grid };
+        return { res, grid, sheetName: sum.getSheetName() };
       } catch (e) { return { error: String(e) }; }
     })()""")
     if isinstance(r, dict) and r.get("error"):
@@ -279,12 +279,14 @@ try:
     else:
         g = r["grid"]
         flat = lambda row: [str(c) if c is not None else "" for c in row]
-        check(flat(g[0]) == ["名称", "北京", "上海", "总计"], f"汇总表表头: {flat(g[0])}")
-        check(flat(g[1]) == ["苹果", "10", "0", "10"], f"苹果行: {flat(g[1])}")
-        check(flat(g[2]) == ["香蕉", "0", "20", "20"], f"香蕉行: {flat(g[2])}")
-        check(flat(g[3]) == ["橙子", "30", "0", "30"], f"橙子行: {flat(g[3])}")
-        check(flat(g[4]) == ["葡萄", "0", "40", "40"], f"葡萄行: {flat(g[4])}")
-        check(flat(g[5]) == ["总计", "40", "60", "100"], f"总计行: {flat(g[5])}")
+        check(flat(g[0]) == ["名称", "北京 · 求和·金额", "上海 · 求和·金额", "总计"], f"汇总表表头: {flat(g[0])}")
+        def row_nums(row):
+            return [row[0]] + [round(float(str(x).replace(",", "")), 2) for x in row[1:]]
+        check(row_nums(g[1]) == ["苹果", 10, 0, 10], f"苹果行: {flat(g[1])}")
+        check(row_nums(g[2]) == ["香蕉", 0, 20, 20], f"香蕉行: {flat(g[2])}")
+        check(row_nums(g[3]) == ["橙子", 30, 0, 30], f"橙子行: {flat(g[3])}")
+        check(row_nums(g[4]) == ["葡萄", 0, 40, 40], f"葡萄行: {flat(g[4])}")
+        check(row_nums(g[5]) == ["总计", 40, 60, 100], f"总计行: {flat(g[5])}")
 
     # 10. 公式联动：改源数据 E2 10→100，北京/总计应 +90
     r = evalexpr("""(async () => {
@@ -295,8 +297,11 @@ try:
       const sum = wb.getSheetByName('汇总表');
       return { b6: String(sum.getRange('B6').getDisplayValue()), d6: String(sum.getRange('D6').getDisplayValue()) };
     })()""")
-    check(r and r["b6"] == "130", f"北京总计联动为 130: {r and r['b6']}")
-    check(r and r["d6"] == "190", f"总计联动为 190: {r and r['d6']}")
+    def _num(v):
+        try: return round(float(str(v).replace(",", "")), 2)
+        except Exception: return v
+    check(r and _num(r["b6"]) == 130, f"北京总计联动为 130: {r and r['b6']}")
+    check(r and _num(r["d6"]) == 190, f"总计联动为 190: {r and r['d6']}")
 
     # 11. 排序：选 E1:E5（单列，应自动扩展整行），点击降序按钮（真实 DOM 点击）
     r = evalexpr("""(async () => {
@@ -330,8 +335,8 @@ try:
       const sum = wb.getSheetByName('汇总表');
       return { b6: String(sum.getRange('B6').getDisplayValue()), d6: String(sum.getRange('D6').getDisplayValue()) };
     })()""")
-    check(r and r["b6"] == "130", f"排序后北京总计仍 130: {r and r['b6']}")
-    check(r and r["d6"] == "190", f"排序后总计仍 190: {r and r['d6']}")
+    check(r and _num(r["b6"]) == 130, f"排序后北京总计仍 130: {r and r['b6']}")
+    check(r and _num(r["d6"]) == 190, f"排序后总计仍 190: {r and r['d6']}")
 
     # 13. 升序（API 直调）：按 C 列数值升序
     r = evalexpr("""(async () => {
@@ -382,7 +387,7 @@ try:
     else:
         check(r["defaults"][0] == 1 and r["defaults"][1] == 0, f"弹窗默认行=第1列/列=无: {r['defaults']}")
         check(r["closed"], "生成后弹窗关闭")
-        check(r["activeSheet"] == "汇总表", f"生成后激活汇总表: {r['activeSheet']}")
+        check(str(r["activeSheet"]).startswith("汇总表"), f"生成后激活汇总表: {r['activeSheet']}")
         check(r["b2"] is not None, "弹窗路径生成的汇总表可读")
 
     # 15. 无列字段 + 计数聚合（API）
@@ -395,16 +400,16 @@ try:
       await new Promise(r => setTimeout(r, 200));
       const res = S.buildSummary({ rowField: 3, colField: null, valueField: null, agg: 'count' });
       await new Promise(r => setTimeout(r, 1200));
-      const sum = wb.getSheetByName('汇总表');
+      const sum = wb.getSheetByName(res.sheetName);
       const g = sum.getRange('A1:B4').getDisplayValues();
       return { res, g: g.map(row => row.map(c => String(c))) };
     })()""")
     g = r["g"]
     # 升序后行序 [葡萄(上海), 苹果(北京), 香蕉(上海), 橙子(北京)]，城市首现顺序：上海、北京
     check(g[0] == ["城市", "计数"], f"计数表头: {g[0]}")
-    check(g[1] == ["上海", "2"], f"上海=2: {g[1]}")
-    check(g[2] == ["北京", "2"], f"北京=2: {g[2]}")
-    check(g[3] == ["总计", "4"], f"总计=4: {g[3]}")
+    check(g[1] in (["上海", "2"], ["上海", "2.00"]), f"上海=2: {g[1]}")
+    check(g[2] in (["北京", "2"], ["北京", "2.00"]), f"北京=2: {g[2]}")
+    check(g[3] == ["总计", "4.00"] or g[3] == ["总计", "4"], f"总计=4: {g[3]}")
 
     # 15.5 精简格式栏：加粗 / 居中 / 边框 / 数字格式 / 冻结切换
     r = evalexpr("""(async () => {
@@ -733,7 +738,7 @@ try:
       await new Promise(r => setTimeout(r, 900));
       const multi = S.buildSummary({ rowFields: [0, 1], colFields: [1], valueField: 2, agg: 'sum' });
       await new Promise(r => setTimeout(r, 1000));
-      const sum = S.api.getActiveWorkbook().getSheetByName('汇总表');
+      const sum = S.api.getActiveWorkbook().getSheetByName(multi.sheetName);
       const grid = sum.getRange(0, 0, 6, 5).getDisplayValues();
       // 弹窗 UI
       const t2 = S.api.getActiveWorkbook().getSheetByName('Sheet1') ?? S.api.getActiveWorkbook().getSheetByName('测试');
@@ -749,9 +754,9 @@ try:
       return { multi, grid, groups, chips: chips.length, checkedCount };
     })()""")
     check(r["multi"]["rowKeys"] == 4 and r["multi"]["colKeys"] == 2, f"多字段汇总分组: {r['multi']}")
-    check(r["grid"][0][:3] == ["名称", "城市", "北京"] and r["grid"][0][4] == "总计", f"多字段表头: {r['grid'][0]}")
-    check(r["grid"][1][:3] == ["苹果", "北京", "10"] and r["grid"][5][2] == "50", f"多字段结果: {r['grid'][1]} / 总计 {r['grid'][5]}")
-    check(r["groups"] == 2 and r["chips"] >= 4, f"汇总额弹窗多选 UI: groups={r['groups']} chips={r['chips']}")
+    check(r["grid"][0][:3] == ["名称", "城市", "北京 · 求和·金额"] and r["grid"][0][4] == "总计", f"多字段表头: {r['grid'][0]}")
+    check(r["grid"][1][:3] == ["苹果", "北京", "10.00"] and r["grid"][5][2] == "50.00", f"多字段结果: {r['grid'][1]} / 总计 {r['grid'][5]}")
+    check(r["groups"] >= 3 and r["chips"] >= 4, f"汇总额弹窗多选 UI: groups={r['groups']} chips={r['chips']}")
     check(r["checkedCount"] >= 1, f"默认已选行字段: {r['checkedCount']}")
 
     # 15.12 标签命名唯一 + 弹层自动关闭
@@ -958,6 +963,75 @@ try:
     })()""")
     check(len(r["groups"]) >= 1 and r["groups"][-1]["kind"] == "row" and r["groups"][-1]["collapsed"], f"快照携带分组: {r['groups']}")
     check(len(r["roundtrip"]) >= 1 and r["roundtrip"][-1]["kind"] == "row" and r["roundtrip"][-1]["collapsed"], f"分组经 xlsx 往返保留: {r['roundtrip']}")
+
+    # 15.17 ± 覆盖层 / 描述统计新列与唯一命名 / 选区求和 pill / 汇总表单位与拆分
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const out = {};
+      const sheet = S.api.getActiveWorkbook().getActiveSheet();
+      sheet.setActiveRange(sheet.getRange(1, 0, 2, 1));
+      await new Promise(r => setTimeout(r, 300));
+      const gb = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('分组'));
+      gb.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('新建行分组'))?.click();
+      await new Promise(r => setTimeout(r, 700));
+      out.plus = document.querySelector('.outline-btn')?.textContent;
+      document.querySelector('.outline-btn')?.click();
+      await new Promise(r => setTimeout(r, 700));
+      out.minus = document.querySelector('.outline-btn')?.textContent;
+      out.line = document.querySelectorAll('.outline-line').length;
+      // 描述统计：缺失值 / 众数 / 唯一表名
+      sheet.getRange(10, 0, 5, 2).setValues([['k', 'v'], ['a', 1], ['a', 2], ['', 3], ['b', 4]]);
+      sheet.setActiveRange(sheet.getRange(10, 0, 5, 2));
+      await new Promise(r => setTimeout(r, 400));
+      const tools = () => [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('数据工具'));
+      const item = (t) => [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes(t));
+      tools().dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      item('描述统计')?.click();
+      await new Promise(r => setTimeout(r, 900));
+      const st1 = S.api.getActiveWorkbook().getSheetByName('描述统计');
+      out.statsHead = st1 ? st1.getRange(0, 0, 1, 12).getDisplayValues()[0] : null;
+      sheet.setActiveRange(sheet.getRange(10, 0, 5, 2));
+      await new Promise(r => setTimeout(r, 300));
+      tools().dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
+      item('描述统计')?.click();
+      await new Promise(r => setTimeout(r, 900));
+      out.statsSecond = !!S.api.getActiveWorkbook().getSheetByName('描述统计_1');
+      // 选区求和 pill
+      sheet.setActiveRange(sheet.getRange(10, 1, 4, 1));
+      await new Promise(r => setTimeout(r, 900));
+      out.sumPill = document.querySelector('.sum-pill')?.textContent ?? null;
+      // 汇总表：万元 + 1 位小数 + 双值拆分
+      S.api.getActiveWorkbook().setActiveSheet(sheet);
+      sheet.setActiveRange(sheet.getRange(0, 0, 5, 3));
+      await new Promise(r => setTimeout(r, 400));
+      const res = S.buildSummary({ rowFields: [0], colFields: [1], values: [
+        { field: 2, agg: 'sum' }, { field: 2, agg: 'avg' }
+      ], unit: 'wan', decimals: 1, split: true });
+      out.splitSheets = res.sheets;
+      out.unique = res.sheets.every((n, i, arr) => arr.indexOf(n) === i);
+      const s1 = S.api.getActiveWorkbook().getSheetByName(res.sheets[0]);
+      out.splitCell = s1?.getRange(1, 1).getDisplayValue();
+      // 列类别 > 50 拒绝
+      const big = [['r', 'c', 'v']];
+      for (let i = 0; i < 60; i++) big.push(['x', 'c' + i, i]);
+      const bigSheet = S.api.getActiveWorkbook().create('类别测试', 100, 5);
+      bigSheet.getRange(0, 0, big.length, 3).setValues(big);
+      S.api.getActiveWorkbook().setActiveSheet(bigSheet);
+      bigSheet.setActiveRange(bigSheet.getRange(0, 0, big.length, 3));
+      await new Promise(r => setTimeout(r, 400));
+      try { S.buildSummary({ rowFields: [0], colFields: [1], valueField: 2, agg: 'sum' }); out.colLimit = 'no-error'; }
+      catch (e) { out.colLimit = String(e); }
+      return out;
+    })()""")
+    check(r.get("plus") == "+" and r.get("minus") == "−" and r.get("line") == 1, f"± 覆盖层: {r.get('plus')}/{r.get('minus')}/line={r.get('line')}")
+    check(isinstance(r.get("statsHead"), list) and "缺失值" in r["statsHead"] and "众数" in r["statsHead"], f"描述统计新增列: {r.get('statsHead')}")
+    check(bool(r.get("statsSecond")), "描述统计重名自动 _1")
+    check(bool(r.get("sumPill")) and ("万元" in r["sumPill"] or "元" in r["sumPill"]) and "." in r["sumPill"], f"选区求和 pill: {r.get('sumPill')}")
+    check(len(r.get("splitSheets") or []) == 2 and bool(r.get("unique")), f"多值拆分表: {r.get('splitSheets')}")
+    check(r.get("colLimit") != "no-error" and "50" in str(r.get("colLimit")), f"列类别上限: {r.get('colLimit')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

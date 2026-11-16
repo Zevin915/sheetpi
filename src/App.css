@@ -743,3 +743,34 @@ body { background: var(--bg); }
   width: 26px; height: 26px; border-radius: 6px; cursor: pointer;
 }
 .group-del:hover { background: rgba(229,72,77,.1); color: var(--danger); }
+
+/* 汇总表：值字段行内控件 */
+.field-chip { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.value-name { font-size: 12.5px; color: var(--text-2); min-width: 84px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inline-label { width: auto !important; margin-left: 10px; font-size: 12.5px; color: var(--text-2); }
+
+/* 行分组 ± 覆盖层 */
+.grid-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.grid-wrap .univer-container { flex: 1; }
+.row-outline {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 46px;
+  pointer-events: none; z-index: 30;
+}
+.outline-group { position: absolute; left: 0; width: 46px; pointer-events: none; }
+.outline-btn {
+  position: absolute; right: 4px; top: -7px;
+  width: 14px; height: 14px; min-width: 0; padding: 0;
+  border: 1px solid rgba(0,0,0,.22); border-radius: 3px;
+  background: #fff; color: #333;
+  font-size: 11px; line-height: 1; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; pointer-events: auto;
+}
+.outline-btn:hover { background: var(--brand-soft); border-color: var(--brand); }
+.outline-line {
+  position: absolute; right: 10px; top: 7px; bottom: 0; width: 1px;
+  background: rgba(0,0,0,.28);
+}
+
+/* 选区求和 pill */
+.sum-pill { color: var(--text-1); font-variant-numeric: tabular-nums; }
+.sum-pill::before { background: var(--brand); }
