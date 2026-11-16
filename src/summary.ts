@@ -145,6 +145,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     const pairs: string[] = [];
     const pushRows = () => rowFields.forEach((_, f) => pairs.push(rowRanges[f], `$${colLetter(f)}${rowIdx}`));
     if (spec.agg === "count") {
+      if (spec.field >= 0) pairs.push(colAbs(spec.field), `"<>"`);
       pushRows();
       if (colIdx != null) colFields.forEach((_, f) => pairs.push(colRanges[f], lit(colKeys[colIdx][f])));
       return `COUNTIFS(${pairs.join(",")})`;
@@ -163,7 +164,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
 
   const valueLabel = (spec: ValueSpec) => {
     const h = spec.field >= 0 ? String(headers[spec.field] ?? "") : "";
-    return spec.agg === "count" ? "计数" : `${AGG_LABEL[spec.agg]}·${h}`;
+    return spec.agg === "count" ? (h ? `计数·${h}` : "计数") : `${AGG_LABEL[spec.agg]}·${h}`;
   };
 
   const created: string[] = [];
@@ -227,8 +228,20 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
       target.getRange(height - 1, 0, 1, width).setFontWeight("bold").setBackgroundColor("#eef3fe");
       target.getRange(1, 0, rowKeys.length, R).setBackgroundColor("#f7f9fc");
       target.setFrozenRows?.(1);
-      target.setColumnWidth?.(0, 180);
-      for (let k = R; k < width; k++) target.setColumnWidth?.(k, 120);
+      // 列宽按内容自适应（表头 + 单元格文本长度估算，限制 90–260px）
+      const estWidth = (v: any) => {
+        const s = v === null || v === undefined ? "" : String(v);
+        let w = 0;
+        for (const ch of s) w += /[\u4e00-\u9fa5]/.test(ch) ? 2 : 1;
+        return w;
+      };
+      for (let k = 0; k < width; k++) {
+        let maxLen = 6;
+        for (const row of grid) maxLen = Math.max(maxLen, estWidth(row[k]));
+        if (k < R) maxLen = Math.max(maxLen, estWidth(String(headers[rowFields[k]] ?? "")));
+        const px = Math.min(280, Math.max(90, maxLen * 8 + 24));
+        target.setColumnWidth?.(k, px);
+      }
       const numPattern = `#,##0.${"0".repeat(decimals)}`;
       target.getRange(1, R, height - 1, width - R).setNumberFormat?.(numPattern);
     } catch { /* ignore */ }

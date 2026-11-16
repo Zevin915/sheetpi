@@ -1101,6 +1101,27 @@ try:
     })()""")
     check(r[-1] == 1 and r[-2] == "工作簿1.xlsx", f"关闭最后一个标签名称稳定: {r[-3:]}")
 
+    r2 = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('计数测试', 20, 5);
+      t.getRange(0, 0, 5, 2).setValues([['名称', '数量'], ['a', 1], ['b', 2], ['c', 3], ['d', 4]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      t.setActiveRange(t.getRange(0, 0, 5, 2));
+      await new Promise(r => setTimeout(r, 700));
+      const res = S.buildSummary({ rowFields: [0], values: [{ field: 1, agg: 'count' }], decimals: 0 });
+      await new Promise(r => setTimeout(r, 800));
+      const sum = wb.getSheetByName(res.sheetName);
+      return {
+        head: sum.getRange(0, 0, 1, 2).getDisplayValues()[0],
+        colWidth: sum.getColumnWidth ? sum.getColumnWidth(1) : null,
+        rowCount: sum.getRange(1, 1).getDisplayValue(),
+      };
+    })()""")
+    check("计数·" in str(r2.get("head")), f"计数表头带字段名: {r2.get('head')}")
+    check(isinstance(r2.get("colWidth"), (int, float)) and r2["colWidth"] >= 90, f"汇总表列宽自适应: {r2.get('colWidth')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
