@@ -14,7 +14,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（236+ 项，最近全量 236 全绿）
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，237 项全绿
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例
 ```
@@ -98,7 +98,7 @@ src/
   App.tsx       外壳、功能弹层、查找、目录、工作表管理、日期提取、极简模式、悬浮球
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（236+ 项）
+  e2e.py        CDP 端到端（237 项）
   test-convert.ts 转换回环
 ```
 
