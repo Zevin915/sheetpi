@@ -13,6 +13,7 @@ html, body, #root { height: 100%; margin: 0; }
   --brand: #2f6bff;
   --brand-strong: #1f57e8;
   --brand-soft: #eef3ff;
+  --chrome: #ffffff;
   --ok: #22c55e;
   --warn: #f59e0b;
   --danger: #e5484d;
@@ -40,7 +41,7 @@ body {
 .topbar {
   display: flex; align-items: center; gap: 2px;
   padding: 7px 12px;
-  background: var(--surface);
+  background: var(--chrome);
   border-bottom: 1px solid var(--border);
   flex: none;
   flex-wrap: nowrap;
@@ -340,6 +341,7 @@ body {
 
 /* ================= 精简格式栏 ================= */
 .formatbar {
+  background: var(--chrome);
   display: flex; align-items: center; gap: 2px;
   padding: 5px 12px;
   background: var(--surface);
@@ -547,33 +549,38 @@ body {
 
 /* ================= 主题 ================= */
 :root[data-theme="spring"] {
-  --bg: #f2f8f2; --surface: #ffffff; --surface-2: #eaf4ea; --surface-3: #dcebdd;
+  --bg: #edf6ee; --surface: #f6fbf6; --surface-2: #e7f3e8; --surface-3: #d6e9d8;
   --text-1: #1d2a20; --text-2: #56685b; --text-3: #8ca093;
   --brand: #4f9d69; --brand-strong: #3b7f50; --brand-soft: #e4f3e7;
   --border: rgba(30, 70, 45, 0.12);
+  --chrome: #e3f1e5;
 }
 :root[data-theme="summer"] {
-  --bg: #eef8fa; --surface: #ffffff; --surface-2: #e6f3f6; --surface-3: #d5e9ee;
+  --bg: #e9f6f8; --surface: #f4fbfc; --surface-2: #e2f2f5; --surface-3: #cfe7eb;
   --text-1: #173038; --text-2: #4b6570; --text-3: #85a0aa;
   --brand: #1f8a9e; --brand-strong: #146a7b; --brand-soft: #dff1f5;
   --border: rgba(20, 80, 95, 0.12);
+  --chrome: #def0f4;
 }
 :root[data-theme="autumn"] {
-  --bg: #faf4ea; --surface: #fffdf9; --surface-2: #f4ead9; --surface-3: #eadcc5;
+  --bg: #f8efe0; --surface: #fffaf2; --surface-2: #f4e8d4; --surface-3: #ead8ba;
   --text-1: #2d2419; --text-2: #6b5a44; --text-3: #a08e75;
   --brand: #b7791f; --brand-strong: #925e13; --brand-soft: #f6e8ce;
   --border: rgba(90, 60, 20, 0.13);
+  --chrome: #f4e6cf;
 }
 :root[data-theme="winter"] {
-  --bg: #f2f6fb; --surface: #ffffff; --surface-2: #e8eff8; --surface-3: #d8e4f1;
+  --bg: #edf3fa; --surface: #f5f9ff; --surface-2: #e7effa; --surface-3: #d5e3f3;
   --text-1: #1b2735; --text-2: #4f6074; --text-3: #8798ab;
   --brand: #4a7bd1; --brand-strong: #3562b5; --brand-soft: #e4edfb;
   --border: rgba(30, 50, 90, 0.12);
+  --chrome: #e4eef9;
 }
 :root[data-theme="dark"] {
   --bg: #16181c; --surface: #1e2126; --surface-2: #272b31; --surface-3: #32373f;
   --text-1: #e8eaee; --text-2: #aab1bb; --text-3: #757d88;
   --brand: #5b8cff; --brand-strong: #7aa2ff; --brand-soft: rgba(91, 140, 255, 0.18);
+  --chrome: #1e2126;
   --border: rgba(255, 255, 255, 0.09);
   --shadow-s: 0 1px 2px rgba(0,0,0,.4);
   --shadow-m: 0 4px 16px rgba(0,0,0,.45);
@@ -875,13 +882,12 @@ body { background: var(--bg); }
 /* 底部状态栏求和（注入 Univer footer） */
 .univer-container footer { position: relative; }
 .footer-sum {
-  position: absolute; right: 470px; bottom: 8px;
+  display: inline-flex; align-items: center;
   font-size: 12px; color: var(--text-2);
   font-variant-numeric: tabular-nums;
-  background: var(--surface-2);
-  padding: 2px 10px; border-radius: 999px;
-  pointer-events: auto;
-  z-index: 8;
+  background: var(--brand-soft);
+  padding: 2px 9px; border-radius: 999px;
+  white-space: nowrap;
 }
 
 /* 汇总表：字段角色表格 */
@@ -1148,3 +1154,18 @@ body { background: var(--bg); }
 /* 弹层内部滚动不穿透到表格 */
 .popover { overscroll-behavior: contain; }
 .sheet-mgr-list { overscroll-behavior: contain; }
+
+/* 主题外壳：让四季配色覆盖顶栏/工具栏/公式栏/底栏 */
+.titlebar, .topbar { background: var(--chrome) !important; }
+.actionbar, .formatbar { background: var(--chrome) !important; }
+.formulabar { background: var(--chrome) !important; }
+.univer-container footer > section { background: var(--chrome) !important; }
+.univer-container footer { background: var(--chrome) !important; }
+
+/* 单格选区兜底：原生统计不显示时，悬浮在底栏上方 */
+.footer-sum.floating {
+  position: fixed; right: 190px; bottom: 44px;
+  z-index: 1000;
+  box-shadow: var(--shadow-m);
+  border: 1px solid color-mix(in srgb, var(--brand) 25%, transparent);
+}

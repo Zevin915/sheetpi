@@ -254,32 +254,60 @@ function ColOutlineOverlay({ groups, onToggle }: {
 
 /** 底部状态栏求和（注入 Univer footer，自动 元/万元/亿元） */
 function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
-  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => {
     let timer: number | undefined;
-    const find = () => {
-      const el = document.querySelector('.univer-container footer') as HTMLElement | null;
-      if (el) { setFooter(el); return; }
-      timer = window.setTimeout(find, 500);
+    const locate = () => {
+      const footer = document.querySelector('.univer-container footer') as HTMLElement | null;
+      if (!footer) return false;
+      const spans = [...footer.querySelectorAll('span')].filter((sp) =>
+        sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值)[:：]/.test(sp.textContent.trim()));
+      const stat = spans[spans.length - 1];
+      const box = stat?.closest('div') as HTMLElement | null;
+      if (box) { setHost(box); return true; }
+      setHost(null);
+      return false;
     };
-    find();
+    if (!locate()) {
+      const retry = () => { if (!locate()) timer = window.setTimeout(retry, 500); };
+      retry();
+    }
     const keep = window.setInterval(() => {
-      const el = document.querySelector('.univer-container footer') as HTMLElement | null;
-      if (el && el !== footer) setFooter(el);
-    }, 1500);
+      if (!host || !host.isConnected) locate();
+    }, 1000);
     return () => { window.clearTimeout(timer); window.clearInterval(keep); };
-  }, [footer]);
-  if (!footer || !info) return null;
+  }, [host]);
+
+  // 隐藏原生“求和: xxx”文字，用胶囊替换；原生节点重建时自动重新隐藏
+  useEffect(() => {
+    if (!host || !info) return;
+    const hide = () => {
+      [...host.querySelectorAll('span')].forEach((sp) => {
+        if (sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值)[:：]/.test(sp.textContent.trim())) {
+          sp.style.display = 'none';
+        }
+      });
+    };
+    hide();
+    const t = window.setInterval(hide, 700);
+    return () => {
+      window.clearInterval(t);
+      [...host.querySelectorAll('span')].forEach((sp) => { sp.style.display = ''; });
+    };
+  }, [host, info]);
+
+  if (!info) return null;
   const abs = Math.abs(info.sum);
   const unit = abs >= 1e8 ? "亿元" : abs >= 1e4 ? "万元" : "元";
   const scaled = abs >= 1e8 ? info.sum / 1e8 : abs >= 1e4 ? info.sum / 1e4 : info.sum;
   const text = `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
-  return createPortal(
-    <div className="footer-sum" title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
+  const pill = (
+    <div className={"footer-sum" + (host ? "" : " floating")} title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
       Σ {text}
-    </div>,
-    footer,
+    </div>
   );
+  // 原生统计区存在时内联显示；单格选区原生不显示统计，则悬浮在底栏上方
+  return createPortal(pill, host ?? document.body);
 }
 
 /** 右下角悬浮方向球：小球点开变大球，鼠标距中心越远滚动越快，移出即停 */
