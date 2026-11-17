@@ -16,7 +16,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端，237 项全绿
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
-pnpm tsx scripts/test-regressions.ts # CSV/共享公式/日期/主题色/大纲回归（25 项）
+pnpm tsx scripts/test-regressions.ts # CSV/共享公式/日期/主题色/大纲/筛选/外链回归（29 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
 pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 ```
@@ -51,7 +51,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 | 排序 / 筛选 / 文本转数值 / 条件格式 / 重复标记 / 格式刷 / 清除 | 排序在快照层整行搬移，保留公式/样式并平移相对引用；单列扩展整行、纯文本表头识别、降序空值最后、合并拦截；文本转数值保留百分比格式、全角 `＋` 不破坏手机号；条件格式为一次性色阶 |
 | 填充 | ⌘Enter 用当前输入填满选区、⌘D 向下填充（公式相对平移）、⌘N 新建、拖拽/双击填充柄 |
 | 格式 | 字体字号、B/I/U、颜色/背景（含「无」）、水平/垂直对齐、换行、合并切换、边框切换、数字格式 |
-| 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色 |
+| 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色；深色同步 Univer 画布 |
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
 | 设置 | 功能显示开关（文件/数据/界面全部按钮）、图标大小、主题、默认打开说明、快捷键速查；新增目录/查找/工作表管理/日期/方向舵/右侧按钮开关 |
 | 查找/目录链接 | 写入 xlsx 原生内部超链接，Excel/WPS 可点击；应用内打开/刷新后从文件还原跳转映射 |
@@ -77,14 +77,15 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 - **分组**写为标准 Excel outline（`outlineLevel`、`hidden`、`outlinePr`），多级 level 保留，Excel/WPS 显示原生 ±
 - **目录/查找的「打开」**写为 OOXML 内部超链接（`<hyperlink location="'Sheet'!A1">`），分享后 Excel/WPS 可点；打开文件时再解析超链接还原应用内跳转
 - 隐藏工作表写入 `state="hidden"`，打开时还原
-- 边界：跨工作簿的查找结果无法写成可移植链接；autoFilter 状态、外部超链接 URL、批注/图片/数据校验/定义名/保护尚未导入；极复杂样式可能降级
+- autoFilter 状态、外部超链接 URL 随 xlsx 双向保留
+- 边界：跨工作簿的查找结果无法写成可移植链接；批注/图片/数据校验/定义名/保护尚未导入；极复杂样式可能降级
 
 ## 已知边界
 
 - xlsx 高保真导入导出属 Univer Pro；开源版 + exceljs 覆盖常用样式
 - 写回原文件依赖 File System Access API（Chrome/Edge）；否则提示后下载
 - CSV 只支持单表写回；多表时请另存为 xlsx
-- 深色主题目前只换外壳，Univer 画布仍为浅色
+- 深色主题通过 Univer `darkBlueTheme` 同步画布；四季主题画布保持默认
 - 无透视表 / 协同 / 打印 / 宏；AI 助手、桌面版列为未来项
 - 会话恢复最多 5 个标签；清除站点数据会丢失恢复记录
 - 标签切换用快照重载，撤销栈不跨文档保留
@@ -106,7 +107,7 @@ src/
 scripts/
   e2e.py        CDP 端到端（237 项）
   test-convert.ts 转换回环
-  test-regressions.ts CSV/共享公式/日期/主题色/大纲回归
+  test-regressions.ts CSV/共享公式/日期/主题色/大纲/筛选/外链回归
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
 ```
 

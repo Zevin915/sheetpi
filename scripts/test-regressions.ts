@@ -98,6 +98,36 @@ async function testSharedFormula() {
   assert(snap.sheets[0].cellData[1][2].f === "=A2+B2", "共享公式从属格相对平移");
 }
 
+async function testExternalLink() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("H");
+  ws.getCell("A1").value = { text: "示例链接", hyperlink: "https://example.com/path?q=1" } as any;
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  assert(snap.sheets[0].cellData[0][0].link === "https://example.com/path?q=1", "外部超链接导入 URL");
+  const out = await snapshotToXlsx(snap);
+  const wb2 = new ExcelJS.Workbook();
+  await wb2.xlsx.load(out as any);
+  const v: any = wb2.getWorksheet("H")!.getCell("A1").value;
+  assert(v?.hyperlink === "https://example.com/path?q=1", "外部超链接导出 URL");
+}
+
+async function testAutoFilter() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("F");
+  ws.getCell("A1").value = "名称"; ws.getCell("B1").value = "值";
+  ws.getCell("A2").value = "甲"; ws.getCell("B2").value = 1;
+  ws.getCell("A3").value = "乙"; ws.getCell("B3").value = 2;
+  ws.autoFilter = "A1:B3";
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  assert(!!snap.sheets[0].autoFilter, "autoFilter 导入");
+  const out = await snapshotToXlsx(snap);
+  const wb2 = new ExcelJS.Workbook();
+  await wb2.xlsx.load(out as any);
+  assert(!!(wb2.getWorksheet("F") as any).autoFilter, "autoFilter 导出");
+}
+
 async function testThemeAndOutline() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("T");
@@ -133,6 +163,8 @@ async function main() {
   await testCsv();
   await testDateAndFormula();
   await testSharedFormula();
+  await testExternalLink();
+  await testAutoFilter();
   await testThemeAndOutline();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);

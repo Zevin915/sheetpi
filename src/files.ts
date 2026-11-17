@@ -263,7 +263,15 @@ export async function writeFileRef(ref: FileRef, snapshot: any): Promise<boolean
     : new Uint8Array(await snapshotToXlsx(snapshot));
   if (ref.path) {
     const fs = await tauriMod("plugin-fs");
-    await fs.writeFile(ref.path, bytes);
+    // 非原子覆盖：先写同目录临时文件，再 rename，写坏时保留原文件
+    const tmp = `${ref.path}.sheetx.tmp`;
+    try {
+      await fs.writeFile(tmp, bytes);
+      await fs.rename(tmp, ref.path);
+    } catch (e) {
+      try { await fs.remove?.(tmp); } catch { /* ignore */ }
+      throw e;
+    }
     return true;
   }
   if (ref.handle) {

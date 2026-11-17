@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { initUniver, getAPI } from "./univer";
+import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
   openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
@@ -292,25 +293,35 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
       const retry = () => { if (!locate()) timer = window.setTimeout(retry, 500); };
       retry();
     }
-    const keep = window.setInterval(() => { if (!host || !host.isConnected) locate(); }, 800);
+    // 统计区会从“无原生统计（zoom）”切换为“有求和/计数（stat）”，必须持续重定位
+    const keep = window.setInterval(locate, 800);
     return () => { window.clearTimeout(timer); window.clearInterval(keep); };
   }, [host]);
 
-  // 原生统计区存在时隐藏它自己的“求和: xxx”，避免与本胶囊重复
+  // 原生统计区存在时只隐藏它自己的“求和: xxx”，保留计数/平均等其他原生统计
   useEffect(() => {
     if (!host || !info || hostKind !== "stat") return;
     const hide = () => {
-      [...host.querySelectorAll('span')].forEach((sp) => {
-        if (sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值)[:：]/.test(sp.textContent.trim())) {
+      // Univer 会重建 footer 内的 span；不能只查缓存的 host，要查当前 footer
+      const footer = document.querySelector('.univer-container footer');
+      [...(footer?.querySelectorAll('span') ?? [])].forEach((sp) => {
+        if (sp.children.length === 0 && /^求和[:：]/.test(sp.textContent.trim())) {
           sp.style.display = 'none';
+          sp.setAttribute('data-sheetx-sum', '1');
         }
       });
     };
     hide();
     const t = window.setInterval(hide, 700);
+    const mo = new MutationObserver(hide);
+    try { mo.observe(host, { childList: true, subtree: true, characterData: true }); } catch { /* ignore */ }
     return () => {
       window.clearInterval(t);
-      [...host.querySelectorAll('span')].forEach((sp) => { sp.style.display = ''; });
+      mo.disconnect();
+      [...(document.querySelectorAll('.univer-container footer span[data-sheetx-sum="1"]'))].forEach((sp) => {
+        (sp as HTMLElement).style.display = '';
+        sp.removeAttribute('data-sheetx-sum');
+      });
     };
   }, [host, info, hostKind]);
 
@@ -1659,6 +1670,17 @@ export default function App() {
       if (st.background?.rgb) r.setBackgroundColor(st.background.rgb);
       if (st.horizontalAlignment && st.horizontalAlignment !== "general") r.setHorizontalAlignment(st.horizontalAlignment);
       if (st.verticalAlignment && st.verticalAlignment !== "general") r.setVerticalAlignment(st.verticalAlignment);
+      const numfmt = st.numberFormat?.pattern ?? st.n?.pattern;
+      if (numfmt) r.setNumberFormat(numfmt);
+      if (st.wrap === true || st.wrap === 3 || st.wrapStrategy === "wrap") r.setWrap(true);
+      // 四边边框样式/颜色完全一致时用 ALL 复制；混合边框不强行覆盖
+      const bd: any = st.border ?? st.bd;
+      if (bd?.t && bd.t.s) {
+        const sides = ["t", "b", "l", "r"].map((k) => bd[k]).filter(Boolean);
+        const same = sides.length === 4 && sides.every((x: any) =>
+          x?.s === bd.t.s && String(x?.cl?.rgb ?? "").toLowerCase() === String(bd.t.cl?.rgb ?? "").toLowerCase());
+        if (same) r.setBorder((getAPI() as any).Enum.BorderType.ALL, bd.t.s, bd.t.cl?.rgb ?? "#000000");
+      }
       dirtyRef.current = true; setDirty(true); setStatus("未保存");
       showToast("已应用格式");
     } catch (e: any) { showToast("格式刷失败：" + (e?.message ?? e)); }
@@ -2287,6 +2309,14 @@ export default function App() {
     document.documentElement.style.setProperty("--btn-size", `${size.btn}px`);
     document.documentElement.dataset.theme = uiPrefs.theme;
   }, [uiPrefs.iconSize, uiPrefs.theme]);
+
+  /* 深色主题同步 Univer 画布；其他主题保持默认画布 */
+  useEffect(() => {
+    try {
+      const api = getAPI() as any;
+      api.setTheme?.(uiPrefs.theme === "dark" ? darkBlueTheme : defaultTheme);
+    } catch { /* Univer 尚未初始化 */ }
+  }, [uiPrefs.theme]);
 
   /* 选区求和（自动 元/万元/亿元，2 位小数 + 千分位） */
   useEffect(() => {

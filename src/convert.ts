@@ -410,6 +410,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
         d.v = (v as any).richText.map((rt: any) => rt.text).join("");
       } else if ("hyperlink" in (v as any)) {
         d.v = (v as any).text ?? "";
+        if (typeof (v as any).hyperlink === "string" && (v as any).hyperlink) d.link = (v as any).hyperlink;
       } else if ("error" in (v as any)) {
         d.v = (v as any).error ?? "";
       }
@@ -470,6 +471,14 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     freeze = { xSplit: xs, ySplit: ys, startRow: ys, startColumn: xs };
   }
 
+  // 筛选状态：Univer 快照允许携带自定义 sheet 字段，原样保留给导出
+  let autoFilter: any = undefined;
+  try {
+    if ((ws as any).autoFilter) {
+      autoFilter = JSON.parse(JSON.stringify((ws as any).autoFilter));
+    }
+  } catch { /* ignore */ }
+
   return {
     id: "sheet" + (idx + 1),
     name: ws.name,
@@ -478,6 +487,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     columnData,
     rowData,
     freeze,
+    autoFilter,
     rowCount: ws.rowCount + 20,
     columnCount: ws.columnCount + 5,
   } as unknown as any;
@@ -559,6 +569,9 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
     // Excel 要求至少一个可见工作表；隐藏态写入 state
     (ws as any).state = sd.hidden === 2 ? "veryHidden" : sd.hidden === 1 && anyVisible ? "hidden" : "visible";
     writeSheet(ws, sd, snapshot.styles ?? {});
+    if (sd.autoFilter) {
+      try { (ws as any).autoFilter = sd.autoFilter; } catch { /* ignore */ }
+    }
     const sheetGroups = groups.filter((g) => g.sheetId === sheetId || (!g.sheetId && sheetId === order[0]));
     if (sheetGroups.length) {
       const maxRowLevel = Math.max(1, ...sheetGroups.filter((g) => g.kind === "row").map((g) => Number(g.level ?? 1)));
@@ -622,6 +635,10 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
         ec.value = cell.v;
       } else if (cell.v !== undefined && cell.v !== null) {
         ec.value = String(cell.v);
+      }
+      // 外部超链接：ExcelJS 写 text+hyperlink 关系，Excel/WPS 可点击
+      if (!cell.f && typeof cell.link === "string" && cell.link) {
+        ec.value = { text: String(cell.v ?? ""), hyperlink: cell.link } as any;
       }
 
       const st = getStyle(cell.s, styles);

@@ -590,7 +590,7 @@ body {
   --shadow-l: 0 12px 40px rgba(0,0,0,.55);
 }
 :root[data-theme="dark"] .formulabar .fb-formula-input { color: var(--text-1); }
-:root[data-theme="dark"] .univer-container { background: #f7f8fa; }
+:root[data-theme="dark"] .univer-container { background: #16181c; }
 body { background: var(--bg); }
 
 /* 汇总表：多选字段 */

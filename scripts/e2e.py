@@ -248,7 +248,7 @@ try:
       const el = document.querySelector('.univer-container footer');
       return el ? el.textContent.trim() : '';
     })()""", False) or ""
-    check(_re.search(r"求和[:\s]*100", sb), f"原生统计求和 100: {sb!r}")
+    check(_re.search(r"Σ\s*100\.00\s*元", sb) or _re.search(r"求和[:\s]*100", sb), f"底栏求和 100: {sb!r}")
     check(not document_exists(".statusbar"), "自制状态栏已移除（复用 Univer 原生）")
     # 文本选区 → 计数
     evalexpr("""(async () => {
