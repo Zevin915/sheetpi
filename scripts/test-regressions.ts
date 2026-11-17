@@ -112,6 +112,32 @@ async function testExternalLink() {
   assert(v?.hyperlink === "https://example.com/path?q=1", "外部超链接导出 URL");
 }
 
+async function testExtras() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("S");
+  ws.getCell("A1").value = "x";
+  ws.getCell("A1").note = "批注内容";
+  ws.getCell("A1").dataValidation = { type: "list", formulae: ["a", "b"] };
+  wb.definedNames.add("S!$A$1", "MyName");
+  await ws.protect("pw", { selectLockedCells: false });
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  const sd = snap.sheets[0];
+  assert(sd.cellData[0][0].note === "批注内容", "批注导入");
+  assert(sd.cellData[0][0].dv?.type === "list", "数据校验导入");
+  assert(!!sd.protection?.sheet, "工作表保护导入");
+  assert(Array.isArray(snap.__definedNames) && snap.__definedNames[0].name === "MyName", "定义名导入");
+
+  const out = await snapshotToXlsx(snap);
+  const wb2 = new ExcelJS.Workbook();
+  await wb2.xlsx.load(out as any);
+  const ws2 = wb2.getWorksheet("S")!;
+  assert(ws2.getCell("A1").note === "批注内容", "批注导出");
+  assert((ws2.getCell("A1") as any).dataValidation?.type === "list", "数据校验导出");
+  assert(!!(ws2 as any).model.sheetProtection?.sheet, "工作表保护导出");
+  assert(wb2.definedNames.model[0]?.name === "MyName", "定义名导出");
+}
+
 async function testAutoFilter() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("F");
@@ -165,6 +191,7 @@ async function main() {
   await testSharedFormula();
   await testExternalLink();
   await testAutoFilter();
+  await testExtras();
   await testThemeAndOutline();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);

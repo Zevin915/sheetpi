@@ -311,6 +311,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     styles: collectStyles(sheets),
     appVersion: "1.0",
     __groups: groups,
+    __definedNames: JSON.parse(JSON.stringify(wb.definedNames?.model ?? [])),
   };
   // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
   const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));
@@ -423,9 +424,23 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     }
     if (cell.style.numFmt && !pattern) pattern = cell.style.numFmt;
 
+    // 批注 / 数据校验：Univer 快照会保留自定义 cell 字段，导出时还原
+    const note: any = (cell as any).note;
+    if (typeof note === "string" && note) d.note = note;
+    else if (note && typeof note === "object") {
+      try {
+        d.note = (note.texts ?? []).map((t: any) => t.text ?? "").join("") || undefined;
+        if (!d.note) delete d.note;
+      } catch { /* ignore */ }
+    }
+    const dv: any = (cell as any).dataValidation;
+    if (dv && dv.type) {
+      try { d.dv = JSON.parse(JSON.stringify(dv)); } catch { /* ignore */ }
+    }
+
     const st = buildStyle(cell, pattern, styleList, styleKeyIdx, theme);
     if (st !== undefined) d.__style = st;
-    if (d.v !== undefined || d.f || d.__style) {
+    if (d.v !== undefined || d.f || d.__style || d.note || d.dv) {
       (cellData[row] ??= {})[col] = d;
     }
   };
@@ -478,6 +493,11 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
       autoFilter = JSON.parse(JSON.stringify((ws as any).autoFilter));
     }
   } catch { /* ignore */ }
+  let protection: any = undefined;
+  try {
+    const p = (ws as any).sheetProtection ?? (ws as any).model?.sheetProtection;
+    if (p?.sheet) protection = JSON.parse(JSON.stringify(p));
+  } catch { /* ignore */ }
 
   return {
     id: "sheet" + (idx + 1),
@@ -488,6 +508,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     rowData,
     freeze,
     autoFilter,
+    protection,
     rowCount: ws.rowCount + 20,
     columnCount: ws.columnCount + 5,
   } as unknown as any;
@@ -605,6 +626,9 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
       }
     }
   }
+  if (Array.isArray(snapshot.__definedNames) && snapshot.__definedNames.length) {
+    try { (wb as any).definedNames.model = snapshot.__definedNames; } catch { /* ignore */ }
+  }
   const out = await wb.xlsx.writeBuffer();
   return await addInternalHyperlinks(snapshot, out as ArrayBuffer);
 }
@@ -640,6 +664,10 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
       if (!cell.f && typeof cell.link === "string" && cell.link) {
         ec.value = { text: String(cell.v ?? ""), hyperlink: cell.link } as any;
       }
+      if (typeof cell.note === "string" && cell.note) ec.note = cell.note;
+      if (cell.dv && cell.dv.type) {
+        try { (ec as any).dataValidation = cell.dv; } catch { /* ignore */ }
+      }
 
       const st = getStyle(cell.s, styles);
       if (st) applyExcelStyle(ec, st);
@@ -666,6 +694,11 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
     const rd = sd.rowData[r] ?? {};
     if (rd.h) ws.getRow(Number(r) + 1).height = Math.round(rd.h * 3 / 4 * 10) / 10;
     if (rd.hd) ws.getRow(Number(r) + 1).hidden = true;
+  }
+
+  // 工作表保护（含密码哈希时原样保留）
+  if (sd.protection?.sheet) {
+    try { (ws as any).sheetProtection = sd.protection; } catch { /* ignore */ }
   }
 
   // 冻结（兼容旧快照的 x/y 与 Univer 的 xSplit/ySplit）
