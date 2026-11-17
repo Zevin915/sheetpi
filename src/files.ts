@@ -21,7 +21,7 @@ export function isCsvRef(ref: FileRef | null | undefined): boolean {
 }
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-const fsaSupported = typeof (window as any).showOpenFilePicker === "function";
+const fsaSupported = typeof window !== "undefined" && typeof (window as any).showOpenFilePicker === "function";
 /** 是否具备"写回原文件"能力（Tauri 路径 / FSA 句柄）。false 时自动保存必须静默化，否则每 15s 触发一次下载 */
 export const canWriteBack = isTauri || fsaSupported;
 
@@ -53,23 +53,42 @@ function idb(): Promise<IDBDatabase> {
 
 export interface RecentEntry { name: string; ref: FileRef; ts: number; }
 
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((res, rej) => {
+    tx.oncomplete = () => res();
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error ?? new Error("IndexedDB 事务中止"));
+  });
+}
+
 export async function listRecents(): Promise<RecentEntry[]> {
   const db = await idb();
   return new Promise((res, rej) => {
     const req = db.transaction("recents").objectStore("recents").getAll();
-    req.onsuccess = () => res(((req.result ?? []) as RecentEntry[]).sort((a, b) => b.ts - a.ts).slice(0, 10));
-    req.onerror = () => rej(req.error);
+    req.onsuccess = () => {
+      db.close();
+      res(((req.result ?? []) as RecentEntry[]).sort((a, b) => b.ts - a.ts).slice(0, 10));
+    };
+    req.onerror = () => { db.close(); rej(req.error); };
   });
 }
 
 export async function addRecent(name: string, ref: FileRef) {
   const db = await idb();
-  db.transaction("recents", "readwrite").objectStore("recents").put({ name, ref, ts: Date.now() });
+  try {
+    const tx = db.transaction("recents", "readwrite");
+    tx.objectStore("recents").put({ name, ref, ts: Date.now() });
+    await txDone(tx);
+  } finally { db.close(); }
 }
 
 export async function removeRecent(name: string) {
   const db = await idb();
-  db.transaction("recents", "readwrite").objectStore("recents").delete(name);
+  try {
+    const tx = db.transaction("recents", "readwrite");
+    tx.objectStore("recents").delete(name);
+    await txDone(tx);
+  } finally { db.close(); }
 }
 
 /* ---------- 会话恢复（刷新后自动恢复打开的标签） ---------- */
@@ -78,26 +97,29 @@ export interface SessionDoc { name: string; ref: FileRef | null; snapshot: any; 
 
 export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<void> {
   const db = await idb();
-  await new Promise<void>((res, rej) => {
-    const req = db.transaction("session", "readwrite").objectStore("session")
-      .put({ docs: docs.slice(0, 5), activeName, ts: Date.now() }, "open");
-    req.onsuccess = () => res();
-    req.onerror = () => rej(req.error);
-  });
+  try {
+    const tx = db.transaction("session", "readwrite");
+    tx.objectStore("session").put({ docs: docs.slice(0, 5), activeName, ts: Date.now() }, "open");
+    await txDone(tx);
+  } finally { db.close(); }
 }
 
 export async function loadSession(): Promise<{ docs: SessionDoc[]; activeName?: string } | null> {
   const db = await idb();
   return new Promise((res, rej) => {
     const req = db.transaction("session").objectStore("session").get("open");
-    req.onsuccess = () => res((req.result as any) ?? null);
-    req.onerror = () => rej(req.error);
+    req.onsuccess = () => { db.close(); res((req.result as any) ?? null); };
+    req.onerror = () => { db.close(); rej(req.error); };
   });
 }
 
 export async function clearSession(): Promise<void> {
   const db = await idb();
-  db.transaction("session", "readwrite").objectStore("session").delete("open");
+  try {
+    const tx = db.transaction("session", "readwrite");
+    tx.objectStore("session").delete("open");
+    await txDone(tx);
+  } finally { db.close(); }
 }
 
 /* ---------- 崩溃恢复备份 ---------- */
@@ -106,21 +128,29 @@ export interface BackupEntry { snapshot: any; name: string; ts: number; }
 
 export async function saveBackup(snapshot: any, name: string): Promise<void> {
   const db = await idb();
-  db.transaction("backups", "readwrite").objectStore("backups").put({ snapshot, name, ts: Date.now() }, "unsaved");
+  try {
+    const tx = db.transaction("backups", "readwrite");
+    tx.objectStore("backups").put({ snapshot, name, ts: Date.now() }, "unsaved");
+    await txDone(tx);
+  } finally { db.close(); }
 }
 
 export async function getBackup(): Promise<BackupEntry | null> {
   const db = await idb();
   return new Promise((res, rej) => {
     const req = db.transaction("backups").objectStore("backups").get("unsaved");
-    req.onsuccess = () => res((req.result as BackupEntry) ?? null);
-    req.onerror = () => rej(req.error);
+    req.onsuccess = () => { db.close(); res((req.result as BackupEntry) ?? null); };
+    req.onerror = () => { db.close(); rej(req.error); };
   });
 }
 
 export async function clearBackup(): Promise<void> {
   const db = await idb();
-  db.transaction("backups", "readwrite").objectStore("backups").delete("unsaved");
+  try {
+    const tx = db.transaction("backups", "readwrite");
+    tx.objectStore("backups").delete("unsaved");
+    await txDone(tx);
+  } finally { db.close(); }
 }
 
 /* ---------- 解析 ---------- */
@@ -375,7 +405,7 @@ function decodeCsv(buf: ArrayBuffer): string {
   }
 }
 
-function csvToSnapshot(name: string, buf: ArrayBuffer): any {
+export function csvToSnapshot(name: string, buf: ArrayBuffer): any {
   const text = decodeCsv(buf).replace(/^\uFEFF/, "");
   const rows = parseCSV(text);
   const cellData: Record<number, Record<number, any>> = {};

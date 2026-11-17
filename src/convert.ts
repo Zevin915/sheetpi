@@ -546,8 +546,15 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
 
   const groups: any[] = snapshot.__groups ?? [];
   const anyVisible = sheets.some((s: any) => !s.hidden);
+  const byId = new Map<string, any>(sheets.map((s: any) => [s.id, s]));
+  const ordered: any[] = [];
   for (const sheetId of order) {
-    const sd = sheets.find((s: any) => s.id === sheetId) ?? sheets[0];
+    const sd = byId.get(sheetId);
+    if (sd && !ordered.includes(sd)) ordered.push(sd);
+  }
+  for (const sd of sheets) if (!ordered.includes(sd)) ordered.push(sd);
+  for (const sd of ordered) {
+    const sheetId = sd.id;
     const ws = wb.addWorksheet(sd.name || "Sheet1");
     // Excel 要求至少一个可见工作表；隐藏态写入 state
     (ws as any).state = sd.hidden === 2 ? "veryHidden" : sd.hidden === 1 && anyVisible ? "hidden" : "visible";

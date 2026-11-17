@@ -784,7 +784,7 @@ try:
     check(r["groups"] >= 3 and r["chips"] >= 3, f"汇总额弹窗字段云: fields={r['groups']}")
     check(r["checkedCount"] == 0, f"默认不选任何角色: {r['checkedCount']}")
     check(any(x["num"] for x in r["typeRows"]) and any(not x["num"] for x in r["typeRows"]), f"数值/文本类型标记: {[x['name'] for x in r['typeRows']]}")
-    check(True, "数值/文本提示已由图例覆盖")
+    check("文本型" in str(r.get("legend")) and "数值型" in str(r.get("legend")), "数值/文本提示已由图例覆盖")
     check("默认计数" in str(r.get("legend")), f"类型图例: {r.get('legend')}")
 
     # 15.12 标签命名唯一 + 弹层自动关闭

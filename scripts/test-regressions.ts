@@ -1,0 +1,140 @@
+// 数据安全回归：CSV 往返、共享公式、日期小数天、主题色、多级大纲、公式平移
+import ExcelJS from "exceljs";
+import JSZip from "jszip";
+import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { csvCellToNumber, csvToSnapshot, snapshotToCsv } from "../src/files";
+import { shiftFormula } from "../src/formula";
+
+let ok = 0, fail = 0;
+function assert(cond: any, msg: string) {
+  if (cond) { ok++; console.log("ok:", msg); }
+  else { fail++; console.error("FAIL:", msg); }
+}
+function ab(buf: any): ArrayBuffer {
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+}
+async function zipReplace(buffer: ArrayBuffer, path: string, fn: (xml: string) => string): Promise<ArrayBuffer> {
+  const zip = await JSZip.loadAsync(buffer);
+  const xml = await zip.file(path)!.async("string");
+  zip.file(path, fn(xml));
+  return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+}
+
+async function testCsv() {
+  assert(csvCellToNumber("007") === null, "CSV 前导零保留文本");
+  assert(csvCellToNumber("  ") === null, "CSV 纯空格保留文本");
+  assert(csvCellToNumber("1,23") === null, "CSV 非法千分位不转换");
+  assert(csvCellToNumber("123456789012345678") === null, "CSV 18 位长数字保留文本");
+  assert(csvCellToNumber("1,234.5") === 1234.5, "CSV 合法千分位转数值");
+  assert(csvCellToNumber("5") === 5, "CSV 普通整数转数值");
+
+  const text = '编号,值\n007,  \n00123,"1,23"\n123456789012345678,5\n';
+  const snap: any = csvToSnapshot("probe.csv", new TextEncoder().encode(text).buffer as ArrayBuffer);
+  const cd = snap.sheets[0].cellData;
+  assert(cd[1][0].v === "007" && cd[1][0].t === 1, "CSV 007 导入为文本");
+  assert(cd[1][1].v === "  " && cd[1][1].t === 1, "CSV 空白导入为文本");
+  assert(cd[2][1].v === "1,23", "CSV 1,23 导入为文本");
+  assert(cd[3][0].v === "123456789012345678", "CSV 18 位导入为文本");
+  assert(cd[3][1].v === 5 && cd[3][1].t === 2, "CSV 普通数字导入为数值");
+
+  const out = snapshotToCsv({
+    sheets: [{
+      id: "s", name: "S", cellData: {
+        0: { 0: { v: "编号" }, 1: { v: "值" } },
+        1: { 0: { v: "007" }, 1: { v: 5 } },
+        2: { 0: { v: 'a,"b"' }, 1: { v: "line1\nline2" } },
+      },
+    }],
+  });
+  assert(out.startsWith("\uFEFF"), "CSV 写出带 UTF-8 BOM");
+  assert(out.includes("007") && out.includes('"a,""b"""'), "CSV 写出保留前导零并转义引号");
+  assert(out.includes('"line1\nline2"') || out.includes('"line1\r\nline2"'), "CSV 写出带换行单元格");
+  let threw = false;
+  try { snapshotToCsv({ sheets: [{ id: "a" }, { id: "b" }] }); } catch { threw = true; }
+  assert(threw, "CSV 多表写出拒绝");
+
+  // GBK：编号,名称\n1,中文
+  const gbk = new Uint8Array([0xB1, 0xE0, 0xBA, 0xC5, 0x2C, 0xC3, 0xFB, 0xB3, 0xC6, 0x0A, 0x31, 0x2C, 0xD6, 0xD0, 0xCE, 0xC4]);
+  const gsnap: any = csvToSnapshot("gbk.csv", gbk.buffer as ArrayBuffer);
+  assert(gsnap.sheets[0].cellData[0][0].v === "编号", "CSV GBK 自动解码");
+}
+
+async function testDateAndFormula() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("D");
+  ws.getCell("A1").value = new Date(2024, 0, 1, 13, 30, 0);
+  ws.getCell("A1").numFmt = "yyyy-mm-dd hh:mm";
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  assert(Math.abs(snap.sheets[0].cellData[0][0].v - 45292.5625) < 1e-9, "日期保留 13:30 小数天");
+
+  const out = await snapshotToXlsx(snap);
+  const wb2 = new ExcelJS.Workbook();
+  await wb2.xlsx.load(out as any);
+  const v = wb2.getWorksheet("D")!.getCell("A1").value as Date;
+  assert(v instanceof Date && v.getUTCHours() === 13 && v.getUTCMinutes() === 30, "日期时间导出不丢时分");
+
+  assert(shiftFormula("=B2*10", 1, 0) === "=B3*10", "公式行平移");
+  assert(shiftFormula("=SUM(A1:B2)+$C$3+Sheet1!D4", 2, 1) === "=SUM(B3:C4)+$C$3+Sheet1!E6", "公式区域/绝对引用/表名平移");
+  assert(shiftFormula('=CONCAT("A1",A1)', 1, 0) === '=CONCAT("A1",A2)', "公式字符串内引用不平移");
+}
+
+async function testSharedFormula() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("S");
+  ws.getCell("A1").value = 1; ws.getCell("B1").value = 2;
+  ws.getCell("A2").value = 10; ws.getCell("B2").value = 20;
+  ws.getCell("C1").value = { formula: "A1+B1", result: 3 };
+  ws.getCell("C2").value = { formula: "A2+B2", result: 30 };
+  const base = ab(await wb.xlsx.writeBuffer());
+  const patched = await zipReplace(base, "xl/worksheets/sheet1.xml", (xml) => {
+    let x = xml.replace(/<c r="C1"[^>]*>([\s\S]*?)<\/c>/, (m, inner) =>
+      `<c r="C1"${m.match(/<c r="C1"([^>]*)>/)?.[1] ?? ""}>${inner.replace(/<f[^>]*>[\s\S]*?<\/f>/, '<f t="shared" ref="C1:C2" si="0">A1+B1</f>')}</c>`);
+    x = x.replace(/<c r="C2"[^>]*>([\s\S]*?)<\/c>/, (m, inner) =>
+      `<c r="C2"${m.match(/<c r="C2"([^>]*)>/)?.[1] ?? ""}>${inner.replace(/<f[^>]*>[\s\S]*?<\/f>/, '<f t="shared" si="0"/>')}</c>`);
+    return x;
+  });
+  const snap: any = await xlsxToSnapshot(patched);
+  assert(snap.sheets[0].cellData[1][2].f === "=A2+B2", "共享公式从属格相对平移");
+}
+
+async function testThemeAndOutline() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("T");
+  ws.getCell("A1").value = "主题色";
+  ws.getCell("A1").fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFF0000" } } as any;
+  ws.getCell("A1").font = { color: { argb: "FF00FF00" } } as any;
+  const base = ab(await wb.xlsx.writeBuffer());
+  const themed = await zipReplace(base, "xl/styles.xml", (xml) =>
+    xml.replace(/<fgColor rgb="FFFF0000"\/>/, '<fgColor theme="4" tint="0.3999755851924192"/>')
+       .replace(/<color rgb="FF00FF00"\/>/, '<color theme="5" tint="0.5999938962981048"/>'));
+  const snap: any = await xlsxToSnapshot(themed);
+  const cell = snap.sheets[0].cellData[0][0];
+  assert(!!cell.s && !!snap.styles[cell.s]?.bg?.rgb && !!snap.styles[cell.s]?.cl?.rgb, "theme+tint 颜色导入");
+
+  const wb2 = new ExcelJS.Workbook();
+  const gs = wb2.addWorksheet("G");
+  for (let r = 1; r <= 6; r++) gs.getCell(r, 1).value = r;
+  gs.getRow(2).outlineLevel = 1;
+  gs.getRow(3).outlineLevel = 2;
+  gs.getRow(4).outlineLevel = 2;
+  gs.getRow(5).outlineLevel = 1;
+  const gbuf = ab(await wb2.xlsx.writeBuffer());
+  const gsnap: any = await xlsxToSnapshot(gbuf);
+  assert(gsnap.__groups.map((g: any) => g.level).join(",") === "1,2,1", "多级大纲导入 level");
+  const gout = await snapshotToXlsx(gsnap);
+  const wb3 = new ExcelJS.Workbook();
+  await wb3.xlsx.load(gout as any);
+  const levels = [1, 2, 3, 4, 5, 6].map((r) => (wb3.getWorksheet("G")!.getRow(r) as any).outlineLevel ?? 0).join(",");
+  assert(levels === "0,1,2,2,1,0", "多级大纲导出 level");
+}
+
+async function main() {
+  await testCsv();
+  await testDateAndFormula();
+  await testSharedFormula();
+  await testThemeAndOutline();
+  console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
+  if (fail) process.exit(1);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

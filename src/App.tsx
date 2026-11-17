@@ -863,11 +863,10 @@ export default function App() {
   const toastTimerRef = useRef<number | undefined>(undefined);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
   const updateUiPrefs = (patch: Partial<UiPrefs>) => {
-    setUiPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      localStorage.setItem("sheetx.ui", JSON.stringify(next));
-      return next;
-    });
+    const next = { ...uiPrefs, ...patch };
+    setUiPrefs(next);
+    try { localStorage.setItem("sheetx.ui", JSON.stringify(next)); }
+    catch { /* 配额/隐私模式失败不影响当前界面状态 */ }
   };
   const [dragOver, setDragOver] = useState(false);
   const [backupOffer, setBackupOffer] = useState<{ name: string; ts: number } | null>(null);
@@ -895,11 +894,10 @@ export default function App() {
 
   const has = (k: FeatureKey) => features[k] !== false;
   const toggleFeature = (k: FeatureKey) => {
-    setFeatures((prev) => {
-      const next = { ...prev, [k]: !prev[k] };
-      localStorage.setItem("sheetx.features", JSON.stringify(next));
-      return next;
-    });
+    const next = { ...features, [k]: !features[k] };
+    setFeatures(next);
+    try { localStorage.setItem("sheetx.features", JSON.stringify(next)); }
+    catch { /* 配额/隐私模式失败不影响当前界面状态 */ }
   };
   const resetFeatures = () => {
     setFeatures({ ...ALL_ON });
