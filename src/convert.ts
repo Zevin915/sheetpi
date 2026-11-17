@@ -1,5 +1,6 @@
 // xlsx ⇄ Univer 快照 双向转换（exceljs）
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 
 import type { Worksheet } from "exceljs";
 
@@ -29,6 +30,122 @@ function excelDateToSerial(d: Date): number {
 
 function serialToDate(serial: number): Date {
   return new Date(Math.round((serial - 25569) * 86400000));
+}
+
+function indexToLetter(n: number): string {
+  let s = "";
+  let x = n;
+  while (x >= 0) { s = String.fromCharCode(65 + (x % 26)) + s; x = Math.floor(x / 26) - 1; }
+  return s;
+}
+function xmlEscape(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function xmlUnescape(s: string): string {
+  return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+function quoteSheetName(name: string): string {
+  return `'${name.replace(/'/g, "''")}'`;
+}
+function parseLinkLocation(loc: string): { sheet: string; row: number; col: number } | null {
+  const m = loc.replace(/^#/, "").trim().match(/^'?(.+?)'?!\$?([A-Z]+)\$?(\d+)$/);
+  if (!m) return null;
+  let col = 0;
+  for (const ch of m[2]) col = col * 26 + (ch.charCodeAt(0) - 64);
+  return { sheet: m[1].replace(/''/g, "'"), row: Number(m[3]) - 1, col: col - 1 };
+}
+/** 在生成的 xlsx 里写入 Excel 原生内部超链接（location 而非外链） */
+async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const toc = snapshot.__toc;
+  const search = snapshot.__searchLinks;
+  if (!toc && !search) return buffer;
+  const zip = await JSZip.loadAsync(buffer);
+  const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+  const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+  if (!wbXml || !relsXml) return buffer;
+  const relMap = new Map<string, string>();
+  for (const m of relsXml.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
+    relMap.set(m[1], m[2].replace(/^\//, ""));
+  }
+  const sheetPath = new Map<string, string>();
+  for (const m of wbXml.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"[^>]*\/?>/g)) {
+    const name = xmlUnescape(m[1]);
+    const target = relMap.get(m[2]);
+    if (target) sheetPath.set(name, target.startsWith("xl/") ? target : `xl/${target}`);
+  }
+  const sheets: any[] = Array.isArray(snapshot.sheets) ? snapshot.sheets : Object.values(snapshot.sheets ?? {});
+  const nameById = new Map<string, string>(sheets.map((sd: any) => [sd.id, sd.name]));
+  const linksBySheet = new Map<string, string[]>();
+  const push = (sheetName: string | undefined, xml: string) => {
+    if (!sheetName) return;
+    const arr = linksBySheet.get(sheetName) ?? [];
+    arr.push(xml);
+    linksBySheet.set(sheetName, arr);
+  };
+  if (toc?.sheetId) {
+    const tocName = nameById.get(toc.sheetId);
+    for (const [rowKey, targetId] of Object.entries(toc.rows ?? {})) {
+      const targetName = nameById.get(String(targetId));
+      if (!targetName || !tocName) continue;
+      const ref = `C${Number(rowKey) + 1}`;
+      push(tocName, `<hyperlink ref="${ref}" location="${xmlEscape(`${quoteSheetName(targetName)}!A1`)}"/>`);
+    }
+  }
+  if (search?.sheetId) {
+    const searchName = nameById.get(search.sheetId);
+    for (const [rowKey, hit] of Object.entries(search.rows ?? {})) {
+      const h: any = hit;
+      const targetName = nameById.get(h.sheetId);
+      if (!targetName || !searchName) continue;
+      const ref = `E${Number(rowKey) + 1}`;
+      const target = `${quoteSheetName(targetName)}!${indexToLetter(Number(h.col))}${Number(h.row) + 1}`;
+      push(searchName, `<hyperlink ref="${ref}" location="${xmlEscape(target)}"/>`);
+    }
+  }
+  for (const [sheetName, links] of linksBySheet) {
+    const path = sheetPath.get(sheetName);
+    if (!path) continue;
+    let xml = await zip.file(path)?.async("string");
+    if (!xml) continue;
+    if (xml.includes("<hyperlinks>")) {
+      xml = xml.replace("</hyperlinks>", `${links.join("")}</hyperlinks>`);
+    } else {
+      const block = `<hyperlinks>${links.join("")}</hyperlinks>`;
+      if (xml.includes("<pageMargins")) xml = xml.replace("<pageMargins", `${block}<pageMargins`);
+      else xml = xml.replace("</worksheet>", `${block}</worksheet>`);
+    }
+    zip.file(path, xml);
+  }
+  return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+}
+
+/** 从 xlsx 读取内部超链接（sheet 名 → A1 ref → location） */
+async function readHyperlinks(buffer: ArrayBuffer): Promise<Map<string, Map<string, string>>> {
+  const out = new Map<string, Map<string, string>>();
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+    if (!wbXml || !relsXml) return out;
+    const relMap = new Map<string, string>();
+    for (const m of relsXml.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
+      relMap.set(m[1], m[2].replace(/^\//, ""));
+    }
+    for (const m of wbXml.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"[^>]*\/?>/g)) {
+      const name = xmlUnescape(m[1]);
+      const target = relMap.get(m[2]);
+      if (!target) continue;
+      const path = target.startsWith("xl/") ? target : `xl/${target}`;
+      const xml = await zip.file(path)?.async("string");
+      if (!xml) continue;
+      const map = new Map<string, string>();
+      for (const hm of xml.matchAll(/<hyperlink[^>]*ref="([^"]+)"[^>]*location="([^"]+)"[^>]*\/?>/g)) {
+        map.set(hm[1], xmlUnescape(hm[2]));
+      }
+      out.set(name, map);
+    }
+  } catch { /* ignore */ }
+  return out;
 }
 
 function colLetterToIndex(s: string): number {
@@ -130,7 +247,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   });
 
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
-  return {
+  const result: any = {
     id: uid,
     name: uid,
     sheetOrder: sheets.map((s) => s.id),
@@ -138,7 +255,35 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     styles: collectStyles(sheets),
     appVersion: "1.0",
     __groups: groups,
-  } as unknown as any;
+  };
+  // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
+  const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));
+  const linkMap = await readHyperlinks(buffer);
+  for (const [sheetName, links] of linkMap) {
+    if (/^目录(_\d+)?$/.test(sheetName)) {
+      const rows: Record<number, string> = {};
+      for (const [ref, loc] of links) {
+        const m = ref.match(/^[A-Z]+(\d+)$/);
+        if (!m) continue;
+        const target = parseLinkLocation(loc);
+        if (target && idByName.has(target.sheet)) rows[Number(m[1]) - 1] = idByName.get(target.sheet)!;
+      }
+      if (Object.keys(rows).length) result.__toc = { sheetId: idByName.get(sheetName), rows };
+    } else if (/^查找(_\d+)?$/.test(sheetName)) {
+      const rows: Record<number, any> = {};
+      for (const [ref, loc] of links) {
+        const m = ref.match(/^[A-Z]+(\d+)$/);
+        if (!m) continue;
+        const target = parseLinkLocation(loc);
+        if (!target) continue;
+        const sid = idByName.get(target.sheet);
+        if (!sid) continue;
+        rows[Number(m[1]) - 1] = { docKey: "", docName: "", sheetId: sid, row: target.row, col: target.col };
+      }
+      if (Object.keys(rows).length) result.__searchLinks = { sheetId: idByName.get(sheetName), rows };
+    }
+  }
+  return result;
 }
 
 // 样式统一收集：Univer 的 styles 是 Record<id, IStyleData>，单元格用 s = styleId 引用
@@ -364,7 +509,7 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
     }
   }
   const out = await wb.xlsx.writeBuffer();
-  return out as ArrayBuffer;
+  return await addInternalHyperlinks(snapshot, out as ArrayBuffer);
 }
 
 function writeSheet(ws: Worksheet, sd: any, styles: any[]) {

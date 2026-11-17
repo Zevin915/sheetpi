@@ -809,11 +809,6 @@ export default function App() {
         })(),
       ]);
       if (rows.length) target.getRange(1, 0, rows.length, 6).setValues(rows);
-      // 链接列：Excel 可点击的内部链接公式（Univer 内显示“打开”，点单元格也会跳转）
-      sheets.forEach((s: any, i: number) => {
-        const nm = String(s.getSheetName()).replace(/'/g, "''");
-        target.getRange(i + 1, 2).setFormula(`=HYPERLINK("#'${nm}'!A1","打开")`);
-      });
       try {
         const head = target.getRange(0, 0, 1, 6);
         head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
@@ -1585,7 +1580,14 @@ export default function App() {
     const incoming = (doc.snapshot?.__groups ?? []).filter((g: any) => g && g.kind && typeof g.start === "number");
     groupsRef.current[doc.key] = incoming;
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
-    if (doc.snapshot?.__searchLinks) searchLinkRef.current[doc.key] = doc.snapshot.__searchLinks;
+    if (doc.snapshot?.__searchLinks) {
+      const links = doc.snapshot.__searchLinks;
+      Object.values(links.rows ?? {}).forEach((h: any) => {
+        if (!h.docKey) h.docKey = doc.key;
+        if (!h.docName) h.docName = doc.name;
+      });
+      searchLinkRef.current[doc.key] = links;
+    }
     setGroupVersion((v) => v + 1);
     markLoading();
     api.createWorkbook(normalized);
