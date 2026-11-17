@@ -892,11 +892,11 @@ export default function App() {
         if (raw === null || raw === undefined || String(raw).trim() === "") { outRows.push([""]); continue; }
         const y = d.getFullYear();
         const m = String(d.getMonth() + 1).padStart(2, "0");
-        outRows.push([format === "year" ? String(y) : `${y}${m}`]);
+        outRows.push([format === "year" ? y : Number(`${y}${m}`)]);
       }
       const target = sheet.getRange(startRow, targetCol, outRows.length, 1);
       target.setValues(outRows);
-      try { target.setNumberFormat?.("@"); } catch { /* ignore */ }
+      try { target.setNumberFormat?.("0"); } catch { /* ignore */ }
       showToast(`已生成 ${dateCount} 个${format === "year" ? "年份" : "年月"}${pos === "right" ? "（右侧新列）" : "（最后一列）"}`);
     } catch (e) {
       showToast("日期提取失败：" + String(e));
@@ -3084,8 +3084,8 @@ export default function App() {
         <Popover anchor={pop.anchor} onClose={closePop} width={240}>
           <div className="popover-title">日期列提取</div>
           <button className="popover-item" onClick={() => { extractDateColumn("year", "right"); closePop(); }}>年（YYYY）· 右侧新列</button>
-          <button className="popover-item" onClick={() => { extractDateColumn("ym", "right"); closePop(); }}>年月（yyyyMM）· 右侧新列</button>
           <button className="popover-item" onClick={() => { extractDateColumn("year", "end"); closePop(); }}>年（YYYY）· 最后一列</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("ym", "right"); closePop(); }}>年月（yyyyMM）· 右侧新列</button>
           <button className="popover-item" onClick={() => { extractDateColumn("ym", "end"); closePop(); }}>年月（yyyyMM）· 最后一列</button>
           <div className="popover-hint">先选中整列日期（可含表头）；非日期会提示无效。</div>
         </Popover>

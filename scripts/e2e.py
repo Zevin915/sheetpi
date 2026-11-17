@@ -1692,6 +1692,10 @@ try:
       [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年（YYYY）· 右侧'))?.click();
       await new Promise(r2 => setTimeout(r2, 700));
       out.grid = s.getRange(0, 0, 2, 3).getDisplayValues();
+      const snapD = await S.getSnapshot();
+      const shD = Object.values(snapD.sheets).find((x) => x.name === '日期提取测试');
+      out.yearType = typeof shD?.cellData?.[1]?.[1]?.v;
+      out.yearValue = shD?.cellData?.[1]?.[1]?.v;
       // 年月追加最后一列
       s.setActiveRange(s.getRange(0, 0, 4, 1));
       await new Promise(r2 => setTimeout(r2, 200));
@@ -1713,8 +1717,11 @@ try:
       return out;
     })()""")
     check(len(r.get("items") or []) == 4, f"日期提取选项: {r.get('items')}")
+    items = r.get("items") or []
+    check(all(x.startswith("年（YYYY）") for x in items[:2]) and all(x.startswith("年月") for x in items[2:]), f"日期选项按格式分组排序: {items}")
     check(r.get("grid") and r["grid"][0][:2] == ["日期", "日期（年）"], f"年份右侧新列表头: {r.get('grid')}")
     check(r.get("grid") and r["grid"][1][1] == "2026", f"年份提取值: {r.get('grid')}")
+    check(r.get("yearType") == "number" and r.get("yearValue") == 2026, f"年份为数值类型: {r.get('yearType')} / {r.get('yearValue')}")
     check(r.get("last") and r["last"][0][0] == "日期（年月）" and r["last"][1][0] == "202601", f"年月追加最后一列: {r.get('last')}")
     check("不是有效日期" in str(r.get("toast")), f"非日期提示: {r.get('toast')}")
 
