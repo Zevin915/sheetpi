@@ -1634,6 +1634,50 @@ try:
     check(r.get("rowHidden") == 0, f"隐藏行已展开: {r.get('rowHidden')}")
     check(r.get("scroll", {}).get("sheetViewStartRow") == 5, f"定位后留出上下文行: {r.get('scroll')}")
 
+    # 15.34 极简模式 + 新增设置项（目录/查找/工作表/悬浮球/右侧按钮）
+    r = evalexpr("""(async () => {
+      const out = {};
+      document.querySelector('.minimal-btn')?.click();
+      await new Promise(r2 => setTimeout(r2, 400));
+      out.minimal = {
+        action: getComputedStyle(document.querySelector('.actionbar')).display,
+        formula: getComputedStyle(document.querySelector('.formulabar')).display,
+        ball: !!document.querySelector('.nav-ball'),
+        edge: document.querySelectorAll('.edge-nav-btn').length,
+        title: !!document.querySelector('.titlebar'),
+      };
+      document.querySelector('.minimal-btn')?.click();
+      await new Promise(r2 => setTimeout(r2, 400));
+      out.restored = {
+        action: getComputedStyle(document.querySelector('.actionbar')).display,
+        ball: !!document.querySelector('.nav-ball'),
+      };
+      document.querySelector('.settings-gear')?.click();
+      await new Promise(r2 => setTimeout(r2, 500));
+      const modal = document.querySelector('.settings-modal');
+      modal?.querySelector('.settings-tab')?.click();
+      await new Promise(r2 => setTimeout(r2, 300));
+      const texts = [...modal.querySelectorAll('*')].map(e => e.textContent.trim());
+      out.labels = ['一键生成目录', '查找（内容/公式）', '工作表管理（隐藏/删除）', '右下角方向舵悬浮球', '右侧工作表切换按钮']
+        .filter(t => texts.includes(t));
+      const toggle = (text) => {
+        const el = [...modal.querySelectorAll('label, .feat-row, li, div')].find(e => e.textContent.trim() === text);
+        el?.querySelector('input')?.click();
+      };
+      toggle('右下角方向舵悬浮球');
+      toggle('右侧工作表切换按钮');
+      await new Promise(r2 => setTimeout(r2, 400));
+      [...modal.querySelectorAll('.settings-foot button')].find(b => b.textContent === '完成')?.click();
+      await new Promise(r2 => setTimeout(r2, 500));
+      out.hidden = { ball: !!document.querySelector('.nav-ball'), edge: document.querySelectorAll('.edge-nav-btn').length };
+      return out;
+    })()""")
+    check(r.get("minimal", {}).get("action") == "none" and r["minimal"].get("formula") == "none", f"极简模式隐藏工具栏/公式栏: {r.get('minimal')}")
+    check(not r.get("minimal", {}).get("ball") and r["minimal"].get("edge") == 0 and r["minimal"].get("title"), f"极简模式隐藏悬浮球/侧按钮: {r.get('minimal')}")
+    check(r.get("restored", {}).get("action") != "none" and r.get("restored", {}).get("ball"), f"退出极简模式: {r.get('restored')}")
+    check(len(r.get("labels") or []) == 5, f"设置包含新增功能项: {r.get('labels')}")
+    check(not r.get("hidden", {}).get("ball") and r["hidden"].get("edge") == 0, f"设置可关闭悬浮球/右侧按钮: {r.get('hidden')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

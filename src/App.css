@@ -1224,3 +1224,8 @@ body { background: var(--bg); }
 .search-nav .search-nav-cancel:hover { border-color: var(--danger); background: rgba(229,72,77,.08); }
 .search-nav-count { font-size: 11px; color: var(--text-3); padding: 0 2px; }
 .search-nav-query { font-size: 11.5px; color: var(--text-2); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 极简模式：只保留标题栏 */
+.app.minimal .actionbar,
+.app.minimal .formulabar { display: none !important; }
+.app.minimal .grid-wrap { flex: 1; }

@@ -314,7 +314,7 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
 }
 
 /** 右下角悬浮方向球：小球点开变大球，鼠标距中心越远滚动越快，移出即停 */
-function DirectionBall() {
+function DirectionBall({ showEdge, showBall }: { showEdge: boolean; showBall: boolean }) {
   const [open, setOpen] = useState(false);
   const vec = useRef({ x: 0, y: 0 });
   const rafRef = useRef<number | undefined>(undefined);
@@ -400,7 +400,7 @@ function DirectionBall() {
 
   return (
     <>
-      {createPortal(
+      {showEdge && createPortal(
         <div className="edge-nav">
           <button className="edge-nav-btn" title="跳到第一个工作表" onClick={() => jumpSheet(-1)}>
             <svg viewBox="0 0 24 24"><polyline points="14 5 6 12 14 19" /><polyline points="21 5 13 12 21 19" /></svg>
@@ -417,7 +417,7 @@ function DirectionBall() {
         </div>,
         document.body,
       )}
-      {createPortal(
+      {showBall && createPortal(
         open ? (
           <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title="移动鼠标控制方向与速度，移出圆圈即停止">
             <div className="nav-ball-center" />
@@ -502,6 +502,9 @@ const ICONS: Record<string, ReactElement> = {
   sheets: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><rect x="6" y="12" width="5" height="5" rx="1" /><rect x="13" y="12" width="5" height="5" rx="1" /></svg>
   ),
+  minimal: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1" /><line x1="4" y1="14" x2="20" y2="14" /><line x1="4" y1="18" x2="14" y2="18" /></svg>
+  ),
   gear: (
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
   ),
@@ -554,6 +557,9 @@ const FEATURE_GROUPS = [
       { key: "text2num", label: "文本转数值" },
       { key: "sort", label: "升序 / 降序" },
       { key: "summary", label: "汇总表" },
+      { key: "toc", label: "一键生成目录" },
+      { key: "search", label: "查找（内容/公式）" },
+      { key: "sheets", label: "工作表管理（隐藏/删除）" },
       { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
     ],
   },
@@ -563,6 +569,8 @@ const FEATURE_GROUPS = [
       { key: "formatbar", label: "格式工具栏（字体/颜色/对齐等）" },
       { key: "autosave", label: "自动保存开关" },
       { key: "status", label: "保存状态" },
+      { key: "navBall", label: "右下角方向舵悬浮球" },
+      { key: "edgeNav", label: "右侧工作表切换按钮" },
     ],
   },
 ] as const;
@@ -613,8 +621,8 @@ function cellText(v: any): string {
   return String(v);
 }
 
-interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean }
-const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false };
+interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean }
+const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false };
 function loadUiPrefs(): UiPrefs {
   try {
     const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") };
@@ -2275,7 +2283,7 @@ export default function App() {
   };
 
   return (
-    <div className="app">
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
       <div className="topbar titlebar">
         <button
@@ -2309,6 +2317,11 @@ export default function App() {
           </label>
         )}
         {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
+        <button className="icon-btn minimal-btn"
+          title={uiPrefs.minimal ? "退出极简模式" : "极简模式：只保留工作簿标题，隐藏工具栏与公式栏"}
+          onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
+          <Icon name="minimal" />
+        </button>
         <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
           <Icon name="gear" />
         </button>
@@ -2414,11 +2427,17 @@ export default function App() {
             onMouseEnter={(e) => openPop("group", e.currentTarget)}
             onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
         )}
-        <button className="fb-btn" title="管理工作表：批量隐藏 / 取消隐藏 / 删除"
-          onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
-        <button className="fb-btn" title="一键生成目录：列出所有工作表，点击“打开”跳转" onClick={() => void buildToc()}><Icon name="toc" /></button>
-        <button className="fb-btn" title="查找：按内容或公式查找，可生成结果表" onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
+        {has("sheets") && (
+          <button className="fb-btn" title="管理工作表：批量隐藏 / 取消隐藏 / 删除"
+            onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
+        )}
+        {has("toc") && (
+          <button className="fb-btn" title="一键生成目录：列出所有工作表，点击“打开”跳转" onClick={() => void buildToc()}><Icon name="toc" /></button>
+        )}
+        {has("search") && (
+          <button className="fb-btn" title="查找：按内容或公式查找，可生成结果表" onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
+        )}
       </div>}
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
@@ -2506,7 +2525,7 @@ export default function App() {
           onToggle={toggleGroup}
         />
         <FooterSum info={sumInfo} />
-        <DirectionBall />
+        {!uiPrefs.minimal && <DirectionBall showEdge={has("edgeNav")} showBall={has("navBall")} />}
         <ColOutlineOverlay
           key={`col-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "col" && (!g.sheetId || g.sheetId === activeSheetId()))}
