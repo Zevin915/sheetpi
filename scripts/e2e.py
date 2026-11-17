@@ -1475,6 +1475,76 @@ try:
     check(r.get("display") == ["2", "5", "20"], f"公式显示值: {r.get('display')}")
     check("27.00" in str(r.get("pill")), f"公式选区求和: {r.get('pill')}")
 
+    # 15.31 查找：内容/公式、查找全部、结果表与跳转、重名编号
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      const s = wb.getActiveSheet();
+      s.getRange(0, 0).setValue('SEARCHMARK-苹果');
+      s.getRange(1, 1).setValue('另一处 SEARCHMARK');
+      s.getRange(2, 2).setFormula('=SEARCHFORMULA(1+1)');
+      await new Promise(r => setTimeout(r, 500));
+      const openSearch = async () => {
+        [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('查找'))?.click();
+        await new Promise(r => setTimeout(r, 350));
+      };
+      const setInput = async (v) => {
+        const input = document.querySelector('.search-input');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, v);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 250));
+      };
+      const setSelect = async (v) => {
+        const sel = document.querySelector('.search-opts select');
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, v);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 250));
+      };
+      const click = (txt) => [...document.querySelectorAll('.search-actions button')].find(b => b.textContent === txt)?.click();
+      await openSearch();
+      await setInput('SEARCHMARK');
+      await setSelect('book');
+      click('查找全部');
+      await new Promise(r => setTimeout(r, 800));
+      const out = { count: document.querySelector('.search-meta')?.textContent, items: document.querySelectorAll('.search-item').length, origin: wb.getActiveSheet().getSheetName() };
+      click('生成结果表');
+      await new Promise(r => setTimeout(r, 1000));
+      const result = wb.getActiveSheet();
+      out.sheet = result.getSheetName();
+      out.grid = result.getRange(0, 0, 3, 5).getDisplayValues();
+      // 跳转：点第 2 行“打开”
+      result.setActiveRange(result.getRange(2, 4));
+      await new Promise(r => setTimeout(r, 250));
+      document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 700));
+      out.jumped = wb.getActiveSheet().getSheetName();
+      out.jumpedAddr = wb.getActiveSheet().getSelection()?.getActiveRange?.()?.getA1Notation?.();
+      // 再生成一次，验证 查找_1
+      await openSearch();
+      await setInput('SEARCHMARK');
+      await setSelect('book');
+      click('查找全部');
+      await new Promise(r => setTimeout(r, 700));
+      click('生成结果表');
+      await new Promise(r => setTimeout(r, 1000));
+      out.second = wb.getSheetByName('查找_1') ? '查找_1' : (wb.getActiveSheet().getSheetName());
+      // 公式文本搜索
+      await openSearch();
+      await setInput('SEARCHFORMULA');
+      const cb = document.querySelector('.search-opts input[type=checkbox]');
+      cb.click();
+      await new Promise(r => setTimeout(r, 250));
+      click('查找全部');
+      await new Promise(r => setTimeout(r, 700));
+      out.formulaCount = document.querySelector('.search-meta')?.textContent;
+      document.querySelector('.modal-actions button')?.click();
+      return out;
+    })()""")
+    check("共" in str(r.get("count")) and r.get("items", 0) >= 2, f"查找全部结果: {r.get('count')} / {r.get('items')}")
+    check(r.get("sheet") == "查找" and r["grid"][0] == ["工作簿", "工作表", "单元格", "内容", "打开"], f"查找结果表头: {r.get('sheet')} / {r.get('grid', [None])[0]}")
+    check(r.get("jumped") == r.get("origin") and r.get("jumpedAddr") == "B2", f"结果表跳转: {r.get('jumped')}!{r.get('jumpedAddr')} (期望 {r.get('origin')}!B2)")
+    check(r.get("second") == "查找_1", f"查找结果重名编号: {r.get('second')}")
+    check("共" in str(r.get("formulaCount")) , f"公式文本查找: {r.get('formulaCount')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

@@ -493,6 +493,9 @@ const ICONS: Record<string, ReactElement> = {
   toc: (
     <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="20" y2="6" /><line x1="8" y1="12" x2="20" y2="12" /><line x1="8" y1="18" x2="20" y2="18" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></svg>
   ),
+  search: (
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" /></svg>
+  ),
   sheets: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><rect x="6" y="12" width="5" height="5" rx="1" /><rect x="13" y="12" width="5" height="5" rx="1" /></svg>
   ),
@@ -593,6 +596,20 @@ const THEMES: { key: ThemeKey; label: string; color: string }[] = [
   { key: "winter", label: "冬·雪松", color: "#4a7bd1" },
 ];
 const THEME_KEYS = THEMES.map((t) => t.key);
+interface SearchHit {
+  docKey: string; docName: string; sheetId: string; sheetName: string;
+  row: number; col: number; addr: string; value: string; formula?: string;
+}
+function cellText(v: any): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
+  if (typeof v === "object") {
+    if (typeof (v as any).text === "string") return (v as any).text;
+    try { return JSON.stringify(v); } catch { return ""; }
+  }
+  return String(v);
+}
+
 interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean }
 const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false };
 function loadUiPrefs(): UiPrefs {
@@ -700,6 +717,13 @@ export default function App() {
   const [sheetSel, setSheetSel] = useState<string[]>([]);
   const [sheetTick, setSheetTick] = useState(0);
   const tocRef = useRef<Record<string, { sheetId: string; rows: Record<number, string> }>>({});
+  const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; sheetId: string; row: number; col: number }> }>>({});
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
+  const [searchFormula, setSearchFormula] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
+  const [searchPos, setSearchPos] = useState(-1);
   const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
@@ -822,6 +846,128 @@ export default function App() {
       if (!targetId) return;
       const target = wb.getSheetBySheetId?.(targetId);
       if (target) { wb.setActiveSheet(target); showToast(`已跳转到「${target.getSheetName()}」`); }
+    } catch { /* ignore */ }
+  };
+
+  const collectSearchHits = async (): Promise<SearchHit[]> => {
+    const q = searchQ.trim().toLowerCase();
+    if (!q) return [];
+    await captureActive();
+    const docs = docsRef.current;
+    const targetDocs = searchScope === "all" ? docs : docs.filter((d) => d.key === activeKeyRef.current);
+    const activeSheetId = (() => {
+      try { return (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.()?.getSheetId?.(); } catch { return null; }
+    })();
+    const out: SearchHit[] = [];
+    for (const d of targetDocs) {
+      const snap: any = d.snapshot ?? {};
+      const sheetArr: any[] = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
+      const order: string[] = snap.sheetOrder ?? sheetArr.map((s: any) => s.id);
+      for (const sid of order) {
+        if (searchScope === "sheet" && sid !== activeSheetId) continue;
+        const sd = sheetArr.find((x: any) => x.id === sid);
+        if (!sd) continue;
+        const cellData = sd.cellData ?? {};
+        for (const rk of Object.keys(cellData)) {
+          const row = cellData[rk] ?? {};
+          for (const ck of Object.keys(row)) {
+            const cell = row[ck];
+            if (!cell) continue;
+            const val = cellText(cell.v);
+            const f = typeof cell.f === "string" ? cell.f : "";
+            const hit = val.toLowerCase().includes(q) || (searchFormula && f.toLowerCase().includes(q));
+            if (!hit) continue;
+            const rowNum = Number(rk), colNum = Number(ck);
+            out.push({
+              docKey: d.key, docName: d.name, sheetId: sid, sheetName: sd.name ?? "",
+              row: rowNum, col: colNum, addr: `${colLetter(colNum)}${rowNum + 1}`,
+              value: val || f, formula: f || undefined,
+            });
+            if (out.length >= 2000) return out;
+          }
+        }
+      }
+    }
+    return out;
+  };
+
+  const jumpToHit = async (hit: SearchHit) => {
+    setShowSearch(false);
+    if (hit.docKey !== activeKeyRef.current) await switchDoc(hit.docKey);
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sh = wb?.getSheetBySheetId?.(hit.sheetId);
+      if (!sh) { showToast("找不到目标工作表"); return; }
+      await wb.setActiveSheet(sh);
+      await new Promise((r) => setTimeout(r, 120));
+      const rng = sh.getRange(hit.row, hit.col);
+      sh.setActiveRange(rng);
+      try { sh.scrollToCell?.(hit.row, hit.col, 0); } catch { /* ignore */ }
+      setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
+    } catch { showToast("跳转失败"); }
+  };
+
+  const runSearch = async (all: boolean) => {
+    const hits = await collectSearchHits();
+    setSearchResults(hits);
+    setSearchPos(hits.length ? 0 : -1);
+    if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
+    if (!all) void jumpToHit(hits[0]);
+    else showToast(`共找到 ${hits.length} 处`);
+  };
+
+  const nextSearch = async () => {
+    if (!searchResults.length) { await runSearch(false); return; }
+    const next = (searchPos + 1) % searchResults.length;
+    setSearchPos(next);
+    void jumpToHit(searchResults[next]);
+  };
+
+  const makeSearchSheet = async () => {
+    if (!searchResults.length) { showToast("请先查找"); return; }
+    await captureActive();
+    const wb = (getAPI() as any).getActiveWorkbook();
+    if (!wb) return;
+    let name = "查找";
+    let n = 1;
+    while (wb.getSheetByName?.(name)) { name = `查找_${n}`; n++; }
+    const target = wb.create(name, Math.min(searchResults.length + 10, 1000), 5);
+    target.getRange(0, 0, 1, 5).setValues([["工作簿", "工作表", "单元格", "内容", "打开"]]);
+    const rows = searchResults.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), "打开"]);
+    if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
+    const map: Record<number, { docKey: string; sheetId: string; row: number; col: number }> = {};
+    searchResults.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, sheetId: h.sheetId, row: h.row, col: h.col }; });
+    searchLinkRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
+    try {
+      const head = target.getRange(0, 0, 1, 5);
+      head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
+      target.setFrozenRows?.(1);
+      target.setColumnWidth?.(0, 170);
+      target.setColumnWidth?.(1, 150);
+      target.setColumnWidth?.(2, 90);
+      target.setColumnWidth?.(3, 300);
+      target.setColumnWidth?.(4, 70);
+      target.getRange(1, 4, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
+      target.getRange(1, 2, Math.max(rows.length, 1), 2).setHorizontalAlignment?.("center");
+      target.getRange(1, 4, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
+      target.getRange(Math.max(rows.length, 1) + 1, 0).setValue(`查找：${searchQ.trim()}　共 ${searchResults.length} 处`).setFontColor("#6b7280");
+    } catch { /* ignore */ }
+    await wb.setActiveSheet(target);
+    setShowSearch(false);
+    showToast(`已生成查找结果表：${searchResults.length} 处`);
+  };
+
+  const searchLinkJump = () => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sheet = wb?.getActiveSheet?.();
+      if (!sheet || !String(sheet.getSheetName?.() ?? "").startsWith("查找")) return;
+      const link = searchLinkRef.current[activeKeyRef.current];
+      if (!link || link.sheetId !== sheet.getSheetId()) return;
+      const rng = sheet.getSelection?.()?.getActiveRange?.();
+      if (!rng || rng.getColumn() !== 4) return;
+      const hit = link.rows[rng.getRow()];
+      if (hit) void jumpToHit({ ...hit, docName: "", sheetName: "", addr: "" } as SearchHit);
     } catch { /* ignore */ }
   };
 
@@ -2186,6 +2332,7 @@ export default function App() {
           onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
           onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
         <button className="fb-btn" title="一键生成目录：列出所有工作表，点击“打开”跳转" onClick={() => void buildToc()}><Icon name="toc" /></button>
+        <button className="fb-btn" title="查找：按内容或公式查找，可生成结果表" onClick={() => setShowSearch(true)}><Icon name="search" /></button>
       </div>}
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
@@ -2258,7 +2405,7 @@ export default function App() {
           ref={containerRef}
           className="univer-container"
           id="univer-container"
-          onMouseUp={() => { if (painterOn) applyPainter(); else tocJump(); }}
+          onMouseUp={() => { if (painterOn) applyPainter(); else { tocJump(); searchLinkJump(); } }}
         />
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}
@@ -2447,6 +2594,54 @@ export default function App() {
             setFieldMenu(null);
           }}>清除该字段</button>
         </Popover>
+      )}
+
+      {showSearch && (
+        <div className="modal-mask" onClick={() => setShowSearch(false)}>
+          <div className="modal search-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">查找</div>
+            <div className="modal-hint">按单元格内容或公式查找；「下一个」逐条定位，「查找全部」列出结果，可生成带跳转链接的结果表。</div>
+            <input className="search-input" autoFocus placeholder="输入关键词后回车查找下一个"
+              value={searchQ}
+              onChange={(e) => { setSearchQ(e.target.value); setSearchResults([]); setSearchPos(-1); }}
+              onKeyDown={(e) => { if (e.key === "Enter") void nextSearch(); }} />
+            <div className="search-opts">
+              <select value={searchScope} onChange={(e) => { setSearchScope(e.target.value as any); setSearchResults([]); setSearchPos(-1); }}>
+                <option value="sheet">当前工作表</option>
+                <option value="book">当前工作簿</option>
+                <option value="all">所有工作簿</option>
+              </select>
+              <label className="pref-check">
+                <input type="checkbox" checked={searchFormula}
+                  onChange={(e) => { setSearchFormula(e.target.checked); setSearchResults([]); setSearchPos(-1); }} />
+                同时搜索公式文本
+              </label>
+            </div>
+            <div className="search-actions">
+              <button onClick={() => void nextSearch()}>下一个</button>
+              <button onClick={() => void runSearch(true)}>查找全部</button>
+              <button className="primary" onClick={() => void makeSearchSheet()} disabled={!searchResults.length}>生成结果表</button>
+            </div>
+            <div className="search-meta">
+              {searchResults.length ? `共 ${searchResults.length} 条结果` : "尚未查找"}
+            </div>
+            {searchResults.length > 0 && (
+              <div className="search-list">
+                {searchResults.slice(0, 100).map((h, i) => (
+                  <button key={`${h.docKey}-${h.sheetId}-${h.row}-${h.col}`}
+                    className={"search-item" + (i === searchPos ? " on" : "")}
+                    onClick={() => { setSearchPos(i); void jumpToHit(h); }}>
+                    <span className="si-loc">{h.docName} / {h.sheetName}!{h.addr}</span>
+                    <span className="si-val">{h.value}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button onClick={() => setShowSearch(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showSettings && (
