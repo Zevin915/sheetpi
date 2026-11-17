@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { initUniver, getAPI } from "./univer";
 import {
@@ -282,15 +282,14 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
   );
 }
 
-/** 底栏方向舵：鼠标停在八个方向之一，快速滚动；到已用区域边缘停止 */
-function DpadControl() {
-  const [footer, setFooter] = useState<HTMLElement | null>(null);
+/** 右下角悬浮方向球：小球点开变大球，鼠标距中心越远滚动越快，移出即停 */
+function DirectionBall() {
   const [open, setOpen] = useState(false);
-  const timerRef = useRef<number | undefined>(undefined);
-  const stop = () => {
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    timerRef.current = undefined;
-  };
+  const vec = useRef({ x: 0, y: 0 });
+  const rafRef = useRef<number | undefined>(undefined);
+  const lastStepRef = useRef(0);
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+
   useEffect(() => {
     let t: number | undefined;
     const find = () => {
@@ -299,79 +298,84 @@ function DpadControl() {
       else t = window.setTimeout(find, 500);
     };
     find();
-    const keep = window.setInterval(() => {
-      const el = document.querySelector(".univer-container footer") as HTMLElement | null;
-      if (el && el !== footer) setFooter(el);
-    }, 1500);
-    return () => { window.clearTimeout(t); window.clearInterval(keep); stop(); };
-  }, [footer]);
-  const start = (dx: number, dy: number) => {
-    stop();
-    let sheet: any;
-    try { sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.(); } catch { /* ignore */ }
-    if (!sheet) return;
-    const lastRow = Math.max(0, Number(sheet.getLastRow?.() ?? 0));
-    const lastCol = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
-    let lastReq = { r: -1, c: -1 };
-    timerRef.current = window.setInterval(() => {
-      let st: any;
-      try { st = sheet.getScrollState?.(); } catch { /* ignore */ }
-      if (!st) { stop(); return; }
-      const r = st.sheetViewStartRow ?? 0;
-      const c = st.sheetViewStartColumn ?? 0;
-      const nr = Math.max(0, Math.min(lastRow, r + dy * 5));
-      const nc = Math.max(0, Math.min(lastCol, c + dx * 3));
-      // 到边（或渲染器已无法继续滚动）就停，避免空转
-      const atV = dy === 0 || (dy < 0 ? r <= 0 : r >= lastRow);
-      const atH = dx === 0 || (dx < 0 ? c <= 0 : c >= lastCol);
-      if ((nr === r && nc === c) || (atV && atH)) { stop(); return; }
-      if (nr === lastReq.r && nc === lastReq.c) { stop(); return; }
-      lastReq = { r: nr, c: nc };
-      try { sheet.scrollToCell(nr, nc, 0); } catch { stop(); }
-    }, 40);
-  };
+    return () => window.clearTimeout(t);
+  }, []);
+
   const jumpSheet = (dir: -1 | 1) => {
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const visible = (wb?.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0);
       if (!visible.length) return;
-      const target = dir < 0 ? visible[0] : visible[visible.length - 1];
-      wb.setActiveSheet(target);
+      wb.setActiveSheet(dir < 0 ? visible[0] : visible[visible.length - 1]);
     } catch { /* ignore */ }
   };
-  const sectors: { label: string; dx: number; dy: number; cls: string }[] = [
-    { label: "↖", dx: -1, dy: -1, cls: "nw" }, { label: "↑", dx: 0, dy: -1, cls: "n" }, { label: "↗", dx: 1, dy: -1, cls: "ne" },
-    { label: "←", dx: -1, dy: 0, cls: "w" }, { label: "·", dx: 0, dy: 0, cls: "center" }, { label: "→", dx: 1, dy: 0, cls: "e" },
-    { label: "↙", dx: -1, dy: 1, cls: "sw" }, { label: "↓", dx: 0, dy: 1, cls: "s" }, { label: "↘", dx: 1, dy: 1, cls: "se" },
-  ];
-  if (!footer) return null;
-  return createPortal(
+
+  useEffect(() => {
+    if (!open) return;
+    let sheet: any;
+    try { sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.(); } catch { /* ignore */ }
+    if (!sheet) return;
+    const lastRow = Math.max(0, Number(sheet.getLastRow?.() ?? 0));
+    const lastCol = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
+    const tick = (t: number) => {
+      rafRef.current = window.requestAnimationFrame(tick);
+      if (t - lastStepRef.current < 45) return;
+      lastStepRef.current = t;
+      const { x, y } = vec.current;
+      const mag = Math.min(1, Math.hypot(x, y));
+      if (mag < 0.12) return;
+      const speed = Math.min(1, (mag - 0.12) / 0.88);
+      const stepY = Math.round((1 + speed * 12) * (y < 0 ? -1 : 1));
+      const stepX = Math.round((1 + speed * 8) * (x < 0 ? -1 : 1));
+      let st: any;
+      try { st = sheet.getScrollState?.(); } catch { /* ignore */ }
+      if (!st) return;
+      const r = st.sheetViewStartRow ?? 0;
+      const c = st.sheetViewStartColumn ?? 0;
+      const nr = Math.max(0, Math.min(lastRow, r + stepY));
+      const nc = Math.max(0, Math.min(lastCol, c + stepX));
+      if (nr === r && nc === c) return;
+      try { sheet.scrollToCell(nr, nc, 0); } catch { /* ignore */ }
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => { if (rafRef.current) window.cancelAnimationFrame(rafRef.current); };
+  }, [open]);
+
+  const collapse = () => {
+    setOpen(false);
+    vec.current = { x: 0, y: 0 };
+    if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+  };
+
+  const onMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const nx = ((e.clientX - (r.left + r.width / 2)) / (r.width / 2)) * 0.98;
+    const ny = ((e.clientY - (r.top + r.height / 2)) / (r.height / 2)) * 0.98;
+    vec.current = { x: Math.max(-1, Math.min(1, nx)), y: Math.max(-1, Math.min(1, ny)) };
+  };
+
+  return (
     <>
-      <div className="footer-dpad-group">
-        <button className="footer-jump-btn" title="回到第一个工作表" onClick={() => jumpSheet(-1)}>⇤</button>
-        <button className="footer-dpad-btn" title="方向舵：快速滚动表格" onClick={() => setOpen((v) => !v)}><span className="dpad-ico">✥</span> 方向舵</button>
-        <button className="footer-jump-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>⇥</button>
-      </div>
-      {open && createPortal(
-        <div className="dpad" onMouseLeave={stop}>
-          <div className="dpad-title">方向舵<span className="dpad-hint">鼠标停住即滚动</span>
-            <button className="dpad-close" title="关闭" onClick={() => { stop(); setOpen(false); }}>×</button>
-          </div>
-          <div className="dpad-grid">
-            {sectors.map((sec) => (
-              <button key={sec.cls}
-                className={"dpad-btn " + sec.cls}
-                title={sec.dx === 0 && sec.dy === 0 ? "停止" : "按住方向快速滚动"}
-                onMouseEnter={() => { if (sec.dx || sec.dy) start(sec.dx, sec.dy); else stop(); }}
-                onClick={() => { if (!sec.dx && !sec.dy) stop(); }}
-              >{sec.label}</button>
-            ))}
-          </div>
+      {footer && createPortal(
+        <div className="footer-jump-group">
+          <button className="footer-jump-btn" title="回到第一个工作表" onClick={() => jumpSheet(-1)}>⇤</button>
+          <button className="footer-jump-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>⇥</button>
         </div>,
+        footer,
+      )}
+      {createPortal(
+        open ? (
+          <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title="移动鼠标控制方向与速度，移出圆圈即停止">
+            <div className="nav-ball-center" />
+            <div className="nav-ball-hint">移动鼠标控制方向与速度<br />移出圆圈停止</div>
+          </div>
+        ) : (
+          <button className="nav-ball" title="方向舵：点击展开，鼠标控制快速滚动"
+            onClick={(e) => { e.stopPropagation(); setOpen(true); }}>◎</button>
+        ),
         document.body,
       )}
-    </>,
-    footer,
+    </>
   );
 }
 
@@ -2189,7 +2193,7 @@ export default function App() {
           onToggle={toggleGroup}
         />
         <FooterSum info={sumInfo} />
-        <DpadControl />
+        <DirectionBall />
         <ColOutlineOverlay
           key={`col-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "col" && (!g.sheetId || g.sheetId === activeSheetId()))}

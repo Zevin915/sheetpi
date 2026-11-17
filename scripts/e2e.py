@@ -1277,44 +1277,50 @@ try:
     check("###" not in str(r.get("b2")), f"金额不显示 ####: {r.get('b2')}")
     check(isinstance(r.get("w0"), (int, float)) and r["w0"] < 220, f"备注不影响第一列宽度: {r.get('w0')}")
 
-    # 15.25 底栏方向舵：悬停快速滚动、移开停止、到已用区域边界停
+    # 15.25 右下角悬浮方向球：小球展开、靠边加快、移出缩回、到边界停
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
       const wb = S.api.getActiveWorkbook();
-      const t = wb.create('方向舵测试', 260, 6);
+      const t = wb.create('方向球测试', 260, 6);
       const rows = []; for (let i = 0; i < 220; i++) rows.push([i, 'r' + i]);
       t.getRange(0, 0, 220, 2).setValues(rows);
       wb.setActiveSheet(t);
       await new Promise(r => setTimeout(r, 500));
       const out = {};
-      const btn = document.querySelector('.footer-dpad-btn');
-      btn?.click();
-      await new Promise(r => setTimeout(r, 400));
-      out.pad = !!document.querySelector('.dpad');
-      const hit = (label) => {
-        const b = [...document.querySelectorAll('.dpad-btn')].find(x => x.textContent === label);
-        b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      };
-      const padLeave = () => document.querySelector('.dpad')?.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
-      hit('↓');
-      await new Promise(r => setTimeout(r, 800));
-      out.moved = t.getScrollState().sheetViewStartRow;
-      padLeave();
+      const small = document.querySelector('.nav-ball:not(.big)');
+      out.small = !!small;
+      small?.click();
       await new Promise(r => setTimeout(r, 300));
+      let big = document.querySelector('.nav-ball.big');
+      out.opened = !!big;
+      if (!big) return out;
+      let rct = big.getBoundingClientRect();
+      let cx = rct.left + rct.width / 2, cy = rct.top + rct.height / 2;
+      big.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx, clientY: cy + rct.height * 0.42 }));
+      await new Promise(r => setTimeout(r, 900));
+      out.moved = t.getScrollState().sheetViewStartRow;
+      big.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 400));
+      out.collapsed = !!document.querySelector('.nav-ball:not(.big)');
       const frozen = t.getScrollState().sheetViewStartRow;
       await new Promise(r => setTimeout(r, 500));
       out.stopped = t.getScrollState().sheetViewStartRow === frozen;
-      hit('↘');
+      // 再展开，斜向拉到右下边缘，到已用区域底部
+      document.querySelector('.nav-ball')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      big = document.querySelector('.nav-ball.big');
+      rct = big.getBoundingClientRect(); cx = rct.left + rct.width / 2; cy = rct.top + rct.height / 2;
+      big.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx + rct.width * 0.4, clientY: cy + rct.height * 0.4 }));
       await new Promise(r => setTimeout(r, 4200));
       out.end = t.getScrollState();
       out.bounds = { lastRow: t.getLastRow(), lastCol: t.getLastColumn() };
-      padLeave();
-      document.querySelector('.dpad-close')?.click();
+      big.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
       return out;
     })()""")
-    check(r.get("pad"), "方向舵可打开")
-    check(isinstance(r.get("moved"), (int, float)) and r["moved"] > 0, f"向下快速滚动: {r.get('moved')}")
-    check(r.get("stopped"), "移开方向舵停止滚动")
+    check(r.get("small") and r.get("opened"), "方向球可展开")
+    check(isinstance(r.get("moved"), (int, float)) and r["moved"] > 0, f"边缘方向快速滚动: {r.get('moved')}")
+    check(r.get("collapsed"), "鼠标移出后缩回小球")
+    check(r.get("stopped"), "移出后停止滚动")
     check(r.get("end", {}).get("sheetViewStartRow") == r.get("bounds", {}).get("lastRow"), f"滚动到已用区域底部: {r.get('end')} / {r.get('bounds')}")
 
     # 15.26 工作表管理：批量隐藏 / 取消隐藏 / 删除
