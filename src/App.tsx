@@ -325,10 +325,10 @@ function DirectionBall() {
       lastStepRef.current = t;
       const { x, y } = vec.current;
       const mag = Math.min(1, Math.hypot(x, y));
-      if (mag < 0.12) return;
-      const speed = Math.min(1, (mag - 0.12) / 0.88);
-      const stepY = Math.round((1 + speed * 12) * (y < 0 ? -1 : 1));
-      const stepX = Math.round((1 + speed * 8) * (x < 0 ? -1 : 1));
+      if (mag < 0.06) return;
+      const speed = Math.min(1, (mag - 0.06) / 0.94);
+      const stepY = Math.round((1 + speed * 16) * (y < 0 ? -1 : 1));
+      const stepX = Math.round((1 + speed * 10) * (x < 0 ? -1 : 1));
       let st: any;
       try { st = sheet.getScrollState?.(); } catch { /* ignore */ }
       if (!st) return;

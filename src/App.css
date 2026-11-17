@@ -1062,8 +1062,8 @@ body { background: var(--bg); }
 }
 .nav-ball:hover { box-shadow: 0 6px 20px rgba(47,107,255,.38); }
 .nav-ball.big {
-  position: fixed; right: 18px; bottom: 42px; left: auto; top: auto; transform: none;
-  width: 138px; height: 138px; cursor: crosshair;
+  position: fixed; right: 16px; bottom: 40px; left: auto; top: auto; transform: none;
+  width: 164px; height: 164px; cursor: crosshair;
   background:
     radial-gradient(circle at center, rgba(47,107,255,.05) 0 24%, transparent 25%),
     radial-gradient(circle at 32% 28%, #ffffff, #eef3ff 55%, #cfe0ff);
