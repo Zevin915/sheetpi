@@ -95,12 +95,14 @@ export async function removeRecent(name: string) {
 
 export interface SessionDoc { name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; }
 
-export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<void> {
+export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<{ saved: number; total: number }> {
   const db = await idb();
+  const kept = docs.slice(0, 5);
   try {
     const tx = db.transaction("session", "readwrite");
-    tx.objectStore("session").put({ docs: docs.slice(0, 5), activeName, ts: Date.now() }, "open");
+    tx.objectStore("session").put({ docs: kept, activeName, ts: Date.now() }, "open");
     await txDone(tx);
+    return { saved: kept.length, total: docs.length };
   } finally { db.close(); }
 }
 

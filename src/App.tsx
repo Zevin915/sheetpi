@@ -783,6 +783,7 @@ export default function App() {
   const nameRef = useRef(firstName);
   const autoSaveRef = useRef(true);
   const saveLocksRef = useRef<Set<string>>(new Set());
+  const sessionWarnedRef = useRef(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2020,9 +2021,15 @@ export default function App() {
       });
       const activeName = docsRef.current.find((d) => d.key === activeKey)?.name;
       // 快照过大时跳过（避免拖慢 IndexedDB）
-      try { await saveSession(list, activeName); } catch { /* ignore */ }
+      try {
+        const saved = await saveSession(list, activeName);
+        if (saved.total > saved.saved && !sessionWarnedRef.current) {
+          sessionWarnedRef.current = true;
+          showToast(`会话最多恢复 ${saved.saved} 个标签，其余 ${saved.total - saved.saved} 个不会保存`);
+        }
+      } catch { /* ignore */ }
     } catch { /* ignore */ }
-  }, [getSnapshot]);
+  }, [getSnapshot, showToast]);
 
   const sessionReadyRef = useRef(false);
   useEffect(() => {
