@@ -24,7 +24,7 @@ export function initUniver(container: HTMLElement): FUniver {
         header: false,
         toolbar: false,
         contextMenu: true,
-        formulaBar: true,
+        formulaBar: false,
       } as any),
       UniverSheetsFilterPreset(),
     ],

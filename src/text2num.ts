@@ -21,17 +21,28 @@ export function textToNumbers(): { changed: number } {
     if (!range) continue;
     const values = range.getValues() as any[][];
     if (!Array.isArray(values)) continue;
-    const newValues = values.map((row) =>
-      row.map((cell) => {
-        const raw = cell && typeof cell === "object" ? cell.v ?? cell : cell;
-        if (typeof raw !== "string") return raw;
+    let formulas: any[][] = [];
+    try { formulas = range.getFormulas?.() ?? []; } catch { formulas = []; }
+    const ir = range.getRange?.();
+    if (!ir) continue;
+    for (let ri = 0; ri < values.length; ri++) {
+      const row = values[ri] ?? [];
+      for (let ci = 0; ci < row.length; ci++) {
+        const raw = row[ci] && typeof row[ci] === "object" ? (row[ci] as any).v ?? row[ci] : row[ci];
+        if (typeof raw !== "string") continue;
+        // 公式格不能被结果值覆盖；只改真正的文本格
+        const f = formulas[ri]?.[ci];
+        if (typeof f === "string" && f.startsWith("=")) continue;
         const r = normalizeNumericText(raw);
-        if (!r) return raw;
+        if (!r) continue;
+        const one = sheet.getRange(ir.startRow + ri, ir.startColumn + ci);
+        one.setValue(r.value);
+        if (r.percent) {
+          try { one.setNumberFormat("0.00%"); } catch { /* ignore */ }
+        }
         changed++;
-        return r.value;
-      })
-    );
-    if (changed > 0) range.setValues(newValues);
+      }
+    }
   }
   return { changed };
 }

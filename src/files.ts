@@ -15,6 +15,11 @@ export interface OpenedFile {
   snapshot: any;
 }
 
+/** 该引用是否指向 CSV（写回时必须走 CSV 序列化，绝不能写 xlsx 二进制） */
+export function isCsvRef(ref: FileRef | null | undefined): boolean {
+  return !!ref && /\.csv$/i.test(ref.name || ref.path || "");
+}
+
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const fsaSupported = typeof (window as any).showOpenFilePicker === "function";
 /** 是否具备"写回原文件"能力（Tauri 路径 / FSA 句柄）。false 时自动保存必须静默化，否则每 15s 触发一次下载 */
@@ -186,8 +191,11 @@ export async function openRecent(entry: RecentEntry): Promise<OpenedFile | null>
       }
     }
     return await readFileRef(entry.ref);
-  } catch {
-    await removeRecent(entry.name);
+  } catch (e: any) {
+    // 只有“文件不存在/句柄失效”才移除记录；临时权限错误不应删最近
+    if (e?.name === "NotFoundError" || e?.name === "NotAllowedError" || e?.name === "SecurityError") {
+      await removeRecent(entry.name);
+    }
     return null;
   }
 }
@@ -208,15 +216,21 @@ function pickInputFile(): Promise<File | null> {
     input.type = "file";
     input.accept = ".xlsx,.csv";
     input.onchange = () => res(input.files?.[0] ?? null);
+    // 现代浏览器：用户取消文件选择也要 resolve，否则打开流程会永久挂起
+    input.addEventListener("cancel", () => res(null));
     input.click();
   });
 }
 
 /* ---------- 保存 ---------- */
 
-/** 写回已关联的文件；没有 ref（input/拖拽兜底打开的）返回 false 让上层走另存为 */
+/** 写回已关联的文件；没有 ref（input/拖拽兜底打开的）返回 false 让上层走另存为。
+ *  CSV 必须写回真正的 CSV 文本；写 xlsx 二进制到 .csv 会直接毁掉原文件。 */
 export async function writeFileRef(ref: FileRef, snapshot: any): Promise<boolean> {
-  const bytes = new Uint8Array(await snapshotToXlsx(snapshot));
+  const csv = isCsvRef(ref);
+  const bytes = csv
+    ? new TextEncoder().encode(snapshotToCsv(snapshot))
+    : new Uint8Array(await snapshotToXlsx(snapshot));
   if (ref.path) {
     const fs = await tauriMod("plugin-fs");
     await fs.writeFile(ref.path, bytes);
@@ -237,10 +251,12 @@ export type SaveAsResult =
   | null;                                          // 用户取消
 
 export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx"): Promise<SaveAsResult> {
+  // 另存为永远写 xlsx；CSV 来源的 `.csv` 建议名必须改成 `.xlsx`，否则会出现 xlsx 内容 + .csv 扩展名
+  const xlsxName = suggestedName.replace(/\.(csv|xlsx)$/i, "") + ".xlsx";
   if (isTauri) {
     const dialog = await tauriMod("plugin-dialog");
     const path: string | null = await dialog.save({
-      defaultPath: suggestedName,
+      defaultPath: xlsxName,
       filters: extFilter(),
     });
     if (!path) return null;
@@ -252,7 +268,7 @@ export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx")
   if (typeof (window as any).showSaveFilePicker === "function") {
     try {
       const handle = await (window as any).showSaveFilePicker({
-        suggestedName,
+        suggestedName: xlsxName,
         types: [{ description: "表格文件", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }],
       });
       const bytes = new Uint8Array(await snapshotToXlsx(snapshot));
@@ -266,11 +282,11 @@ export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx")
     }
   }
   // 无 FSA（http 非安全上下文 / 手机浏览器）：明确询问再下载，绝不静默下载
-  const dlName = suggestedName.replace(/\.(csv|xlsx)$/i, "") + ".xlsx";
+  const dlName = xlsxName;
   const ok = typeof window.confirm === "function" &&
     window.confirm(`当前环境（浏览器）不支持选择保存位置。\n点「确定」下载 ${dlName} 到本地下载文件夹；\n取消则不做任何操作（数据仍保留在页面中）。`);
   if (!ok) return null;
-  await saveAsDownload(suggestedName, snapshot);
+  await saveAsDownload(dlName, snapshot);
   return { kind: "downloaded", name: dlName };
 }
 
@@ -284,17 +300,91 @@ export async function saveAsDownload(filename: string, snapshot: any) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+function snapshotSheets(snapshot: any): any[] {
+  return Array.isArray(snapshot?.sheets) ? snapshot.sheets : Object.values(snapshot?.sheets ?? {});
+}
+
+/** 单表快照 → CSV 文本。CSV 无法承载多表/样式/公式；多表直接拒绝，避免静默丢数据。 */
+export function snapshotToCsv(snapshot: any): string {
+  const sheets = snapshotSheets(snapshot);
+  if (sheets.length !== 1) {
+    throw new Error("CSV 只能保存一张工作表；请用「另存为」保存为 xlsx");
+  }
+  const sd: any = sheets[0] ?? {};
+  const cellData: any = sd.cellData ?? {};
+  let maxRow = -1, maxCol = -1;
+  for (const rk of Object.keys(cellData)) {
+    const row = Number(rk);
+    for (const ck of Object.keys(cellData[rk] ?? {})) {
+      maxRow = Math.max(maxRow, row);
+      maxCol = Math.max(maxCol, Number(ck));
+    }
+  }
+  if (maxRow < 0 || maxCol < 0) return "\uFEFF";
+  const esc = (v: string) => /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  const rows: string[] = [];
+  for (let r = 0; r <= maxRow; r++) {
+    const cols: string[] = [];
+    for (let c = 0; c <= maxCol; c++) {
+      const cell = cellData?.[r]?.[c];
+      const raw = cell && typeof cell === "object" ? cell.v : cell;
+      if (raw === null || raw === undefined) { cols.push(""); continue; }
+      if (typeof raw === "boolean") { cols.push(raw ? "TRUE" : "FALSE"); continue; }
+      cols.push(esc(String(raw)));
+    }
+    rows.push(cols.join(","));
+  }
+  return "\uFEFF" + rows.join("\r\n");
+}
+
 /* ---------- CSV ---------- */
 
+/** CSV 文本 → 数值：只做无损转换；编号/前导零/长数字/空白一律保留文本 */
+export function csvCellToNumber(v: string): number | null {
+  if (v === "" || v.trim() !== v) return null;
+  let body = v;
+  let neg = false;
+  if (body.startsWith("-")) { neg = true; body = body.slice(1); }
+  if (/^0\d/.test(body)) return null; // 007 / 00123 / 00.5
+  let digits = body.replace(/[.,]/g, "");
+  if (digits.length >= 16) return null; // 超过双精度可靠范围
+  let n: number;
+  if (/^\d+$/.test(body)) {
+    if (body.length >= 11) return null; // 手机号/订单号/身份证
+    n = Number(body);
+  } else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(body)) {
+    n = Number(body.replace(/,/g, ""));
+  } else if (/^(0|[1-9]\d*)\.\d+$/.test(body)) {
+    n = Number(body);
+  } else return null;
+  if (!isFinite(n)) return null;
+  return neg ? -n : n;
+}
+
+function decodeCsv(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) {
+    return new TextDecoder("utf-16le").decode(buf);
+  }
+  try {
+    // fatal 能识别出非法 UTF-8；国内 Excel/WPS 默认 ANSI/GBK 会走 fallback
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    try { return new TextDecoder("gbk").decode(buf); }
+    catch { return new TextDecoder("utf-8").decode(buf); }
+  }
+}
+
 function csvToSnapshot(name: string, buf: ArrayBuffer): any {
-  const text = new TextDecoder("utf-8").decode(buf).replace(/^\uFEFF/, "");
+  const text = decodeCsv(buf).replace(/^\uFEFF/, "");
   const rows = parseCSV(text);
   const cellData: Record<number, Record<number, any>> = {};
   rows.forEach((row, r) => {
     row.forEach((v, c) => {
-      const n = Number(v.replace(/,/g, ""));
-      const cell: any = v === "" ? {} : { v: v !== "" && !isNaN(n) && /^[\d,.\s-]+$/.test(v) ? n : v };
-      if (cell.v !== undefined) (cellData[r] ??= {})[c] = cell;
+      if (v === "") return;
+      const n = csvCellToNumber(v);
+      cellData[r] ??= {};
+      cellData[r][c] = n === null ? { v, t: 1 } : { v: n, t: 2 };
     });
   });
   const uid = "sx" + Math.random().toString(36).slice(2, 8);

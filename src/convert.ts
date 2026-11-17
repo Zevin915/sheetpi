@@ -1,6 +1,7 @@
 // xlsx ⇄ Univer 快照 双向转换（exceljs）
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { shiftFormula } from "./formula";
 
 import type { Worksheet } from "exceljs";
 
@@ -13,6 +14,49 @@ function argbToRgb(argb?: string): string | undefined {
   return c.startsWith("#") ? c : "#" + c;
 }
 
+// Office 默认主题色板（theme1.xml 读取失败时兜底）：lt1/dk1/lt2/dk2/accent1..6/hlink/folHlink
+const DEFAULT_THEME = [
+  "FFFFFF", "000000", "E7E6E6", "44546A",
+  "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47",
+  "0563C1", "954F72",
+];
+function applyTint(hex: string, tint: number): string {
+  const t = Math.max(-1, Math.min(1, tint || 0));
+  const ch = (i: number) => {
+    const c = parseInt(hex.slice(i, i + 2), 16);
+    const v = t < 0 ? c * (1 + t) : c * (1 - t) + 255 * t;
+    return Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  };
+  return `#${ch(0)}${ch(2)}${ch(4)}`.toUpperCase();
+}
+function colorToRgb(c: any, theme: string[]): string | undefined {
+  if (!c) return undefined;
+  if (c.argb) return argbToRgb(c.argb);
+  if (typeof c.theme === "number" && theme[c.theme]) {
+    return applyTint(theme[c.theme], Number(c.tint ?? 0));
+  }
+  return undefined;
+}
+/** 读取工作簿主题色板；Excel 默认大量使用 theme+tint，仅读 argb 会整片丢色 */
+async function readThemePalette(buffer: ArrayBuffer): Promise<string[]> {
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const xml = await zip.file("xl/theme/theme1.xml")?.async("string");
+    if (!xml) return DEFAULT_THEME;
+    const scheme = xml.match(/<a:clrScheme[\s\S]*?<\/a:clrScheme>/)?.[0] ?? "";
+    const get = (tag: string): string | undefined => {
+      const block = scheme.match(new RegExp(`<a:${tag}[^>]*>([\\s\\S]*?)<\\/a:${tag}>`))?.[1];
+      if (!block) return undefined;
+      return block.match(/<a:srgbClr[^>]*val="([0-9A-Fa-f]{6})"/)?.[1]
+        ?? block.match(/<a:sysClr[^>]*lastClr="([0-9A-Fa-f]{6})"/)?.[1];
+    };
+    const order = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
+    return order.map((tag, i) => get(tag) ?? DEFAULT_THEME[i]);
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
 /** Univer/CSS 颜色（#RRGGBB）→ Excel ARGB */
 function rgbToArgb(rgb?: string): string | undefined {
   if (!rgb) return undefined;
@@ -21,15 +65,16 @@ function rgbToArgb(rgb?: string): string | undefined {
 }
 
 function excelDateToSerial(d: Date): number {
+  // 保留小数天：带时间的日期不能 round 到整天，否则 12:00 后会跨日、时间全丢
   const utc = Date.UTC(
     d.getFullYear(), d.getMonth(), d.getDate(),
-    d.getHours(), d.getMinutes(), d.getSeconds(),
+    d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds(),
   );
-  return Math.round(utc / 86400000) + 25569;
+  return utc / 86400000 + 25569;
 }
 
 function serialToDate(serial: number): Date {
-  return new Date(Math.round((serial - 25569) * 86400000));
+  return new Date((serial - 25569) * 86400000);
 }
 
 function indexToLetter(n: number): string {
@@ -54,6 +99,26 @@ function parseLinkLocation(loc: string): { sheet: string; row: number; col: numb
   for (const ch of m[2]) col = col * 26 + (ch.charCodeAt(0) - 64);
   return { sheet: m[1].replace(/''/g, "'"), row: Number(m[3]) - 1, col: col - 1 };
 }
+function parseSheetPaths(wbXml: string, relsXml: string): Map<string, string> {
+  const relMap = new Map<string, string>();
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+    const tag = m[0];
+    const id = tag.match(/\bId="([^"]+)"/)?.[1];
+    const target = tag.match(/\bTarget="([^"]+)"/)?.[1];
+    if (id && target) relMap.set(id, target.replace(/^\//, ""));
+  }
+  const out = new Map<string, string>();
+  for (const m of wbXml.matchAll(/<sheet\b[^>]*\/?>/g)) {
+    const tag = m[0];
+    const name = tag.match(/\bname="([^"]+)"/)?.[1];
+    const rid = tag.match(/\br:id="([^"]+)"/)?.[1];
+    if (!name || !rid) continue;
+    const target = relMap.get(rid);
+    if (target) out.set(xmlUnescape(name), target.startsWith("xl/") ? target : `xl/${target}`);
+  }
+  return out;
+}
+
 /** 在生成的 xlsx 里写入 Excel 原生内部超链接（location 而非外链） */
 async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
   const toc = snapshot.__toc;
@@ -63,16 +128,7 @@ async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promis
   const wbXml = await zip.file("xl/workbook.xml")?.async("string");
   const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
   if (!wbXml || !relsXml) return buffer;
-  const relMap = new Map<string, string>();
-  for (const m of relsXml.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
-    relMap.set(m[1], m[2].replace(/^\//, ""));
-  }
-  const sheetPath = new Map<string, string>();
-  for (const m of wbXml.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"[^>]*\/?>/g)) {
-    const name = xmlUnescape(m[1]);
-    const target = relMap.get(m[2]);
-    if (target) sheetPath.set(name, target.startsWith("xl/") ? target : `xl/${target}`);
-  }
+  const sheetPath = parseSheetPaths(wbXml, relsXml);
   const sheets: any[] = Array.isArray(snapshot.sheets) ? snapshot.sheets : Object.values(snapshot.sheets ?? {});
   const nameById = new Map<string, string>(sheets.map((sd: any) => [sd.id, sd.name]));
   const linksBySheet = new Map<string, string[]>();
@@ -127,20 +183,16 @@ async function readHyperlinks(buffer: ArrayBuffer): Promise<Map<string, Map<stri
     const wbXml = await zip.file("xl/workbook.xml")?.async("string");
     const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
     if (!wbXml || !relsXml) return out;
-    const relMap = new Map<string, string>();
-    for (const m of relsXml.matchAll(/<Relationship[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g)) {
-      relMap.set(m[1], m[2].replace(/^\//, ""));
-    }
-    for (const m of wbXml.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"[^>]*\/?>/g)) {
-      const name = xmlUnescape(m[1]);
-      const target = relMap.get(m[2]);
-      if (!target) continue;
-      const path = target.startsWith("xl/") ? target : `xl/${target}`;
+    const sheetPath = parseSheetPaths(wbXml, relsXml);
+    for (const [name, path] of sheetPath) {
       const xml = await zip.file(path)?.async("string");
       if (!xml) continue;
       const map = new Map<string, string>();
-      for (const hm of xml.matchAll(/<hyperlink[^>]*ref="([^"]+)"[^>]*location="([^"]+)"[^>]*\/?>/g)) {
-        map.set(hm[1], xmlUnescape(hm[2]));
+      for (const hm of xml.matchAll(/<hyperlink\b[^>]*\/?>/g)) {
+        const tag = hm[0];
+        const ref = tag.match(/\bref="([^"]+)"/)?.[1];
+        const loc = tag.match(/\blocation="([^"]+)"/)?.[1];
+        if (ref && loc) map.set(ref, xmlUnescape(loc));
       }
       out.set(name, map);
     }
@@ -186,9 +238,10 @@ const V_ALIGN: Record<string, number> = { top: 1, middle: 2, bottom: 3 };
 export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
+  const theme = await readThemePalette(buffer);
 
   const sheets: any[] = wb.worksheets.map((ws, i) => {
-    const data: any = worksheetToData(ws, i);
+    const data: any = worksheetToData(ws, i, theme);
     const st = (ws as any).state;
     data.hidden = st === "veryHidden" ? 2 : st === "hidden" ? 1 : 0;
     return data;
@@ -207,6 +260,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
         id: `x${sheetId}r${runStart}`, sheetId, kind: "row",
         start: runStart, count: runEnd - runStart + 1,
         label: `第 ${runStart + 1}-${runEnd + 1} 行`,
+        level: runLevel,
         collapsed: runHidden === runLen,
       });
       runStart = -1;
@@ -223,13 +277,14 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     }
     flushRow();
     // 列分组
-    let cStart = -1, cEnd = -1, cHidden = 0, cLen = 0;
+    let cStart = -1, cEnd = -1, cHidden = 0, cLen = 0, cLevel = 0;
     const flushCols = () => {
       if (cStart < 0) return;
       groups.push({
         id: `x${sheetId}c${cStart}`, sheetId, kind: "col",
         start: cStart, count: cEnd - cStart + 1,
-        label: `${String.fromCharCode(65 + cStart)}-${String.fromCharCode(65 + cEnd)} 列`,
+        label: `${indexToLetter(cStart)}-${indexToLetter(cEnd)} 列`,
+        level: cLevel,
         collapsed: cHidden === cLen,
       });
       cStart = -1;
@@ -238,7 +293,8 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       const col: any = ws.getColumn(c + 1);
       const lvl = (col?.outlineLevel as number) || 0;
       if (lvl > 0) {
-        if (cStart < 0) cStart = c;
+        if (cStart < 0) { cStart = c; cLevel = lvl; }
+        else if (lvl !== cLevel) { flushCols(); cStart = c; cLevel = lvl; cHidden = 0; cLen = 0; }
         cEnd = c; cLen++;
         if ((col as any).hidden) cHidden++;
       } else flushCols();
@@ -313,10 +369,21 @@ function collectStyles(sheets: any[]): Record<string, any> {
   return all;
 }
 
-function worksheetToData(ws: Worksheet, idx: number): any {
+function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
   const cellData: Record<number, Record<number, any>> = {};
   const styleList: any[] = []; // 局部暂存，后面统一搬进全局（这里直接内联 style，最后 collect）
   const styleKeyIdx = new Map<string, number>();
+
+  // 先收集共享公式主格：从属格只存主格地址，必须用主格公式做相对平移
+  const sharedMasters = new Map<string, { formula: string; row: number; col: number }>();
+  ws.eachRow({ includeEmpty: false }, (r, rowNo) => {
+    r.eachCell({ includeEmpty: false }, (cell, colNo) => {
+      const v: any = cell.value;
+      if (v && typeof v === "object" && typeof v.formula === "string" && v.shareType === "shared") {
+        sharedMasters.set(cell.address, { formula: v.formula, row: rowNo - 1, col: colNo - 1 });
+      }
+    });
+  });
 
   const eachCell = (row: number, col: number, cell: ExcelJS.Cell) => {
     const d: any = {};
@@ -326,7 +393,12 @@ function worksheetToData(ws: Worksheet, idx: number): any {
       // 可能只有样式
     } else if (typeof v === "object") {
       if ("formula" in (v as any) || "sharedFormula" in (v as any)) {
-        const f = (v as any).formula || (v as any).sharedFormula || "";
+        let f = (v as any).formula || "";
+        if (!f && (v as any).sharedFormula) {
+          const master = sharedMasters.get(String((v as any).sharedFormula));
+          if (master) f = shiftFormula(master.formula, row - master.row, col - master.col);
+          else f = String((v as any).sharedFormula); // 找不到主格时保留地址，至少不崩
+        }
         d.f = "=" + String(f).replace(/^=/, "");
         const res = (v as any).result;
         if (typeof res === "number") { d.v = res; d.t = 2; }
@@ -350,7 +422,7 @@ function worksheetToData(ws: Worksheet, idx: number): any {
     }
     if (cell.style.numFmt && !pattern) pattern = cell.style.numFmt;
 
-    const st = buildStyle(cell, pattern, styleList, styleKeyIdx);
+    const st = buildStyle(cell, pattern, styleList, styleKeyIdx, theme);
     if (st !== undefined) d.__style = st;
     if (d.v !== undefined || d.f || d.__style) {
       (cellData[row] ??= {})[col] = d;
@@ -416,6 +488,7 @@ function buildStyle(
   pattern: string | undefined,
   styleList: any[],
   styleKeyIdx: Map<string, number>,
+  theme: string[],
 ): any | undefined {
   const s = cell.style ?? {};
   const font = s.font ?? {};
@@ -423,14 +496,16 @@ function buildStyle(
   const align = s.alignment ?? {};
   const border = s.border ?? {};
 
-  const hasBg = fill && fill.type === "pattern" && fill.pattern === "solid" && fill.fgColor?.argb;
+  const bgColor = fill && fill.type === "pattern" && fill.pattern === "solid"
+    ? colorToRgb(fill.fgColor, theme)
+    : undefined;
   // Univer 紧凑样式字段：bd 的每边 { s: BorderStyleTypes, cl: {rgb} }
   const bd: any = {};
   const SIDE_KEY: Record<string, string> = { top: "t", bottom: "b", left: "l", right: "r" };
   for (const side of ["top", "bottom", "left", "right"] as const) {
     const b = (border as any)[side];
     if (b && b.style && BORDER_MAP[b.style]) {
-      bd[SIDE_KEY[side]] = { s: BORDER_MAP[b.style], cl: { rgb: argbToRgb(b.color?.argb) || "#000000" } };
+      bd[SIDE_KEY[side]] = { s: BORDER_MAP[b.style], cl: { rgb: colorToRgb(b.color, theme) || "#000000" } };
     }
   }
 
@@ -441,9 +516,9 @@ function buildStyle(
   if (font.italic) st.it = 1;
   if (font.underline) st.ul = { s: 1 };
   if (font.strike) st.st = { s: 1 };
-  const fc = argbToRgb((font.color as any)?.argb);
+  const fc = colorToRgb(font.color, theme);
   if (fc) st.cl = { rgb: fc };
-  if (hasBg) st.bg = { rgb: argbToRgb(fill.fgColor.argb) };
+  if (bgColor) st.bg = { rgb: bgColor };
 
   if (align.horizontal && H_ALIGN[align.horizontal]) st.ht = H_ALIGN[align.horizontal];
   if (align.vertical && V_ALIGN[align.vertical]) st.vt = V_ALIGN[align.vertical];
@@ -479,11 +554,13 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
     writeSheet(ws, sd, snapshot.styles ?? {});
     const sheetGroups = groups.filter((g) => g.sheetId === sheetId || (!g.sheetId && sheetId === order[0]));
     if (sheetGroups.length) {
+      const maxRowLevel = Math.max(1, ...sheetGroups.filter((g) => g.kind === "row").map((g) => Number(g.level ?? 1)));
+      const maxColLevel = Math.max(1, ...sheetGroups.filter((g) => g.kind === "col").map((g) => Number(g.level ?? 1)));
       try {
         (ws as any).properties = {
           ...(ws as any).properties,
-          outlineLevelRow: 1,
-          outlineLevelCol: 1,
+          outlineLevelRow: maxRowLevel,
+          outlineLevelCol: maxColLevel,
           outlineProperties: { summaryBelow: true, summaryRight: true },
         };
       } catch { /* ignore */ }
@@ -492,7 +569,7 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
         if (g.kind === "row") {
           for (let r = g.start; r < g.start + g.count; r++) {
             const row = ws.getRow(r + 1);
-            row.outlineLevel = 1;
+            row.outlineLevel = Number(g.level ?? 1);
             row.hidden = !!g.collapsed;
             // exceljs 不会序列化“没有任何单元格”的空白行，给一个空样式单元格占位
             const cell = row.getCell(1);
@@ -501,7 +578,7 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
         } else {
           for (let c = g.start; c < g.start + g.count; c++) {
             const col = ws.getColumn(c + 1);
-            col.outlineLevel = 1;
+            col.outlineLevel = Number(g.level ?? 1);
             col.hidden = !!g.collapsed;
           }
         }

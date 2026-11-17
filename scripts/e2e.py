@@ -319,8 +319,9 @@ try:
       const btn = document.querySelector('button[title*="降序"]');
       if (!btn) return { error: '降序按钮未找到' };
       btn.click();
-      await new Promise(r => setTimeout(r, 500));
-      const vals = sheet.getRange(1, 0, 4, 5).getValues();
+      await new Promise(r => setTimeout(r, 1400));
+      const sheet2 = window.__SHEETX__.api.getActiveWorkbook().getSheetByName('测试');
+      const vals = sheet2.getRange(1, 0, 4, 5).getValues();
       return { rows: vals.map(row => row.map(c => (c && typeof c === 'object') ? c.v : c)) };
     })()""")
     if isinstance(r, dict) and r.get("error"):
@@ -351,9 +352,10 @@ try:
       await new Promise(r => setTimeout(r, 300));
       sheet.setActiveRange(sheet.getRange(0, 2, 5, 1)); // C 列（单列，自动扩展整行）
       await new Promise(r => setTimeout(r, 300));
-      const res = S.sortSelection('asc');
-      await new Promise(r => setTimeout(r, 400));
-      const vals = sheet.getRange(1, 0, 4, 5).getValues();
+      const res = await S.sortSelection('asc');
+      await new Promise(r => setTimeout(r, 900));
+      const sheet2 = S.api.getActiveWorkbook().getSheetByName('测试');
+      const vals = sheet2.getRange(1, 0, 4, 5).getValues();
       return { res, names: vals.map(row => (row[0] && typeof row[0] === 'object') ? row[0].v : row[0]) };
     })()""")
     check(r and r["res"]["sorted"] and r["res"]["rows"] == 4, f"升序执行: {r and r['res']}")

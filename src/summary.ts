@@ -1,4 +1,6 @@
-// 轻量汇总表（M4）：选区 → 拖字段 → SUMIFS/COUNTIFS/AVERAGEIFS/MAXIFS/MINIFS 公式矩阵写入新 sheet
+// 轻量汇总表（M4）：选区 → 拖字段 → 公式矩阵写入新 sheet
+// 条件用 SUMPRODUCT + ISTEXT/EXACT / ISNUMBER 精确匹配，避免 SUMIFS 的通配符、
+// 比较运算符和数值/文本强制转换导致的分组错误。
 import { getAPI } from "./univer";
 
 export type Agg = "sum" | "count" | "avg" | "max" | "min";
@@ -29,12 +31,10 @@ export interface SummaryResult {
 export const AGG_LABEL: Record<Agg, string> = {
   sum: "求和", count: "计数", avg: "平均", max: "最大", min: "最小",
 };
-const AGG_FN: Record<Agg, string> = {
-  sum: "SUMIFS", count: "COUNTIFS", avg: "AVERAGEIFS", max: "MAXIFS", min: "MINIFS",
-};
 
 const MAX_ROWS = 2000;
 const MAX_COLS = 50;
+const BIG = "1E+99";
 
 function colLetter(n: number): string {
   let s = "";
@@ -46,6 +46,25 @@ function quoteSheet(name: string): string {
 }
 function rawVal(cell: any): any {
   return cell && typeof cell === "object" ? (cell as any).v ?? cell : cell;
+}
+function keyOf(v: any): string {
+  if (v === null || v === undefined || v === "") return "s:";
+  return typeof v === "number" ? `n:${v}` : `s:${String(v)}`;
+}
+function displayKey(v: any): any {
+  return v === null || v === undefined || v === "" ? "(空白)" : v;
+}
+function lit(v: any): string {
+  if (typeof v === "number") return String(v);
+  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  return `"${String(v).replace(/"/g, '""')}"`;
+}
+/** 精确条件：数字只匹配数字，文本用 EXACT（不做通配符/比较符/大小写折叠） */
+function condFor(v: any, range: string): string {
+  if (v === null || v === undefined || v === "") return `(${range}="")`;
+  if (typeof v === "number") return `(ISNUMBER(${range})*(${range}=${v}))`;
+  if (typeof v === "boolean") return `(${range}=${v ? "TRUE" : "FALSE"})`;
+  return `(ISTEXT(${range})*EXACT(${range},${lit(v)}))`;
 }
 
 export function summaryFields(): { headers: string[]; startRow: number } | null {
@@ -108,14 +127,10 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   const rawValues: any[][] = range.getValues();
   if (!Array.isArray(rawValues) || rawValues.length < 2) throw new Error("选区不足两行（需表头 + 数据）");
   const headers = rawValues[0].map(rawVal);
-  const data = rawValues.slice(1).filter((row) =>
-    rowFields.every((f) => {
-      const k = rawVal(row[f]);
-      return k !== null && k !== undefined && k !== "";
-    }));
+  // 不再过滤空行：空分组保留为 (空白)，否则总计会静默少算
+  const data = rawValues.slice(1);
   if (!data.length) throw new Error("数据行为空");
 
-  const keyOf = (v: any) => (typeof v === "number" ? `n:${v}` : `s:${v}`);
   const uniqCombos = (fields: number[]): any[][] => {
     const seen = new Set<string>();
     const out: any[][] = [];
@@ -137,29 +152,45 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   const colAbs = (idx: number) => `${src}!$${colLetter(c0 + idx)}$${dataFirst}:$${colLetter(c0 + idx)}$${dataLast}`;
   const rowRanges = rowFields.map(colAbs);
   const colRanges = colFields.map(colAbs);
-  const lit = (v: any) => typeof v === "number" ? String(v) : `"${String(v).replace(/"/g, '""')}"`;
   const div = unit === "wan" ? 1e4 : unit === "yi" ? 1e8 : 1;
   const R = rowFields.length;
 
-  const aggExpr = (spec: ValueSpec, rowIdx: number, colIdx: number | null): string => {
-    const pairs: string[] = [];
-    const pushRows = () => rowFields.forEach((_, f) => pairs.push(rowRanges[f], `$${colLetter(f)}${rowIdx}`));
-    if (spec.agg === "count") {
-      if (spec.field >= 0) pairs.push(colAbs(spec.field), `"<>"`);
-      pushRows();
-      if (colIdx != null) colFields.forEach((_, f) => pairs.push(colRanges[f], lit(colKeys[colIdx][f])));
-      return `COUNTIFS(${pairs.join(",")})`;
-    }
-    pairs.push(colAbs(spec.field));
-    pushRows();
-    if (colIdx != null) colFields.forEach((_, f) => pairs.push(colRanges[f], lit(colKeys[colIdx][f])));
-    const fn = AGG_FN[spec.agg];
-    return `${fn}(${pairs.join(",")})`;
+  const rowCond = (i: number) => rowFields.map((_, f) => condFor(rowKeys[i][f], rowRanges[f])).join("*") || "1";
+  const colCond = (j: number) => colFields.map((_, f) => condFor(colKeys[j][f], colRanges[f])).join("*") || "1";
+  const allCond = (i: number, j: number | null) => [rowCond(i), j != null ? colCond(j) : ""].filter(Boolean).join("*") || "1";
+
+  const numRange = (field: number) => colAbs(field);
+  const isNum = (vr: string) => `ISNUMBER(${vr})`;
+  const countExpr = (spec: ValueSpec, cond: string) => {
+    if (spec.field >= 0) return `SUMPRODUCT(${cond}*(${numRange(spec.field)}<>""))`;
+    // 无值字段的行计数：没有条件数组时 SUMPRODUCT(1) 只会得到 1
+    return cond === "1" ? `ROWS(${numRange(0)})` : `SUMPRODUCT(${cond})`;
   };
-  const wrap = (expr: string, spec: ValueSpec): string => {
-    if (spec.agg === "count") return `=ROUND(${expr},0)`;
-    const scaled = div === 1 ? expr : `(${expr})/${div}`;
-    return `=ROUND(${scaled},${decimals})`;
+  const sumExpr = (spec: ValueSpec, cond: string) => {
+    const vr = numRange(spec.field);
+    return `SUMPRODUCT(${cond}*${isNum(vr)}*${vr})`;
+  };
+  const avgExpr = (spec: ValueSpec, cond: string) => {
+    const vr = numRange(spec.field);
+    return `SUMPRODUCT(${cond}*${isNum(vr)}*${vr})/SUMPRODUCT(${cond}*${isNum(vr)})`;
+  };
+  const maxMinExpr = (spec: ValueSpec, cond: string, max: boolean) => {
+    const vr = numRange(spec.field);
+    const c = `${cond}*${isNum(vr)}`;
+    // 非匹配项填 ±1E99，保证负数/空值也能被 MAX/MIN 正确忽略
+    return `SUMPRODUCT(${max ? "MAX" : "MIN"}((${c})*${vr}+(1-(${c}))*${max ? `-${BIG}` : BIG}))`;
+  };
+  const wrapMaxMin = (spec: ValueSpec, cond: string, max: boolean): string => {
+    const vr = numRange(spec.field);
+    return `=IF(SUMPRODUCT(${cond}*${isNum(vr)})=0,"",ROUND((${maxMinExpr(spec, cond, max)})/${div},${decimals}))`;
+  };
+
+  const aggExpr = (spec: ValueSpec, i: number, j: number | null): string => {
+    const cond = allCond(i, j);
+    if (spec.agg === "count") return `=ROUND(${countExpr(spec, cond)},0)`;
+    if (spec.agg === "sum") return `=ROUND((${sumExpr(spec, cond)})/${div},${decimals})`;
+    if (spec.agg === "avg") return `=IFERROR(ROUND((${avgExpr(spec, cond)})/${div},${decimals}),"")`;
+    return wrapMaxMin(spec, cond, spec.agg === "max");
   };
 
   const valueLabel = (spec: ValueSpec) => {
@@ -171,7 +202,8 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   const writeTable = (target: any, specs: ValueSpec[], sheetLabel: string) => {
     const hasCol = colKeys.length > 0;
     const valueCols = hasCol ? specs.length * colKeys.length : specs.length;
-    const width = R + valueCols + (hasCol ? 1 : 0) + (specs.length > 1 ? 1 : 0);
+    const totalCol = hasCol && specs.length === 1;
+    const width = R + valueCols + (totalCol ? 1 : 0);
     const height = rowKeys.length + 2;
     const grid: any[][] = Array.from({ length: height }, () => Array(width).fill(null));
 
@@ -181,49 +213,81 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     let c = R;
     if (hasCol) {
       for (let j = 0; j < colKeys.length; j++) {
-        const ck = colKeys[j].join(" / ");
-        for (const spec of specs) {
-          // 单值字段：表头只显示列类别；多值字段才附带字段名（聚合方式放到表下备注）
-          grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldShort(spec)}` : ck;
-        }
+        const ck = colKeys[j].map(displayKey).join(" / ");
+        for (const spec of specs) grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldShort(spec)}` : ck;
       }
-      grid[0][c] = "总计";
+      if (totalCol) grid[0][c++] = "总计";
     } else {
-      for (const spec of specs) grid[0][c++] = specs.length > 1 ? fieldShort(spec) : `${fieldShort(spec)}`;
+      for (const spec of specs) grid[0][c++] = fieldShort(spec);
     }
-    if (specs.length > 1 && hasCol) grid[0][width - 1] = "总计";
-    rowKeys.forEach((combo, i) => combo.forEach((v, f) => { grid[i + 1][f] = v; }));
+    rowKeys.forEach((combo, i) => combo.forEach((v, f) => { grid[i + 1][f] = displayKey(v); }));
     grid[height - 1][0] = "总计";
 
     target.getRange(0, 0, height, width).setValues(grid);
 
-    // 公式
+    // 行公式
     const body: string[][] = rowKeys.map((_, i) => {
       const rowFormulas: string[] = [];
       if (hasCol) {
         for (let j = 0; j < colKeys.length; j++) {
-          for (const spec of specs) rowFormulas.push(wrap(aggExpr(spec, i + 2, j), spec));
+          for (const spec of specs) rowFormulas.push(aggExpr(spec, i, j));
         }
-        rowFormulas.push(`=SUM(${colLetter(R)}${i + 2}:${colLetter(R + valueCols - 1)}${i + 2})`);
-        if (specs.length > 1) rowFormulas.push(`=SUM(${colLetter(R + valueCols)}${i + 2}:${colLetter(width - 2)}${i + 2})`);
+        if (totalCol) {
+          const spec = specs[0];
+          if (spec.agg === "sum" || spec.agg === "count") {
+            rowFormulas.push(`=SUM(${colLetter(R)}${i + 2}:${colLetter(R + valueCols - 1)}${i + 2})`);
+          } else {
+            const cond = rowCond(i);
+            if (spec.agg === "avg") {
+              rowFormulas.push(`=IFERROR(ROUND((${avgExpr(spec, cond)})/${div},${decimals}),"")`);
+            } else {
+              rowFormulas.push(wrapMaxMin(spec, cond, spec.agg === "max"));
+            }
+          }
+        }
       } else {
-        for (const spec of specs) rowFormulas.push(wrap(aggExpr(spec, i + 2, null), spec));
+        for (const spec of specs) rowFormulas.push(aggExpr(spec, i, null));
       }
       return rowFormulas;
     });
-    target.getRange(1, R, body.length, valueCols + (hasCol ? 1 : 0) + (specs.length > 1 && hasCol ? 1 : 0)).setFormulas(body);
+    const formulaWidth = valueCols + (totalCol ? 1 : 0);
+    target.getRange(1, R, body.length, formulaWidth).setFormulas(body);
 
     // 总计行
+    const totals: string[] = [];
     if (hasCol) {
-      const totals: string[] = [];
-      for (let k = 0; k < valueCols; k++) totals.push(`=SUM(${colLetter(R + k)}2:${colLetter(R + k)}${height - 1})`);
-      // 总计列（行小计之和）
-      totals.push(`=SUM(${colLetter(R + valueCols)}2:${colLetter(R + valueCols)}${height - 1})`);
-      target.getRange(height - 1, R, 1, totals.length).setFormulas([totals]);
+      for (let j = 0; j < colKeys.length; j++) {
+        for (const spec of specs) {
+          const cond = colCond(j);
+          if (spec.agg === "sum") {
+            totals.push(`=ROUND((${sumExpr(spec, cond)})/${div},${decimals})`);
+          } else if (spec.agg === "count") {
+            totals.push(`=ROUND(${countExpr(spec, cond)},0)`);
+          } else if (spec.agg === "avg") {
+            totals.push(`=IFERROR(ROUND((${avgExpr(spec, cond)})/${div},${decimals}),"")`);
+          } else {
+            totals.push(wrapMaxMin(spec, cond, spec.agg === "max"));
+          }
+        }
+      }
+      if (totalCol) {
+        const spec = specs[0];
+        const vr = numRange(spec.field);
+        if (spec.agg === "sum") totals.push(`=ROUND(SUM(${vr})/${div},${decimals})`);
+        else if (spec.agg === "count") totals.push(`=ROUND(${countExpr(spec, "1")},0)`);
+        else if (spec.agg === "avg") totals.push(`=IFERROR(ROUND((AVERAGE(${vr}))/${div},${decimals}),"")`);
+        else totals.push(`=IF(COUNT(${vr})=0,"",ROUND(${spec.agg === "max" ? "MAX" : "MIN"}(${vr})/${div},${decimals}))`);
+      }
     } else {
-      const totals: string[] = specs.map((_, k) => `=SUM(${colLetter(R + k)}2:${colLetter(R + k)}${height - 1})`);
-      target.getRange(height - 1, R, 1, totals.length).setFormulas([totals]);
+      for (const spec of specs) {
+        const vr = numRange(spec.field);
+        if (spec.agg === "sum") totals.push(`=ROUND(SUM(${vr})/${div},${decimals})`);
+        else if (spec.agg === "count") totals.push(`=ROUND(${countExpr(spec, "1")},0)`);
+        else if (spec.agg === "avg") totals.push(`=IFERROR(ROUND((AVERAGE(${vr}))/${div},${decimals}),"")`);
+        else totals.push(`=IF(COUNT(${vr})=0,"",ROUND(${spec.agg === "max" ? "MAX" : "MIN"}(${vr})/${div},${decimals}))`);
+      }
     }
+    target.getRange(height - 1, R, 1, totals.length).setFormulas([totals]);
 
     // 表下备注：值字段与聚合、单位、小数位
     try {
@@ -252,7 +316,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
       head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
       target.getRange(height - 1, 0, 1, width).setFontWeight("bold").setBackgroundColor("#eef3fe");
       target.getRange(1, 0, rowKeys.length, R).setBackgroundColor("#f7f9fc");
-      // 列宽按内容自适应（表头 + 单元格文本长度估算，限制 90–260px）
+      // 列宽按内容自适应（表头 + 单元格文本长度估算，限制 90–320px）
       const estWidth = (v: any) => {
         const s = v === null || v === undefined ? "" : String(v);
         let w = 0;
@@ -263,7 +327,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
         if (k < R) return null;
         const rel = k - R;
         if (!hasCol) return rel < specs.length ? specs[rel] : null;
-        if (rel >= valueCols) return null; // 行总计/总计列
+        if (rel >= valueCols) return null; // 行总计
         return specs[rel % specs.length];
       };
       const maxSpecLen = Math.max(0, ...specs.map(numLen));
@@ -273,9 +337,9 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
         if (k < R) maxLen = Math.max(maxLen, estWidth(String(headers[rowFields[k]] ?? "")));
         const spec = specAt(k);
         if (spec) maxLen = Math.max(maxLen, numLen(spec));
-        else if (k >= R) maxLen = Math.max(maxLen, maxSpecLen); // 总计列
+        else if (k >= R) maxLen = Math.max(maxLen, maxSpecLen);
         let px = Math.min(320, Math.max(90, maxLen * 8 + 24));
-        if (k >= R) px = Math.max(px, 120); // 数值列最小宽度，避免 ####
+        if (k >= R) px = Math.max(px, 120);
         target.setColumnWidth?.(k, px);
       }
       const numPattern = `#,##0.${"0".repeat(decimals)}`;

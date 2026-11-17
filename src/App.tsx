@@ -4,10 +4,11 @@ import { initUniver, getAPI } from "./univer";
 import {
   openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
-  saveBackup, getBackup, clearBackup, saveSession, loadSession,
+  saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef,
 } from "./files";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
+import { shiftFormula } from "./formula";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
 
@@ -110,17 +111,31 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
     };
   }, [anchor, onClose, width, align, hoverClose]);
 
-  // 渲染后、绘制前测量并翻转，避免菜单先向下再向上跳
+  // 渲染后、绘制前测量并翻转；同时限制高度，底部锚点菜单不能溢出视口
   useLayoutEffect(() => {
     if (!anchor || !menuRef.current) return;
-    const h = menuRef.current.offsetHeight;
-    if (!h) return;
-    const r = anchor.getBoundingClientRect();
-    setPos((p) => {
-      if (p.top + h + 8 <= window.innerHeight) return p;
-      return { ...p, top: Math.max(8, r.top - h - 6) };
-    });
-  }, [anchor, width, align]);
+    const el = menuRef.current;
+    let raf = 0;
+    const place = () => {
+      if (!menuRef.current) return;
+      const r = anchor.getBoundingClientRect();
+      const spaceBelow = Math.max(0, window.innerHeight - (r.bottom + 6) - 8);
+      const spaceAbove = Math.max(0, r.top - 8);
+      const maxH = Math.max(120, Math.max(spaceBelow, spaceAbove));
+      el.style.maxHeight = `${maxH}px`;
+      // offsetHeight 会强制一次布局；首帧内容未就绪时下一帧重试
+      const contentH = el.scrollHeight || el.offsetHeight;
+      if (!contentH) { raf = requestAnimationFrame(place); return; }
+      const h = Math.min(contentH, maxH);
+      const top = (h <= spaceBelow || spaceBelow >= spaceAbove)
+        ? r.bottom + 6
+        : Math.max(8, r.top - h - 6);
+      setPos((p) => (p.top === top ? p : { ...p, top }));
+    };
+    place();
+    raf = requestAnimationFrame(place);
+    return () => cancelAnimationFrame(raf);
+  }, [anchor, width, align, children]);
   return createPortal(
     <div
       ref={menuRef}
@@ -627,7 +642,10 @@ function parseDateCell(v: any): Date | null {
     const s = String(v);
     if (/^\d{8}$/.test(s)) {
       const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6)), d = Number(s.slice(6, 8));
-      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31) return new Date(y, m - 1, d);
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) return dt;
+      }
     }
     if (/^\d{6}$/.test(s)) {
       const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6));
@@ -646,7 +664,10 @@ function parseDateCell(v: any): Date | null {
     if (!m) m = t.match(/^(\d{4})(\d{2})(\d{2})$/);
     if (m) {
       const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3] ?? 1);
-      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return new Date(y, mo - 1, d);
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, mo - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) return dt;
+      }
       return null;
     }
     if (/^\d{6}$/.test(t)) {
@@ -703,31 +724,70 @@ export default function App() {
   const containerRef = useRef<HTMLDivElement>(null);
   const initedRef = useRef(false);
 
-  const firstName = blankName();
+  const firstNameRef = useRef(blankName());
+  const firstName = firstNameRef.current;
   const firstDoc: Doc = { key: docKeyFor(null), name: firstName, ref: null, snapshot: blankSnapshot(), dirty: false };
 
   const docsRef = useRef<Doc[]>([firstDoc]);
   const activeKeyRef = useRef(firstDoc.key);
   const dirtyRef = useRef(false);
   const loadingRef = useRef(false); // 加载/切换文档期间的初始化 mutation 不算用户编辑
+  const userEditRef = useRef(false); // 加载窗口内是否发生了真实用户输入
   const guardTimerRef = useRef<number | undefined>(undefined);
-  /** 进入加载态：加载引发的 mutation 会不断续期，静默 600ms 后自动结束 */
-  const markLoading = () => {
+  const markUserEdited = () => {
+    if (!loadingRef.current) return;
+    userEditRef.current = true;
+    dirtyRef.current = true;
+    setDirty(true);
+    setStatus("未保存");
+    const key = activeKeyRef.current;
+    docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
+    setDocs(docsRef.current);
+  };
+  /** 进入加载态：加载引发的 mutation 会不断续期，静默 600ms 后自动结束。
+   *  reset=true 表示开始一次新加载；加载窗口内的真实键盘/粘贴输入不能被清 dirty。 */
+  const markLoading = (reset = false) => {
+    if (reset) userEditRef.current = false;
     loadingRef.current = true;
     window.clearTimeout(guardTimerRef.current);
     guardTimerRef.current = window.setTimeout(() => {
       loadingRef.current = false;
+      const key = activeKeyRef.current;
+      const hadUserEdit = userEditRef.current || dirtyRef.current;
+      if (hadUserEdit) {
+        dirtyRef.current = true;
+        setDirty(true);
+        setStatus("未保存");
+        docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
+        setDocs(docsRef.current);
+        return;
+      }
       // 加载态的 mutation 不算修改：把激活标签恢复为“未修改”
       dirtyRef.current = false;
       setDirty(false);
       setStatus("就绪");
-      const key = activeKeyRef.current;
       docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: false } : d));
       setDocs(docsRef.current);
     }, 600);
   };
   const nameRef = useRef(firstName);
   const autoSaveRef = useRef(true);
+  const saveLocksRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!loadingRef.current) return;
+      if (e.key === "Backspace" || e.key === "Delete" || e.key === "Enter" ||
+          (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey)) markUserEdited();
+    };
+    const onPaste = () => { if (loadingRef.current) markUserEdited(); };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("paste", onPaste, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("paste", onPaste, true);
+    };
+  }, []);
 
   const [docs, setDocs] = useState<Doc[]>([firstDoc]);
   const [activeKey, setActiveKey] = useState(firstDoc.key);
@@ -753,6 +813,9 @@ export default function App() {
       if (!sel.length) return showToast("请先勾选工作表");
       if (action === "delete") {
         if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
+        const visibleSel = sel.filter((s) => !hiddenOf(s));
+        const visibleAll = all.filter((s) => !hiddenOf(s));
+        if (visibleAll.length - visibleSel.length < 1) return showToast("至少保留一个可见工作表");
         for (const s of sel) await api.executeCommand("sheet.command.remove-sheet", { subUnitId: idOf(s) });
         showToast(`已删除 ${sel.length} 个工作表`);
       } else if (action === "hide") {
@@ -777,7 +840,7 @@ export default function App() {
   };
   const painterRef = useRef<any>(null);
   const suspendFmtRef = useRef(false);
-  const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string }[]>>({});
+  const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number }[]>>({});
   const [groupVersion, setGroupVersion] = useState(0);
   const [sheetSel, setSheetSel] = useState<string[]>([]);
   const [sheetTick, setSheetTick] = useState(0);
@@ -797,6 +860,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
+  const toastTimerRef = useRef<number | undefined>(undefined);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
   const updateUiPrefs = (patch: Partial<UiPrefs>) => {
     setUiPrefs((prev) => {
@@ -1175,7 +1239,8 @@ export default function App() {
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(""), 2500);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(""), 2500);
   }, []);
 
   const syncDocs = (next: Doc[]) => {
@@ -1183,9 +1248,12 @@ export default function App() {
     setDocs(next);
   };
 
-  const patchActive = (patch: Partial<Doc>) => {
-    syncDocs(docsRef.current.map((d) => (d.key === activeKeyRef.current ? { ...d, ...patch } : d)));
+  const patchDoc = (key: string, patch: Partial<Doc>) => {
+    syncDocs(docsRef.current.map((d) => (d.key === key ? { ...d, ...patch } : d)));
   };
+
+  const snapshotSheetCount = (snap: any) =>
+    Array.isArray(snap?.sheets) ? snap.sheets.length : Object.keys(snap?.sheets ?? {}).length;
 
   /** 当前选中区域（多选时取第一个） */
   const activeRange = useCallback((): any => {
@@ -1212,7 +1280,11 @@ export default function App() {
       const ir = r.getRange?.();
       const rows = ir ? (ir.endRow - ir.startRow + 1) : 1;
       const cols = ir ? (ir.endColumn - ir.startColumn + 1) : 1;
-      if (rows * cols > 500) return;
+      // 大选区不轮询整块样式/公式；只更新名称框，避免 20k 选区下每 1.2s 重渲染卡死
+      if (rows * cols > 500) {
+        try { if (ir) setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`); } catch { /* ignore */ }
+        return;
+      }
       const st = r.getCellStyle?.();
       if (!st) return;
       try {
@@ -1230,6 +1302,7 @@ export default function App() {
         bg: st.background?.rgb ? "#" + st.background.rgb.replace(/^#/, "").slice(-6) : prev.bg,
         hAlign: r.getHorizontalAlignment?.() ?? prev.hAlign,
         vAlign: r.getVerticalAlignment?.() ?? prev.vAlign,
+        wrap: st.wrap === true || st.wrap === 3 || st.wrapStrategy === "wrap",
       }));
     } catch { /* 忽略读取失败 */ }
   }, [activeRange, formulaFocus]);
@@ -1268,8 +1341,18 @@ export default function App() {
       });
       showToast("已拆分单元格");
     } else {
+      let lost = 0;
+      try {
+        const vals = r.getValues?.() ?? [];
+        vals.forEach((row: any[], ri: number) => row.forEach((c: any, ci: number) => {
+          if (ri === 0 && ci === 0) return;
+          const v = c && typeof c === "object" ? c.v : c;
+          if (v !== null && v !== undefined && String(v).trim() !== "") lost++;
+        }));
+      } catch { /* ignore */ }
+      if (lost > 0 && !window.confirm(`合并后将只保留左上角单元格内容，其余 ${lost} 个非空单元格会被丢弃。继续？`)) return;
       r.merge({ isForceMerge: true });
-      showToast("已合并单元格");
+      showToast(lost > 0 ? `已合并单元格（丢弃 ${lost} 个非空单元格）` : "已合并单元格");
     }
   });
 
@@ -1332,6 +1415,7 @@ export default function App() {
   };
 
   const headerPrevRef = useRef<null | {
+    docKey: string; sheetId: string;
     startRow: number; startCol: number; endCol: number;
     bg: string | null; color: string | null; bold: boolean; frozenRows: number;
   }>(null);
@@ -1349,8 +1433,9 @@ export default function App() {
       const header = sheet.getRange(headerRow, startCol, 1, endCol - startCol + 1);
 
       const prev = headerPrevRef.current;
-      const isOurs = prev && prev.startRow === headerRow && prev.startCol === startCol
-        && String(header.getBackground()).replace("#", "").toUpperCase() === "1F2937";
+      const sheetId = sheet.getSheetId();
+      const isOurs = prev && prev.docKey === activeKeyRef.current && prev.sheetId === sheetId
+        && prev.startRow === headerRow && prev.startCol === startCol;
       if (prev && isOurs) {
         // 还原
         header.setBackgroundColor(prev.bg ?? null);
@@ -1365,6 +1450,7 @@ export default function App() {
 
       const st = header.getCellStyle?.() ?? {};
       headerPrevRef.current = {
+        docKey: activeKeyRef.current, sheetId,
         startRow: headerRow, startCol: startCol, endCol: endCol,
         bg: st.background?.rgb ?? null,
         color: st.color?.rgb ?? null,
@@ -1417,7 +1503,7 @@ export default function App() {
     const { r, nums } = info;
     const flat = nums.flat().filter((n: any): n is number => typeof n === "number");
     if (!flat.length) return showToast("选区里没有数值");
-    const min = Math.min(...flat), max = Math.max(...flat);
+    const min = flat.reduce((a: number, b: number) => Math.min(a, b), Infinity), max = flat.reduce((a: number, b: number) => Math.max(a, b), -Infinity);
     const span = max - min || 1;
     const api = getAPI() as any;
     const sheet = api.getActiveWorkbook().getActiveSheet();
@@ -1447,9 +1533,9 @@ export default function App() {
     closePop();
     const r = activeRange();
     if (!r) return;
-    r.setBackgroundColor("#ffffff");
+    r.setBackgroundColor(null);
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast("已清除条件格式底色");
+    showToast("已清除色阶底色");
   };
 
   const markDuplicates = () => {
@@ -1515,7 +1601,7 @@ export default function App() {
     const body = (firstIsText ? vals.slice(1) : vals) as any[][];
     const stats = headers.map((h, c) => {
       const raw = body.map((row) => row[c] && typeof row[c] === "object" ? row[c].v : row[c]);
-      const nonEmpty = raw.filter((v) => v !== null && v !== undefined && v !== "");
+      const nonEmpty = raw.filter((v) => v !== null && v !== undefined && String(v).trim() !== "");
       const nums = nonEmpty.map((v) => Number(v)).filter((n) => !isNaN(n));
       const sorted = [...nums].sort((a, b) => a - b);
       const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : "";
@@ -1529,7 +1615,7 @@ export default function App() {
       freq.forEach((count, value) => { if (count > modeCount) { modeCount = count; mode = value; } });
       const modeDisplay = modeCount > 1 ? mode : "";
       return [h, nonEmpty.length, nums.length, nonEmpty.length - nums.length, missing, uniq.size,
-        nums.length ? Math.min(...nums) : "", nums.length ? Math.max(...nums) : "",
+        nums.length ? nums.reduce((a, b) => Math.min(a, b), Infinity) : "", nums.length ? nums.reduce((a, b) => Math.max(a, b), -Infinity) : "",
         nums.length ? nums.reduce((a, b) => a + b, 0) : "",
         nums.length ? +(nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4) : "", median, modeDisplay];
     });
@@ -1583,8 +1669,12 @@ export default function App() {
   };
 
   /** 数据分组：分组定义持久保存，可反复折叠/展开（折叠期间该组行/列不显示） */
-  type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string };
+  type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
   const groupsOf = (): Group[] => groupsRef.current[activeKeyRef.current] ?? [];
+  const groupsForActiveSheet = (): Group[] => {
+    const sid = activeSheetId();
+    return groupsOf().filter((g) => !g.sheetId || g.sheetId === sid);
+  };
   const saveGroups = (list: Group[]) => {
     groupsRef.current[activeKeyRef.current] = list;
     setGroupVersion((v) => v + 1);
@@ -1592,7 +1682,9 @@ export default function App() {
   };
   const applyGroupVisibility = (g: Group, collapsed: boolean) => {
     const api = getAPI() as any;
-    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    const wb = api.getActiveWorkbook();
+    // 必须操作分组所属工作表；用当前活动表会把别的表的分组折叠到错表
+    const sheet = (g.sheetId && wb?.getSheetBySheetId?.(g.sheetId)) || wb?.getActiveSheet?.();
     if (!sheet) return;
     if (g.kind === "row") {
       if (collapsed) sheet.hideRows(g.start, g.count); else sheet.showRows(g.start, g.count);
@@ -1611,14 +1703,14 @@ export default function App() {
       if (kind === "row") {
         const count = ir.endRow - ir.startRow + 1;
         const g: Group = { id: `r${Date.now()}`, kind, start: ir.startRow, count,
-          label: `第 ${ir.startRow + 1}-${ir.endRow + 1} 行`, collapsed: true, sheetId: sheet.getSheetId() };
+          label: `第 ${ir.startRow + 1}-${ir.endRow + 1} 行`, collapsed: true, sheetId: sheet.getSheetId(), level: 1 };
         sheet.hideRows(g.start, g.count);
         list.push(g);
         showToast(`已建立分组 ${g.label} 并折叠`);
       } else {
         const count = ir.endColumn - ir.startColumn + 1;
         const g: Group = { id: `c${Date.now()}`, kind, start: ir.startColumn, count,
-          label: `${colLetter(ir.startColumn)}-${colLetter(ir.endColumn)} 列`, collapsed: true, sheetId: sheet.getSheetId() };
+          label: `${colLetter(ir.startColumn)}-${colLetter(ir.endColumn)} 列`, collapsed: true, sheetId: sheet.getSheetId(), level: 1 };
         sheet.hideColumns(g.start, g.count);
         list.push(g);
         showToast(`已建立分组 ${g.label} 并折叠`);
@@ -1712,21 +1804,25 @@ export default function App() {
     const api = getAPI() as any;
     const wb = api.getActiveWorkbook();
     if (!wb) return null;
+    // 先捕获 key：wb.save() 期间用户可能切换标签，附件必须归属发起时的文档
+    const key = activeKeyRef.current;
     try {
       const snap = await wb.save();
       // 把应用内的分组写进快照，保存时由转换层写入 Excel outline
-      snap.__groups = groupsRef.current[activeKeyRef.current] ?? [];
+      snap.__groups = groupsRef.current[key] ?? [];
       // 目录 / 查找结果表的跳转映射也随会话快照保存，刷新后可继续点击
-      snap.__toc = tocRef.current[activeKeyRef.current] ?? null;
-      snap.__searchLinks = searchLinkRef.current[activeKeyRef.current] ?? null;
+      snap.__toc = tocRef.current[key] ?? null;
+      snap.__searchLinks = searchLinkRef.current[key] ?? null;
       return snap;
     } catch { return null; }
   }, []);
 
-  /** 把当前 Univer 里的内容存回激活标签的快照 */
+  /** 把当前 Univer 里的内容存回发起时的标签快照（不跟随 await 后的活动标签） */
   const captureActive = async () => {
+    const key = activeKeyRef.current;
+    const dirty = dirtyRef.current;
     const snap = await getSnapshot();
-    if (snap) patchActive({ snapshot: snap, dirty: dirtyRef.current });
+    if (snap) patchDoc(key, { snapshot: snap, dirty });
     return snap;
   };
 
@@ -1751,7 +1847,7 @@ export default function App() {
       searchLinkRef.current[doc.key] = links;
     }
     setGroupVersion((v) => v + 1);
-    markLoading();
+    markLoading(true);
     api.createWorkbook(normalized);
     activeKeyRef.current = doc.key;
     setActiveKey(doc.key);
@@ -1808,11 +1904,16 @@ export default function App() {
   };
 
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
-    const existing = docsRef.current.find((d) => {
-      if (ref?.path && d.ref?.path === ref.path) return true;
-      if (ref?.handle && d.ref?.handle && (ref.handle as any).isSameEntry) return false;
-      return false;
-    });
+    let existing: Doc | undefined;
+    for (const d of docsRef.current) {
+      if (ref?.path && d.ref?.path === ref.path) { existing = d; break; }
+      if (ref?.handle && d.ref?.handle) {
+        try {
+          const same = await (ref.handle as any).isSameEntry?.(d.ref.handle);
+          if (same) { existing = d; break; }
+        } catch { /* 某些句柄不支持比较，继续 */ }
+      }
+    }
     if (existing) { await captureActive(); await switchDoc(existing.key); return; }
     await captureActive();
     const uniqueName = dedupeName(fileName, ref);
@@ -1822,35 +1923,54 @@ export default function App() {
   };
 
   const doSave = useCallback(async (silent = false) => {
-    const snap = await getSnapshot();
-    if (!snap) return;
-    const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
-    const ref = activeDoc?.ref ?? null;
-    if (ref && (ref.path || ref.handle)) {
-      try {
-        await writeFileRef(ref, snap);
-        patchActive({ snapshot: snap, dirty: false });
-        dirtyRef.current = false; setDirty(false);
-        clearBackup().catch(() => {});
-        setStatus(`已保存 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`);
-        if (!silent) showToast("已保存");
-      } catch (e: any) {
+    const key = activeKeyRef.current;
+    const doc = docsRef.current.find((d) => d.key === key);
+    if (!doc) return;
+    if (saveLocksRef.current.has(key)) return; // 同一文档不并发写
+    saveLocksRef.current.add(key);
+    try {
+      const snap = await getSnapshot();
+      if (!snap) {
         setStatus("保存失败");
-        showToast("保存失败：" + (e?.message ?? e));
+        if (!silent) showToast("保存失败：无法读取当前工作簿");
+        return;
       }
-    } else {
-      const r = await saveAsNew(snap, nameRef.current);
-      if (r?.kind === "saved") {
-        const active = docsRef.current.find((d) => d.key === activeKeyRef.current)!;
-        nameRef.current = r.name;
-        patchActive({ name: r.name, ref: r.ref, dirty: false });
-        await addRecent(r.name, r.ref);
-        refreshRecents();
-        dirtyRef.current = false; setDirty(false);
-        void active;
-      } else if (r?.kind === "downloaded") {
-        showToast(`已下载 ${r.name}（当前环境不支持选择保存位置）`);
+      const ref = doc.ref;
+      // CSV 只能承载一张表；多表时静默自动保存会每 15s 报错，直接跳过
+      if (ref && isCsvRef(ref) && snapshotSheetCount(snap) > 1) {
+        if (!silent) showToast("CSV 只能保存一张工作表，请用「另存为」保存为 xlsx");
+        return;
       }
+      if (ref && (ref.path || ref.handle)) {
+        await writeFileRef(ref, snap);
+        patchDoc(key, { snapshot: snap, dirty: false });
+        if (key === activeKeyRef.current) {
+          dirtyRef.current = false; setDirty(false);
+          clearBackup().catch(() => {});
+          setStatus(`已保存 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`);
+          if (!silent) showToast("已保存");
+        }
+      } else {
+        const r = await saveAsNew(snap, doc.name);
+        if (r?.kind === "saved") {
+          patchDoc(key, { name: r.name, ref: r.ref, dirty: false });
+          if (key === activeKeyRef.current) {
+            nameRef.current = r.name;
+            dirtyRef.current = false; setDirty(false);
+            setStatus("已另存为");
+            clearBackup().catch(() => {});
+          }
+          await addRecent(r.name, r.ref);
+          refreshRecents();
+        } else if (r?.kind === "downloaded") {
+          if (!silent) showToast(`已下载 ${r.name}（当前环境不支持选择保存位置）`);
+        }
+      }
+    } catch (e: any) {
+      setStatus("保存失败");
+      if (!silent) showToast("保存失败：" + (e?.message ?? e));
+    } finally {
+      saveLocksRef.current.delete(key);
     }
   }, [getSnapshot, showToast]);
 
@@ -1886,7 +2006,7 @@ export default function App() {
     if (initedRef.current || !containerRef.current) return;
     initedRef.current = true;
     const api = initUniver(containerRef.current);
-    markLoading();
+    markLoading(true);
     api.createWorkbook(blankSnapshot());
 
     // 刷新后恢复上次打开的标签
@@ -1914,7 +2034,11 @@ export default function App() {
     const cmdService = (api as any)._commandService;
     if (cmdService?.onCommandExecuted) {
       cmdService.onCommandExecuted((commandInfo: any) => {
-        if (commandInfo?.type === 2 /* MUTATION */ && loadingRef.current) { markLoading(); return; }
+        if (commandInfo?.type === 2 /* MUTATION */ && loadingRef.current) {
+          if (userEditRef.current) markUserEdited();
+          markLoading();
+          return;
+        }
         if (commandInfo?.type === 2 /* MUTATION */) {
           dirtyRef.current = true; setDirty(true);
           setStatus("未保存");
@@ -1968,13 +2092,12 @@ export default function App() {
       }).join("\t")).join("\n");
 
     const onCopy = (e: ClipboardEvent) => {
-      if (isTextInput(e.target)) return;
+      if (isTextInput(e.target) || e.defaultPrevented) return;
       const r = activeRange();
       if (!r) return;
       try {
-        let vals: any[][];
-        try { vals = r.getFormulas?.() ?? []; } catch { vals = []; }
-        if (!vals || !vals.length || !vals.some((row) => row.some((c) => c))) vals = r.getValues?.() ?? [];
+        // 兜底只输出显示值；公式复制交给 Univer 原生路径（如果它已处理则 defaultPrevented）
+        const vals = r.getDisplayValues?.() ?? r.getValues?.() ?? [];
         const text = toTSV(vals || []);
         if (!text) return;
         e.clipboardData?.setData("text/plain", text);
@@ -1982,11 +2105,11 @@ export default function App() {
       } catch { /* 交给 Univer 原生处理 */ }
     };
     const onCut = (e: ClipboardEvent) => {
-      if (isTextInput(e.target)) return;
+      if (isTextInput(e.target) || e.defaultPrevented) return;
       const r = activeRange();
       if (!r) return;
       try {
-        const vals = r.getValues?.() ?? [];
+        const vals = r.getDisplayValues?.() ?? r.getValues?.() ?? [];
         const text = toTSV(vals);
         if (!text) return;
         e.clipboardData?.setData("text/plain", text);
@@ -1995,15 +2118,31 @@ export default function App() {
         dirtyRef.current = true; setDirty(true); setStatus("未保存");
       } catch { /* ignore */ }
     };
+    const parseTSV = (text: string): string[][] => {
+      const out: string[][] = [];
+      let row: string[] = [], cur = "", q = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (q) {
+          if (ch === '"') {
+            if (text[i + 1] === '"') { cur += '"'; i++; } else q = false;
+          } else cur += ch;
+        } else if (ch === '"') q = true;
+        else if (ch === "\t") { row.push(cur); cur = ""; }
+        else if (ch === "\n") { row.push(cur); out.push(row); row = []; cur = ""; }
+        else if (ch !== "\r") cur += ch;
+      }
+      if (cur !== "" || row.length) { row.push(cur); out.push(row); }
+      return out;
+    };
     const onPaste = (e: ClipboardEvent) => {
-      if (isTextInput(e.target)) return;
+      if (isTextInput(e.target) || e.defaultPrevented) return;
       const text = e.clipboardData?.getData("text/plain");
       if (!text) return;
       const r = activeRange();
       if (!r) return;
-      const rows = text.replace(/\r/g, "").split("\n");
-      if (rows.length && rows[rows.length - 1] === "") rows.pop();
-      const grid = rows.map((line) => line.split("\t"));
+      const grid = parseTSV(text);
+      if (!grid.length) return;
       try {
         const api = getAPI() as any;
         const sheet = api.getActiveWorkbook().getActiveSheet();
@@ -2020,13 +2159,13 @@ export default function App() {
         dirtyRef.current = true; setDirty(true); setStatus("未保存");
       } catch { /* 交给 Univer 原生处理 */ }
     };
-    document.addEventListener("copy", onCopy, true);
-    document.addEventListener("cut", onCut, true);
-    document.addEventListener("paste", onPaste, true);
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("cut", onCut);
+    document.addEventListener("paste", onPaste);
     return () => {
-      document.removeEventListener("copy", onCopy, true);
-      document.removeEventListener("cut", onCut, true);
-      document.removeEventListener("paste", onPaste, true);
+      document.removeEventListener("copy", onCopy);
+      document.removeEventListener("cut", onCut);
+      document.removeEventListener("paste", onPaste);
     };
   }, [activeRange]);
 
@@ -2071,7 +2210,14 @@ export default function App() {
           const sheet = api.getActiveWorkbook().getActiveSheet();
           const ir = r.getRange();
           const topLeft = sheet.getRange(ir.startRow, ir.startColumn);
-          const raw = topLeft.getFormula?.() || topLeft.getValue?.();
+          let raw = topLeft.getFormula?.() || topLeft.getValue?.();
+          // 编辑态：Univer 编辑器内容不在 DOM 里，用按键缓冲；没缓冲才退回已提交值
+          try {
+            const ae = document.activeElement as HTMLElement | null;
+            if (ae && (ae.isContentEditable || ae.getAttribute?.("contenteditable") === "true") && editBufferRef.current) {
+              raw = editBufferRef.current;
+            }
+          } catch { /* ignore */ }
           const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
             Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => raw));
           if (typeof raw === "string" && raw.startsWith("=")) {
@@ -2116,11 +2262,19 @@ export default function App() {
           const ir = r.getRange();
           if (ir.endRow <= ir.startRow) return;
           e.preventDefault();
-          const topVals = sheet.getRange(ir.startRow, ir.startColumn, 1, ir.endColumn - ir.startColumn + 1).getValues();
-          const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () => topVals[0]);
-          r.setValues(values);
+          const width = ir.endColumn - ir.startColumn + 1;
+          const topVals = sheet.getRange(ir.startRow, ir.startColumn, 1, width).getValues()[0];
+          const topFormulas = sheet.getRange(ir.startRow, ir.startColumn, 1, width).getFormulas?.()[0] ?? [];
+          for (let i = 1; i <= ir.endRow - ir.startRow; i++) {
+            for (let ci = 0; ci < width; ci++) {
+              const target = sheet.getRange(ir.startRow + i, ir.startColumn + ci);
+              const f = topFormulas[ci];
+              if (typeof f === "string" && f.startsWith("=")) target.setFormula(shiftFormula(f, i, 0));
+              else target.setValue(topVals[ci] ?? null);
+            }
+          }
           dirtyRef.current = true; setDirty(true); setStatus("未保存");
-          showToast("已向下填充（复制首行）");
+          showToast("已向下填充（公式按相对引用平移）");
         } catch { /* ignore */ }
       }
     };
@@ -2141,6 +2295,9 @@ export default function App() {
     const calc = () => {
       try {
         const r = activeRange();
+        const ir = r?.getRange?.();
+        const area = ir ? (ir.endRow - ir.startRow + 1) * (ir.endColumn - ir.startColumn + 1) : 1;
+        if (area > 5000) { setSumInfo(null); return; } // 大选区不轮询求和，避免每 800ms 全量遍历
         // 公式格用 getValues 拿不到结果，改用显示值（与界面/Excel 一致）
         let vals: any = [];
         try { vals = r?.getDisplayValues?.() ?? []; } catch { vals = []; }
@@ -2175,18 +2332,20 @@ export default function App() {
   }, []);
 
   /* 快捷键 */
+  const onNewRef = useRef<() => void>(() => {});
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); doSave(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); onOpenRef.current?.(); }
+      if ((e.metaKey || e.ctrlKey) && (e.key === "n" || e.key === "N")) { e.preventDefault(); onNewRef.current?.(); }
       if (e.key === "Escape" && painterOn) { setPainterOn(false); painterRef.current = null; showToast("已取消格式刷"); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [doSave]);
+  }, [doSave, painterOn]);
 
   useEffect(() => {
-    document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · Xlsx`;
+    document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · 简表 SheetX`;
   }, [docs, activeKey, dirty]);
 
   const onOpen = async () => {
@@ -2255,17 +2414,30 @@ export default function App() {
   };
 
   const onSaveAs = async () => {
-    const snap = await getSnapshot();
-    if (!snap) return;
-    const r = await saveAsNew(snap, nameRef.current);
-    if (r?.kind === "saved") {
-      nameRef.current = r.name;
-      patchActive({ name: r.name, ref: r.ref, dirty: false });
-      await addRecent(r.name, r.ref); refreshRecents();
-      dirtyRef.current = false; setDirty(false); setStatus("已另存为");
-    } else if (r?.kind === "downloaded") {
-      setStatus("已下载");
-      showToast(`已下载 ${r.name}（浏览器不支持选择位置，去下载列表找）`);
+    const key = activeKeyRef.current;
+    const doc = docsRef.current.find((d) => d.key === key);
+    if (!doc || saveLocksRef.current.has(key)) return;
+    saveLocksRef.current.add(key);
+    try {
+      const snap = await getSnapshot();
+      if (!snap) { showToast("另存为失败：无法读取当前工作簿"); return; }
+      const r = await saveAsNew(snap, doc.name);
+      if (r?.kind === "saved") {
+        patchDoc(key, { name: r.name, ref: r.ref, dirty: false });
+        if (key === activeKeyRef.current) {
+          nameRef.current = r.name;
+          dirtyRef.current = false; setDirty(false); setStatus("已另存为");
+        }
+        await addRecent(r.name, r.ref); refreshRecents();
+        clearBackup().catch(() => {});
+      } else if (r?.kind === "downloaded") {
+        setStatus("已下载");
+        showToast(`已下载 ${r.name}（浏览器不支持选择位置，去下载列表找）`);
+      }
+    } catch (e: any) {
+      showToast("另存为失败：" + (e?.message ?? e));
+    } finally {
+      saveLocksRef.current.delete(key);
     }
   };
 
@@ -2276,6 +2448,7 @@ export default function App() {
     syncDocs([...docsRef.current, doc]);
     applyDoc(doc);
   };
+  onNewRef.current = onNew;
 
   const onText2Num = () => {
     const { changed } = textToNumbers();
@@ -2293,8 +2466,8 @@ export default function App() {
     }
   };
 
-  const onSort = (dir: "asc" | "desc") => {
-    const r = sortSelection(dir);
+  const onSort = async (dir: "asc" | "desc") => {
+    const r = await sortSelection(dir);
     if (r.message) showToast(r.message);
     else if (r.sorted) {
       dirtyRef.current = true; setDirty(true); setStatus("未保存");
@@ -2410,7 +2583,7 @@ export default function App() {
           }}
         >
           <span className="logo-badge">X</span>
-          <span className="logo-name">Xlsx</span>
+          <span className="logo-name">SheetX</span>
         </button>
         <div className="doc-tabs">
           {docs.map((d) => (
@@ -2443,7 +2616,7 @@ export default function App() {
       </div>
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
-      {has("formatbar") && <div className="formatbar actionbar">
+      <div className="formatbar actionbar">
         {has("new") && <button className="icon-btn" title="新建（⌘N）" onClick={onNew}><Icon name="new" /></button>}
         {has("open") && <button className="icon-btn" title="打开 xlsx / csv（⌘O）" onClick={onOpen}><Icon name="open" /></button>}
         {has("save") && <button className="icon-btn" title="保存（⌘S）" onClick={() => doSave()}><Icon name="save" /></button>}
@@ -2469,8 +2642,8 @@ export default function App() {
         )}
         {has("sort") && (
           <>
-            <button className="icon-btn" title="按活动列升序排序" onClick={() => onSort("asc")}><Icon name="asc" /></button>
-            <button className="icon-btn" title="按活动列降序排序" onClick={() => onSort("desc")}><Icon name="desc" /></button>
+            <button className="icon-btn" title="按活动列升序排序" onClick={() => void onSort("asc")}><Icon name="asc" /></button>
+            <button className="icon-btn" title="按活动列降序排序" onClick={() => void onSort("desc")}><Icon name="desc" /></button>
           </>
         )}
         {has("summary") && (
@@ -2488,6 +2661,7 @@ export default function App() {
             onMouseEnter={(e) => openPop("dateTools", e.currentTarget)}
             onClick={(e) => (pop?.kind === "dateTools" ? closePop() : openPop("dateTools", e.currentTarget))}><Icon name="calendar" /></button>
         )}
+        {has("formatbar") && (<>
         <span className="sep" />
         <select className="fb-select fb-font" title="字体" value={fmt.fontFamily}
           onChange={(e) => { applyFont(e.target.value); setFmt((p) => ({ ...p, fontFamily: e.target.value })); }}>
@@ -2537,6 +2711,7 @@ export default function App() {
           onClick={(e) => (pop?.kind === "numfmt" ? closePop() : openPop("numfmt", e.currentTarget))}>
           <span className="fb-numfmt-icon">0.0</span>
         </button>
+        </>)}
         {has("freeze") && (
           <button className="fb-btn" title="冻结行/列"
             onMouseEnter={(e) => openPop("freeze", e.currentTarget)}
@@ -2558,7 +2733,7 @@ export default function App() {
         {has("search") && (
           <button className="fb-btn" title="查找：按内容或公式查找，可生成结果表" onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
         )}
-      </div>}
+      </div>
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
       <div className={"formulabar" + (formulaExpanded ? " expanded" : "")}>
@@ -3142,9 +3317,9 @@ export default function App() {
           <div className="popover-title">数据分组</div>
           <button className="popover-item" onClick={() => createGroup("row")}>新建行分组（选中行）</button>
           <button className="popover-item" onClick={() => createGroup("col")}>新建列分组（选中列）</button>
-          {groupsOf().length > 0 && <button className="popover-item" onClick={expandAllGroups}>展开全部分组</button>}
-          {groupsOf().length > 0 && <div className="popover-title">分组列表</div>}
-          {groupsOf().map((g) => (
+          {groupsForActiveSheet().length > 0 && <button className="popover-item" onClick={expandAllGroups}>展开当前表分组</button>}
+          {groupsForActiveSheet().length > 0 && <div className="popover-title">分组列表</div>}
+          {groupsForActiveSheet().map((g) => (
             <div key={g.id} className="group-row">
               <button className="popover-item group-toggle" onClick={() => toggleGroup(g.id)}>
                 {g.collapsed ? "▸" : "▾"} {g.label}{g.collapsed ? "（已折叠）" : ""}
