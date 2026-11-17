@@ -785,9 +785,9 @@ export default function App() {
       let name = "目录";
       let n = 1;
       while (wb.getSheetByName?.(name)) { name = `目录_${n}`; n++; }
-      const target = wb.create(name, Math.max(sheets.length + 8, 20), 5);
-      const header = ["序号", "工作表", "链接", "状态", "数据行数"];
-      target.getRange(0, 0, 1, 5).setValues([header]);
+      const target = wb.create(name, Math.max(sheets.length + 8, 20), 6);
+      const header = ["序号", "工作表", "链接", "状态", "数据行数", "数据列"];
+      target.getRange(0, 0, 1, 6).setValues([header]);
       const rows: any[][] = sheets.map((s: any, i: number) => [
         i + 1,
         s.getSheetName(),
@@ -798,15 +798,20 @@ export default function App() {
           const first = String(s.getRange?.(0, 0)?.getDisplayValue?.() ?? "");
           return lr === 0 && !first ? 0 : lr + 1;
         })(),
+        (() => {
+          const lc = Number(s.getLastColumn?.() ?? 0);
+          const first = String(s.getRange?.(0, 0)?.getDisplayValue?.() ?? "");
+          return lc === 0 && !first ? 0 : lc + 1;
+        })(),
       ]);
-      if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
+      if (rows.length) target.getRange(1, 0, rows.length, 6).setValues(rows);
       // 链接列：Excel 可点击的内部链接公式（Univer 内显示“打开”，点单元格也会跳转）
       sheets.forEach((s: any, i: number) => {
         const nm = String(s.getSheetName()).replace(/'/g, "''");
         target.getRange(i + 1, 2).setFormula(`=HYPERLINK("#'${nm}'!A1","打开")`);
       });
       try {
-        const head = target.getRange(0, 0, 1, 5);
+        const head = target.getRange(0, 0, 1, 6);
         head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
         target.setFrozenRows?.(1);
         target.setColumnWidth?.(0, 60);
@@ -814,6 +819,7 @@ export default function App() {
         target.setColumnWidth?.(2, 80);
         target.setColumnWidth?.(3, 80);
         target.setColumnWidth?.(4, 100);
+        target.setColumnWidth?.(5, 90);
         target.getRange(1, 2, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
         target.getRange(1, 0, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
         target.getRange(1, 2, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
@@ -821,6 +827,11 @@ export default function App() {
       const map: Record<number, string> = {};
       sheets.forEach((s: any, i: number) => { map[i + 1] = s.getSheetId(); });
       tocRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
+      try {
+        await api.executeCommand("sheet.command.set-worksheet-order", {
+          unitId: wb.getId(), subUnitId: target.getSheetId(), order: 0,
+        });
+      } catch { /* ignore */ }
       await wb.setActiveSheet(target);
       showToast(`已生成目录：${sheets.length} 个工作表`);
     } catch (e) {

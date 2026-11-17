@@ -1397,7 +1397,7 @@ try:
       [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('一键生成目录'))?.click();
       await new Promise(r => setTimeout(r, 1200));
       const toc = wb.getActiveSheet();
-      const out = { name: toc.getSheetName(), grid: toc.getRange(0, 0, Math.max(toc.getLastRow() + 1, 5), 5).getDisplayValues(), formula: toc.getRange(1, 2).getFormula?.() };
+      const out = { name: toc.getSheetName(), grid: toc.getRange(0, 0, Math.max(toc.getLastRow() + 1, 5), 6).getDisplayValues(), formula: toc.getRange(1, 2).getFormula?.(), firstSheet: wb.getSheets()[0]?.getSheetName() };
       // 点链接列跳转
       const targetName = String(out.grid[1][1]);
       toc.setActiveRange(toc.getRange(1, 2));
@@ -1417,7 +1417,8 @@ try:
       out.lastSheet = wb.getSheets().slice(-1)[0].getSheetName();
       return out;
     })()""")
-    check(r.get("name") == "目录" and r["grid"][0] == ["序号", "工作表", "链接", "状态", "数据行数"], f"目录表头: {r.get('grid', [None])[0]}")
+    check(r.get("name") == "目录" and r["grid"][0] == ["序号", "工作表", "链接", "状态", "数据行数", "数据列"], f"目录表头: {r.get('grid', [None])[0]}")
+    check(r.get("firstSheet") == "目录", f"目录排在最前: {r.get('firstSheet')}")
     check("HYPERLINK" in str(r.get("formula")) and "打开" in str(r["grid"][1][2]), f"目录链接公式: {r.get('formula')}")
     check(any(x[1] == "目录测试A" for x in r.get("grid") or []), f"目录列出工作表: {[x[1] for x in (r.get('grid') or [])]}")
     check(r.get("jumped") == r.get("targetName"), f"点击链接跳转: {r.get('jumped')} / {r.get('targetName')}")
@@ -1445,6 +1446,8 @@ try:
       out.left = s.getScrollState().sheetViewStartColumn;
       document.querySelector('.nav-tri.right')?.click(); await new Promise(r => setTimeout(r, 450));
       out.right = s.getScrollState().sheetViewStartColumn;
+      out.firstExpected = wb.getSheets()[0]?.getSheetName();
+      out.lastExpected = wb.getSheets().slice(-1)[0]?.getSheetName();
       document.querySelector('.edge-nav-btn[title="跳到最后一个工作表"]')?.click(); await new Promise(r => setTimeout(r, 400));
       out.lastSheet = wb.getActiveSheet().getSheetName();
       document.querySelector('.edge-nav-btn[title="跳到第一个工作表"]')?.click(); await new Promise(r => setTimeout(r, 400));
@@ -1460,8 +1463,8 @@ try:
     check(r.get("up") == 0, f"三角▲跳到顶部: {r.get('up')}")
     check(isinstance(r.get("down"), (int, float)) and r["down"] >= 70, f"三角▼跳到底部: {r.get('down')}")
     check(r.get("left") == 0 and isinstance(r.get("right"), (int, float)) and r["right"] >= 20, f"三角◀▶跳到左右边缘: {r.get('left')} / {r.get('right')}")
-    check(r.get("lastSheet") == "三角测试" and r.get("firstSheet") == "Sheet1", f"首末表按钮: {r.get('firstSheet')} / {r.get('lastSheet')}")
-    check(r.get("nextSheet") == r.get("secondSheet") and r.get("prevSheet") == "Sheet1", f"前后表按钮: {r.get('prevSheet')} / {r.get('nextSheet')} (期望 {r.get('secondSheet')})")
+    check(r.get("lastSheet") == r.get("lastExpected") and r.get("firstSheet") == r.get("firstExpected"), f"首末表按钮: {r.get('firstSheet')} / {r.get('lastSheet')} (期望 {r.get('firstExpected')} / {r.get('lastExpected')})")
+    check(r.get("nextSheet") == r.get("secondSheet") and r.get("prevSheet") == r.get("firstExpected"), f"前后表按钮: {r.get('prevSheet')} / {r.get('nextSheet')} (期望 {r.get('firstExpected')} / {r.get('secondSheet')})")
 
     # 15.30 状态栏求和：公式单元格按显示值参与求和
     r = evalexpr("""(async () => {
