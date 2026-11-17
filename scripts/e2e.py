@@ -1678,6 +1678,46 @@ try:
     check(len(r.get("labels") or []) == 5, f"设置包含新增功能项: {r.get('labels')}")
     check(not r.get("hidden", {}).get("ball") and r["hidden"].get("edge") == 0, f"设置可关闭悬浮球/右侧按钮: {r.get('hidden')}")
 
+    # 15.35 日期提取：年 / 年月，右侧插入 / 最后一列，非日期提示
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('日期提取测试', 50, 20);
+      s.getRange(0, 0, 4, 2).setValues([['日期', '原有列'], ['2026-01-15', 'a'], ['2026/02/20', 'b'], ['2026年3月5日', 'c']]);
+      await new Promise(r2 => setTimeout(r2, 400));
+      s.setActiveRange(s.getRange(0, 0, 4, 1));
+      await new Promise(r2 => setTimeout(r2, 250));
+      const btn = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('日期提取'));
+      btn?.click();
+      await new Promise(r2 => setTimeout(r2, 350));
+      const out = { items: [...document.querySelectorAll('.popover-item')].map(e => e.textContent) };
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年（YYYY）· 右侧'))?.click();
+      await new Promise(r2 => setTimeout(r2, 700));
+      out.grid = s.getRange(0, 0, 2, 3).getDisplayValues();
+      // 年月追加最后一列
+      s.setActiveRange(s.getRange(0, 0, 4, 1));
+      await new Promise(r2 => setTimeout(r2, 200));
+      btn?.click(); await new Promise(r2 => setTimeout(r2, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年月（yyyyMM）· 最后一列'))?.click();
+      await new Promise(r2 => setTimeout(r2, 700));
+      out.last = s.getRange(0, 3, 2, 1).getDisplayValues();
+      // 非日期提示
+      s.getRange(0, 5, 3, 1).setValues([['备注'], ['abc'], ['2026-01-01']]);
+      s.setActiveRange(s.getRange(0, 5, 3, 1));
+      await new Promise(r2 => setTimeout(r2, 300));
+      const beforeCols = s.getMaxColumns();
+      btn?.click(); await new Promise(r2 => setTimeout(r2, 300));
+      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年（YYYY）· 右侧'))?.click();
+      await new Promise(r2 => setTimeout(r2, 500));
+      out.toast = document.querySelector('.toast')?.textContent ?? '';
+      out.cols = s.getMaxColumns();
+      out.beforeCols = beforeCols;
+      return out;
+    })()""")
+    check(len(r.get("items") or []) == 4, f"日期提取选项: {r.get('items')}")
+    check(r.get("grid") and r["grid"][0][:2] == ["日期", "日期（年）"], f"年份右侧新列表头: {r.get('grid')}")
+    check(r.get("grid") and r["grid"][1][1] == "2026", f"年份提取值: {r.get('grid')}")
+    check(r.get("last") and r["last"][0][0] == "日期（年月）" and r["last"][1][0] == "202601", f"年月追加最后一列: {r.get('last')}")
+    check("不是有效日期" in str(r.get("toast")), f"非日期提示: {r.get('toast')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

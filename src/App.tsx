@@ -502,6 +502,9 @@ const ICONS: Record<string, ReactElement> = {
   sheets: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="3" y1="9" x2="21" y2="9" /><rect x="6" y="12" width="5" height="5" rx="1" /><rect x="13" y="12" width="5" height="5" rx="1" /></svg>
   ),
+  calendar: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2" /><line x1="3" y1="10" x2="21" y2="10" /><line x1="8" y1="3" x2="8" y2="7" /><line x1="16" y1="3" x2="16" y2="7" /><line x1="8" y1="14" x2="10" y2="14" /></svg>
+  ),
   minimal: (
     <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1" /><line x1="4" y1="14" x2="20" y2="14" /><line x1="4" y1="18" x2="14" y2="18" /></svg>
   ),
@@ -556,6 +559,7 @@ const FEATURE_GROUPS = [
       { key: "group", label: "数据分组（折叠/展开）" },
       { key: "text2num", label: "文本转数值" },
       { key: "sort", label: "升序 / 降序" },
+      { key: "dateTools", label: "日期提取（年 / 年月）" },
       { key: "summary", label: "汇总表" },
       { key: "toc", label: "一键生成目录" },
       { key: "search", label: "查找（内容/公式）" },
@@ -611,6 +615,56 @@ interface SearchHit {
   docKey: string; docName: string; sheetId: string; sheetName: string;
   row: number; col: number; addr: string; value: string; formula?: string;
 }
+function parseDateCell(v: any): Date | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === "number") {
+    // Excel 序列日期（约 1900-2099）
+    if (v >= 20000 && v < 80000) {
+      const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const s = String(v);
+    if (/^\d{8}$/.test(s)) {
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6)), d = Number(s.slice(6, 8));
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31) return new Date(y, m - 1, d);
+    }
+    if (/^\d{6}$/.test(s)) {
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6));
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12) return new Date(y, m - 1, 1);
+    }
+    if (/^\d{4}$/.test(s)) {
+      const y = Number(s);
+      if (y >= 1900 && y <= 2999) return new Date(y, 0, 1);
+    }
+    return null;
+  }
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!t) return null;
+    let m = t.match(/^(\d{4})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?)?$/);
+    if (!m) m = t.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) {
+      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3] ?? 1);
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) return new Date(y, mo - 1, d);
+      return null;
+    }
+    if (/^\d{6}$/.test(t)) {
+      const y = Number(t.slice(0, 4)), mo = Number(t.slice(4, 6));
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12) return new Date(y, mo - 1, 1);
+      return null;
+    }
+    if (/^\d{4}$/.test(t)) {
+      const y = Number(t);
+      return y >= 1900 && y <= 2999 ? new Date(y, 0, 1) : null;
+    }
+    const ts = Date.parse(t);
+    if (!isNaN(ts)) return new Date(ts);
+    return null;
+  }
+  return null;
+}
+
 function cellText(v: any): string {
   if (v === null || v === undefined) return "";
   if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
@@ -681,7 +735,7 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const [autoSave, setAutoSave] = useState(canWriteBack);
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets";
+  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets" | "dateTools";
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => { setPop(null); setSheetSel([]); };
@@ -786,6 +840,67 @@ export default function App() {
   const resetFeatures = () => {
     setFeatures({ ...ALL_ON });
     localStorage.removeItem("sheetx.features");
+  };
+
+  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end") => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      if (!sheet) return;
+      const rng = sheet.getSelection?.()?.getActiveRange?.();
+      if (!rng) { showToast("请先选中日期列"); return; }
+      const values: any[][] = rng.getValues?.() ?? [];
+      if (!values.length) { showToast("请先选中日期列"); return; }
+      const startRow = rng.getRow();
+      const startCol = rng.getColumn();
+      const rawOf = (cell: any) => (cell && typeof cell === "object" ? cell.v : cell);
+      const raws = values.map((row) => rawOf(row[0]));
+      const parsed = raws.map(parseDateCell);
+      const hasHeader = parsed[0] === null && String(raws[0] ?? "").trim() !== "" && parsed.slice(1).some(Boolean);
+      const dataStart = hasHeader ? 1 : 0;
+      let dateCount = 0;
+      for (let i = dataStart; i < raws.length; i++) {
+        const raw = raws[i];
+        const empty = raw === null || raw === undefined || String(raw).trim() === "";
+        if (empty) continue;
+        if (!parsed[i]) {
+          showToast(`第 ${startRow + i + 1} 行不是有效日期`);
+          return;
+        }
+        dateCount++;
+      }
+      if (!dateCount) { showToast("所选列不是有效日期"); return; }
+      // 插入/定位目标列
+      let targetCol: number;
+      if (pos === "right") {
+        try { sheet.insertColumnAfter?.(startCol); } catch { /* ignore */ }
+        targetCol = startCol + 1;
+      } else {
+        const last = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
+        targetCol = last + 1;
+        if (targetCol >= Number(sheet.getMaxColumns?.() ?? 26)) {
+          try { sheet.insertColumnAfter?.(last); } catch { /* ignore */ }
+          targetCol = last + 1;
+        }
+      }
+      const label = format === "year" ? "（年）" : "（年月）";
+      const outRows: any[][] = [];
+      if (hasHeader) outRows.push([`${String(raws[0] ?? "日期").trim() || "日期"}${label}`]);
+      for (let i = dataStart; i < raws.length; i++) {
+        const d = parsed[i];
+        const raw = raws[i];
+        if (!d) { outRows.push([""]); continue; }
+        if (raw === null || raw === undefined || String(raw).trim() === "") { outRows.push([""]); continue; }
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        outRows.push([format === "year" ? String(y) : `${y}${m}`]);
+      }
+      const target = sheet.getRange(startRow, targetCol, outRows.length, 1);
+      target.setValues(outRows);
+      try { target.setNumberFormat?.("@"); } catch { /* ignore */ }
+      showToast(`已生成 ${dateCount} 个${format === "year" ? "年份" : "年月"}${pos === "right" ? "（右侧新列）" : "（最后一列）"}`);
+    } catch (e) {
+      showToast("日期提取失败：" + String(e));
+    }
   };
 
   const buildToc = async () => {
@@ -2368,6 +2483,11 @@ export default function App() {
             onMouseEnter={(e) => openPop("dataTools", e.currentTarget)}
             onClick={(e) => (pop?.kind === "dataTools" ? closePop() : openPop("dataTools", e.currentTarget))}><Icon name="tools" /></button>
         )}
+        {has("dateTools") && (
+          <button className="icon-btn" title="日期提取：选中日期列，生成年份 / 年月新列"
+            onMouseEnter={(e) => openPop("dateTools", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "dateTools" ? closePop() : openPop("dateTools", e.currentTarget))}><Icon name="calendar" /></button>
+        )}
         <span className="sep" />
         <select className="fb-select fb-font" title="字体" value={fmt.fontFamily}
           onChange={(e) => { applyFont(e.target.value); setFmt((p) => ({ ...p, fontFamily: e.target.value })); }}>
@@ -2957,6 +3077,17 @@ export default function App() {
           <button className="popover-item" onClick={() => freeze("colHere")}>冻结到当前列</button>
           <button className="popover-item" onClick={() => freeze("bothHere")}>冻结到当前行和列</button>
           <button className="popover-item" onClick={() => freeze("none")}>取消冻结</button>
+        </Popover>
+      )}
+
+      {pop && pop.kind === "dateTools" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={240}>
+          <div className="popover-title">日期列提取</div>
+          <button className="popover-item" onClick={() => { extractDateColumn("year", "right"); closePop(); }}>年（YYYY）· 右侧新列</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("ym", "right"); closePop(); }}>年月（yyyyMM）· 右侧新列</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("year", "end"); closePop(); }}>年（YYYY）· 最后一列</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("ym", "end"); closePop(); }}>年月（yyyyMM）· 最后一列</button>
+          <div className="popover-hint">先选中整列日期（可含表头）；非日期会提示无效。</div>
         </Popover>
       )}
 
