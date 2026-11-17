@@ -1,7 +1,7 @@
 // xlsx 图表解析（只读模型）：drawing 锚点 + chart XML 系列/分类/数值。
 // 渲染用 ECharts；保存时保留原始 drawing/chart 部件（见 convert.ts 的 reattachCharts）。
 import JSZip from "jszip";
-import { appendAnchor, buildChartAnchor, buildChartXml, buildDrawingRoot, drawingPrefix } from "./chartWrite";
+import { appendAnchor, buildChartAnchor, buildChartXml, buildDrawingRoot, drawingPrefix, patchDrawingAnchors } from "./chartWrite";
 
 export interface ChartSeriesModel {
   name: string;
@@ -47,6 +47,7 @@ export interface ChartModel {
   range?: ChartRange;
   rawPath?: string;
   edited?: boolean;
+  anchorMoved?: boolean;
   style?: ChartStyle;
 }
 export interface ChartDrawingRaw {
@@ -507,7 +508,7 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
 
     const drawingPath = `xl/drawings/drawing${drawingNo++}.xml`;
     const drawRelsPath = drawingPath.replace(/^xl\/drawings\//, "xl/drawings/_rels/") + ".rels";
-    let drawXml = raw?.drawingXml ?? buildDrawingRoot();
+    let drawXml = raw ? patchDrawingAnchors(raw.drawingXml, raw.drawingRelsXml ?? "", snapshot?.__charts ?? []) : buildDrawingRoot();
     const prefix = drawingPrefix(drawXml);
     let drawRels = raw?.drawingRelsXml ?? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
     const usedRels = new Set([...drawRels.matchAll(/\bId="([^"]+)"/g)].map((m) => m[1]));

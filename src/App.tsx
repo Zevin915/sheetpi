@@ -3053,7 +3053,19 @@ export default function App() {
           }}
         />
         <ImageOverlay images={imagesRef.current[activeKey] ?? []} version={chartVersion} />
-        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} onEdit={openEditChart} onDelete={(id) => {
+        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} onEdit={openEditChart} onMove={(id, dc, dr) => {
+          const list = chartsRef.current[activeKey] ?? [];
+          const old = list.find((c) => c.id === id);
+          if (!old || (!dc && !dr)) return;
+          const col = Math.max(0, old.anchor.col + dc);
+          const row = Math.max(0, old.anchor.row + dr);
+          if (col === old.anchor.col && row === old.anchor.row) return;
+          chartsRef.current[activeKey] = list.map((c) => c.id === id
+            ? { ...c, anchor: { ...c.anchor, col, row }, anchorMoved: true }
+            : c);
+          setChartVersion((v) => v + 1);
+          markUserEdited();
+        }} onDelete={(id) => {
           chartsRef.current[activeKey] = (chartsRef.current[activeKey] ?? []).filter((c) => c.id !== id);
           setChartVersion((v) => v + 1);
           markUserEdited();

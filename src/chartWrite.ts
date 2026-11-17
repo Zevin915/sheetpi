@@ -95,6 +95,47 @@ export function buildChartAnchor(model: ChartModel, rid: string, id: number, pre
     `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></${p}graphicFrame><${p}clientData/></${p}oneCellAnchor>`;
 }
 
+/** 导入图表移动后，把新锚点写回原始 drawing XML（保留图片和其他图表）。 */
+export function patchDrawingAnchors(xml: string, relsXml: string, models: ChartModel[]): string {
+  const rels = new Map<string, string>();
+  for (const m of relsXml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+    const id = m[0].match(/\bId="([^"]+)"/)?.[1];
+    const target = m[0].match(/\bTarget="([^"]+)"/)?.[1];
+    if (id && target && /\bType="[^"]*\/chart"/.test(m[0])) {
+      rels.set(id, target.startsWith("/") ? target.slice(1) : target.startsWith("xl/") ? target : target.startsWith("../") ? `xl/${target.slice(3)}` : `xl/${target}`);
+    }
+  }
+  const byPath = new Map<string, ChartModel>();
+  for (const m of models) if (m.anchorMoved && m.rawPath) byPath.set(m.rawPath, m);
+  if (!byPath.size) return xml;
+  let out = xml;
+  for (const tag of ["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"]) {
+    const re = new RegExp(`<(?:xdr:)?${tag}\\b[\\s\\S]*?<\\/(?:xdr:)?${tag}>`, "g");
+    out = out.replace(re, (block) => {
+      const rid = block.match(/<c:chart\b[^>]*r:id="([^"]+)"/)?.[1] ?? block.match(/<chart\b[^>]*r:id="([^"]+)"/)?.[1];
+      const path = rid ? rels.get(rid) : undefined;
+      const model = path ? byPath.get(path) : undefined;
+      if (!model) return block;
+      const from = block.match(/<(?:[a-z]+:)?from>([\s\S]*?)<\/(?:[a-z]+:)?from>/)?.[1];
+      if (!from) return block;
+      const oldCol = Number(from.match(/<(?:[a-z]+:)?col>(\d+)<\/(?:[a-z]+:)?col>/)?.[1] ?? 0);
+      const oldRow = Number(from.match(/<(?:[a-z]+:)?row>(\d+)<\/(?:[a-z]+:)?row>/)?.[1] ?? 0);
+      const dCol = model.anchor.col - oldCol, dRow = model.anchor.row - oldRow;
+      let b = block.replace(/(<(?:[a-z]+:)?from>[\s\S]*?<(?:[a-z]+:)?col>)(\d+)(<\/(?:[a-z]+:)?col>)/, `$1${model.anchor.col}$3`);
+      b = b.replace(/(<(?:[a-z]+:)?from>[\s\S]*?<(?:[a-z]+:)?row>)(\d+)(<\/(?:[a-z]+:)?row>)/, `$1${model.anchor.row}$3`);
+      const to = b.match(/<(?:[a-z]+:)?to>([\s\S]*?)<\/(?:[a-z]+:)?to>/)?.[1];
+      if (to) {
+        const toCol = Number(to.match(/<(?:[a-z]+:)?col>(\d+)<\/(?:[a-z]+:)?col>/)?.[1] ?? 0);
+        const toRow = Number(to.match(/<(?:[a-z]+:)?row>(\d+)<\/(?:[a-z]+:)?row>/)?.[1] ?? 0);
+        b = b.replace(/(<(?:[a-z]+:)?to>[\s\S]*?<(?:[a-z]+:)?col>)(\d+)(<\/(?:[a-z]+:)?col>)/, `$1${toCol + dCol}$3`);
+        b = b.replace(/(<(?:[a-z]+:)?to>[\s\S]*?<(?:[a-z]+:)?row>)(\d+)(<\/(?:[a-z]+:)?row>)/, `$1${toRow + dRow}$3`);
+      }
+      return b;
+    });
+  }
+  return out;
+}
+
 export function buildDrawingRoot(): string {
   return `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"></xdr:wsDr>`;
 }
