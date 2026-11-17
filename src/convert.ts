@@ -2,7 +2,7 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { shiftFormula } from "./formula";
-import { parseXlsxCharts, reattachCharts } from "./charts";
+import { parseXlsxCharts, parseChartSheets, reattachChartSheets, reattachCharts } from "./charts";
 
 import type { Worksheet } from "exceljs";
 
@@ -367,6 +367,10 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       result.__chartRaw = [];
     }
   }
+  try {
+    const chartSheets = await parseChartSheets(buffer);
+    if (chartSheets.length) result.__chartsheets = chartSheets;
+  } catch { /* ignore */ }
   // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
   const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));
   const linkMap = await readHyperlinks(buffer);
@@ -632,6 +636,42 @@ function buildStyle(
 async function stripChartDrawings(buffer: ArrayBuffer): Promise<{ buffer: ArrayBuffer; hasCharts: boolean }> {
   const zip = await JSZip.loadAsync(buffer);
   let changed = false;
+
+  // ExcelJS 不支持 chartsheet，且其 drawing 会触发同样的 anchors 崩溃。
+  // 先把 chartsheet 从临时副本的 workbook/rels/content-types 中摘掉，保证数据表能打开；
+  // chartsheet 本身暂不做 UI 展示（见 README 已知边界）。
+  const wbPath = "xl/workbook.xml";
+  const wbRelsPath = "xl/_rels/workbook.xml.rels";
+  let wbXml = await zip.file(wbPath)?.async("string");
+  let wbRels = await zip.file(wbRelsPath)?.async("string");
+  if (wbXml && wbRels) {
+    const csRids = new Set<string>();
+    for (const m of wbRels.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+      if ((m[0].match(/\bType="([^"]+)"/)?.[1] ?? "").endsWith("/chartsheet")) {
+        const id = m[0].match(/\bId="([^"]+)"/)?.[1];
+        if (id) csRids.add(id);
+      }
+    }
+    if (csRids.size) {
+      for (const rid of csRids) {
+        wbXml = wbXml!.replace(new RegExp(`<sheet\\b[^>]*\\br:id="${rid}"[^>]*\\/>`, "g"), "");
+        wbRels = wbRels!.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${rid}"[^>]*\\/>`, "g"), "");
+      }
+      zip.file(wbPath, wbXml);
+      zip.file(wbRelsPath, wbRels);
+      for (const key of Object.keys(zip.files)) {
+        if (/^xl\/chartsheets\//.test(key)) zip.remove(key);
+      }
+      const ctPath = "[Content_Types].xml";
+      let ct = await zip.file(ctPath)?.async("string");
+      if (ct) {
+        ct = ct.replace(/<Override\b[^>]*PartName="\/xl\/chartsheets\/[^"]*"[^>]*\/>/g, "");
+        zip.file(ctPath, ct);
+      }
+      changed = true;
+    }
+  }
+
   const sheetFiles = Object.keys(zip.files).filter((n) => /^xl\/worksheets\/sheet[^/]+\.xml$/.test(n));
   for (const sheetPath of sheetFiles) {
     const sheetXml = await zip.file(sheetPath)?.async("string");
@@ -647,7 +687,8 @@ async function stripChartDrawings(buffer: ArrayBuffer): Promise<{ buffer: ArrayB
     if (!id || !target) continue;
     const drawingPath = target.startsWith("/") ? target.slice(1) : target.startsWith("xl/") ? target : `xl/${target}`;
     const drawingXml = await zip.file(drawingPath)?.async("string");
-    if (!drawingXml || !/<(?:c:)?chart\b/.test(drawingXml)) continue;
+    if (!drawingXml) continue;
+    // 所有 drawing 都交给 charts.ts 自行解析（图表和图片），ExcelJS 只处理单元格
     zip.file(sheetPath, sheetXml.replace(/<drawing\b[^>]*\/?>/g, ""));
     const nextRels = relsXml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${id}"[^>]*\\/?>`, "g"), "");
     zip.file(relPath, nextRels);
@@ -657,7 +698,7 @@ async function stripChartDrawings(buffer: ArrayBuffer): Promise<{ buffer: ArrayB
   // ExcelJS 仍可能从 content-types 扫到孤立 drawing 并崩：图表文件先移除 chart/drawing 部件，
   // 原始部件由 parseXlsxCharts 从原 buffer 读取，保存时再回填。
   for (const key of Object.keys(zip.files)) {
-    if (/^xl\/(drawings|charts)\//.test(key)) zip.remove(key);
+    if (/^xl\/(drawings|charts|media)\//.test(key)) zip.remove(key);
   }
   const ctPath = "[Content_Types].xml";
   let ct = await zip.file(ctPath)?.async("string");
@@ -746,7 +787,8 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   }
   const out = await wb.xlsx.writeBuffer();
   const linked = await addInternalHyperlinks(snapshot, out as ArrayBuffer);
-  return await reattachCharts(snapshot, linked);
+  const charts = await reattachCharts(snapshot, linked);
+  return await reattachChartSheets(snapshot, charts);
 }
 
 function writeSheet(ws: Worksheet, sd: any, styles: any[]) {

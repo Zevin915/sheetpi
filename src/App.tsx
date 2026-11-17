@@ -13,6 +13,7 @@ import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
+import { CHART_PALETTES } from "./chartView";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
 
@@ -20,6 +21,20 @@ function blankName(existing: string[] = []) {
   let n = 1;
   while (existing.includes(`工作簿${n}.xlsx`)) n++;
   return `工作簿${n}.xlsx`;
+}
+
+function parseA1Range(text: string): { row: number; col: number; rows: number; cols: number } | null {
+  const m = text.trim().replace(/\$/g, "").replace(/^[^!]*!/, "").match(/^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/);
+  if (!m) return null;
+  const cv = (s: string) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const c0 = cv(m[1]), r0 = Number(m[2]) - 1;
+  const c1 = m[3] ? cv(m[3]) : c0, r1 = m[4] ? Number(m[4]) - 1 : r0;
+  if (c1 < c0 || r1 < r0) return null;
+  return { row: r0, col: c0, rows: r1 - r0 + 1, cols: c1 - c0 + 1 };
+}
+
+function rangeText(r: any): string {
+  return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
 }
 
 function colLetter(n: number): string {
@@ -813,6 +828,12 @@ export default function App() {
   const [chartHorizontal, setChartHorizontal] = useState(false);
   const [chartTitle, setChartTitle] = useState("图表");
   const [editingChartId, setEditingChartId] = useState<string | null>(null);
+  const [chartPalette, setChartPalette] = useState<keyof typeof CHART_PALETTES>("office");
+  const [chartLegend, setChartLegend] = useState<"right" | "bottom" | "top" | "none">("right");
+  const [chartDataLabels, setChartDataLabels] = useState(false);
+  const [chartAxisX, setChartAxisX] = useState("");
+  const [chartAxisY, setChartAxisY] = useState("");
+  const [chartRangeText, setChartRangeText] = useState("");
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
@@ -873,6 +894,7 @@ export default function App() {
   const chartsRef = useRef<Record<string, any[]>>({});
   const chartRawRef = useRef<Record<string, any[]>>({});
   const imagesRef = useRef<Record<string, any[]>>({});
+  const chartSheetsRef = useRef<Record<string, any[]>>({});
   const [showSearch, setShowSearch] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
@@ -1894,6 +1916,7 @@ export default function App() {
       snap.__charts = chartsRef.current[key] ?? [];
       snap.__chartRaw = chartRawRef.current[key] ?? [];
       snap.__images = imagesRef.current[key] ?? [];
+      snap.__chartsheets = chartSheetsRef.current[key] ?? [];
       return snap;
     } catch { return null; }
   }, []);
@@ -1921,6 +1944,10 @@ export default function App() {
     chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
     chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
     imagesRef.current[doc.key] = doc.snapshot?.__images ?? [];
+    chartSheetsRef.current[doc.key] = doc.snapshot?.__chartsheets ?? [];
+    if (doc.snapshot?.__chartsheets?.length) {
+      window.setTimeout(() => showToast(`检测到 ${doc.snapshot.__chartsheets.length} 个图表工作表；应用内暂不显示，保存会保留`), 900);
+    }
     setChartVersion((v) => v + 1);
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
     if (doc.snapshot?.__searchLinks) {
@@ -2598,15 +2625,35 @@ export default function App() {
         const list = chartsRef.current[activeKey] ?? [];
         const old = list.find((c) => c.id === editingChartId);
         if (!old) { showToast("图表已不存在"); setShowChart(false); return; }
+        if (!old.source || old.source === "imported") {
+          if (!old.series.every((s: any) => s.refs?.val)) { showToast("该图表没有可写回的数据引用，暂不能编辑"); return; }
+        }
         const typeFor = (i: number) =>
           chartKind === "pie" || chartKind === "doughnut" ? "pie" as const
           : chartKind === "line" || chartKind === "area" ? "line" as const
           : chartKind === "combo" && i > 0 ? "line" as const : "bar" as const;
+        let rebuilt: any = null;
+        if (chartRangeText.trim()) {
+          const rg = parseA1Range(chartRangeText);
+          if (!rg) { showToast("数据范围格式应为 A1:C5"); return; }
+          const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+          rebuilt = buildChartModel(sheet, {
+            kind: chartKind,
+            grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
+            horizontal: chartKind === "bar" ? chartHorizontal : false,
+            title: chartTitle.trim() || "图表",
+            range: rg,
+          });
+          if (!rebuilt) { showToast("数据范围内没有可用数据"); return; }
+        }
         const updated = {
           ...old, title: chartTitle.trim() || "图表", kind: chartKind,
           horizontal: chartKind === "bar" ? chartHorizontal : false,
           grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
-          series: old.series.map((s: any, i: number) => ({ ...s, type: typeFor(i), horizontal: chartKind === "bar" ? chartHorizontal : false })),
+          series: rebuilt ? rebuilt.series : old.series.map((s: any, i: number) => ({ ...s, type: typeFor(i), horizontal: chartKind === "bar" ? chartHorizontal : false })),
+          range: rebuilt ? rebuilt.range : old.range,
+          style: { ...(old.style ?? {}), palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined },
+          edited: old.source === "imported" ? true : old.edited,
         };
         chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
         setChartVersion((v) => v + 1);
@@ -2617,6 +2664,7 @@ export default function App() {
         return;
       }
       if (!model) { showToast("请先选中至少两行/两列数据"); return; }
+      model.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
       chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
       setChartVersion((v) => v + 1);
       setShowChart(false);
@@ -2636,6 +2684,12 @@ export default function App() {
     setChartGrouping("clustered");
     setChartHorizontal(false);
     setChartTitle("图表");
+    setChartPalette("office");
+    setChartLegend("right");
+    setChartDataLabels(false);
+    setChartAxisX("");
+    setChartAxisY("");
+    setChartRangeText("");
     setShowChart(true);
   };
 
@@ -2645,6 +2699,12 @@ export default function App() {
     setChartGrouping(chart.grouping === "standard" ? "clustered" : chart.grouping || "clustered");
     setChartHorizontal(!!chart.horizontal);
     setChartTitle(chart.title || "图表");
+    setChartPalette((chart.style?.palette as any) ?? "office");
+    setChartLegend(chart.style?.legend ?? "right");
+    setChartDataLabels(!!chart.style?.dataLabels);
+    setChartAxisX(chart.style?.axisX ?? "");
+    setChartAxisY(chart.style?.axisY ?? "");
+    setChartRangeText(chart.range ? rangeText(chart.range) : "");
     setShowChart(true);
   };
 
@@ -3285,6 +3345,34 @@ export default function App() {
                 <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
                 横向条形图
               </label>
+            )}
+            <div className="chart-option-row">
+              <span className="chart-option-label">配色</span>
+              {Object.keys(CHART_PALETTES).map((k) => (
+                <button key={k} className={"seg-btn" + (chartPalette === k ? " on" : "")} onClick={() => setChartPalette(k as any)}>
+                  {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
+                </button>
+              ))}
+            </div>
+            <div className="chart-option-row">
+              <span className="chart-option-label">图例</span>
+              {([["right", "右"], ["bottom", "下"], ["top", "上"], ["none", "无"]] as const).map(([k, label]) => (
+                <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
+              ))}
+            </div>
+            <label className="chart-check">
+              <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
+              显示数据标签
+            </label>
+            <div className="chart-axis-row">
+              <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
+              <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
+            </div>
+            {editingChartId && chartRangeText && (
+              <div className="chart-range-row">
+                <span className="chart-option-label">数据范围</span>
+                <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)} placeholder="A1:C5" />
+              </div>
             )}
             <div className="modal-actions">
               <button onClick={() => { setShowChart(false); setEditingChartId(null); }}>取消</button>

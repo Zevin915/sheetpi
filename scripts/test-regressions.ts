@@ -161,6 +161,34 @@ async function testCharts() {
   assert(createdBack?.series?.length === 2 && createdBack?.series[0].values.join(",") === "100,120,90,150", "新建图表系列保留");
 }
 
+async function testChartStyleEdit() {
+  const b = readFileSync("scripts/fixtures/charts.xlsx");
+  const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  const snap: any = await xlsxToSnapshot(ab);
+  const m = snap.__charts[0];
+  m.title = "样式图";
+  m.kind = "line";
+  m.series.forEach((x: any) => { x.type = "line"; });
+  m.style = { palette: "warm", colors: ["#E76F51", "#F4A261"], legend: "bottom", dataLabels: true, axisX: "月份", axisY: "金额" };
+  m.edited = true;
+  const out = await snapshotToXlsx(snap);
+  const back: any = await xlsxToSnapshot(out);
+  const first = back.__charts?.[0];
+  assert(first?.title === "样式图" && first?.kind === "line", "导入图表编辑类型/标题");
+  assert(first?.style?.colors?.[0] === "#E76F51" && first?.style?.legend === "bottom", "导入图表编辑配色/图例");
+  assert(first?.style?.dataLabels === true && first?.style?.axisX === "月份", "图表数据标签/轴标题");
+}
+
+async function testChartSheet() {
+  const b = readFileSync("scripts/fixtures/chartsheet.xlsx");
+  const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  const snap: any = await xlsxToSnapshot(ab);
+  assert(snap.__chartsheets?.[0]?.name === "图表页", "chartsheet 导入不崩");
+  const out = await snapshotToXlsx(snap);
+  const back: any = await xlsxToSnapshot(out);
+  assert(back.__chartsheets?.[0]?.name === "图表页", "chartsheet 保存保留");
+}
+
 async function testMixedChartImage() {
   const b = readFileSync("scripts/fixtures/charts-image.xlsx");
   const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
@@ -272,6 +300,8 @@ async function main() {
   await testAutoFilter();
   await testImages();
   await testCharts();
+  await testChartStyleEdit();
+  await testChartSheet();
   await testMixedChartImage();
   await testConditionalFormatting();
   await testExtras();

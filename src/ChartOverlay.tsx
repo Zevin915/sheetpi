@@ -52,7 +52,7 @@ function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit }: {
   return (
     <div className="chart-box" style={{ left, top, width, height }} title={chart.title || "图表"}>
       <div ref={ref} className="chart-box-inner" />
-      {chart.source === "created" && <button className="chart-edit" title="编辑图表" onClick={() => onEdit(chart)}>✎</button>}
+      <button className="chart-edit" title="编辑图表" onClick={() => onEdit(chart)}>✎</button>
       {chart.source === "created" && <button className="chart-del" title="删除图表" onClick={() => onDelete(chart.id)}>×</button>}
     </div>
   );

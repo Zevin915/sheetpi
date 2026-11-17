@@ -29,50 +29,61 @@ function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): strin
   const catCol = r?.categoriesCol;
   const catFrom = catCol != null && r ? cellRef(model.sheetName, catCol, r.dataStartRow) : "";
   const nameFrom = r?.headerRow ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.startRow) : "";
-  const tx = nameFrom
-    ? `<c:tx><c:strRef><c:f>${esc(nameFrom)}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>`
+  const valRefText = s.refs?.val || (valFrom && valTo ? `${valFrom}:${valTo}` : "");
+  const catRefText = s.refs?.cat || (catFrom && r && catCol != null ? rangeRef(model.sheetName, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1) : "");
+  const nameRefText = s.refs?.name || nameFrom;
+  const tx = nameRefText
+    ? `<c:tx><c:strRef><c:f>${esc(nameRefText)}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>`
     : "";
-  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}` +
-    (catFrom && r && catCol != null ? `<c:cat><c:strRef><c:f>${esc(rangeRef(model.sheetName, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1))}</c:f>${cacheStr(s.categories)}</c:strRef></c:cat>` : "") +
-    `<c:val><c:numRef><c:f>${esc(valFrom && valTo ? `${valFrom}:${valTo}` : "")}</c:f>${cacheNum(s.values)}</c:numRef></c:val>` +
+  const color = model.style?.colors?.[index];
+  const fill = color ? `<c:spPr><a:solidFill><a:srgbClr val="${color.replace("#", "")}"/></a:solidFill></c:spPr>` : "";
+  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}` +
+    (catRefText ? `<c:cat><c:strRef><c:f>${esc(catRefText)}</c:f>${cacheStr(s.categories)}</c:strRef></c:cat>` : "") +
+    `<c:val><c:numRef><c:f>${esc(valRefText)}</c:f>${cacheNum(s.values)}</c:numRef></c:val>` +
     `<c:marker><c:symbol val="circle"/></c:marker></c:ser>`;
 }
 
+function dataLabelsXml(model: ChartModel): string {
+  return model.style?.dataLabels ? `<c:dLbls><c:showVal val="1"/></c:dLbls>` : "";
+}
+function axisTitle(text: string | undefined): string {
+  return text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx></c:title>` : "";
+}
 function titleXml(model: ChartModel): string {
   if (!model.title) return "";
   return `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>${esc(model.title)}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
 }
 function axesXml(model: ChartModel): string {
   const horizontal = model.horizontal;
-  return `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="100"/></c:catAx>` +
-    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/><c:crossAx val="10"/></c:valAx>`;
+  return `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="100"/>${axisTitle(model.style?.axisX)}</c:catAx>` +
+    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/><c:crossAx val="10"/>${axisTitle(model.style?.axisY)}</c:valAx>`;
 }
 function plotXml(model: ChartModel): string {
   if (model.kind === "pie" || model.kind === "doughnut") {
     const s = seriesXml(model, model.series[0], 0);
     const tag = model.kind === "doughnut" ? "doughnutChart" : "pieChart";
-    return `<c:${tag}><c:varyColors val="1"/>${s}${model.kind === "doughnut" ? '<c:holeSize val="50"/>' : '<c:firstSliceAng val="0"/>'}</c:${tag}>`;
+    return `<c:${tag}><c:varyColors val="1"/>${s}${dataLabelsXml(model)}${model.kind === "doughnut" ? '<c:holeSize val="50"/>' : '<c:firstSliceAng val="0"/>'}</c:${tag}>`;
   }
   const grouping = model.grouping || "clustered";
   const bars = model.series.map((s, i) => ({ s, i })).filter(({ s }) => s.type === "bar");
   const lines = model.series.map((s, i) => ({ s, i })).filter(({ s }) => s.type === "line");
   let out = "";
   if (model.kind === "area") {
-    out += `<c:areaChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}<c:axId val="10"/><c:axId val="100"/></c:areaChart>`;
+    out += `<c:areaChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:axId val="10"/><c:axId val="100"/></c:areaChart>`;
   } else if (model.kind === "line") {
-    out += `<c:lineChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
+    out += `<c:lineChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
   } else if (bars.length) {
-    out += `<c:barChart><c:barDir val="${model.horizontal ? "bar" : "col"}"/><c:grouping val="${grouping === "standard" ? "clustered" : grouping}"/><c:varyColors val="0"/>${bars.map(({ s, i }) => seriesXml(model, s, i)).join("")}<c:gapWidth val="150"/><c:axId val="10"/><c:axId val="100"/></c:barChart>`;
+    out += `<c:barChart><c:barDir val="${model.horizontal ? "bar" : "col"}"/><c:grouping val="${grouping === "standard" ? "clustered" : grouping}"/><c:varyColors val="0"/>${bars.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:gapWidth val="150"/><c:axId val="10"/><c:axId val="100"/></c:barChart>`;
   }
   if (lines.length && model.kind === "combo") {
-    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
+    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
   }
   return out + axesXml(model);
 }
 
 export function buildChartXml(model: ChartModel): string {
   return `<c:chartSpace ${NS}><c:chart>${titleXml(model)}<c:plotArea><c:layout/>${plotXml(model)}</c:plotArea>` +
-    `<c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+    `${model.style?.legend === "none" ? "" : `<c:legend><c:legendPos val="${model.style?.legend === "bottom" ? "b" : model.style?.legend === "top" ? "t" : "r"}"/></c:legend>`}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
 }
 
 export function buildChartAnchor(model: ChartModel, rid: string, id: number, prefix = "xdr:"): string {
