@@ -14,7 +14,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，237 项全绿
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，237 项全绿（含图表落地后的全量回归）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表（50 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
