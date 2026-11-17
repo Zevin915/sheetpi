@@ -17,6 +17,7 @@
     "@univerjs/preset-sheets-filter": "^1.4.0",
     "@univerjs/presets": "^1.4.0",
     "@univerjs/themes": "1.4.0",
+    "echarts": "6.1.0",
     "exceljs": "^4.4.0",
     "jszip": "3.10.2",
     "react": "^19.1.0",

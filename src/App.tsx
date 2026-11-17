@@ -10,6 +10,7 @@ import {
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { shiftFormula } from "./formula";
+import { ChartOverlay } from "./ChartOverlay";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
 
@@ -802,6 +803,7 @@ export default function App() {
   }, []);
 
   const [docs, setDocs] = useState<Doc[]>([firstDoc]);
+  const [chartVersion, setChartVersion] = useState(0);
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
@@ -859,6 +861,8 @@ export default function App() {
   const tocRef = useRef<Record<string, { sheetId: string; rows: Record<number, string> }>>({});
   const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> }>>({});
   const searchRestoreRef = useRef<Record<string, { groups: Record<string, boolean>; sheets: Record<string, number> }>>({});
+  const chartsRef = useRef<Record<string, any[]>>({});
+  const chartRawRef = useRef<Record<string, any[]>>({});
   const [showSearch, setShowSearch] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
@@ -1877,6 +1881,8 @@ export default function App() {
       // 目录 / 查找结果表的跳转映射也随会话快照保存，刷新后可继续点击
       snap.__toc = tocRef.current[key] ?? null;
       snap.__searchLinks = searchLinkRef.current[key] ?? null;
+      snap.__charts = chartsRef.current[key] ?? [];
+      snap.__chartRaw = chartRawRef.current[key] ?? [];
       return snap;
     } catch { return null; }
   }, []);
@@ -1901,6 +1907,9 @@ export default function App() {
     // 从快照恢复分组（xlsx outline 或上次会话保存的 __groups）
     const incoming = (doc.snapshot?.__groups ?? []).filter((g: any) => g && g.kind && typeof g.start === "number");
     groupsRef.current[doc.key] = incoming;
+    chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
+    chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
+    setChartVersion((v) => v + 1);
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
     if (doc.snapshot?.__searchLinks) {
       const links = doc.snapshot.__searchLinks;
@@ -2903,6 +2912,7 @@ export default function App() {
             searchLinkJump();
           }}
         />
+        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} />
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}

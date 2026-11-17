@@ -1,6 +1,7 @@
 // 数据安全回归：CSV 往返、共享公式、日期小数天、主题色、多级大纲、公式平移
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { readFileSync } from "fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 import { csvCellToNumber, csvToSnapshot, snapshotToCsv } from "../src/files";
 import { shiftFormula } from "../src/formula";
@@ -128,6 +129,19 @@ async function testImages() {
   assert(wb2.getWorksheet("I")!.getImages().length === 1, "图片导出");
 }
 
+async function testCharts() {
+  const b = readFileSync("scripts/fixtures/charts.xlsx");
+  const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  const snap: any = await xlsxToSnapshot(ab);
+  assert(snap.__charts?.length === 3, `图表导入数量: ${snap.__charts?.length}`);
+  assert(snap.__charts?.map((c: any) => c.kind).join(",") === "bar,line,pie", "图表类型 bar/line/pie");
+  assert(snap.__charts?.[0]?.series?.[0]?.values?.join(",") === "100,120,90,150", "图表系列数值");
+  assert(snap.__chartRaw?.[0]?.charts?.length === 3, "图表原始部件");
+  const out = await snapshotToXlsx(snap);
+  const snap2: any = await xlsxToSnapshot(out);
+  assert(snap2.__charts?.length === 3, "图表保存回填后再导入数量");
+}
+
 async function testConditionalFormatting() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("CF");
@@ -226,6 +240,7 @@ async function main() {
   await testExternalLink();
   await testAutoFilter();
   await testImages();
+  await testCharts();
   await testConditionalFormatting();
   await testExtras();
   await testThemeAndOutline();
