@@ -1463,6 +1463,18 @@ try:
     check(r.get("lastSheet") == "三角测试" and r.get("firstSheet") == "Sheet1", f"首末表按钮: {r.get('firstSheet')} / {r.get('lastSheet')}")
     check(r.get("nextSheet") == r.get("secondSheet") and r.get("prevSheet") == "Sheet1", f"前后表按钮: {r.get('prevSheet')} / {r.get('nextSheet')} (期望 {r.get('secondSheet')})")
 
+    # 15.30 状态栏求和：公式单元格按显示值参与求和
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('公式求和测试', 20, 4);
+      s.getRange(0, 0, 3, 1).setFormulas([['=1+1'], ['=2+3'], ['=10*2']]);
+      await new Promise(r2 => setTimeout(r2, 900));
+      s.setActiveRange(s.getRange(0, 0, 3, 1));
+      await new Promise(r2 => setTimeout(r2, 1400));
+      return { display: s.getRange(0, 0, 3, 1).getDisplayValues().map(rr => rr[0]), pill: document.querySelector('.footer-sum')?.textContent ?? null };
+    })()""")
+    check(r.get("display") == ["2", "5", "20"], f"公式显示值: {r.get('display')}")
+    check("27.00" in str(r.get("pill")), f"公式选区求和: {r.get('pill')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

@@ -1786,11 +1786,19 @@ export default function App() {
     const calc = () => {
       try {
         const r = activeRange();
-        const vals = r?.getValues?.() ?? [];
+        // 公式格用 getValues 拿不到结果，改用显示值（与界面/Excel 一致）
+        let vals: any = [];
+        try { vals = r?.getDisplayValues?.() ?? []; } catch { vals = []; }
+        if (!Array.isArray(vals) || !vals.length) { vals = r?.getValues?.() ?? []; }
         let sum = 0, count = 0;
         for (const row of vals) for (const cell of row) {
-          const v = cell && typeof cell === "object" ? cell.v : cell;
-          const n = typeof v === "number" ? v : (typeof v === "string" && v.trim() !== "" && !isNaN(Number(v)) ? Number(v) : null);
+          const v = cell && typeof cell === "object" ? (cell.v ?? cell.text ?? cell) : cell;
+          let n: number | null = null;
+          if (typeof v === "number") n = v;
+          else if (typeof v === "string") {
+            const t = v.trim().replace(/[,\s¥￥$€£]/g, "").replace(/%$/, "");
+            if (t !== "" && !isNaN(Number(t))) n = Number(t);
+          }
           if (n !== null && isFinite(n)) { sum += n; count++; }
         }
         setSumInfo((prev) => {
