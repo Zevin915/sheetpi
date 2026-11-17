@@ -2452,7 +2452,14 @@ export default function App() {
           ref={containerRef}
           className="univer-container"
           id="univer-container"
-          onMouseUp={() => { if (painterOn) applyPainter(); else { tocJump(); searchLinkJump(); } }}
+          onMouseUp={(e) => {
+            if (painterOn) { applyPainter(); return; }
+            // 只有点在表格画布上才触发“打开”跳转；sheet 标签栏也在容器内，不能误触发
+            const target = e.target as HTMLElement;
+            if (!target.closest("canvas")) return;
+            tocJump();
+            searchLinkJump();
+          }}
         />
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}

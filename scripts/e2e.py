@@ -725,7 +725,7 @@ try:
       [...document.querySelectorAll('.formatbar button[title]')].find(b => b.getAttribute('title').startsWith('格式刷'))?.click();
       await new Promise(r => setTimeout(r, 300));
       sheet.setActiveRange(sheet.getRange(0, 2));
-      document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      document.querySelector('.univer-container canvas').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       await new Promise(r => setTimeout(r, 600));
       out.painter = { bold: !!sheet.getRange(0, 2).getCellStyle()?.bold, bg: sheet.getRange(0, 2).getCellStyle()?.background?.rgb };
       return out;
@@ -1406,7 +1406,7 @@ try:
       const targetName = String(out.grid[1][1]);
       toc.setActiveRange(toc.getRange(1, 2));
       await new Promise(r => setTimeout(r, 300));
-      document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      document.querySelector('.univer-container canvas').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       await new Promise(r => setTimeout(r, 500));
       out.jumped = wb.getActiveSheet().getSheetName();
       out.targetName = targetName;
@@ -1533,10 +1533,16 @@ try:
       const convR = await import('/src/convert.ts');
       const backR = await convR.xlsxToSnapshot(await convR.snapshotToXlsx(snapR));
       out.xlsxSearch = backR.__searchLinks ? Object.keys(backR.__searchLinks.rows || {}).length : 0;
+      // 点击底栏（sheet 标签区域）不应触发链接跳转
+      result.setActiveRange(result.getRange(2, 4));
+      await new Promise(r => setTimeout(r, 300));
+      document.querySelector('.univer-container footer').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 450));
+      out.tabActive = wb.getActiveSheet().getSheetName();
       // 跳转：点第 2 行“打开”
       result.setActiveRange(result.getRange(2, 4));
       await new Promise(r => setTimeout(r, 250));
-      document.querySelector('.univer-container').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      document.querySelector('.univer-container canvas').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       await new Promise(r => setTimeout(r, 700));
       out.jumped = wb.getActiveSheet().getSheetName();
       out.jumpedAddr = wb.getActiveSheet().getSelection()?.getActiveRange?.()?.getA1Notation?.();
@@ -1563,6 +1569,7 @@ try:
     })()""")
     check("共" in str(r.get("count")) and r.get("items", 0) >= 2, f"查找全部结果: {r.get('count')} / {r.get('items')}")
     check(r.get("sheet") == "查找" and r["grid"][0] == ["工作簿", "工作表", "单元格", "内容", "打开"], f"查找结果表头: {r.get('sheet')} / {r.get('grid', [None])[0]}")
+    check(r.get("tabActive") == "查找", f"点击结果表标签不误跳转: {r.get('tabActive')}")
     check(r.get("jumped") == r.get("origin") and r.get("jumpedAddr") == "B2", f"结果表跳转: {r.get('jumped')}!{r.get('jumpedAddr')} (期望 {r.get('origin')}!B2)")
     check(r.get("xlsxSearch", 0) >= 1, f"查找结果真实超链接写入 xlsx: {r.get('xlsxSearch')}")
     check(r.get("second") == "查找_1", f"查找结果重名编号: {r.get('second')}")
