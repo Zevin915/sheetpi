@@ -1561,6 +1561,39 @@ try:
     check(fr2[0].get("startRow", -1) >= 0 and fr2[1].get("startColumn", -1) < 0, f"查找结果仅冻结首行: {fr2}")
     check("共" in str(r.get("formulaCount")) , f"公式文本查找: {r.get('formulaCount')}")
 
+    # 15.32 查找会话：上一个/下一个/取消浮标，定位留出上下文
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('查找导航测试', 60, 20);
+      s.getRange(10, 4).setValue('NAVMARK A');
+      s.getRange(20, 6).setValue('NAVMARK B');
+      s.getRange(30, 8).setValue('NAVMARK C');
+      await new Promise(r2 => setTimeout(r2, 400));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('查找'))?.click();
+      await new Promise(r2 => setTimeout(r2, 400));
+      const input = document.querySelector('.search-input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'NAVMARK');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r2 => setTimeout(r2, 300));
+      [...document.querySelectorAll('.search-actions button')].find(b => b.textContent === '下一个')?.click();
+      await new Promise(r2 => setTimeout(r2, 1200));
+      const nav = document.querySelector('.search-nav');
+      const out = { nav: !!nav, text: nav?.textContent, modal: !!document.querySelector('.search-modal') };
+      out.scroll = s.getScrollState();
+      out.sel = s.getSelection()?.getActiveRange?.()?.getA1Notation?.();
+      [...nav.querySelectorAll('button')].find(b => b.textContent === '下一个')?.click();
+      await new Promise(r2 => setTimeout(r2, 900));
+      out.nextSel = s.getSelection()?.getActiveRange?.()?.getA1Notation?.();
+      out.nextText = document.querySelector('.search-nav')?.textContent;
+      [...nav.querySelectorAll('button')].find(b => b.textContent === '取消')?.click();
+      await new Promise(r2 => setTimeout(r2, 500));
+      out.cancelled = !document.querySelector('.search-nav');
+      return out;
+    })()""")
+    check(r.get("nav") and not r.get("modal"), f"查找导航浮标: {r.get('text')}")
+    check(r.get("sel") == "E11" and r["scroll"]["sheetViewStartRow"] == 7 and r["scroll"]["sheetViewStartColumn"] == 2, f"定位留出上下文: {r.get('sel')} / {r.get('scroll')}")
+    check(r.get("nextSel") == "G21" and "2/3" in str(r.get("nextText")), f"下一个结果: {r.get('nextSel')} / {r.get('nextText')}")
+    check(r.get("cancelled"), "取消退出查找")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

@@ -727,6 +727,8 @@ export default function App() {
   const [searchFormula, setSearchFormula] = useState(false);
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searchPos, setSearchPos] = useState(-1);
+  const [searchActive, setSearchActive] = useState(false);
+  const [searchNavPos, setSearchNavPos] = useState<{ x: number; y: number } | null>(null);
   const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
@@ -916,7 +918,9 @@ export default function App() {
       await new Promise((r) => setTimeout(r, 120));
       const rng = sh.getRange(hit.row, hit.col);
       sh.setActiveRange(rng);
-      try { sh.scrollToCell?.(hit.row, hit.col, 0); } catch { /* ignore */ }
+      // 目标上方留 3 行、左侧留 2 列，避免贴边看不到上下文
+      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
+      setSearchActive(true);
       setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
     } catch { showToast("跳转失败"); }
   };
@@ -926,7 +930,7 @@ export default function App() {
     setSearchResults(hits);
     setSearchPos(hits.length ? 0 : -1);
     if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
-    if (!all) void jumpToHit(hits[0]);
+    if (!all) { setSearchActive(true); void jumpToHit(hits[0]); }
     else showToast(`共找到 ${hits.length} 处`);
   };
 
@@ -935,6 +939,20 @@ export default function App() {
     const next = (searchPos + 1) % searchResults.length;
     setSearchPos(next);
     void jumpToHit(searchResults[next]);
+  };
+
+  const prevSearch = async () => {
+    if (!searchResults.length) { await runSearch(false); return; }
+    const next = (searchPos - 1 + searchResults.length) % searchResults.length;
+    setSearchPos(next);
+    void jumpToHit(searchResults[next]);
+  };
+
+  const cancelSearch = () => {
+    setSearchActive(false);
+    setSearchResults([]);
+    setSearchPos(-1);
+    setSearchNavPos(null);
   };
 
   const makeSearchSheet = async () => {
@@ -972,6 +990,43 @@ export default function App() {
     setShowSearch(false);
     showToast(`已生成查找结果表：${searchResults.length} 处`);
   };
+
+  useEffect(() => {
+    if (!searchActive) { setSearchNavPos(null); return; }
+    let timer: number | undefined;
+    const calc = () => {
+      try {
+        const api = getAPI() as any;
+        const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+        const rng = sheet?.getSelection?.()?.getActiveRange?.();
+        const box = document.querySelector('.univer-container')?.getBoundingClientRect();
+        if (!rng || !box) return;
+        const st = sheet.getScrollState?.() ?? {};
+        const sumH = (to: number) => { let n = 0; for (let r = 0; r < to; r++) n += Number(sheet.getRowHeight(r) ?? 24) || 0; return n; };
+        const sumW = (to: number) => { let n = 0; for (let c = 0; c < to; c++) n += Number(sheet.getColumnWidth(c) ?? 88) || 0; return n; };
+        const scrolledY = sumH(st.sheetViewStartRow ?? 0) + (st.offsetY ?? 0);
+        const scrolledX = sumW(st.sheetViewStartColumn ?? 0) + (st.offsetX ?? 0);
+        const row = rng.getRow(); const col = rng.getColumn();
+        const cellH = Number(sheet.getRowHeight(row) ?? 24) || 24;
+        const cellW = Number(sheet.getColumnWidth(col) ?? 88) || 88;
+        const x = box.left + 46 + sumW(col) - scrolledX + cellW + 8;
+        const y = box.top + 24 + sumH(row) - scrolledY + cellH + 8;
+        setSearchNavPos({
+          x: Math.max(8, Math.min(window.innerWidth - 210, x)),
+          y: Math.max(8, Math.min(window.innerHeight - 46, y)),
+        });
+      } catch { /* ignore */ }
+    };
+    calc();
+    timer = window.setInterval(calc, 500);
+    window.addEventListener("scroll", calc, true);
+    window.addEventListener("resize", calc);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("scroll", calc, true);
+      window.removeEventListener("resize", calc);
+    };
+  }, [searchActive, activeKey, searchPos]);
 
   const searchLinkJump = () => {
     try {
@@ -1675,16 +1730,11 @@ export default function App() {
     } catch { /* ignore */ }
   }, [getSnapshot]);
 
-  const lastPersistRef = useRef(0);
   const sessionReadyRef = useRef(false);
   useEffect(() => {
     if (!initedRef.current) return;
-    const t = window.setTimeout(() => {
-      const now = Date.now();
-      if (now - lastPersistRef.current < 4000) return;
-      lastPersistRef.current = now;
-      void persistSession();
-    }, 1500);
+    // 防抖落盘；不做长节流，避免关闭/新开标签后最后一次变更丢失
+    const t = window.setTimeout(() => { void persistSession(); }, 1200);
     return () => window.clearTimeout(t);
   }, [docs, activeKey, groupVersion, persistSession]);
 
@@ -2348,7 +2398,7 @@ export default function App() {
           onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
           onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
         <button className="fb-btn" title="一键生成目录：列出所有工作表，点击“打开”跳转" onClick={() => void buildToc()}><Icon name="toc" /></button>
-        <button className="fb-btn" title="查找：按内容或公式查找，可生成结果表" onClick={() => setShowSearch(true)}><Icon name="search" /></button>
+        <button className="fb-btn" title="查找：按内容或公式查找，可生成结果表" onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
       </div>}
 
       {/* ---------- 第三行：公式栏（可展开） ---------- */}
@@ -2610,6 +2660,15 @@ export default function App() {
             setFieldMenu(null);
           }}>清除该字段</button>
         </Popover>
+      )}
+
+      {searchActive && searchNavPos && !showSearch && (
+        <div className="search-nav" style={{ left: searchNavPos.x, top: searchNavPos.y }}>
+          <span className="search-nav-count">{searchPos + 1}/{searchResults.length}</span>
+          <button onClick={() => void prevSearch()} title="上一个结果">上一个</button>
+          <button onClick={() => void nextSearch()} title="下一个结果">下一个</button>
+          <button className="search-nav-cancel" onClick={cancelSearch} title="退出查找">取消</button>
+        </div>
       )}
 
       {showSearch && (
