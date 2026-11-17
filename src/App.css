@@ -1205,7 +1205,8 @@ body { background: var(--bg); }
 
 /* 查找会话浮标（定位到结果后） */
 .search-nav {
-  position: fixed; z-index: 1500;
+  position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%);
+  z-index: 1500;
   display: inline-flex; align-items: center; gap: 4px;
   padding: 4px 6px; border-radius: 9px;
   border: 1px solid var(--border);
@@ -1222,3 +1223,4 @@ body { background: var(--bg); }
 .search-nav .search-nav-cancel { color: var(--danger); border-color: transparent; background: transparent; }
 .search-nav .search-nav-cancel:hover { border-color: var(--danger); background: rgba(229,72,77,.08); }
 .search-nav-count { font-size: 11px; color: var(--text-3); padding: 0 2px; }
+.search-nav-query { font-size: 11.5px; color: var(--text-2); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

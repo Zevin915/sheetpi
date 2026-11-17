@@ -728,7 +728,6 @@ export default function App() {
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searchPos, setSearchPos] = useState(-1);
   const [searchActive, setSearchActive] = useState(false);
-  const [searchNavPos, setSearchNavPos] = useState<{ x: number; y: number } | null>(null);
   const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
@@ -952,7 +951,6 @@ export default function App() {
     setSearchActive(false);
     setSearchResults([]);
     setSearchPos(-1);
-    setSearchNavPos(null);
   };
 
   const makeSearchSheet = async () => {
@@ -992,41 +990,11 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!searchActive) { setSearchNavPos(null); return; }
-    let timer: number | undefined;
-    const calc = () => {
-      try {
-        const api = getAPI() as any;
-        const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
-        const rng = sheet?.getSelection?.()?.getActiveRange?.();
-        const box = document.querySelector('.univer-container')?.getBoundingClientRect();
-        if (!rng || !box) return;
-        const st = sheet.getScrollState?.() ?? {};
-        const sumH = (to: number) => { let n = 0; for (let r = 0; r < to; r++) n += Number(sheet.getRowHeight(r) ?? 24) || 0; return n; };
-        const sumW = (to: number) => { let n = 0; for (let c = 0; c < to; c++) n += Number(sheet.getColumnWidth(c) ?? 88) || 0; return n; };
-        const scrolledY = sumH(st.sheetViewStartRow ?? 0) + (st.offsetY ?? 0);
-        const scrolledX = sumW(st.sheetViewStartColumn ?? 0) + (st.offsetX ?? 0);
-        const row = rng.getRow(); const col = rng.getColumn();
-        const cellH = Number(sheet.getRowHeight(row) ?? 24) || 24;
-        const cellW = Number(sheet.getColumnWidth(col) ?? 88) || 88;
-        const x = box.left + 46 + sumW(col) - scrolledX + cellW + 8;
-        const y = box.top + 24 + sumH(row) - scrolledY + cellH + 8;
-        setSearchNavPos({
-          x: Math.max(8, Math.min(window.innerWidth - 210, x)),
-          y: Math.max(8, Math.min(window.innerHeight - 46, y)),
-        });
-      } catch { /* ignore */ }
-    };
-    calc();
-    timer = window.setInterval(calc, 500);
-    window.addEventListener("scroll", calc, true);
-    window.addEventListener("resize", calc);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("scroll", calc, true);
-      window.removeEventListener("resize", calc);
-    };
-  }, [searchActive, activeKey, searchPos]);
+    if (!searchActive) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") cancelSearch(); };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [searchActive]);
 
   const searchLinkJump = () => {
     try {
@@ -2662,12 +2630,13 @@ export default function App() {
         </Popover>
       )}
 
-      {searchActive && searchNavPos && !showSearch && (
-        <div className="search-nav" style={{ left: searchNavPos.x, top: searchNavPos.y }}>
+      {searchActive && !showSearch && (
+        <div className="search-nav">
+          <span className="search-nav-query">查找「{searchQ.trim()}」</span>
           <span className="search-nav-count">{searchPos + 1}/{searchResults.length}</span>
           <button onClick={() => void prevSearch()} title="上一个结果">上一个</button>
           <button onClick={() => void nextSearch()} title="下一个结果">下一个</button>
-          <button className="search-nav-cancel" onClick={cancelSearch} title="退出查找">取消</button>
+          <button className="search-nav-cancel" onClick={cancelSearch} title="退出查找（Esc）">取消</button>
         </div>
       )}
 
