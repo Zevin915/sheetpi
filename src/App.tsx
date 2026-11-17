@@ -371,10 +371,18 @@ function DirectionBall() {
     <>
       {createPortal(
         <div className="edge-nav">
-          <button className="edge-nav-btn double" title="跳到第一个工作表" onClick={() => jumpSheet(-1)}>《</button>
-          <button className="edge-nav-btn" title="前一个工作表" onClick={() => stepSheet(-1)}>&lt;</button>
-          <button className="edge-nav-btn" title="后一个工作表" onClick={() => stepSheet(1)}>&gt;</button>
-          <button className="edge-nav-btn double" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>》</button>
+          <button className="edge-nav-btn" title="跳到第一个工作表" onClick={() => jumpSheet(-1)}>
+            <svg viewBox="0 0 24 24"><polyline points="14 5 6 12 14 19" /><polyline points="21 5 13 12 21 19" /></svg>
+          </button>
+          <button className="edge-nav-btn" title="前一个工作表" onClick={() => stepSheet(-1)}>
+            <svg viewBox="0 0 24 24"><polyline points="15 5 7 12 15 19" /></svg>
+          </button>
+          <button className="edge-nav-btn" title="后一个工作表" onClick={() => stepSheet(1)}>
+            <svg viewBox="0 0 24 24"><polyline points="9 5 17 12 9 19" /></svg>
+          </button>
+          <button className="edge-nav-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>
+            <svg viewBox="0 0 24 24"><polyline points="3 5 11 12 3 19" /><polyline points="10 5 18 12 10 19" /></svg>
+          </button>
         </div>,
         document.body,
       )}
@@ -547,17 +555,24 @@ const ICON_SIZES: { key: IconSizeKey; label: string; icon: number; btn: number }
   { key: "large", label: "大", icon: 19, btn: 34 },
   { key: "xlarge", label: "特大", icon: 22, btn: 38 },
 ];
-type ThemeKey = "light" | "warm" | "cool" | "dark";
-const THEMES: { key: ThemeKey; label: string }[] = [
-  { key: "light", label: "浅色" },
-  { key: "warm", label: "暖灰" },
-  { key: "cool", label: "青灰" },
-  { key: "dark", label: "深色" },
+type ThemeKey = "light" | "dark" | "spring" | "summer" | "autumn" | "winter";
+const THEMES: { key: ThemeKey; label: string; color: string }[] = [
+  { key: "light", label: "浅色", color: "#f5f6f8" },
+  { key: "dark", label: "深色", color: "#1e2126" },
+  { key: "spring", label: "春·青芽", color: "#4f9d69" },
+  { key: "summer", label: "夏·碧波", color: "#1f8a9e" },
+  { key: "autumn", label: "秋·琥珀", color: "#b7791f" },
+  { key: "winter", label: "冬·雪松", color: "#4a7bd1" },
 ];
+const THEME_KEYS = THEMES.map((t) => t.key);
 interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean }
 const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false };
 function loadUiPrefs(): UiPrefs {
-  try { return { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") }; }
+  try {
+    const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") };
+    if (!THEME_KEYS.includes(prefs.theme)) prefs.theme = "light";
+    return prefs;
+  }
   catch { return { ...DEFAULT_UI }; }
 }
 
@@ -2455,8 +2470,10 @@ export default function App() {
                       <div className="seg">
                         {THEMES.map((t) => (
                           <button key={t.key}
-                            className={"seg-btn" + (uiPrefs.theme === t.key ? " on" : "")}
-                            onClick={() => updateUiPrefs({ theme: t.key })}>{t.label}</button>
+                            className={"seg-btn theme-opt" + (uiPrefs.theme === t.key ? " on" : "")}
+                            onClick={() => updateUiPrefs({ theme: t.key })}>
+                            <span className="theme-swatch" style={{ background: t.color }} />{t.label}
+                          </button>
                         ))}
                       </div>
                     </div>
