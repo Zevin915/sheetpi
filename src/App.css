@@ -1234,3 +1234,7 @@ body { background: var(--bg); }
 .app.minimal .grid-wrap { flex: 1; }
 
 .popover-hint { padding: 6px 10px 2px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

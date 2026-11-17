@@ -5,7 +5,7 @@ import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
   openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
-  saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef,
+  saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri,
 } from "./files";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
@@ -293,8 +293,7 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
       const retry = () => { if (!locate()) timer = window.setTimeout(retry, 500); };
       retry();
     }
-    // 统计区会从“无原生统计（zoom）”切换为“有求和/计数（stat）”，必须持续重定位
-    const keep = window.setInterval(locate, 800);
+    const keep = window.setInterval(() => { if (!host || !host.isConnected) locate(); }, 800);
     return () => { window.clearTimeout(timer); window.clearInterval(keep); };
   }, [host]);
 
@@ -1231,6 +1230,18 @@ export default function App() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [searchActive]);
+
+  /* 模态统一 Esc 关闭（Popover 已有自己的 Esc） */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showSettings) { e.preventDefault(); setShowSettings(false); }
+      else if (showSummary) { e.preventDefault(); setShowSummary(false); }
+      else if (showSearch) { e.preventDefault(); setShowSearch(false); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSettings, showSummary, showSearch]);
 
   const searchLinkJump = () => {
     try {
@@ -2336,8 +2347,9 @@ export default function App() {
           let n: number | null = null;
           if (typeof v === "number") n = v;
           else if (typeof v === "string") {
+            const pct = /%\s*$/.test(v.trim());
             const t = v.trim().replace(/[,\s¥￥$€£]/g, "").replace(/%$/, "");
-            if (t !== "" && !isNaN(Number(t))) n = Number(t);
+            if (t !== "" && !isNaN(Number(t))) n = Number(t) / (pct ? 100 : 1);
           }
           if (n !== null && isFinite(n)) { sum += n; count++; }
         }
@@ -2351,6 +2363,13 @@ export default function App() {
     const t = setInterval(calc, 800);
     return () => clearInterval(t);
   }, [activeRange, activeKey]);
+
+  /* 图标按钮 title 同步为 aria-label，改善读屏可达性（仅挂载时补一次） */
+  useEffect(() => {
+    document.querySelectorAll<HTMLElement>("button[title]").forEach((b) => {
+      if (!b.getAttribute("aria-label") && b.title) b.setAttribute("aria-label", b.title);
+    });
+  }, []);
 
   /* 离开提醒 */
   useEffect(() => {
@@ -3161,7 +3180,7 @@ export default function App() {
                     <div className="pane-hint">默认行为与启动选项。</div>
                     <div className="pref-row">
                       <label className="pref-check">
-                        <input type="checkbox" checked={uiPrefs.defaultOpen}
+                        <input type="checkbox" checked={uiPrefs.defaultOpen} disabled={!isTauri}
                           onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
                         默认用本应用打开 xlsx / csv
                       </label>
