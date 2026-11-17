@@ -498,6 +498,11 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     const p = (ws as any).sheetProtection ?? (ws as any).model?.sheetProtection;
     if (p?.sheet) protection = JSON.parse(JSON.stringify(p));
   } catch { /* ignore */ }
+  let conditionalFormattings: any = undefined;
+  try {
+    const cf = (ws as any).model?.conditionalFormattings;
+    if (Array.isArray(cf) && cf.length) conditionalFormattings = JSON.parse(JSON.stringify(cf));
+  } catch { /* ignore */ }
 
   return {
     id: "sheet" + (idx + 1),
@@ -509,6 +514,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     freeze,
     autoFilter,
     protection,
+    conditionalFormattings,
     rowCount: ws.rowCount + 20,
     columnCount: ws.columnCount + 5,
   } as unknown as any;
@@ -592,6 +598,9 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
     writeSheet(ws, sd, snapshot.styles ?? {});
     if (sd.autoFilter) {
       try { (ws as any).autoFilter = sd.autoFilter; } catch { /* ignore */ }
+    }
+    if (Array.isArray(sd.conditionalFormattings) && sd.conditionalFormattings.length) {
+      try { (ws as any).conditionalFormattings = sd.conditionalFormattings; } catch { /* ignore */ }
     }
     const sheetGroups = groups.filter((g) => g.sheetId === sheetId || (!g.sheetId && sheetId === order[0]));
     if (sheetGroups.length) {

@@ -16,7 +16,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端，237 项全绿
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
-pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名（37 项）
+pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式（39 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
 pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 ```
@@ -78,7 +78,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 - **目录/查找的「打开」**写为 OOXML 内部超链接（`<hyperlink location="'Sheet'!A1">`），分享后 Excel/WPS 可点；打开文件时再解析超链接还原应用内跳转
 - 隐藏工作表写入 `state="hidden"`，打开时还原
 - autoFilter、外部超链接、批注、数据校验、定义名、工作表保护随 xlsx 双向保留
-- 边界：跨工作簿的查找结果无法写成可移植链接；图片/图表/真正的条件格式规则尚未导入；查找跳转后不恢复隐藏/折叠状态；极复杂样式可能降级
+- 边界：跨工作簿的查找结果无法写成可移植链接；图片/图表尚未导入；极复杂样式可能降级
 
 ## 已知边界
 
@@ -108,7 +108,7 @@ src/
 scripts/
   e2e.py        CDP 端到端（237 项）
   test-convert.ts 转换回环
-  test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名回归
+  test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式回归
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
 ```
 

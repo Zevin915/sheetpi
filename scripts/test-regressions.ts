@@ -112,6 +112,24 @@ async function testExternalLink() {
   assert(v?.hyperlink === "https://example.com/path?q=1", "外部超链接导出 URL");
 }
 
+async function testConditionalFormatting() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("CF");
+  ws.getCell("A1").value = 1; ws.getCell("A2").value = 5; ws.getCell("A3").value = 9;
+  ws.addConditionalFormatting({
+    ref: "A1:A3",
+    rules: [{ type: "cellIs", operator: "greaterThan", formulae: [4], style: { fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFF0000" } } } } as any],
+  });
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  assert(Array.isArray(snap.sheets[0].conditionalFormattings) && snap.sheets[0].conditionalFormattings.length === 1, "条件格式规则导入");
+  const out = await snapshotToXlsx(snap);
+  const wb2 = new ExcelJS.Workbook();
+  await wb2.xlsx.load(out as any);
+  assert(Array.isArray((wb2.getWorksheet("CF") as any).model.conditionalFormattings) &&
+    (wb2.getWorksheet("CF") as any).model.conditionalFormattings.length === 1, "条件格式规则导出");
+}
+
 async function testExtras() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("S");
@@ -191,6 +209,7 @@ async function main() {
   await testSharedFormula();
   await testExternalLink();
   await testAutoFilter();
+  await testConditionalFormatting();
   await testExtras();
   await testThemeAndOutline();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);

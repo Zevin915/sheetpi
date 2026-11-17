@@ -857,6 +857,7 @@ export default function App() {
   const [sheetTick, setSheetTick] = useState(0);
   const tocRef = useRef<Record<string, { sheetId: string; rows: Record<number, string> }>>({});
   const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> }>>({});
+  const searchRestoreRef = useRef<Record<string, { groups: Record<string, boolean>; sheets: Record<string, number> }>>({});
   const [showSearch, setShowSearch] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
@@ -1110,8 +1111,10 @@ export default function App() {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = wb?.getSheetBySheetId?.(hit.sheetId);
       if (!sh) { showToast("找不到目标工作表"); return; }
+      const restore = (searchRestoreRef.current[targetKey] ??= { groups: {}, sheets: {} });
       // 目标工作表/行列被隐藏时先临时显示，否则定位过去也看不到
       if (Number(sh.getHiddenState?.() ?? 0) > 0) {
+        if (!(hit.sheetId in restore.sheets)) restore.sheets[hit.sheetId] = Number(sh.getHiddenState?.() ?? 1);
         await (getAPI() as any).executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: hit.sheetId, hidden: 0 });
       }
       await wb.setActiveSheet(sh);
@@ -1124,6 +1127,7 @@ export default function App() {
           ? hit.row >= g.start && hit.row < g.start + g.count
           : hit.col >= g.start && hit.col < g.start + g.count;
         if (!inside || !g.collapsed) continue;
+        if (!(g.id in restore.groups)) restore.groups[g.id] = true;
         g.collapsed = false;
         groupsChanged = true;
         try {
@@ -1187,6 +1191,33 @@ export default function App() {
     setSearchActive(false);
     setSearchResults([]);
     setSearchPos(-1);
+    // 恢复本次查找跳转临时展开的隐藏工作表/折叠分组
+    const key = activeKeyRef.current;
+    const restore = searchRestoreRef.current[key];
+    if (!restore) return;
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const list = groupsRef.current[key] ?? [];
+      let changed = false;
+      for (const g of list) {
+        if (!restore.groups[g.id] || g.collapsed) continue;
+        g.collapsed = true;
+        const gs = g.sheetId ? wb?.getSheetBySheetId?.(g.sheetId) : wb?.getActiveSheet?.();
+        try {
+          if (g.kind === "row") gs?.hideRows?.(g.start, g.count);
+          else gs?.hideColumns?.(g.start, g.count);
+        } catch { /* ignore */ }
+        changed = true;
+      }
+      if (changed) {
+        groupsRef.current[key] = [...list];
+        setGroupVersion((v) => v + 1);
+      }
+      for (const [sid, hidden] of Object.entries(restore.sheets)) {
+        void wb?.executeCommand?.("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: sid, hidden });
+      }
+    } catch { /* ignore */ }
+    delete searchRestoreRef.current[key];
   };
 
   const makeSearchSheet = async () => {
