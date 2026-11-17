@@ -161,6 +161,18 @@ async function testCharts() {
   assert(createdBack?.series?.length === 2 && createdBack?.series[0].values.join(",") === "100,120,90,150", "新建图表系列保留");
 }
 
+async function testMixedChartImage() {
+  const b = readFileSync("scripts/fixtures/charts-image.xlsx");
+  const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  const snap: any = await xlsxToSnapshot(ab);
+  assert(snap.__charts?.length === 1, "混合文件图表导入");
+  const rawImg = snap.__images?.find((i: any) => i.__rawChart);
+  assert(!!rawImg?.base64, "混合文件图片解析");
+  const out = await snapshotToXlsx(snap);
+  const back: any = await xlsxToSnapshot(out);
+  assert(back.__charts?.length === 1 && back.__images?.filter((i: any) => i.__rawChart).length === 1, "混合文件图表+图片保存");
+}
+
 async function testConditionalFormatting() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("CF");
@@ -260,6 +272,7 @@ async function main() {
   await testAutoFilter();
   await testImages();
   await testCharts();
+  await testMixedChartImage();
   await testConditionalFormatting();
   await testExtras();
   await testThemeAndOutline();

@@ -358,6 +358,9 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       const parsed = await parseXlsxCharts(buffer, sheets);
       result.__charts = parsed.models;
       result.__chartRaw = parsed.drawings;
+      for (const im of parsed.images) {
+        result.__images.push({ ...im, __rawChart: true });
+      }
     } catch (e) {
       console.warn("图表解析失败", e);
       result.__charts = [];
@@ -728,6 +731,7 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   }
   if (Array.isArray(snapshot.__images) && snapshot.__images.length) {
     for (const img of snapshot.__images) {
+      if (img.__rawChart) continue;
       try {
         const name = sheets.find((s: any) => s.id === img.sheetId)?.name;
         const ws = name ? wb.getWorksheet(name) : undefined;

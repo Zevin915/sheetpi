@@ -11,6 +11,7 @@ import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
+import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
@@ -871,6 +872,7 @@ export default function App() {
   const searchRestoreRef = useRef<Record<string, { groups: Record<string, boolean>; sheets: Record<string, number> }>>({});
   const chartsRef = useRef<Record<string, any[]>>({});
   const chartRawRef = useRef<Record<string, any[]>>({});
+  const imagesRef = useRef<Record<string, any[]>>({});
   const [showSearch, setShowSearch] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
@@ -1891,6 +1893,7 @@ export default function App() {
       snap.__searchLinks = searchLinkRef.current[key] ?? null;
       snap.__charts = chartsRef.current[key] ?? [];
       snap.__chartRaw = chartRawRef.current[key] ?? [];
+      snap.__images = imagesRef.current[key] ?? [];
       return snap;
     } catch { return null; }
   }, []);
@@ -1917,6 +1920,7 @@ export default function App() {
     groupsRef.current[doc.key] = incoming;
     chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
     chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
+    imagesRef.current[doc.key] = doc.snapshot?.__images ?? [];
     setChartVersion((v) => v + 1);
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
     if (doc.snapshot?.__searchLinks) {
@@ -2988,6 +2992,7 @@ export default function App() {
             searchLinkJump();
           }}
         />
+        <ImageOverlay images={imagesRef.current[activeKey] ?? []} version={chartVersion} />
         <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} onEdit={openEditChart} onDelete={(id) => {
           chartsRef.current[activeKey] = (chartsRef.current[activeKey] ?? []).filter((c) => c.id !== id);
           setChartVersion((v) => v + 1);
