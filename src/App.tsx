@@ -288,25 +288,27 @@ function DirectionBall() {
   const vec = useRef({ x: 0, y: 0 });
   const rafRef = useRef<number | undefined>(undefined);
   const lastStepRef = useRef(0);
-  const [footer, setFooter] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    let t: number | undefined;
-    const find = () => {
-      const el = document.querySelector(".univer-container footer") as HTMLElement | null;
-      if (el) setFooter(el);
-      else t = window.setTimeout(find, 500);
-    };
-    find();
-    return () => window.clearTimeout(t);
-  }, []);
-
   const jumpSheet = (dir: -1 | 1) => {
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const visible = (wb?.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0);
       if (!visible.length) return;
       wb.setActiveSheet(dir < 0 ? visible[0] : visible[visible.length - 1]);
+    } catch { /* ignore */ }
+  };
+
+  const jumpEdge = (dir: "up" | "down" | "left" | "right") => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      if (!sheet) return;
+      const st = sheet.getScrollState?.() ?? { sheetViewStartRow: 0, sheetViewStartColumn: 0 };
+      const r = st.sheetViewStartRow ?? 0;
+      const c = st.sheetViewStartColumn ?? 0;
+      const lastRow = Math.max(0, Number(sheet.getLastRow?.() ?? 0));
+      const lastCol = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
+      const nr = dir === "up" ? 0 : dir === "down" ? lastRow : r;
+      const nc = dir === "left" ? 0 : dir === "right" ? lastCol : c;
+      sheet.scrollToCell(nr, nc, 0);
     } catch { /* ignore */ }
   };
 
@@ -356,12 +358,12 @@ function DirectionBall() {
 
   return (
     <>
-      {footer && createPortal(
-        <div className="footer-jump-group">
-          <button className="footer-jump-btn" title="回到第一个工作表" onClick={() => jumpSheet(-1)}>⇤</button>
-          <button className="footer-jump-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>⇥</button>
+      {createPortal(
+        <div className="edge-nav">
+          <button className="edge-nav-btn" title="回到第一个工作表" onClick={() => jumpSheet(-1)}>⏮</button>
+          <button className="edge-nav-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>⏭</button>
         </div>,
-        footer,
+        document.body,
       )}
       {createPortal(
         open ? (
@@ -370,8 +372,14 @@ function DirectionBall() {
             <div className="nav-ball-hint">移动鼠标控制方向与速度<br />移出圆圈停止</div>
           </div>
         ) : (
-          <button className="nav-ball" title="方向舵：点击展开，鼠标控制快速滚动"
-            onClick={(e) => { e.stopPropagation(); setOpen(true); }}>◎</button>
+          <div className="nav-dock">
+            <button className="nav-tri up" title="跳到已用区域顶部" onClick={() => jumpEdge("up")}>▲</button>
+            <button className="nav-tri down" title="跳到已用区域底部" onClick={() => jumpEdge("down")}>▼</button>
+            <button className="nav-tri left" title="跳到已用区域最左" onClick={() => jumpEdge("left")}>◀</button>
+            <button className="nav-tri right" title="跳到已用区域最右" onClick={() => jumpEdge("right")}>▶</button>
+            <button className="nav-ball" title="方向舵：点击展开，鼠标控制快速滚动"
+              onClick={(e) => { e.stopPropagation(); setOpen(true); }}>◎</button>
+          </div>
         ),
         document.body,
       )}

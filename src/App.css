@@ -1013,27 +1013,48 @@ body { background: var(--bg); }
   overflow: visible; text-overflow: clip;
 }
 
-/* 右下角悬浮方向球 */
-.footer-jump-group {
-  position: absolute; right: 560px; bottom: 6px;
-  display: inline-flex; align-items: center; gap: 3px;
-  z-index: 8;
+/* 页面右侧垂直居中的首/末工作表按钮 */
+.edge-nav {
+  position: fixed; right: 12px; top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: 8px;
+  z-index: 1100;
 }
-.footer-jump-btn {
-  height: 24px; width: 24px; padding: 0;
-  border: 1px solid var(--border); border-radius: 6px;
-  background: var(--surface); color: var(--text-2);
-  cursor: pointer; font-size: 12px; line-height: 1;
+.edge-nav-btn {
+  width: 30px; height: 30px; padding: 0; border-radius: 8px;
+  border: 1px solid var(--border); background: rgba(255,255,255,.92);
+  color: var(--text-2); cursor: pointer; font-size: 13px; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow-s); backdrop-filter: blur(6px);
 }
-.footer-jump-btn:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.edge-nav-btn:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+
+/* 右下角悬浮方向球 + 四个三角跳转键 */
+.nav-dock {
+  position: fixed; right: 12px; bottom: 42px;
+  width: 128px; height: 128px; z-index: 1200;
+  pointer-events: none;
+}
+.nav-dock > * { pointer-events: auto; }
+.nav-tri {
+  position: absolute; width: 22px; height: 22px; padding: 0;
+  border: 1px solid rgba(47,107,255,.28); border-radius: 6px;
+  background: rgba(255,255,255,.92); color: var(--brand-strong);
+  font-size: 9px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow-s);
+}
+.nav-tri:hover { background: var(--brand-soft); border-color: var(--brand); }
+.nav-tri.up { left: 53px; top: 0; }
+.nav-tri.down { left: 53px; bottom: 0; }
+.nav-tri.left { left: 0; top: 53px; }
+.nav-tri.right { right: 0; top: 53px; }
 
 .nav-ball {
-  position: fixed; right: 20px; bottom: 52px;
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   width: 42px; height: 42px; border-radius: 50%;
   border: 1px solid rgba(47,107,255,.45);
   background: radial-gradient(circle at 32% 28%, #ffffff, #eef3ff 60%, #dbe7ff);
-  color: var(--brand-strong); font-size: 17px;
+  color: var(--brand-strong); font-size: 16px;
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; z-index: 1200;
   box-shadow: 0 4px 14px rgba(47,107,255,.28), inset 0 1px 0 #fff;
@@ -1041,6 +1062,7 @@ body { background: var(--bg); }
 }
 .nav-ball:hover { box-shadow: 0 6px 20px rgba(47,107,255,.38); }
 .nav-ball.big {
+  position: fixed; right: 18px; bottom: 42px; left: auto; top: auto; transform: none;
   width: 138px; height: 138px; cursor: crosshair;
   background:
     radial-gradient(circle at center, rgba(47,107,255,.05) 0 24%, transparent 25%),

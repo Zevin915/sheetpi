@@ -1401,10 +1401,10 @@ try:
       out.jumped = wb.getActiveSheet().getSheetName();
       out.targetName = targetName;
       // 首/末按钮
-      document.querySelector('.footer-jump-btn[title="回到第一个工作表"]')?.click();
+      document.querySelector('.edge-nav-btn[title="回到第一个工作表"]')?.click();
       await new Promise(r => setTimeout(r, 300));
       out.first = wb.getActiveSheet().getSheetName();
-      document.querySelector('.footer-jump-btn[title="跳到最后一个工作表"]')?.click();
+      document.querySelector('.edge-nav-btn[title="跳到最后一个工作表"]')?.click();
       await new Promise(r => setTimeout(r, 300));
       out.last = wb.getActiveSheet().getSheetName();
       out.firstSheet = wb.getSheets()[0].getSheetName();
@@ -1417,6 +1417,39 @@ try:
     check(r.get("jumped") == r.get("targetName"), f"点击链接跳转: {r.get('jumped')} / {r.get('targetName')}")
     check(r.get("first") == r.get("firstSheet"), f"首工作表按钮: {r.get('first')} / {r.get('firstSheet')}")
     check(r.get("last") == r.get("lastSheet"), f"末工作表按钮: {r.get('last')} / {r.get('lastSheet')}")
+
+    # 15.29 小球四角三角键 + 右侧居中首/末表按钮
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      wb.insertSheet('末尾表');
+      const s = wb.create('三角测试', 100, 50);
+      const rows = []; for (let i = 0; i < 80; i++) { const rr = []; for (let c = 0; c < 40; c++) rr.push(i * 10 + c); rows.push(rr); }
+      s.getRange(0, 0, 80, 40).setValues(rows);
+      await new Promise(r => setTimeout(r, 500));
+      wb.setActiveSheet(s);
+      await new Promise(r => setTimeout(r, 300));
+      s.scrollToCell(30, 5, 0);
+      await new Promise(r => setTimeout(r, 400));
+      const out = { tris: document.querySelectorAll('.nav-tri').length, edges: document.querySelectorAll('.edge-nav-btn').length };
+      document.querySelector('.nav-tri.up')?.click(); await new Promise(r => setTimeout(r, 450));
+      out.up = s.getScrollState().sheetViewStartRow;
+      document.querySelector('.nav-tri.down')?.click(); await new Promise(r => setTimeout(r, 550));
+      out.down = s.getScrollState().sheetViewStartRow;
+      document.querySelector('.nav-tri.left')?.click(); await new Promise(r => setTimeout(r, 450));
+      out.left = s.getScrollState().sheetViewStartColumn;
+      document.querySelector('.nav-tri.right')?.click(); await new Promise(r => setTimeout(r, 450));
+      out.right = s.getScrollState().sheetViewStartColumn;
+      document.querySelectorAll('.edge-nav-btn')[1]?.click(); await new Promise(r => setTimeout(r, 400));
+      out.lastSheet = wb.getActiveSheet().getSheetName();
+      document.querySelectorAll('.edge-nav-btn')[0]?.click(); await new Promise(r => setTimeout(r, 400));
+      out.firstSheet = wb.getActiveSheet().getSheetName();
+      return out;
+    })()""")
+    check(r.get("tris") == 4 and r.get("edges") == 2, f"三角键/右侧按钮数量: {r.get('tris')} / {r.get('edges')}")
+    check(r.get("up") == 0, f"三角▲跳到顶部: {r.get('up')}")
+    check(isinstance(r.get("down"), (int, float)) and r["down"] >= 70, f"三角▼跳到底部: {r.get('down')}")
+    check(r.get("left") == 0 and isinstance(r.get("right"), (int, float)) and r["right"] >= 20, f"三角◀▶跳到左右边缘: {r.get('left')} / {r.get('right')}")
+    check(r.get("lastSheet") == "三角测试" and r.get("firstSheet") == "Sheet1", f"首末表按钮: {r.get('firstSheet')} / {r.get('lastSheet')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
