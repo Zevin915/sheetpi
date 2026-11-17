@@ -1,0 +1,100 @@
+// 为应用内新建的图表生成最小可用的 Excel chart/drawing OOXML。
+import type { ChartModel, ChartSeriesModel } from "./charts";
+
+const NS = 'xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const colName = (c: number) => { let s = ""; c += 1; while (c > 0) { const m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = Math.floor((c - 1) / 26); } return s; };
+const sheetRef = (name: string) => `'${name.replace(/'/g, "''")}'`;
+const cellRef = (name: string, col: number, row: number) => `${sheetRef(name)}!$${colName(col)}$${row + 1}`;
+const rangeRef = (name: string, c0: number, r0: number, c1: number, r1: number) =>
+  `${sheetRef(name)}!$${colName(c0)}$${r0 + 1}:$${colName(c1)}$${r1 + 1}`;
+
+function cacheNum(values: any[]): string {
+  const pts = values.map((v, i) => {
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? `<c:pt idx="${i}"><c:v>${n}</c:v></c:pt>` : "";
+  }).join("");
+  return `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numCache>`;
+}
+function cacheStr(values: any[]): string {
+  const pts = values.map((v, i) => `<c:pt idx="${i}"><c:v>${esc(String(v ?? ""))}</c:v></c:pt>`).join("");
+  return `<c:strCache><c:ptCount val="${values.length}"/>${pts}</c:strCache>`;
+}
+
+function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): string {
+  const r = model.range;
+  const n = Math.max(1, s.values.length);
+  const valFrom = r ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.dataStartRow) : "";
+  const valTo = r ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.dataStartRow + n - 1) : "";
+  const catCol = r?.categoriesCol;
+  const catFrom = catCol != null && r ? cellRef(model.sheetName, catCol, r.dataStartRow) : "";
+  const nameFrom = r?.headerRow ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.startRow) : "";
+  const tx = nameFrom
+    ? `<c:tx><c:strRef><c:f>${esc(nameFrom)}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>`
+    : "";
+  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}` +
+    (catFrom && r && catCol != null ? `<c:cat><c:strRef><c:f>${esc(rangeRef(model.sheetName, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1))}</c:f>${cacheStr(s.categories)}</c:strRef></c:cat>` : "") +
+    `<c:val><c:numRef><c:f>${esc(valFrom && valTo ? `${valFrom}:${valTo}` : "")}</c:f>${cacheNum(s.values)}</c:numRef></c:val>` +
+    `<c:marker><c:symbol val="circle"/></c:marker></c:ser>`;
+}
+
+function titleXml(model: ChartModel): string {
+  if (!model.title) return "";
+  return `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>${esc(model.title)}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
+}
+function axesXml(model: ChartModel): string {
+  const horizontal = model.horizontal;
+  return `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="100"/></c:catAx>` +
+    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/><c:crossAx val="10"/></c:valAx>`;
+}
+function plotXml(model: ChartModel): string {
+  if (model.kind === "pie" || model.kind === "doughnut") {
+    const s = seriesXml(model, model.series[0], 0);
+    const tag = model.kind === "doughnut" ? "doughnutChart" : "pieChart";
+    return `<c:${tag}><c:varyColors val="1"/>${s}${model.kind === "doughnut" ? '<c:holeSize val="50"/>' : '<c:firstSliceAng val="0"/>'}</c:${tag}>`;
+  }
+  const grouping = model.grouping || "clustered";
+  const bars = model.series.map((s, i) => ({ s, i })).filter(({ s }) => s.type === "bar");
+  const lines = model.series.map((s, i) => ({ s, i })).filter(({ s }) => s.type === "line");
+  let out = "";
+  if (model.kind === "area") {
+    out += `<c:areaChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}<c:axId val="10"/><c:axId val="100"/></c:areaChart>`;
+  } else if (model.kind === "line") {
+    out += `<c:lineChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
+  } else if (bars.length) {
+    out += `<c:barChart><c:barDir val="${model.horizontal ? "bar" : "col"}"/><c:grouping val="${grouping === "standard" ? "clustered" : grouping}"/><c:varyColors val="0"/>${bars.map(({ s, i }) => seriesXml(model, s, i)).join("")}<c:gapWidth val="150"/><c:axId val="10"/><c:axId val="100"/></c:barChart>`;
+  }
+  if (lines.length && model.kind === "combo") {
+    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
+  }
+  return out + axesXml(model);
+}
+
+export function buildChartXml(model: ChartModel): string {
+  return `<c:chartSpace ${NS}><c:chart>${titleXml(model)}<c:plotArea><c:layout/>${plotXml(model)}</c:plotArea>` +
+    `<c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+}
+
+export function buildChartAnchor(model: ChartModel, rid: string, id: number, prefix = "xdr:"): string {
+  const p = prefix;
+  const cx = Math.round((model.anchor.width ?? 480) * 9525);
+  const cy = Math.round((model.anchor.height ?? 300) * 9525);
+  return `<${p}oneCellAnchor><${p}from><${p}col>${model.anchor.col}</${p}col><${p}colOff>0</${p}colOff><${p}row>${model.anchor.row}</${p}row><${p}rowOff>0</${p}rowOff></${p}from>` +
+    `<${p}ext cx="${cx}" cy="${cy}"/><${p}graphicFrame><${p}nvGraphicFramePr><${p}cNvPr id="${id}" name="Chart ${id}"/><${p}cNvGraphicFramePr/></${p}nvGraphicFramePr><${p}xfrm/>` +
+    `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></${p}graphicFrame><${p}clientData/></${p}oneCellAnchor>`;
+}
+
+export function buildDrawingRoot(): string {
+  return `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"></xdr:wsDr>`;
+}
+
+export function drawingPrefix(xml: string): string {
+  return /<xdr:wsDr\b/.test(xml) ? "xdr:" : "";
+}
+export function appendAnchor(xml: string, anchor: string): string {
+  const p = drawingPrefix(xml);
+  const close = p ? "</xdr:wsDr>" : "</wsDr>";
+  let out = xml;
+  if (!/xmlns:c=/.test(out)) out = out.replace(/<[^>]*wsDr\b[^>]*>/, (root) => root.replace(/\/?>$/, (m) => ` xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"${m}`));
+  return out.replace(close, anchor + close);
+}

@@ -1,6 +1,7 @@
 // xlsx 图表解析（只读模型）：drawing 锚点 + chart XML 系列/分类/数值。
 // 渲染用 ECharts；保存时保留原始 drawing/chart 部件（见 convert.ts 的 reattachCharts）。
 import JSZip from "jszip";
+import { appendAnchor, buildChartAnchor, buildChartXml, buildDrawingRoot, drawingPrefix } from "./chartWrite";
 
 export interface ChartSeriesModel {
   name: string;
@@ -16,6 +17,13 @@ export interface ChartAnchor {
   toCol?: number; toRow?: number;
   width?: number; height?: number;
 }
+export interface ChartRange {
+  startRow: number; startCol: number; endRow: number; endCol: number;
+  headerRow: boolean; headerCol: boolean;
+  dataStartRow: number; dataStartCol: number;
+  categoriesCol?: number;
+  valueCols: number[];
+}
 export interface ChartModel {
   id: string;
   sheetId: string;
@@ -26,6 +34,8 @@ export interface ChartModel {
   grouping: "clustered" | "stacked" | "percentStacked" | "standard" | "";
   series: ChartSeriesModel[];
   anchor: ChartAnchor;
+  source?: "imported" | "created";
+  range?: ChartRange;
 }
 export interface ChartDrawingRaw {
   sheetId: string;
@@ -219,14 +229,14 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
 
 function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): Omit<ChartModel, "id" | "sheetId" | "sheetName" | "anchor"> | null {
   const title = (() => {
-    const t = xml.match(/<title>([\s\S]*?)<\/title>/)?.[1];
+    const t = xml.match(/<(?:c:)?title>([\s\S]*?)<\/(?:c:)?title>/)?.[1];
     return t ? textOf(t).trim() : "";
   })();
   const types: { tag: string; type: ChartSeriesModel["type"]; grouping: ChartModel["grouping"]; horizontal: boolean; body: string }[] = [];
   for (const tag of ["barChart", "lineChart", "pieChart", "doughnutChart", "areaChart"]) {
     for (const body of tagBlock(xml, tag)) {
-      const grouping = (body.match(/<grouping\b[^>]*val="([^"]+)"/)?.[1] ?? "") as ChartModel["grouping"];
-      const horizontal = tag === "barChart" && (body.match(/<barDir\b[^>]*val="bar"/) != null);
+      const grouping = (body.match(/<(?:c:)?grouping\b[^>]*val="([^"]+)"/)?.[1] ?? "") as ChartModel["grouping"];
+      const horizontal = tag === "barChart" && (body.match(/<(?:c:)?barDir\b[^>]*val="bar"/) != null);
       const type: ChartSeriesModel["type"] = (tag === "lineChart" || tag === "areaChart") ? "line" : (tag === "pieChart" || tag === "doughnutChart") ? "pie" : "bar";
       types.push({ tag, type, grouping, horizontal, body });
     }
@@ -238,11 +248,11 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
   const series: ChartSeriesModel[] = [];
   for (const t of types) {
     for (const ser of tagBlock(t.body, "ser")) {
-      const txBlock = ser.match(/<tx>([\s\S]*?)<\/tx>/)?.[1] ?? "";
+      const txBlock = ser.match(/<(?:c:)?tx>([\s\S]*?)<\/(?:c:)?tx>/)?.[1] ?? "";
       const nameRef = chartRefText(txBlock);
       const name = nameRef ? String(resolveRef(nameRef, sheetName, data)[0] ?? "") : (txBlock.match(/<v>([\s\S]*?)<\/v>/)?.[1] ? unesc(txBlock.match(/<v>([\s\S]*?)<\/v>/)![1]) : "");
-      const catBlock = ser.match(/<cat>([\s\S]*?)<\/cat>/)?.[1] ?? "";
-      const valBlock = ser.match(/<val>([\s\S]*?)<\/val>/)?.[1] ?? "";
+      const catBlock = ser.match(/<(?:c:)?cat>([\s\S]*?)<\/(?:c:)?cat>/)?.[1] ?? "";
+      const valBlock = ser.match(/<(?:c:)?val>([\s\S]*?)<\/(?:c:)?val>/)?.[1] ?? "";
       const cats = cacheValues(catBlock);
       const vals = cacheValues(valBlock);
       const catValues = cats.length ? cats : resolveRef(chartRefText(catBlock), sheetName, data);
@@ -261,12 +271,85 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
   return { title, kind, horizontal: types.some((t) => t.horizontal), grouping, series };
 }
 
-/** 把快照里保存的原始图表 drawing/chart 部件回填到 exceljs 导出的 xlsx。
- *  首期处理“图表 drawing”场景；若目标 sheet 已有图片 drawing，暂不合并（避免破坏图片）。
+function num(v: any): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v.replace(/,/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/** 从当前选区创建一个图表模型（柱/条/折线/饼/圆环/组合） */
+export function buildChartModel(
+  sheet: any,
+  opts: { kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string },
+): ChartModel | null {
+  const sel = sheet?.getSelection?.()?.getActiveRange?.();
+  if (!sel) return null;
+  const r0 = sel.getRow(), c0 = sel.getColumn();
+  const values = sel.getValues?.() ?? [];
+  const display = sel.getDisplayValues?.() ?? values;
+  const rows = values.length, cols = values[0]?.length ?? 0;
+  if (rows < 1 || cols < 1) return null;
+  if (rows * cols < 2) return null;
+  const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
+  const headerRow = rows > 1 && values[0].some((v: any) => v !== null && v !== "") && values[0].every(isText);
+  const headerCol = cols > 1 && values.every((row: any[]) => row[0] === null || row[0] === undefined || row[0] === "" || isText(row[0]));
+  const dataStartRow = headerRow ? 1 : 0;
+  const dataStartCol = headerCol ? 1 : 0;
+  const dataRows = rows - dataStartRow;
+  if (dataRows < 1) return null;
+  const valueCols: number[] = [];
+  for (let c = dataStartCol; c < cols; c++) valueCols.push(c);
+  if (!valueCols.length) valueCols.push(c0 === 0 ? 0 : 0);
+  const categories: any[] = [];
+  for (let r = dataStartRow; r < rows; r++) {
+    categories.push(headerCol ? (display[r]?.[0] ?? values[r]?.[0] ?? r + 1) : r + 1);
+  }
+  const series: ChartSeriesModel[] = valueCols.map((c, i) => {
+    const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
+    const vals = [];
+    for (let r = dataStartRow; r < rows; r++) vals.push(num(values[r]?.[c]));
+    return {
+      name,
+      categories,
+      values: vals,
+      type: opts.kind === "line" || opts.kind === "area" ? "line"
+        : (opts.kind === "pie" || opts.kind === "doughnut") ? "pie"
+        : (opts.kind === "combo" && i > 0) ? "line" : "bar",
+      stack: opts.grouping === "stacked" || opts.grouping === "percentStacked" ? "total" : undefined,
+      horizontal: opts.horizontal,
+    };
+  });
+  if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;
+  return {
+    id: `new-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    sheetId: sheet.getSheetId?.() ?? "",
+    sheetName: sheet.getSheetName?.() ?? "",
+    title: opts.title || "图表",
+    kind: opts.kind,
+    horizontal: opts.horizontal,
+    grouping: opts.grouping,
+    series,
+    anchor: { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
+    source: "created",
+    range: {
+      startRow: r0, startCol: c0, endRow: r0 + rows - 1, endCol: c0 + cols - 1,
+      headerRow, headerCol, dataStartRow: r0 + dataStartRow, dataStartCol: c0 + dataStartCol,
+      categoriesCol: headerCol ? c0 : undefined,
+      valueCols: valueCols.map((c) => c0 + c),
+    },
+  };
+}
+
+/** 把原始图表 drawing 与应用内新建图表一起回填到 exceljs 导出的 xlsx。
+ *  首期：目标 sheet 已有图片 drawing / 原始 drawing 含图片时跳过，避免破坏图片。
  */
 export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
   const raws: ChartDrawingRaw[] = snapshot?.__chartRaw ?? [];
-  if (!raws.length) return buffer;
+  const created: ChartModel[] = (snapshot?.__charts ?? []).filter((c: any) => c.source === "created");
+  if (!raws.length && !created.length) return buffer;
   const zip = await JSZip.loadAsync(buffer);
   const wbXml = await zip.file("xl/workbook.xml")?.async("string");
   const wbRels = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
@@ -274,59 +357,92 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
   const relMap = new Map<string, string>();
   for (const m of wbRels.matchAll(/<Relationship\b[^>]*\/?>/g)) {
     const id = attr(m[0], "Id"), target = attr(m[0], "Target");
-    if (id && target) relMap.set(id, target.replace(/^\//, ""));
+    if (id && target) relMap.set(id, resolvePart("xl/workbook.xml", target));
   }
   const sheetPath = new Map<string, string>();
   for (const m of wbXml.matchAll(/<sheet\b[^>]*\/?>/g)) {
     const name = attr(m[0], "name"), rid = attr(m[0], "r:id");
     const target = rid ? relMap.get(rid) : undefined;
-    if (name && target) sheetPath.set(unesc(name), target.startsWith("xl/") ? target : `xl/${target}`);
+    if (name && target) sheetPath.set(unesc(name), target);
   }
+  const sheetNameById = new Map<string, string>((snapshot?.sheetOrder ?? []).map((id: string) => {
+    const sd = snapshot?.sheets?.[id] ?? (Array.isArray(snapshot?.sheets) ? snapshot.sheets.find((x: any) => x.id === id) : null);
+    return [id, sd?.name ?? ""];
+  }));
+  for (const c of created) {
+    if (!c.sheetName) c.sheetName = sheetNameById.get(c.sheetId) ?? "";
+  }
+  const names = new Set<string>([...raws.map((r) => r.sheetName), ...created.map((c) => c.sheetName)]);
+  let drawingNo = 1;
+  while (zip.file(`xl/drawings/drawing${drawingNo}.xml`)) drawingNo++;
+  let chartNo = 1;
+  while (zip.file(`xl/charts/chart${chartNo}.xml`)) chartNo++;
+  let frameId = 1;
   let changed = false;
-  for (const raw of raws) {
-    const sp = sheetPath.get(raw.sheetName);
-    if (!sp || !raw.charts.length) continue;
+
+  for (const sheetName of names) {
+    if (!sheetName) continue;
+    const sp = sheetPath.get(sheetName);
+    if (!sp) continue;
     let sx = await zip.file(sp)?.async("string");
-    if (!sx || /<drawing\b/.test(sx)) continue; // 已有图片 drawing，首期不合并
-    if (/<pic|<a:blip/.test(raw.drawingXml)) continue; // 图表+图片混合 drawing，首期不动
+    if (!sx || /<drawing\b/.test(sx)) continue; // ExcelJS 输出已有图片 drawing：首期不合并
+    const raw = raws.find((r) => r.sheetName === sheetName);
+    if (raw && /<pic|<a:blip/.test(raw.drawingXml)) continue;
+    const made = created.filter((c) => c.sheetName === sheetName);
+    if (!raw && !made.length) continue;
+
+    const drawingPath = `xl/drawings/drawing${drawingNo++}.xml`;
+    const drawRelsPath = drawingPath.replace(/^xl\/drawings\//, "xl/drawings/_rels/") + ".rels";
+    let drawXml = raw?.drawingXml ?? buildDrawingRoot();
+    const prefix = drawingPrefix(drawXml);
+    let drawRels = raw?.drawingRelsXml ?? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    const usedRels = new Set([...drawRels.matchAll(/\bId="([^"]+)"/g)].map((m) => m[1]));
+    const partPaths: string[] = [];
+
+    // 原始图表部件原样回填
+    for (const c of raw?.charts ?? []) {
+      let path = c.path;
+      if (zip.file(path)) {
+        do { path = `xl/charts/chart${chartNo++}.xml`; } while (zip.file(path));
+        drawRels = drawRels.replace(new RegExp(`Target="${c.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), `Target="/${path}"`);
+      }
+      zip.file(path, c.xml);
+      if (c.relsPath && c.relsXml) zip.file(c.relsPath, c.relsXml);
+      partPaths.push(path);
+    }
+    // 新建图表生成 chart XML + drawing anchor
+    for (const model of made) {
+      let path: string;
+      do { path = `xl/charts/chart${chartNo++}.xml`; } while (zip.file(path));
+      zip.file(path, buildChartXml(model));
+      partPaths.push(path);
+      let n = 1; while (usedRels.has(`rId${n}`)) n++;
+      const rid = `rId${n}`; usedRels.add(rid);
+      drawRels = drawRels.replace("</Relationships>", `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="/${path}"/></Relationships>`);
+      drawXml = appendAnchor(drawXml, buildChartAnchor(model, rid, frameId++, prefix));
+    }
+    zip.file(drawingPath, drawXml);
+    zip.file(drawRelsPath, drawRels);
+
+    // sheet drawing 关系
     const relPath = sp.replace(/^xl\/worksheets\//, "xl/worksheets/_rels/") + ".rels";
     let rels = await zip.file(relPath)?.async("string") ?? '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
-    const usedIds = new Set([...rels.matchAll(/\bId="([^"]+)"/g)].map((m) => m[1]));
-    let n = 1; while (usedIds.has(`rId${n}`)) n++;
+    const used = new Set([...rels.matchAll(/\bId="([^"]+)"/g)].map((m) => m[1]));
+    let n = 1; while (used.has(`rId${n}`)) n++;
     const drawRid = `rId${n}`;
-    // 选一个未占用的 drawing 路径
-    let drawNo = 1; let drawPath = "xl/drawings/drawing1.xml";
-    while (zip.file(drawPath)) { drawNo++; drawPath = `xl/drawings/drawing${drawNo}.xml`; }
-    const drawRelsPath = drawPath.replace(/^xl\/drawings\//, "xl/drawings/_rels/") + ".rels";
-    // 图表路径若冲突则换名，并同步 drawing rels
-    let chartXmlRels = raw.drawingRelsXml ?? "";
-    for (const c of raw.charts) {
-      if (zip.file(c.path) && c.path !== drawPath) {
-        // 极少见：输出已有同名 chart；生成唯一路径并改 Target
-        let i = 1; let p = `xl/charts/chart${i}.xml`;
-        while (zip.file(p)) { i++; p = `xl/charts/chart${i}.xml`; }
-        chartXmlRels = chartXmlRels.replace(new RegExp(`Target="${c.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), `Target="/${p}"`);
-        c.path = p;
-      }
-    }
-    zip.file(drawPath, raw.drawingXml);
-    if (chartXmlRels) zip.file(drawRelsPath, chartXmlRels);
-    for (const c of raw.charts) {
-      zip.file(c.path, c.xml);
-      if (c.relsPath && c.relsXml) zip.file(c.relsPath, c.relsXml);
-    }
-    rels = rels.replace("</Relationships>", `<Relationship Id="${drawRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="/${drawPath}"/></Relationships>`);
+    rels = rels.replace("</Relationships>", `<Relationship Id="${drawRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="/${drawingPath}"/></Relationships>`);
     zip.file(relPath, rels);
     sx = sx.replace("</worksheet>", `<drawing r:id="${drawRid}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></worksheet>`);
     zip.file(sp, sx);
+
     // content types
     const ctPath = "[Content_Types].xml";
     let ct = await zip.file(ctPath)?.async("string");
     if (ct) {
       const add: string[] = [];
-      if (!ct.includes(`PartName="/${drawPath}"`)) add.push(`<Override PartName="/${drawPath}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
-      for (const c of raw.charts) {
-        if (!ct.includes(`PartName="/${c.path}"`)) add.push(`<Override PartName="/${c.path}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+      if (!ct.includes(`PartName="/${drawingPath}"`)) add.push(`<Override PartName="/${drawingPath}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+      for (const p of partPaths) {
+        if (!ct.includes(`PartName="/${p}"`)) add.push(`<Override PartName="/${p}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
       }
       if (add.length) { ct = ct.replace("</Types>", add.join("") + "</Types>"); zip.file(ctPath, ct); }
     }

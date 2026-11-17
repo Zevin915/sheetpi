@@ -16,7 +16,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端，237 项全绿
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
-pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表（47 项）
+pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表（50 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
 pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 ```
@@ -55,7 +55,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
 | 设置 | 功能显示开关（文件/数据/界面全部按钮）、图标大小、主题、默认打开说明、快捷键速查；新增目录/查找/工作表管理/日期/方向舵/右侧按钮开关 |
 | 查找/目录链接 | 写入 xlsx 原生内部超链接，Excel/WPS 可点击；应用内打开/刷新后从文件还原跳转映射 |
-| 图表 | 导入 xlsx 内嵌图表（柱/条/折线/饼/环形/面积/组合、堆积/百分比/横向），ECharts 叠加显示；保存时回填原图表 OOXML；创建/编辑在下一阶段 |
+| 图表 | 导入 xlsx 内嵌图表；选中数据区可插入柱/条形/折线/饼/圆环/组合图，支持分组/堆积/百分比/横向；ECharts 叠加显示，保存写入 Excel 原生图表；支持编辑/删除 |
 
 ## 界面布局（三行 · 现代简约）
 
@@ -81,7 +81,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 - autoFilter、外部超链接、批注、数据校验、定义名、工作表保护随 xlsx 双向保留
 - 图片 base64/锚点随 xlsx 双向保留（应用内不渲染）
 - 图表解析 `xl/drawings` 锚点 + `xl/charts` 系列/分类，ECharts 叠加；保存回填原始 chart/drawing 部件
-- 边界：跨工作簿查找链接不可移植；图表创建/编辑未做；图表+图片同 drawing、chartsheet、富文本段内格式暂未覆盖
+- 边界：跨工作簿查找链接不可移植；图表样式/导入图表编辑、图表+图片同 drawing、chartsheet、富文本段内格式暂未覆盖
 
 ## 已知边界
 
@@ -106,6 +106,7 @@ src/
   charts.ts     图表 drawing/chart XML 解析与保存回填
   ChartOverlay.tsx 图表 ECharts 叠加层
   chartView.ts  图表模型 → ECharts option
+  chartWrite.ts 新建图表 → chart/drawing OOXML
   formula.ts    公式相对引用平移（共享公式/排序/⌘D）
   sort.ts       选区排序（快照整行搬移）
   summary.ts    汇总表公式矩阵（精确条件）

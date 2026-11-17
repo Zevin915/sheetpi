@@ -11,6 +11,7 @@ import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
+import { buildChartModel } from "./charts";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
 
@@ -591,6 +592,7 @@ const FEATURE_GROUPS = [
       { key: "search", label: "查找（内容/公式）" },
       { key: "sheets", label: "工作表管理（隐藏/删除）" },
       { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
+      { key: "chart", label: "插入图表" },
     ],
   },
   {
@@ -804,6 +806,12 @@ export default function App() {
 
   const [docs, setDocs] = useState<Doc[]>([firstDoc]);
   const [chartVersion, setChartVersion] = useState(0);
+  const [showChart, setShowChart] = useState(false);
+  const [chartKind, setChartKind] = useState<"bar" | "line" | "pie" | "doughnut" | "area" | "combo">("bar");
+  const [chartGrouping, setChartGrouping] = useState<"clustered" | "stacked" | "percentStacked" | "standard">("clustered");
+  const [chartHorizontal, setChartHorizontal] = useState(false);
+  const [chartTitle, setChartTitle] = useState("图表");
+  const [editingChartId, setEditingChartId] = useState<string | null>(null);
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
@@ -2573,6 +2581,69 @@ export default function App() {
     }
   };
 
+  const insertChart = () => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const model = buildChartModel(sheet, {
+        kind: chartKind,
+        grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
+        horizontal: chartKind === "bar" ? chartHorizontal : false,
+        title: chartTitle.trim() || "图表",
+      });
+      if (editingChartId) {
+        const list = chartsRef.current[activeKey] ?? [];
+        const old = list.find((c) => c.id === editingChartId);
+        if (!old) { showToast("图表已不存在"); setShowChart(false); return; }
+        const typeFor = (i: number) =>
+          chartKind === "pie" || chartKind === "doughnut" ? "pie" as const
+          : chartKind === "line" || chartKind === "area" ? "line" as const
+          : chartKind === "combo" && i > 0 ? "line" as const : "bar" as const;
+        const updated = {
+          ...old, title: chartTitle.trim() || "图表", kind: chartKind,
+          horizontal: chartKind === "bar" ? chartHorizontal : false,
+          grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
+          series: old.series.map((s: any, i: number) => ({ ...s, type: typeFor(i), horizontal: chartKind === "bar" ? chartHorizontal : false })),
+        };
+        chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
+        setChartVersion((v) => v + 1);
+        setShowChart(false);
+        setEditingChartId(null);
+        markUserEdited();
+        showToast("已更新图表");
+        return;
+      }
+      if (!model) { showToast("请先选中至少两行/两列数据"); return; }
+      chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
+      setChartVersion((v) => v + 1);
+      setShowChart(false);
+      markUserEdited();
+      showToast("已插入图表");
+    } catch {
+      showToast("插入图表失败");
+    }
+  };
+
+  const openChartModal = () => {
+    const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+    const rng = sheet?.getSelection?.()?.getActiveRange?.();
+    if (!rng) { showToast("请先选中数据区"); return; }
+    setEditingChartId(null);
+    setChartKind("bar");
+    setChartGrouping("clustered");
+    setChartHorizontal(false);
+    setChartTitle("图表");
+    setShowChart(true);
+  };
+
+  const openEditChart = (chart: any) => {
+    setEditingChartId(chart.id);
+    setChartKind(chart.kind);
+    setChartGrouping(chart.grouping === "standard" ? "clustered" : chart.grouping || "clustered");
+    setChartHorizontal(!!chart.horizontal);
+    setChartTitle(chart.title || "图表");
+    setShowChart(true);
+  };
+
   const onOpenSummary = () => {
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
@@ -2749,6 +2820,11 @@ export default function App() {
             <span className="txt-icon">Σ</span>
           </button>
         )}
+        {has("chart") && (
+          <button className="icon-btn" title="插入图表：先选中数据区" onClick={openChartModal}>
+            <span className="txt-icon chart-icon">▥</span>
+          </button>
+        )}
         {has("dataTools") && (
           <button className="icon-btn" title="数据工具：条件格式 / 标记重复 / 描述统计"
             onMouseEnter={(e) => openPop("dataTools", e.currentTarget)}
@@ -2912,7 +2988,12 @@ export default function App() {
             searchLinkJump();
           }}
         />
-        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} />
+        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} onEdit={openEditChart} onDelete={(id) => {
+          chartsRef.current[activeKey] = (chartsRef.current[activeKey] ?? []).filter((c) => c.id !== id);
+          setChartVersion((v) => v + 1);
+          markUserEdited();
+          showToast("已删除图表");
+        }} />
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
@@ -3155,6 +3236,54 @@ export default function App() {
             )}
             <div className="modal-actions">
               <button onClick={() => setShowSearch(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showChart && (
+        <div className="modal-mask" onClick={() => setShowChart(false)}>
+          <div className="modal chart-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">{editingChartId ? "编辑图表" : "插入图表"}</div>
+            <div className="modal-hint">基于当前选中的数据区生成图表；首行文本作系列名、首列文本作分类，否则用序号。</div>
+            <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
+              onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
+            <div className="chart-kind-grid">
+              {([
+                ["bar", "柱状图", false],
+                ["bar", "条形图", true],
+                ["line", "折线图", false],
+                ["pie", "饼图", false],
+                ["doughnut", "圆环图", false],
+                ["combo", "组合图", false],
+              ] as const).map(([k, label, h]) => (
+                <button key={label}
+                  className={"chart-kind-btn" + (chartKind === k && chartHorizontal === h ? " on" : "")}
+                  onClick={() => {
+                    setChartKind(k);
+                    setChartHorizontal(h);
+                    setChartGrouping(k === "line" ? "standard" : "clustered");
+                  }}>{label}</button>
+              ))}
+            </div>
+            {(chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo") && (
+              <div className="chart-option-row">
+                <span className="chart-option-label">排列</span>
+                {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比堆积"]] as const).map(([g, label]) => (
+                  <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
+                    onClick={() => setChartGrouping(g)}>{label}</button>
+                ))}
+              </div>
+            )}
+            {chartKind === "bar" && (
+              <label className="chart-check">
+                <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
+                横向条形图
+              </label>
+            )}
+            <div className="modal-actions">
+              <button onClick={() => { setShowChart(false); setEditingChartId(null); }}>取消</button>
+              <button className="primary" onClick={insertChart}>{editingChartId ? "保存图表" : "插入图表"}</button>
             </div>
           </div>
         </div>

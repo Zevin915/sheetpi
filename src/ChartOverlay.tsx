@@ -33,7 +33,7 @@ function layoutFor(chart: ChartModel, sheet: any, viewportW: number, viewportH: 
   return { left: x, top: y, width: Math.max(120, w), height: Math.max(80, h), visible };
 }
 
-function ChartBox({ chart, dark, left, top, width, height }: { chart: ChartModel; dark: boolean; left: number; top: number; width: number; height: number }) {
+function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit }: { chart: ChartModel; dark: boolean; left: number; top: number; width: number; height: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const inst = useRef<any>(null);
   useEffect(() => {
@@ -52,17 +52,19 @@ function ChartBox({ chart, dark, left, top, width, height }: { chart: ChartModel
   return (
     <div className="chart-box" style={{ left, top, width, height }} title={chart.title || "图表"}>
       <div ref={ref} className="chart-box-inner" />
+      {chart.source === "created" && <button className="chart-edit" title="编辑图表" onClick={() => onEdit(chart)}>✎</button>}
+      {chart.source === "created" && <button className="chart-del" title="删除图表" onClick={() => onDelete(chart.id)}>×</button>}
     </div>
   );
 }
 
-export function ChartOverlay({ charts, version }: { charts: ChartModel[]; version: number }) {
+export function ChartOverlay({ charts, version, onDelete, onEdit }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void }) {
   // 没有图表时不挂载轮询，避免普通文件每 300ms 取一次 sheet
   if (!charts.length) return null;
-  return <ChartLayer charts={charts} version={version} />;
+  return <ChartLayer charts={charts} version={version} onDelete={onDelete} onEdit={onEdit} />;
 }
 
-function ChartLayer({ charts, version }: { charts: ChartModel[]; version: number }) {
+function ChartLayer({ charts, version, onDelete, onEdit }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void }) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => setTick((v) => v + 1), 300);
@@ -83,7 +85,7 @@ function ChartLayer({ charts, version }: { charts: ChartModel[]; version: number
       {charts.filter((c) => c.sheetId === sid).map((c) => {
         const l = layoutFor(c, sheet, w, h);
         if (!l.visible) return null;
-        return <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={l.left} top={l.top} width={l.width} height={l.height} />;
+        return <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={l.left} top={l.top} width={l.width} height={l.height} onDelete={onDelete} onEdit={onEdit} />;
       })}
     </div>
   );

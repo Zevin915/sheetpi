@@ -140,6 +140,25 @@ async function testCharts() {
   const out = await snapshotToXlsx(snap);
   const snap2: any = await xlsxToSnapshot(out);
   assert(snap2.__charts?.length === 3, "图表保存回填后再导入数量");
+
+  // 应用内新建图表：生成 chart OOXML + drawing anchor，保存后可重新解析
+  const created: any = {
+    id: "created-1", sheetId: "sheet1", sheetName: "数据", title: "新建柱图",
+    kind: "bar", horizontal: false, grouping: "stacked",
+    series: [
+      { name: "收入", categories: ["1月", "2月", "3月", "4月"], values: [100, 120, 90, 150], type: "bar" },
+      { name: "成本", categories: ["1月", "2月", "3月", "4月"], values: [60, 70, 50, 80], type: "bar" },
+    ],
+    anchor: { col: 5, row: 6, width: 480, height: 300 }, source: "created",
+    range: { startRow: 0, startCol: 0, endRow: 4, endCol: 2, headerRow: true, headerCol: true, dataStartRow: 1, dataStartCol: 1, categoriesCol: 0, valueCols: [1, 2] },
+  };
+  snap.__charts.push(created);
+  const out2 = await snapshotToXlsx(snap);
+  const snap3: any = await xlsxToSnapshot(out2);
+  assert(snap3.__charts?.length === 4, "新建图表保存数量");
+  const createdBack = snap3.__charts?.find((c: any) => c.title === "新建柱图");
+  assert(createdBack?.kind === "bar" && createdBack?.grouping === "stacked", "新建图表类型/堆积保留");
+  assert(createdBack?.series?.length === 2 && createdBack?.series[0].values.join(",") === "100,120,90,150", "新建图表系列保留");
 }
 
 async function testConditionalFormatting() {
