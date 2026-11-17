@@ -914,12 +914,51 @@ export default function App() {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = wb?.getSheetBySheetId?.(hit.sheetId);
       if (!sh) { showToast("找不到目标工作表"); return; }
+      // 目标工作表/行列被隐藏时先临时显示，否则定位过去也看不到
+      if (Number(sh.getHiddenState?.() ?? 0) > 0) {
+        await (getAPI() as any).executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: hit.sheetId, hidden: 0 });
+      }
       await wb.setActiveSheet(sh);
       await new Promise((r) => setTimeout(r, 120));
+      // 目标在折叠分组里：先展开该分组（同时显示其中的行列）
+      const docGroups = groupsRef.current[targetKey] ?? [];
+      let groupsChanged = false;
+      for (const g of docGroups) {
+        const inside = g.kind === "row"
+          ? hit.row >= g.start && hit.row < g.start + g.count
+          : hit.col >= g.start && hit.col < g.start + g.count;
+        if (!inside || !g.collapsed) continue;
+        g.collapsed = false;
+        groupsChanged = true;
+        try {
+          if (g.kind === "row") sh.showRows?.(g.start, g.count);
+          else sh.showColumns?.(g.start, g.count);
+        } catch { /* ignore */ }
+      }
+      if (groupsChanged) {
+        groupsRef.current[targetKey] = [...docGroups];
+        setGroupVersion((v) => v + 1);
+      }
+      try { sh.showRows?.(hit.row, 1); } catch { /* ignore */ }
+      try { sh.showColumns?.(hit.col, 1); } catch { /* ignore */ }
+      // 上下文行/列如果也被隐藏，一并展开，否则滚动不过去
+      try {
+        const ctxRow = Math.max(0, hit.row - 3);
+        if (ctxRow < hit.row) sh.showRows?.(ctxRow, hit.row - ctxRow);
+        const ctxCol = Math.max(0, hit.col - 2);
+        if (ctxCol < hit.col) sh.showColumns?.(ctxCol, hit.col - ctxCol);
+      } catch { /* ignore */ }
       const rng = sh.getRange(hit.row, hit.col);
       sh.setActiveRange(rng);
-      // 目标上方留 3 行、左侧留 2 列，避免贴边看不到上下文
+      // 等选区自身的自动滚动完成后，再留出上方 3 行、左侧 2 列的上下文
+      await new Promise((r) => setTimeout(r, 180));
       try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
+      await new Promise((r) => setTimeout(r, 160));
+      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
+      // 展开隐藏行后 Univer 可能再次自动滚动到选区，延迟补一次上下文滚动
+      window.setTimeout(() => {
+        try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
+      }, 650);
       setSearchActive(true);
       setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
     } catch { showToast("跳转失败"); }

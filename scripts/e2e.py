@@ -1610,6 +1610,30 @@ try:
     check(r.get("nextSel") == "G21" and "2/3" in str(r.get("nextText")), f"下一个结果: {r.get('nextSel')} / {r.get('nextText')}")
     check(r.get("cancelled"), "取消退出查找")
 
+    # 15.33 查找跳转：目标行被隐藏/折叠时先展开再定位
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('隐藏行查找', 80, 10);
+      s.getRange(8, 0).setValue('HIDDENJUMP');
+      await new Promise(r2 => setTimeout(r2, 400));
+      s.hideRows(5, 6);
+      await new Promise(r2 => setTimeout(r2, 400));
+      [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('查找'))?.click();
+      await new Promise(r2 => setTimeout(r2, 400));
+      const input = document.querySelector('.search-input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'HIDDENJUMP');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r2 => setTimeout(r2, 300));
+      [...document.querySelectorAll('.search-actions button')].find(b => b.textContent === '下一个')?.click();
+      await new Promise(r2 => setTimeout(r2, 1600));
+      const snap = await S.getSnapshot();
+      const sh = Object.values(snap.sheets).find((x) => x.name === '隐藏行查找');
+      document.querySelector('.search-nav-cancel')?.click();
+      return { sel: s.getSelection()?.getActiveRange?.()?.getA1Notation?.(), rowHidden: sh?.rowData?.[8]?.hd ?? 0, scroll: s.getScrollState() };
+    })()""")
+    check(r.get("sel") == "A9", f"隐藏行查找定位: {r.get('sel')}")
+    check(r.get("rowHidden") == 0, f"隐藏行已展开: {r.get('rowHidden')}")
+    check(r.get("scroll", {}).get("sheetViewStartRow") == 5, f"定位后留出上下文行: {r.get('scroll')}")
+
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
