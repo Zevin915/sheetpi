@@ -1672,6 +1672,7 @@ try:
     check(isinstance(after, dict) and set(before or []) <= set(after.get("tabs") or []), f"刷新恢复标签名: {after.get('tabs')}")
     check(isinstance(after, dict) and bool(after.get("count")), "刷新后工作簿可继续编辑")
 
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64

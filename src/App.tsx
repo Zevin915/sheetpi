@@ -720,7 +720,7 @@ export default function App() {
   const [sheetSel, setSheetSel] = useState<string[]>([]);
   const [sheetTick, setSheetTick] = useState(0);
   const tocRef = useRef<Record<string, { sheetId: string; rows: Record<number, string> }>>({});
-  const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; sheetId: string; row: number; col: number }> }>>({});
+  const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> }>>({});
   const [showSearch, setShowSearch] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
@@ -908,7 +908,13 @@ export default function App() {
 
   const jumpToHit = async (hit: SearchHit) => {
     setShowSearch(false);
-    if (hit.docKey !== activeKeyRef.current) await switchDoc(hit.docKey);
+    // 刷新后空白工作簿的 key 可能变化，按名称兜底解析
+    let targetKey = hit.docKey;
+    if (!docsRef.current.some((d) => d.key === targetKey) && hit.docName) {
+      const byName = docsRef.current.find((d) => d.name === hit.docName);
+      if (byName) targetKey = byName.key;
+    }
+    if (targetKey !== activeKeyRef.current) await switchDoc(targetKey);
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = wb?.getSheetBySheetId?.(hit.sheetId);
@@ -966,8 +972,8 @@ export default function App() {
     target.getRange(0, 0, 1, 5).setValues([["工作簿", "工作表", "单元格", "内容", "打开"]]);
     const rows = shown.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), "打开"]);
     if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
-    const map: Record<number, { docKey: string; sheetId: string; row: number; col: number }> = {};
-    shown.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, sheetId: h.sheetId, row: h.row, col: h.col }; });
+    const map: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> = {};
+    shown.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, docName: h.docName, sheetId: h.sheetId, row: h.row, col: h.col }; });
     searchLinkRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
     try {
       const head = target.getRange(0, 0, 1, 5);
@@ -1006,7 +1012,7 @@ export default function App() {
       const rng = sheet.getSelection?.()?.getActiveRange?.();
       if (!rng || rng.getColumn() !== 4) return;
       const hit = link.rows[rng.getRow()];
-      if (hit) void jumpToHit({ ...hit, docName: "", sheetName: "", addr: "" } as SearchHit);
+      if (hit) void jumpToHit({ ...hit, sheetName: "", addr: "", value: "", formula: undefined } as SearchHit);
     } catch { /* ignore */ }
   };
 
@@ -1553,6 +1559,9 @@ export default function App() {
       const snap = await wb.save();
       // 把应用内的分组写进快照，保存时由转换层写入 Excel outline
       snap.__groups = groupsRef.current[activeKeyRef.current] ?? [];
+      // 目录 / 查找结果表的跳转映射也随会话快照保存，刷新后可继续点击
+      snap.__toc = tocRef.current[activeKeyRef.current] ?? null;
+      snap.__searchLinks = searchLinkRef.current[activeKeyRef.current] ?? null;
       return snap;
     } catch { return null; }
   }, []);
@@ -1575,6 +1584,8 @@ export default function App() {
     // 从快照恢复分组（xlsx outline 或上次会话保存的 __groups）
     const incoming = (doc.snapshot?.__groups ?? []).filter((g: any) => g && g.kind && typeof g.start === "number");
     groupsRef.current[doc.key] = incoming;
+    if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
+    if (doc.snapshot?.__searchLinks) searchLinkRef.current[doc.key] = doc.snapshot.__searchLinks;
     setGroupVersion((v) => v + 1);
     markLoading();
     api.createWorkbook(normalized);
