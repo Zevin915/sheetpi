@@ -89,6 +89,15 @@ function xmlEscape(s: string): string {
 function xmlUnescape(s: string): string {
   return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+
 function quoteSheetName(name: string): string {
   return `'${name.replace(/'/g, "''")}'`;
 }
@@ -302,6 +311,34 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     flushCols();
   });
 
+  // 图片：不渲染，但把 base64/锚点保存在快照里，导出时重新写回，避免保存后画像消失
+  const images: any[] = [];
+  try {
+    wb.worksheets.forEach((ws, i) => {
+      const sheetId = (sheets[i] as any).id;
+      for (const im of (ws.getImages() as any[])) {
+        const media: any = (wb as any).model?.media?.[im.imageId] ?? (wb as any).media?.[im.imageId];
+        if (!media?.buffer) continue;
+        const anchor = (a: any) => a ? {
+          nativeCol: a.nativeCol, nativeColOff: a.nativeColOff,
+          nativeRow: a.nativeRow, nativeRowOff: a.nativeRowOff,
+        } : undefined;
+        const range = im.range ? {
+          tl: anchor(im.range.tl),
+          br: anchor(im.range.br),
+          ext: im.range.ext,
+          editAs: im.range.editAs,
+        } : undefined;
+        images.push({
+          sheetId,
+          base64: bytesToBase64(new Uint8Array(media.buffer)),
+          extension: media.extension || "png",
+          range,
+        });
+      }
+    });
+  } catch { /* ignore */ }
+
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   const result: any = {
     id: uid,
@@ -312,6 +349,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     appVersion: "1.0",
     __groups: groups,
     __definedNames: JSON.parse(JSON.stringify(wb.definedNames?.model ?? [])),
+    __images: images,
   };
   // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
   const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));
@@ -633,6 +671,17 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
           }
         }
       }
+    }
+  }
+  if (Array.isArray(snapshot.__images) && snapshot.__images.length) {
+    for (const img of snapshot.__images) {
+      try {
+        const name = sheets.find((s: any) => s.id === img.sheetId)?.name;
+        const ws = name ? wb.getWorksheet(name) : undefined;
+        if (!ws || !img.base64) continue;
+        const id = wb.addImage({ base64: img.base64, extension: img.extension || "png" });
+        ws.addImage(id, img.range as any);
+      } catch { /* ignore */ }
     }
   }
   if (Array.isArray(snapshot.__definedNames) && snapshot.__definedNames.length) {

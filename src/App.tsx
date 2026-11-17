@@ -784,6 +784,7 @@ export default function App() {
   const autoSaveRef = useRef(true);
   const saveLocksRef = useRef<Set<string>>(new Set());
   const sessionWarnedRef = useRef(false);
+  const sessionSizeWarnedRef = useRef(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2054,7 +2055,10 @@ export default function App() {
       // 快照过大时跳过（避免拖慢 IndexedDB）
       try {
         const saved = await saveSession(list, activeName);
-        if (saved.total > saved.saved && !sessionWarnedRef.current) {
+        if (saved.skipped && !sessionSizeWarnedRef.current) {
+          sessionSizeWarnedRef.current = true;
+          showToast("工作簿快照过大，刷新恢复点本次未保存；请先另存为 xlsx");
+        } else if (saved.total > saved.saved && !sessionWarnedRef.current) {
           sessionWarnedRef.current = true;
           showToast(`会话最多恢复 ${saved.saved} 个标签，其余 ${saved.total - saved.saved} 个不会保存`);
         }

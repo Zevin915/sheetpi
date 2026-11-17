@@ -112,6 +112,22 @@ async function testExternalLink() {
   assert(v?.hyperlink === "https://example.com/path?q=1", "外部超链接导出 URL");
 }
 
+async function testImages() {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("I");
+  const id = wb.addImage({ base64: PNG, extension: "png" });
+  ws.addImage(id, "A1:B2");
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  assert(snap.__images?.length === 1 && snap.__images[0].base64.length > 0, "图片导入");
+  assert(JSON.stringify(snap).length > 0, "图片快照可序列化");
+  const out = await snapshotToXlsx(snap);
+  const wb2 = new ExcelJS.Workbook();
+  await wb2.xlsx.load(out as any);
+  assert(wb2.getWorksheet("I")!.getImages().length === 1, "图片导出");
+}
+
 async function testConditionalFormatting() {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("CF");
@@ -209,6 +225,7 @@ async function main() {
   await testSharedFormula();
   await testExternalLink();
   await testAutoFilter();
+  await testImages();
   await testConditionalFormatting();
   await testExtras();
   await testThemeAndOutline();

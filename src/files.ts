@@ -95,10 +95,23 @@ export async function removeRecent(name: string) {
 
 export interface SessionDoc { name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; }
 
-export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<{ saved: number; total: number }> {
+function snapshotCellCount(snap: any): number {
+  const sheets = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
+  let n = 0;
+  for (const sd of sheets as any[]) {
+    const cd = sd?.cellData ?? {};
+    for (const rk of Object.keys(cd)) n += Object.keys(cd[rk] ?? {}).length;
+  }
+  return n;
+}
+
+export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<{ saved: number; total: number; skipped?: boolean }> {
   const db = await idb();
   const kept = docs.slice(0, 5);
   try {
+    // 超大快照不写 IndexedDB，避免刷新恢复点拖慢/卡死；由上层提示一次
+    const cells = kept.reduce((n, d) => n + snapshotCellCount(d.snapshot), 0);
+    if (cells > 500_000) return { saved: 0, total: docs.length, skipped: true };
     const tx = db.transaction("session", "readwrite");
     tx.objectStore("session").put({ docs: kept, activeName, ts: Date.now() }, "open");
     await txDone(tx);
