@@ -252,7 +252,6 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
       head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
       target.getRange(height - 1, 0, 1, width).setFontWeight("bold").setBackgroundColor("#eef3fe");
       target.getRange(1, 0, rowKeys.length, R).setBackgroundColor("#f7f9fc");
-      target.setFrozenRows?.(1);
       // 列宽按内容自适应（表头 + 单元格文本长度估算，限制 90–260px）
       const estWidth = (v: any) => {
         const s = v === null || v === undefined ? "" : String(v);
@@ -288,13 +287,13 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   if (split) {
     for (const spec of values) {
       const name = uniqueSheetName(wb, `汇总表_${valueLabel(spec).replace(/[\\/:*?"<>|]/g, "-").slice(0, 20)}`);
-      const target = wb.create(name, Math.max(rowKeys.length + 20, 60), Math.max(colKeys.length + R + 5, 12));
+      const target = wb.create(name, Math.max(rowKeys.length + 20, 200), Math.max(colKeys.length + R + 5, 26));
       writeTable(target, [spec], name);
       created.push(name);
     }
   } else {
     const name = uniqueSheetName(wb, "汇总表");
-    const target = wb.create(name, Math.max(rowKeys.length + 20, 60), Math.max(colKeys.length * values.length + R + 5, 12));
+    const target = wb.create(name, Math.max(rowKeys.length + 20, 200), Math.max(colKeys.length * values.length + R + 5, 26));
     writeTable(target, values, name);
     created.push(name);
   }

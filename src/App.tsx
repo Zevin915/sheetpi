@@ -785,7 +785,7 @@ export default function App() {
       let name = "目录";
       let n = 1;
       while (wb.getSheetByName?.(name)) { name = `目录_${n}`; n++; }
-      const target = wb.create(name, Math.max(sheets.length + 8, 20), 6);
+      const target = wb.create(name, Math.max(sheets.length + 20, 200), 26);
       const header = ["序号", "工作表", "链接", "状态", "数据行数", "数据列"];
       target.getRange(0, 0, 1, 6).setValues([header]);
       const rows: any[][] = sheets.map((s: any, i: number) => [
@@ -942,12 +942,13 @@ export default function App() {
     let name = "查找";
     let n = 1;
     while (wb.getSheetByName?.(name)) { name = `查找_${n}`; n++; }
-    const target = wb.create(name, Math.min(searchResults.length + 10, 1000), 5);
+    const shown = searchResults.slice(0, 900);
+    const target = wb.create(name, Math.max(shown.length + 10, 200), 26);
     target.getRange(0, 0, 1, 5).setValues([["工作簿", "工作表", "单元格", "内容", "打开"]]);
-    const rows = searchResults.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), "打开"]);
+    const rows = shown.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), "打开"]);
     if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
     const map: Record<number, { docKey: string; sheetId: string; row: number; col: number }> = {};
-    searchResults.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, sheetId: h.sheetId, row: h.row, col: h.col }; });
+    shown.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, sheetId: h.sheetId, row: h.row, col: h.col }; });
     searchLinkRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
     try {
       const head = target.getRange(0, 0, 1, 5);
@@ -961,7 +962,8 @@ export default function App() {
       target.getRange(1, 4, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
       target.getRange(1, 2, Math.max(rows.length, 1), 2).setHorizontalAlignment?.("center");
       target.getRange(1, 4, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
-      target.getRange(Math.max(rows.length, 1) + 1, 0).setValue(`查找：${searchQ.trim()}　共 ${searchResults.length} 处`).setFontColor("#6b7280");
+      const note = `查找：${searchQ.trim()}　共 ${searchResults.length} 处` + (searchResults.length > shown.length ? `（本表列出前 ${shown.length} 处）` : "");
+      target.getRange(Math.max(rows.length, 1) + 1, 0).setValue(note).setFontColor("#6b7280");
     } catch { /* ignore */ }
     await wb.setActiveSheet(target);
     setShowSearch(false);

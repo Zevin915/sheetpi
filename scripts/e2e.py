@@ -1397,7 +1397,7 @@ try:
       [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('一键生成目录'))?.click();
       await new Promise(r => setTimeout(r, 1200));
       const toc = wb.getActiveSheet();
-      const out = { name: toc.getSheetName(), grid: toc.getRange(0, 0, Math.max(toc.getLastRow() + 1, 5), 6).getDisplayValues(), formula: toc.getRange(1, 2).getFormula?.(), firstSheet: wb.getSheets()[0]?.getSheetName() };
+      const out = { name: toc.getSheetName(), grid: toc.getRange(0, 0, Math.max(toc.getLastRow() + 1, 5), 6).getDisplayValues(), formula: toc.getRange(1, 2).getFormula?.(), firstSheet: wb.getSheets()[0]?.getSheetName(), frozen: [toc.getFrozenRowRange?.(), toc.getFrozenColumnRange?.()] };
       // 点链接列跳转
       const targetName = String(out.grid[1][1]);
       toc.setActiveRange(toc.getRange(1, 2));
@@ -1419,6 +1419,8 @@ try:
     })()""")
     check(r.get("name") == "目录" and r["grid"][0] == ["序号", "工作表", "链接", "状态", "数据行数", "数据列"], f"目录表头: {r.get('grid', [None])[0]}")
     check(r.get("firstSheet") == "目录", f"目录排在最前: {r.get('firstSheet')}")
+    fr = r.get("frozen") or [{}, {}]
+    check(fr[0].get("startRow", -1) >= 0 and fr[1].get("startColumn", -1) < 0, f"目录仅冻结首行: {fr}")
     check("HYPERLINK" in str(r.get("formula")) and "打开" in str(r["grid"][1][2]), f"目录链接公式: {r.get('formula')}")
     check(any(x[1] == "目录测试A" for x in r.get("grid") or []), f"目录列出工作表: {[x[1] for x in (r.get('grid') or [])]}")
     check(r.get("jumped") == r.get("targetName"), f"点击链接跳转: {r.get('jumped')} / {r.get('targetName')}")
@@ -1514,6 +1516,7 @@ try:
       const result = wb.getActiveSheet();
       out.sheet = result.getSheetName();
       out.grid = result.getRange(0, 0, 3, 5).getDisplayValues();
+      out.frozen = [result.getFrozenRowRange?.(), result.getFrozenColumnRange?.()];
       // 跳转：点第 2 行“打开”
       result.setActiveRange(result.getRange(2, 4));
       await new Promise(r => setTimeout(r, 250));
@@ -1546,6 +1549,8 @@ try:
     check(r.get("sheet") == "查找" and r["grid"][0] == ["工作簿", "工作表", "单元格", "内容", "打开"], f"查找结果表头: {r.get('sheet')} / {r.get('grid', [None])[0]}")
     check(r.get("jumped") == r.get("origin") and r.get("jumpedAddr") == "B2", f"结果表跳转: {r.get('jumped')}!{r.get('jumpedAddr')} (期望 {r.get('origin')}!B2)")
     check(r.get("second") == "查找_1", f"查找结果重名编号: {r.get('second')}")
+    fr2 = r.get("frozen") or [{}, {}]
+    check(fr2[0].get("startRow", -1) >= 0 and fr2[1].get("startColumn", -1) < 0, f"查找结果仅冻结首行: {fr2}")
     check("共" in str(r.get("formulaCount")) , f"公式文本查找: {r.get('formulaCount')}")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
