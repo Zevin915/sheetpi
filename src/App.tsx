@@ -255,16 +255,21 @@ function ColOutlineOverlay({ groups, onToggle }: {
 /** 底部状态栏求和（注入 Univer footer，自动 元/万元/亿元） */
 function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const [hostKind, setHostKind] = useState<"stat" | "zoom">("stat");
   useEffect(() => {
     let timer: number | undefined;
     const locate = () => {
       const footer = document.querySelector('.univer-container footer') as HTMLElement | null;
-      if (!footer) return false;
-      const spans = [...footer.querySelectorAll('span')].filter((sp) =>
+      const sec = footer?.querySelector('section') as HTMLElement | null;
+      if (!sec) return false;
+      const spans = [...footer!.querySelectorAll('span')].filter((sp) =>
         sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值)[:：]/.test(sp.textContent.trim()));
       const stat = spans[spans.length - 1];
-      const box = stat?.closest('div') as HTMLElement | null;
-      if (box) { setHost(box); return true; }
+      const statBox = stat?.closest('div') as HTMLElement | null;
+      if (statBox) { setHostKind("stat"); setHost(statBox); return true; }
+      // 单格选区原生统计不渲染：放进底栏右侧缩放区，保持“状态栏内”显示
+      const zoom = sec.lastElementChild as HTMLElement | null;
+      if (zoom) { setHostKind("zoom"); setHost(zoom); return true; }
       setHost(null);
       return false;
     };
@@ -272,15 +277,13 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
       const retry = () => { if (!locate()) timer = window.setTimeout(retry, 500); };
       retry();
     }
-    const keep = window.setInterval(() => {
-      if (!host || !host.isConnected) locate();
-    }, 1000);
+    const keep = window.setInterval(() => { if (!host || !host.isConnected) locate(); }, 800);
     return () => { window.clearTimeout(timer); window.clearInterval(keep); };
   }, [host]);
 
-  // 隐藏原生“求和: xxx”文字，用胶囊替换；原生节点重建时自动重新隐藏
+  // 原生统计区存在时隐藏它自己的“求和: xxx”，避免与本胶囊重复
   useEffect(() => {
-    if (!host || !info) return;
+    if (!host || !info || hostKind !== "stat") return;
     const hide = () => {
       [...host.querySelectorAll('span')].forEach((sp) => {
         if (sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值)[:：]/.test(sp.textContent.trim())) {
@@ -294,7 +297,7 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
       window.clearInterval(t);
       [...host.querySelectorAll('span')].forEach((sp) => { sp.style.display = ''; });
     };
-  }, [host, info]);
+  }, [host, info, hostKind]);
 
   if (!info) return null;
   const abs = Math.abs(info.sum);
@@ -302,12 +305,12 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
   const scaled = abs >= 1e8 ? info.sum / 1e8 : abs >= 1e4 ? info.sum / 1e4 : info.sum;
   const text = `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
   const pill = (
-    <div className={"footer-sum" + (host ? "" : " floating")} title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
+    <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
       Σ {text}
     </div>
   );
-  // 原生统计区存在时内联显示；单格选区原生不显示统计，则悬浮在底栏上方
-  return createPortal(pill, host ?? document.body);
+  if (!host) return null;
+  return createPortal(pill, host);
 }
 
 /** 右下角悬浮方向球：小球点开变大球，鼠标距中心越远滚动越快，移出即停 */
@@ -1961,7 +1964,7 @@ export default function App() {
           if (n !== null && isFinite(n)) { sum += n; count++; }
         }
         setSumInfo((prev) => {
-          if (count < 1) return null;
+          if (count < 2) return null; // 单格不显示求和
           return prev && prev.sum === sum && prev.count === count ? prev : { sum, count };
         });
       } catch { setSumInfo(null); }

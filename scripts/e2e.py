@@ -1065,11 +1065,11 @@ try:
     ru = evalexpr("""(async () => {
       const S = window.__SHEETX__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
-      sheet.getRange(0, 3, 3, 1).setValues([[12345], [67890], [100000000]]);
+      sheet.getRange(0, 3, 4, 1).setValues([[12345], [67890], [100000000], [1]]);
       sheet.setActiveRange(sheet.getRange(0, 3, 2, 1));
       await new Promise(r => setTimeout(r, 1000));
       out.wan = document.querySelector('.footer-sum')?.textContent ?? null;
-      sheet.setActiveRange(sheet.getRange(2, 3, 1, 1));
+      sheet.setActiveRange(sheet.getRange(2, 3, 2, 1));
       await new Promise(r => setTimeout(r, 1000));
       out.yi = document.querySelector('.footer-sum')?.textContent ?? null;
       return out;
@@ -1475,10 +1475,18 @@ try:
       await new Promise(r2 => setTimeout(r2, 900));
       s.setActiveRange(s.getRange(0, 0, 3, 1));
       await new Promise(r2 => setTimeout(r2, 1400));
-      return { display: s.getRange(0, 0, 3, 1).getDisplayValues().map(rr => rr[0]), pill: document.querySelector('.footer-sum')?.textContent ?? null };
+      const multi = document.querySelector('.footer-sum')?.textContent ?? null;
+      // 单格选区：原生统计不渲染，胶囊应仍在底栏内部
+      s.setActiveRange(s.getRange(1, 0));
+      await new Promise(r2 => setTimeout(r2, 1600));
+      const pill = document.querySelector('.footer-sum');
+      const pr = pill?.getBoundingClientRect(); const fr = document.querySelector('.univer-container footer')?.getBoundingClientRect();
+      return { display: s.getRange(0, 0, 3, 1).getDisplayValues().map(rr => rr[0]), multi, single: pill?.textContent ?? null,
+               inside: pr && fr ? pr.top >= fr.top - 2 && pr.bottom <= fr.bottom + 2 : false };
     })()""")
     check(r.get("display") == ["2", "5", "20"], f"公式显示值: {r.get('display')}")
-    check("27.00" in str(r.get("pill")), f"公式选区求和: {r.get('pill')}")
+    check("27.00" in str(r.get("multi")), f"公式选区求和: {r.get('multi')}")
+    check(r.get("single") is None, f"单格不显示求和: {r.get('single')}")
 
     # 15.31 查找：内容/公式、查找全部、结果表与跳转、重名编号
     r = evalexpr("""(async () => {

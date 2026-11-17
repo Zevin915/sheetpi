@@ -1162,12 +1162,11 @@ body { background: var(--bg); }
 .univer-container footer > section { background: var(--chrome) !important; }
 .univer-container footer { background: var(--chrome) !important; }
 
-/* 单格选区兜底：原生统计不显示时，悬浮在底栏上方 */
-.footer-sum.floating {
-  position: fixed; right: 190px; bottom: 44px;
-  z-index: 1000;
-  box-shadow: var(--shadow-m);
-  border: 1px solid color-mix(in srgb, var(--brand) 25%, transparent);
+/* 单格选区：胶囊放进底栏缩放区，仍在状态栏内 */
+.footer-sum.in-zoom {
+  order: -1;
+  margin-right: 8px;
+  align-self: center;
 }
 
 /* 查找弹窗 */
