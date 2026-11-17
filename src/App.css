@@ -1015,22 +1015,26 @@ body { background: var(--bg); }
 
 /* 页面右侧垂直居中的首/末工作表按钮 */
 .edge-nav {
-  position: fixed; right: 12px; top: 50%; transform: translateY(-50%);
-  display: flex; flex-direction: column; gap: 8px;
+  position: fixed; right: 0; top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; gap: 2px;
   z-index: 1100;
 }
 .edge-nav-btn {
-  width: 30px; height: 30px; padding: 0; border-radius: 8px;
-  border: 1px solid var(--border); background: rgba(255,255,255,.92);
-  color: var(--text-2); cursor: pointer; font-size: 13px; line-height: 1;
+  width: 26px; height: 28px; padding: 0;
+  border: 1px solid rgba(16,20,28,.08); border-right: none;
+  border-radius: 7px 0 0 7px;
+  background: rgba(255,255,255,.86);
+  color: var(--text-2); cursor: pointer; font-size: 12px; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
-  box-shadow: var(--shadow-s); backdrop-filter: blur(6px);
+  backdrop-filter: blur(8px);
+  transition: background .12s ease, color .12s ease, width .12s ease;
 }
-.edge-nav-btn:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.edge-nav-btn.double { font-size: 11.5px; color: var(--text-3); }
+.edge-nav-btn:hover { background: var(--brand-soft); color: var(--brand-strong); width: 30px; }
 
 /* 右下角悬浮方向球 + 四个三角跳转键 */
 .nav-dock {
-  position: fixed; right: 12px; bottom: 42px;
+  position: fixed; right: 12px; bottom: 52px;
   width: 128px; height: 128px; z-index: 1200;
   pointer-events: none;
 }
@@ -1062,8 +1066,8 @@ body { background: var(--bg); }
 }
 .nav-ball:hover { box-shadow: 0 6px 20px rgba(47,107,255,.38); }
 .nav-ball.big {
-  position: fixed; right: 16px; bottom: 40px; left: auto; top: auto; transform: none;
-  width: 164px; height: 164px; cursor: crosshair;
+  position: fixed; right: 12px; bottom: 52px; left: auto; top: auto; transform: none;
+  width: 128px; height: 128px; cursor: crosshair;
   background:
     radial-gradient(circle at center, rgba(47,107,255,.05) 0 24%, transparent 25%),
     radial-gradient(circle at 32% 28%, #ffffff, #eef3ff 55%, #cfe0ff);
@@ -1077,8 +1081,8 @@ body { background: var(--bg); }
   box-shadow: 0 0 0 5px rgba(47,107,255,.10);
 }
 .nav-ball-hint {
-  position: absolute; left: 0; right: 0; bottom: 10px;
-  text-align: center; font-size: 10px; line-height: 1.35;
+  position: absolute; left: 0; right: 0; bottom: 7px;
+  text-align: center; font-size: 9.5px; line-height: 1.35;
   color: rgba(31,87,232,.6); pointer-events: none;
 }
 

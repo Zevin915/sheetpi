@@ -1289,11 +1289,15 @@ try:
       const out = {};
       const small = document.querySelector('.nav-ball:not(.big)');
       out.small = !!small;
-      small?.click();
-      await new Promise(r => setTimeout(r, 300));
+      const sr = small.getBoundingClientRect();
+      small.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 350));
       let big = document.querySelector('.nav-ball.big');
       out.opened = !!big;
       if (!big) return out;
+      const br0 = big.getBoundingClientRect();
+      out.centerDelta = Math.max(Math.abs((sr.x + sr.width / 2) - (br0.x + br0.width / 2)), Math.abs((sr.y + sr.height / 2) - (br0.y + br0.height / 2)));
+      out.trisHidden = document.querySelectorAll('.nav-tri').length === 0;
       let rct = big.getBoundingClientRect();
       let cx = rct.left + rct.width / 2, cy = rct.top + rct.height / 2;
       big.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: cx, clientY: cy + rct.height * 0.42 }));
@@ -1317,7 +1321,9 @@ try:
       big.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
       return out;
     })()""")
-    check(r.get("small") and r.get("opened"), "方向球可展开")
+    check(r.get("small") and r.get("opened"), "悬停自动展开大球")
+    check(isinstance(r.get("centerDelta"), (int, float)) and r["centerDelta"] < 1, f"展开中心不漂移: {r.get('centerDelta')}")
+    check(r.get("trisHidden"), "展开后三角键隐藏")
     check(isinstance(r.get("moved"), (int, float)) and r["moved"] > 0, f"边缘方向快速滚动: {r.get('moved')}")
     check(r.get("collapsed"), "鼠标移出后缩回小球")
     check(r.get("stopped"), "移出后停止滚动")
@@ -1401,7 +1407,7 @@ try:
       out.jumped = wb.getActiveSheet().getSheetName();
       out.targetName = targetName;
       // 首/末按钮
-      document.querySelector('.edge-nav-btn[title="回到第一个工作表"]')?.click();
+      document.querySelector('.edge-nav-btn[title="跳到第一个工作表"]')?.click();
       await new Promise(r => setTimeout(r, 300));
       out.first = wb.getActiveSheet().getSheetName();
       document.querySelector('.edge-nav-btn[title="跳到最后一个工作表"]')?.click();
@@ -1439,17 +1445,23 @@ try:
       out.left = s.getScrollState().sheetViewStartColumn;
       document.querySelector('.nav-tri.right')?.click(); await new Promise(r => setTimeout(r, 450));
       out.right = s.getScrollState().sheetViewStartColumn;
-      document.querySelectorAll('.edge-nav-btn')[1]?.click(); await new Promise(r => setTimeout(r, 400));
+      document.querySelector('.edge-nav-btn[title="跳到最后一个工作表"]')?.click(); await new Promise(r => setTimeout(r, 400));
       out.lastSheet = wb.getActiveSheet().getSheetName();
-      document.querySelectorAll('.edge-nav-btn')[0]?.click(); await new Promise(r => setTimeout(r, 400));
+      document.querySelector('.edge-nav-btn[title="跳到第一个工作表"]')?.click(); await new Promise(r => setTimeout(r, 400));
       out.firstSheet = wb.getActiveSheet().getSheetName();
+      out.secondSheet = wb.getSheets()[1]?.getSheetName();
+      document.querySelector('.edge-nav-btn[title="后一个工作表"]')?.click(); await new Promise(r => setTimeout(r, 400));
+      out.nextSheet = wb.getActiveSheet().getSheetName();
+      document.querySelector('.edge-nav-btn[title="前一个工作表"]')?.click(); await new Promise(r => setTimeout(r, 400));
+      out.prevSheet = wb.getActiveSheet().getSheetName();
       return out;
     })()""")
-    check(r.get("tris") == 4 and r.get("edges") == 2, f"三角键/右侧按钮数量: {r.get('tris')} / {r.get('edges')}")
+    check(r.get("tris") == 4 and r.get("edges") == 4, f"三角键/右侧按钮数量: {r.get('tris')} / {r.get('edges')}")
     check(r.get("up") == 0, f"三角▲跳到顶部: {r.get('up')}")
     check(isinstance(r.get("down"), (int, float)) and r["down"] >= 70, f"三角▼跳到底部: {r.get('down')}")
     check(r.get("left") == 0 and isinstance(r.get("right"), (int, float)) and r["right"] >= 20, f"三角◀▶跳到左右边缘: {r.get('left')} / {r.get('right')}")
     check(r.get("lastSheet") == "三角测试" and r.get("firstSheet") == "Sheet1", f"首末表按钮: {r.get('firstSheet')} / {r.get('lastSheet')}")
+    check(r.get("nextSheet") == r.get("secondSheet") and r.get("prevSheet") == "Sheet1", f"前后表按钮: {r.get('prevSheet')} / {r.get('nextSheet')} (期望 {r.get('secondSheet')})")
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {

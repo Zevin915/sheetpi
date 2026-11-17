@@ -288,13 +288,24 @@ function DirectionBall() {
   const vec = useRef({ x: 0, y: 0 });
   const rafRef = useRef<number | undefined>(undefined);
   const lastStepRef = useRef(0);
-  const jumpSheet = (dir: -1 | 1) => {
+  const visibleSheets = () => {
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
-      const visible = (wb?.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0);
-      if (!visible.length) return;
-      wb.setActiveSheet(dir < 0 ? visible[0] : visible[visible.length - 1]);
-    } catch { /* ignore */ }
+      return { wb, list: (wb?.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0) };
+    } catch { return { wb: null, list: [] as any[] }; }
+  };
+  const jumpSheet = (dir: -1 | 1) => {
+    const { wb, list } = visibleSheets();
+    if (!wb || !list.length) return;
+    wb.setActiveSheet(dir < 0 ? list[0] : list[list.length - 1]);
+  };
+  const stepSheet = (dir: -1 | 1) => {
+    const { wb, list } = visibleSheets();
+    if (!wb || !list.length) return;
+    const active = wb.getActiveSheet?.()?.getSheetId?.();
+    const idx = Math.max(0, list.findIndex((s: any) => s.getSheetId?.() === active));
+    const next = Math.max(0, Math.min(list.length - 1, idx + dir));
+    wb.setActiveSheet(list[next]);
   };
 
   const jumpEdge = (dir: "up" | "down" | "left" | "right") => {
@@ -360,8 +371,10 @@ function DirectionBall() {
     <>
       {createPortal(
         <div className="edge-nav">
-          <button className="edge-nav-btn" title="回到第一个工作表" onClick={() => jumpSheet(-1)}>⏮</button>
-          <button className="edge-nav-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>⏭</button>
+          <button className="edge-nav-btn double" title="跳到第一个工作表" onClick={() => jumpSheet(-1)}>《</button>
+          <button className="edge-nav-btn" title="前一个工作表" onClick={() => stepSheet(-1)}>&lt;</button>
+          <button className="edge-nav-btn" title="后一个工作表" onClick={() => stepSheet(1)}>&gt;</button>
+          <button className="edge-nav-btn double" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>》</button>
         </div>,
         document.body,
       )}
@@ -369,7 +382,7 @@ function DirectionBall() {
         open ? (
           <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title="移动鼠标控制方向与速度，移出圆圈即停止">
             <div className="nav-ball-center" />
-            <div className="nav-ball-hint">移动鼠标控制方向与速度<br />移出圆圈停止</div>
+            <div className="nav-ball-hint">移出圆圈停止</div>
           </div>
         ) : (
           <div className="nav-dock">
@@ -377,7 +390,8 @@ function DirectionBall() {
             <button className="nav-tri down" title="跳到已用区域底部" onClick={() => jumpEdge("down")}>▼</button>
             <button className="nav-tri left" title="跳到已用区域最左" onClick={() => jumpEdge("left")}>◀</button>
             <button className="nav-tri right" title="跳到已用区域最右" onClick={() => jumpEdge("right")}>▶</button>
-            <button className="nav-ball" title="方向舵：点击展开，鼠标控制快速滚动"
+            <button className="nav-ball" title="方向舵：鼠标移入自动展开，控制快速滚动"
+              onMouseEnter={() => setOpen(true)}
               onClick={(e) => { e.stopPropagation(); setOpen(true); }}>◎</button>
           </div>
         ),
