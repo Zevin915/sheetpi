@@ -1360,3 +1360,11 @@ body { background: var(--bg); }
 .chart-labeled-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .chart-labeled-row > span { flex: 0 0 92px; font-size: 11px; color: var(--text-2); font-weight: 600; }
 .chart-labeled-row .input { flex: 1; min-width: 0; height: 28px; }
+.chart-combo-role-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.chart-combo-role-head .field-cloud-title { margin: 0; }
+.chart-swap-btn {
+  display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); border-radius: 6px; padding: 3px 6px;
+  font-size: 10px; cursor: pointer;
+}
+.chart-swap-btn:hover { color: var(--text); border-color: var(--text-3); }

@@ -13,6 +13,7 @@ import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
+import { IconArrowsExchange } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -921,7 +922,6 @@ export default function App() {
   const [chartCategoryCol, setChartCategoryCol] = useState<number | null>(null);
   const [chartValueCols, setChartValueCols] = useState<number[]>([]);
   const [chartAggregate, setChartAggregate] = useState(false);
-  const [chartAggregateFunc, setChartAggregateFunc] = useState<"sum" | "count" | "avg" | "min" | "max">("sum");
   const [chartSeparateSheet, setChartSeparateSheet] = useState(false);
   const [chartSourceSheetName, setChartSourceSheetName] = useState("");
   const [activeKey, setActiveKey] = useState(firstDoc.key);
@@ -2741,6 +2741,19 @@ export default function App() {
     subtitle: chartSubtitle.trim() || undefined,
   });
 
+  const swapFirstTwoComboRoles = () => {
+    const [a, b] = chartValueCols;
+    if (a == null || b == null) return;
+    const toggle = (arr: number[]) => {
+      const next = new Set(arr);
+      if (next.has(a)) next.delete(a); else next.add(a);
+      if (next.has(b)) next.delete(b); else next.add(b);
+      return [...next];
+    };
+    setChartComboLines(toggle);
+    setChartComboSecondary(toggle);
+  };
+
   const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
     const rg = parseA1Range(text);
     if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
@@ -2846,7 +2859,6 @@ export default function App() {
         secondaryAxis: chartKind === "combo" && chartComboSecondary.length > 0,
         secondaryCols: chartKind === "combo" ? chartComboSecondary : undefined,
         comboLines: chartKind === "combo" ? chartComboLines : undefined,
-        aggregateFunc: chartAggregateFunc,
       });
       if (!model) { showToast("请至少选择一个数值系列列"); return; }
       model.style = chartStyle();
@@ -2928,7 +2940,6 @@ export default function App() {
     setChartCategoryCol(null);
     setChartValueCols([]);
     setChartAggregate(false);
-    setChartAggregateFunc("sum");
     setChartSeparateSheet(false);
     try {
       setChartSourceSheetName(sheet.getSheetName?.() ?? "");
@@ -2967,7 +2978,6 @@ export default function App() {
     }).filter((i: number) => i >= 0));
     setChartTab("data");
     setChartAggregate(!!chart.aggregate);
-    setChartAggregateFunc(chart.aggregateFunc ?? "sum");
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
     setChartAxisY2(chart.style?.axisY2 ?? "");
@@ -3176,7 +3186,6 @@ export default function App() {
         secondaryAxis: chartKind === "combo" && chartComboSecondary.length > 0,
         secondaryCols: chartKind === "combo" ? chartComboSecondary : undefined,
         comboLines: chartKind === "combo" ? chartComboLines : undefined,
-        aggregateFunc: chartAggregateFunc,
       });
       if (m) {
         m.style = chartStyle();
@@ -3733,7 +3742,10 @@ export default function App() {
                       onClick={() => {
                         setChartKind(k);
                         if (k !== "bar") setChartHorizontal(false);
-                        if (k === "combo") setChartComboLines(chartValueCols.slice(1));
+                        if (k === "combo") {
+                          setChartComboLines(chartValueCols.slice(1));
+                          setChartComboSecondary(chartValueCols.slice(1));
+                        }
                         setChartGrouping(k === "line" ? "standard" : "clustered");
                       }}><ChartTypeGlyph kind={k} horizontal={h} /></button>
                   ))}
@@ -3777,17 +3789,6 @@ export default function App() {
                         onChange={(e) => setChartAggregate(e.target.checked)} />
                       重复分类聚合
                     </label>
-                    <span className="chart-option-label">统计</span>
-                    <select className="unit-select" value={chartAggregateFunc}
-                      disabled={!chartAggregate || chartCategoryCol == null}
-                      title={!chartAggregate ? "勾选重复分类聚合后生效" : "聚合统计方式"}
-                      onChange={(e) => setChartAggregateFunc(e.target.value as any)}>
-                      <option value="sum">求和</option>
-                      <option value="count">计数</option>
-                      <option value="avg">平均</option>
-                      <option value="min">最小</option>
-                      <option value="max">最大</option>
-                    </select>
                     {!editingChartId && (
                       <label className="chart-check inline">
                         <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
@@ -3830,11 +3831,17 @@ export default function App() {
                       </div>
                       <div className="chart-field-hint">虚线边框=数值列；圆环图取第一个系列。</div>
                       {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值列作 Y 轴，第二个数值列作气泡大小。</div>}
-                      <div className="chart-field-hint">字符字段做计数：先勾选“重复分类聚合”，统计选“计数”。</div>
+                      <div className="chart-field-hint">数值列自动求和；字符/分类列无法求和，自动按非空计数。</div>
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-field-section">
-                        <div className="field-cloud-title">组合图系列角色</div>
+                        <div className="chart-combo-role-head">
+                          <div className="field-cloud-title">组合图系列角色</div>
+                          {chartValueCols.length >= 2 && (
+                            <button className="chart-swap-btn" title="交换前两个系列的柱/线和主轴/次轴"
+                              onClick={swapFirstTwoComboRoles}><IconArrowsExchange size={12} /> 交换前两项</button>
+                          )}
+                        </div>
                         {chartValueCols.length === 0 && <span className="assign-empty">先选择数值系列</span>}
                         {chartValueCols.map((i) => (
                           <div className="chart-combo-role" key={i}>

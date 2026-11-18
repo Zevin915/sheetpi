@@ -452,7 +452,7 @@ function num(v: any): number | null {
 }
 
 /** 从当前选区创建一个图表模型（柱/条/折线/饼/圆环/组合） */
-function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func: ChartAggregateFunc): ChartSeriesModel[] {
+function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][]): ChartSeriesModel[] {
   if (!series.length) return series;
   const cats = series[0].categories;
   const map = new Map<string, number>();
@@ -464,15 +464,14 @@ function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func: Cha
   }
   const outCats = order.map((x) => x.label);
   return series.map((s, si) => {
+    // 数值列自动求和；纯文本/分类列无法求和，自动按非空计数
+    const func: ChartAggregateFunc = rawCols[si]?.some((v) => num(v) != null) ? "sum" : "count";
     const buckets: any[][] = order.map(() => []);
     for (let i = 0; i < cats.length; i++) buckets[map.get(String(cats[i] ?? "（空白）"))!].push(rawCols[si]?.[i]);
     const vals = buckets.map((bucket) => {
       if (func === "count") return bucket.filter((v) => v !== null && v !== undefined && String(v).trim() !== "").length;
       const nums = bucket.map(num).filter((n): n is number => n != null);
       if (!nums.length) return null;
-      if (func === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
-      if (func === "min") return Math.min(...nums);
-      if (func === "max") return Math.max(...nums);
       return nums.reduce((a, b) => a + b, 0);
     });
     return { ...s, categories: outCats, values: vals };
@@ -540,7 +539,7 @@ export function buildChartModel(
     };
   });
   if (opts.aggregate === true && catRel !== null) {
-    const agg = aggregateSeries(series, rawCols, opts.aggregateFunc ?? "sum");
+    const agg = aggregateSeries(series, rawCols);
     series.splice(0, series.length, ...agg);
   }
   if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;
