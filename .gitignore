@@ -5,3 +5,4 @@ src-tauri/target/
 public/test-assets/
 *.log
 .DS_Store
+__pycache__/

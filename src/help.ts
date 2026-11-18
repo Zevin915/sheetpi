@@ -1,0 +1,303 @@
+export type HelpCategory = "开始" | "文件" | "数据" | "格式" | "工作表" | "图表" | "设置" | "快捷键";
+
+export interface HelpEntry {
+  id: string;
+  category: HelpCategory;
+  title: string;
+  summary: string;
+  detail: string;
+  example?: string;
+  shortcut?: string;
+  keywords?: string[];
+  match?: string[];
+  docs?: string;
+}
+
+/** 帮助中心的功能索引。title 匹配优先用 match（按钮原生 title 的前缀/片段）。 */
+export const HELP_ENTRIES: HelpEntry[] = [
+  {
+    id: "intro",
+    category: "开始",
+    title: "快速开始",
+    summary: "用 SheetX 打开 xlsx / csv，直接编辑，保存回原文件。",
+    detail: "点击左上角打开文件，或把文件拖进窗口。表格画布与主流电子表格一致：双击编辑、拖拽填充、⌘S 保存。所有数据默认只在本机处理，不上传到云端。",
+    example: "拖入一个 xlsx → 双击单元格修改 → ⌘S 保存；若浏览器没有写回权限，会引导你另存为。",
+    keywords: ["开始", "入门", "打开", "保存", "拖拽"],
+    docs: "README.md · 运行 / 功能总览",
+  },
+  {
+    id: "workbook-tabs",
+    category: "开始",
+    title: "多工作簿标签",
+    summary: "同时打开多个文件，每个标签独立保留修改。",
+    detail: "顶部标签对应打开的工作簿；切换标签会恢复该工作簿的编辑状态、分组、图表和图片。关闭标签前会提示未保存内容。浏览器刷新后最多恢复最近 5 个标签。",
+    example: "打开 A.xlsx 和 B.csv → 在标签间切换 → 分别保存。",
+    keywords: ["标签", "多文件", "切换", "刷新恢复"],
+  },
+  {
+    id: "new",
+    category: "文件",
+    title: "新建",
+    summary: "新建一个空白工作簿。",
+    detail: "创建一个默认大小的空白表格，可以直接开始录入。新建不会覆盖当前文件，会出现在新的工作簿标签中。",
+    shortcut: "⌘N / Ctrl+N",
+    match: ["新建"],
+    keywords: ["空白", "工作簿"],
+  },
+  {
+    id: "open",
+    category: "文件",
+    title: "打开",
+    summary: "打开本地 xlsx 或 csv 文件。",
+    detail: "支持选择文件、拖拽进窗口、从最近打开中恢复。Chrome/Edge 支持写回原文件；不支持写入的环境会降级为下载。",
+    shortcut: "⌘O / Ctrl+O",
+    match: ["打开 xlsx"],
+    keywords: ["文件", "导入", "csv", "xlsx"],
+  },
+  {
+    id: "save",
+    category: "文件",
+    title: "保存",
+    summary: "把当前工作簿写回原文件。",
+    detail: "有可写句柄时直接写回；不能写回时提示选择位置或下载。公式、样式、图片、图表会一起保存。含数据透视表的文件保存前会提示：pivot 定义/缓存会丢失。",
+    shortcut: "⌘S / Ctrl+S",
+    match: ["保存（"],
+    keywords: ["写回", "保存", "pivot", "透视表"],
+  },
+  {
+    id: "save-as",
+    category: "文件",
+    title: "另存为",
+    summary: "换一个文件名或格式保存。",
+    detail: "可保存为新的 xlsx；浏览器不支持文件系统句柄时下载。CSV 只支持单表写回，多表请另存为 xlsx。",
+    match: ["另存为"],
+    keywords: ["导出", "副本", "xlsx", "csv"],
+  },
+  {
+    id: "recents",
+    category: "文件",
+    title: "最近打开",
+    summary: "快速回到最近使用的文件。",
+    detail: "记录最近 10 个文件；浏览器重新授权后可以直接打开，句柄失效时会提示重新选择。",
+    match: ["最近打开"],
+    keywords: ["历史", "文件"],
+  },
+  {
+    id: "autosave",
+    category: "文件",
+    title: "自动保存",
+    summary: "定时自动写回可写文件；无写回环境时保存本地恢复点。",
+    detail: "开启后约每 15 秒检查一次未保存修改并自动保存。没有写回权限时不会触发下载，而是写本地备份。含 pivot 的文件会跳过自动写回，避免静默丢失。",
+    keywords: ["自动", "备份", "恢复", "写回"],
+  },
+  {
+    id: "filter",
+    category: "数据",
+    title: "筛选",
+    summary: "在当前数据区启用或关闭筛选。",
+    detail: "选中包含表头的数据后点击；使用 Univer 原生筛选面板。首行会被当作表头，可按列筛选和清除条件。",
+    match: ["筛选："],
+    keywords: ["过滤", "表头", "autoFilter"],
+  },
+  {
+    id: "sort",
+    category: "数据",
+    title: "排序",
+    summary: "按活动列升序或降序排列整行数据。",
+    detail: "排序在快照层整行搬移，保留公式和样式，并平移相对引用；单列选区会自动扩成整行数据区。合并单元格会阻止排序。",
+    match: ["排序：", "升序", "降序"],
+    keywords: ["升序", "降序", "整行"],
+  },
+  {
+    id: "text2num",
+    category: "数据",
+    title: "文本转数值",
+    summary: "把选中的文本数字批量转成真正的数值。",
+    detail: "识别千分位、货币符号、百分比等；保留前导零、长编号和全角＋手机号等文本。转换后可正常求和、排序。",
+    match: ["文本转数值"],
+    keywords: ["转换", "数字", "文本", "千分位"],
+  },
+  {
+    id: "summary",
+    category: "数据",
+    title: "汇总表",
+    summary: "按字段做透视式分组汇总，写入公式矩阵。",
+    detail: "单格/单行选区会自动扩展到连续数据区。选择行/列/值字段后生成一张新的「汇总表」，公式随源数据联动。字符字段自动计数；列类别 >20 会提示，>50 阻止生成。",
+    example: "行=名称、列=城市、值=金额求和 → 生成“名称 × 城市”的汇总矩阵。",
+    match: ["汇总表"],
+    keywords: ["透视", "汇总", "分组", "计数", "求和", "pivot"],
+  },
+  {
+    id: "toc",
+    category: "数据",
+    title: "一键生成目录",
+    summary: "生成当前工作簿的工作表目录。",
+    detail: "目录包含序号、工作表、内部链接、状态、数据行数和列数；点击“打开”跳转。重复生成会使用目录_1、目录_2，不覆盖。",
+    match: ["一键生成目录"],
+    keywords: ["目录", "索引", "链接", "sheet"],
+  },
+  {
+    id: "find",
+    category: "数据",
+    title: "查找",
+    summary: "按内容或公式查找单元格。",
+    detail: "范围可选当前表、当前工作簿或所有工作簿；支持上一个/下一个、取消和生成结果表。跳转前会展开目标隐藏/折叠行列，并保留上下文。",
+    match: ["查找"],
+    keywords: ["搜索", "公式", "定位", "结果表"],
+  },
+  {
+    id: "sheet-manager",
+    category: "工作表",
+    title: "管理工作表",
+    summary: "批量隐藏、取消隐藏或删除工作表。",
+    detail: "列出所有工作表（含隐藏）；删除前会确认，并保证至少保留一个可见表。隐藏状态写入 xlsx 的 state 属性。",
+    match: ["管理工作表"],
+    keywords: ["隐藏", "删除", "sheet", "取消隐藏"],
+  },
+  {
+    id: "date-extract",
+    category: "数据",
+    title: "日期提取",
+    summary: "从日期列提取年份或年月。",
+    detail: "支持年（YYYY）和年月（yyyyMM），可插到右侧或追加最后一列；输出数值。遇到非日期会逐行提示。",
+    match: ["日期提取"],
+    keywords: ["日期", "年份", "年月", "提取"],
+  },
+  {
+    id: "data-tools",
+    category: "数据",
+    title: "数据工具",
+    summary: "条件格式、重复标记和描述统计。",
+    detail: "条件格式按数值色阶标记；重复标记支持单列/多列；描述统计输出非空/数值/文本计数、缺失、去重、最小/最大/求和/均值/中位数/众数。",
+    match: ["数据工具"],
+    keywords: ["条件格式", "重复", "描述统计", "色阶"],
+  },
+  {
+    id: "format",
+    category: "格式",
+    title: "格式工具栏",
+    summary: "字体、颜色、对齐、换行、边框、数字格式等。",
+    detail: "选中单元格或区域后使用。格式作用于整个选区；数字格式既可选择预设，也可输入自定义格式。格式刷可复制字符/对齐/数字格式/整边框。",
+    match: ["字体", "字号", "加粗", "对齐", "背景色", "字体色", "数字格式", "边框", "合并"],
+    keywords: ["字体", "颜色", "对齐", "边框", "格式", "合并"],
+  },
+  {
+    id: "paint",
+    category: "格式",
+    title: "格式刷",
+    summary: "把当前单元格格式复制到其他区域。",
+    detail: "点击格式刷后，拖动选择目标区域即可应用；Esc 取消。复制数字格式、换行、四边一致边框；混合边框暂不复制。",
+    match: ["格式刷"],
+    keywords: ["复制格式", "刷子"],
+  },
+  {
+    id: "freeze",
+    category: "工作表",
+    title: "冻结",
+    summary: "冻结首行、首列、当前行/列或行列。",
+    detail: "冻结后滚动时表头保持可见；菜单可取消冻结。冻结状态随 xlsx 保存，与 Excel/WPS 兼容。",
+    match: ["冻结"],
+    keywords: ["表头", "首行", "首列"],
+  },
+  {
+    id: "group",
+    category: "工作表",
+    title: "分组",
+    summary: "按行或列建立可折叠分组。",
+    detail: "支持多级分组、展开/折叠/删除；写入 Excel outline，Excel/WPS 可识别。分组按 sheet 保存。",
+    match: ["分组"],
+    keywords: ["outline", "折叠", "大纲"],
+  },
+  {
+    id: "chart",
+    category: "图表",
+    title: "插入图表",
+    summary: "用选区数据创建图表。",
+    detail: "支持柱状（横向开关）、折线、圆环、热力图、气泡图、组合图。组合图最多 2 个数值系列，主轴柱状、次轴折线；图表类型、数据标签、轴标题、图例、配色可配置。",
+    example: "选 A1:C5 → 插入图表 → 分类轴选月份、数值系列选收入/成本。",
+    match: ["插入图表"],
+    keywords: ["chart", "柱状", "折线", "热力", "气泡", "组合"],
+  },
+  {
+    id: "chart-collection",
+    category: "图表",
+    title: "图表集合",
+    summary: "把所有图表整理到一张「图表集合」表。",
+    detail: "按来源表分节、同表每行 2 个、统一 480×300、无网格线；标题自动编号。重复点击会重建集合，不覆盖源表。",
+    match: ["图表集合"],
+    keywords: ["整理", "全部图表", "集合"],
+  },
+  {
+    id: "settings",
+    category: "设置",
+    title: "设置",
+    summary: "控制功能显示、外观、悬浮菜单和通用行为。",
+    detail: "功能显示可隐藏工具栏按钮；外观可调图标大小、主题；通用可调默认打开和悬浮菜单收起速度；快捷键页可查看常用操作。修改即时生效。",
+    match: ["设置"],
+    keywords: ["偏好", "主题", "图标", "功能开关", "快捷键"],
+  },
+  {
+    id: "help-center",
+    category: "设置",
+    title: "帮助中心",
+    summary: "按索引和关键词查看所有功能说明。",
+    detail: "点击顶栏右侧问号打开；左侧按分类浏览，右侧显示详情、示例、快捷键。帮助模式开启后，悬停/点击界面按钮会显示说明，并阻止误触执行。",
+    match: ["帮助"],
+    keywords: ["帮助", "教程", "说明", "索引", "文档"],
+  },
+  {
+    id: "legend",
+    category: "图表",
+    title: "图表图例",
+    summary: "设置图例位置、顺序、边框和显示文本。",
+    detail: "上/下/右在图外，左上/右上在图内；右侧图例按可见轴内容收紧。可在标签页修改每个系列图例文本；图例位置用深色块图标选择。",
+    keywords: ["图例", "legend", "标签", "内", "外"],
+  },
+  {
+    id: "shortcuts",
+    category: "快捷键",
+    title: "常用快捷键",
+    summary: "保存、打开、填充和取消的键盘操作。",
+    detail: "⌘S 保存、⌘O 打开、⌘N 新建、⌘C/⌘V 复制粘贴、⌘X 剪切、⌘Enter 填满选区、⌘D 向下填充、Esc 取消格式刷/帮助模式。",
+    shortcut: "⌘S · ⌘O · ⌘N · ⌘Enter · ⌘D · Esc",
+    keywords: ["快捷键", "keyboard", "保存", "填充"],
+  },
+];
+
+export const HELP_CATEGORIES: HelpCategory[] = ["开始", "文件", "数据", "格式", "工作表", "图表", "设置", "快捷键"];
+
+export function helpById(id: string): HelpEntry {
+  return HELP_ENTRIES.find((e) => e.id === id) ?? HELP_ENTRIES[0];
+}
+
+function normalize(s: string): string {
+  return s.replace(/[（(].*?[）)]/g, "").replace(/[：:]/g, "").replace(/\s+/g, "").trim();
+}
+
+/** 用按钮原生 title / 文本匹配一条帮助；找不到时生成“按钮说明”兜底。 */
+export function helpForElement(title: string, text = "", id?: string): HelpEntry {
+  if (id) {
+    const byId = HELP_ENTRIES.find((e) => e.id === id);
+    if (byId) return byId;
+  }
+  const raw = (title || text || "界面功能").trim();
+  const n = normalize(raw);
+  if (n) {
+    for (const e of HELP_ENTRIES) {
+      if (e.match?.some((m) => {
+        const mm = normalize(m);
+        return n === mm || n.startsWith(mm) || n.includes(mm);
+      })) return e;
+    }
+    const byTitle = HELP_ENTRIES.find((e) => normalize(e.title) === n || n.includes(normalize(e.title)));
+    if (byTitle) return byTitle;
+  }
+  return {
+    id: "fallback",
+    category: "设置",
+    title: raw || "界面功能",
+    summary: "这个按钮的详细说明。",
+    detail: "这是 SheetX 的界面功能。将鼠标移到按钮上查看原生提示；帮助模式会显示该控件的用途、注意事项和相关功能。",
+    keywords: [raw],
+  };
+}

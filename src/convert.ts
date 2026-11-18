@@ -185,6 +185,37 @@ async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promis
   return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
 }
 
+export interface PivotInfo { count: number; sheets: string[]; }
+
+/** 检测 xlsx 内的 pivotTable/pivotCache。当前只用于提示，不做解析或保真。 */
+export async function detectPivotTables(buffer: ArrayBuffer): Promise<PivotInfo> {
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const files = Object.keys(zip.files).filter((p) => /^xl\/pivotTables\/[^/]+\.xml$/i.test(p));
+    if (!files.length) return { count: 0, sheets: [] };
+    const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+    const sheetPath = wbXml && relsXml ? parseSheetPaths(wbXml, relsXml) : new Map<string, string>();
+    const pathToName = new Map<string, string>();
+    for (const [name, path] of sheetPath) pathToName.set(path, name);
+    const sheets = new Set<string>();
+    for (const path of sheetPath.values()) {
+      const relsPath = path.replace(/\/([^/]+)$/, "/_rels/$1.rels");
+      const rx = await zip.file(relsPath)?.async("string");
+      if (!rx) continue;
+      for (const m of rx.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+        const tag = m[0];
+        if (!/Type="[^"]*\/pivotTable"/i.test(tag)) continue;
+        const name = pathToName.get(path);
+        if (name) sheets.add(name);
+      }
+    }
+    return { count: files.length, sheets: [...sheets] };
+  } catch {
+    return { count: 0, sheets: [] };
+  }
+}
+
 /** 从 xlsx 读取内部超链接（sheet 名 → A1 ref → location） */
 async function readHyperlinks(buffer: ArrayBuffer): Promise<Map<string, Map<string, string>>> {
   const out = new Map<string, Map<string, string>>();
@@ -370,6 +401,10 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   try {
     const chartSheets = await parseChartSheets(buffer);
     if (chartSheets.length) result.__chartsheets = chartSheets;
+  } catch { /* ignore */ }
+  try {
+    const pivots = await detectPivotTables(buffer);
+    if (pivots.count) result.__pivots = pivots;
   } catch { /* ignore */ }
   // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
   const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));

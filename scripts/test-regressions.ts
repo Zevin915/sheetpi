@@ -2,7 +2,7 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { readFileSync } from "fs";
-import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { detectPivotTables, xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 import { csvCellToNumber, csvToSnapshot, snapshotToCsv } from "../src/files";
 import { shiftFormula } from "../src/formula";
 
@@ -318,6 +318,21 @@ async function testThemeAndOutline() {
   assert(levels === "0,1,2,2,1,0", "多级大纲导出 level");
 }
 
+async function testPivotDetection() {
+  const zip = new JSZip();
+  zip.file("xl/workbook.xml", `<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="透视" sheetId="1" r:id="rId1"/></sheets></workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", `<worksheet/>`);
+  zip.file("xl/worksheets/_rels/sheet1.xml.rels", `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/></Relationships>`);
+  zip.file("xl/pivotTables/pivotTable1.xml", `<pivotTableDefinition name="透视1"/>`);
+  zip.file("xl/pivotCache/pivotCacheDefinition1.xml", `<pivotCacheDefinition/>`);
+  const buf = (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const info = await detectPivotTables(buf);
+  assert(info.count === 1 && info.sheets[0] === "透视", "透视表部件检测");
+  const none = await detectPivotTables(ab(await new ExcelJS.Workbook().xlsx.writeBuffer()));
+  assert(none.count === 0 && none.sheets.length === 0, "普通工作簿无透视表");
+}
+
 async function main() {
   await testCsv();
   await testDateAndFormula();
@@ -333,6 +348,7 @@ async function main() {
   await testConditionalFormatting();
   await testExtras();
   await testThemeAndOutline();
+  await testPivotDetection();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);
 }

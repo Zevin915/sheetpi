@@ -567,6 +567,58 @@ try:
     check(bool(r["closed"]), "完成按钮关闭弹窗")
     evalexpr("""(() => { localStorage.removeItem('sheetx.ui'); return true; })()""")
 
+    # 15.7b 帮助中心 / 索引搜索 / 帮助模式
+    r = evalexpr("""(async () => {
+      const helpBtn = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('帮助中心'));
+      if (!helpBtn) return { error: '帮助按钮未找到' };
+      helpBtn.click();
+      await new Promise(r => setTimeout(r, 300));
+      const modal = !!document.querySelector('.help-modal');
+      const total = document.querySelectorAll('.help-nav-item').length;
+      const input = document.querySelector('.help-search input');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '图表'); input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 250));
+      const filtered = document.querySelectorAll('.help-nav-item').length;
+      [...document.querySelectorAll('.help-actions button')].find(b => b.textContent === '进入帮助模式')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const bar = !!document.querySelector('.help-mode-bar');
+      const newBtn = [...document.querySelectorAll('.actionbar button[title]')].find(b => b.getAttribute('title').startsWith('新建'));
+      newBtn?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 150));
+      const floatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
+      const before = document.querySelectorAll('.doc-tab').length;
+      newBtn?.click();
+      await new Promise(r => setTimeout(r, 250));
+      const after = document.querySelectorAll('.doc-tab').length;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await new Promise(r => setTimeout(r, 250));
+      return { modal, total, filtered, bar, floatTitle, before, after, exited: !document.querySelector('.help-mode-bar') };
+    })()""")
+    if isinstance(r, dict) and r.get("error"):
+        check(False, r["error"])
+    else:
+        check(r["modal"] and r["total"] >= 20, f"帮助中心可打开且有索引: {r['total']}")
+        check(0 < r["filtered"] < r["total"], f"帮助中心搜索过滤: {r['total']} -> {r['filtered']}")
+        check(r["bar"], "进入帮助模式")
+        check("新建" in str(r["floatTitle"]), f"帮助模式悬停显示说明: {r['floatTitle']}")
+        check(r["before"] == r["after"], "帮助模式阻止按钮误触")
+        check(r["exited"], "Esc 退出帮助模式")
+
+    # 15.7c 透视表导入提示
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      await S.loadSnapshot({ ...snap, __pivots: { count: 2, sheets: ['PivotTable', 'PivotChart'] } }, '透视提示.xlsx', null);
+      await new Promise(r => setTimeout(r, 500));
+      const text = document.querySelector('.pivot-notice')?.textContent ?? '';
+      document.querySelector('.pivot-notice button')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { text, cleared: !document.querySelector('.pivot-notice') };
+    })()""")
+    check("2 个数据透视表" in str(r.get("text")) and "丢失" in str(r.get("text")), f"透视表提示可见: {r.get('text')}")
+    check(r.get("cleared"), "透视表提示可关闭")
+
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

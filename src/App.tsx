@@ -18,6 +18,7 @@ import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
+import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
 
@@ -855,6 +856,8 @@ interface Doc {
   ref: FileRef | null;
   snapshot: any;
   dirty: boolean;
+  pivotCount?: number;
+  pivotSheets?: string[];
 }
 
 function docKeyFor(ref: FileRef | null) {
@@ -1055,11 +1058,27 @@ export default function App() {
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
+  const [helpEntryId, setHelpEntryId] = useState("intro");
+  const [helpQuery, setHelpQuery] = useState("");
+  const [helpMode, setHelpMode] = useState(false);
+  const [helpHover, setHelpHover] = useState<HelpEntry | null>(null);
+  const helpTargetRef = useRef<HTMLElement | null>(null);
+  const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef<number | undefined>(undefined);
   const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadUiPrefs);
+  const helpFiltered = useMemo(() => {
+    const q = helpQuery.trim().toLowerCase();
+    if (!q) return HELP_ENTRIES;
+    return HELP_ENTRIES.filter((e) =>
+      [e.title, e.summary, e.detail, e.category, ...(e.keywords ?? [])].join(" ").toLowerCase().includes(q)
+    );
+  }, [helpQuery]);
+  const helpSelected = helpById(helpEntryId);
+
   const updateUiPrefs = (patch: Partial<UiPrefs>) => {
     const next = { ...uiPrefs, ...patch };
     setUiPrefs(next);
@@ -2121,6 +2140,12 @@ export default function App() {
     if (doc.snapshot?.__chartsheets?.length) {
       window.setTimeout(() => showToast(`检测到 ${doc.snapshot.__chartsheets.length} 个图表工作表；应用内暂不显示，保存会保留`), 900);
     }
+    const piv = doc.snapshot?.__pivots;
+    const pcount = Number(doc.pivotCount ?? piv?.count ?? 0);
+    setPivotNotice(pcount ? { name: doc.name, count: pcount, sheets: doc.pivotSheets ?? piv?.sheets ?? [] } : null);
+    if (pcount) {
+      window.setTimeout(() => showToast(`检测到 ${pcount} 个数据透视表；保存会丢失 pivot 功能`), 1100);
+    }
     setChartVersion((v) => v + 1);
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
     if (doc.snapshot?.__searchLinks) {
@@ -2161,7 +2186,7 @@ export default function App() {
     if (nextList.length === 0) {
       // 关闭最后一个标签：新空白工作簿从 工作簿1 开始，避免在 1/2 之间来回跳
       const n = blankName([]);
-      const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false };
+      const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false, pivotCount: 0, pivotSheets: [] };
       syncDocs([doc]);
       applyDoc(doc);
       return;
@@ -2188,6 +2213,15 @@ export default function App() {
     return `${base} (${n}).xlsx`;
   };
 
+  const pivotCountOf = (doc: Doc) => Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
+  const confirmPivotLoss = (doc: Doc, silent = false): boolean => {
+    const count = pivotCountOf(doc);
+    if (!count) return true;
+    if (silent) return false;
+    return window.confirm(
+      `当前文件包含 ${count} 个数据透视表。\n\nSheetX 不支持刷新/编辑透视表；保存或导出后 pivot 定义与缓存会丢失，只保留静态结果。\n\n仍要继续保存吗？`
+    );
+  };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
     let existing: Doc | undefined;
     for (const d of docsRef.current) {
@@ -2202,7 +2236,8 @@ export default function App() {
     if (existing) { await captureActive(); await switchDoc(existing.key); return; }
     await captureActive();
     const uniqueName = dedupeName(fileName, ref);
-    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false };
+    const pivotCount = Number(snap?.__pivots?.count ?? 0);
+    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false, pivotCount, pivotSheets: snap?.__pivots?.sheets ?? [] };
     syncDocs([...docsRef.current, doc]);
     applyDoc(doc);
   };
@@ -2220,6 +2255,10 @@ export default function App() {
         if (!silent) showToast("保存失败：无法读取当前工作簿");
         return;
       }
+      if (!confirmPivotLoss(doc, silent)) {
+        if (!silent) setStatus("未保存");
+        return;
+      }
       const ref = doc.ref;
       // CSV 只能承载一张表；多表时静默自动保存会每 15s 报错，直接跳过
       if (ref && isCsvRef(ref) && snapshotSheetCount(snap) > 1) {
@@ -2228,8 +2267,9 @@ export default function App() {
       }
       if (ref && (ref.path || ref.handle)) {
         await writeFileRef(ref, snap);
-        patchDoc(key, { snapshot: snap, dirty: false });
+        patchDoc(key, { snapshot: snap, dirty: false, pivotCount: 0, pivotSheets: [] });
         if (key === activeKeyRef.current) {
+          setPivotNotice(null);
           dirtyRef.current = false; setDirty(false);
           clearBackup().catch(() => {});
           setStatus(`已保存 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`);
@@ -2238,8 +2278,9 @@ export default function App() {
       } else {
         const r = await saveAsNew(snap, doc.name);
         if (r?.kind === "saved") {
-          patchDoc(key, { name: r.name, ref: r.ref, dirty: false });
+          patchDoc(key, { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [] });
           if (key === activeKeyRef.current) {
+            setPivotNotice(null);
             nameRef.current = r.name;
             dirtyRef.current = false; setDirty(false);
             setStatus("已另存为");
@@ -2269,7 +2310,9 @@ export default function App() {
       const activeSnap = await getSnapshot();
       const activeKey = activeKeyRef.current;
       const list = docsRef.current.map((d) => {
-        const snap = d.key === activeKey && activeSnap ? activeSnap : d.snapshot;
+        const raw = d.key === activeKey && activeSnap ? activeSnap : d.snapshot;
+        const pcount = d.pivotCount ?? d.snapshot?.__pivots?.count ?? 0;
+        const snap = pcount ? { ...raw, __pivots: d.snapshot?.__pivots ?? { count: pcount, sheets: d.pivotSheets ?? [] } } : raw;
         return { name: d.name, ref: d.ref, snapshot: snap, dirty: d.key === activeKey ? dirtyRef.current : d.dirty };
       });
       const activeName = docsRef.current.find((d) => d.key === activeKey)?.name;
@@ -2315,6 +2358,8 @@ export default function App() {
           ref: x.ref ?? null,
           snapshot: x.snapshot,
           dirty: !!x.dirty,
+          pivotCount: Number(x.snapshot?.__pivots?.count ?? 0),
+          pivotSheets: x.snapshot?.__pivots?.sheets ?? [],
         }));
       if (!restored.length) return;
       syncDocs(restored);
@@ -2365,7 +2410,8 @@ export default function App() {
       if (!dirtyRef.current) return;
       const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
       const ref = activeDoc?.ref ?? null;
-      if (autoSaveRef.current && ref && (ref.path || ref.handle)) {
+      const pcount = activeDoc ? Number(activeDoc.pivotCount ?? activeDoc.snapshot?.__pivots?.count ?? 0) : 0;
+      if (autoSaveRef.current && ref && (ref.path || ref.handle) && !pcount) {
         doSave(true);
       } else {
         getSnapshot().then((snap) => snap && saveBackup(snap, nameRef.current)).catch(() => {});
@@ -2756,10 +2802,12 @@ export default function App() {
     try {
       const snap = await getSnapshot();
       if (!snap) { showToast("另存为失败：无法读取当前工作簿"); return; }
+      if (!confirmPivotLoss(doc)) return;
       const r = await saveAsNew(snap, doc.name);
       if (r?.kind === "saved") {
-        patchDoc(key, { name: r.name, ref: r.ref, dirty: false });
+        patchDoc(key, { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [] });
         if (key === activeKeyRef.current) {
+          setPivotNotice(null);
           nameRef.current = r.name;
           dirtyRef.current = false; setDirty(false); setStatus("已另存为");
         }
@@ -2779,7 +2827,7 @@ export default function App() {
   const onNew = async () => {
     await captureActive();
     const n = blankName(docsRef.current.map((d) => d.name));
-    const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false };
+    const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false, pivotCount: 0, pivotSheets: [] };
     syncDocs([...docsRef.current, doc]);
     applyDoc(doc);
   };
@@ -3354,6 +3402,58 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    if (!helpMode) {
+      helpTargetRef.current?.classList.remove("help-target");
+      helpTargetRef.current = null;
+      setHelpHover(null);
+      return;
+    }
+    const isHelpUi = (el: Element | null) => !!el?.closest(".help-modal,.help-mode-bar,.help-float,.help-btn");
+    const onOver = (e: PointerEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest("button,[role=button],label,input,select,textarea") as HTMLElement | null;
+      if (!target || isHelpUi(target)) return;
+      if (helpTargetRef.current !== target) {
+        helpTargetRef.current?.classList.remove("help-target");
+        target.classList.add("help-target");
+        helpTargetRef.current = target;
+      }
+      const title = target.getAttribute("title") || target.getAttribute("aria-label") || target.textContent?.trim() || "";
+      setHelpHover(helpForElement(title, target.textContent?.trim() || "", target.dataset.helpId));
+    };
+    const onClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (isHelpUi(target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (target) {
+        const btn = target.closest("button,[role=button],label,input,select,textarea") as HTMLElement | null;
+        if (btn) {
+          const title = btn.getAttribute("title") || btn.getAttribute("aria-label") || btn.textContent?.trim() || "";
+          setHelpHover(helpForElement(title, btn.textContent?.trim() || "", btn.dataset.helpId));
+        }
+      }
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setHelpMode(false); } };
+    window.addEventListener("pointerover", onOver, true);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerover", onOver, true);
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey);
+      helpTargetRef.current?.classList.remove("help-target");
+      helpTargetRef.current = null;
+    };
+  }, [helpMode]);
+
+  useEffect(() => {
+    if (!showHelp) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setShowHelp(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showHelp]);
+
   let chartPreviewModel: any = null;
   if (showChart && chartRangeObj && chartValueCols.length) {
     try {
@@ -3418,10 +3518,24 @@ export default function App() {
           onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
           <Icon name="minimal" />
         </button>
+        <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
+          title={helpMode ? "退出帮助模式" : "帮助中心（?）"}
+          aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
+          onClick={() => {
+            if (helpMode) { setHelpMode(false); setHelpHover(null); }
+            else setShowHelp(true);
+          }}>?</button>
         <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
           <Icon name="gear" />
         </button>
       </div>
+
+      {pivotNotice && (
+        <div className="pivot-notice">
+          <span>⚠ 检测到 {pivotNotice.count} 个数据透视表{pivotNotice.sheets.length ? `（${pivotNotice.sheets.join("、")}）` : ""}：SheetX 只能显示静态结果，保存/导出会丢失 pivot 定义与缓存。</span>
+          <button onClick={() => setPivotNotice(null)} title="关闭提示">×</button>
+        </div>
+      )}
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
       <div className="formatbar actionbar">
@@ -4303,6 +4417,76 @@ export default function App() {
             <div className="modal-actions">
               <button onClick={() => { setShowChart(false); setEditingChartId(null); }}>取消</button>
               <button className="primary" onClick={insertChart}>{editingChartId ? "保存图表" : "插入图表"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {helpMode && (
+        <div className="help-mode-bar">
+          <span>帮助模式 · 悬停或点击界面控件查看说明</span>
+          <button onClick={() => setHelpMode(false)}>退出 Esc</button>
+        </div>
+      )}
+      {helpMode && helpHover && (
+        <aside className="help-float">
+          <div className="help-float-cat">{helpHover.category}</div>
+          <div className="help-float-title">{helpHover.title}</div>
+          <div className="help-float-summary">{helpHover.summary}</div>
+          <div className="help-float-detail">{helpHover.detail}</div>
+          {helpHover.example && <div className="help-float-note">示例：{helpHover.example}</div>}
+          {helpHover.shortcut && <div className="help-float-note">快捷键：{helpHover.shortcut}</div>}
+          {helpHover.docs && <div className="help-float-note">文档：{helpHover.docs}</div>}
+        </aside>
+      )}
+
+      {showHelp && (
+        <div className="modal-mask" onClick={() => setShowHelp(false)}>
+          <div className="modal help-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="help-head">
+              <div>
+                <div className="help-title">帮助中心</div>
+                <div className="help-sub">按索引浏览，或搜索功能名/关键词</div>
+              </div>
+              <button className="settings-close" title="关闭" onClick={() => setShowHelp(false)}>×</button>
+            </div>
+            <div className="help-search">
+              <input className="input" autoFocus value={helpQuery}
+                onChange={(e) => { setHelpQuery(e.target.value); }}
+                placeholder="搜索：汇总、图表、保存、快捷键…" />
+              <span>{helpFiltered.length} 条</span>
+            </div>
+            <div className="help-body">
+              <nav className="help-nav">
+                {HELP_CATEGORIES.map((cat) => {
+                  const items = helpFiltered.filter((e) => e.category === cat);
+                  if (!items.length) return null;
+                  return (
+                    <div className="help-nav-group" key={cat}>
+                      <div className="help-nav-title">{cat}</div>
+                      {items.map((e) => (
+                        <button key={e.id} className={"help-nav-item" + (helpSelected.id === e.id ? " on" : "")}
+                          onClick={() => setHelpEntryId(e.id)}>{e.title}</button>
+                      ))}
+                    </div>
+                  );
+                })}
+                {!helpFiltered.length && <div className="help-empty">没有匹配的帮助条目</div>}
+              </nav>
+              <article className="help-content">
+                <div className="help-content-cat">{helpSelected.category}</div>
+                <h2>{helpSelected.title}</h2>
+                <p className="help-content-summary">{helpSelected.summary}</p>
+                <p>{helpSelected.detail}</p>
+                {helpSelected.example && <div className="help-example"><b>示例</b><br />{helpSelected.example}</div>}
+                {helpSelected.shortcut && <div className="help-meta">快捷键：{helpSelected.shortcut}</div>}
+                {helpSelected.docs && <div className="help-meta">相关文档：{helpSelected.docs}</div>}
+                {helpSelected.keywords?.length ? <div className="help-meta">关键词：{helpSelected.keywords.join(" / ")}</div> : null}
+              </article>
+            </div>
+            <div className="help-actions">
+              <button onClick={() => { setShowHelp(false); setHelpMode(true); }}>进入帮助模式</button>
+              <button className="primary" onClick={() => setShowHelp(false)}>关闭</button>
             </div>
           </div>
         </div>
