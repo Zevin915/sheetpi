@@ -1309,23 +1309,23 @@ body { background: var(--bg); }
 }
 .chart-config-left .field-cloud-title { color: var(--text); font-weight: 600; }
 .chart-config-left .chart-option-label { color: var(--text-2); font-weight: 600; }
-.chart-kind-btn svg { width: 22px; height: 22px; }
-.chart-kind-btn { display: flex; align-items: center; justify-content: center; height: 44px; }
+.chart-kind-btn svg { width: 38px; height: 24px; }
+.chart-kind-btn { display: flex; align-items: center; justify-content: center; height: 36px; }
 .chart-num-input { width: 62px; flex: 0 0 62px; }
 .chart-subtitle-input { margin-top: -6px; font-size: 12px; }
 .chart-option-row .unit-select { height: 28px; }
-.chart-kind-grid.compact { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 8px 0 4px; }
+.chart-kind-grid.compact { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; margin: 6px 0 2px; }
 .chart-grouping-row { min-height: 32px; }
-.chart-kind-grid.compact .chart-kind-btn { height: 40px; }
+.chart-kind-grid.compact .chart-kind-btn { height: 36px; }
 .chart-grouping-row { gap: 4px; margin: 2px 0 6px; }
 .chart-check.inline { margin: 0; display: inline-flex; white-space: nowrap; }
 .chart-tabs {
-  display: flex; gap: 6px; margin: 10px 0 0; padding: 4px;
+  display: flex; gap: 6px; margin: 6px 0 0; padding: 3px;
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
 }
 .chart-tab {
   flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; color: var(--text-2);
-  font-size: 12px; padding: 7px 8px; cursor: pointer; border-radius: 7px;
+  font-size: 11.5px; padding: 5px 8px; cursor: pointer; border-radius: 7px;
   box-shadow: 0 1px 1px rgba(0,0,0,.03);
 }
 .chart-tab:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
@@ -1334,7 +1334,7 @@ body { background: var(--bg); }
   box-shadow: 0 2px 6px rgba(15,23,42,.10);
 }
 .chart-tab.on::after {
-  content: ""; display: block; width: 16px; height: 2px; margin: 4px auto 0;
+  content: ""; display: block; width: 14px; height: 2px; margin: 2px auto 0;
   border-radius: 2px; background: var(--brand);
 }
 .chart-tab-panel { padding-top: 10px; }
@@ -1357,3 +1357,6 @@ body { background: var(--bg); }
 .chart-combo-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
 .chart-combo-role .seg-btn { padding: 3px 8px; }
 .chart-axis2-input { margin-top: 6px; }
+.chart-labeled-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+.chart-labeled-row > span { flex: 0 0 92px; font-size: 11px; color: var(--text-2); font-weight: 600; }
+.chart-labeled-row .input { flex: 1; min-width: 0; height: 28px; }

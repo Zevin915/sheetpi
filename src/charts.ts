@@ -10,9 +10,11 @@ export interface ChartSeriesModel {
   type: "bar" | "line" | "pie";
   stack?: string;
   horizontal?: boolean;
+  axis?: "primary" | "secondary";
   refs?: { name?: string; cat?: string; val?: string };
 }
 export type ChartValueFormat = "raw" | "wan" | "yi" | "percent";
+export type ChartAggregateFunc = "sum" | "count" | "avg" | "min" | "max";
 export type ChartLegendPos = "top" | "bottom" | "right" | "leftTop" | "rightTop" | "none";
 export interface ChartStyle {
   palette?: string;
@@ -65,6 +67,7 @@ export interface ChartModel {
   edited?: boolean;
   anchorMoved?: boolean;
   aggregate?: boolean;
+  aggregateFunc?: ChartAggregateFunc;
   secondaryAxis?: boolean;
   style?: ChartStyle;
 }
@@ -421,6 +424,8 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
   })();
   const extraStyle = ext.__style && typeof ext.__style === "object" ? ext.__style : ext;
   const forcedKind = (ext.__kind === "heatmap" || ext.__kind === "bubble") ? ext.__kind as "heatmap" | "bubble" : kind;
+  const forcedAggregateFunc = ["sum", "count", "avg", "min", "max"].includes(ext.__aggregateFunc) ? ext.__aggregateFunc as ChartAggregateFunc : undefined;
+  if (Array.isArray(ext.__seriesAxes)) series.forEach((s, i) => { s.axis = ext.__seriesAxes[i] === "secondary" ? "secondary" : "primary"; });
   const style: ChartStyle = {
     ...extraStyle,
     ...(colors.length ? { colors } : {}),
@@ -434,7 +439,7 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
     ...(catTitle ? { axisX: textOf(catTitle) } : {}),
     ...(valTitle ? { axisY: textOf(valTitle) } : {}),
   };
-  return { title, kind: forcedKind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, secondaryAxis, style: Object.keys(style).length ? style : undefined };
+  return { title, kind: forcedKind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, secondaryAxis, aggregateFunc: forcedAggregateFunc, style: Object.keys(style).length ? style : undefined };
 }
 
 function num(v: any): number | null {
@@ -447,7 +452,7 @@ function num(v: any): number | null {
 }
 
 /** 从当前选区创建一个图表模型（柱/条/折线/饼/圆环/组合） */
-function aggregateSeries(series: ChartSeriesModel[]): ChartSeriesModel[] {
+function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func: ChartAggregateFunc): ChartSeriesModel[] {
   if (!series.length) return series;
   const cats = series[0].categories;
   const map = new Map<string, number>();
@@ -458,17 +463,20 @@ function aggregateSeries(series: ChartSeriesModel[]): ChartSeriesModel[] {
     if (!map.has(key)) { map.set(key, order.length); order.push({ key, label: label ?? "（空白）" }); }
   }
   const outCats = order.map((x) => x.label);
-  const out = series.map((s) => {
-    const sums = new Array(order.length).fill(null);
-    for (let i = 0; i < cats.length; i++) {
-      const idx = map.get(String(cats[i] ?? "（空白）"))!;
-      const n = num(s.values[i]);
-      if (n == null) continue;
-      sums[idx] = (sums[idx] ?? 0) + n;
-    }
-    return { ...s, categories: outCats, values: sums };
+  return series.map((s, si) => {
+    const buckets: any[][] = order.map(() => []);
+    for (let i = 0; i < cats.length; i++) buckets[map.get(String(cats[i] ?? "（空白）"))!].push(rawCols[si]?.[i]);
+    const vals = buckets.map((bucket) => {
+      if (func === "count") return bucket.filter((v) => v !== null && v !== undefined && String(v).trim() !== "").length;
+      const nums = bucket.map(num).filter((n): n is number => n != null);
+      if (!nums.length) return null;
+      if (func === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
+      if (func === "min") return Math.min(...nums);
+      if (func === "max") return Math.max(...nums);
+      return nums.reduce((a, b) => a + b, 0);
+    });
+    return { ...s, categories: outCats, values: vals };
   });
-  return out;
 }
 
 export function buildChartModel(
@@ -476,7 +484,8 @@ export function buildChartModel(
   opts: {
     kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string;
     range?: { row: number; col: number; rows: number; cols: number };
-    categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean; secondaryAxis?: boolean;
+    categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean; aggregateFunc?: ChartAggregateFunc;
+    secondaryAxis?: boolean; secondaryCols?: number[];
     comboLines?: number[];
   },
 ): ChartModel | null {
@@ -510,10 +519,14 @@ export function buildChartModel(
   for (let r = dataStartRow; r < rows; r++) {
     categories.push(catRel !== null ? (display[r]?.[catRel] ?? values[r]?.[catRel] ?? r + 1) : r + 1);
   }
+  const rawCols: any[][] = valRels.map((c) => Array.from({ length: dataRows }, (_, r) => values[r + dataStartRow]?.[c]));
   const series: ChartSeriesModel[] = valRels.map((c, i) => {
     const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
-    const vals = [];
-    for (let r = dataStartRow; r < rows; r++) vals.push(num(values[r]?.[c]));
+    const vals = rawCols[i].map((v) => num(v));
+    const secondary = opts.kind === "combo" && (
+      opts.secondaryCols ? opts.secondaryCols.includes(valRels[i]) :
+      (opts.secondaryAxis === true && (opts.comboLines ? opts.comboLines.includes(valRels[i]) : i > 0))
+    );
     return {
       name,
       categories,
@@ -523,10 +536,11 @@ export function buildChartModel(
         : (opts.kind === "combo" && (opts.comboLines ? opts.comboLines.includes(valRels[i]) : i > 0)) ? "line" : "bar",
       stack: opts.grouping === "stacked" || opts.grouping === "percentStacked" ? "total" : undefined,
       horizontal: opts.horizontal,
+      axis: secondary ? "secondary" as const : "primary" as const,
     };
   });
   if (opts.aggregate === true && catRel !== null) {
-    const agg = aggregateSeries(series).slice();
+    const agg = aggregateSeries(series, rawCols, opts.aggregateFunc ?? "sum");
     series.splice(0, series.length, ...agg);
   }
   if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;
@@ -547,7 +561,8 @@ export function buildChartModel(
     source: "created",
     sourceSheetName: sheet.getSheetName?.() ?? "",
     aggregate: opts.aggregate === true,
-    secondaryAxis: opts.secondaryAxis === true,
+    aggregateFunc: opts.aggregateFunc ?? "sum",
+    secondaryAxis: series.some((x) => x.axis === "secondary"),
     range: {
       startRow: r0, startCol, endRow: r0 + rows - 1, endCol,
       headerRow, headerCol, dataStartRow: r0 + dataStartRow,

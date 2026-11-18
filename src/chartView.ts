@@ -232,7 +232,8 @@ export function chartOption(model: ChartModel, dark = false): any {
   const isPercent = grouping === "percentStacked";
   const seriesData = isPercent ? normalizePercent(model.series, cats) : model.series;
   const horizontal = model.horizontal;
-  const secondary = model.kind === "combo" && model.secondaryAxis === true;
+  const hasExplicitAxis = seriesData.some((s) => s.axis === "secondary");
+  const secondary = model.kind === "combo" && (hasExplicitAxis || model.secondaryAxis === true);
   const series = seriesData.map((s, i) => ({
     name: s.name || `系列${i + 1}`,
     type: s.type === "line" ? "line" : "bar",
@@ -240,7 +241,7 @@ export function chartOption(model: ChartModel, dark = false): any {
     stack: s.stack && s.type !== "line" ? "total" : undefined,
     areaStyle: model.kind === "area" ? { opacity: 0.25 } : undefined,
     smooth: false, symbol: "circle", symbolSize: 5, barMaxWidth: 42,
-    yAxisIndex: secondary && s.type === "line" ? 1 : 0,
+    yAxisIndex: (s.axis === "secondary" || (!hasExplicitAxis && secondary && s.type === "line")) ? 1 : 0,
     label: style.dataLabels ? {
       show: true, fontSize: 9,
       position: style.dataLabelPosition === "center" ? "inside" : "top",

@@ -14,7 +14,6 @@ import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
-import { IconChartAreaLine, IconChartBubble, IconChartColumn, IconChartDonut, IconChartGridDots, IconChartLine, IconChartPie } from "@tabler/icons-react";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
@@ -602,15 +601,50 @@ function Icon({ name }: { name: string }) {
 }
 
 function ChartTypeGlyph({ kind }: { kind: string; horizontal: boolean }) {
-  const p = { size: 24, stroke: 1.8 } as const;
-  if (kind === "combo") return <IconChartAreaLine {...p} />;
-  if (kind === "line" || kind === "area") return <IconChartLine {...p} />;
-  if (kind === "pie") return <IconChartPie {...p} />;
-  if (kind === "doughnut") return <IconChartDonut {...p} />;
-  if (kind === "heatmap") return <IconChartGridDots {...p} />;
-  if (kind === "bubble") return <IconChartBubble {...p} />;
-  if (kind === "bar") return <IconChartColumn {...p} />;
-  return null;
+  const axis = <path d="M7 4V34H58" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />;
+  if (kind === "bar") return (
+    <svg viewBox="0 0 64 40">{axis}
+      <rect x="14" y="23" width="7" height="11" rx="1" fill="#4472C4" />
+      <rect x="25" y="14" width="7" height="20" rx="1" fill="#5B9BD5" />
+      <rect x="36" y="19" width="7" height="15" rx="1" fill="#4472C4" />
+      <rect x="47" y="9" width="7" height="25" rx="1" fill="#5B9BD5" />
+    </svg>
+  );
+  if (kind === "line") return (
+    <svg viewBox="0 0 64 40">{axis}
+      <polyline points="11,26 22,18 33,22 44,10 54,14" fill="none" stroke="#4472C4" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="11" cy="26" r="2.2" fill="#4472C4" /><circle cx="22" cy="18" r="2.2" fill="#4472C4" />
+      <circle cx="33" cy="22" r="2.2" fill="#4472C4" /><circle cx="44" cy="10" r="2.2" fill="#4472C4" />
+      <circle cx="54" cy="14" r="2.2" fill="#4472C4" />
+    </svg>
+  );
+  if (kind === "doughnut") return (
+    <svg viewBox="0 0 64 40">
+      <circle cx="32" cy="20" r="13" fill="none" stroke="#E5E7EB" strokeWidth="7" />
+      <circle cx="32" cy="20" r="13" fill="none" stroke="#4472C4" strokeWidth="7" strokeDasharray="52 100" transform="rotate(-90 32 20)" />
+      <circle cx="32" cy="20" r="13" fill="none" stroke="#ED7D31" strokeWidth="7" strokeDasharray="27 100" strokeDashoffset="-52" transform="rotate(-90 32 20)" />
+    </svg>
+  );
+  if (kind === "heatmap") {
+    const fills = ["#DCE6F7", "#8FB3E8", "#4472C4", "#EDD3BF", "#ED7D31", "#F4B183", "#A5A5A5", "#C9C9C9", "#7F7F7F"];
+    return <svg viewBox="0 0 64 40">{fills.map((f, i) => <rect key={i} x={10 + (i % 3) * 15} y={4 + Math.floor(i / 3) * 11} width="13" height="9" rx="1.5" fill={f} />)}</svg>;
+  }
+  if (kind === "bubble") return (
+    <svg viewBox="0 0 64 40">{axis}
+      <circle cx="21" cy="22" r="7" fill="#4472C4" opacity=".72" />
+      <circle cx="38" cy="13" r="5" fill="#ED7D31" opacity=".72" />
+      <circle cx="50" cy="25" r="9" fill="#5B9BD5" opacity=".72" />
+    </svg>
+  );
+  return (
+    <svg viewBox="0 0 64 40">{axis}
+      <rect x="13" y="23" width="7" height="11" rx="1" fill="#4472C4" />
+      <rect x="23" y="16" width="7" height="18" rx="1" fill="#5B9BD5" />
+      <rect x="33" y="21" width="7" height="13" rx="1" fill="#4472C4" />
+      <polyline points="12,25 25,14 37,19 51,8" fill="none" stroke="#ED7D31" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="25" cy="14" r="2.2" fill="#ED7D31" /><circle cx="37" cy="19" r="2.2" fill="#ED7D31" /><circle cx="51" cy="8" r="2.2" fill="#ED7D31" />
+    </svg>
+  );
 }
 
 /* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选） */
@@ -875,7 +909,7 @@ export default function App() {
   const [chartAxis2Decimals, setChartAxis2Decimals] = useState(0);
   const [chartShowAxisX, setChartShowAxisX] = useState(true);
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
-  const [chartSecondaryAxis, setChartSecondaryAxis] = useState(false);
+  const [chartComboSecondary, setChartComboSecondary] = useState<number[]>([]);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
   const [chartAxisY, setChartAxisY] = useState("");
@@ -887,6 +921,7 @@ export default function App() {
   const [chartCategoryCol, setChartCategoryCol] = useState<number | null>(null);
   const [chartValueCols, setChartValueCols] = useState<number[]>([]);
   const [chartAggregate, setChartAggregate] = useState(false);
+  const [chartAggregateFunc, setChartAggregateFunc] = useState<"sum" | "count" | "avg" | "min" | "max">("sum");
   const [chartSeparateSheet, setChartSeparateSheet] = useState(false);
   const [chartSourceSheetName, setChartSourceSheetName] = useState("");
   const [activeKey, setActiveKey] = useState(firstDoc.key);
@@ -2808,8 +2843,10 @@ export default function App() {
         categoryCol: chartCategoryCol,
         valueCols: chartValueCols,
         aggregate: chartAggregate,
-        secondaryAxis: chartKind === "combo" && chartSecondaryAxis,
+        secondaryAxis: chartKind === "combo" && chartComboSecondary.length > 0,
+        secondaryCols: chartKind === "combo" ? chartComboSecondary : undefined,
         comboLines: chartKind === "combo" ? chartComboLines : undefined,
+        aggregateFunc: chartAggregateFunc,
       });
       if (!model) { showToast("请至少选择一个数值系列列"); return; }
       model.style = chartStyle();
@@ -2821,6 +2858,7 @@ export default function App() {
           ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
           grouping: model.grouping, series: model.series, range: model.range, style: model.style,
           secondaryAxis: model.secondaryAxis,
+          aggregateFunc: model.aggregateFunc,
           sourceSheetName: model.sourceSheetName, sheetId: old.sheetId, sheetName: old.sheetName, anchor: old.anchor,
           edited: old.source === "imported" ? true : old.edited,
         };
@@ -2878,7 +2916,7 @@ export default function App() {
     setChartAxis2Decimals(0);
     setChartShowAxisX(true);
     setChartShowAxisY(true);
-    setChartSecondaryAxis(false);
+    setChartComboSecondary([]);
     setChartTab("data");
     setChartAxisX("");
     setChartAxisY("");
@@ -2890,6 +2928,7 @@ export default function App() {
     setChartCategoryCol(null);
     setChartValueCols([]);
     setChartAggregate(false);
+    setChartAggregateFunc("sum");
     setChartSeparateSheet(false);
     try {
       setChartSourceSheetName(sheet.getSheetName?.() ?? "");
@@ -2921,9 +2960,14 @@ export default function App() {
     setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 0));
     setChartShowAxisX(chart.style?.showAxisXValues !== false);
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
-    setChartSecondaryAxis(!!chart.secondaryAxis);
+    setChartComboSecondary((chart.series ?? []).map((x: any, i: number) => {
+      const rel = chart.range?.valueCols?.[i] != null ? chart.range.valueCols[i] - chart.range.startCol : -1;
+      const isSecondary = x.axis === "secondary" || (chart.secondaryAxis && x.type === "line");
+      return isSecondary ? rel : -1;
+    }).filter((i: number) => i >= 0));
     setChartTab("data");
     setChartAggregate(!!chart.aggregate);
+    setChartAggregateFunc(chart.aggregateFunc ?? "sum");
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
     setChartAxisY2(chart.style?.axisY2 ?? "");
@@ -3129,8 +3173,10 @@ export default function App() {
         categoryCol: chartCategoryCol,
         valueCols: chartValueCols,
         aggregate: chartAggregate,
-        secondaryAxis: chartKind === "combo" && chartSecondaryAxis,
+        secondaryAxis: chartKind === "combo" && chartComboSecondary.length > 0,
+        secondaryCols: chartKind === "combo" ? chartComboSecondary : undefined,
         comboLines: chartKind === "combo" ? chartComboLines : undefined,
+        aggregateFunc: chartAggregateFunc,
       });
       if (m) {
         m.style = chartStyle();
@@ -3731,6 +3777,17 @@ export default function App() {
                         onChange={(e) => setChartAggregate(e.target.checked)} />
                       重复分类聚合
                     </label>
+                    <span className="chart-option-label">统计</span>
+                    <select className="unit-select" value={chartAggregateFunc}
+                      disabled={!chartAggregate || chartCategoryCol == null}
+                      title={!chartAggregate ? "勾选重复分类聚合后生效" : "聚合统计方式"}
+                      onChange={(e) => setChartAggregateFunc(e.target.value as any)}>
+                      <option value="sum">求和</option>
+                      <option value="count">计数</option>
+                      <option value="avg">平均</option>
+                      <option value="min">最小</option>
+                      <option value="max">最大</option>
+                    </select>
                     {!editingChartId && (
                       <label className="chart-check inline">
                         <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
@@ -3773,6 +3830,7 @@ export default function App() {
                       </div>
                       <div className="chart-field-hint">虚线边框=数值列；圆环图取第一个系列。</div>
                       {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值列作 Y 轴，第二个数值列作气泡大小。</div>}
+                      <div className="chart-field-hint">字符字段做计数：先勾选“重复分类聚合”，统计选“计数”。</div>
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-field-section">
@@ -3785,6 +3843,10 @@ export default function App() {
                               onClick={() => setChartComboLines((p) => p.filter((x) => x !== i))}>柱状</button>
                             <button className={"seg-btn" + (chartComboLines.includes(i) ? " on" : "")}
                               onClick={() => setChartComboLines((p) => p.includes(i) ? p : [...p, i])}>折线</button>
+                            <button className={"seg-btn" + (!chartComboSecondary.includes(i) ? " on" : "")}
+                              onClick={() => setChartComboSecondary((p) => p.filter((x) => x !== i))}>主轴</button>
+                            <button className={"seg-btn" + (chartComboSecondary.includes(i) ? " on" : "")}
+                              onClick={() => setChartComboSecondary((p) => p.includes(i) ? p : [...p, i])}>次轴</button>
                           </div>
                         ))}
                         <div className="chart-field-hint">折线系列可再勾选“折线使用次坐标轴”。</div>
@@ -3819,13 +3881,19 @@ export default function App() {
 
                 {chartTab === "axes" && (
                   <div className="chart-tab-panel">
-                    <div className="chart-axis-row">
-                      <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
-                      <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
+                    <div className="chart-labeled-row">
+                      <span>横轴标题</span>
+                      <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="可选" />
+                    </div>
+                    <div className="chart-labeled-row">
+                      <span>纵轴（左）标题</span>
+                      <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="可选" />
                     </div>
                     {chartKind === "combo" && (
-                      <input className="input chart-axis2-input" value={chartAxisY2} onChange={(e) => setChartAxisY2(e.target.value)}
-                        placeholder="右侧轴标题（可选，次坐标轴）" />
+                      <div className="chart-labeled-row">
+                        <span>纵轴（右）标题</span>
+                        <input className="input" value={chartAxisY2} onChange={(e) => setChartAxisY2(e.target.value)} placeholder="可选，次坐标轴" />
+                      </div>
                     )}
                     <div className="chart-compact-row">
                       <span className="chart-option-label">格式</span>
@@ -3836,11 +3904,10 @@ export default function App() {
                       <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
                         onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
-                    <label className={"chart-check" + (chartKind !== "combo" ? " disabled" : "")}>
-                      <input type="checkbox" disabled={chartKind !== "combo"} checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
-                      折线使用次坐标轴（仅组合图）
-                    </label>
-                    {chartKind === "combo" && chartSecondaryAxis && (
+                    {chartKind === "combo" && (
+                      <div className="chart-field-hint" style={{ marginTop: 0 }}>主轴/次轴在「数据 → 组合图系列角色」里按系列选择。</div>
+                    )}
+                    {chartKind === "combo" && chartComboSecondary.length > 0 && (
                       <div className="chart-compact-row">
                         <span className="chart-option-label">右轴格式</span>
                         <select className="unit-select" value={chartAxis2Format} onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
