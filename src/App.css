@@ -1368,3 +1368,10 @@ body { background: var(--bg); }
   font-size: 10px; cursor: pointer;
 }
 .chart-swap-btn:hover { color: var(--text); border-color: var(--text-3); }
+.chart-combo-summary {
+  display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  padding: 6px 7px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); font-size: 11px; color: var(--text-2);
+}
+.chart-combo-summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-combo-summary .chart-swap-btn { margin-left: auto; }

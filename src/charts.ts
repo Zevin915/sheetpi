@@ -484,8 +484,7 @@ export function buildChartModel(
     kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string;
     range?: { row: number; col: number; rows: number; cols: number };
     categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean; aggregateFunc?: ChartAggregateFunc;
-    secondaryAxis?: boolean; secondaryCols?: number[];
-    comboLines?: number[];
+    secondaryAxis?: boolean; comboSwap?: boolean;
   },
 ): ChartModel | null {
   const sel = opts.range
@@ -522,17 +521,14 @@ export function buildChartModel(
   const series: ChartSeriesModel[] = valRels.map((c, i) => {
     const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
     const vals = rawCols[i].map((v) => num(v));
-    const secondary = opts.kind === "combo" && (
-      opts.secondaryCols ? opts.secondaryCols.includes(valRels[i]) :
-      (opts.secondaryAxis === true && (opts.comboLines ? opts.comboLines.includes(valRels[i]) : i > 0))
-    );
+    const secondary = opts.kind === "combo" && (opts.comboSwap ? i === 0 : i === 1);
     return {
       name,
       categories,
       values: vals,
       type: opts.kind === "line" || opts.kind === "area" ? "line"
         : (opts.kind === "pie" || opts.kind === "doughnut") ? "pie"
-        : (opts.kind === "combo" && (opts.comboLines ? opts.comboLines.includes(valRels[i]) : i > 0)) ? "line" : "bar",
+        : secondary ? "line" : "bar",
       stack: opts.grouping === "stacked" || opts.grouping === "percentStacked" ? "total" : undefined,
       horizontal: opts.horizontal,
       axis: secondary ? "secondary" as const : "primary" as const,

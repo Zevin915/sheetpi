@@ -910,12 +910,11 @@ export default function App() {
   const [chartAxis2Decimals, setChartAxis2Decimals] = useState(0);
   const [chartShowAxisX, setChartShowAxisX] = useState(true);
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
-  const [chartComboSecondary, setChartComboSecondary] = useState<number[]>([]);
+  const [chartComboSwap, setChartComboSwap] = useState(false);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
   const [chartAxisY, setChartAxisY] = useState("");
   const [chartAxisY2, setChartAxisY2] = useState("");
-  const [chartComboLines, setChartComboLines] = useState<number[]>([]);
   const [chartRangeText, setChartRangeText] = useState("");
   const [chartRangeObj, setChartRangeObj] = useState<{ row: number; col: number; rows: number; cols: number } | null>(null);
   const [chartFields, setChartFields] = useState<ChartField[]>([]);
@@ -2741,18 +2740,7 @@ export default function App() {
     subtitle: chartSubtitle.trim() || undefined,
   });
 
-  const swapFirstTwoComboRoles = () => {
-    const [a, b] = chartValueCols;
-    if (a == null || b == null) return;
-    const toggle = (arr: number[]) => {
-      const next = new Set(arr);
-      if (next.has(a)) next.delete(a); else next.add(a);
-      if (next.has(b)) next.delete(b); else next.add(b);
-      return [...next];
-    };
-    setChartComboLines(toggle);
-    setChartComboSecondary(toggle);
-  };
+
 
   const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
     const rg = parseA1Range(text);
@@ -2783,8 +2771,11 @@ export default function App() {
       setChartRangeText(text);
       setChartFields(fields);
       if (autoSelect) {
+        const selected = vals.length ? vals : fields.map((_, i) => i).filter((i) => i !== catIndex);
         setChartCategoryCol(catIndex);
-        setChartValueCols(vals.length ? vals : fields.map((_, i) => i).filter((i) => i !== catIndex));
+        setChartValueCols(selected);
+        // 全是文本/分类值时聚合会自动降级为计数，直接开启聚合更符合预期
+        if (catIndex != null && selected.length && selected.every((i) => !fields[i]?.numeric)) setChartAggregate(true);
       } else {
         setChartCategoryCol(null);
         setChartValueCols([]);
@@ -2854,11 +2845,10 @@ export default function App() {
         title: chartTitle.trim() || "图表",
         range: rg,
         categoryCol: chartCategoryCol,
-        valueCols: chartValueCols,
+        valueCols: chartKind === "combo" ? chartValueCols.slice(0, 2) : chartValueCols,
         aggregate: chartAggregate,
-        secondaryAxis: chartKind === "combo" && chartComboSecondary.length > 0,
-        secondaryCols: chartKind === "combo" ? chartComboSecondary : undefined,
-        comboLines: chartKind === "combo" ? chartComboLines : undefined,
+        secondaryAxis: chartKind === "combo" && chartValueCols.length > 1,
+        comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
       });
       if (!model) { showToast("请至少选择一个数值系列列"); return; }
       model.style = chartStyle();
@@ -2928,12 +2918,11 @@ export default function App() {
     setChartAxis2Decimals(0);
     setChartShowAxisX(true);
     setChartShowAxisY(true);
-    setChartComboSecondary([]);
     setChartTab("data");
     setChartAxisX("");
     setChartAxisY("");
     setChartAxisY2("");
-    setChartComboLines([]);
+    setChartComboSwap(false);
     setChartRangeText("");
     setChartRangeObj(null);
     setChartFields([]);
@@ -2971,20 +2960,14 @@ export default function App() {
     setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 0));
     setChartShowAxisX(chart.style?.showAxisXValues !== false);
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
-    setChartComboSecondary((chart.series ?? []).map((x: any, i: number) => {
-      const rel = chart.range?.valueCols?.[i] != null ? chart.range.valueCols[i] - chart.range.startCol : -1;
-      const isSecondary = x.axis === "secondary" || (chart.secondaryAxis && x.type === "line");
-      return isSecondary ? rel : -1;
-    }).filter((i: number) => i >= 0));
+    setChartComboSwap(chart.kind === "combo" && (
+      chart.series?.[0]?.axis === "secondary" || (chart.series?.[0]?.type === "line" && chart.series?.[1]?.type === "bar")
+    ));
     setChartTab("data");
     setChartAggregate(!!chart.aggregate);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
     setChartAxisY2(chart.style?.axisY2 ?? "");
-    setChartComboLines((chart.series ?? []).map((x: any, i: number) => {
-      const rel = chart.range?.valueCols?.[i] != null ? chart.range.valueCols[i] - chart.range.startCol : -1;
-      return x.type === "line" ? rel : -1;
-    }).filter((i: number) => i >= 0));
     const srcName = chart.sourceSheetName || "";
     setChartSourceSheetName(srcName);
     setChartSeparateSheet(false);
@@ -2993,7 +2976,8 @@ export default function App() {
     else setChartRangeText("");
     if (chart.range) {
       setChartCategoryCol(chart.range.categoriesCol != null ? chart.range.categoriesCol - chart.range.startCol : null);
-      setChartValueCols(chart.range.valueCols.map((c: number) => c - chart.range.startCol));
+      const relCols = chart.range.valueCols.map((c: number) => c - chart.range.startCol);
+      setChartValueCols(chart.kind === "combo" ? relCols.slice(0, 2) : relCols);
     }
     setShowChart(true);
   };
@@ -3181,11 +3165,10 @@ export default function App() {
         title: chartTitle.trim() || "图表",
         range: chartRangeObj,
         categoryCol: chartCategoryCol,
-        valueCols: chartValueCols,
+        valueCols: chartKind === "combo" ? chartValueCols.slice(0, 2) : chartValueCols,
         aggregate: chartAggregate,
-        secondaryAxis: chartKind === "combo" && chartComboSecondary.length > 0,
-        secondaryCols: chartKind === "combo" ? chartComboSecondary : undefined,
-        comboLines: chartKind === "combo" ? chartComboLines : undefined,
+        secondaryAxis: chartKind === "combo" && chartValueCols.length > 1,
+        comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
       });
       if (m) {
         m.style = chartStyle();
@@ -3743,8 +3726,11 @@ export default function App() {
                         setChartKind(k);
                         if (k !== "bar") setChartHorizontal(false);
                         if (k === "combo") {
-                          setChartComboLines(chartValueCols.slice(1));
-                          setChartComboSecondary(chartValueCols.slice(1));
+                          if (chartValueCols.length > 2) {
+                            setChartValueCols(chartValueCols.slice(0, 2));
+                            showToast("组合图最多选择 2 个数值系列，已保留前两个");
+                          }
+                          setChartComboSwap(false);
                         }
                         setChartGrouping(k === "line" ? "standard" : "clustered");
                       }}><ChartTypeGlyph kind={k} horizontal={h} /></button>
@@ -3821,13 +3807,14 @@ export default function App() {
                           <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
                             title={f.name}
                             onClick={() => {
+                              if (chartKind === "combo" && !chartValueCols.includes(i) && chartValueCols.length >= 2) {
+                                showToast("组合图最多选择 2 个数值系列");
+                                return;
+                              }
                               if (!chartFields[i]?.numeric) setChartAggregate(true);
-                              const next = chartValueCols.includes(i)
+                              setChartValueCols(chartValueCols.includes(i)
                                 ? chartValueCols.filter((x) => x !== i)
-                                : [...chartValueCols, i].sort((a, b) => a - b);
-                              setChartValueCols(next);
-                              setChartComboLines((lines) => lines.filter((x) => next.includes(x)));
-                              setChartComboSecondary((axes) => axes.filter((x) => next.includes(x)));
+                                : [...chartValueCols, i].sort((a, b) => a - b));
                             }}>
                             {f.name}
                           </button>
@@ -3839,28 +3826,18 @@ export default function App() {
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-field-section">
-                        <div className="chart-combo-role-head">
-                          <div className="field-cloud-title">组合图系列角色</div>
-                          {chartValueCols.length >= 2 && (
-                            <button className="chart-swap-btn" title="交换前两个系列的柱/线和主轴/次轴"
-                              onClick={swapFirstTwoComboRoles}><IconArrowsExchange size={12} /> 交换前两项</button>
-                          )}
-                        </div>
-                        {chartValueCols.length === 0 && <span className="assign-empty">先选择数值系列</span>}
-                        {chartValueCols.map((i) => (
-                          <div className="chart-combo-role" key={i}>
-                            <span className="chart-combo-name">{chartFields[i]?.name ?? `系列${i + 1}`}</span>
-                            <button className={"seg-btn" + (!chartComboLines.includes(i) ? " on" : "")}
-                              onClick={() => setChartComboLines((p) => p.filter((x) => x !== i))}>柱状</button>
-                            <button className={"seg-btn" + (chartComboLines.includes(i) ? " on" : "")}
-                              onClick={() => setChartComboLines((p) => p.includes(i) ? p : [...p, i])}>折线</button>
-                            <button className={"seg-btn" + (!chartComboSecondary.includes(i) ? " on" : "")}
-                              onClick={() => setChartComboSecondary((p) => p.filter((x) => x !== i))}>主轴</button>
-                            <button className={"seg-btn" + (chartComboSecondary.includes(i) ? " on" : "")}
-                              onClick={() => setChartComboSecondary((p) => p.includes(i) ? p : [...p, i])}>次轴</button>
+                        <div className="field-cloud-title">组合图主次轴</div>
+                        {chartValueCols.length < 2 ? (
+                          <span className="assign-empty">请选择 2 个数值系列：主轴柱状，次轴折线</span>
+                        ) : (
+                          <div className="chart-combo-summary">
+                            <span>主轴：{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
+                            <IconArrowsExchange size={13} />
+                            <span>次轴：{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
+                            <button className="chart-swap-btn" onClick={() => setChartComboSwap((v) => !v)}>切换主次轴</button>
                           </div>
-                        ))}
-                        <div className="chart-field-hint">折线系列可再勾选“折线使用次坐标轴”。</div>
+                        )}
+                        <div className="chart-field-hint">组合图最多 2 个数值系列；主轴固定柱状，次轴固定折线。</div>
                       </div>
                     )}
                   </div>
@@ -3918,7 +3895,7 @@ export default function App() {
                     {chartKind === "combo" && (
                       <div className="chart-field-hint" style={{ marginTop: 0 }}>主轴/次轴在「数据 → 组合图系列角色」里按系列选择。</div>
                     )}
-                    {chartKind === "combo" && chartComboSecondary.length > 0 && (
+                    {chartKind === "combo" && chartValueCols.length > 1 && (
                       <div className="chart-compact-row">
                         <span className="chart-option-label">右轴格式</span>
                         <select className="unit-select" value={chartAxis2Format} onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
