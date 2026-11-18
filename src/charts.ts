@@ -25,6 +25,8 @@ export interface ChartStyle {
   dataLabelFormat?: ChartValueFormat;
   axisFormat?: ChartValueFormat;
   axisDecimals?: number;
+  showAxisXValues?: boolean;
+  showAxisYValues?: boolean;
   axisX?: string;
   axisY?: string;
   subtitle?: string;

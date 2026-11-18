@@ -869,6 +869,8 @@ export default function App() {
   const [chartLabelFormat, setChartLabelFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisFormat, setChartAxisFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisDecimals, setChartAxisDecimals] = useState(0);
+  const [chartShowAxisX, setChartShowAxisX] = useState(true);
+  const [chartShowAxisY, setChartShowAxisY] = useState(true);
   const [chartSecondaryAxis, setChartSecondaryAxis] = useState(false);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
@@ -2691,6 +2693,7 @@ export default function App() {
     dataLabels: chartDataLabels, dataLabelPosition: chartDataLabelPos,
     dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
+    showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
     subtitle: chartSubtitle.trim() || undefined,
   });
@@ -2816,6 +2819,8 @@ export default function App() {
     setChartLabelFormat("raw");
     setChartAxisFormat("raw");
     setChartAxisDecimals(0);
+    setChartShowAxisX(true);
+    setChartShowAxisY(true);
     setChartSecondaryAxis(false);
     setChartTab("data");
     setChartAxisX("");
@@ -2853,6 +2858,8 @@ export default function App() {
     setChartLabelFormat(chart.style?.dataLabelFormat ?? "raw");
     setChartAxisFormat(chart.style?.axisFormat ?? "raw");
     setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 0));
+    setChartShowAxisX(chart.style?.showAxisXValues !== false);
+    setChartShowAxisY(chart.style?.showAxisYValues !== false);
     setChartSecondaryAxis(!!chart.secondaryAxis);
     setChartTab("data");
     setChartAggregate(!!chart.aggregate);
@@ -3614,7 +3621,7 @@ export default function App() {
                 <div className="chart-option-row chart-grouping-row">
                   {chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo" ? (
                     <>
-                      <span className="chart-option-label">排列</span>
+                      <span className="chart-option-label">排列方式：</span>
                       {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比"]] as const).map(([g, label]) => (
                         <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
                           onClick={() => setChartGrouping(g)}>{label}</button>
@@ -3729,6 +3736,16 @@ export default function App() {
                       <input type="checkbox" disabled={chartKind !== "combo"} checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
                       折线使用次坐标轴（仅组合图）
                     </label>
+                    <div className="chart-compact-row">
+                      <label className="chart-check inline">
+                        <input type="checkbox" checked={chartShowAxisX} onChange={(e) => setChartShowAxisX(e.target.checked)} />
+                        显示横轴刻度值
+                      </label>
+                      <label className="chart-check inline">
+                        <input type="checkbox" checked={chartShowAxisY} onChange={(e) => setChartShowAxisY(e.target.checked)} />
+                        显示纵轴刻度值
+                      </label>
+                    </div>
                     <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。</div>
                   </div>
                 )}
