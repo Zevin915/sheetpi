@@ -117,6 +117,33 @@ Provider 缓存解决“省 token/延迟”，不解决“会话持久化”。S
 - 记录费用/额度，支持用户设置上限。
 - 数据上传前明确告知；敏感表格支持“仅本地/脱敏/不上传”。
 
+## 4.5 无 Python 用户与桌面运行形态
+
+### 4.5.1 不依赖 Python
+
+DeepSeek API 是 HTTPS 接口；AI 操作表格的执行者是 SheetX 自己的 JS/TS/Rust 能力，不需要用户安装 Python。
+
+- Tool Registry → 调用 Univer/SheetX 受控 API。
+- Tauri 版可由 Rust 做 HTTPS 代理和 Keychain，前端只收发结构化工具消息。
+- 语音/截图：浏览器/系统麦克风 + ASR，截图转图片输入 Vision；也不需要 Python。
+
+### 4.5.2 能操作，不等于纯静态 Web 安全
+
+| 形态 | AI 问答 | AI 操作 SheetX | 结论 |
+|---|---|---|---|
+| macOS/Windows 桌面版 | 可 | 可（工具层 + 确认/撤销） | 推荐 |
+| Web + 本地代理 | 可 | 可 | 需要安装/启动代理，但不需要 Python |
+| 纯静态 Web 直连 | 可（若 CORS 允许） | 技术上可 | **不推荐**：API Key 暴露给浏览器/XSS，CORS 可能阻断 |
+| Web 服务端代理 | 可 | 可 | 需要后端账号体系，不适合纯本地 |
+
+### 4.5.3 macOS/Windows 适配
+
+当前是 React/Vite + Tauri 2；已有 `isTauri` 文件分支，但 Tauri 只配置了 macOS `dmg/app`，Windows 需补 NSIS/MSI；`csp:null`、`fs:scope **` 发布前必须收紧；关闭前保存、文件关联、签名/公证/更新也要补。
+
+结论：架构方向适配双平台，不需要重写；需要 `PlatformServices` 抽象 + 两平台打包/回归。桌面版优先承载 AI 操作与 Keychain/SQLite；Web 端先做只读问答/轻量模式。
+
+详细评估见 [下一步计划.md](下一步计划.md) §12。
+
 ## 5. SheetX Tool 设计（AI 操作表格）
 
 ### 5.1 只读工具（先做）

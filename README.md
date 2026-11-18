@@ -41,6 +41,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 - DeepSeek 只读助手 → 带确认/撤销的写入 Agent（调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)）
 - SQLite/DuckDB 本地数据缓存与百万行窗口预览
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
+- 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
 
 计划文档区分“已实现”和“规划”，当前测试基线是 64 项数据回归 + 238 项 e2e。
 
