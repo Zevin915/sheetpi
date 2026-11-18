@@ -15,6 +15,7 @@ import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
+import { ChartPreview } from "./ChartPreview";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
 
@@ -33,6 +34,8 @@ function parseA1Range(text: string): { row: number; col: number; rows: number; c
   if (c1 < c0 || r1 < r0) return null;
   return { row: r0, col: c0, rows: r1 - r0 + 1, cols: c1 - c0 + 1 };
 }
+
+type ChartField = { name: string; numeric: boolean };
 
 function rangeText(r: any): string {
   return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
@@ -835,6 +838,10 @@ export default function App() {
   const [chartAxisX, setChartAxisX] = useState("");
   const [chartAxisY, setChartAxisY] = useState("");
   const [chartRangeText, setChartRangeText] = useState("");
+  const [chartRangeObj, setChartRangeObj] = useState<{ row: number; col: number; rows: number; cols: number } | null>(null);
+  const [chartFields, setChartFields] = useState<ChartField[]>([]);
+  const [chartCategoryCol, setChartCategoryCol] = useState<number | null>(null);
+  const [chartValueCols, setChartValueCols] = useState<number[]>([]);
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
@@ -2632,47 +2639,69 @@ export default function App() {
     }
   };
 
+  const readChartFields = (text: string) => {
+    const rg = parseA1Range(text);
+    if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const rng = sheet.getRange(rg.row, rg.col, rg.rows, rg.cols);
+      const values = rng.getValues?.() ?? [];
+      const display = rng.getDisplayValues?.() ?? values;
+      const rows = values.length, cols = values[0]?.length ?? 0;
+      const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
+      const headerRow = rows > 1 && values[0].some((v: any) => v !== null && v !== "") && values[0].every(isText);
+      const dataStart = headerRow ? 1 : 0;
+      const fields: ChartField[] = Array.from({ length: cols }, (_, c) => {
+        const name = headerRow ? String(display[0]?.[c] ?? `第${colLetter(rg.col + c)}列`) : `第${colLetter(rg.col + c)}列`;
+        const numeric = Array.from({ length: rows - dataStart }, (_, r) => values[r + dataStart]?.[c]).some((v) => {
+          if (typeof v === "number") return Number.isFinite(v);
+          if (typeof v === "string" && v.trim() !== "") return Number.isFinite(Number(v.replace(/,/g, "")));
+          return false;
+        });
+        return { name, numeric };
+      });
+      const cat = fields.findIndex((f) => !f.numeric);
+      const catIndex = cat >= 0 ? cat : null;
+      const vals = fields.map((f, i) => f.numeric && i !== catIndex ? i : -1).filter((i) => i >= 0);
+      setChartRangeObj(rg);
+      setChartRangeText(text);
+      setChartFields(fields);
+      setChartCategoryCol(catIndex);
+      setChartValueCols(vals.length ? vals : fields.map((_, i) => i).filter((i) => i !== catIndex));
+      return true;
+    } catch {
+      showToast("读取数据区失败");
+      return false;
+    }
+  };
+
   const insertChart = () => {
     try {
+      const rg = parseA1Range(chartRangeText);
+      if (!rg) { showToast("数据范围格式应为 A1:C5"); return; }
+      if (!chartRangeObj || rg.row !== chartRangeObj.row || rg.col !== chartRangeObj.col || rg.rows !== chartRangeObj.rows || rg.cols !== chartRangeObj.cols) {
+        showToast("数据范围已修改，请先点「读取」");
+        return;
+      }
       const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
       const model = buildChartModel(sheet, {
         kind: chartKind,
         grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
         horizontal: chartKind === "bar" ? chartHorizontal : false,
         title: chartTitle.trim() || "图表",
+        range: rg,
+        categoryCol: chartCategoryCol,
+        valueCols: chartValueCols,
       });
+      if (!model) { showToast("请至少选择一个数值系列列"); return; }
+      model.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
         const old = list.find((c) => c.id === editingChartId);
         if (!old) { showToast("图表已不存在"); setShowChart(false); return; }
-        if (!old.source || old.source === "imported") {
-          if (!old.series.every((s: any) => s.refs?.val)) { showToast("该图表没有可写回的数据引用，暂不能编辑"); return; }
-        }
-        const typeFor = (i: number) =>
-          chartKind === "pie" || chartKind === "doughnut" ? "pie" as const
-          : chartKind === "line" || chartKind === "area" ? "line" as const
-          : chartKind === "combo" && i > 0 ? "line" as const : "bar" as const;
-        let rebuilt: any = null;
-        if (chartRangeText.trim()) {
-          const rg = parseA1Range(chartRangeText);
-          if (!rg) { showToast("数据范围格式应为 A1:C5"); return; }
-          const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-          rebuilt = buildChartModel(sheet, {
-            kind: chartKind,
-            grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
-            horizontal: chartKind === "bar" ? chartHorizontal : false,
-            title: chartTitle.trim() || "图表",
-            range: rg,
-          });
-          if (!rebuilt) { showToast("数据范围内没有可用数据"); return; }
-        }
         const updated = {
-          ...old, title: chartTitle.trim() || "图表", kind: chartKind,
-          horizontal: chartKind === "bar" ? chartHorizontal : false,
-          grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
-          series: rebuilt ? rebuilt.series : old.series.map((s: any, i: number) => ({ ...s, type: typeFor(i), horizontal: chartKind === "bar" ? chartHorizontal : false })),
-          range: rebuilt ? rebuilt.range : old.range,
-          style: { ...(old.style ?? {}), palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined },
+          ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
+          grouping: model.grouping, series: model.series, range: model.range, style: model.style,
           edited: old.source === "imported" ? true : old.edited,
         };
         chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
@@ -2683,8 +2712,6 @@ export default function App() {
         showToast("已更新图表");
         return;
       }
-      if (!model) { showToast("请先选中至少两行/两列数据"); return; }
-      model.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
       chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
       setChartVersion((v) => v + 1);
       setShowChart(false);
@@ -2710,6 +2737,16 @@ export default function App() {
     setChartAxisX("");
     setChartAxisY("");
     setChartRangeText("");
+    setChartRangeObj(null);
+    setChartFields([]);
+    setChartCategoryCol(null);
+    setChartValueCols([]);
+    try {
+      const vals = rng.getValues?.() ?? [];
+      const rows = vals.length, cols = vals[0]?.length ?? 1;
+      const text = `${colLetter(rng.getColumn())}${rng.getRow() + 1}:${colLetter(rng.getColumn() + cols - 1)}${rng.getRow() + rows}`;
+      readChartFields(text);
+    } catch { /* ignore */ }
     setShowChart(true);
   };
 
@@ -2724,7 +2761,13 @@ export default function App() {
     setChartDataLabels(!!chart.style?.dataLabels);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
-    setChartRangeText(chart.range ? rangeText(chart.range) : "");
+    const text = chart.range ? rangeText(chart.range) : "";
+    if (text) readChartFields(text);
+    else setChartRangeText("");
+    if (chart.range) {
+      setChartCategoryCol(chart.range.categoriesCol != null ? chart.range.categoriesCol - chart.range.startCol : null);
+      setChartValueCols(chart.range.valueCols.map((c: number) => c - chart.range.startCol));
+    }
     setShowChart(true);
   };
 
@@ -2822,6 +2865,26 @@ export default function App() {
       showToast(e?.message ?? String(e));
     }
   };
+
+  let chartPreviewModel: any = null;
+  if (showChart && chartRangeObj && chartValueCols.length) {
+    try {
+      const sh = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const m = buildChartModel(sh, {
+        kind: chartKind,
+        grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
+        horizontal: chartKind === "bar" ? chartHorizontal : false,
+        title: chartTitle.trim() || "图表",
+        range: chartRangeObj,
+        categoryCol: chartCategoryCol,
+        valueCols: chartValueCols,
+      });
+      if (m) {
+        m.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
+        chartPreviewModel = m;
+      }
+    } catch { /* ignore */ }
+  }
 
   return (
     <div className={"app" + (uiPrefs.minimal ? " minimal" : "")}>
@@ -3339,73 +3402,109 @@ export default function App() {
       )}
 
       {showChart && (
-        <div className="modal-mask" onClick={() => setShowChart(false)}>
-          <div className="modal chart-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-mask" onClick={() => { setShowChart(false); setEditingChartId(null); }}>
+          <div className="modal chart-modal chart-modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">{editingChartId ? "编辑图表" : "插入图表"}</div>
-            <div className="modal-hint">基于当前选中的数据区生成图表；首行文本作系列名、首列文本作分类，否则用序号。</div>
-            <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
-              onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
-            <div className="chart-kind-grid">
-              {([
-                ["bar", "柱状图", false],
-                ["bar", "条形图", true],
-                ["line", "折线图", false],
-                ["pie", "饼图", false],
-                ["doughnut", "圆环图", false],
-                ["combo", "组合图", false],
-              ] as const).map(([k, label, h]) => (
-                <button key={label}
-                  className={"chart-kind-btn" + (chartKind === k && chartHorizontal === h ? " on" : "")}
-                  onClick={() => {
-                    setChartKind(k);
-                    setChartHorizontal(h);
-                    setChartGrouping(k === "line" ? "standard" : "clustered");
-                  }}>{label}</button>
-              ))}
-            </div>
-            {(chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo") && (
-              <div className="chart-option-row">
-                <span className="chart-option-label">排列</span>
-                {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比堆积"]] as const).map(([g, label]) => (
-                  <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
-                    onClick={() => setChartGrouping(g)}>{label}</button>
-                ))}
+            <div className="modal-hint">先确认数据范围，再手动选择分类轴（行）和数值系列（列）；右侧实时预览。首行文本自动作为系列名。</div>
+            <div className="chart-config-layout">
+              <div className="chart-config-left">
+                <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
+                  onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
+                <div className="chart-range-row">
+                  <span className="chart-option-label">数据范围</span>
+                  <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
+                  <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
+                </div>
+                <div className="chart-field-section">
+                  <div className="field-cloud-title">分类轴（行，单选）</div>
+                  <div className="chart-field-chips">
+                    {chartFields.length === 0 && <span className="assign-empty">先读取数据范围</span>}
+                    {chartFields.map((f, i) => (
+                      <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartCategoryCol === i ? " on" : "")}
+                        title={f.name}
+                        onClick={() => { setChartCategoryCol(i); setChartValueCols((p) => p.filter((x) => x !== i)); }}>
+                        {f.name}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="chart-field-hint">不选则用序号 1、2、3… 作为横轴。</div>
+                </div>
+                <div className="chart-field-section">
+                  <div className="field-cloud-title">数值系列（列，可多选）</div>
+                  <div className="chart-field-chips">
+                    {chartFields.map((f, i) => (
+                      <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
+                        title={f.name}
+                        onClick={() => setChartValueCols((p) => p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b))}>
+                        {f.name}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="chart-field-hint">虚线边框=数值列；饼图取第一个系列。</div>
+                </div>
+                <div className="chart-kind-grid">
+                  {([
+                    ["bar", "柱状图", false],
+                    ["bar", "条形图", true],
+                    ["line", "折线图", false],
+                    ["pie", "饼图", false],
+                    ["doughnut", "圆环图", false],
+                    ["combo", "组合图", false],
+                  ] as const).map(([k, label, h]) => (
+                    <button key={label}
+                      className={"chart-kind-btn" + (chartKind === k && chartHorizontal === h ? " on" : "")}
+                      onClick={() => {
+                        setChartKind(k);
+                        setChartHorizontal(h);
+                        setChartGrouping(k === "line" ? "standard" : "clustered");
+                      }}>{label}</button>
+                  ))}
+                </div>
+                {(chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo") && (
+                  <div className="chart-option-row">
+                    <span className="chart-option-label">排列</span>
+                    {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比堆积"]] as const).map(([g, label]) => (
+                      <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
+                        onClick={() => setChartGrouping(g)}>{label}</button>
+                    ))}
+                  </div>
+                )}
+                {chartKind === "bar" && (
+                  <label className="chart-check">
+                    <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
+                    横向条形图
+                  </label>
+                )}
+                <div className="chart-option-row">
+                  <span className="chart-option-label">配色</span>
+                  {Object.keys(CHART_PALETTES).map((k) => (
+                    <button key={k} className={"seg-btn" + (chartPalette === k ? " on" : "")} onClick={() => setChartPalette(k as any)}>
+                      {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
+                    </button>
+                  ))}
+                </div>
+                <div className="chart-option-row">
+                  <span className="chart-option-label">图例</span>
+                  {([["right", "右"], ["bottom", "下"], ["top", "上"], ["none", "无"]] as const).map(([k, label]) => (
+                    <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
+                  ))}
+                </div>
+                <label className="chart-check">
+                  <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
+                  显示数据标签
+                </label>
+                <div className="chart-axis-row">
+                  <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
+                  <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
+                </div>
               </div>
-            )}
-            {chartKind === "bar" && (
-              <label className="chart-check">
-                <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
-                横向条形图
-              </label>
-            )}
-            <div className="chart-option-row">
-              <span className="chart-option-label">配色</span>
-              {Object.keys(CHART_PALETTES).map((k) => (
-                <button key={k} className={"seg-btn" + (chartPalette === k ? " on" : "")} onClick={() => setChartPalette(k as any)}>
-                  {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
-                </button>
-              ))}
-            </div>
-            <div className="chart-option-row">
-              <span className="chart-option-label">图例</span>
-              {([["right", "右"], ["bottom", "下"], ["top", "上"], ["none", "无"]] as const).map(([k, label]) => (
-                <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
-              ))}
-            </div>
-            <label className="chart-check">
-              <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
-              显示数据标签
-            </label>
-            <div className="chart-axis-row">
-              <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
-              <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
-            </div>
-            {editingChartId && chartRangeText && (
-              <div className="chart-range-row">
-                <span className="chart-option-label">数据范围</span>
-                <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)} placeholder="A1:C5" />
+              <div className="chart-config-right">
+                <div className="field-cloud-title">实时预览</div>
+                <ChartPreview model={chartPreviewModel} />
+                <div className="chart-field-hint">保存时写入 Excel 原生图表；导入图表也可按此修改。</div>
               </div>
-            )}
+            </div>
             <div className="modal-actions">
               <button onClick={() => { setShowChart(false); setEditingChartId(null); }}>取消</button>
               <button className="primary" onClick={insertChart}>{editingChartId ? "保存图表" : "插入图表"}</button>

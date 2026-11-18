@@ -397,7 +397,11 @@ function num(v: any): number | null {
 /** 从当前选区创建一个图表模型（柱/条/折线/饼/圆环/组合） */
 export function buildChartModel(
   sheet: any,
-  opts: { kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string; range?: { row: number; col: number; rows: number; cols: number } },
+  opts: {
+    kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string;
+    range?: { row: number; col: number; rows: number; cols: number };
+    categoryCol?: number | null; valueCols?: number[];
+  },
 ): ChartModel | null {
   const sel = opts.range
     ? sheet?.getRange?.(opts.range.row, opts.range.col, opts.range.rows, opts.range.cols)
@@ -408,22 +412,28 @@ export function buildChartModel(
   const display = sel.getDisplayValues?.() ?? values;
   const rows = values.length, cols = values[0]?.length ?? 0;
   if (rows < 1 || cols < 1) return null;
-  if (rows * cols < 2) return null;
   const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
   const headerRow = rows > 1 && values[0].some((v: any) => v !== null && v !== "") && values[0].every(isText);
-  const headerCol = cols > 1 && values.every((row: any[]) => row[0] === null || row[0] === undefined || row[0] === "" || isText(row[0]));
   const dataStartRow = headerRow ? 1 : 0;
-  const dataStartCol = headerCol ? 1 : 0;
   const dataRows = rows - dataStartRow;
   if (dataRows < 1) return null;
-  const valueCols: number[] = [];
-  for (let c = dataStartCol; c < cols; c++) valueCols.push(c);
-  if (!valueCols.length) valueCols.push(c0 === 0 ? 0 : 0);
+
+  const numericCols = Array.from({ length: cols }, (_, c) =>
+    Array.from({ length: dataRows }, (_, r) => values[r + dataStartRow]?.[c]).some((v) => num(v) !== null));
+  const autoCat = numericCols.findIndex((n) => !n);
+  const catRel = opts.categoryCol !== undefined ? opts.categoryCol : (autoCat >= 0 ? autoCat : null);
+  const manualVals = opts.valueCols !== undefined;
+  let valRels = opts.valueCols?.filter((c) => c >= 0 && c < cols && c !== catRel) ?? [];
+  if (!valRels.length && !manualVals) valRels = numericCols.map((n, c) => n && c !== catRel ? c : -1).filter((c) => c >= 0);
+  if (!valRels.length && !manualVals) valRels = Array.from({ length: cols }, (_, c) => c).filter((c) => c !== catRel);
+  if (!valRels.length) return null;
+
+  const headerCol = catRel !== null;
   const categories: any[] = [];
   for (let r = dataStartRow; r < rows; r++) {
-    categories.push(headerCol ? (display[r]?.[0] ?? values[r]?.[0] ?? r + 1) : r + 1);
+    categories.push(catRel !== null ? (display[r]?.[catRel] ?? values[r]?.[catRel] ?? r + 1) : r + 1);
   }
-  const series: ChartSeriesModel[] = valueCols.map((c, i) => {
+  const series: ChartSeriesModel[] = valRels.map((c, i) => {
     const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
     const vals = [];
     for (let r = dataStartRow; r < rows; r++) vals.push(num(values[r]?.[c]));
@@ -439,6 +449,8 @@ export function buildChartModel(
     };
   });
   if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;
+  const startCol = Math.min(c0, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
+  const endCol = Math.max(c0 + cols - 1, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
   return {
     id: `new-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     sheetId: sheet.getSheetId?.() ?? "",
@@ -451,10 +463,11 @@ export function buildChartModel(
     anchor: { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
     source: "created",
     range: {
-      startRow: r0, startCol: c0, endRow: r0 + rows - 1, endCol: c0 + cols - 1,
-      headerRow, headerCol, dataStartRow: r0 + dataStartRow, dataStartCol: c0 + dataStartCol,
-      categoriesCol: headerCol ? c0 : undefined,
-      valueCols: valueCols.map((c) => c0 + c),
+      startRow: r0, startCol, endRow: r0 + rows - 1, endCol,
+      headerRow, headerCol, dataStartRow: r0 + dataStartRow,
+      dataStartCol: c0 + valRels[0],
+      categoriesCol: catRel !== null ? c0 + catRel : undefined,
+      valueCols: valRels.map((c) => c0 + c),
     },
   };
 }
