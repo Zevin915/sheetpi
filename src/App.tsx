@@ -124,8 +124,9 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       onClose();
     };
     const onAnchorLeave = () => {
+      // 给鼠标留出从字段移动到浮层的时间，避免还没点就消失
       window.clearTimeout(leaveTimer.current);
-      leaveTimer.current = window.setTimeout(onClose, 70);
+      leaveTimer.current = window.setTimeout(onClose, 320);
     };
     const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
     if (hoverClose) anchor.addEventListener("mouseleave", onAnchorLeave);
@@ -171,7 +172,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       onMouseLeave={() => {
         if (!hoverClose) return;
         window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = window.setTimeout(onClose, 70);
+        leaveTimer.current = window.setTimeout(onClose, 160);
       }}
     >
       {children}
