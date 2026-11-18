@@ -1442,3 +1442,8 @@ body { background: var(--bg); }
 .legend-pos-btn svg { width: 40px; height: 25px; }
 .chart-axis-title-check { display: inline-flex; align-items: center; margin-left: 5px; flex: none; cursor: pointer; }
 .chart-axis-title-check input { width: 14px; height: 14px; }
+.chart-format-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 28px 62px; gap: 6px; align-items: center; margin: 6px 0; }
+.chart-format-row > span:first-child { font-size: 11px; color: var(--text-2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-format-row .unit-select { width: 100%; min-width: 0; }
+.chart-format-unit { font-size: 11px; color: var(--text-2); font-weight: 600; text-align: right; }
+.chart-scale-row { gap: 8px; }

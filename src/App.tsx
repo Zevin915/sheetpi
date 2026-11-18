@@ -964,7 +964,7 @@ export default function App() {
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
   const [chartShowAxisY2, setChartShowAxisY2] = useState(true);
   const [chartShowAxisTitles, setChartShowAxisTitles] = useState(true);
-  const [chartLinkFormat, setChartLinkFormat] = useState(false);
+  const [chartLinkFormat, setChartLinkFormat] = useState(true);
   const [chartShowAxisXTitle, setChartShowAxisXTitle] = useState(true);
   const [chartShowAxisYTitle, setChartShowAxisYTitle] = useState(true);
   const [chartShowAxisY2Title, setChartShowAxisY2Title] = useState(true);
@@ -3051,7 +3051,7 @@ export default function App() {
     setChartShowAxisY(true);
     setChartShowAxisY2(true);
     setChartShowAxisTitles(true);
-    setChartLinkFormat(false);
+    setChartLinkFormat(true);
     setChartShowAxisXTitle(true);
     setChartShowAxisYTitle(true);
     setChartShowAxisY2Title(true);
@@ -3111,7 +3111,7 @@ export default function App() {
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
     setChartShowAxisY2(chart.style?.showAxisY2Values !== false);
     setChartShowAxisTitles(chart.style?.showAxisTitles !== false);
-    setChartLinkFormat(!!chart.style?.linkLabelAxisFormat);
+    setChartLinkFormat(chart.style?.linkLabelAxisFormat !== false);
     setChartShowAxisXTitle(chart.style?.showAxisXTitle !== false);
     setChartShowAxisYTitle(chart.style?.showAxisYTitle !== false);
     setChartShowAxisY2Title(chart.style?.showAxisY2Title !== false);
@@ -4198,12 +4198,14 @@ export default function App() {
                       <input type="checkbox" checked={chartLinkFormat} onChange={(e) => setChartLinkFormat(e.target.checked)} />
                       刻度单位与标签单位一致
                     </label>
-                    <div className="chart-compact-row">
-                      <span className="chart-option-label">格式</span>
-                      <select className="unit-select" disabled={chartLinkFormat} value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
+                    <div className="chart-format-row">
+                      <span>格式</span>
+                      <select className="unit-select" disabled={chartLinkFormat}
+                        value={chartLinkFormat ? (chartKind === "combo" ? chartBarLabelFormat : chartLabelFormat) : chartAxisFormat}
+                        onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
                         <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
                       </select>
-                      <span className="chart-option-label">小数</span>
+                      <span className="chart-format-unit">小数</span>
                       <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
                         onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
@@ -4211,29 +4213,32 @@ export default function App() {
                       <div className="chart-field-hint" style={{ marginTop: 0 }}>主轴/次轴在「数据 → 组合图主次轴」中切换。</div>
                     )}
                     {chartKind === "combo" && chartValueCols.length > 1 && (
-                      <div className="chart-compact-row">
-                        <span className="chart-option-label">右轴格式</span>
-                        <select className="unit-select" disabled={chartLinkFormat} value={chartAxis2Format} onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
+                      <div className="chart-format-row">
+                        <span>右轴格式</span>
+                        <select className="unit-select" disabled={chartLinkFormat}
+                          value={chartLinkFormat ? (chartKind === "combo" ? chartLineLabelFormat : chartLabelFormat) : chartAxis2Format}
+                          onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
                           <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
                         </select>
-                        <span className="chart-option-label">小数</span>
+                        <span className="chart-format-unit">小数</span>
                         <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxis2Decimals}
                           onChange={(e) => setChartAxis2Decimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                       </div>
                     )}
-                    <div className="chart-compact-row">
+                    <div className="chart-compact-row chart-scale-row">
+                      <span className="chart-option-label">显示刻度</span>
                       <label className="chart-check inline">
                         <input type="checkbox" checked={chartShowAxisX} onChange={(e) => setChartShowAxisX(e.target.checked)} />
-                        显示横轴刻度值
+                        横轴
                       </label>
                       <label className="chart-check inline">
                         <input type="checkbox" checked={chartShowAxisY} onChange={(e) => setChartShowAxisY(e.target.checked)} />
-                        显示纵轴刻度值
+                        纵轴
                       </label>
                       {chartKind === "combo" && chartValueCols.length > 1 && (
                         <label className="chart-check inline">
                           <input type="checkbox" checked={chartShowAxisY2} onChange={(e) => setChartShowAxisY2(e.target.checked)} />
-                          显示右轴刻度值
+                          右轴
                         </label>
                       )}
                     </div>
