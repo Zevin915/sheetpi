@@ -14,6 +14,7 @@ import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
+import { IconChartAreaLine, IconChartBar, IconChartColumn, IconChartDonut, IconChartLine, IconChartPie } from "@tabler/icons-react";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
@@ -601,23 +602,12 @@ function Icon({ name }: { name: string }) {
 }
 
 function ChartTypeGlyph({ kind, horizontal }: { kind: string; horizontal: boolean }) {
-  if (kind === "combo") return (
-    <svg viewBox="0 0 24 24"><line x1="3" y1="20" x2="21" y2="20" /><rect x="5" y="12" width="3" height="8" fill="currentColor" stroke="none" /><rect x="10" y="9" width="3" height="11" fill="currentColor" stroke="none" /><polyline points="14,10 16.5,6 19,8 21,4" /></svg>
-  );
-  if (kind === "line" || kind === "area") return (
-    <svg viewBox="0 0 24 24"><line x1="3" y1="20" x2="21" y2="20" /><polyline points="4,15 8,9 12,13 16,6 20,8" /></svg>
-  );
-  if (kind === "pie") return (
-    <svg viewBox="0 0 24 24"><path d="M12 12 L12 4 A8 8 0 1 1 4 12 Z" fill="currentColor" stroke="none" /><path d="M12 12 L12 4 A8 8 0 0 1 18.3 16 Z" fill="var(--surface)" stroke="none" /></svg>
-  );
-  if (kind === "doughnut") return (
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" strokeWidth="3" /><path d="M12 12 L12 5.4 A6.6 6.6 0 0 1 17.8 15.4 Z" fill="currentColor" stroke="none" opacity=".75" /></svg>
-  );
-  if (kind === "bar") return horizontal ? (
-    <svg viewBox="0 0 24 24"><line x1="4" y1="4" x2="4" y2="20" /><rect x="7" y="6" width="9" height="3" fill="currentColor" stroke="none" /><rect x="7" y="11" width="14" height="3" fill="currentColor" stroke="none" /><rect x="7" y="16" width="6" height="3" fill="currentColor" stroke="none" /></svg>
-  ) : (
-    <svg viewBox="0 0 24 24"><line x1="4" y1="20" x2="21" y2="20" /><rect x="6" y="12" width="3" height="8" fill="currentColor" stroke="none" /><rect x="11" y="7" width="3" height="13" fill="currentColor" stroke="none" /><rect x="16" y="10" width="3" height="10" fill="currentColor" stroke="none" /></svg>
-  );
+  const p = { size: 24, stroke: 1.8 } as const;
+  if (kind === "combo") return <IconChartAreaLine {...p} />;
+  if (kind === "line" || kind === "area") return <IconChartLine {...p} />;
+  if (kind === "pie") return <IconChartPie {...p} />;
+  if (kind === "doughnut") return <IconChartDonut {...p} />;
+  if (kind === "bar") return horizontal ? <IconChartBar {...p} /> : <IconChartColumn {...p} />;
   return null;
 }
 
@@ -880,6 +870,7 @@ export default function App() {
   const [chartAxisFormat, setChartAxisFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisDecimals, setChartAxisDecimals] = useState(0);
   const [chartSecondaryAxis, setChartSecondaryAxis] = useState(false);
+  const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
   const [chartAxisY, setChartAxisY] = useState("");
   const [chartRangeText, setChartRangeText] = useState("");
@@ -2820,6 +2811,7 @@ export default function App() {
     setChartAxisFormat("raw");
     setChartAxisDecimals(0);
     setChartSecondaryAxis(false);
+    setChartTab("data");
     setChartAxisX("");
     setChartAxisY("");
     setChartRangeText("");
@@ -2856,6 +2848,7 @@ export default function App() {
     setChartAxisFormat(chart.style?.axisFormat ?? "raw");
     setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 0));
     setChartSecondaryAxis(!!chart.secondaryAxis);
+    setChartTab("data");
     setChartAggregate(!!chart.aggregate);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
@@ -3588,59 +3581,12 @@ export default function App() {
             <div className="modal-hint">先确认数据范围，再手动选择分类轴（行）和数值系列（列）；右侧实时预览。首行文本自动作为系列名。</div>
             <div className="chart-config-layout">
               <div className="chart-config-left">
-                <div className="chart-section-title first">标题与数据</div>
                 <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
                   onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
                 <input className="input chart-title-input chart-subtitle-input" value={chartSubtitle}
                   onChange={(e) => setChartSubtitle(e.target.value)} placeholder="副标题（可选，默认空白）" />
-                <div className="chart-range-row">
-                  <span className="chart-option-label">数据范围</span>
-                  <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
-                  <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
-                </div>
-                <div className="chart-field-section">
-                  <div className="field-cloud-title">分类轴（行，单选）</div>
-                  <div className="chart-field-chips">
-                    {chartFields.length === 0 && <span className="assign-empty">先读取数据范围</span>}
-                    {chartFields.map((f, i) => (
-                      <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartCategoryCol === i ? " on" : "")}
-                        title={f.name}
-                        onClick={() => { setChartCategoryCol(i); setChartValueCols((p) => p.filter((x) => x !== i)); }}>
-                        {f.name}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="chart-field-hint">不选则用序号 1、2、3… 作为横轴。</div>
-                </div>
-                <div className="chart-field-section">
-                  <div className="field-cloud-title">数值系列（列，可多选）</div>
-                  <div className="chart-field-chips">
-                    {chartFields.map((f, i) => (
-                      <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
-                        title={f.name}
-                        onClick={() => setChartValueCols((p) => p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b))}>
-                        {f.name}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="chart-field-hint">虚线边框=数值列；饼图取第一个系列。</div>
-                </div>
-                <label className="chart-check">
-                  <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
-                    onChange={(e) => setChartAggregate(e.target.checked)} />
-                  重复分类聚合（求和）
-                </label>
-                <div className="chart-field-hint">例：1月 5、2月 6、1月 4 → 聚合后 1月 9、2月 6。</div>
-                {!editingChartId && (
-                  <label className="chart-check">
-                    <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
-                    放入单独 Sheet（图表、图表_1…）
-                  </label>
-                )}
 
-                <div className="chart-section-title">图表类型</div>
-                <div className="chart-kind-grid">
+                <div className="chart-kind-grid compact">
                   {([
                     ["bar", "柱状图", false],
                     ["bar", "条形图", true],
@@ -3660,85 +3606,150 @@ export default function App() {
                   ))}
                 </div>
                 {(chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo") && (
-                  <div className="chart-option-row">
+                  <div className="chart-option-row chart-grouping-row">
                     <span className="chart-option-label">排列</span>
-                    {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比堆积"]] as const).map(([g, label]) => (
+                    {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比"]] as const).map(([g, label]) => (
                       <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
                         onClick={() => setChartGrouping(g)}>{label}</button>
                     ))}
+                    {chartKind === "bar" && (
+                      <label className="chart-check inline">
+                        <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
+                        横向
+                      </label>
+                    )}
                   </div>
                 )}
-                {chartKind === "bar" && (
-                  <label className="chart-check">
-                    <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
-                    横向条形图
-                  </label>
+
+                <div className="chart-tabs">
+                  {([["data", "数据"], ["labels", "标签"], ["axes", "坐标轴"], ["legend", "图例"]] as const).map(([k, label]) => (
+                    <button key={k} className={"chart-tab" + (chartTab === k ? " on" : "")} onClick={() => setChartTab(k)}>{label}</button>
+                  ))}
+                </div>
+
+                {chartTab === "data" && (
+                  <div className="chart-tab-panel">
+                    <div className="chart-range-row">
+                      <span className="chart-option-label">数据范围</span>
+                      <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
+                      <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
+                    </div>
+                    <div className="chart-field-section">
+                      <div className="field-cloud-title">分类轴（行，单选）</div>
+                      <div className="chart-field-chips">
+                        {chartFields.length === 0 && <span className="assign-empty">先读取数据范围</span>}
+                        {chartFields.map((f, i) => (
+                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartCategoryCol === i ? " on" : "")}
+                            title={f.name}
+                            onClick={() => { setChartCategoryCol(i); setChartValueCols((p) => p.filter((x) => x !== i)); }}>
+                            {f.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="chart-field-section">
+                      <div className="field-cloud-title">数值系列（列，可多选）</div>
+                      <div className="chart-field-chips">
+                        {chartFields.map((f, i) => (
+                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
+                            title={f.name}
+                            onClick={() => setChartValueCols((p) => p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b))}>
+                            {f.name}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="chart-field-hint">虚线边框=数值列；饼图取第一个系列。</div>
+                    </div>
+                    <div className="chart-option-row">
+                      <label className="chart-check inline">
+                        <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
+                          onChange={(e) => setChartAggregate(e.target.checked)} />
+                        重复分类聚合
+                      </label>
+                      {!editingChartId && (
+                        <label className="chart-check inline">
+                          <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
+                          放入单独 Sheet
+                        </label>
+                      )}
+                    </div>
+                  </div>
                 )}
-                {chartKind === "combo" && (
-                  <label className="chart-check">
-                    <input type="checkbox" checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
-                    折线使用次坐标轴
-                  </label>
+
+                {chartTab === "labels" && (
+                  <div className="chart-tab-panel">
+                    <label className="chart-check">
+                      <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
+                      显示数据标签
+                    </label>
+                    <div className="chart-compact-row">
+                      <span className="chart-option-label">位置</span>
+                      {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                        <button key={k} className={"seg-btn" + (chartDataLabelPos === k ? " on" : "")} onClick={() => setChartDataLabelPos(k)}>{label}</button>
+                      ))}
+                    </div>
+                    <div className="chart-compact-row">
+                      <span className="chart-option-label">格式</span>
+                      <select className="unit-select" value={chartLabelFormat} onChange={(e) => setChartLabelFormat(e.target.value as ChartValueFormat)}>
+                        <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                      </select>
+                      <span className="chart-option-label">小数</span>
+                      <input className="input chart-num-input" type="number" min={0} max={4} value={chartLabelDecimals}
+                        onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                    </div>
+                  </div>
                 )}
 
-                <div className="chart-section-title">数据标签</div>
-                <label className="chart-check">
-                  <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
-                  显示数据标签
-                </label>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">位置</span>
-                  {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
-                    <button key={k} className={"seg-btn" + (chartDataLabelPos === k ? " on" : "")} onClick={() => setChartDataLabelPos(k)}>{label}</button>
-                  ))}
-                </div>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">数值格式</span>
-                  <select className="unit-select" value={chartLabelFormat} onChange={(e) => setChartLabelFormat(e.target.value as ChartValueFormat)}>
-                    <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                  </select>
-                  <span className="chart-option-label">小数位</span>
-                  <input className="input chart-num-input" type="number" min={0} max={4} value={chartLabelDecimals}
-                    onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                </div>
+                {chartTab === "axes" && (
+                  <div className="chart-tab-panel">
+                    <div className="chart-axis-row">
+                      <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
+                      <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
+                    </div>
+                    <div className="chart-compact-row">
+                      <span className="chart-option-label">格式</span>
+                      <select className="unit-select" value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
+                        <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                      </select>
+                      <span className="chart-option-label">小数</span>
+                      <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
+                        onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                    </div>
+                    {chartKind === "combo" && (
+                      <label className="chart-check">
+                        <input type="checkbox" checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
+                        折线使用次坐标轴
+                      </label>
+                    )}
+                    <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。</div>
+                  </div>
+                )}
 
-                <div className="chart-section-title">坐标轴</div>
-                <div className="chart-axis-row">
-                  <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
-                  <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
-                </div>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">数值格式</span>
-                  <select className="unit-select" value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
-                    <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                  </select>
-                  <span className="chart-option-label">小数位</span>
-                  <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
-                    onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                </div>
-                <div className="chart-field-hint">轴标题居中显示，坐标轴默认加粗。</div>
-
-                <div className="chart-section-title">图例与配色</div>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">位置</span>
-                  {([["top", "上"], ["bottom", "下"], ["right", "右"], ["leftTop", "左上"], ["rightTop", "右上"], ["none", "无"]] as const).map(([k, label]) => (
-                    <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
-                  ))}
-                </div>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">图例在</span>
-                  {([[true, "图表内"], [false, "图表外"]] as const).map(([k, label]) => (
-                    <button key={label} className={"seg-btn" + (chartLegendInside === k ? " on" : "")} onClick={() => setChartLegendInside(k)}>{label}</button>
-                  ))}
-                </div>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">配色</span>
-                  {Object.keys(CHART_PALETTES).map((k) => (
-                    <button key={k} className={"seg-btn" + (chartPalette === k ? " on" : "")} onClick={() => setChartPalette(k as any)}>
-                      {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
-                    </button>
-                  ))}
-                </div>
+                {chartTab === "legend" && (
+                  <div className="chart-tab-panel">
+                    <div className="chart-compact-row">
+                      <span className="chart-option-label">位置</span>
+                      {([["top", "上"], ["bottom", "下"], ["right", "右"], ["leftTop", "左上"], ["rightTop", "右上"], ["none", "无"]] as const).map(([k, label]) => (
+                        <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
+                      ))}
+                    </div>
+                    <div className="chart-compact-row">
+                      <span className="chart-option-label">图例在</span>
+                      {([[true, "图表内"], [false, "图表外"]] as const).map(([k, label]) => (
+                        <button key={label} className={"seg-btn" + (chartLegendInside === k ? " on" : "")} onClick={() => setChartLegendInside(k)}>{label}</button>
+                      ))}
+                    </div>
+                    <div className="chart-compact-row">
+                      <span className="chart-option-label">配色</span>
+                      {Object.keys(CHART_PALETTES).map((k) => (
+                        <button key={k} className={"seg-btn" + (chartPalette === k ? " on" : "")} onClick={() => setChartPalette(k as any)}>
+                          {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="chart-config-right">
                 <div className="field-cloud-title">实时预览</div>
