@@ -4028,7 +4028,7 @@ export default function App() {
                         <div className="chart-card-title">图例标签</div>
                         {chartPreviewModel.series.map((s: any, i: number) => (
                           <div className="chart-labeled-row" key={i}>
-                            <span>系列 {i + 1}</span>
+                            <span title={s.name || `系列${i + 1}`}>{s.name || `系列${i + 1}`}</span>
                             <input className="input" value={chartSeriesLabels[i] ?? s.name ?? ""}
                               placeholder={s.name ?? `系列${i + 1}`}
                               onChange={(e) => setChartSeriesLabels((prev) => {

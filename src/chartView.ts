@@ -55,6 +55,8 @@ export function chartOption(model: ChartModel, dark = false): any {
   const legendInside = style.legendInside === true;
   const legendCount = model.series.length;
   const legendHeight = Math.max(20, Math.min(150, legendCount * 18 + 8));
+  const legendNameLen = Math.max(1, ...model.series.map((x, i) => String(style.seriesNames?.[i] ?? x.name ?? "").length));
+  const legendWidth = Math.min(170, 30 + legendNameLen * 6);
   const legend: any = {
     show: legendPos !== "none", type: "scroll",
     textStyle: { fontSize: 10, color: textColor },
@@ -269,11 +271,26 @@ export function chartOption(model: ChartModel, dark = false): any {
   let gridBottom = 8 + xLabelH + (style.axisX ? 14 : 0);
   let gridTop = titleH + 12;
   if (!legendInside) {
-    if (legendPos === "right") gridRight += 92;
-    else if (legendPos === "bottom") gridBottom += 22;
+    if (legendPos === "right") {
+      gridRight += Math.max(100, legendWidth + 34) + (secondary && style.axisY2 ? 18 : 0);
+    } else if (legendPos === "bottom") gridBottom += 22;
     else if (legendPos === "top") gridTop = titleH + 34;
     else if (legendPos === "leftTop" || legendPos === "rightTop") gridTop = titleH + legendHeight + 14;
   }
+  // 图例的位置要相对绘图区，而不是画布角落；这样内侧/外侧都不会压到坐标轴
+  if (legendPos === "leftTop" || legendPos === "rightTop") {
+    legend.top = legendInside ? gridTop + 8 : titleH + 4;
+    if (legendPos === "leftTop") {
+      legend.left = gridLeft + 8;
+      delete legend.right;
+    } else {
+      legend.right = gridRight + 8;
+      delete legend.left;
+    }
+  } else if (legendPos === "right") {
+    legend.right = legendInside ? gridRight + 8 : 4;
+  }
+
   const valueAxis: any = {
     type: "value",
     name: horizontal ? style.axisX : style.axisY,

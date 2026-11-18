@@ -1430,3 +1430,4 @@ body { background: var(--bg); }
 }
 .summary-count-warning.danger { background: #fff1ec; border-color: #f0a184; color: #8f2f0b; }
 .summary-count-warning strong { font-weight: 700; }
+.chart-labeled-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
