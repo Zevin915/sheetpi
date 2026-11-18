@@ -1544,3 +1544,64 @@ body { background: var(--bg); }
   font-size: 16px; line-height: 1; padding: 2px 4px;
 }
 [data-theme="dark"] .large-file-notice { background: #16233d; color: #9fc0ff; border-color: #29436d; }
+/* SQLite 只读数据窗口 */
+.data-query-modal { width: min(960px, 94vw); height: min(700px, 88vh); display: flex; flex-direction: column; padding: 16px 18px; }
+.dq-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.dq-title { font-size: 17px; font-weight: 700; color: var(--text); }
+.dq-badge { font-size: 10px; color: #fff; background: #2563eb; border-radius: 4px; padding: 1px 5px; vertical-align: 2px; }
+.dq-sub { font-size: 11.5px; color: var(--text-3); margin-top: 3px; }
+.dq-loading { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--text-2); font-size: 13px; }
+.dq-spinner { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #dbe4f5; border-top-color: var(--brand); animation: dqspin .8s linear infinite; }
+@keyframes dqspin { to { transform: rotate(360deg); } }
+.dq-progress { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-3); }
+.dq-hint { font-size: 11px; color: var(--text-3); line-height: 1.6; margin: 5px 0; }
+.dq-hint code { background: var(--surface-2); padding: 0 4px; border-radius: 3px; }
+.dq-error { margin: 8px 0; padding: 7px 10px; border-radius: 7px; background: #fff1f0; color: #b42318; font-size: 12px; }
+.dq-toolbar { display: flex; gap: 8px; margin-top: 12px; }
+.dq-sql { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.dq-run { white-space: nowrap; }
+.dq-table-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px; }
+.dq-table { border-collapse: collapse; width: 100%; font-size: 11.5px; }
+.dq-table th, .dq-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 5px 8px; text-align: left; white-space: nowrap; }
+.dq-table th { position: sticky; top: 0; background: var(--surface-2); color: var(--text-2); font-weight: 600; z-index: 1; }
+.dq-table td { color: var(--text-2); }
+.dq-empty { color: var(--text-3) !important; text-align: center !important; padding: 20px !important; }
+.dq-foot { display: flex; align-items: center; gap: 8px; padding-top: 10px; font-size: 11px; color: var(--text-3); }
+.dq-foot button { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 5px 10px; cursor: pointer; color: var(--text-2); }
+.dq-foot button:disabled { opacity: .45; cursor: default; }
+/* AI 操作面板 */
+.agent-modal { width: min(760px, 94vw); height: min(760px, 90vh); display: flex; flex-direction: column; padding: 15px 17px; }
+.agent-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.agent-title { font-size: 17px; font-weight: 700; color: var(--text); }
+.agent-badge { font-size: 10px; color: #fff; background: #5b5bd6; border-radius: 4px; padding: 1px 5px; vertical-align: 2px; }
+.agent-sub { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.agent-head-actions { display: flex; gap: 6px; align-items: center; }
+.agent-head-actions button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 11px; }
+.agent-head-actions .settings-close { border: 0; font-size: 20px; padding: 0 3px; }
+.agent-settings { display: flex; gap: 6px; margin: 10px 0 8px; }
+.agent-settings .input { flex: 1; min-width: 0; font-size: 12px; }
+.agent-model { flex: 0 0 150px !important; }
+.agent-eye { border: 1px solid var(--border); background: var(--surface); color: var(--text-3); border-radius: 6px; padding: 0 7px; cursor: pointer; font-size: 10px; }
+.agent-key-hint { font-size: 10.5px; color: var(--text-3); margin-bottom: 4px; }
+.agent-messages { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); padding: 9px; }
+.agent-empty { padding: 18px; color: var(--text-2); font-size: 12px; display: flex; flex-direction: column; gap: 7px; }
+.agent-empty-title { font-size: 15px; font-weight: 650; color: var(--text); }
+.agent-empty button { align-self: flex-start; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 7px; padding: 5px 9px; cursor: pointer; font-size: 11.5px; }
+.agent-privacy { margin-top: 8px; font-size: 10.5px; color: var(--text-3); line-height: 1.6; }
+.agent-msg { margin: 6px 0; padding: 7px 9px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); }
+.agent-msg.user { background: #eef4ff; border-color: #d6e3ff; }
+.agent-msg.tool { background: #fffaf0; border-color: #f3dfb5; }
+.agent-msg.status { background: transparent; border: 0; color: var(--text-3); }
+.agent-role { font-size: 9px; font-weight: 700; color: var(--text-3); text-transform: uppercase; margin-bottom: 3px; }
+.agent-text { font-size: 12px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto; }
+.agent-error { font-size: 11px; color: #b42318; background: #fff1f0; border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+.agent-compose { display: flex; align-items: flex-end; gap: 7px; margin-top: 8px; }
+.agent-compose textarea { flex: 1; min-height: 54px; max-height: 120px; resize: vertical; font-size: 12px; line-height: 1.5; }
+.agent-compose button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 7px; padding: 7px 14px; cursor: pointer; white-space: nowrap; }
+.agent-compose button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.agent-compose button.agent-stop { color: #b42318; }
+.agent-compose button:disabled { opacity: .45; cursor: default; }
+/* AI 顶栏按钮 */
+.agent-btn { font-size: 11px; font-weight: 700; color: #5b5bd6; }
+.agent-btn.on { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
+.large-file-open { border: 1px solid #b8cef7 !important; background: #fff !important; color: #1f57e8 !important; border-radius: 5px; padding: 2px 7px !important; font-size: 10.5px; cursor: pointer; white-space: nowrap; }

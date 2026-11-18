@@ -5,7 +5,8 @@ import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
   openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
-  saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri,
+  saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
+  cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot,
 } from "./files";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
@@ -18,6 +19,8 @@ import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
+import { DataQueryModal } from "./DataQueryModal";
+import { AgentPanel } from "./AgentPanel";
 import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
@@ -858,7 +861,11 @@ interface Doc {
   dirty: boolean;
   pivotCount?: number;
   pivotSheets?: string[];
+  pivotRaw?: any;
+  evicted?: boolean;
 }
+
+const MAX_LOADED_SNAPSHOTS = 5;
 
 function docKeyFor(ref: FileRef | null) {
   return ref?.path || (ref?.handle ? `${ref.handle.name}-${Math.random().toString(36).slice(2, 6)}` : "doc-" + Math.random().toString(36).slice(2, 8));
@@ -1059,13 +1066,16 @@ export default function App() {
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showAgent, setShowAgent] = useState(false);
   const [helpEntryId, setHelpEntryId] = useState("intro");
   const [helpQuery, setHelpQuery] = useState("");
   const [helpMode, setHelpMode] = useState(false);
   const [helpHover, setHelpHover] = useState<HelpEntry | null>(null);
   const helpTargetRef = useRef<HTMLElement | null>(null);
+  const lastUsedRef = useRef<Record<string, number>>({});
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number } | null>(null);
+  const [dataQuery, setDataQuery] = useState<null | { headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]> }>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
@@ -2119,7 +2129,11 @@ export default function App() {
     const key = activeKeyRef.current;
     const dirty = dirtyRef.current;
     const snap = await getSnapshot();
-    if (snap) patchDoc(key, { snapshot: snap, dirty });
+    if (snap) {
+      const prev = docsRef.current.find((d) => d.key === key);
+      if (prev?.pivotRaw) snap.__pivotRaw = prev.pivotRaw;
+      patchDoc(key, { snapshot: snap, dirty });
+    }
     return snap;
   };
 
@@ -2169,14 +2183,47 @@ export default function App() {
     dirtyRef.current = doc.dirty;
     setDirty(doc.dirty);
     setStatus(doc.dirty ? "未保存" : "就绪");
+    lastUsedRef.current[doc.key] = Date.now();
+    if (doc.snapshot) window.setTimeout(() => { void evictInactive(doc.key); }, 0);
+  };
+
+  const ensureDocLoaded = async (key: string): Promise<Doc | null> => {
+    let fresh = docsRef.current.find((d) => d.key === key) ?? null;
+    if (!fresh) return null;
+    if (!fresh.snapshot) {
+      try {
+        const snap = await loadCachedSnapshot(key);
+        if (!snap) { showToast("该标签的快照缓存已失效，请重新打开文件"); return null; }
+        fresh = { ...fresh, snapshot: snap, evicted: false };
+        patchDoc(key, { snapshot: snap, evicted: false });
+      } catch {
+        showToast("恢复标签快照失败");
+        return null;
+      }
+    }
+    return fresh;
+  };
+
+  const evictInactive = async (activeKey: string) => {
+    const candidates = docsRef.current
+      .filter((d) => d.key !== activeKey && !!d.snapshot && !d.evicted)
+      .sort((a, b) => (lastUsedRef.current[a.key] ?? 0) - (lastUsedRef.current[b.key] ?? 0));
+    let loadedInactive = candidates.length;
+    for (const d of candidates) {
+      if (loadedInactive < MAX_LOADED_SNAPSHOTS) break;
+      try {
+        await cacheSnapshot(d.key, d.snapshot);
+        patchDoc(d.key, { snapshot: null, evicted: true });
+        loadedInactive--;
+      } catch { /* 缓存失败时保留内存，不丢文档 */ }
+    }
   };
 
   const switchDoc = async (key: string) => {
     if (key === activeKeyRef.current) return;
-    const target = docsRef.current.find((d) => d.key === key);
-    if (!target) return;
     await captureActive();
-    const fresh = docsRef.current.find((d) => d.key === key)!;
+    const fresh = await ensureDocLoaded(key);
+    if (!fresh) return;
     applyDoc(fresh);
   };
 
@@ -2187,6 +2234,7 @@ export default function App() {
     const isActive = key === activeKeyRef.current;
     if (isActive && dirtyRef.current && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
     const nextList = list.filter((d) => d.key !== key);
+    void dropCachedSnapshot(key);
     if (nextList.length === 0) {
       // 关闭最后一个标签：新空白工作簿从 工作簿1 开始，避免在 1/2 之间来回跳
       const n = blankName([]);
@@ -2197,8 +2245,9 @@ export default function App() {
     }
     syncDocs(nextList);
     if (isActive) {
-      const neighbor = nextList[Math.min(idx, nextList.length - 1)];
-      applyDoc(neighbor);
+      const neighborKey = nextList[Math.min(idx, nextList.length - 1)]?.key;
+      const neighbor = neighborKey ? await ensureDocLoaded(neighborKey) : null;
+      if (neighbor) applyDoc(neighbor);
     }
   };
 
@@ -2218,9 +2267,9 @@ export default function App() {
   };
 
   const pivotCountOf = (doc: Doc) => Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
-  const confirmPivotLoss = (doc: Doc, silent = false): boolean => {
+  const confirmPivotLoss = (doc: Doc, silent = false, preserve = false): boolean => {
     const count = pivotCountOf(doc);
-    if (!count) return true;
+    if (!count || preserve) return true;
     if (silent) return false;
     return window.confirm(
       `当前文件包含 ${count} 个数据透视表。\n\nSheetX 不支持刷新/编辑透视表；保存或导出后 pivot 定义与缓存会丢失，只保留静态结果。\n\n仍要继续保存吗？`
@@ -2241,7 +2290,7 @@ export default function App() {
     await captureActive();
     const uniqueName = dedupeName(fileName, ref);
     const pivotCount = Number(snap?.__pivots?.count ?? 0);
-    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false, pivotCount, pivotSheets: snap?.__pivots?.sheets ?? [] };
+    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false, pivotCount, pivotSheets: snap?.__pivots?.sheets ?? [], pivotRaw: snap?.__pivotRaw };
     syncDocs([...docsRef.current, doc]);
     applyDoc(doc);
   };
@@ -2259,10 +2308,13 @@ export default function App() {
         if (!silent) showToast("保存失败：无法读取当前工作簿");
         return;
       }
-      if (!confirmPivotLoss(doc, silent)) {
+      const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
+      if (!confirmPivotLoss(doc, silent, preservePivot)) {
         if (!silent) setStatus("未保存");
         return;
       }
+      const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
+      const snapForSave = preservePivot ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw } : snapWithoutPivot;
       const ref = doc.ref;
       // CSV 只能承载一张表；多表时静默自动保存会每 15s 报错，直接跳过
       if (ref && isCsvRef(ref) && snapshotSheetCount(snap) > 1) {
@@ -2270,21 +2322,25 @@ export default function App() {
         return;
       }
       if (ref && (ref.path || ref.handle)) {
-        await writeFileRef(ref, snap);
-        patchDoc(key, { snapshot: snap, dirty: false, pivotCount: 0, pivotSheets: [] });
+        await writeFileRef(ref, snapForSave);
+        patchDoc(key, preservePivot
+          ? { snapshot: snapForSave, dirty: false }
+          : { snapshot: snap, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
         if (key === activeKeyRef.current) {
-          setPivotNotice(null);
+          if (!preservePivot) setPivotNotice(null);
           dirtyRef.current = false; setDirty(false);
           clearBackup().catch(() => {});
           setStatus(`已保存 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`);
-          if (!silent) showToast("已保存");
+          if (!silent) showToast(preservePivot ? "已保存（透视表部件已保留）" : "已保存");
         }
       } else {
-        const r = await saveAsNew(snap, doc.name);
+        const r = await saveAsNew(snapForSave, doc.name);
         if (r?.kind === "saved") {
-          patchDoc(key, { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [] });
+          patchDoc(key, preservePivot
+            ? { name: r.name, ref: r.ref, dirty: false, snapshot: snapForSave }
+            : { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
           if (key === activeKeyRef.current) {
-            setPivotNotice(null);
+            if (!preservePivot) setPivotNotice(null);
             nameRef.current = r.name;
             dirtyRef.current = false; setDirty(false);
             setStatus("已另存为");
@@ -2313,12 +2369,18 @@ export default function App() {
       if (!docsRef.current.length) return;
       const activeSnap = await getSnapshot();
       const activeKey = activeKeyRef.current;
-      const list = docsRef.current.map((d) => {
-        const raw = d.key === activeKey && activeSnap ? activeSnap : d.snapshot;
+      const list: SessionDoc[] = [];
+      for (let i = 0; i < docsRef.current.length; i++) {
+        const d = docsRef.current[i];
+        let raw = d.key === activeKey && activeSnap ? activeSnap : d.snapshot;
+        // 前 5 个标签会被会话恢复；被 LRU 释放的快照从缓存取回
+        if (!raw && d.evicted && i < 5) raw = await loadCachedSnapshot(d.key);
         const pcount = d.pivotCount ?? d.snapshot?.__pivots?.count ?? 0;
-        const snap = pcount ? { ...raw, __pivots: d.snapshot?.__pivots ?? { count: pcount, sheets: d.pivotSheets ?? [] } } : raw;
-        return { name: d.name, ref: d.ref, snapshot: snap, dirty: d.key === activeKey ? dirtyRef.current : d.dirty };
-      });
+        const snap = raw && (pcount || d.pivotRaw)
+          ? { ...raw, ...(pcount ? { __pivots: d.snapshot?.__pivots ?? { count: pcount, sheets: d.pivotSheets ?? [] } } : {}), ...(d.pivotRaw ? { __pivotRaw: d.pivotRaw } : {}) }
+          : raw;
+        list.push({ name: d.name, ref: d.ref, snapshot: snap, dirty: d.key === activeKey ? dirtyRef.current : d.dirty });
+      }
       const activeName = docsRef.current.find((d) => d.key === activeKey)?.name;
       // 快照过大时跳过（避免拖慢 IndexedDB）
       try {
@@ -2364,6 +2426,7 @@ export default function App() {
           dirty: !!x.dirty,
           pivotCount: Number(x.snapshot?.__pivots?.count ?? 0),
           pivotSheets: x.snapshot?.__pivots?.sheets ?? [],
+          pivotRaw: x.snapshot?.__pivotRaw,
         }));
       if (!restored.length) return;
       syncDocs(restored);
@@ -2397,7 +2460,8 @@ export default function App() {
       (window as any).__SHEETX__ = {
         api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
-        docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty })),
+        docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
+        agentRun: (name: string, args: any) => runAgentTool(name, args),
         switchDoc,
         closeDoc,
       };
@@ -2806,12 +2870,17 @@ export default function App() {
     try {
       const snap = await getSnapshot();
       if (!snap) { showToast("另存为失败：无法读取当前工作簿"); return; }
-      if (!confirmPivotLoss(doc)) return;
-      const r = await saveAsNew(snap, doc.name);
+      const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
+      if (!confirmPivotLoss(doc, false, preservePivot)) return;
+      const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
+      const snapForSave = preservePivot ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw } : snapWithoutPivot;
+      const r = await saveAsNew(snapForSave, doc.name);
       if (r?.kind === "saved") {
-        patchDoc(key, { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [] });
+        patchDoc(key, preservePivot
+          ? { name: r.name, ref: r.ref, dirty: false, snapshot: snapForSave }
+          : { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
         if (key === activeKeyRef.current) {
-          setPivotNotice(null);
+          if (!preservePivot) setPivotNotice(null);
           nameRef.current = r.name;
           dirtyRef.current = false; setDirty(false); setStatus("已另存为");
         }
@@ -2826,6 +2895,114 @@ export default function App() {
     } finally {
       saveLocksRef.current.delete(key);
     }
+  };
+
+  const runAgentTool = async (name: string, args: any): Promise<any> => {
+    const api = getAPI() as any;
+    const wb = api.getActiveWorkbook?.();
+    if (!wb) throw new Error("没有打开的工作簿");
+    const sheetByName = (n?: string) => n ? wb.getSheetByName?.(n) : wb.getActiveSheet?.();
+    const raw = (c: any) => c && typeof c === "object" ? (c.v ?? null) : (c ?? null);
+    const mark = () => { dirtyRef.current = true; setDirty(true); setStatus("未保存"); };
+    if (name === "get_context") {
+      const sh = wb.getActiveSheet?.();
+      const rng = sh?.getSelection?.()?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sh?.getSelection?.()?.getActiveRange?.();
+      return {
+        workbook: wb.getName?.(),
+        sheets: (wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()),
+        activeSheet: sh?.getSheetName?.(),
+        selection: rng ? { row: rng.getRow?.(), col: rng.getColumn?.(), rows: rng.getHeight?.(), cols: rng.getWidth?.() } : null,
+      };
+    }
+    if (name === "select_range") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const r = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), Math.max(1, Number(args.rows ?? 1)), Math.max(1, Number(args.cols ?? 1)));
+      sh.setActiveRange(r);
+      return { selected: { row: r.getRow?.(), col: r.getColumn?.(), rows: r.getHeight?.(), cols: r.getWidth?.() } };
+    }
+    if (name === "read_range") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const rows = Math.max(1, Math.min(5000, Number(args.rows ?? 1)));
+      const cols = Math.max(1, Math.min(500, Number(args.cols ?? 1)));
+      const vals = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).getValues?.() ?? [];
+      return { values: vals.map((r: any[]) => r.map(raw)), formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)) };
+    }
+    if (name === "create_summary") {
+      if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
+      if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
+      const result = buildSummary({
+        rowFields: args.rowFields.map(Number),
+        colFields: Array.isArray(args.colFields) ? args.colFields.map(Number) : [],
+        values: args.values.map((v: any) => ({ field: Number(v.field), agg: String(v.agg || "sum") as any })),
+        unit: (args.unit === "万元" || args.unit === "亿元") ? args.unit : "元",
+        decimals: Number.isFinite(Number(args.decimals)) ? Number(args.decimals) : 2,
+        split: !!args.split,
+      });
+      mark();
+      return { sheet: result.sheetName, rows: result.rows, rowKeys: result.rowKeys, colKeys: result.colKeys };
+    }
+    if (name === "write_range") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const values = Array.isArray(args.values) ? args.values : [];
+      if (!values.length || values.length * (values[0]?.length ?? 0) > 20000) throw new Error("写入区域过大或为空（最多 20000 格）");
+      const rows = values.length, cols = values[0].length;
+      sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).setValues(values);
+      mark();
+      return { written: rows * cols, rows, cols };
+    }
+    if (name === "clear_range") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const rows = Math.max(1, Number(args.rows ?? 1)), cols = Math.max(1, Number(args.cols ?? 1));
+      const empty = Array.from({ length: rows }, () => Array(cols).fill(null));
+      sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).setValues(empty);
+      mark();
+      return { cleared: rows * cols };
+    }
+    if (name === "format_range") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const r = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), Math.max(1, Number(args.rows ?? 1)), Math.max(1, Number(args.cols ?? 1)));
+      if (typeof args.bold === "boolean") r.setFontWeight?.(args.bold ? "bold" : "normal");
+      if (Number.isFinite(Number(args.fontSize))) r.setFontSize?.(Number(args.fontSize));
+      if (args.color) r.setFontColor?.(String(args.color));
+      if (args.bg) r.setBackgroundColor?.(String(args.bg));
+      if (args.align) r.setHorizontalAlignment?.(String(args.align));
+      mark();
+      return { formatted: true };
+    }
+    if (name === "sort_range") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const r = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), Math.max(1, Number(args.rows ?? 1)), Math.max(1, Number(args.cols ?? 1)));
+      sh.setActiveRange(r);
+      const res = await sortSelection(String(args.direction) === "desc" ? "desc" : "asc");
+      if (res.sorted) mark();
+      return res;
+    }
+    if (name === "create_sheet") {
+      const sh = wb.create(String(args.name || "新表"), Math.max(20, Number(args.rows ?? 200)), Math.max(2, Number(args.cols ?? 26)));
+      wb.setActiveSheet?.(sh);
+      mark();
+      return { created: sh.getSheetName?.() };
+    }
+    if (name === "switch_sheet") {
+      const sh = wb.getSheetByName?.(String(args.name ?? ""));
+      if (!sh) throw new Error("工作表不存在");
+      wb.setActiveSheet?.(sh);
+      return { active: sh.getSheetName?.() };
+    }
+    if (name === "delete_sheet") {
+      const sh = wb.getSheetByName?.(String(args.name ?? ""));
+      if (!sh) throw new Error("工作表不存在");
+      if ((wb.getSheets?.() ?? []).length <= 1) throw new Error("至少保留一个工作表");
+      if (typeof wb.deleteSheet !== "function") throw new Error("当前 Univer 版本不支持此删除接口");
+      wb.deleteSheet(sh);
+      mark();
+      return { deleted: sh.getSheetName?.() };
+    }
+    if (name === "save") {
+      await doSave();
+      return { saved: true };
+    }
+    throw new Error("未知工具：" + name);
   };
 
   const onNew = async () => {
@@ -3379,6 +3556,34 @@ export default function App() {
     });
   };
 
+  const openDataQuery = () => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      if (!sheet) { showToast("没有活动工作表"); return; }
+      const sel = sheet.getSelection?.();
+      let rng = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
+      if (!rng || (rng.getHeight?.() ?? 1) < 2) {
+        const data = sheet.getDataRange?.();
+        if (data && data.getHeight?.() >= 2) rng = data;
+      }
+      if (!rng) { showToast("请先选中包含表头的数据区"); return; }
+      const row0 = Number(rng.getRow?.() ?? 0);
+      const col0 = Number(rng.getColumn?.() ?? 0);
+      const rows = Number(rng.getHeight?.() ?? 0);
+      const cols = Number(rng.getWidth?.() ?? 0);
+      if (rows < 2 || cols < 1) { showToast("选区太小：至少需要表头和一行数据"); return; }
+      const headers = sheet.getRange(row0, col0, 1, cols).getValues()[0] ?? [];
+      const totalRows = rows - 1;
+      const getChunk = async (start: number, count: number) => {
+        const values = sheet.getRange(row0 + 1 + start, col0, count, cols).getValues();
+        return Array.isArray(values) ? values : [];
+      };
+      setDataQuery({ headers, totalRows, getChunk });
+    } catch (e: any) {
+      showToast("打开数据窗口失败：" + (e?.message ?? e));
+    }
+  };
+
   const onBuildSummary = () => {
     try {
       if (!sumCfg.rowFields.length) { showToast("请先选择行字段"); return; }
@@ -3522,6 +3727,8 @@ export default function App() {
           onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
           <Icon name="minimal" />
         </button>
+        <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 操作（DeepSeek）"
+          aria-label="打开 AI 操作面板" onClick={() => setShowAgent(true)}>AI</button>
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
           title={helpMode ? "退出帮助模式" : "帮助中心（?）"}
           aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
@@ -3536,13 +3743,14 @@ export default function App() {
 
       {largeFileNotice && (
         <div className="large-file-notice">
-          <span>大文件：{largeFileNotice.cells.toLocaleString()} 个单元格（{largeFileNotice.rows.toLocaleString()} 行 × {largeFileNotice.cols} 列）。当前为内存模式，全表排序/汇总/图表可能变慢，建议先筛选或分段处理。</span>
+          <span>大文件：{largeFileNotice.cells.toLocaleString()} 个单元格（{largeFileNotice.rows.toLocaleString()} 行 × {largeFileNotice.cols} 列）。当前为内存模式，全表排序/汇总/图表可能变慢；可打开 SQLite 只读窗口分页查看。</span>
+          <button className="large-file-open" onClick={openDataQuery}>SQL 只读窗口</button>
           <button onClick={() => setLargeFileNotice(null)} title="关闭提示">×</button>
         </div>
       )}
       {pivotNotice && (
         <div className="pivot-notice">
-          <span>⚠ 检测到 {pivotNotice.count} 个数据透视表{pivotNotice.sheets.length ? `（${pivotNotice.sheets.join("、")}）` : ""}：SheetX 只能显示静态结果，保存/导出会丢失 pivot 定义与缓存。</span>
+          <span>⚠ 检测到 {pivotNotice.count} 个数据透视表{pivotNotice.sheets.length ? `（${pivotNotice.sheets.join("、")}）` : ""}：SheetX 只能显示静态结果；未编辑时保存会保留 pivot 部件，编辑后保存/导出会丢失 pivot 定义与缓存。</span>
           <button onClick={() => setPivotNotice(null)} title="关闭提示">×</button>
         </div>
       )}
@@ -3583,6 +3791,9 @@ export default function App() {
             <span className="txt-icon">Σ</span>
           </button>
         )}
+        <button className="icon-btn txt-btn" title="只读数据窗口：用本地 SQLite 查询大选区（只读分页）" onClick={openDataQuery}>
+          <span className="txt-icon">SQL</span>
+        </button>
         {has("chart") && (
           <button className="icon-btn" title="插入图表：先选中数据区" onClick={openChartModal}>
             <Icon name="chart" />
@@ -4448,6 +4659,13 @@ export default function App() {
           {helpHover.shortcut && <div className="help-float-note">快捷键：{helpHover.shortcut}</div>}
           {helpHover.docs && <div className="help-float-note">文档：{helpHover.docs}</div>}
         </aside>
+      )}
+
+      {showAgent && <AgentPanel runTool={runAgentTool} onClose={() => setShowAgent(false)} />}
+
+      {dataQuery && (
+        <DataQueryModal headers={dataQuery.headers} totalRows={dataQuery.totalRows}
+          getChunk={dataQuery.getChunk} onClose={() => setDataQuery(null)} />
       )}
 
       {showHelp && (

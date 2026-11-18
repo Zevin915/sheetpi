@@ -1,0 +1,144 @@
+import { useEffect, useRef, useState } from "react";
+import { DataStore, type DataQueryResult } from "./dataStore";
+
+interface Props {
+  headers: any[];
+  totalRows: number;
+  getChunk: (start: number, count: number) => Promise<any[][]>;
+  onClose: () => void;
+}
+
+const PAGE_SIZE = 100;
+const CHUNK = 5000;
+
+function displayHeaders(headers: any[]): string[] {
+  return headers.map((h, i) => {
+    const v = h && typeof h === "object" ? h.v : h;
+    const s = v === null || v === undefined ? "" : String(v).trim();
+    return s || `列${i + 1}`;
+  });
+}
+
+export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props) {
+  const storeRef = useRef<DataStore | null>(null);
+  const cancelledRef = useRef(false);
+  const names = useRef(displayHeaders(headers)).current;
+  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  const [loaded, setLoaded] = useState(0);
+  const [error, setError] = useState("");
+  const [sql, setSql] = useState("SELECT * FROM data");
+  const [result, setResult] = useState<DataQueryResult>({ columns: [], rows: [], hasMore: false });
+  const [page, setPage] = useState(0);
+  const [running, setRunning] = useState(false);
+
+  const useResult = (r: DataQueryResult) => setResult(r);
+
+  async function run(store: DataStore, query: string, p: number) {
+    setRunning(true);
+    setError("");
+    try {
+      const r = await store.query(query, p, PAGE_SIZE);
+      useResult(r);
+      setPage(p);
+    } catch (e: any) {
+      setError(e?.message ?? String(e));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  useEffect(() => {
+    let store: DataStore | null = null;
+    (async () => {
+      try {
+        store = new DataStore();
+        storeRef.current = store;
+        await store.start(names);
+        for (let start = 0; start < totalRows; start += CHUNK) {
+          if (cancelledRef.current) return;
+          const rows = await getChunk(start, Math.min(CHUNK, totalRows - start));
+          await store.append(rows);
+          setLoaded((n) => n + rows.length);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        if (cancelledRef.current) return;
+        await store.finish();
+        setPhase("ready");
+        await run(store, "SELECT * FROM data", 0);
+      } catch (e: any) {
+        if (!cancelledRef.current) { setError(e?.message ?? String(e)); setPhase("error"); }
+      }
+    })();
+    return () => {
+      cancelledRef.current = true;
+      store?.close();
+      storeRef.current = null;
+    };
+    // 只打开一次；关闭时销毁 Worker
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const label = (c: string) => {
+    if (/^c\d+$/.test(c)) {
+      const i = Number(c.slice(1));
+      return names[i] ?? c;
+    }
+    return c;
+  };
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal data-query-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="dq-head">
+          <div>
+            <div className="dq-title">只读数据窗口 <span className="dq-badge">SQLite</span></div>
+            <div className="dq-sub">数据在独立 Worker 中查询；结果只读、分页显示，不改动原表。</div>
+          </div>
+          <button className="settings-close" title="关闭" onClick={onClose}>×</button>
+        </div>
+
+        {phase === "loading" && (
+          <div className="dq-loading">
+            <div className="dq-spinner" />
+            <div>正在建立本地查询索引…</div>
+            <div className="dq-progress">{loaded.toLocaleString()} / {totalRows.toLocaleString()} 行</div>
+            <div className="dq-hint">大数据首次建立索引会占用时间；查询阶段不会扫描主线程。</div>
+          </div>
+        )}
+        {phase === "error" && <div className="dq-error">数据层失败：{error}</div>}
+
+        {phase === "ready" && (
+          <>
+            <div className="dq-toolbar">
+              <input className="input dq-sql" value={sql} spellCheck={false}
+                onChange={(e) => setSql(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (storeRef.current) void run(storeRef.current, sql, 0); } }}
+                placeholder="SELECT * FROM data WHERE …" />
+              <button className="primary dq-run" disabled={running}
+                onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? "查询中…" : "运行"}</button>
+            </div>
+            <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>，列名为 <code>c0</code>…<code>cN</code>。</div>
+            {error && <div className="dq-error">{error}</div>}
+            <div className="dq-table-wrap">
+              <table className="dq-table">
+                <thead><tr>{result.columns.map((c) => <th key={c}>{label(c)}</th>)}</tr></thead>
+                <tbody>
+                  {result.rows.map((row, ri) => (
+                    <tr key={ri}>{row.map((v, ci) => <td key={ci}>{v === null || v === undefined ? "" : String(v)}</td>)}</tr>
+                  ))}
+                  {!result.rows.length && <tr><td colSpan={Math.max(1, result.columns.length)} className="dq-empty">没有结果</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="dq-foot">
+              <span>第 {page + 1} 页 · 每页 {PAGE_SIZE} 行</span>
+              <span className="grow" />
+              <button disabled={page === 0 || running} onClick={() => { if (storeRef.current) void run(storeRef.current, sql, page - 1); }}>上一页</button>
+              <button disabled={!result.hasMore || running} onClick={() => { if (storeRef.current) void run(storeRef.current, sql, page + 1); }}>下一页</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

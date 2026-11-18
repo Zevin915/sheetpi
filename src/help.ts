@@ -209,6 +209,16 @@ export const HELP_ENTRIES: HelpEntry[] = [
     keywords: ["outline", "折叠", "大纲"],
   },
   {
+    id: "data-window",
+    category: "数据",
+    title: "只读数据窗口",
+    summary: "用本地 SQLite 查询当前选区，结果分页只读显示。",
+    detail: "把当前数据区（首行表头）建立本地 SQLite 索引，在独立 Worker 中执行 SELECT/WITH/PRAGMA/EXPLAIN 查询，结果按页只读展示，不改动原表。适合大选区做临时查询；普通小数据用筛选/汇总即可。",
+    example: "选中数据区 → 点 SQL → 输入 SELECT c0, SUM(c5) FROM data GROUP BY c0。",
+    match: ["只读数据窗口"],
+    keywords: ["sql", "sqlite", "数据库", "查询", "大数据", "只读"],
+  },
+  {
     id: "chart",
     category: "图表",
     title: "插入图表",
@@ -226,6 +236,16 @@ export const HELP_ENTRIES: HelpEntry[] = [
     detail: "按来源表分节、同表每行 2 个、统一 480×300、无网格线；标题自动编号。重复点击会重建集合，不覆盖源表。",
     match: ["图表集合"],
     keywords: ["整理", "全部图表", "集合"],
+  },
+  {
+    id: "ai-agent",
+    category: "设置",
+    title: "AI 操作（DeepSeek）",
+    summary: "用自然语言让 AI 通过工具读写当前工作簿。",
+    detail: "顶栏 AI 按钮打开。先填入 DeepSeek API Key（只保存在本次页面内存）；AI 可读取/写入区域、格式、排序、建表/切换表、删除表和保存。写入类操作会先显示参数并确认；Key 不写 localStorage。",
+    example: "“读取 A1:E20，检查异常值” → “给表头加粗并设置浅灰背景”。",
+    match: ["AI 操作"],
+    keywords: ["ai", "deepseek", "agent", "自然语言", "操作"],
   },
   {
     id: "settings",

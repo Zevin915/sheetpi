@@ -2,7 +2,7 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { readFileSync } from "fs";
-import { detectPivotTables, xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { detectPivotTables, extractPivotParts, xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 import { csvCellToNumber, csvToSnapshot, snapshotToCsv } from "../src/files";
 import { shiftFormula } from "../src/formula";
 
@@ -333,6 +333,30 @@ async function testPivotDetection() {
   assert(none.count === 0 && none.sheets.length === 0, "普通工作簿无透视表");
 }
 
+async function testPivotPassthrough() {
+  // 构造最小 pivot OOXML；验证导入提取 + 未编辑保存回填部件/工作簿缓存关系
+  const z = new JSZip();
+  z.file("xl/workbook.xml", `<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="透视" sheetId="1" r:id="rId1"/></sheets><pivotCaches><pivotCache cacheId="5" r:id="rId4"/></pivotCaches></workbook>`);
+  z.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="pivotCache/pivotCacheDefinition1.xml"/></Relationships>`);
+  z.file("xl/worksheets/sheet1.xml", `<worksheet/>`);
+  z.file("xl/worksheets/_rels/sheet1.xml.rels", `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/></Relationships>`);
+  z.file("xl/pivotTables/pivotTable1.xml", `<pivotTableDefinition name="P1" cacheId="5"/>`);
+  z.file("xl/pivotCache/pivotCacheDefinition1.xml", `<pivotCacheDefinition/>`);
+  const raw = await extractPivotParts((await z.generateAsync({ type: "arraybuffer" })) as ArrayBuffer);
+  assert(!!raw && raw.parts["xl/pivotTables/pivotTable1.xml"] && raw.relations.length === 1, "pivot 原始部件提取");
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("透视");
+  ws.getCell("A1").value = "值";
+  const snap: any = await xlsxToSnapshot(ab(await wb.xlsx.writeBuffer()));
+  snap.__pivotRaw = raw;
+  const out = await snapshotToXlsx(snap);
+  const oz = await JSZip.loadAsync(out);
+  assert(!!oz.file("xl/pivotTables/pivotTable1.xml") && !!oz.file("xl/pivotCache/pivotCacheDefinition1.xml"), "pivot 部件保存回填");
+  assert((await oz.file("xl/workbook.xml")!.async("string")).includes("<pivotCaches"), "pivot 缓存关系保存回填");
+  assert((await oz.file("xl/worksheets/_rels/sheet1.xml.rels")!.async("string")).includes("/pivotTable"), "pivot 工作表关系保存回填");
+}
+
 async function main() {
   await testCsv();
   await testDateAndFormula();
@@ -349,6 +373,7 @@ async function main() {
   await testExtras();
   await testThemeAndOutline();
   await testPivotDetection();
+  await testPivotPassthrough();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);
 }

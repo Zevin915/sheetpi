@@ -626,12 +626,56 @@ try:
       await S.loadSnapshot({ ...snap, __stats: { cells: 600000, rows: 100000, cols: 8 } }, '大文件提示.xlsx', null);
       await new Promise(r => setTimeout(r, 450));
       const text = document.querySelector('.large-file-notice')?.textContent ?? '';
-      document.querySelector('.large-file-notice button')?.click();
+      document.querySelector('.large-file-notice button:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
       return { text, cleared: !document.querySelector('.large-file-notice') };
     })()""")
     check("600,000" in str(r.get("text")) and "大文件" in str(r.get("text")), f"大文件提示可见: {r.get('text')}")
     check(r.get("cleared"), "大文件提示可关闭")
+
+    # 15.7d2 AI 操作面板
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      document.querySelector('button[title*="AI 操作"]')?.click();
+      await new Promise(r => setTimeout(r, 250));
+      const modal = !!document.querySelector('.agent-modal');
+      const key = !!document.querySelector('.agent-settings input[type="password"]');
+      const empty = document.querySelector('.agent-empty-title')?.textContent ?? '';
+      const ctx = await S.agentRun('get_context', {});
+      document.querySelector('.agent-head-actions .settings-close')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { modal, key, empty, sheets: ctx?.sheets?.length ?? 0, closed: !document.querySelector('.agent-modal') };
+    })()""")
+    check(r.get("modal") and r.get("key"), "AI 操作面板可打开且要求 API Key")
+    check("AI" in str(r.get("empty")) and int(r.get("sheets") or 0) > 0, f"AI 工具上下文可读: {r.get('sheets')}")
+    check(r.get("closed"), "AI 面板可关闭")
+
+    # 15.7e SQLite 只读数据窗口
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('SQL测试', 20, 4);
+      t.getRange(0, 0, 4, 3).setValues([['名称', '数量', '金额'], ['a', 1, 10], ['b', 2, 20], ['c', 3, 30]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      t.setActiveRange(t.getRange(0, 0, 4, 3));
+      document.querySelector('button[title*="只读数据窗口"]')?.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const modal = !!document.querySelector('.data-query-modal');
+      const tableRows = document.querySelectorAll('.dq-table tbody tr').length;
+      const input = document.querySelector('.dq-sql');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, 'SELECT COUNT(*) AS n FROM data'); input.dispatchEvent(new Event('input', { bubbles: true }));
+      [...document.querySelectorAll('.dq-toolbar button')].find(b => b.textContent === '运行')?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const count = document.querySelector('.dq-table tbody tr td')?.textContent ?? '';
+      document.querySelector('.data-query-modal .settings-close')?.click();
+      await new Promise(r => setTimeout(r, 250));
+      return { modal, tableRows, count, closed: !document.querySelector('.data-query-modal') };
+    })()""")
+    check(r.get("modal") and r.get("tableRows") == 3, f"SQLite 窗口打开并预览: {r.get('tableRows')}")
+    check(str(r.get("count")) == "3", f"SQLite COUNT 查询: {r.get('count')}")
+    check(r.get("closed"), "SQLite 窗口可关闭")
 
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
@@ -1877,6 +1921,26 @@ try:
     check(isinstance(after, dict) and set(before or []) <= set(after.get("tabs") or []), f"刷新恢复标签名: {after.get('tabs')}")
     check(isinstance(after, dict) and bool(after.get("count")), "刷新后工作簿可继续编辑")
 
+
+    # 19.5 多工作簿 LRU：加载超过阈值后释放非活动快照，再切换回来
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      for (let i = 0; i < 6; i++) {
+        await S.loadSnapshot(snap, 'lru-' + i + '.xlsx', null);
+        await new Promise(r => setTimeout(r, 260));
+      }
+      const ds = S.docs();
+      const evicted = ds.filter(d => d.evicted).length;
+      const target = ds.find(d => d.name === 'lru-2.xlsx');
+      await S.switchDoc(target?.key);
+      await new Promise(r => setTimeout(r, 800));
+      const wb = S.api.getActiveWorkbook();
+      return { evicted, target: target?.name, active: [...document.querySelectorAll('.doc-tab.active .doc-name')].map(n => n.textContent), a1: wb.getActiveSheet().getRange(0, 0).getDisplayValue() };
+    })()""")
+    check(bool(r.get("evicted")), f"多工作簿 LRU 释放非活动快照: {r.get('evicted')}")
+    check("lru-2.xlsx" in (r.get("active") or []), f"LRU 切换回目标标签: {r.get('active')}")
+    check(bool(r.get("a1")), f"LRU 恢复快照内容: {r.get('a1')!r}")
 
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})

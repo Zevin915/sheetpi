@@ -39,12 +39,13 @@ function extFilter() {
 
 function idb(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
-    const req = indexedDB.open("sheetx", 3);
+    const req = indexedDB.open("sheetx", 4);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains("recents")) db.createObjectStore("recents", { keyPath: "name" });
       if (!db.objectStoreNames.contains("backups")) db.createObjectStore("backups");
       if (!db.objectStoreNames.contains("session")) db.createObjectStore("session");
+      if (!db.objectStoreNames.contains("snapshots")) db.createObjectStore("snapshots");
     };
     req.onsuccess = () => res(req.result);
     req.onerror = () => rej(req.error);
@@ -89,6 +90,35 @@ export async function removeRecent(name: string) {
     tx.objectStore("recents").delete(name);
     await txDone(tx);
   } finally { db.close(); }
+}
+
+/* ---------- 非活动标签快照缓存（LRU 释放内存，切换时恢复） ---------- */
+
+export async function cacheSnapshot(key: string, snapshot: any): Promise<void> {
+  const db = await idb();
+  try {
+    const tx = db.transaction("snapshots", "readwrite");
+    tx.objectStore("snapshots").put(snapshot, key);
+    await txDone(tx);
+  } finally { db.close(); }
+}
+
+export async function loadCachedSnapshot(key: string): Promise<any | null> {
+  const db = await idb();
+  return new Promise((res) => {
+    const req = db.transaction("snapshots").objectStore("snapshots").get(key);
+    req.onsuccess = () => { db.close(); res(req.result ?? null); };
+    req.onerror = () => { db.close(); res(null); };
+  });
+}
+
+export async function dropCachedSnapshot(key: string): Promise<void> {
+  const db = await idb();
+  try {
+    const tx = db.transaction("snapshots", "readwrite");
+    tx.objectStore("snapshots").delete(key);
+    await txDone(tx);
+  } catch { /* ignore */ } finally { db.close(); }
 }
 
 /* ---------- 会话恢复（刷新后自动恢复打开的标签） ---------- */

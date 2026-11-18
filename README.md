@@ -14,9 +14,9 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，248 项全绿（含图表/确认弹窗落地后的全量回归）
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，257 项全绿（含图表/确认弹窗落地后的全量回归）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
-pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测（66 项）
+pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测（70 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
 pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 ```
@@ -39,11 +39,11 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 - 百万行/多工作簿压测与稳定性基线（已初测）（已完成初测，见 scripts/perf/README.md）
 - 帮助中心（? 按钮）、带索引的功能文档、帮助模式（已完成 v1）
 - DeepSeek 完整 SheetX 操作 Agent（只读是安全起步；写操作带确认/撤销；调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)）
-- SQLite/DuckDB 本地数据缓存与百万行窗口预览
+- SQLite 本地数据缓存与只读窗口（已落地 MVP；DuckDB 待评估）
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
 
-计划文档区分“已实现”和“规划”，当前测试基线是 66 项数据回归 + 248 项 e2e。
+计划文档区分“已实现”和“规划”，当前测试基线是 70 项数据回归 + 257 项 e2e。
 
 ## 功能总览
 
@@ -66,7 +66,9 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 | 格式 | 字体字号、B/I/U、颜色/背景（含「无」）、水平/垂直对齐、换行、合并切换、边框切换、数字格式 |
 | 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色；深色同步 Univer 画布 |
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
-| 大文件提示 | 载入超过 50 万单元格时提示内存模式；建议筛选/分段，避免全表排序/汇总/图表 |
+| 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把选区建成 SQLite 只读索引，分页查询/窗口化结果；多工作簿 LRU 自动释放非活动快照，切换时恢复 |
+| AI 操作 | 顶栏 AI（DeepSeek）：工具调用读取/写入/格式/排序/选择/建表/切换/删除/汇总/保存；只读自动，写操作确认；Key 仅页面内存；未配置 Key 时不可发送 |
+| 透视保真 | 未编辑的含 pivot 文件保存时回填原始 pivotTable/pivotCache 部件与关系；编辑后保存会提示并静态化 |
 | 帮助 | 设置旁 ? 帮助中心：分类索引、搜索、示例、快捷键；帮助模式悬停/点击控件显示说明并阻止误触 |
 | 设置 | 功能显示开关（文件/数据/界面全部按钮）、图标大小、主题、悬浮菜单收起速度（慢/正常/快）、默认打开说明、快捷键速查；新增目录/查找/工作表管理/日期/方向舵/右侧按钮开关 |
 | 查找/目录链接 | 写入 xlsx 原生内部超链接，Excel/WPS 可点击；应用内打开/刷新后从文件还原跳转映射 |
@@ -124,13 +126,17 @@ src/
   chartView.ts  图表模型 → ECharts option
   chartWrite.ts 新建图表 → chart/drawing OOXML
   help.ts       帮助注册表与按钮标题匹配
+  dataStore.ts  SQLite Worker 数据层（sql.js）
+  DataQueryModal.tsx 大数据只读 SQL/分页窗口
+  AgentPanel.tsx AI 对话/工具确认面板
+  agent.ts      DeepSeek 工具协议与工具定义
   formula.ts    公式相对引用平移（共享公式/排序/⌘D）
   sort.ts       选区排序（快照整行搬移）
   summary.ts    汇总表公式矩阵（精确条件）
   App.tsx       外壳、功能弹层、查找、目录、工作表管理、日期提取、极简模式、悬浮球
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（248 项）
+  e2e.py        CDP 端到端（257 项）
   test-convert.ts 转换回环
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   make-big-xlsx.ts 生成 20k 行 e2e 大文件

@@ -99,6 +99,14 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  if (typeof Buffer !== "undefined") return new Uint8Array(Buffer.from(b64, "base64"));
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
 function quoteSheetName(name: string): string {
   return `'${name.replace(/'/g, "''")}'`;
 }
@@ -214,6 +222,119 @@ export async function detectPivotTables(buffer: ArrayBuffer): Promise<PivotInfo>
   } catch {
     return { count: 0, sheets: [] };
   }
+}
+
+export interface PivotRaw {
+  parts: Record<string, string>;
+  relations: { sheet: string; type: string; target: string }[];
+  contentTypes: string[];
+  workbookPivotCaches?: string;
+  cacheRel?: { type: string; target: string };
+}
+
+/** 提取 pivot OOXML 原始部件；仅在未编辑时回填，保证只读保真。 */
+export async function extractPivotParts(buffer: ArrayBuffer): Promise<PivotRaw | null> {
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const partPaths = Object.keys(zip.files).filter((p) => /^xl\/(pivotTables|pivotCache)\//i.test(p) && !zip.files[p].dir);
+    if (!partPaths.length) return null;
+    const parts: Record<string, string> = {};
+    for (const p of partPaths) {
+      const b = await zip.file(p)?.async("uint8array");
+      if (b) parts[p] = bytesToBase64(b);
+    }
+    const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+    if (!wbXml || !relsXml) return { parts, relations: [], contentTypes: [] };
+    const sheetPath = parseSheetPaths(wbXml, relsXml);
+    const relations: PivotRaw["relations"] = [];
+    const workbookPivotCaches = wbXml.match(/<pivotCaches\b[\s\S]*?<\/pivotCaches>/)?.[0] ?? "";
+    const cacheRelTag = relsXml.match(/<Relationship\b[^>]*Type="[^"]*\/pivotCacheDefinition"[^>]*\/?>/)?.[0] ?? "";
+    const cacheRel = cacheRelTag ? {
+      type: cacheRelTag.match(/\bType="([^"]+)"/)?.[1] ?? "",
+      target: cacheRelTag.match(/\bTarget="([^"]+)"/)?.[1] ?? "",
+    } : undefined;
+    for (const [sheet, path] of sheetPath) {
+      const relsPath = path.replace(/\/([^/]+)$/, "/_rels/$1.rels");
+      const rx = await zip.file(relsPath)?.async("string");
+      if (!rx) continue;
+      for (const m of rx.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+        const tag = m[0];
+        if (!/Type="[^"]*\/pivotTable"/i.test(tag)) continue;
+        const type = tag.match(/\bType="([^"]+)"/)?.[1] ?? "";
+        const target = tag.match(/\bTarget="([^"]+)"/)?.[1] ?? "";
+        if (type && target) relations.push({ sheet, type, target });
+      }
+    }
+    const ct = await zip.file("[Content_Types].xml")?.async("string") ?? "";
+    const contentTypes = [...ct.matchAll(/<Override\b[^>]*PartName="\/xl\/(?:pivotTables|pivotCache)\/[^"]*"[^>]*\/>/g)].map((m) => m[0]);
+    return { parts, relations, contentTypes, workbookPivotCaches: workbookPivotCaches || undefined, cacheRel };
+  } catch {
+    return null;
+  }
+}
+
+async function reattachPivotParts(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const raw: PivotRaw | undefined = snapshot.__pivotRaw;
+  if (!raw?.parts || !Object.keys(raw.parts).length) return buffer;
+  const zip = await JSZip.loadAsync(buffer);
+  for (const [path, b64] of Object.entries(raw.parts)) {
+    if (!zip.file(path)) zip.file(path, base64ToBytes(b64));
+  }
+  // content types：补 pivot overrides
+  let ct = await zip.file("[Content_Types].xml")?.async("string");
+  if (ct) {
+    const add = raw.contentTypes.filter((tag) => {
+      const part = tag.match(/PartName="([^"]+)"/)?.[1] ?? "";
+      return part && !ct!.includes(`PartName="${part}"`);
+    });
+    if (add.length) {
+      ct = ct.replace("</Types>", `${add.join("")}</Types>`);
+      zip.file("[Content_Types].xml", ct);
+    }
+  }
+  let wbXml = await zip.file("xl/workbook.xml")?.async("string");
+  let relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+  if (!wbXml || !relsXml) return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  if (raw.workbookPivotCaches && !wbXml.includes("<pivotCaches")) {
+    const cacheId = `rIdPivotCache1`;
+    if (raw.cacheRel) {
+      relsXml = relsXml.replace("</Relationships>", `<Relationship Id="${cacheId}" Type="${raw.cacheRel.type}" Target="${raw.cacheRel.target}"/></Relationships>`);
+      zip.file("xl/_rels/workbook.xml.rels", relsXml);
+    }
+    const block = raw.workbookPivotCaches.replace(/r:id="[^"]+"/, `r:id="${cacheId}"`);
+    wbXml = wbXml.replace("</workbook>", `${block}</workbook>`);
+    zip.file("xl/workbook.xml", wbXml);
+  }
+  const sheetPath = parseSheetPaths(wbXml, relsXml);
+  const bySheet = new Map<string, PivotRaw["relations"]>();
+  for (const rel of raw.relations) {
+    const arr = bySheet.get(rel.sheet) ?? [];
+    arr.push(rel);
+    bySheet.set(rel.sheet, arr);
+  }
+  let n = 0;
+  for (const [sheet, rels] of bySheet) {
+    const path = sheetPath.get(sheet);
+    if (!path) continue;
+    const relsPath = path.replace(/\/([^/]+)$/, "/_rels/$1.rels");
+    let rx = await zip.file(relsPath)?.async("string") ?? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    const newRids: string[] = [];
+    for (const rel of rels) {
+      const id = `rIdPivot${++n}`;
+      newRids.push(id);
+      rx = rx.replace("</Relationships>", `<Relationship Id="${id}" Type="${rel.type}" Target="${rel.target}"/></Relationships>`);
+    }
+    zip.file(relsPath, rx);
+    let sx = await zip.file(path)?.async("string");
+    if (!sx || !newRids.length) continue;
+    if (!/<pivotTableParts\b/.test(sx)) {
+      const block = `<pivotTableParts count="${newRids.length}">${newRids.map((id) => `<pivotTablePart r:id="${id}"/>`).join("")}</pivotTableParts>`;
+      sx = sx.replace("</worksheet>", `${block}</worksheet>`);
+      zip.file(path, sx);
+    }
+  }
+  return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
 }
 
 /** 从 xlsx 读取内部超链接（sheet 名 → A1 ref → location） */
@@ -416,7 +537,10 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   } catch { /* ignore */ }
   try {
     const pivots = await detectPivotTables(buffer);
-    if (pivots.count) result.__pivots = pivots;
+    if (pivots.count) {
+      result.__pivots = pivots;
+      result.__pivotRaw = await extractPivotParts(buffer);
+    }
   } catch { /* ignore */ }
   // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
   const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));
@@ -837,7 +961,8 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   const out = await wb.xlsx.writeBuffer();
   const linked = await addInternalHyperlinks(snapshot, out as ArrayBuffer);
   const charts = await reattachCharts(snapshot, linked);
-  return await reattachChartSheets(snapshot, charts);
+  const withCharts = await reattachChartSheets(snapshot, charts);
+  return await reattachPivotParts(snapshot, withCharts);
 }
 
 function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
