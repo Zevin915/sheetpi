@@ -1297,3 +1297,16 @@ body { background: var(--bg); }
   .chart-config-layout { grid-template-columns: 1fr; overflow-y: auto; }
   .chart-config-right { display: none; }
 }
+/* 图表配置弹窗分区 */
+.chart-section-title {
+  margin: 14px 0 6px; padding-top: 10px; border-top: 1px solid var(--border);
+  color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: .2px;
+}
+.chart-section-title.first { margin-top: 0; padding-top: 0; border-top: 0; }
+.chart-config-left .field-cloud-title { color: var(--text); font-weight: 600; }
+.chart-config-left .chart-option-label { color: var(--text-2); font-weight: 600; }
+.chart-kind-btn svg { width: 22px; height: 22px; }
+.chart-kind-btn { display: flex; align-items: center; justify-content: center; height: 44px; }
+.chart-num-input { width: 62px; flex: 0 0 62px; }
+.chart-subtitle-input { margin-top: -6px; font-size: 12px; }
+.chart-option-row .unit-select { height: 28px; }

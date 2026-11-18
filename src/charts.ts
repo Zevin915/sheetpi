@@ -12,13 +12,23 @@ export interface ChartSeriesModel {
   horizontal?: boolean;
   refs?: { name?: string; cat?: string; val?: string };
 }
+export type ChartValueFormat = "raw" | "wan" | "yi" | "percent";
+export type ChartLegendPos = "top" | "bottom" | "right" | "leftTop" | "rightTop" | "none";
 export interface ChartStyle {
   palette?: string;
   colors?: string[];
-  legend?: "right" | "bottom" | "top" | "none";
+  legend?: ChartLegendPos;
+  legendInside?: boolean;
   dataLabels?: boolean;
+  dataLabelPosition?: "center" | "top";
+  dataLabelDecimals?: number;
+  dataLabelFormat?: ChartValueFormat;
+  axisFormat?: ChartValueFormat;
+  axisDecimals?: number;
   axisX?: string;
   axisY?: string;
+  subtitle?: string;
+  secondaryAxis?: boolean;
 }
 export interface ChartAnchor {
   col: number; row: number;
@@ -50,6 +60,7 @@ export interface ChartModel {
   edited?: boolean;
   anchorMoved?: boolean;
   aggregate?: boolean;
+  secondaryAxis?: boolean;
   style?: ChartStyle;
 }
 export interface ChartDrawingRaw {
@@ -299,10 +310,16 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
 }
 
 function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): Omit<ChartModel, "id" | "sheetId" | "sheetName" | "anchor"> | null {
-  const title = (() => {
+  let title = "";
+  let subtitle = "";
+  {
     const t = xml.match(/<(?:c:)?title>([\s\S]*?)<\/(?:c:)?title>/)?.[1];
-    return t ? textOf(t).trim() : "";
-  })();
+    if (t) {
+      const ps = [...t.matchAll(/<a:p\b[\s\S]*?<\/a:p>/g)].map((m) => m[0]);
+      title = ps[0] ? textOf(ps[0]).trim() : "";
+      subtitle = ps.slice(1).map((p) => textOf(p).trim()).filter(Boolean).join(" ");
+    }
+  }
   const types: { tag: string; type: ChartSeriesModel["type"]; grouping: ChartModel["grouping"]; horizontal: boolean; body: string }[] = [];
   for (const tag of ["barChart", "lineChart", "pieChart", "doughnutChart", "areaChart"]) {
     for (const body of tagBlock(xml, tag)) {
@@ -375,18 +392,41 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
     if (c) colors.push(`#${c}`);
   }
   const legendVal = xml.match(/<c:legendPos[^>]*val="([^"]+)"/)?.[1] ?? xml.match(/<legendPos[^>]*val="([^"]+)"/)?.[1];
-  const legend = legendVal === "b" ? "bottom" : legendVal === "t" ? "top" : legendVal === "r" ? "right" : legendVal ? "none" : undefined;
+  const legend = legendVal === "b" ? "bottom" : legendVal === "t" ? "top" : legendVal === "tr" ? "rightTop" : legendVal === "l" ? "leftTop" : legendVal === "r" ? "right" : legendVal ? "none" : undefined;
+  const legendInside = /<c:overlay[^>]*val="1"/.test(xml);
   const dataLabels = /<(?:c:)?showVal\b[^>]*val="1"/.test(xml);
+  const dLblBlock = xml.match(/<c:dLbls>([\s\S]*?)<\/c:dLbls>/)?.[1] ?? "";
+  const dataLabelPosition = /<c:dLblPos[^>]*val="ctr"/.test(dLblBlock) ? "center" as const : /<c:dLblPos[^>]*val="t"/.test(dLblBlock) ? "top" as const : undefined;
+  const labelFmt = dLblBlock.match(/<c:numFmt[^>]*formatCode="0\.(0+)"/)?.[1]?.length;
+  const valAxBlock = xml.match(/<c:valAx>[\s\S]*?<\/c:valAx>/)?.[0] ?? "";
+  const axisFmt = valAxBlock.match(/<c:numFmt[^>]*formatCode="0\.(0+)"/)?.[1]?.length;
+  const secondaryAxis = kind === "combo" && (xml.match(/<c:valAx>/g)?.length ?? 0) > 1;
   const catTitle = xml.match(/<c:catAx>[\s\S]*?<c:title>([\s\S]*?)<\/c:title>/)?.[1];
   const valTitle = xml.match(/<c:valAx>[\s\S]*?<c:title>([\s\S]*?)<\/c:title>/)?.[1];
   const style: ChartStyle = {
+    ...(() => {
+      try {
+        const b64 = xml.match(/<sx:style[^>]*>([^<]*)<\/sx:style>/)?.[1] ?? "";
+        if (!b64) return {};
+        const json = typeof Buffer !== "undefined"
+          ? Buffer.from(b64, "base64").toString("utf8")
+          : decodeURIComponent(escape(atob(b64)));
+        const extra = JSON.parse(json);
+        return extra && typeof extra === "object" ? extra : {};
+      } catch { return {}; }
+    })(),
     ...(colors.length ? { colors } : {}),
     ...(legend ? { legend } : {}),
+    ...(legendInside ? { legendInside: true } : {}),
     ...(dataLabels ? { dataLabels: true } : {}),
+    ...(dataLabelPosition ? { dataLabelPosition } : {}),
+    ...(labelFmt != null ? { dataLabelDecimals: labelFmt } : {}),
+    ...(axisFmt != null ? { axisDecimals: axisFmt } : {}),
+    ...(subtitle ? { subtitle } : {}),
     ...(catTitle ? { axisX: textOf(catTitle) } : {}),
     ...(valTitle ? { axisY: textOf(valTitle) } : {}),
   };
-  return { title, kind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, style: Object.keys(style).length ? style : undefined };
+  return { title, kind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, secondaryAxis, style: Object.keys(style).length ? style : undefined };
 }
 
 function num(v: any): number | null {
@@ -428,7 +468,7 @@ export function buildChartModel(
   opts: {
     kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string;
     range?: { row: number; col: number; rows: number; cols: number };
-    categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean;
+    categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean; secondaryAxis?: boolean;
   },
 ): ChartModel | null {
   const sel = opts.range
@@ -496,6 +536,7 @@ export function buildChartModel(
     source: "created",
     sourceSheetName: sheet.getSheetName?.() ?? "",
     aggregate: opts.aggregate === true,
+    secondaryAxis: opts.secondaryAxis === true,
     range: {
       startRow: r0, startCol, endRow: r0 + rows - 1, endCol,
       headerRow, headerCol, dataStartRow: r0 + dataStartRow,

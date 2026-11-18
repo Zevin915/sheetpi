@@ -60,20 +60,39 @@ function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): strin
     `<c:marker><c:symbol val="circle"/></c:marker></c:ser>`;
 }
 
+function numFmtCode(decimals = 0): string {
+  const d = Math.max(0, Math.min(4, Number(decimals) || 0));
+  return d > 0 ? `0.${"0".repeat(d)}` : "General";
+}
 function dataLabelsXml(model: ChartModel): string {
-  return model.style?.dataLabels ? `<c:dLbls><c:showVal val="1"/></c:dLbls>` : "";
+  if (!model.style?.dataLabels) return "";
+  const pos = model.style.dataLabelPosition === "center" ? "ctr" : "t";
+  return `<c:dLbls><c:numFmt formatCode="${numFmtCode(model.style.dataLabelDecimals)}" sourceLinked="0"/><c:dLblPos val="${pos}"/><c:showVal val="1"/></c:dLbls>`;
 }
 function axisTitle(text: string | undefined): string {
-  return text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx></c:title>` : "";
+  return text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr b="1"/><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx></c:title>` : "";
+}
+function axisTextProps(): string {
+  return `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr b="1"/></a:pPr><a:endParaRPr lang="zh-CN"/></a:p></c:txPr>`;
 }
 function titleXml(model: ChartModel): string {
-  if (!model.title) return "";
-  return `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>${esc(model.title)}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
+  if (!model.title && !model.style?.subtitle) return "";
+  const title = model.title ? `<a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1300" b="1"/><a:t>${esc(model.title)}</a:t></a:r></a:p>` : "";
+  const subtitle = model.style?.subtitle ? `<a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="900"/><a:t>${esc(model.style.subtitle)}</a:t></a:r></a:p>` : "";
+  return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>${title}${subtitle}</c:rich></c:tx></c:title>`;
 }
 function axesXml(model: ChartModel): string {
   const horizontal = model.horizontal;
-  return `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="100"/>${axisTitle(model.style?.axisX)}</c:catAx>` +
-    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/><c:crossAx val="10"/>${axisTitle(model.style?.axisY)}</c:valAx>`;
+  const numFmt = numFmtCode(model.style?.axisDecimals);
+  const fmt = numFmt !== "General" ? `<c:numFmt formatCode="${numFmt}" sourceLinked="0"/>` : "";
+  const primary = `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="100"/>${axisTitle(model.style?.axisX)}${axisTextProps()}</c:catAx>` +
+    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/><c:crossAx val="10"/>${fmt}${axisTitle(model.style?.axisY)}${axisTextProps()}</c:valAx>`;
+  if (model.kind === "combo" && model.secondaryAxis) {
+    return primary +
+      `<c:catAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:delete val="1"/><c:crossAx val="200"/>${axisTextProps()}</c:catAx>` +
+      `<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="r"/><c:crossAx val="20"/>${fmt}${axisTextProps()}</c:valAx>`;
+  }
+  return primary;
 }
 function plotXml(model: ChartModel): string {
   if (model.kind === "pie" || model.kind === "doughnut") {
@@ -93,14 +112,29 @@ function plotXml(model: ChartModel): string {
     out += `<c:barChart><c:barDir val="${model.horizontal ? "bar" : "col"}"/><c:grouping val="${grouping === "standard" ? "clustered" : grouping}"/><c:varyColors val="0"/>${bars.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:gapWidth val="150"/><c:axId val="10"/><c:axId val="100"/></c:barChart>`;
   }
   if (lines.length && model.kind === "combo") {
-    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
+    const ax1 = model.secondaryAxis ? "20" : "10";
+    const ax2 = model.secondaryAxis ? "200" : "100";
+    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:axId val="${ax1}"/><c:axId val="${ax2}"/></c:lineChart>`;
   }
   return out + axesXml(model);
 }
 
+function encodeStyle(style: any): string {
+  try {
+    const json = JSON.stringify(style ?? {});
+    if (typeof Buffer !== "undefined") return Buffer.from(json, "utf8").toString("base64");
+    return btoa(unescape(encodeURIComponent(json)));
+  } catch { return ""; }
+}
+function styleExtension(style: any): string {
+  const b64 = encodeStyle(style);
+  if (!b64) return "";
+  return `<c:extLst><c:ext uri="urn:sheetx:chart-style:1"><sx:style xmlns:sx="urn:sheetx:chart-style:1">${b64}</sx:style></c:ext></c:extLst>`;
+}
+
 export function buildChartXml(model: ChartModel): string {
   return `<c:chartSpace ${NS}><c:chart>${titleXml(model)}<c:plotArea><c:layout/>${plotXml(model)}</c:plotArea>` +
-    `${model.style?.legend === "none" ? "" : `<c:legend><c:legendPos val="${model.style?.legend === "bottom" ? "b" : model.style?.legend === "top" ? "t" : "r"}"/></c:legend>`}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+    `${model.style?.legend === "none" ? "" : `<c:legend><c:legendPos val="${{ top: "t", bottom: "b", right: "r", leftTop: "l", rightTop: "tr", none: "r" }[model.style?.legend ?? "right"]}"/>${model.style?.legendInside ? '<c:overlay val="1"/>' : ""}</c:legend>`}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>${styleExtension(model.style)}</c:chartSpace>`;
 }
 
 export function buildChartAnchor(model: ChartModel, rid: string, id: number, prefix = "xdr:"): string {

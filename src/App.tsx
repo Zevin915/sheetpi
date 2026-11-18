@@ -15,6 +15,7 @@ import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
+import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
@@ -599,6 +600,27 @@ function Icon({ name }: { name: string }) {
   return <span className="icon-svg">{ICONS[name] ?? null}</span>;
 }
 
+function ChartTypeGlyph({ kind, horizontal }: { kind: string; horizontal: boolean }) {
+  if (kind === "combo") return (
+    <svg viewBox="0 0 24 24"><line x1="3" y1="20" x2="21" y2="20" /><rect x="5" y="12" width="3" height="8" fill="currentColor" stroke="none" /><rect x="10" y="9" width="3" height="11" fill="currentColor" stroke="none" /><polyline points="14,10 16.5,6 19,8 21,4" /></svg>
+  );
+  if (kind === "line" || kind === "area") return (
+    <svg viewBox="0 0 24 24"><line x1="3" y1="20" x2="21" y2="20" /><polyline points="4,15 8,9 12,13 16,6 20,8" /></svg>
+  );
+  if (kind === "pie") return (
+    <svg viewBox="0 0 24 24"><path d="M12 12 L12 4 A8 8 0 1 1 4 12 Z" fill="currentColor" stroke="none" /><path d="M12 12 L12 4 A8 8 0 0 1 18.3 16 Z" fill="var(--surface)" stroke="none" /></svg>
+  );
+  if (kind === "doughnut") return (
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" strokeWidth="3" /><path d="M12 12 L12 5.4 A6.6 6.6 0 0 1 17.8 15.4 Z" fill="currentColor" stroke="none" opacity=".75" /></svg>
+  );
+  if (kind === "bar") return horizontal ? (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="4" x2="4" y2="20" /><rect x="7" y="6" width="9" height="3" fill="currentColor" stroke="none" /><rect x="7" y="11" width="14" height="3" fill="currentColor" stroke="none" /><rect x="7" y="16" width="6" height="3" fill="currentColor" stroke="none" /></svg>
+  ) : (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="20" x2="21" y2="20" /><rect x="6" y="12" width="3" height="8" fill="currentColor" stroke="none" /><rect x="11" y="7" width="3" height="13" fill="currentColor" stroke="none" /><rect x="16" y="10" width="3" height="10" fill="currentColor" stroke="none" /></svg>
+  );
+  return null;
+}
+
 /* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选） */
 const FEATURE_GROUPS = [
   {
@@ -846,10 +868,18 @@ export default function App() {
   const [chartGrouping, setChartGrouping] = useState<"clustered" | "stacked" | "percentStacked" | "standard">("clustered");
   const [chartHorizontal, setChartHorizontal] = useState(false);
   const [chartTitle, setChartTitle] = useState("图表");
+  const [chartSubtitle, setChartSubtitle] = useState("");
   const [editingChartId, setEditingChartId] = useState<string | null>(null);
   const [chartPalette, setChartPalette] = useState<keyof typeof CHART_PALETTES>("office");
-  const [chartLegend, setChartLegend] = useState<"right" | "bottom" | "top" | "none">("right");
+  const [chartLegend, setChartLegend] = useState<"top" | "bottom" | "right" | "leftTop" | "rightTop" | "none">("right");
+  const [chartLegendInside, setChartLegendInside] = useState(false);
   const [chartDataLabels, setChartDataLabels] = useState(false);
+  const [chartDataLabelPos, setChartDataLabelPos] = useState<"center" | "top">("top");
+  const [chartLabelDecimals, setChartLabelDecimals] = useState(0);
+  const [chartLabelFormat, setChartLabelFormat] = useState<ChartValueFormat>("raw");
+  const [chartAxisFormat, setChartAxisFormat] = useState<ChartValueFormat>("raw");
+  const [chartAxisDecimals, setChartAxisDecimals] = useState(0);
+  const [chartSecondaryAxis, setChartSecondaryAxis] = useState(false);
   const [chartAxisX, setChartAxisX] = useState("");
   const [chartAxisY, setChartAxisY] = useState("");
   const [chartRangeText, setChartRangeText] = useState("");
@@ -882,6 +912,7 @@ export default function App() {
       const sel = all.filter((s) => sheetSel.includes(idOf(s)));
       if (!sel.length) return showToast("请先勾选工作表");
       if (action === "delete") {
+        if (!window.confirm(`确定删除选中的 ${sel.length} 个工作表吗？此操作不可撤销。`)) return;
         if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
         const visibleSel = sel.filter((s) => !hiddenOf(s));
         const visibleAll = all.filter((s) => !hiddenOf(s));
@@ -2657,6 +2688,16 @@ export default function App() {
     }
   };
 
+  const chartStyle = (): ChartStyle => ({
+    palette: chartPalette, colors: CHART_PALETTES[chartPalette],
+    legend: chartLegend, legendInside: chartLegendInside,
+    dataLabels: chartDataLabels, dataLabelPosition: chartDataLabelPos,
+    dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
+    axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
+    axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
+    subtitle: chartSubtitle.trim() || undefined,
+  });
+
   const readChartFields = (text: string, sourceName?: string) => {
     const rg = parseA1Range(text);
     if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
@@ -2713,9 +2754,10 @@ export default function App() {
         categoryCol: chartCategoryCol,
         valueCols: chartValueCols,
         aggregate: chartAggregate,
+        secondaryAxis: chartKind === "combo" && chartSecondaryAxis,
       });
       if (!model) { showToast("请至少选择一个数值系列列"); return; }
-      model.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
+      model.style = chartStyle();
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
         const old = list.find((c) => c.id === editingChartId);
@@ -2723,6 +2765,7 @@ export default function App() {
         const updated = {
           ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
           grouping: model.grouping, series: model.series, range: model.range, style: model.style,
+          secondaryAxis: model.secondaryAxis,
           sourceSheetName: model.sourceSheetName, sheetId: old.sheetId, sheetName: old.sheetName, anchor: old.anchor,
           edited: old.source === "imported" ? true : old.edited,
         };
@@ -2766,9 +2809,17 @@ export default function App() {
     setChartGrouping("clustered");
     setChartHorizontal(false);
     setChartTitle("图表");
+    setChartSubtitle("");
     setChartPalette("office");
     setChartLegend("right");
+    setChartLegendInside(false);
     setChartDataLabels(false);
+    setChartDataLabelPos("top");
+    setChartLabelDecimals(0);
+    setChartLabelFormat("raw");
+    setChartAxisFormat("raw");
+    setChartAxisDecimals(0);
+    setChartSecondaryAxis(false);
     setChartAxisX("");
     setChartAxisY("");
     setChartRangeText("");
@@ -2794,9 +2845,17 @@ export default function App() {
     setChartGrouping(chart.grouping === "standard" ? "clustered" : chart.grouping || "clustered");
     setChartHorizontal(!!chart.horizontal);
     setChartTitle(chart.title || "图表");
+    setChartSubtitle(chart.style?.subtitle ?? "");
     setChartPalette((chart.style?.palette as any) ?? "office");
-    setChartLegend(chart.style?.legend ?? "right");
+    setChartLegend((chart.style?.legend as any) ?? "right");
+    setChartLegendInside(!!chart.style?.legendInside);
     setChartDataLabels(!!chart.style?.dataLabels);
+    setChartDataLabelPos(chart.style?.dataLabelPosition ?? "top");
+    setChartLabelDecimals(Number(chart.style?.dataLabelDecimals ?? 0));
+    setChartLabelFormat(chart.style?.dataLabelFormat ?? "raw");
+    setChartAxisFormat(chart.style?.axisFormat ?? "raw");
+    setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 0));
+    setChartSecondaryAxis(!!chart.secondaryAxis);
     setChartAggregate(!!chart.aggregate);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
@@ -2992,9 +3051,10 @@ export default function App() {
         categoryCol: chartCategoryCol,
         valueCols: chartValueCols,
         aggregate: chartAggregate,
+        secondaryAxis: chartKind === "combo" && chartSecondaryAxis,
       });
       if (m) {
-        m.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
+        m.style = chartStyle();
         chartPreviewModel = m;
       }
     } catch { /* ignore */ }
@@ -3268,6 +3328,7 @@ export default function App() {
           setChartVersion((v) => v + 1);
           markUserEdited();
         }} onDelete={(id) => {
+          if (!window.confirm("确定删除这个图表吗？此操作不可撤销。")) return;
           chartsRef.current[activeKey] = (chartsRef.current[activeKey] ?? []).filter((c) => c.id !== id);
           setChartVersion((v) => v + 1);
           markUserEdited();
@@ -3527,8 +3588,11 @@ export default function App() {
             <div className="modal-hint">先确认数据范围，再手动选择分类轴（行）和数值系列（列）；右侧实时预览。首行文本自动作为系列名。</div>
             <div className="chart-config-layout">
               <div className="chart-config-left">
+                <div className="chart-section-title first">标题与数据</div>
                 <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
                   onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
+                <input className="input chart-title-input chart-subtitle-input" value={chartSubtitle}
+                  onChange={(e) => setChartSubtitle(e.target.value)} placeholder="副标题（可选，默认空白）" />
                 <div className="chart-range-row">
                   <span className="chart-option-label">数据范围</span>
                   <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
@@ -3574,6 +3638,8 @@ export default function App() {
                     放入单独 Sheet（图表、图表_1…）
                   </label>
                 )}
+
+                <div className="chart-section-title">图表类型</div>
                 <div className="chart-kind-grid">
                   {([
                     ["bar", "柱状图", false],
@@ -3585,11 +3651,12 @@ export default function App() {
                   ] as const).map(([k, label, h]) => (
                     <button key={label}
                       className={"chart-kind-btn" + (chartKind === k && chartHorizontal === h ? " on" : "")}
+                      title={label} aria-label={label}
                       onClick={() => {
                         setChartKind(k);
                         setChartHorizontal(h);
                         setChartGrouping(k === "line" ? "standard" : "clustered");
-                      }}>{label}</button>
+                      }}><ChartTypeGlyph kind={k} horizontal={h} /></button>
                   ))}
                 </div>
                 {(chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo") && (
@@ -3607,6 +3674,63 @@ export default function App() {
                     横向条形图
                   </label>
                 )}
+                {chartKind === "combo" && (
+                  <label className="chart-check">
+                    <input type="checkbox" checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
+                    折线使用次坐标轴
+                  </label>
+                )}
+
+                <div className="chart-section-title">数据标签</div>
+                <label className="chart-check">
+                  <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
+                  显示数据标签
+                </label>
+                <div className="chart-option-row">
+                  <span className="chart-option-label">位置</span>
+                  {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                    <button key={k} className={"seg-btn" + (chartDataLabelPos === k ? " on" : "")} onClick={() => setChartDataLabelPos(k)}>{label}</button>
+                  ))}
+                </div>
+                <div className="chart-option-row">
+                  <span className="chart-option-label">数值格式</span>
+                  <select className="unit-select" value={chartLabelFormat} onChange={(e) => setChartLabelFormat(e.target.value as ChartValueFormat)}>
+                    <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                  </select>
+                  <span className="chart-option-label">小数位</span>
+                  <input className="input chart-num-input" type="number" min={0} max={4} value={chartLabelDecimals}
+                    onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                </div>
+
+                <div className="chart-section-title">坐标轴</div>
+                <div className="chart-axis-row">
+                  <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
+                  <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
+                </div>
+                <div className="chart-option-row">
+                  <span className="chart-option-label">数值格式</span>
+                  <select className="unit-select" value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
+                    <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                  </select>
+                  <span className="chart-option-label">小数位</span>
+                  <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
+                    onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                </div>
+                <div className="chart-field-hint">轴标题居中显示，坐标轴默认加粗。</div>
+
+                <div className="chart-section-title">图例与配色</div>
+                <div className="chart-option-row">
+                  <span className="chart-option-label">位置</span>
+                  {([["top", "上"], ["bottom", "下"], ["right", "右"], ["leftTop", "左上"], ["rightTop", "右上"], ["none", "无"]] as const).map(([k, label]) => (
+                    <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
+                  ))}
+                </div>
+                <div className="chart-option-row">
+                  <span className="chart-option-label">图例在</span>
+                  {([[true, "图表内"], [false, "图表外"]] as const).map(([k, label]) => (
+                    <button key={label} className={"seg-btn" + (chartLegendInside === k ? " on" : "")} onClick={() => setChartLegendInside(k)}>{label}</button>
+                  ))}
+                </div>
                 <div className="chart-option-row">
                   <span className="chart-option-label">配色</span>
                   {Object.keys(CHART_PALETTES).map((k) => (
@@ -3614,20 +3738,6 @@ export default function App() {
                       {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
                     </button>
                   ))}
-                </div>
-                <div className="chart-option-row">
-                  <span className="chart-option-label">图例</span>
-                  {([["right", "右"], ["bottom", "下"], ["top", "上"], ["none", "无"]] as const).map(([k, label]) => (
-                    <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
-                  ))}
-                </div>
-                <label className="chart-check">
-                  <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
-                  显示数据标签
-                </label>
-                <div className="chart-axis-row">
-                  <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
-                  <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
                 </div>
               </div>
               <div className="chart-config-right">

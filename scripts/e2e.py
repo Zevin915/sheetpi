@@ -1355,8 +1355,13 @@ try:
       await new Promise(r => setTimeout(r, 800));
       out.shown = [wb.getSheetByName('管理A')?.getHiddenState?.(), wb.getSheetByName('管理B')?.getHiddenState?.()];
       pick();
+      const origConfirm = window.confirm;
+      let confirmAsked = 0;
+      window.confirm = () => { confirmAsked++; return true; };
       [...document.querySelectorAll('.sheet-mgr-actions button')].find(b => b.textContent === '删除选中')?.click();
       await new Promise(r => setTimeout(r, 800));
+      window.confirm = origConfirm;
+      out.confirmAsked = confirmAsked;
       out.sheets = wb.getSheets().map(s => s.getSheetName());
       document.querySelector('.popover') && document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       return out;
@@ -1366,6 +1371,7 @@ try:
     check("隐藏" in (r.get("tags") or []), f"隐藏标记: {r.get('tags')}")
     check(set(r.get("snapHidden") or []) >= {"管理A", "管理B"}, f"隐藏状态写入快照: {r.get('snapHidden')}")
     check(r.get("shown") == [0, 0], f"批量取消隐藏: {r.get('shown')}")
+    check(r.get("confirmAsked") == 1, f"批量删除确认弹窗: {r.get('confirmAsked')}")
     check("管理A" not in (r.get("sheets") or []) and "管理B" not in (r.get("sheets") or []), f"批量删除: {r.get('sheets')}")
 
     # 15.27 工作表弹层内部滚动：列表可滚、弹层不消失、页面不跟着滚

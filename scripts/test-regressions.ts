@@ -180,14 +180,17 @@ async function testChartStyleEdit() {
   m.title = "样式图";
   m.kind = "line";
   m.series.forEach((x: any) => { x.type = "line"; });
-  m.style = { palette: "warm", colors: ["#E76F51", "#F4A261"], legend: "bottom", dataLabels: true, axisX: "月份", axisY: "金额" };
+  m.style = { palette: "warm", colors: ["#E76F51", "#F4A261"], legend: "leftTop", legendInside: true, dataLabels: true, dataLabelPosition: "center", dataLabelDecimals: 1, dataLabelFormat: "wan", subtitle: "副标题", axisX: "月份", axisY: "金额", axisFormat: "percent", axisDecimals: 2 };
   m.edited = true;
   const out = await snapshotToXlsx(snap);
   const back: any = await xlsxToSnapshot(out);
   const first = back.__charts?.[0];
   assert(first?.title === "样式图" && first?.kind === "line", "导入图表编辑类型/标题");
-  assert(first?.style?.colors?.[0] === "#E76F51" && first?.style?.legend === "bottom", "导入图表编辑配色/图例");
+  assert(first?.style?.colors?.[0] === "#E76F51" && first?.style?.legend === "leftTop", "导入图表编辑配色/图例");
   assert(first?.style?.dataLabels === true && first?.style?.axisX === "月份", "图表数据标签/轴标题");
+  assert(first?.style?.subtitle === "副标题" && first?.style?.legend === "leftTop" && first?.style?.legendInside === true, "图表副标题/图例位置");
+  assert(first?.style?.dataLabelPosition === "center" && first?.style?.dataLabelDecimals === 1 && first?.style?.axisDecimals === 2, "图表标签位置/小数位");
+  assert(first?.style?.dataLabelFormat === "wan" && first?.style?.axisFormat === "percent", "图表数值格式扩展保留");
 }
 
 async function testChartSheet() {
