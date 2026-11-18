@@ -8,6 +8,7 @@
 - [DESIGN-SPEC.md](../../DESIGN-SPEC.md) — 设计规格 v2.4
 - [进度记录.md](../../进度记录.md) — 2026-11-18 最新进度与测试状态
 - [下一步计划.md](../../下一步计划.md) — 百万行/帮助/AI/SQLite/透视规划
+- [DeepSeek-API调研.md](../../DeepSeek-API调研.md) — DeepSeek API/缓存/密钥独立调研
 
 ## 历史文件
 

@@ -38,7 +38,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 
 - 百万行/多工作簿压测与稳定性基线
 - 帮助中心（? 按钮）、带索引的功能文档、帮助模式
-- DeepSeek 只读助手 → 带确认/撤销的写入 Agent
+- DeepSeek 只读助手 → 带确认/撤销的写入 Agent（调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)）
 - SQLite/DuckDB 本地数据缓存与百万行窗口预览
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 
@@ -103,7 +103,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 - CSV 只支持单表写回；多表时请另存为 xlsx
 - 深色主题通过 Univer `darkBlueTheme` 同步画布；四季主题画布保持默认
 - 格式刷已补数字格式/换行/四边一致边框；混合边框不复制
-- 无透视表 / 协同 / 打印 / 宏；AI 助手、桌面版列为未来项
+- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetX 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手、桌面版列为未来项
 - 会话恢复最多 5 个标签，超出部分会提示不会保存；清除站点数据会丢失恢复记录
 - 标签切换用快照重载，撤销栈不跨文档保留
 
