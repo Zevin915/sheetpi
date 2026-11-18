@@ -3761,6 +3761,7 @@ export default function App() {
                   ))}
                 </div>
 
+                {chartTab === "data" && (
                 <div className="chart-fixed-data">
                   <div className="chart-range-row">
                     <span className="chart-option-label">数据范围</span>
@@ -3783,6 +3784,7 @@ export default function App() {
                     )}
                   </div>
                 </div>
+                )}
 
                 <div className="chart-scroll-body">
                 {chartTab === "data" && (
@@ -3845,6 +3847,8 @@ export default function App() {
 
                 {chartTab === "labels" && (
                   <div className="chart-tab-panel">
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">数据标签</div>
                     <label className="chart-check">
                       <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
                       显示数据标签
@@ -3864,11 +3868,14 @@ export default function App() {
                       <input className="input chart-num-input" type="number" min={0} max={4} value={chartLabelDecimals}
                         onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
+                    </div>
                   </div>
                 )}
 
                 {chartTab === "axes" && (
                   <div className="chart-tab-panel">
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">轴标题</div>
                     <div className="chart-labeled-row">
                       <span>横轴标题</span>
                       <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="可选" />
@@ -3883,6 +3890,9 @@ export default function App() {
                         <input className="input" value={chartAxisY2} onChange={(e) => setChartAxisY2(e.target.value)} placeholder="可选，次坐标轴" />
                       </div>
                     )}
+                    </div>
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">刻度与数值</div>
                     <div className="chart-compact-row">
                       <span className="chart-option-label">格式</span>
                       <select className="unit-select" value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
@@ -3893,7 +3903,7 @@ export default function App() {
                         onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
                     {chartKind === "combo" && (
-                      <div className="chart-field-hint" style={{ marginTop: 0 }}>主轴/次轴在「数据 → 组合图系列角色」里按系列选择。</div>
+                      <div className="chart-field-hint" style={{ marginTop: 0 }}>主轴/次轴在「数据 → 组合图主次轴」中切换。</div>
                     )}
                     {chartKind === "combo" && chartValueCols.length > 1 && (
                       <div className="chart-compact-row">
@@ -3917,6 +3927,7 @@ export default function App() {
                       </label>
                     </div>
                     <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。</div>
+                    </div>
                   </div>
                 )}
 
@@ -3924,6 +3935,8 @@ export default function App() {
                   <div className="chart-tab-panel">
                     {chartKind === "heatmap" && <div className="chart-field-hint" style={{ marginTop: 0 }}>热力图用底部色阶表示数值，图例位置不适用。</div>}
                     {chartKind === "bubble" && <div className="chart-field-hint" style={{ marginTop: 0 }}>气泡图为单系列，图例自动隐藏。</div>}
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">图例位置</div>
                     <div className="chart-compact-row">
                       <span className="chart-option-label">位置</span>
                       {([["top", "上"], ["bottom", "下"], ["right", "右"], ["leftTop", "左上"], ["rightTop", "右上"], ["none", "无"]] as const).map(([k, label]) => (
@@ -3936,13 +3949,18 @@ export default function App() {
                         <button key={label} className={"seg-btn" + (chartLegendInside === k ? " on" : "")} onClick={() => setChartLegendInside(k)}>{label}</button>
                       ))}
                     </div>
-                    <div className="chart-compact-row">
-                      <span className="chart-option-label">配色</span>
-                      {Object.keys(CHART_PALETTES).map((k) => (
-                        <button key={k} className={"seg-btn" + (chartPalette === k ? " on" : "")} onClick={() => setChartPalette(k as any)}>
-                          {({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}
-                        </button>
-                      ))}
+                    </div>
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">配色</div>
+                      <div className="chart-palette-grid">
+                        {Object.entries(CHART_PALETTES).map(([k, colors]) => (
+                          <button key={k} className={"chart-palette-item" + (chartPalette === k ? " on" : "")}
+                            onClick={() => setChartPalette(k as any)}>
+                            <span className="chart-palette-swatch" style={{ background: `linear-gradient(90deg, ${colors[0]} 0 34%, ${colors[1] ?? colors[0]} 34% 67%, ${colors[2] ?? colors[0]} 67%)` }} />
+                            <span>{({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}
