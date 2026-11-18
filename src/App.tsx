@@ -920,7 +920,7 @@ export default function App() {
   const [chartFields, setChartFields] = useState<ChartField[]>([]);
   const [chartCategoryCol, setChartCategoryCol] = useState<number | null>(null);
   const [chartValueCols, setChartValueCols] = useState<number[]>([]);
-  const [chartAggregate, setChartAggregate] = useState(false);
+  const [chartAggregate, setChartAggregate] = useState(true);
   const [chartSeparateSheet, setChartSeparateSheet] = useState(false);
   const [chartSourceSheetName, setChartSourceSheetName] = useState("");
   const [activeKey, setActiveKey] = useState(firstDoc.key);
@@ -2787,15 +2787,15 @@ export default function App() {
     }
   };
 
-  const expandChartRange = () => {
+  const computeExpandedChartRange = (): string | null => {
     try {
       const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
       const sel = sheet?.getSelection?.()?.getActiveRange?.();
       const data = sheet?.getDataRange?.();
-      if (!sel || !data) { showToast("当前没有可扩展的数据"); return; }
+      if (!sel || !data) return null;
       const values: any[][] = data.getValues?.() ?? [];
       const rows = values.length, cols = values[0]?.length ?? 0;
-      if (!rows || !cols) { showToast("当前没有可扩展的数据"); return; }
+      if (!rows || !cols) return null;
       const dr = data.getRow?.() ?? 0, dc = data.getColumn?.() ?? 0;
       const empty = (v: any) => v === null || v === undefined || String(v).trim() === "";
       const anyInRow = (r: number, c0: number, c1: number) => {
@@ -2810,7 +2810,6 @@ export default function App() {
       let c0 = Math.max(0, sel.getColumn() - dc);
       let r1 = Math.min(rows - 1, r0 + Math.max(1, sel.getHeight?.() ?? 1) - 1);
       let c1 = Math.min(cols - 1, c0 + Math.max(1, sel.getWidth?.() ?? 1) - 1);
-      // 选区完全在数据区外时，直接取整个已用区域
       if (!anyInRow(r0, c0, c1) && !anyInCol(c0, r0, r1)) { r0 = 0; c0 = 0; r1 = rows - 1; c1 = cols - 1; }
       let changed = true;
       while (changed) {
@@ -2820,13 +2819,20 @@ export default function App() {
         if (c0 > 0 && anyInCol(c0 - 1, r0, r1)) { c0--; changed = true; }
         if (c1 < cols - 1 && anyInCol(c1 + 1, r0, r1)) { c1++; changed = true; }
       }
-      const text = `${colLetter(dc + c0)}${dr + r0 + 1}:${colLetter(dc + c1)}${dr + r1 + 1}`;
-      readChartFields(text, undefined, false);
-      showToast(`数据范围已扩展为 ${text}，请选择分类轴和数值列`);
-    } catch {
-      showToast("扩展数据范围失败");
-    }
+      return `${colLetter(dc + c0)}${dr + r0 + 1}:${colLetter(dc + c1)}${dr + r1 + 1}`;
+    } catch { return null; }
   };
+
+  const expandChartRange = () => {
+    const text = computeExpandedChartRange();
+    if (!text) { showToast("当前没有可扩展的数据"); return; }
+    readChartFields(text, undefined, false);
+    setChartCategoryCol(null);
+    setChartValueCols([]);
+    setChartComboSwap(false);
+    showToast(`数据范围已扩展为 ${text}，请选择分类轴和数值系列`);
+  };
+
 
   const insertChart = () => {
     try {
@@ -2850,7 +2856,7 @@ export default function App() {
         secondaryAxis: chartKind === "combo" && chartValueCols.length > 1,
         comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
       });
-      if (!model) { showToast("请至少选择一个数值系列列"); return; }
+      if (!model) { showToast("请至少选择一个数值系列"); return; }
       model.style = chartStyle();
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
@@ -2928,13 +2934,16 @@ export default function App() {
     setChartFields([]);
     setChartCategoryCol(null);
     setChartValueCols([]);
-    setChartAggregate(false);
+    setChartAggregate(true);
     setChartSeparateSheet(false);
     try {
       setChartSourceSheetName(sheet.getSheetName?.() ?? "");
       const vals = rng.getValues?.() ?? [];
       const rows = vals.length, cols = vals[0]?.length ?? 1;
-      const text = `${colLetter(rng.getColumn())}${rng.getRow() + 1}:${colLetter(rng.getColumn() + cols - 1)}${rng.getRow() + rows}`;
+      let text = `${colLetter(rng.getColumn())}${rng.getRow() + 1}:${colLetter(rng.getColumn() + cols - 1)}${rng.getRow() + rows}`;
+      if ((rng.getHeight?.() ?? rows) === 1 && (rng.getWidth?.() ?? cols) === 1) {
+        text = computeExpandedChartRange() ?? text;
+      }
       readChartFields(text);
     } catch { /* ignore */ }
     setShowChart(true);
@@ -3702,7 +3711,7 @@ export default function App() {
         <div className="modal-mask" onClick={() => { setShowChart(false); setEditingChartId(null); }}>
           <div className="modal chart-modal chart-modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">{editingChartId ? "编辑图表" : "插入图表"}</div>
-            <div className="modal-hint">先确认数据范围，再手动选择分类轴（行）和数值系列（列）；右侧实时预览。首行文本自动作为系列名。</div>
+            <div className="modal-hint">先确认数据范围，再手动选择分类轴（单选）和数值系列（可多选）；右侧实时预览。首行文本自动作为系列名。</div>
             <div className="chart-config-layout">
               <div className="chart-config-left">
                 <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
@@ -3790,11 +3799,11 @@ export default function App() {
                 {chartTab === "data" && (
                   <div className="chart-tab-panel">
                     <div className="chart-field-section">
-                      <div className="field-cloud-title">分类轴（行，单选）</div>
+                      <div className="field-cloud-title">分类轴（单选）</div>
                       <div className="chart-field-chips">
                         {chartFields.length === 0 && <span className="assign-empty">先读取数据范围</span>}
                         {chartFields.map((f, i) => (
-                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartCategoryCol === i ? " on" : "")}
+                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : " txt") + (chartCategoryCol === i ? " on" : "")}
                             title={f.name}
                             onClick={() => { setChartCategoryCol(i); setChartValueCols((p) => p.filter((x) => x !== i)); }}>
                             {f.name}
@@ -3803,10 +3812,10 @@ export default function App() {
                       </div>
                     </div>
                     <div className="chart-field-section">
-                      <div className="field-cloud-title">数值系列（列，可多选）</div>
+                      <div className="field-cloud-title">数值系列（可多选）</div>
                       <div className="chart-field-chips">
                         {chartFields.map((f, i) => (
-                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
+                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : " txt") + (chartValueCols.includes(i) ? " on" : "")}
                             title={f.name}
                             onClick={() => {
                               if (chartKind === "combo" && !chartValueCols.includes(i) && chartValueCols.length >= 2) {
@@ -3822,9 +3831,12 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-                      <div className="chart-field-hint">虚线边框=数值列；圆环图取第一个系列。</div>
-                      {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值列作 Y 轴，第二个数值列作气泡大小。</div>}
-                      <div className="chart-field-hint">数值列自动求和；字符/分类列自动按非空计数（选中后会自动开启聚合）。</div>
+                      <div className="chart-field-hint">虚线框为数值字段；圆环图只取第一个系列。</div>
+                      {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值字段作 Y 轴，第二个数值字段作气泡大小。</div>}
+                      <div className="chart-field-type-legend">
+                        <span className="type-dot txt" /> 文本型（默认计数）
+                        <span className="type-dot num" /> 数值型（默认求和）
+                      </div>
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-field-section">
@@ -3833,10 +3845,13 @@ export default function App() {
                           <span className="assign-empty">请选择 2 个数值系列：主轴柱状，次轴折线</span>
                         ) : (
                           <div className="chart-combo-summary">
-                            <span>主轴：{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
-                            <IconArrowsExchange size={13} />
-                            <span>次轴：{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
-                            <button className="chart-swap-btn" onClick={() => setChartComboSwap((v) => !v)}>切换主次轴</button>
+                            <div className="chart-combo-lines">
+                              <span>主轴：{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
+                              <span>次轴：{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
+                            </div>
+                            <button className="chart-swap-btn" onClick={() => setChartComboSwap((v) => !v)}>
+                              <IconArrowsExchange size={12} /> 切换主次轴
+                            </button>
                           </div>
                         )}
                         <div className="chart-field-hint">组合图最多 2 个数值系列；主轴固定柱状，次轴固定折线。</div>
