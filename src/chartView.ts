@@ -57,7 +57,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   const palette = style.colors?.length ? style.colors : PALETTE;
   const legendPos = style.legend ?? "right";
   const legendNameLen = Math.max(1, ...model.series.map((x, i) => String(style.seriesNames?.[i] ?? x.name ?? "").length));
-  const legendWidth = Math.min(170, 30 + legendNameLen * 6);
+  const legendWidth = Math.min(186, 30 + legendNameLen * 6 + (style.legendBorder ? 16 : 0));
   const legend: any = {
     show: legendPos !== "none", type: "scroll",
     textStyle: { fontSize: 10, color: textColor },
@@ -81,8 +81,25 @@ export function chartOption(model: ChartModel, dark = false): any {
     animation: false, color: palette, title, textStyle: { color: textColor },
     tooltip: { trigger: "axis" as const, textStyle: { color: textColor } },
   };
-  const labelFormatter = (p: any) => formatValue(p.value, style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 0);
   const axisFormatter = (v: any) => formatValue(v, style.axisFormat ?? "raw", style.axisDecimals ?? 0);
+  // 组合图按柱状/折线分别取标签配置；其他图沿用全局设置
+  const seriesLabelConfig = (s: any) => {
+    const isLine = s.type === "line";
+    const combo = model.kind === "combo";
+    const show = combo
+      ? (isLine ? (style.lineDataLabels ?? style.dataLabels) : (style.barDataLabels ?? style.dataLabels))
+      : style.dataLabels;
+    const pos = combo
+      ? (isLine ? style.lineDataLabelPosition : style.barDataLabelPosition) ?? style.dataLabelPosition ?? "top"
+      : style.dataLabelPosition ?? "top";
+    const decimals = combo
+      ? (isLine ? style.lineDataLabelDecimals : style.barDataLabelDecimals) ?? style.dataLabelDecimals ?? 0
+      : style.dataLabelDecimals ?? 0;
+    const fmt = combo
+      ? (isLine ? style.lineDataLabelFormat : style.barDataLabelFormat) ?? style.dataLabelFormat ?? "raw"
+      : style.dataLabelFormat ?? "raw";
+    return { show: !!show, pos, decimals, fmt };
+  };
 
   if (model.kind === "pie" || model.kind === "doughnut") {
     const s = model.series[0];
@@ -251,11 +268,14 @@ export function chartOption(model: ChartModel, dark = false): any {
     areaStyle: model.kind === "area" ? { opacity: 0.25 } : undefined,
     smooth: false, symbol: "circle", symbolSize: 5, barMaxWidth: 42,
     yAxisIndex: (s.axis === "secondary" || (!hasExplicitAxis && secondary && s.type === "line")) ? 1 : 0,
-    label: style.dataLabels ? {
-      show: true, fontSize: 9,
-      position: style.dataLabelPosition === "center" ? "inside" : "top",
-      formatter: labelFormatter,
-    } : undefined,
+    label: (() => {
+      const cfg = seriesLabelConfig(s);
+      return cfg.show ? {
+        show: true, fontSize: 9,
+        position: cfg.pos === "center" ? "inside" : "top",
+        formatter: (p: any) => formatValue(p.value, cfg.fmt, cfg.decimals),
+      } : undefined;
+    })(),
     emphasis: { focus: "series" },
   }));
   const allNums = seriesData.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);

@@ -948,6 +948,14 @@ export default function App() {
   const [chartDataLabelPos, setChartDataLabelPos] = useState<"center" | "top">("top");
   const [chartLabelDecimals, setChartLabelDecimals] = useState(0);
   const [chartLabelFormat, setChartLabelFormat] = useState<ChartValueFormat>("raw");
+  const [chartBarDataLabels, setChartBarDataLabels] = useState(false);
+  const [chartBarLabelPos, setChartBarLabelPos] = useState<"center" | "top">("top");
+  const [chartBarLabelDecimals, setChartBarLabelDecimals] = useState(0);
+  const [chartBarLabelFormat, setChartBarLabelFormat] = useState<ChartValueFormat>("raw");
+  const [chartLineDataLabels, setChartLineDataLabels] = useState(false);
+  const [chartLineLabelPos, setChartLineLabelPos] = useState<"center" | "top">("top");
+  const [chartLineLabelDecimals, setChartLineLabelDecimals] = useState(0);
+  const [chartLineLabelFormat, setChartLineLabelFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisFormat, setChartAxisFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisDecimals, setChartAxisDecimals] = useState(0);
   const [chartAxis2Format, setChartAxis2Format] = useState<ChartValueFormat>("raw");
@@ -2796,6 +2804,10 @@ export default function App() {
     legendBorder: chartLegendBorder,
     dataLabels: chartDataLabels, dataLabelPosition: chartDataLabelPos,
     dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
+    barDataLabels: chartBarDataLabels, barDataLabelPosition: chartBarLabelPos,
+    barDataLabelDecimals: chartBarLabelDecimals, barDataLabelFormat: chartBarLabelFormat,
+    lineDataLabels: chartLineDataLabels, lineDataLabelPosition: chartLineLabelPos,
+    lineDataLabelDecimals: chartLineLabelDecimals, lineDataLabelFormat: chartLineLabelFormat,
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
     axis2Format: chartAxis2Format, axis2Decimals: chartAxis2Decimals,
     showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY, showAxisY2Values: chartShowAxisY2,
@@ -3022,6 +3034,14 @@ export default function App() {
     setChartDataLabelPos("top");
     setChartLabelDecimals(0);
     setChartLabelFormat("raw");
+    setChartBarDataLabels(false);
+    setChartBarLabelPos("top");
+    setChartBarLabelDecimals(0);
+    setChartBarLabelFormat("raw");
+    setChartLineDataLabels(false);
+    setChartLineLabelPos("top");
+    setChartLineLabelDecimals(0);
+    setChartLineLabelFormat("raw");
     setChartAxisFormat("raw");
     setChartAxisDecimals(0);
     setChartAxis2Format("raw");
@@ -3073,6 +3093,14 @@ export default function App() {
     setChartDataLabelPos(chart.style?.dataLabelPosition ?? "top");
     setChartLabelDecimals(Number(chart.style?.dataLabelDecimals ?? 0));
     setChartLabelFormat(chart.style?.dataLabelFormat ?? "raw");
+    setChartBarDataLabels(!!(chart.style?.barDataLabels ?? chart.style?.dataLabels));
+    setChartBarLabelPos(chart.style?.barDataLabelPosition ?? chart.style?.dataLabelPosition ?? "top");
+    setChartBarLabelDecimals(Number(chart.style?.barDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 0));
+    setChartBarLabelFormat(chart.style?.barDataLabelFormat ?? chart.style?.dataLabelFormat ?? "raw");
+    setChartLineDataLabels(!!(chart.style?.lineDataLabels ?? chart.style?.dataLabels));
+    setChartLineLabelPos(chart.style?.lineDataLabelPosition ?? chart.style?.dataLabelPosition ?? "top");
+    setChartLineLabelDecimals(Number(chart.style?.lineDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 0));
+    setChartLineLabelFormat(chart.style?.lineDataLabelFormat ?? chart.style?.dataLabelFormat ?? "raw");
     setChartAxisFormat(chart.style?.axisFormat ?? "raw");
     setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 0));
     setChartAxis2Format(chart.style?.axis2Format ?? "raw");
@@ -4036,6 +4064,55 @@ export default function App() {
 
                 {chartTab === "labels" && (
                   <div className="chart-tab-panel">
+                    {chartKind === "combo" ? (
+                      <>
+                        <div className="chart-option-card">
+                          <div className="chart-card-title">柱状系列标签</div>
+                          <label className="chart-check">
+                            <input type="checkbox" checked={chartBarDataLabels} onChange={(e) => setChartBarDataLabels(e.target.checked)} />
+                            显示柱状数据标签
+                          </label>
+                          <div className="chart-compact-row">
+                            <span className="chart-option-label">位置</span>
+                            {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                              <button key={k} className={"seg-btn" + (chartBarLabelPos === k ? " on" : "")} onClick={() => setChartBarLabelPos(k)}>{label}</button>
+                            ))}
+                          </div>
+                          <div className="chart-compact-row">
+                            <span className="chart-option-label">格式</span>
+                            <select className="unit-select" value={chartBarLabelFormat} onChange={(e) => setChartBarLabelFormat(e.target.value as ChartValueFormat)}>
+                              <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                            </select>
+                            <span className="chart-option-label">小数</span>
+                            <input className="input chart-num-input" type="number" min={0} max={4} value={chartBarLabelDecimals}
+                              onChange={(e) => setChartBarLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                          </div>
+                        </div>
+                        <div className="chart-option-card">
+                          <div className="chart-card-title">折线系列标签</div>
+                          <label className="chart-check">
+                            <input type="checkbox" checked={chartLineDataLabels} onChange={(e) => setChartLineDataLabels(e.target.checked)} />
+                            显示折线数据标签
+                          </label>
+                          <div className="chart-compact-row">
+                            <span className="chart-option-label">位置</span>
+                            {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                              <button key={k} className={"seg-btn" + (chartLineLabelPos === k ? " on" : "")} onClick={() => setChartLineLabelPos(k)}>{label}</button>
+                            ))}
+                          </div>
+                          <div className="chart-compact-row">
+                            <span className="chart-option-label">格式</span>
+                            <select className="unit-select" value={chartLineLabelFormat} onChange={(e) => setChartLineLabelFormat(e.target.value as ChartValueFormat)}>
+                              <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                            </select>
+                            <span className="chart-option-label">小数</span>
+                            <input className="input chart-num-input" type="number" min={0} max={4} value={chartLineLabelDecimals}
+                              onChange={(e) => setChartLineLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                          </div>
+                        </div>
+                        <div className="chart-field-hint" style={{ marginTop: 0 }}>组合图的柱状与折线标签分别生效。</div>
+                      </>
+                    ) : (
                     <div className="chart-option-card">
                       <div className="chart-card-title">数据标签</div>
                     <label className="chart-check">
@@ -4058,6 +4135,7 @@ export default function App() {
                         onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
                     </div>
+                    )}
                     {chartPreviewModel?.series?.length > 0 && (
                       <div className="chart-option-card">
                         <div className="chart-card-title">图例标签</div>

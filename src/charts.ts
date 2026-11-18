@@ -25,6 +25,14 @@ export interface ChartStyle {
   dataLabelPosition?: "center" | "top";
   dataLabelDecimals?: number;
   dataLabelFormat?: ChartValueFormat;
+  barDataLabels?: boolean;
+  barDataLabelPosition?: "center" | "top";
+  barDataLabelDecimals?: number;
+  barDataLabelFormat?: ChartValueFormat;
+  lineDataLabels?: boolean;
+  lineDataLabelPosition?: "center" | "top";
+  lineDataLabelDecimals?: number;
+  lineDataLabelFormat?: ChartValueFormat;
   axisFormat?: ChartValueFormat;
   axisDecimals?: number;
   axis2Format?: ChartValueFormat;
