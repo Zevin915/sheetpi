@@ -38,7 +38,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 
 - 百万行/多工作簿压测与稳定性基线
 - 帮助中心（? 按钮）、带索引的功能文档、帮助模式
-- DeepSeek 只读助手 → 带确认/撤销的写入 Agent（调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)）
+- DeepSeek 完整 SheetX 操作 Agent（只读是安全起步；写操作带确认/撤销；调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)）
 - SQLite/DuckDB 本地数据缓存与百万行窗口预览
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
