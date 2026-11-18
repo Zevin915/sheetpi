@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { initUniver, getAPI } from "./univer";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
@@ -1037,6 +1037,7 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false);
   const [backupOffer, setBackupOffer] = useState<{ name: string; ts: number } | null>(null);
   const [showSummary, setShowSummary] = useState(false);
+  const [summarySourceData, setSummarySourceData] = useState<any[][]>([]);
   const [addr, setAddr] = useState("A1");
   const [formulaText, setFormulaText] = useState("");
   const [formulaFocus, setFormulaFocus] = useState(false);
@@ -1056,6 +1057,19 @@ export default function App() {
     values: { field: number; agg: Agg }[];
     unit: "yuan" | "wan" | "yi"; decimals: number; split: boolean;
   }>({ rowFields: [0], colFields: [], values: [], unit: "yuan", decimals: 2, split: false });
+
+  const summaryColEstimate = useMemo(() => {
+    if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
+    const body = summarySourceData.slice(1);
+    const fields = sumCfg.colFields;
+    const seen = new Set<string>();
+    const val = (cell: any) => cell && typeof cell === "object" ? (cell.v ?? cell.text ?? "") : cell;
+    for (const row of body) {
+      seen.add(fields.map((f) => String(val(row[f]) ?? "")).join("\u0001"));
+      if (seen.size > 50) break;
+    }
+    return seen.size;
+  }, [showSummary, summarySourceData, sumCfg.colFields]);
 
   const has = (k: FeatureKey) => features[k] !== false;
   const toggleFeature = (k: FeatureKey) => {
@@ -3138,6 +3152,7 @@ export default function App() {
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
     setSummaryFieldsState(info.headers);
+    setSummarySourceData([]);
     let typeFlags: boolean[] = [];
     try {
       const api = getAPI() as any;
@@ -3145,6 +3160,7 @@ export default function App() {
       const sel = sheet.getSelection();
       const range = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       const values = range?.getValues?.();
+      if (Array.isArray(values)) setSummarySourceData(values);
       if (Array.isArray(values) && values.length > 1) {
         const body = values.slice(1);
         const isNumericCell = (v: any): boolean => {
@@ -3213,6 +3229,13 @@ export default function App() {
     try {
       if (!sumCfg.rowFields.length) { showToast("请先选择行字段"); return; }
       if (!sumCfg.values.length) { showToast("请至少选择一个值字段"); return; }
+      if (summaryColEstimate > 50) {
+        showToast("预计输出超过 50 列，生成会中止；请减少列字段");
+        return;
+      }
+      if (summaryColEstimate > 20) {
+        if (!window.confirm(`预计输出 ${summaryColEstimate} 列，可能选错了列字段。仍要生成吗？`)) return;
+      }
       const r: SummaryResult = buildSummary({
         rowFields: sumCfg.rowFields,
         colFields: sumCfg.colFields,
@@ -3555,6 +3578,12 @@ export default function App() {
           <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">生成汇总表</div>
             <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
+            {summaryColEstimate > 20 && (
+              <div className={"summary-count-warning" + (summaryColEstimate > 50 ? " danger" : "")}>
+                <strong>预计输出 {summaryColEstimate > 50 ? "超过 50" : summaryColEstimate} 列</strong>，列数较多，可能选错了列字段（例如把唯一编号、随机序列当成了分类字段）。
+                {summaryColEstimate > 50 ? " 超过 50 列会中止生成，请减少列字段。" : " 请确认是否继续。"}
+              </div>
+            )}
             <div className="pivot-preview">
               <div className="pv-corner">透视布局</div>
               <div className="pv-cell pv-col">
