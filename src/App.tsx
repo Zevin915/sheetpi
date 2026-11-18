@@ -2910,7 +2910,7 @@ export default function App() {
           clone.rawPath = undefined;
           clone.edited = undefined;
           clone.anchorMoved = undefined;
-          clone.anchor = { col: 2 + i * 6, row: chartRow, width: 480, height: 300 };
+          clone.anchor = { col: 1 + i * 6, row: chartRow, width: 480, height: 300 };
           if (!clone.range) clone.aggregate = true;
           clones.push(clone);
         });
