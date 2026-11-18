@@ -1264,7 +1264,6 @@ body { background: var(--bg); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
-.chart-icon { font-size: 15px; line-height: 1; }
 .chart-title-input { width: 100%; margin: 8px 0 12px; }
 .chart-kind-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
 .chart-kind-btn { height: 34px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 8px; cursor: pointer; font-size: 12px; }
