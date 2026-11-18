@@ -90,9 +90,9 @@ type HoverSpeed = "slow" | "normal" | "fast";
 const HOVER_DELAYS: Record<HoverSpeed, number> = { slow: 1200, normal: 760, fast: 320 };
 let hoverCloseDelay = HOVER_DELAYS.normal;
 
-function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true, anchorLeaveClose = true }: {
+function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true, anchorLeaveClose = true, closeOutside = false }: {
   anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
-  hoverClose?: boolean; anchorLeaveClose?: boolean;
+  hoverClose?: boolean; anchorLeaveClose?: boolean; closeOutside?: boolean;
 }) {
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -140,6 +140,22 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       if (hoverClose && anchorLeaveClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
     };
   }, [anchor, onClose, width, align, hoverClose, anchorLeaveClose]);
+
+  useEffect(() => {
+    if (!closeOutside || !anchor) return;
+    let timer = 0;
+    const onMove = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      const inside = !!t && (menuRef.current?.contains(t) || anchor.contains(t));
+      window.clearTimeout(timer);
+      if (!inside) timer = window.setTimeout(onClose, 520);
+    };
+    document.addEventListener("pointermove", onMove);
+    return () => {
+      document.removeEventListener("pointermove", onMove);
+      window.clearTimeout(timer);
+    };
+  }, [closeOutside, anchor, onClose]);
 
   // 渲染后、绘制前测量并翻转；同时限制高度，底部锚点菜单不能溢出视口
   useLayoutEffect(() => {
@@ -3591,7 +3607,13 @@ export default function App() {
 
             <div className="field-cloud">
               <div className="field-cloud-title">字段（点击选择角色）</div>
-              <div className="field-cloud-chips">
+              <div className="field-cloud-chips"
+                onPointerMove={(e) => {
+                  const el = (e.target as HTMLElement)?.closest?.(".field-chip-btn") as HTMLElement | null;
+                  const idx = Number(el?.dataset.fieldIndex);
+                  if (!el || !Number.isInteger(idx)) return;
+                  if (fieldMenu?.index !== idx) setFieldMenu({ anchor: el, index: idx });
+                }}>
                 {summaryFieldsState.map((h, i) => {
                   const isNum = typeOverrides[i] ?? !!summaryFieldTypes[i];
                   const v = sumCfg.values.find((x) => x.field === i);
@@ -3601,14 +3623,10 @@ export default function App() {
                     v ? `值·${AGG_LABEL[v.agg]}` : "",
                   ].filter(Boolean);
                   return (
-                    <button key={i}
+                    <button key={i} data-field-index={i}
                       className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
                       title={h || `第${i + 1}列`}
-                      onMouseEnter={(e) => {
-                        // 菜单已打开时不再被沿途经过的字段劫持，保证能移动到菜单里
-                        if (fieldMenu) return;
-                        setFieldMenu({ anchor: e.currentTarget, index: i });
-                      }}
+                      onMouseEnter={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}
                       onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
                       {h || `第${i + 1}列`}
                       {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
@@ -3651,7 +3669,7 @@ export default function App() {
       )}
 
       {fieldMenu && (
-        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170} anchorLeaveClose={false}>
+        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170} anchorLeaveClose={false} closeOutside>
           <div className="popover-title">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
           {([
             ["行字段", () => {
