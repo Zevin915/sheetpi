@@ -2521,6 +2521,12 @@ export default function App() {
     };
   }, []);
 
+  /* 切换配置标签时左栏回到顶部，避免沿用上一种布局的滚动位置 */
+  useEffect(() => {
+    const el = document.querySelector(".chart-config-left");
+    if (el) el.scrollTop = 0;
+  }, [chartTab, showChart]);
+
   /* 图标按钮 title 同步为 aria-label，改善读屏可达性（仅挂载时补一次） */
   useEffect(() => {
     document.querySelectorAll<HTMLElement>("button[title]").forEach((b) => {
@@ -3605,21 +3611,23 @@ export default function App() {
                       }}><ChartTypeGlyph kind={k} horizontal={h} /></button>
                   ))}
                 </div>
-                {(chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo") && (
-                  <div className="chart-option-row chart-grouping-row">
-                    <span className="chart-option-label">排列</span>
-                    {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比"]] as const).map(([g, label]) => (
-                      <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
-                        onClick={() => setChartGrouping(g)}>{label}</button>
-                    ))}
-                    {chartKind === "bar" && (
-                      <label className="chart-check inline">
-                        <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
-                        横向
-                      </label>
-                    )}
-                  </div>
-                )}
+                <div className="chart-option-row chart-grouping-row">
+                  {chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo" ? (
+                    <>
+                      <span className="chart-option-label">排列</span>
+                      {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比"]] as const).map(([g, label]) => (
+                        <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
+                          onClick={() => setChartGrouping(g)}>{label}</button>
+                      ))}
+                      {chartKind === "bar" && (
+                        <label className="chart-check inline">
+                          <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
+                          横向
+                        </label>
+                      )}
+                    </>
+                  ) : <span className="chart-field-hint">饼图 / 圆环图无分组排列</span>}
+                </div>
 
                 <div className="chart-tabs">
                   {([["data", "数据"], ["labels", "标签"], ["axes", "坐标轴"], ["legend", "图例"]] as const).map(([k, label]) => (
@@ -3717,12 +3725,10 @@ export default function App() {
                       <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
                         onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
-                    {chartKind === "combo" && (
-                      <label className="chart-check">
-                        <input type="checkbox" checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
-                        折线使用次坐标轴
-                      </label>
-                    )}
+                    <label className={"chart-check" + (chartKind !== "combo" ? " disabled" : "")}>
+                      <input type="checkbox" disabled={chartKind !== "combo"} checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
+                      折线使用次坐标轴（仅组合图）
+                    </label>
                     <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。</div>
                   </div>
                 )}
