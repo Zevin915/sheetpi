@@ -1447,3 +1447,6 @@ body { background: var(--bg); }
 .chart-format-row .unit-select { width: 100%; min-width: 0; }
 .chart-format-unit { font-size: 11px; color: var(--text-2); font-weight: 600; text-align: right; }
 .chart-scale-row { gap: 8px; }
+.chart-format-row { grid-template-columns: 58px 92px 28px 62px; justify-content: start; gap: 6px; }
+.chart-scale-row { gap: 10px; }
+.chart-scale-row .chart-check.inline { min-width: 54px; padding: 2px 4px; }

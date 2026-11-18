@@ -4199,7 +4199,7 @@ export default function App() {
                       刻度单位与标签单位一致
                     </label>
                     <div className="chart-format-row">
-                      <span>格式</span>
+                      <span>纵轴</span>
                       <select className="unit-select" disabled={chartLinkFormat}
                         value={chartLinkFormat ? (chartKind === "combo" ? chartBarLabelFormat : chartLabelFormat) : chartAxisFormat}
                         onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
@@ -4214,7 +4214,7 @@ export default function App() {
                     )}
                     {chartKind === "combo" && chartValueCols.length > 1 && (
                       <div className="chart-format-row">
-                        <span>右轴格式</span>
+                        <span>右轴</span>
                         <select className="unit-select" disabled={chartLinkFormat}
                           value={chartLinkFormat ? (chartKind === "combo" ? chartLineLabelFormat : chartLabelFormat) : chartAxis2Format}
                           onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
