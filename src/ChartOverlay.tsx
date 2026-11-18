@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getAPI } from "./univer";
 import { chartOption, echarts, type ChartModel } from "./chartView";
+import { IconArrowsMove } from "@tabler/icons-react";
 import { getViewportScroll } from "./repaint";
 
 const HEADER_W = 50;
@@ -54,10 +55,16 @@ function cellAt(sheet: any, x: number, y: number) {
 
 function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onMove }: { chart: ChartModel; dark: boolean; left: number; top: number; width: number; height: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (dx: number, dy: number, screenLeft: number, screenTop: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const inst = useRef<any>(null);
+  const [moving, setMoving] = useState(false);
+  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const startRect = useRef<{ left: number; top: number } | null>(null);
-  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const dragRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+
   useEffect(() => {
     if (!ref.current) return;
     const chartInst = echarts.init(ref.current, undefined, { renderer: "canvas" });
@@ -65,38 +72,63 @@ function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onM
     chartInst.setOption(chartOption(chart, dark), true);
     return () => { chartInst.dispose(); inst.current = null; };
   }, [chart.id]);
-  useEffect(() => {
-    inst.current?.setOption(chartOption(chart, dark), true);
-  }, [chart, dark]);
-  useEffect(() => {
-    inst.current?.resize();
-  }, [width, height]);
-  const down = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+  useEffect(() => { inst.current?.setOption(chartOption(chart, dark), true); }, [chart, dark]);
+  useEffect(() => { inst.current?.resize(); }, [width, height]);
+
+  const beginMove = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const r = boxRef.current?.getBoundingClientRect();
+    if (!r) return;
     start.current = { x: e.clientX, y: e.clientY };
-    const r = e.currentTarget.getBoundingClientRect();
     startRect.current = { left: r.left, top: r.top };
+    dragRef.current = { x: 0, y: 0 };
     setDrag({ x: 0, y: 0 });
-    e.currentTarget.setPointerCapture(e.pointerId);
-    e.preventDefault();
+    setMoving(true);
   };
-  const move = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!start.current) return;
-    setDrag({ x: e.clientX - start.current.x, y: e.clientY - start.current.y });
-  };
-  const up = () => {
-    if (start.current && drag && startRect.current) onMove(drag.x, drag.y, startRect.current.left + drag.x, startRect.current.top + drag.y);
+  const commitMove = () => {
+    if (!startRect.current) return;
+    const { x, y } = dragRef.current;
+    onMoveRef.current(x, y, startRect.current.left + x, startRect.current.top + y);
     start.current = null;
     startRect.current = null;
+    dragRef.current = { x: 0, y: 0 };
     setDrag(null);
+    setMoving(false);
   };
+  useEffect(() => {
+    if (!moving) return;
+    const move = (e: PointerEvent) => {
+      if (!start.current) return;
+      const d = { x: e.clientX - start.current.x, y: e.clientY - start.current.y };
+      dragRef.current = d;
+      setDrag(d);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        start.current = null; startRect.current = null; dragRef.current = { x: 0, y: 0 };
+        setDrag(null); setMoving(false);
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("keydown", key);
+    };
+  }, [moving]);
+
   return (
-    <div className={"chart-box" + (drag ? " dragging" : "")}
+    <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "")}
       style={{ left, top, width, height, transform: drag ? `translate3d(${drag.x}px,${drag.y}px,0)` : undefined }}
-      title={chart.title || "图表"} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+      title={chart.title || "图表"} onClick={moving ? commitMove : undefined}>
       <div ref={ref} className="chart-box-inner" />
-      <button className="chart-edit" title="编辑图表" onClick={() => onEdit(chart)}>✎</button>
-      {chart.source === "created" && <button className="chart-del" title="删除图表" onClick={() => onDelete(chart.id)}>×</button>}
+      <button className="chart-edit" title="编辑图表" onClick={(e) => { e.stopPropagation(); onEdit(chart); }}>✎</button>
+      {chart.source === "created" && <button className="chart-del" title="删除图表" onClick={(e) => { e.stopPropagation(); onDelete(chart.id); }}>×</button>}
+      <button className={"chart-move" + (moving ? " on" : "")} title={moving ? "点击放下图表" : "移动图表"}
+        onClick={(e) => { if (moving) { e.stopPropagation(); commitMove(); } else beginMove(e); }}>
+        <IconArrowsMove size={13} stroke={2} />
+      </button>
+      {moving && <div className="chart-move-hint">移动中 · 点击图表放下 · Esc 取消</div>}
     </div>
   );
 }

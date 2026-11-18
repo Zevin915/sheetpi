@@ -813,30 +813,38 @@ body { background: var(--bg); }
 }
 
 /* 图片浮层（表格里的 logo/照片） */
-.image-layer { position: absolute; inset: 0; z-index: 24; pointer-events: none; overflow: hidden; }
+.image-layer { position: absolute; inset: 0 0 40px 0; z-index: 24; pointer-events: none; overflow: hidden; }
 .image-scroll { position: absolute; inset: 0; will-change: transform; }
 .sheet-image { position: absolute; object-fit: fill; pointer-events: none; }
 
 /* 图表浮层 */
 .chart-layer {
-  position: absolute; inset: 0; z-index: 25; pointer-events: none; overflow: hidden;
+  position: absolute; inset: 0 0 40px 0; z-index: 25; pointer-events: none; overflow: hidden;
 }
 .chart-scroll { position: absolute; inset: 0; will-change: transform; }
 .chart-box {
-  position: absolute; pointer-events: auto; overflow: hidden; cursor: move; touch-action: none; user-select: none;
+  position: absolute; pointer-events: none; overflow: hidden; cursor: default; user-select: none;
   background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
   box-shadow: var(--shadow-l); will-change: transform;
 }
 .chart-box.dragging { cursor: grabbing; }
 .chart-box-inner { width: 100%; height: 100%; pointer-events: none; }
-.chart-edit, .chart-del {
+.chart-edit, .chart-del, .chart-move {
   position: absolute; top: 4px; width: 20px; height: 20px; padding: 0;
   border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-2);
   font-size: 14px; line-height: 16px; cursor: pointer; pointer-events: auto; opacity: .55;
 }
 .chart-del { right: 6px; }
 .chart-edit { right: 30px; }
-.chart-box:hover .chart-del, .chart-box:hover .chart-edit { opacity: 1; }
+.chart-move { right: 54px; display: flex; align-items: center; justify-content: center; }
+.chart-box button { pointer-events: auto; }
+.chart-box.moving { pointer-events: auto; cursor: grabbing; border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft), var(--shadow-l); }
+.chart-box.moving .chart-box-inner { pointer-events: none; }
+.chart-move-hint {
+  position: absolute; left: 8px; bottom: 6px; padding: 3px 7px; border-radius: 5px;
+  background: var(--brand); color: #fff; font-size: 10px; pointer-events: none; white-space: nowrap;
+}
+.chart-box:hover .chart-del, .chart-box:hover .chart-edit, .chart-box:hover .chart-move { opacity: 1; }
 
 /* 选区求和 pill */
 .sum-pill { color: var(--text-1); font-variant-numeric: tabular-nums; }

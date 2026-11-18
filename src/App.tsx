@@ -2794,7 +2794,7 @@ export default function App() {
       setChartVersion((v) => v + 1);
       setShowChart(false);
       markUserEdited();
-      showToast(hostInfo ? `已在${hostInfo}插入图表` : "已插入图表");
+      showToast(hostInfo ? `已在${hostInfo}插入图表` : `已插入图表（${colLetter(model.anchor.col)}${model.anchor.row + 1}）`);
     } catch {
       showToast("插入图表失败");
     }
@@ -2891,7 +2891,7 @@ export default function App() {
       const sheets = (wb.getSheets?.() ?? []).filter((s: any) => s.getSheetId?.() !== existingId);
 
       const clones: any[] = [];
-      let cursor = 0, section = 0;
+      let cursor = 1, section = 0;
       for (const sh of sheets) {
         const sid = sh.getSheetId?.();
         const list = sourceCharts
@@ -2910,7 +2910,7 @@ export default function App() {
           clone.rawPath = undefined;
           clone.edited = undefined;
           clone.anchorMoved = undefined;
-          clone.anchor = { col: 1 + i * 6, row: chartRow, width: 480, height: 300 };
+          clone.anchor = { col: 2 + i * 6, row: chartRow, width: 480, height: 300 };
           if (!clone.range) clone.aggregate = true;
           clones.push(clone);
         });
@@ -2921,9 +2921,10 @@ export default function App() {
       const target = wb.insertSheet?.(collectionName);
       if (!target) { showToast("创建「图表集合」失败"); return; }
       target.setHiddenGridlines?.(true);
-      target.setColumnWidth?.(0, 180);
-      target.getRange(0, 0, cursor + 2, 1).clearContent?.();
-      let titleRow = 0, no = 0;
+      target.setColumnWidth?.(0, 28);
+      target.setColumnWidth?.(1, 200);
+      target.setRowHeight?.(0, 20);
+      let titleRow = 1, no = 0;
       for (const sh of sheets) {
         const sid = sh.getSheetId?.();
         const list = sourceCharts
@@ -2931,7 +2932,7 @@ export default function App() {
           .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
         if (!list.length) continue;
         no++;
-        target.getRange(titleRow, 0).setValue?.(`${no}. ${sh.getSheetName?.() ?? "Sheet"}`)
+        target.getRange(titleRow, 1).setValue?.(`${no}. ${sh.getSheetName?.() ?? "Sheet"}`)
           .setFontWeight?.("bold").setFontSize?.(12).setBackgroundColor?.("#1f2937").setFontColor?.("#ffffff");
         target.setRowHeight?.(titleRow, 28);
         titleRow += 16;

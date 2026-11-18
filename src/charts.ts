@@ -534,7 +534,9 @@ export function buildChartModel(
     horizontal: opts.horizontal,
     grouping: opts.grouping,
     series,
-    anchor: { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
+    anchor: (rows > 60 || cols > 12)
+      ? { col: c0 + 2, row: r0 + 2, width: 480, height: 300 }
+      : { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
     source: "created",
     sourceSheetName: sheet.getSheetName?.() ?? "",
     aggregate: opts.aggregate === true,
