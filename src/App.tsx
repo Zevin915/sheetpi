@@ -2782,6 +2782,20 @@ export default function App() {
 
 
 
+  const toggleComboAxes = () => {
+    // 左右轴连同标题/数值格式/小数位一起交换，切换后配置跟着系列走
+    const y = chartAxisY, y2 = chartAxisY2;
+    const f = chartAxisFormat, f2 = chartAxis2Format;
+    const d = chartAxisDecimals, d2 = chartAxis2Decimals;
+    setChartComboSwap((v) => !v);
+    setChartAxisY(y2);
+    setChartAxisY2(y);
+    setChartAxisFormat(f2);
+    setChartAxis2Format(f);
+    setChartAxisDecimals(d2);
+    setChartAxis2Decimals(d);
+  };
+
   const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
     const rg = parseA1Range(text);
     if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
@@ -3963,7 +3977,7 @@ export default function App() {
                               <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
                             </div>
                             <button className="chart-swap-btn" title="切换主次轴" aria-label="切换主次轴"
-                              onClick={() => setChartComboSwap((v) => !v)}>
+                              onClick={toggleComboAxes}>
                               <IconArrowsUpDown size={16} />
                             </button>
                           </div>

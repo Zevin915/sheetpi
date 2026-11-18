@@ -60,9 +60,10 @@ export function chartOption(model: ChartModel, dark = false): any {
   if (legendPos === "top" || legendPos === "leftTop" || legendPos === "rightTop") {
     legend.top = legendInside ? titleH + 14 : titleH + 4;
     if (legendPos === "top") legend.left = "center";
-    else if (legendPos === "leftTop") legend.left = 6;
-    else legend.right = 6;
-    legend.orient = legendPos === "top" ? "horizontal" : "vertical";
+    else if (legendPos === "leftTop") legend.left = 8;
+    else legend.right = 8;
+    // 左上/右上统一横向排列：外侧时位于绘图区上方，内侧时落在绘图区内
+    legend.orient = "horizontal";
   } else if (legendPos === "bottom") {
     legend.left = "center"; legend.bottom = 2; legend.orient = "horizontal";
   } else if (legendPos === "right") {
@@ -129,7 +130,7 @@ export function chartOption(model: ChartModel, dark = false): any {
       },
       xAxis: {
         type: "category", data: xNames,
-        name: style.axisX, nameLocation: "middle", nameGap: 34,
+        name: style.axisX, nameLocation: "middle", nameGap: 24,
         nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
         axisLabel: { show: showX, fontSize: 10, fontWeight: "bold", color: textColor, interval: 0, rotate: xNames.length > 8 ? 30 : 0 },
         axisTick: { show: false },
@@ -138,7 +139,7 @@ export function chartOption(model: ChartModel, dark = false): any {
       },
       yAxis: {
         type: "category", data: yNames,
-        name: style.axisY, nameLocation: "middle", nameGap: Math.min(120, 32 + maxY * 6), nameRotate: 90,
+        name: style.axisY, nameLocation: "middle", nameGap: Math.min(120, 28 + maxY * 6), nameRotate: 90,
         nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
         axisLabel: { show: showY, fontSize: 10, fontWeight: "bold", color: textColor, width: 90, overflow: "truncate" },
         axisTick: { show: false },
@@ -194,7 +195,7 @@ export function chartOption(model: ChartModel, dark = false): any {
       },
       xAxis: {
         type: "category", data: cats.map((c) => String(c ?? "")),
-        name: style.axisX, nameLocation: "middle", nameGap: 28,
+        name: style.axisX, nameLocation: "middle", nameGap: 24,
         nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
         axisLabel: { show: showX, fontSize: 10, fontWeight: "bold", color: textColor, interval: 0, rotate: cats.length > 8 ? 30 : 0 },
         axisTick: { show: false },
@@ -203,7 +204,7 @@ export function chartOption(model: ChartModel, dark = false): any {
       },
       yAxis: {
         type: "value", name: style.axisY, nameLocation: "middle", nameRotate: 90,
-        nameGap: Math.min(110, 30 + maxYLabel * 6.4),
+        nameGap: Math.min(110, 26 + maxYLabel * 6.4),
         nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
         axisLabel: { show: showY, fontSize: 10, fontWeight: "bold", color: textColor, formatter: axisFormatter },
         axisLine: { show: true, lineStyle: { width: 1.5, color: dark ? "rgba(255,255,255,.5)" : "rgba(0,0,0,.5)" } },
@@ -267,13 +268,13 @@ export function chartOption(model: ChartModel, dark = false): any {
   if (!legendInside) {
     if (legendPos === "right") gridRight += 92;
     else if (legendPos === "bottom") gridBottom += 22;
-    else if (legendPos === "top" || legendPos === "leftTop" || legendPos === "rightTop") gridTop = titleH + 30;
+    else if (legendPos === "top" || legendPos === "leftTop" || legendPos === "rightTop") gridTop = titleH + 34;
   }
   const valueAxis: any = {
     type: "value",
     name: horizontal ? style.axisX : style.axisY,
     nameLocation: "middle",
-    nameGap: horizontal ? 30 : numPx + 10,
+    nameGap: horizontal ? 26 : numPx + 6,
     nameRotate: horizontal ? 0 : 90,
     nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
     axisLabel: { show: horizontal ? showX : showY, fontSize: 10, fontWeight: "bold", color: textColor, formatter: axisFormatter },
@@ -284,7 +285,7 @@ export function chartOption(model: ChartModel, dark = false): any {
     type: "category", data: cats.map((c) => String(c ?? "")),
     name: horizontal ? style.axisY : style.axisX,
     nameLocation: "middle",
-    nameGap: horizontal ? catPx + 12 : xLabelH + 16,
+    nameGap: horizontal ? catPx + 8 : xLabelH + 8,
     nameRotate: horizontal ? 90 : 0,
     nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
     axisLabel: { show: horizontal ? showY : showX, fontSize: 10, fontWeight: "bold", color: textColor, interval: 0, rotate },
@@ -292,7 +293,7 @@ export function chartOption(model: ChartModel, dark = false): any {
     axisLine: { show: true, lineStyle: { width: 1.5, color: dark ? "rgba(255,255,255,.5)" : "rgba(0,0,0,.5)" } },
   };
   const secondaryAxis = secondary ? {
-    ...valueAxis, name: style.axisY2 || undefined, nameRotate: 90, position: "right", nameGap: 42, splitLine: { show: false },
+    ...valueAxis, name: style.axisY2 || undefined, nameRotate: 90, position: "right", nameGap: 24, splitLine: { show: false },
     axisLabel: { ...valueAxis.axisLabel, show: showY,
       formatter: (v: any) => formatValue(v, style.axis2Format ?? style.axisFormat ?? "raw", style.axis2Decimals ?? style.axisDecimals ?? 0) },
   } : null;
