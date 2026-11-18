@@ -1148,7 +1148,18 @@ export default function App() {
         try { sheet.insertColumnAfter?.(startCol); } catch { /* ignore */ }
         targetCol = startCol + 1;
       } else {
-        const last = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
+        let last = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
+        // getLastColumn 可能把预创建的空列也算进去；回扫真实非空列，避免日期列写到很远的空白区
+        try {
+          const scanRows = Math.min(5000, Math.max(1, Number(sheet.getLastRow?.() ?? 0) + 1));
+          const scan = sheet.getRange(0, 0, scanRows, last + 1).getValues?.() ?? [];
+          for (let c = last; c >= 0; c--) {
+            if (scan.some((row: any[]) => {
+              const v = row?.[c] && typeof row[c] === "object" ? row[c].v : row?.[c];
+              return v !== null && v !== undefined && String(v).trim() !== "";
+            })) { last = c; break; }
+          }
+        } catch { /* ignore */ }
         targetCol = last + 1;
         if (targetCol >= Number(sheet.getMaxColumns?.() ?? 26)) {
           try { sheet.insertColumnAfter?.(last); } catch { /* ignore */ }

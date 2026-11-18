@@ -385,7 +385,7 @@ try:
       const pick = async (chip, item) => {
         chip.click();
         await new Promise(r => setTimeout(r, 260));
-        [...document.querySelectorAll('.popover-item')].find(e => e.textContent === item)?.click();
+        [...document.querySelectorAll('.field-menu-btn')].find(e => e.textContent === item)?.click();
         await new Promise(r => setTimeout(r, 260));
       };
       const chips = [...modal.querySelectorAll('.field-chip-btn')];
@@ -1164,8 +1164,8 @@ try:
       const target = chips.find(c => !c.classList.contains('num')) || chips[0];
       target.click();
       await new Promise(r => setTimeout(r, 350));
-      const menuItems = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
-      [...document.querySelectorAll('.popover-item')].find(e => e.textContent === '平均')?.click();
+      const menuItems = [...document.querySelectorAll('.field-menu-btn')].map(e => e.textContent);
+      [...document.querySelectorAll('.field-menu-btn')].find(e => e.textContent === '平均')?.click();
       await new Promise(r => setTimeout(r, 350));
       const badges = [...document.querySelectorAll('.chip-badges')].map(e => e.textContent);
       [...document.querySelectorAll('.modal button')].find(b => b.textContent === '取消')?.click();
@@ -1187,7 +1187,7 @@ try:
       const pick = async (idx, item) => {
         document.querySelectorAll('.field-chip-btn')[idx].click();
         await new Promise(r => setTimeout(r, 250));
-        [...document.querySelectorAll('.popover-item')].find(e => e.textContent === item)?.click();
+        [...document.querySelectorAll('.field-menu-btn')].find(e => e.textContent === item)?.click();
         await new Promise(r => setTimeout(r, 250));
       };
       await pick(0, '行字段');
@@ -1249,7 +1249,7 @@ try:
       return { hoverMenu, stayed };
     })()""")
     check(r.get("hoverMenu"), "悬停字段自动弹出菜单")
-    check(not r.get("stayed"), "鼠标移开字段菜单立即消失")
+    check(r.get("stayed"), "鼠标移开字段菜单保持，移入菜单后再收起")
 
     # 15.24 汇总表列宽：金额列不被 #### 截断，备注不影响第一列宽度
     r = evalexpr("""(async () => {
