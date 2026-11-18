@@ -1308,13 +1308,20 @@ body { background: var(--bg); }
 .chart-kind-grid.compact .chart-kind-btn { height: 40px; }
 .chart-grouping-row { gap: 4px; margin: 2px 0 6px; }
 .chart-check.inline { margin: 0; display: inline-flex; white-space: nowrap; }
-.chart-tabs { display: flex; gap: 2px; margin: 8px 0 0; border-bottom: 1px solid var(--border); }
-.chart-tab {
-  border: 0; background: transparent; color: var(--text-2); font-size: 12px;
-  padding: 7px 12px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+.chart-tabs {
+  display: flex; gap: 6px; margin: 10px 0 0; padding: 4px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
 }
-.chart-tab:hover { color: var(--text); }
-.chart-tab.on { color: var(--brand-strong); border-bottom-color: var(--brand); font-weight: 600; }
+.chart-tab {
+  flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; color: var(--text-2);
+  font-size: 12px; padding: 7px 8px; cursor: pointer; border-radius: 7px;
+  box-shadow: 0 1px 1px rgba(0,0,0,.03);
+}
+.chart-tab:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+.chart-tab.on {
+  background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600;
+  box-shadow: 0 2px 6px rgba(47,107,255,.28);
+}
 .chart-tab-panel { padding-top: 10px; }
 .chart-compact-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 8px 0; }
 .chart-compact-row .seg-btn { padding: 4px 8px; }

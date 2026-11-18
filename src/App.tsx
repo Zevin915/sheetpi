@@ -3623,7 +3623,8 @@ export default function App() {
 
                 <div className="chart-tabs">
                   {([["data", "数据"], ["labels", "标签"], ["axes", "坐标轴"], ["legend", "图例"]] as const).map(([k, label]) => (
-                    <button key={k} className={"chart-tab" + (chartTab === k ? " on" : "")} onClick={() => setChartTab(k)}>{label}</button>
+                    <button key={k} role="tab" aria-selected={chartTab === k}
+                      className={"chart-tab" + (chartTab === k ? " on" : "")} onClick={() => setChartTab(k)}>{label}</button>
                   ))}
                 </div>
 
