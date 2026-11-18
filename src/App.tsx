@@ -3811,34 +3811,31 @@ export default function App() {
                   ))}
                 </div>
 
-                {chartTab === "data" && (
-                <div className="chart-fixed-data">
-                  <div className="chart-range-row">
-                    <span className="chart-option-label">数据范围</span>
-                    <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
-                    <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
-                    <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
-                  </div>
-                  <div className="chart-option-row">
-                    <label className="chart-check inline">
-                      <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
-                        onChange={(e) => setChartAggregate(e.target.checked)} />
-                      重复分类聚合
-                    </label>
-                    <label className="chart-check inline">
-                      <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
-                      放入单独 Sheet
-                    </label>
-                  </div>
-                </div>
-                )}
-
                 <div className="chart-scroll-body">
                 {chartTab === "data" && (
                   <div className="chart-tab-panel">
-                    <div className="chart-field-section">
-                      <div className="field-cloud-title">分类轴（单选）</div>
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">数据范围</div>
+                      <div className="chart-range-row">
+                        <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
+                        <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
+                        <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
+                      </div>
+                      <div className="chart-option-row">
+                        <label className="chart-check inline">
+                          <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
+                            onChange={(e) => setChartAggregate(e.target.checked)} />
+                          重复分类聚合
+                        </label>
+                        <label className="chart-check inline">
+                          <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
+                          放入单独 Sheet
+                        </label>
+                      </div>
+                    </div>
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">分类轴（单选）</div>
                       <div className="chart-field-chips">
                         {chartFields.length === 0 && <span className="assign-empty">先读取数据范围</span>}
                         {chartFields.map((f, i) => (
@@ -3850,8 +3847,8 @@ export default function App() {
                         ))}
                       </div>
                     </div>
-                    <div className="chart-field-section">
-                      <div className="field-cloud-title">数值系列（可多选）</div>
+                    <div className="chart-option-card">
+                      <div className="chart-card-title">数值系列（可多选）</div>
                       <div className="chart-field-chips">
                         {chartFields.map((f, i) => (
                           <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : " txt") + (chartValueCols.includes(i) ? " on" : "")}
@@ -3878,8 +3875,8 @@ export default function App() {
                       </div>
                     </div>
                     {chartKind === "combo" && (
-                      <div className="chart-field-section">
-                        <div className="field-cloud-title">组合图主次轴</div>
+                      <div className="chart-option-card">
+                        <div className="chart-card-title">组合图主次轴</div>
                         {chartValueCols.length < 2 ? (
                           <span className="assign-empty">请选择 2 个数值系列：主轴柱状，次轴折线</span>
                         ) : (
