@@ -3067,7 +3067,32 @@ export default function App() {
     }
   };
 
+  /** 汇总表入口：单格/单行选区自动扩到连续数据区；已有 2 行以上选区则原样使用 */
+  const ensureSummarySelection = () => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      if (!sheet) return false;
+      const sel = sheet.getSelection?.();
+      let rng = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
+      if (!rng) {
+        const data = sheet.getDataRange?.();
+        if (data && data.getHeight?.() >= 2) {
+          sheet.setActiveRange(data);
+          return true;
+        }
+        return false;
+      }
+      if ((rng.getHeight?.() ?? 1) >= 2) return true;
+      const text = computeExpandedChartRange();
+      const rg = text ? parseA1Range(text) : null;
+      if (!rg) return false;
+      sheet.setActiveRange(sheet.getRange(rg.row, rg.col, rg.rows, rg.cols));
+      return true;
+    } catch { return false; }
+  };
+
   const onOpenSummary = () => {
+    if (!ensureSummarySelection()) { showToast("当前没有可汇总的数据区域"); return; }
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
     setSummaryFieldsState(info.headers);
