@@ -548,15 +548,13 @@ const ICONS: Record<string, ReactElement> = {
   ),
   chartCollection: (
     <svg viewBox="0 0 24 24">
-      <rect x="2.5" y="2.5" width="8" height="8" rx="1.4" />
-      <line x1="4.4" y1="8.8" x2="4.4" y2="7.2" />
-      <line x1="6.5" y1="8.8" x2="6.5" y2="4.6" />
-      <line x1="8.6" y1="8.8" x2="8.6" y2="6.1" />
-      <rect x="13.5" y="2.5" width="8" height="8" rx="1.4" />
-      <polyline points="15.4,8.6 17.4,6.1 19.2,7.4 21.2,4.5" />
-      <rect x="7.5" y="13.5" width="9" height="8" rx="1.4" />
-      <circle cx="12" cy="17.5" r="2.6" />
-      <path d="M12 17.5 L12 14.9 A2.6 2.6 0 0 1 14.6 18.2 Z" fill="currentColor" stroke="none" />
+      <rect x="8" y="2.5" width="13" height="12" rx="2" opacity=".35" />
+      <rect x="5" y="5.5" width="13" height="13" rx="2" opacity=".6" />
+      <rect x="2" y="8.5" width="15" height="13" rx="2" fill="var(--surface)" />
+      <line x1="5" y1="18.5" x2="14" y2="18.5" />
+      <line x1="6.4" y1="18.5" x2="6.4" y2="15.8" stroke-width="1.6" />
+      <line x1="9.3" y1="18.5" x2="9.3" y2="12.5" stroke-width="1.6" />
+      <line x1="12.2" y1="18.5" x2="12.2" y2="14.2" stroke-width="1.6" />
     </svg>
   ),
   search: (
