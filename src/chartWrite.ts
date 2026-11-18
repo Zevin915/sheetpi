@@ -85,6 +85,7 @@ function axesXml(model: ChartModel): string {
   const horizontal = model.horizontal;
   const numFmt = numFmtCode(model.style?.axisDecimals);
   const fmt = numFmt !== "General" ? `<c:numFmt formatCode="${numFmt}" sourceLinked="0"/>` : "";
+  const numFmt2 = numFmtCode(model.style?.axis2Decimals ?? model.style?.axisDecimals);
   const hideX = model.style?.showAxisXValues === false ? '<c:tickLblPos val="none"/>' : "";
   const hideY = model.style?.showAxisYValues === false ? '<c:tickLblPos val="none"/>' : "";
   const catTicks = horizontal ? hideY : hideX;
@@ -94,7 +95,7 @@ function axesXml(model: ChartModel): string {
   if (model.kind === "combo" && model.secondaryAxis) {
     return primary +
       `<c:catAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:delete val="1"/><c:crossAx val="200"/>${axisTextProps()}</c:catAx>` +
-      `<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="r"/><c:crossAx val="20"/>${fmt}${axisTextProps()}</c:valAx>`;
+      `<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="r"/><c:crossAx val="20"/>${numFmt2 !== "General" ? `<c:numFmt formatCode="${numFmt2}" sourceLinked="0"/>` : ""}${axisTitle(model.style?.axisY2)}${axisTextProps()}</c:valAx>`;
   }
   return primary;
 }

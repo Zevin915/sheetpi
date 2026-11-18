@@ -14,7 +14,7 @@ import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
-import { IconChartAreaLine, IconChartBar, IconChartColumn, IconChartDonut, IconChartLine, IconChartPie } from "@tabler/icons-react";
+import { IconChartAreaLine, IconChartColumn, IconChartDonut, IconChartLine, IconChartPie } from "@tabler/icons-react";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
@@ -601,13 +601,13 @@ function Icon({ name }: { name: string }) {
   return <span className="icon-svg">{ICONS[name] ?? null}</span>;
 }
 
-function ChartTypeGlyph({ kind, horizontal }: { kind: string; horizontal: boolean }) {
+function ChartTypeGlyph({ kind }: { kind: string; horizontal: boolean }) {
   const p = { size: 24, stroke: 1.8 } as const;
   if (kind === "combo") return <IconChartAreaLine {...p} />;
   if (kind === "line" || kind === "area") return <IconChartLine {...p} />;
   if (kind === "pie") return <IconChartPie {...p} />;
   if (kind === "doughnut") return <IconChartDonut {...p} />;
-  if (kind === "bar") return horizontal ? <IconChartBar {...p} /> : <IconChartColumn {...p} />;
+  if (kind === "bar") return <IconChartColumn {...p} />;
   return null;
 }
 
@@ -869,12 +869,16 @@ export default function App() {
   const [chartLabelFormat, setChartLabelFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisFormat, setChartAxisFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisDecimals, setChartAxisDecimals] = useState(0);
+  const [chartAxis2Format, setChartAxis2Format] = useState<ChartValueFormat>("raw");
+  const [chartAxis2Decimals, setChartAxis2Decimals] = useState(0);
   const [chartShowAxisX, setChartShowAxisX] = useState(true);
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
   const [chartSecondaryAxis, setChartSecondaryAxis] = useState(false);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
   const [chartAxisY, setChartAxisY] = useState("");
+  const [chartAxisY2, setChartAxisY2] = useState("");
+  const [chartComboLines, setChartComboLines] = useState<number[]>([]);
   const [chartRangeText, setChartRangeText] = useState("");
   const [chartRangeObj, setChartRangeObj] = useState<{ row: number; col: number; rows: number; cols: number } | null>(null);
   const [chartFields, setChartFields] = useState<ChartField[]>([]);
@@ -2525,7 +2529,7 @@ export default function App() {
 
   /* 切换配置标签时左栏回到顶部，避免沿用上一种布局的滚动位置 */
   useEffect(() => {
-    const el = document.querySelector(".chart-config-left");
+    const el = document.querySelector(".chart-scroll-body");
     if (el) el.scrollTop = 0;
   }, [chartTab, showChart]);
 
@@ -2693,12 +2697,14 @@ export default function App() {
     dataLabels: chartDataLabels, dataLabelPosition: chartDataLabelPos,
     dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
+    axis2Format: chartAxis2Format, axis2Decimals: chartAxis2Decimals,
     showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
+    axisY2: chartAxisY2.trim() || undefined,
     subtitle: chartSubtitle.trim() || undefined,
   });
 
-  const readChartFields = (text: string, sourceName?: string) => {
+  const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
     const rg = parseA1Range(text);
     if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
     try {
@@ -2726,8 +2732,13 @@ export default function App() {
       setChartRangeObj(rg);
       setChartRangeText(text);
       setChartFields(fields);
-      setChartCategoryCol(catIndex);
-      setChartValueCols(vals.length ? vals : fields.map((_, i) => i).filter((i) => i !== catIndex));
+      if (autoSelect) {
+        setChartCategoryCol(catIndex);
+        setChartValueCols(vals.length ? vals : fields.map((_, i) => i).filter((i) => i !== catIndex));
+      } else {
+        setChartCategoryCol(null);
+        setChartValueCols([]);
+      }
       return true;
     } catch {
       showToast("读取数据区失败");
@@ -2769,8 +2780,8 @@ export default function App() {
         if (c1 < cols - 1 && anyInCol(c1 + 1, r0, r1)) { c1++; changed = true; }
       }
       const text = `${colLetter(dc + c0)}${dr + r0 + 1}:${colLetter(dc + c1)}${dr + r1 + 1}`;
-      readChartFields(text);
-      showToast(`数据范围已扩展为 ${text}`);
+      readChartFields(text, undefined, false);
+      showToast(`数据范围已扩展为 ${text}，请选择分类轴和数值列`);
     } catch {
       showToast("扩展数据范围失败");
     }
@@ -2796,6 +2807,7 @@ export default function App() {
         valueCols: chartValueCols,
         aggregate: chartAggregate,
         secondaryAxis: chartKind === "combo" && chartSecondaryAxis,
+        comboLines: chartKind === "combo" ? chartComboLines : undefined,
       });
       if (!model) { showToast("请至少选择一个数值系列列"); return; }
       model.style = chartStyle();
@@ -2860,12 +2872,16 @@ export default function App() {
     setChartLabelFormat("raw");
     setChartAxisFormat("raw");
     setChartAxisDecimals(0);
+    setChartAxis2Format("raw");
+    setChartAxis2Decimals(0);
     setChartShowAxisX(true);
     setChartShowAxisY(true);
     setChartSecondaryAxis(false);
     setChartTab("data");
     setChartAxisX("");
     setChartAxisY("");
+    setChartAxisY2("");
+    setChartComboLines([]);
     setChartRangeText("");
     setChartRangeObj(null);
     setChartFields([]);
@@ -2899,6 +2915,8 @@ export default function App() {
     setChartLabelFormat(chart.style?.dataLabelFormat ?? "raw");
     setChartAxisFormat(chart.style?.axisFormat ?? "raw");
     setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 0));
+    setChartAxis2Format(chart.style?.axis2Format ?? "raw");
+    setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 0));
     setChartShowAxisX(chart.style?.showAxisXValues !== false);
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
     setChartSecondaryAxis(!!chart.secondaryAxis);
@@ -2906,6 +2924,11 @@ export default function App() {
     setChartAggregate(!!chart.aggregate);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
+    setChartAxisY2(chart.style?.axisY2 ?? "");
+    setChartComboLines((chart.series ?? []).map((x: any, i: number) => {
+      const rel = chart.range?.valueCols?.[i] != null ? chart.range.valueCols[i] - chart.range.startCol : -1;
+      return x.type === "line" ? rel : -1;
+    }).filter((i: number) => i >= 0));
     const srcName = chart.sourceSheetName || "";
     setChartSourceSheetName(srcName);
     setChartSeparateSheet(false);
@@ -3105,6 +3128,7 @@ export default function App() {
         valueCols: chartValueCols,
         aggregate: chartAggregate,
         secondaryAxis: chartKind === "combo" && chartSecondaryAxis,
+        comboLines: chartKind === "combo" ? chartComboLines : undefined,
       });
       if (m) {
         m.style = chartStyle();
@@ -3649,18 +3673,18 @@ export default function App() {
                 <div className="chart-kind-grid compact">
                   {([
                     ["bar", "柱状图", false],
-                    ["bar", "条形图", true],
                     ["line", "折线图", false],
                     ["pie", "饼图", false],
                     ["doughnut", "圆环图", false],
                     ["combo", "组合图", false],
                   ] as const).map(([k, label, h]) => (
                     <button key={label}
-                      className={"chart-kind-btn" + (chartKind === k && chartHorizontal === h ? " on" : "")}
+                      className={"chart-kind-btn" + (chartKind === k ? " on" : "")}
                       title={label} aria-label={label}
                       onClick={() => {
                         setChartKind(k);
-                        setChartHorizontal(h);
+                        if (k !== "bar") setChartHorizontal(false);
+                        if (k === "combo") setChartComboLines(chartValueCols.slice(1));
                         setChartGrouping(k === "line" ? "standard" : "clustered");
                       }}><ChartTypeGlyph kind={k} horizontal={h} /></button>
                   ))}
@@ -3690,15 +3714,32 @@ export default function App() {
                   ))}
                 </div>
 
+                <div className="chart-fixed-data">
+                  <div className="chart-range-row">
+                    <span className="chart-option-label">数据范围</span>
+                    <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
+                    <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
+                    <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
+                  </div>
+                  <div className="chart-option-row">
+                    <label className="chart-check inline">
+                      <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
+                        onChange={(e) => setChartAggregate(e.target.checked)} />
+                      重复分类聚合
+                    </label>
+                    {!editingChartId && (
+                      <label className="chart-check inline">
+                        <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
+                        放入单独 Sheet
+                      </label>
+                    )}
+                  </div>
+                </div>
+
+                <div className="chart-scroll-body">
                 {chartTab === "data" && (
                   <div className="chart-tab-panel">
-                    <div className="chart-range-row">
-                      <span className="chart-option-label">数据范围</span>
-                      <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
-                        onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
-                      <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
-                      <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
-                    </div>
                     <div className="chart-field-section">
                       <div className="field-cloud-title">分类轴（行，单选）</div>
                       <div className="chart-field-chips">
@@ -3718,26 +3759,33 @@ export default function App() {
                         {chartFields.map((f, i) => (
                           <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
                             title={f.name}
-                            onClick={() => setChartValueCols((p) => p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b))}>
+                            onClick={() => setChartValueCols((p) => {
+                              const next = p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b);
+                              setChartComboLines((lines) => lines.filter((x) => next.includes(x)));
+                              return next;
+                            })}>
                             {f.name}
                           </button>
                         ))}
                       </div>
                       <div className="chart-field-hint">虚线边框=数值列；饼图取第一个系列。</div>
                     </div>
-                    <div className="chart-option-row">
-                      <label className="chart-check inline">
-                        <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
-                          onChange={(e) => setChartAggregate(e.target.checked)} />
-                        重复分类聚合
-                      </label>
-                      {!editingChartId && (
-                        <label className="chart-check inline">
-                          <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
-                          放入单独 Sheet
-                        </label>
-                      )}
-                    </div>
+                    {chartKind === "combo" && (
+                      <div className="chart-field-section">
+                        <div className="field-cloud-title">组合图系列角色</div>
+                        {chartValueCols.length === 0 && <span className="assign-empty">先选择数值系列</span>}
+                        {chartValueCols.map((i) => (
+                          <div className="chart-combo-role" key={i}>
+                            <span className="chart-combo-name">{chartFields[i]?.name ?? `系列${i + 1}`}</span>
+                            <button className={"seg-btn" + (!chartComboLines.includes(i) ? " on" : "")}
+                              onClick={() => setChartComboLines((p) => p.filter((x) => x !== i))}>柱状</button>
+                            <button className={"seg-btn" + (chartComboLines.includes(i) ? " on" : "")}
+                              onClick={() => setChartComboLines((p) => p.includes(i) ? p : [...p, i])}>折线</button>
+                          </div>
+                        ))}
+                        <div className="chart-field-hint">折线系列可再勾选“折线使用次坐标轴”。</div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -3771,6 +3819,10 @@ export default function App() {
                       <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="横轴标题（可选）" />
                       <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="纵轴标题（可选）" />
                     </div>
+                    {chartKind === "combo" && (
+                      <input className="input chart-axis2-input" value={chartAxisY2} onChange={(e) => setChartAxisY2(e.target.value)}
+                        placeholder="右侧轴标题（可选，次坐标轴）" />
+                    )}
                     <div className="chart-compact-row">
                       <span className="chart-option-label">格式</span>
                       <select className="unit-select" value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
@@ -3784,6 +3836,17 @@ export default function App() {
                       <input type="checkbox" disabled={chartKind !== "combo"} checked={chartSecondaryAxis} onChange={(e) => setChartSecondaryAxis(e.target.checked)} />
                       折线使用次坐标轴（仅组合图）
                     </label>
+                    {chartKind === "combo" && chartSecondaryAxis && (
+                      <div className="chart-compact-row">
+                        <span className="chart-option-label">右轴格式</span>
+                        <select className="unit-select" value={chartAxis2Format} onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
+                          <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
+                        </select>
+                        <span className="chart-option-label">小数</span>
+                        <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxis2Decimals}
+                          onChange={(e) => setChartAxis2Decimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
+                      </div>
+                    )}
                     <div className="chart-compact-row">
                       <label className="chart-check inline">
                         <input type="checkbox" checked={chartShowAxisX} onChange={(e) => setChartShowAxisX(e.target.checked)} />
@@ -3822,6 +3885,7 @@ export default function App() {
                     </div>
                   </div>
                 )}
+                </div>
               </div>
               <div className="chart-config-right">
                 <div className="field-cloud-title">实时预览</div>

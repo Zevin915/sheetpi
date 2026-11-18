@@ -1330,8 +1330,12 @@ body { background: var(--bg); }
 }
 .chart-tab:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
 .chart-tab.on {
-  background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600;
-  box-shadow: 0 2px 6px rgba(47,107,255,.28);
+  background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 600;
+  box-shadow: 0 2px 6px rgba(15,23,42,.10);
+}
+.chart-tab.on::after {
+  content: ""; display: block; width: 16px; height: 2px; margin: 4px auto 0;
+  border-radius: 2px; background: var(--brand);
 }
 .chart-tab-panel { padding-top: 10px; }
 .chart-compact-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin: 8px 0; }
@@ -1342,3 +1346,14 @@ body { background: var(--bg); }
 }
 .chart-check.disabled { opacity: .5; }
 .chart-range-row .seg-btn { flex: 0 0 auto; padding: 4px 7px; }
+
+.chart-config-left { display: flex; flex-direction: column; overflow: hidden; }
+.chart-fixed-data { flex: 0 0 auto; }
+.chart-scroll-body { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.chart-combo-role {
+  display: flex; align-items: center; gap: 5px; margin: 5px 0;
+  padding: 4px 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
+}
+.chart-combo-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
+.chart-combo-role .seg-btn { padding: 3px 8px; }
+.chart-axis2-input { margin-top: 6px; }

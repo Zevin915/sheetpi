@@ -159,8 +159,9 @@ export function chartOption(model: ChartModel, dark = false): any {
     axisLine: { show: true, lineStyle: { width: 1.5, color: dark ? "rgba(255,255,255,.5)" : "rgba(0,0,0,.5)" } },
   };
   const secondaryAxis = secondary ? {
-    ...valueAxis, name: undefined, position: "right", nameGap: 42, splitLine: { show: false },
-    axisLabel: { ...valueAxis.axisLabel, show: showY },
+    ...valueAxis, name: style.axisY2 || undefined, nameRotate: 90, position: "right", nameGap: 42, splitLine: { show: false },
+    axisLabel: { ...valueAxis.axisLabel, show: showY,
+      formatter: (v: any) => formatValue(v, style.axis2Format ?? style.axisFormat ?? "raw", style.axis2Decimals ?? style.axisDecimals ?? 0) },
   } : null;
   return {
     ...base,

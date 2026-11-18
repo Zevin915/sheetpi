@@ -25,10 +25,13 @@ export interface ChartStyle {
   dataLabelFormat?: ChartValueFormat;
   axisFormat?: ChartValueFormat;
   axisDecimals?: number;
+  axis2Format?: ChartValueFormat;
+  axis2Decimals?: number;
   showAxisXValues?: boolean;
   showAxisYValues?: boolean;
   axisX?: string;
   axisY?: string;
+  axisY2?: string;
   subtitle?: string;
   secondaryAxis?: boolean;
 }
@@ -471,6 +474,7 @@ export function buildChartModel(
     kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string;
     range?: { row: number; col: number; rows: number; cols: number };
     categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean; secondaryAxis?: boolean;
+    comboLines?: number[];
   },
 ): ChartModel | null {
   const sel = opts.range
@@ -513,7 +517,7 @@ export function buildChartModel(
       values: vals,
       type: opts.kind === "line" || opts.kind === "area" ? "line"
         : (opts.kind === "pie" || opts.kind === "doughnut") ? "pie"
-        : (opts.kind === "combo" && i > 0) ? "line" : "bar",
+        : (opts.kind === "combo" && (opts.comboLines ? opts.comboLines.includes(valRels[i]) : i > 0)) ? "line" : "bar",
       stack: opts.grouping === "stacked" || opts.grouping === "percentStacked" ? "total" : undefined,
       horizontal: opts.horizontal,
     };
