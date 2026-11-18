@@ -31,6 +31,7 @@ export interface ChartStyle {
   axis2Decimals?: number;
   showAxisXValues?: boolean;
   showAxisYValues?: boolean;
+  showAxisY2Values?: boolean;
   axisX?: string;
   axisY?: string;
   axisY2?: string;

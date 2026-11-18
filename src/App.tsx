@@ -937,6 +937,7 @@ export default function App() {
   const [chartAxis2Decimals, setChartAxis2Decimals] = useState(0);
   const [chartShowAxisX, setChartShowAxisX] = useState(true);
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
+  const [chartShowAxisY2, setChartShowAxisY2] = useState(true);
   const [chartComboSwap, setChartComboSwap] = useState(false);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
@@ -2774,7 +2775,7 @@ export default function App() {
     dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
     axis2Format: chartAxis2Format, axis2Decimals: chartAxis2Decimals,
-    showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY,
+    showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY, showAxisY2Values: chartShowAxisY2,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
     axisY2: chartAxisY2.trim() || undefined,
     subtitle: chartSubtitle.trim() || undefined,
@@ -2787,6 +2788,7 @@ export default function App() {
     const y = chartAxisY, y2 = chartAxisY2;
     const f = chartAxisFormat, f2 = chartAxis2Format;
     const d = chartAxisDecimals, d2 = chartAxis2Decimals;
+    const showY = chartShowAxisY, showY2 = chartShowAxisY2;
     setChartComboSwap((v) => !v);
     setChartAxisY(y2);
     setChartAxisY2(y);
@@ -2794,6 +2796,8 @@ export default function App() {
     setChartAxis2Format(f);
     setChartAxisDecimals(d2);
     setChartAxis2Decimals(d);
+    setChartShowAxisY(showY2);
+    setChartShowAxisY2(showY);
   };
 
   const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
@@ -2994,6 +2998,7 @@ export default function App() {
     setChartAxis2Decimals(0);
     setChartShowAxisX(true);
     setChartShowAxisY(true);
+    setChartShowAxisY2(true);
     setChartTab("data");
     setChartAxisX("");
     setChartAxisY("");
@@ -3039,6 +3044,7 @@ export default function App() {
     setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 0));
     setChartShowAxisX(chart.style?.showAxisXValues !== false);
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
+    setChartShowAxisY2(chart.style?.showAxisY2Values !== false);
     setChartComboSwap(chart.kind === "combo" && (
       chart.series?.[0]?.axis === "secondary" || (chart.series?.[0]?.type === "line" && chart.series?.[1]?.type === "bar")
     ));
@@ -4068,6 +4074,12 @@ export default function App() {
                         <input type="checkbox" checked={chartShowAxisY} onChange={(e) => setChartShowAxisY(e.target.checked)} />
                         显示纵轴刻度值
                       </label>
+                      {chartKind === "combo" && chartValueCols.length > 1 && (
+                        <label className="chart-check inline">
+                          <input type="checkbox" checked={chartShowAxisY2} onChange={(e) => setChartShowAxisY2(e.target.checked)} />
+                          显示右轴刻度值
+                        </label>
+                      )}
                     </div>
                     <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。</div>
                     </div>

@@ -294,7 +294,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   };
   const secondaryAxis = secondary ? {
     ...valueAxis, name: style.axisY2 || undefined, nameRotate: 90, position: "right", nameGap: 24, splitLine: { show: false },
-    axisLabel: { ...valueAxis.axisLabel, show: showY,
+    axisLabel: { ...valueAxis.axisLabel, show: style.showAxisY2Values !== false,
       formatter: (v: any) => formatValue(v, style.axis2Format ?? style.axisFormat ?? "raw", style.axis2Decimals ?? style.axisDecimals ?? 0) },
   } : null;
   return {
