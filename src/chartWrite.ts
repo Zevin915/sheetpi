@@ -131,15 +131,15 @@ function encodeStyle(style: any): string {
     return btoa(unescape(encodeURIComponent(json)));
   } catch { return ""; }
 }
-function styleExtension(style: any): string {
-  const b64 = encodeStyle(style);
+function styleExtension(style: any, kind?: string): string {
+  const b64 = encodeStyle({ __style: style ?? {}, __kind: kind });
   if (!b64) return "";
   return `<c:extLst><c:ext uri="urn:sheetx:chart-style:1"><sx:style xmlns:sx="urn:sheetx:chart-style:1">${b64}</sx:style></c:ext></c:extLst>`;
 }
 
 export function buildChartXml(model: ChartModel): string {
   return `<c:chartSpace ${NS}><c:chart>${titleXml(model)}<c:plotArea><c:layout/>${plotXml(model)}</c:plotArea>` +
-    `${model.style?.legend === "none" ? "" : `<c:legend><c:legendPos val="${{ top: "t", bottom: "b", right: "r", leftTop: "l", rightTop: "tr", none: "r" }[model.style?.legend ?? "right"]}"/>${model.style?.legendInside ? '<c:overlay val="1"/>' : ""}</c:legend>`}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>${styleExtension(model.style)}</c:chartSpace>`;
+    `${model.style?.legend === "none" ? "" : `<c:legend><c:legendPos val="${{ top: "t", bottom: "b", right: "r", leftTop: "l", rightTop: "tr", none: "r" }[model.style?.legend ?? "right"]}"/>${model.style?.legendInside ? '<c:overlay val="1"/>' : ""}</c:legend>`}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>${styleExtension(model.style, model.kind)}</c:chartSpace>`;
 }
 
 export function buildChartAnchor(model: ChartModel, rid: string, id: number, prefix = "xdr:"): string {

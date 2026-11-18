@@ -14,7 +14,7 @@ import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
-import { IconChartAreaLine, IconChartColumn, IconChartDonut, IconChartLine, IconChartPie } from "@tabler/icons-react";
+import { IconChartAreaLine, IconChartBubble, IconChartColumn, IconChartDonut, IconChartGridDots, IconChartLine, IconChartPie } from "@tabler/icons-react";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
@@ -607,6 +607,8 @@ function ChartTypeGlyph({ kind }: { kind: string; horizontal: boolean }) {
   if (kind === "line" || kind === "area") return <IconChartLine {...p} />;
   if (kind === "pie") return <IconChartPie {...p} />;
   if (kind === "doughnut") return <IconChartDonut {...p} />;
+  if (kind === "heatmap") return <IconChartGridDots {...p} />;
+  if (kind === "bubble") return <IconChartBubble {...p} />;
   if (kind === "bar") return <IconChartColumn {...p} />;
   return null;
 }
@@ -854,7 +856,7 @@ export default function App() {
   const [docs, setDocs] = useState<Doc[]>([firstDoc]);
   const [chartVersion, setChartVersion] = useState(0);
   const [showChart, setShowChart] = useState(false);
-  const [chartKind, setChartKind] = useState<"bar" | "line" | "pie" | "doughnut" | "area" | "combo">("bar");
+  const [chartKind, setChartKind] = useState<"bar" | "line" | "pie" | "doughnut" | "area" | "combo" | "heatmap" | "bubble">("bar");
   const [chartGrouping, setChartGrouping] = useState<"clustered" | "stacked" | "percentStacked" | "standard">("clustered");
   const [chartHorizontal, setChartHorizontal] = useState(false);
   const [chartTitle, setChartTitle] = useState("图表");
@@ -3674,8 +3676,9 @@ export default function App() {
                   {([
                     ["bar", "柱状图", false],
                     ["line", "折线图", false],
-                    ["pie", "饼图", false],
                     ["doughnut", "圆环图", false],
+                    ["heatmap", "热力图", false],
+                    ["bubble", "气泡图", false],
                     ["combo", "组合图", false],
                   ] as const).map(([k, label, h]) => (
                     <button key={label}
@@ -3704,7 +3707,7 @@ export default function App() {
                         </label>
                       )}
                     </>
-                  ) : <span className="chart-field-hint">饼图 / 圆环图无分组排列</span>}
+                  ) : <span className="chart-field-hint">圆环图 / 热力图 / 气泡图无分组排列</span>}
                 </div>
 
                 <div className="chart-tabs">
@@ -3768,7 +3771,8 @@ export default function App() {
                           </button>
                         ))}
                       </div>
-                      <div className="chart-field-hint">虚线边框=数值列；饼图取第一个系列。</div>
+                      <div className="chart-field-hint">虚线边框=数值列；圆环图取第一个系列。</div>
+                      {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值列作 Y 轴，第二个数值列作气泡大小。</div>}
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-field-section">
@@ -3863,6 +3867,8 @@ export default function App() {
 
                 {chartTab === "legend" && (
                   <div className="chart-tab-panel">
+                    {chartKind === "heatmap" && <div className="chart-field-hint" style={{ marginTop: 0 }}>热力图用底部色阶表示数值，图例位置不适用。</div>}
+                    {chartKind === "bubble" && <div className="chart-field-hint" style={{ marginTop: 0 }}>气泡图为单系列，图例自动隐藏。</div>}
                     <div className="chart-compact-row">
                       <span className="chart-option-label">位置</span>
                       {([["top", "上"], ["bottom", "下"], ["right", "右"], ["leftTop", "左上"], ["rightTop", "右上"], ["none", "无"]] as const).map(([k, label]) => (

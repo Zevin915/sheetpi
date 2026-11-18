@@ -53,7 +53,7 @@ export interface ChartModel {
   sheetId: string;
   sheetName: string;
   title: string;
-  kind: "bar" | "line" | "pie" | "doughnut" | "area" | "combo";
+  kind: "bar" | "line" | "pie" | "doughnut" | "area" | "combo" | "heatmap" | "bubble";
   horizontal: boolean;
   grouping: "clustered" | "stacked" | "percentStacked" | "standard" | "";
   series: ChartSeriesModel[];
@@ -408,18 +408,21 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
   const secondaryAxis = kind === "combo" && (xml.match(/<c:valAx>/g)?.length ?? 0) > 1;
   const catTitle = xml.match(/<c:catAx>[\s\S]*?<c:title>([\s\S]*?)<\/c:title>/)?.[1];
   const valTitle = xml.match(/<c:valAx>[\s\S]*?<c:title>([\s\S]*?)<\/c:title>/)?.[1];
+  const ext = (() => {
+    try {
+      const b64 = xml.match(/<sx:style[^>]*>([^<]*)<\/sx:style>/)?.[1] ?? "";
+      if (!b64) return {} as any;
+      const json = typeof Buffer !== "undefined"
+        ? Buffer.from(b64, "base64").toString("utf8")
+        : decodeURIComponent(escape(atob(b64)));
+      const extra = JSON.parse(json);
+      return extra && typeof extra === "object" ? extra : {};
+    } catch { return {} as any; }
+  })();
+  const extraStyle = ext.__style && typeof ext.__style === "object" ? ext.__style : ext;
+  const forcedKind = (ext.__kind === "heatmap" || ext.__kind === "bubble") ? ext.__kind as "heatmap" | "bubble" : kind;
   const style: ChartStyle = {
-    ...(() => {
-      try {
-        const b64 = xml.match(/<sx:style[^>]*>([^<]*)<\/sx:style>/)?.[1] ?? "";
-        if (!b64) return {};
-        const json = typeof Buffer !== "undefined"
-          ? Buffer.from(b64, "base64").toString("utf8")
-          : decodeURIComponent(escape(atob(b64)));
-        const extra = JSON.parse(json);
-        return extra && typeof extra === "object" ? extra : {};
-      } catch { return {}; }
-    })(),
+    ...extraStyle,
     ...(colors.length ? { colors } : {}),
     ...(legend ? { legend } : {}),
     ...(legendInside ? { legendInside: true } : {}),
@@ -431,7 +434,7 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
     ...(catTitle ? { axisX: textOf(catTitle) } : {}),
     ...(valTitle ? { axisY: textOf(valTitle) } : {}),
   };
-  return { title, kind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, secondaryAxis, style: Object.keys(style).length ? style : undefined };
+  return { title, kind: forcedKind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, secondaryAxis, style: Object.keys(style).length ? style : undefined };
 }
 
 function num(v: any): number | null {
