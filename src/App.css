@@ -1408,3 +1408,19 @@ body { background: var(--bg); }
 .chart-combo-label { padding-left: 4px; color: var(--text-2); }
 .chart-combo-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .chart-combo-summary .chart-swap-btn { width: 28px; height: 28px; padding: 0; justify-content: center; }
+/* 汇总字段紧凑菜单 */
+.field-menu-head { padding: 4px 6px 6px; font-size: 12px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-menu-section { padding: 5px 4px 2px; border-top: 1px solid var(--border); }
+.field-menu-section:first-of-type { border-top: 0; }
+.field-menu-label { font-size: 10px; color: var(--text-3); margin-bottom: 4px; padding-left: 2px; }
+.field-menu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.field-menu-grid.cols2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.field-menu-btn {
+  border: 1px solid var(--border); border-radius: 5px; background: var(--surface);
+  color: var(--text-1); font-size: 11px; padding: 5px 3px; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.field-menu-btn:hover { border-color: var(--brand); }
+.field-menu-btn.on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand-strong); font-weight: 600; }
+.field-menu-btn.danger { color: #b42318; }
+.field-menu-btn.danger:hover { border-color: #d9480f; background: #fff1ec; }
