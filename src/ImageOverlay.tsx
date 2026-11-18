@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getAPI } from "./univer";
+import { getViewportScroll } from "./repaint";
 
 const HEADER_W = 50;
 const HEADER_H = 24;
@@ -62,22 +63,22 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
   useEffect(() => {
     if (!images.length) return;
     let raf = 0;
-    let lastRow = 0, lastCol = 0, rowPx = 0, colPx = 0, seeded = false;
+    let cx: number | null = null, cy: number | null = null;
     const step = () => {
       const el = layerRef.current;
       if (el) {
         try {
-          const sh = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-          const sc = sh?.getScrollState?.() ?? {};
-          const sr = Number(sc.sheetViewStartRow ?? 0);
-          const scn = Number(sc.sheetViewStartColumn ?? 0);
-          if (!seeded) { lastRow = 0; lastCol = 0; rowPx = 0; colPx = 0; seeded = true; }
-          if (sr > lastRow) for (let i = lastRow; i < sr; i++) rowPx += Number(sh.getRowHeight(i) ?? 24);
-          else if (sr < lastRow) for (let i = sr; i < lastRow; i++) rowPx -= Number(sh.getRowHeight(i) ?? 24);
-          if (scn > lastCol) for (let i = lastCol; i < scn; i++) colPx += Number(sh.getColumnWidth(i) ?? 88);
-          else if (scn < lastCol) for (let i = scn; i < lastCol; i++) colPx -= Number(sh.getColumnWidth(i) ?? 88);
-          lastRow = sr; lastCol = scn;
-          el.style.transform = `translate3d(${-colPx + Number(sc.offsetX ?? 0)}px,${-rowPx + Number(sc.offsetY ?? 0)}px,0)`;
+          const vp = getViewportScroll();
+          if (vp) {
+            if (cx == null || cy == null) { cx = vp.x; cy = vp.y; }
+            else {
+              cx += (vp.x - cx) * 0.45;
+              cy += (vp.y - cy) * 0.45;
+              if (Math.abs(vp.x - cx) < 0.05) cx = vp.x;
+              if (Math.abs(vp.y - cy) < 0.05) cy = vp.y;
+            }
+            el.style.transform = `translate3d(${-cx}px,${-cy}px,0)`;
+          }
         } catch { /* ignore */ }
       }
       raf = requestAnimationFrame(step);

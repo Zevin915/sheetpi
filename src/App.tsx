@@ -13,7 +13,7 @@ import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { forceUniverRepaint } from "./repaint";
+import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
@@ -2174,7 +2174,7 @@ export default function App() {
     // dev-only 调试钩子（自动化集成测试用）
     if (import.meta.env.DEV) {
       (window as any).__SHEETX__ = {
-        api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any),
+        api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty })),
         switchDoc,
