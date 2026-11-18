@@ -311,8 +311,9 @@ export function chartOption(model: ChartModel, dark = false): any {
   let gridBottom = 8 + xLabelH + (showXTitle && style.axisX ? 14 : 0);
   let gridTop = titleH + 12;
   if (legendPos === "right") {
-    // 右侧图例在最外面，但只预留图例宽度，避免离绘图区太远
-    gridRight = (secondary ? numPx + (showY2Title && style.axisY2 ? 16 : 4) + 4 : 4) + legendWidth + 8;
+    // 右侧图例在最外面，但只预留实际可见的右轴标签/标题宽度，避免离绘图区太远
+    const rightLabelsPx = style.showAxisY2Values === false ? 0 : numPx;
+    gridRight = (secondary ? rightLabelsPx + (showY2Title && style.axisY2 ? 16 : 4) + 4 : 4) + legendWidth + 8;
   } else if (legendPos === "bottom") {
     gridBottom += 22;
   } else if (legendPos === "top") {
