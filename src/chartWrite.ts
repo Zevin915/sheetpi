@@ -21,6 +21,18 @@ function cacheStr(values: any[]): string {
   return `<c:strCache><c:ptCount val="${values.length}"/>${pts}</c:strCache>`;
 }
 
+function litNum(values: any[]): string {
+  const pts = values.map((v, i) => {
+    const n = typeof v === "number" ? v : Number(v);
+    return Number.isFinite(n) ? `<c:pt idx="${i}"><c:v>${n}</c:v></c:pt>` : "";
+  }).join("");
+  return `<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val="${values.length}"/>${pts}</c:numLit>`;
+}
+function litStr(values: any[]): string {
+  const pts = values.map((v, i) => `<c:pt idx="${i}"><c:v>${esc(String(v ?? ""))}</c:v></c:pt>`).join("");
+  return `<c:strLit><c:ptCount val="${values.length}"/>${pts}</c:strLit>`;
+}
+
 function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): string {
   const r = model.range;
   const n = Math.max(1, s.values.length);
@@ -37,9 +49,14 @@ function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): strin
     : "";
   const color = model.style?.colors?.[index];
   const fill = color ? `<c:spPr><a:solidFill><a:srgbClr val="${color.replace("#", "")}"/></a:solidFill></c:spPr>` : "";
-  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}` +
-    (catRefText ? `<c:cat><c:strRef><c:f>${esc(catRefText)}</c:f>${cacheStr(s.categories)}</c:strRef></c:cat>` : "") +
-    `<c:val><c:numRef><c:f>${esc(valRefText)}</c:f>${cacheNum(s.values)}</c:numRef></c:val>` +
+  const agg = model.aggregate === true;
+  const catXml = agg
+    ? `<c:cat>${litStr(s.categories)}</c:cat>`
+    : (catRefText ? `<c:cat><c:strRef><c:f>${esc(catRefText)}</c:f>${cacheStr(s.categories)}</c:strRef></c:cat>` : "");
+  const valXml = agg
+    ? `<c:val>${litNum(s.values)}</c:val>`
+    : `<c:val><c:numRef><c:f>${esc(valRefText)}</c:f>${cacheNum(s.values)}</c:numRef></c:val>`;
+  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}` + catXml + valXml +
     `<c:marker><c:symbol val="circle"/></c:marker></c:ser>`;
 }
 

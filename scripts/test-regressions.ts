@@ -153,12 +153,22 @@ async function testCharts() {
     range: { startRow: 0, startCol: 0, endRow: 4, endCol: 2, headerRow: true, headerCol: true, dataStartRow: 1, dataStartCol: 1, categoriesCol: 0, valueCols: [1, 2] },
   };
   snap.__charts.push(created);
+  const agg: any = {
+    id: "created-agg", sheetId: "sheet1", sheetName: "数据", title: "聚合图",
+    kind: "bar", horizontal: false, grouping: "clustered", aggregate: true,
+    series: [{ name: "数量", categories: ["1月", "2月"], values: [9, 6], type: "bar" }],
+    anchor: { col: 5, row: 20, width: 480, height: 300 }, source: "created",
+    range: { startRow: 0, startCol: 0, endRow: 3, endCol: 1, headerRow: true, headerCol: true, dataStartRow: 1, dataStartCol: 1, categoriesCol: 0, valueCols: [1] },
+  };
+  snap.__charts.push(agg);
   const out2 = await snapshotToXlsx(snap);
   const snap3: any = await xlsxToSnapshot(out2);
-  assert(snap3.__charts?.length === 4, "新建图表保存数量");
+  assert(snap3.__charts?.length === 5, "新建图表保存数量");
   const createdBack = snap3.__charts?.find((c: any) => c.title === "新建柱图");
   assert(createdBack?.kind === "bar" && createdBack?.grouping === "stacked", "新建图表类型/堆积保留");
   assert(createdBack?.series?.length === 2 && createdBack?.series[0].values.join(",") === "100,120,90,150", "新建图表系列保留");
+  const aggBack = snap3.__charts?.find((c: any) => c.title === "聚合图");
+  assert(aggBack?.series?.[0]?.categories?.join(",") === "1月,2月" && aggBack?.series?.[0]?.values?.join(",") === "9,6", "聚合图表 literal 数据保存");
 }
 
 async function testChartStyleEdit() {

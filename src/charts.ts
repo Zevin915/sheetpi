@@ -48,6 +48,7 @@ export interface ChartModel {
   rawPath?: string;
   edited?: boolean;
   anchorMoved?: boolean;
+  aggregate?: boolean;
   style?: ChartStyle;
 }
 export interface ChartDrawingRaw {
@@ -119,7 +120,7 @@ function chartRefText(block: string): string | undefined {
   return f ? unesc(f.trim()) : undefined;
 }
 function cacheValues(block: string): any[] {
-  const cache = block.match(/<(?:c:)?(?:numCache|strCache)\b[\s\S]*?<\/(?:c:)?(?:numCache|strCache)>/)?.[0];
+  const cache = block.match(/<(?:c:)?(?:numCache|strCache|numLit|strLit)\b[\s\S]*?<\/(?:c:)?(?:numCache|strCache|numLit|strLit)>/)?.[0];
   if (!cache) return [];
   const out: any[] = [];
   for (const m of cache.matchAll(/<(?:c:)?pt\b[^>]*>([\s\S]*?)<\/(?:c:)?pt>/g)) {
@@ -228,7 +229,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
     // 从 drawing 中找每个 chart 的锚点
     let ci = 0;
     for (const anchorTag of ["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"]) {
-      const re = new RegExp(`<${anchorTag}\\b[^>]*>([\\s\\S]*?)</${anchorTag}>`, "g");
+      const re = new RegExp(`<(?:xdr:)?${anchorTag}\\b[^>]*>([\\s\\S]*?)</(?:xdr:)?${anchorTag}>`, "g");
       for (const am of drawingXml.matchAll(re)) {
         const body = am[1];
         const chartId = body.match(/<(?:c:)?chart\b[^>]*r:id="([^"]+)"/)?.[1];
@@ -236,15 +237,15 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
         const chartPath = chartRelMap.get(chartId);
         const chart = chartParts.find((p) => p.path === chartPath);
         if (!chart) continue;
-        const from = body.match(/<from>([\s\S]*?)<\/from>/)?.[1] ?? "";
-        const to = body.match(/<to>([\s\S]*?)<\/to>/)?.[1] ?? "";
-        const col = Number(from.match(/<col>(\d+)<\/col>/)?.[1] ?? 0);
-        const row = Number(from.match(/<row>(\d+)<\/row>/)?.[1] ?? 0);
-        const colOff = Number(from.match(/<colOff>(\d+)<\/colOff>/)?.[1] ?? 0);
-        const rowOff = Number(from.match(/<rowOff>(\d+)<\/rowOff>/)?.[1] ?? 0);
-        const toCol = to ? Number(to.match(/<col>(\d+)<\/col>/)?.[1] ?? 0) : undefined;
-        const toRow = to ? Number(to.match(/<row>(\d+)<\/row>/)?.[1] ?? 0) : undefined;
-        const ext = body.match(/<ext\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/);
+        const from = body.match(/<(?:xdr:)?from>([\s\S]*?)<\/(?:xdr:)?from>/)?.[1] ?? "";
+        const to = body.match(/<(?:xdr:)?to>([\s\S]*?)<\/(?:xdr:)?to>/)?.[1] ?? "";
+        const col = Number(from.match(/<(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>/)?.[1] ?? 0);
+        const row = Number(from.match(/<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/)?.[1] ?? 0);
+        const colOff = Number(from.match(/<(?:xdr:)?colOff>(\d+)<\/(?:xdr:)?colOff>/)?.[1] ?? 0);
+        const rowOff = Number(from.match(/<(?:xdr:)?rowOff>(\d+)<\/(?:xdr:)?rowOff>/)?.[1] ?? 0);
+        const toCol = to ? Number(to.match(/<(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>/)?.[1] ?? 0) : undefined;
+        const toRow = to ? Number(to.match(/<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/)?.[1] ?? 0) : undefined;
+        const ext = body.match(/<(?:xdr:)?ext\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/);
         const width = ext ? Number(ext[1]) / 9525 : undefined;
         const height = ext ? Number(ext[2]) / 9525 : undefined;
         const parsed = parseChartXml(chart.xml, sp.name, data);
@@ -264,7 +265,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
 
     // 图片锚点（和图表共用 drawing；用于在应用内显示、并保留媒体文件）
     for (const anchorTag of ["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"]) {
-      const re = new RegExp(`<${anchorTag}\\b[^>]*>([\\s\\S]*?)</${anchorTag}>`, "g");
+      const re = new RegExp(`<(?:xdr:)?${anchorTag}\\b[^>]*>([\\s\\S]*?)</(?:xdr:)?${anchorTag}>`, "g");
       for (const am of drawingXml.matchAll(re)) {
         const body = am[1];
         const embed = body.match(/<(?:a:)?blip\b[^>]*r:embed="([^"]+)"/)?.[1];
@@ -272,20 +273,20 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
         const path = imageRelMap.get(embed);
         const mediaItem = media?.find((x) => x.path === path);
         if (!mediaItem) continue;
-        const from = body.match(/<from>([\s\S]*?)<\/from>/)?.[1] ?? "";
-        const to = body.match(/<to>([\s\S]*?)<\/to>/)?.[1] ?? "";
-        const ext = body.match(/<ext\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/);
-        const col = Number(from.match(/<col>(\d+)<\/col>/)?.[1] ?? 0);
-        const row = Number(from.match(/<row>(\d+)<\/row>/)?.[1] ?? 0);
+        const from = body.match(/<(?:xdr:)?from>([\s\S]*?)<\/(?:xdr:)?from>/)?.[1] ?? "";
+        const to = body.match(/<(?:xdr:)?to>([\s\S]*?)<\/(?:xdr:)?to>/)?.[1] ?? "";
+        const ext = body.match(/<(?:xdr:)?ext\b[^>]*cx="(\d+)"[^>]*cy="(\d+)"/);
+        const col = Number(from.match(/<(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>/)?.[1] ?? 0);
+        const row = Number(from.match(/<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/)?.[1] ?? 0);
         images.push({
           sheetId: sd.id, sheetName: sp.name,
           base64: mediaItem.base64, extension: mediaItem.extension,
           anchor: {
             col, row,
-            colOff: Number(from.match(/<colOff>(\d+)<\/colOff>/)?.[1] ?? 0),
-            rowOff: Number(from.match(/<rowOff>(\d+)<\/rowOff>/)?.[1] ?? 0),
-            toCol: to ? Number(to.match(/<col>(\d+)<\/col>/)?.[1] ?? 0) : undefined,
-            toRow: to ? Number(to.match(/<row>(\d+)<\/row>/)?.[1] ?? 0) : undefined,
+            colOff: Number(from.match(/<(?:xdr:)?colOff>(\d+)<\/(?:xdr:)?colOff>/)?.[1] ?? 0),
+            rowOff: Number(from.match(/<(?:xdr:)?rowOff>(\d+)<\/(?:xdr:)?rowOff>/)?.[1] ?? 0),
+            toCol: to ? Number(to.match(/<(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>/)?.[1] ?? 0) : undefined,
+            toRow: to ? Number(to.match(/<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/)?.[1] ?? 0) : undefined,
             width: ext ? Number(ext[1]) / 9525 : undefined,
             height: ext ? Number(ext[2]) / 9525 : undefined,
           },
@@ -395,12 +396,36 @@ function num(v: any): number | null {
 }
 
 /** 从当前选区创建一个图表模型（柱/条/折线/饼/圆环/组合） */
+function aggregateSeries(series: ChartSeriesModel[]): ChartSeriesModel[] {
+  if (!series.length) return series;
+  const cats = series[0].categories;
+  const map = new Map<string, number>();
+  const order: { key: string; label: any }[] = [];
+  for (let i = 0; i < cats.length; i++) {
+    const label = cats[i];
+    const key = String(label ?? "（空白）");
+    if (!map.has(key)) { map.set(key, order.length); order.push({ key, label: label ?? "（空白）" }); }
+  }
+  const outCats = order.map((x) => x.label);
+  const out = series.map((s) => {
+    const sums = new Array(order.length).fill(null);
+    for (let i = 0; i < cats.length; i++) {
+      const idx = map.get(String(cats[i] ?? "（空白）"))!;
+      const n = num(s.values[i]);
+      if (n == null) continue;
+      sums[idx] = (sums[idx] ?? 0) + n;
+    }
+    return { ...s, categories: outCats, values: sums };
+  });
+  return out;
+}
+
 export function buildChartModel(
   sheet: any,
   opts: {
     kind: ChartModel["kind"]; grouping: ChartModel["grouping"]; horizontal: boolean; title?: string;
     range?: { row: number; col: number; rows: number; cols: number };
-    categoryCol?: number | null; valueCols?: number[];
+    categoryCol?: number | null; valueCols?: number[]; aggregate?: boolean;
   },
 ): ChartModel | null {
   const sel = opts.range
@@ -448,6 +473,10 @@ export function buildChartModel(
       horizontal: opts.horizontal,
     };
   });
+  if (opts.aggregate === true && catRel !== null) {
+    const agg = aggregateSeries(series).slice();
+    series.splice(0, series.length, ...agg);
+  }
   if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;
   const startCol = Math.min(c0, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
   const endCol = Math.max(c0 + cols - 1, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
@@ -462,6 +491,7 @@ export function buildChartModel(
     series,
     anchor: { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
     source: "created",
+    aggregate: opts.aggregate === true,
     range: {
       startRow: r0, startCol, endRow: r0 + rows - 1, endCol,
       headerRow, headerCol, dataStartRow: r0 + dataStartRow,

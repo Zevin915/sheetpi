@@ -842,6 +842,7 @@ export default function App() {
   const [chartFields, setChartFields] = useState<ChartField[]>([]);
   const [chartCategoryCol, setChartCategoryCol] = useState<number | null>(null);
   const [chartValueCols, setChartValueCols] = useState<number[]>([]);
+  const [chartAggregate, setChartAggregate] = useState(false);
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
@@ -2692,6 +2693,7 @@ export default function App() {
         range: rg,
         categoryCol: chartCategoryCol,
         valueCols: chartValueCols,
+        aggregate: chartAggregate,
       });
       if (!model) { showToast("请至少选择一个数值系列列"); return; }
       model.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
@@ -2741,6 +2743,7 @@ export default function App() {
     setChartFields([]);
     setChartCategoryCol(null);
     setChartValueCols([]);
+    setChartAggregate(false);
     try {
       const vals = rng.getValues?.() ?? [];
       const rows = vals.length, cols = vals[0]?.length ?? 1;
@@ -2759,6 +2762,7 @@ export default function App() {
     setChartPalette((chart.style?.palette as any) ?? "office");
     setChartLegend(chart.style?.legend ?? "right");
     setChartDataLabels(!!chart.style?.dataLabels);
+    setChartAggregate(!!chart.aggregate);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
     const text = chart.range ? rangeText(chart.range) : "";
@@ -2878,6 +2882,7 @@ export default function App() {
         range: chartRangeObj,
         categoryCol: chartCategoryCol,
         valueCols: chartValueCols,
+        aggregate: chartAggregate,
       });
       if (m) {
         m.style = { palette: chartPalette, colors: CHART_PALETTES[chartPalette], legend: chartLegend, dataLabels: chartDataLabels, axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined };
@@ -3443,6 +3448,12 @@ export default function App() {
                   </div>
                   <div className="chart-field-hint">虚线边框=数值列；饼图取第一个系列。</div>
                 </div>
+                <label className="chart-check">
+                  <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
+                    onChange={(e) => setChartAggregate(e.target.checked)} />
+                  重复分类聚合（求和）
+                </label>
+                <div className="chart-field-hint">例：1月 5、2月 6、1月 4 → 聚合后 1月 9、2月 6。</div>
                 <div className="chart-kind-grid">
                   {([
                     ["bar", "柱状图", false],
