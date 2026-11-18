@@ -2735,6 +2735,47 @@ export default function App() {
     }
   };
 
+  const expandChartRange = () => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const sel = sheet?.getSelection?.()?.getActiveRange?.();
+      const data = sheet?.getDataRange?.();
+      if (!sel || !data) { showToast("当前没有可扩展的数据"); return; }
+      const values: any[][] = data.getValues?.() ?? [];
+      const rows = values.length, cols = values[0]?.length ?? 0;
+      if (!rows || !cols) { showToast("当前没有可扩展的数据"); return; }
+      const dr = data.getRow?.() ?? 0, dc = data.getColumn?.() ?? 0;
+      const empty = (v: any) => v === null || v === undefined || String(v).trim() === "";
+      const anyInRow = (r: number, c0: number, c1: number) => {
+        for (let c = Math.max(0, c0); c <= Math.min(cols - 1, c1); c++) if (!empty(values[r]?.[c])) return true;
+        return false;
+      };
+      const anyInCol = (c: number, r0: number, r1: number) => {
+        for (let r = Math.max(0, r0); r <= Math.min(rows - 1, r1); r++) if (!empty(values[r]?.[c])) return true;
+        return false;
+      };
+      let r0 = Math.max(0, sel.getRow() - dr);
+      let c0 = Math.max(0, sel.getColumn() - dc);
+      let r1 = Math.min(rows - 1, r0 + Math.max(1, sel.getHeight?.() ?? 1) - 1);
+      let c1 = Math.min(cols - 1, c0 + Math.max(1, sel.getWidth?.() ?? 1) - 1);
+      // 选区完全在数据区外时，直接取整个已用区域
+      if (!anyInRow(r0, c0, c1) && !anyInCol(c0, r0, r1)) { r0 = 0; c0 = 0; r1 = rows - 1; c1 = cols - 1; }
+      let changed = true;
+      while (changed) {
+        changed = false;
+        if (r0 > 0 && anyInRow(r0 - 1, c0, c1)) { r0--; changed = true; }
+        if (r1 < rows - 1 && anyInRow(r1 + 1, c0, c1)) { r1++; changed = true; }
+        if (c0 > 0 && anyInCol(c0 - 1, r0, r1)) { c0--; changed = true; }
+        if (c1 < cols - 1 && anyInCol(c1 + 1, r0, r1)) { c1++; changed = true; }
+      }
+      const text = `${colLetter(dc + c0)}${dr + r0 + 1}:${colLetter(dc + c1)}${dr + r1 + 1}`;
+      readChartFields(text);
+      showToast(`数据范围已扩展为 ${text}`);
+    } catch {
+      showToast("扩展数据范围失败");
+    }
+  };
+
   const insertChart = () => {
     try {
       const rg = parseA1Range(chartRangeText);
@@ -3656,6 +3697,7 @@ export default function App() {
                       <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
                         onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
                       <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
+                      <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
                     </div>
                     <div className="chart-field-section">
                       <div className="field-cloud-title">分类轴（行，单选）</div>
