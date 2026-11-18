@@ -2900,6 +2900,7 @@ export default function App() {
         if (!list.length) continue;
         section++;
         const chartRow = cursor + 2;
+        const rows = Math.ceil(list.length / 2);
         list.forEach((c, i) => {
           const clone = JSON.parse(JSON.stringify(c));
           clone.id = `collection-${Date.now().toString(36)}-${section}-${i}-${Math.random().toString(36).slice(2, 5)}`;
@@ -2910,18 +2911,22 @@ export default function App() {
           clone.rawPath = undefined;
           clone.edited = undefined;
           clone.anchorMoved = undefined;
-          clone.anchor = { col: 1 + i * 6, row: chartRow, width: 480, height: 300 };
+          clone.anchor = {
+            col: 1 + (i % 2) * 5,
+            row: chartRow + Math.floor(i / 2) * 14,
+            width: 480, height: 300,
+          };
           if (!clone.range) clone.aggregate = true;
           clones.push(clone);
         });
-        cursor = chartRow + 14;
+        cursor = chartRow + rows * 14;
       }
       if (!clones.length) { showToast("当前工作簿没有可整理的图表"); return; }
       if (existing && !wb.deleteSheet(existing)) { showToast("替换「图表集合」失败"); return; }
       const target = wb.insertSheet?.(collectionName);
       if (!target) { showToast("创建「图表集合」失败"); return; }
       target.setHiddenGridlines?.(true);
-      target.setColumnWidth?.(0, 28);
+      target.setColumnWidth?.(0, 40);
       target.setColumnWidth?.(1, 200);
       target.setRowHeight?.(0, 20);
       let titleRow = 1, no = 0;
@@ -2935,7 +2940,7 @@ export default function App() {
         target.getRange(titleRow, 1).setValue?.(`${no}. ${sh.getSheetName?.() ?? "Sheet"}`)
           .setFontWeight?.("bold").setFontSize?.(12).setBackgroundColor?.("#1f2937").setFontColor?.("#ffffff");
         target.setRowHeight?.(titleRow, 28);
-        titleRow += 16;
+        titleRow += 2 + Math.ceil(list.length / 2) * 14;
       }
       const tid = target.getSheetId?.() ?? "";
       for (const c of clones) c.sheetId = tid;
