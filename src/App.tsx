@@ -543,6 +543,9 @@ const ICONS: Record<string, ReactElement> = {
   toc: (
     <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="20" y2="6" /><line x1="8" y1="12" x2="20" y2="12" /><line x1="8" y1="18" x2="20" y2="18" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></svg>
   ),
+  chartCollection: (
+    <svg viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="7" rx="1" /><rect x="14" y="4" width="7" height="7" rx="1" /><rect x="3" y="14" width="18" height="6" rx="1" /><line x1="5" y1="18" x2="8" y2="18" /><line x1="16" y1="7" x2="18" y2="7" /><line x1="16" y1="9.5" x2="18" y2="9.5" /></svg>
+  ),
   search: (
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" /></svg>
   ),
@@ -2501,13 +2504,11 @@ export default function App() {
 
   /* 快捷键 */
   const onNewRef = useRef<() => void>(() => {});
-  const collectChartsRef = useRef<() => void>(() => {});
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); doSave(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); onOpenRef.current?.(); }
       if ((e.metaKey || e.ctrlKey) && (e.key === "n" || e.key === "N")) { e.preventDefault(); onNewRef.current?.(); }
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "g" || e.key === "G")) { e.preventDefault(); collectChartsRef.current?.(); }
       if (e.key === "Escape" && painterOn) { setPainterOn(false); painterRef.current = null; showToast("已取消格式刷"); }
     };
     window.addEventListener("keydown", h);
@@ -2871,8 +2872,6 @@ export default function App() {
     }
   };
 
-  useEffect(() => { collectChartsRef.current = collectCharts; });
-
   const onOpenSummary = () => {
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
@@ -3077,8 +3076,8 @@ export default function App() {
           </button>
         )}
         {has("chartCollection") && (
-          <button className="icon-btn" title="整理全部图表到「图表集合」（⌘⇧G）" onClick={collectCharts}>
-            <span className="txt-icon chart-icon">集</span>
+          <button className="icon-btn" title="整理全部图表到「图表集合」" onClick={collectCharts}>
+            <Icon name="chartCollection" />
           </button>
         )}
         {has("dataTools") && (
@@ -3725,7 +3724,6 @@ export default function App() {
                       <span><kbd>⌘X</kbd> 剪切</span>
                       <span><kbd>⌘Enter</kbd> 填满选区</span>
                       <span><kbd>⌘D</kbd> 向下填充</span>
-                      <span><kbd>⌘⇧G</kbd> 全部图表 → 图表集合</span>
                       <span><kbd>Enter</kbd>（多选时输入后）填满选区</span>
                       <span><kbd>Esc</kbd> 取消格式刷</span>
                     </div>
