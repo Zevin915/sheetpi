@@ -13,7 +13,7 @@ import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { IconArrowsExchange } from "@tabler/icons-react";
+import { IconArrowsUpDown } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -2862,20 +2862,36 @@ export default function App() {
         const list = chartsRef.current[activeKey] ?? [];
         const old = list.find((c) => c.id === editingChartId);
         if (!old) { showToast("图表已不存在"); setShowChart(false); return; }
+        let hostInfo = "";
+        let targetSheet: any = null;
+        if (chartSeparateSheet) {
+          let name = "图表";
+          if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(`图表_${i}`)) i++; name = `图表_${i}`; }
+          targetSheet = wb.insertSheet?.(name);
+          if (!targetSheet) { showToast("创建图表 Sheet 失败"); return; }
+          hostInfo = `「${name}」`;
+        }
         const updated = {
           ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
           grouping: model.grouping, series: model.series, range: model.range, style: model.style,
           secondaryAxis: model.secondaryAxis,
           aggregateFunc: model.aggregateFunc,
-          sourceSheetName: model.sourceSheetName, sheetId: old.sheetId, sheetName: old.sheetName, anchor: old.anchor,
+          sourceSheetName: model.sourceSheetName,
+          sheetId: targetSheet ? targetSheet.getSheetId?.() ?? old.sheetId : old.sheetId,
+          sheetName: targetSheet ? targetSheet.getSheetName?.() ?? old.sheetName : old.sheetName,
+          anchor: targetSheet ? { col: 0, row: 0, width: 720, height: 420 } : old.anchor,
           edited: old.source === "imported" ? true : old.edited,
         };
         chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
+        if (targetSheet) {
+          try { targetSheet.setActiveRange?.(targetSheet.getRange(0, 0)); } catch { /* ignore */ }
+          wb.setActiveSheet?.(targetSheet);
+        }
         setChartVersion((v) => v + 1);
         setShowChart(false);
         setEditingChartId(null);
         markUserEdited();
-        showToast("已更新图表");
+        showToast(hostInfo ? `图表已移到${hostInfo}` : "已更新图表");
         return;
       }
       let hostInfo = "";
@@ -3810,12 +3826,10 @@ export default function App() {
                         onChange={(e) => setChartAggregate(e.target.checked)} />
                       重复分类聚合
                     </label>
-                    {!editingChartId && (
-                      <label className="chart-check inline">
-                        <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
-                        放入单独 Sheet
-                      </label>
-                    )}
+                    <label className="chart-check inline">
+                      <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
+                      放入单独 Sheet
+                    </label>
                   </div>
                 </div>
                 )}
@@ -3871,11 +3885,14 @@ export default function App() {
                         ) : (
                           <div className="chart-combo-summary">
                             <div className="chart-combo-lines">
-                              <span>主轴：{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
-                              <span>次轴：{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
+                              <span className="chart-combo-label">主轴：</span>
+                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
+                              <span className="chart-combo-label">次轴：</span>
+                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
                             </div>
-                            <button className="chart-swap-btn" onClick={() => setChartComboSwap((v) => !v)}>
-                              <IconArrowsExchange size={12} /> 切换主次轴
+                            <button className="chart-swap-btn" title="切换主次轴" aria-label="切换主次轴"
+                              onClick={() => setChartComboSwap((v) => !v)}>
+                              <IconArrowsUpDown size={16} />
                             </button>
                           </div>
                         )}

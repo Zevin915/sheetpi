@@ -1401,3 +1401,10 @@ body { background: var(--bg); }
 .chart-combo-lines { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .chart-combo-lines > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chart-combo-summary .chart-swap-btn { margin-left: auto; flex: none; }
+.chart-field-chip.on { border-width: 1.5px; font-weight: 600; }
+.chart-field-chip.txt.on { box-shadow: 0 0 0 1.5px rgba(47,107,255,.24); }
+.chart-field-chip.num.on { box-shadow: 0 0 0 1.5px rgba(217,72,15,.22); }
+.chart-combo-lines { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; min-width: 0; }
+.chart-combo-label { padding-left: 4px; color: var(--text-2); }
+.chart-combo-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.chart-combo-summary .chart-swap-btn { width: 28px; height: 28px; padding: 0; justify-content: center; }
