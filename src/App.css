@@ -1532,3 +1532,15 @@ body { background: var(--bg); }
   font-size: 16px; line-height: 1; padding: 2px 4px;
 }
 [data-theme="dark"] .pivot-notice { background: #3a2a12; color: #ffd28a; border-color: #6b4a1d; }
+/* 大文件模式提示 */
+.large-file-notice {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 14px; background: #eef4ff; color: #1f57e8;
+  border-bottom: 1px solid #c9dbff; font-size: 11.5px; line-height: 1.5;
+}
+.large-file-notice span { flex: 1; }
+.large-file-notice button {
+  border: 0; background: transparent; color: #1f57e8; cursor: pointer;
+  font-size: 16px; line-height: 1; padding: 2px 4px;
+}
+[data-theme="dark"] .large-file-notice { background: #16233d; color: #9fc0ff; border-color: #29436d; }

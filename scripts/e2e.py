@@ -619,6 +619,20 @@ try:
     check("2 个数据透视表" in str(r.get("text")) and "丢失" in str(r.get("text")), f"透视表提示可见: {r.get('text')}")
     check(r.get("cleared"), "透视表提示可关闭")
 
+    # 15.7d 大文件提示
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const snap = await S.getSnapshot();
+      await S.loadSnapshot({ ...snap, __stats: { cells: 600000, rows: 100000, cols: 8 } }, '大文件提示.xlsx', null);
+      await new Promise(r => setTimeout(r, 450));
+      const text = document.querySelector('.large-file-notice')?.textContent ?? '';
+      document.querySelector('.large-file-notice button')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { text, cleared: !document.querySelector('.large-file-notice') };
+    })()""")
+    check("600,000" in str(r.get("text")) and "大文件" in str(r.get("text")), f"大文件提示可见: {r.get('text')}")
+    check(r.get("cleared"), "大文件提示可关闭")
+
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

@@ -17,6 +17,7 @@ def main():
     ap.add_argument("--cols", type=int, default=8)
     ap.add_argument("--docs", type=int, default=1)
     ap.add_argument("--out", default="")
+    ap.add_argument("--sort", action="store_true", help="额外测一次全表升序排序（大数据可能很慢）")
     args = ap.parse_args()
     asset = f"/test-assets/perf-{args.rows}x{args.cols}.xlsx"
     sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
@@ -67,6 +68,11 @@ def main():
             result["heap"][f"after_doc_{i}"] = ev("performance.memory ? performance.memory.usedJSHeapSize : null")
         # 基本操作：读取尺寸 / 选全表 / 滚动一次
         result["ops"] = ev("""(async()=>{const S=window.__SHEETX__;const wb=S.api.getActiveWorkbook();const sh=wb.getActiveSheet();const t0=performance.now();const last=sh.getLastRow();const cols=sh.getLastColumn();sh.setActiveRange(sh.getRange(0,0,last+1,cols+1));const t1=performance.now();await new Promise(r=>setTimeout(r,300));return{lastRow:last,lastCol:cols,selectAll_ms:Math.round(t1-t0),display:String(sh.getRange(0,0).getDisplayValue())}})()""")
+        if args.sort:
+            t = time.time()
+            result["ops"]["sort"] = ev("""(async()=>{const r=await window.__SHEETX__.sortSelection('asc');return r})()""")
+            result["ops"]["sort_wall_ms"] = int((time.time() - t) * 1000)
+            result["heap"]["after_sort"] = ev("performance.memory ? performance.memory.usedJSHeapSize : null")
         result["heap"]["final"] = ev("performance.memory ? performance.memory.usedJSHeapSize : null")
         result["ok"] = True
         out = args.out or f"/tmp/sheetx-perf-{args.rows}x{args.cols}-{args.docs}docs.json"

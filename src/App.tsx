@@ -1065,6 +1065,7 @@ export default function App() {
   const [helpHover, setHelpHover] = useState<HelpEntry | null>(null);
   const helpTargetRef = useRef<HTMLElement | null>(null);
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
+  const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number } | null>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
@@ -2146,6 +2147,9 @@ export default function App() {
     if (pcount) {
       window.setTimeout(() => showToast(`检测到 ${pcount} 个数据透视表；保存会丢失 pivot 功能`), 1100);
     }
+    const stats = doc.snapshot?.__stats;
+    const cells = Number(stats?.cells ?? 0);
+    setLargeFileNotice(cells >= 500_000 ? { name: doc.name, cells, rows: Number(stats.rows ?? 0), cols: Number(stats.cols ?? 0) } : null);
     setChartVersion((v) => v + 1);
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
     if (doc.snapshot?.__searchLinks) {
@@ -3530,6 +3534,12 @@ export default function App() {
         </button>
       </div>
 
+      {largeFileNotice && (
+        <div className="large-file-notice">
+          <span>大文件：{largeFileNotice.cells.toLocaleString()} 个单元格（{largeFileNotice.rows.toLocaleString()} 行 × {largeFileNotice.cols} 列）。当前为内存模式，全表排序/汇总/图表可能变慢，建议先筛选或分段处理。</span>
+          <button onClick={() => setLargeFileNotice(null)} title="关闭提示">×</button>
+        </div>
+      )}
       {pivotNotice && (
         <div className="pivot-notice">
           <span>⚠ 检测到 {pivotNotice.count} 个数据透视表{pivotNotice.sheets.length ? `（${pivotNotice.sheets.join("、")}）` : ""}：SheetX 只能显示静态结果，保存/导出会丢失 pivot 定义与缓存。</span>
