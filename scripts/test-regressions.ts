@@ -136,6 +136,7 @@ async function testCharts() {
   assert(snap.__charts?.length === 3, `图表导入数量: ${snap.__charts?.length}`);
   assert(snap.__charts?.map((c: any) => c.kind).join(",") === "bar,line,pie", "图表类型 bar/line/pie");
   assert(snap.__charts?.[0]?.series?.[0]?.values?.join(",") === "100,120,90,150", "图表系列数值");
+  assert(snap.__charts?.[0]?.sourceSheetName === "数据", "图表数据源 sheet 解析");
   assert(snap.__chartRaw?.[0]?.charts?.length === 3, "图表原始部件");
   const out = await snapshotToXlsx(snap);
   const snap2: any = await xlsxToSnapshot(out);

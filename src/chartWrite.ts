@@ -36,13 +36,13 @@ function litStr(values: any[]): string {
 function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): string {
   const r = model.range;
   const n = Math.max(1, s.values.length);
-  const valFrom = r ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.dataStartRow) : "";
-  const valTo = r ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.dataStartRow + n - 1) : "";
+  const dataSheet = model.sourceSheetName || model.sheetName;
+  const valCol = r ? (r.valueCols[index] ?? r.valueCols[0]) : 0;
   const catCol = r?.categoriesCol;
-  const catFrom = catCol != null && r ? cellRef(model.sheetName, catCol, r.dataStartRow) : "";
-  const nameFrom = r?.headerRow ? cellRef(model.sheetName, r.valueCols[index] ?? r.valueCols[0], r.startRow) : "";
-  const valRefText = s.refs?.val || (valFrom && valTo ? `${valFrom}:${valTo}` : "");
-  const catRefText = s.refs?.cat || (catFrom && r && catCol != null ? rangeRef(model.sheetName, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1) : "");
+  const catFrom = catCol != null && r ? cellRef(dataSheet, catCol, r.dataStartRow) : "";
+  const nameFrom = r?.headerRow ? cellRef(dataSheet, r.valueCols[index] ?? r.valueCols[0], r.startRow) : "";
+  const valRefText = s.refs?.val || (r ? rangeRef(dataSheet, valCol, r.dataStartRow, valCol, r.dataStartRow + n - 1) : "");
+  const catRefText = s.refs?.cat || (catFrom && r && catCol != null ? rangeRef(dataSheet, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1) : "");
   const nameRefText = s.refs?.name || nameFrom;
   const tx = nameRefText
     ? `<c:tx><c:strRef><c:f>${esc(nameRefText)}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>`

@@ -843,6 +843,8 @@ export default function App() {
   const [chartCategoryCol, setChartCategoryCol] = useState<number | null>(null);
   const [chartValueCols, setChartValueCols] = useState<number[]>([]);
   const [chartAggregate, setChartAggregate] = useState(false);
+  const [chartSeparateSheet, setChartSeparateSheet] = useState(false);
+  const [chartSourceSheetName, setChartSourceSheetName] = useState("");
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
@@ -2640,11 +2642,12 @@ export default function App() {
     }
   };
 
-  const readChartFields = (text: string) => {
+  const readChartFields = (text: string, sourceName?: string) => {
     const rg = parseA1Range(text);
     if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
     try {
-      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sheet = (sourceName ? wb?.getSheetByName?.(sourceName) : null) ?? wb?.getActiveSheet?.();
       const rng = sheet.getRange(rg.row, rg.col, rg.rows, rg.cols);
       const values = rng.getValues?.() ?? [];
       const display = rng.getDisplayValues?.() ?? values;
@@ -2684,7 +2687,8 @@ export default function App() {
         showToast("数据范围已修改，请先点「读取」");
         return;
       }
-      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sheet = (chartSourceSheetName ? wb?.getSheetByName?.(chartSourceSheetName) : null) ?? wb?.getActiveSheet?.();
       const model = buildChartModel(sheet, {
         kind: chartKind,
         grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
@@ -2704,6 +2708,7 @@ export default function App() {
         const updated = {
           ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
           grouping: model.grouping, series: model.series, range: model.range, style: model.style,
+          sourceSheetName: model.sourceSheetName, sheetId: old.sheetId, sheetName: old.sheetName, anchor: old.anchor,
           edited: old.source === "imported" ? true : old.edited,
         };
         chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
@@ -2714,11 +2719,24 @@ export default function App() {
         showToast("已更新图表");
         return;
       }
+      let hostInfo = "";
+      if (chartSeparateSheet && !editingChartId) {
+        let name = "图表";
+        if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(`图表_${i}`)) i++; name = `图表_${i}`; }
+        const target = wb.insertSheet?.(name);
+        if (!target) { showToast("创建图表 Sheet 失败"); return; }
+        model.sheetId = target.getSheetId?.() ?? model.sheetId;
+        model.sheetName = name;
+        model.anchor = { col: 0, row: 0, width: 720, height: 420 };
+        try { target.setActiveRange?.(target.getRange(0, 0)); } catch { /* ignore */ }
+        wb.setActiveSheet?.(target);
+        hostInfo = `「${name}」`;
+      }
       chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
       setChartVersion((v) => v + 1);
       setShowChart(false);
       markUserEdited();
-      showToast("已插入图表");
+      showToast(hostInfo ? `已在${hostInfo}插入图表` : "已插入图表");
     } catch {
       showToast("插入图表失败");
     }
@@ -2744,7 +2762,9 @@ export default function App() {
     setChartCategoryCol(null);
     setChartValueCols([]);
     setChartAggregate(false);
+    setChartSeparateSheet(false);
     try {
+      setChartSourceSheetName(sheet.getSheetName?.() ?? "");
       const vals = rng.getValues?.() ?? [];
       const rows = vals.length, cols = vals[0]?.length ?? 1;
       const text = `${colLetter(rng.getColumn())}${rng.getRow() + 1}:${colLetter(rng.getColumn() + cols - 1)}${rng.getRow() + rows}`;
@@ -2765,8 +2785,11 @@ export default function App() {
     setChartAggregate(!!chart.aggregate);
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
+    const srcName = chart.sourceSheetName || "";
+    setChartSourceSheetName(srcName);
+    setChartSeparateSheet(false);
     const text = chart.range ? rangeText(chart.range) : "";
-    if (text) readChartFields(text);
+    if (text) readChartFields(text, srcName);
     else setChartRangeText("");
     if (chart.range) {
       setChartCategoryCol(chart.range.categoriesCol != null ? chart.range.categoriesCol - chart.range.startCol : null);
@@ -2873,7 +2896,8 @@ export default function App() {
   let chartPreviewModel: any = null;
   if (showChart && chartRangeObj && chartValueCols.length) {
     try {
-      const sh = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sh = (chartSourceSheetName ? wb?.getSheetByName?.(chartSourceSheetName) : null) ?? wb?.getActiveSheet?.();
       const m = buildChartModel(sh, {
         kind: chartKind,
         grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
@@ -3454,6 +3478,12 @@ export default function App() {
                   重复分类聚合（求和）
                 </label>
                 <div className="chart-field-hint">例：1月 5、2月 6、1月 4 → 聚合后 1月 9、2月 6。</div>
+                {!editingChartId && (
+                  <label className="chart-check">
+                    <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
+                    放入单独 Sheet（图表、图表_1…）
+                  </label>
+                )}
                 <div className="chart-kind-grid">
                   {([
                     ["bar", "柱状图", false],

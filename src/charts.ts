@@ -44,6 +44,7 @@ export interface ChartModel {
   series: ChartSeriesModel[];
   anchor: ChartAnchor;
   source?: "imported" | "created";
+  sourceSheetName?: string;
   range?: ChartRange;
   rawPath?: string;
   edited?: boolean;
@@ -341,6 +342,7 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
     }
   }
   const grouping = types[0]?.grouping ?? "";
+  let sourceSheetName: string | undefined;
   let range: ChartRange | undefined;
   try {
     const first = series[0];
@@ -348,6 +350,7 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
     const cp = parseRef(first?.refs?.cat ?? "");
     const np = parseRef(first?.refs?.name ?? "");
     if (vp) {
+      sourceSheetName = vp.sheet || cp?.sheet || np?.sheet;
       const headerRow = !!np && np.r0 < vp.r0;
       const valueCols = series.map((x) => parseRef(x.refs?.val ?? "")?.c0).filter((x): x is number => x != null);
       const startCol = cp ? cp.c0 : vp.c0;
@@ -383,7 +386,7 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
     ...(catTitle ? { axisX: textOf(catTitle) } : {}),
     ...(valTitle ? { axisY: textOf(valTitle) } : {}),
   };
-  return { title, kind, horizontal: types.some((t) => t.horizontal), grouping, series, range, style: Object.keys(style).length ? style : undefined };
+  return { title, kind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, style: Object.keys(style).length ? style : undefined };
 }
 
 function num(v: any): number | null {
@@ -491,6 +494,7 @@ export function buildChartModel(
     series,
     anchor: { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
     source: "created",
+    sourceSheetName: sheet.getSheetName?.() ?? "",
     aggregate: opts.aggregate === true,
     range: {
       startRow: r0, startCol, endRow: r0 + rows - 1, endCol,
