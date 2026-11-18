@@ -87,7 +87,7 @@ const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
 
 /** 通用弹层：固定定位 + Portal，避免被 overflow 容器裁切 */
 type HoverSpeed = "slow" | "normal" | "fast";
-const HOVER_DELAYS: Record<HoverSpeed, number> = { slow: 520, normal: 320, fast: 140 };
+const HOVER_DELAYS: Record<HoverSpeed, number> = { slow: 1200, normal: 760, fast: 320 };
 let hoverCloseDelay = HOVER_DELAYS.normal;
 
 function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true }: {
@@ -1035,7 +1035,6 @@ export default function App() {
   const [summaryFieldTypes, setSummaryFieldTypes] = useState<boolean[]>([]);
   const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   const [typeOverrides, setTypeOverrides] = useState<Record<number, boolean>>({});
-  const fieldHoverTimer = useRef<number | undefined>(undefined);
   const [sumCfg, setSumCfg] = useState<{
     rowFields: number[]; colFields: number[];
     values: { field: number; agg: Agg }[];
@@ -3605,15 +3604,7 @@ export default function App() {
                     <button key={i}
                       className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
                       title={h || `第${i + 1}列`}
-                      onMouseEnter={(e) => {
-                        window.clearTimeout(fieldHoverTimer.current);
-                        const el = e.currentTarget;
-                        fieldHoverTimer.current = window.setTimeout(() => {
-                          if (!document.body.contains(el)) return;
-                          setFieldMenu({ anchor: el, index: i });
-                        }, 320);
-                      }}
-                      onMouseLeave={() => window.clearTimeout(fieldHoverTimer.current)}
+                      onMouseEnter={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}
                       onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
                       {h || `第${i + 1}列`}
                       {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
@@ -4132,7 +4123,7 @@ export default function App() {
                             onClick={() => updateUiPrefs({ hoverSpeed: x.key })}>{x.label}</button>
                         ))}
                       </div>
-                      <span className="pref-note">控制鼠标离开按钮后，下拉菜单保留多久；慢更不容易误关。</span>
+                      <span className="pref-note">悬浮即显示；鼠标移开后菜单保留多久再收起，慢更不容易误关。</span>
                     </div>
                   </>
                 )}
