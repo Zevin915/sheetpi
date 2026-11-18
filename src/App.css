@@ -813,13 +813,14 @@ body { background: var(--bg); }
 }
 
 /* 图片浮层（表格里的 logo/照片） */
-.image-layer { position: absolute; inset: 0 0 40px 0; z-index: 24; pointer-events: none; overflow: hidden; }
+.image-layer { position: absolute; inset: 0; z-index: 24; pointer-events: none; overflow: hidden; clip-path: inset(24px 0 60px 0); }
 .image-scroll { position: absolute; inset: 0; will-change: transform; }
 .sheet-image { position: absolute; object-fit: fill; pointer-events: none; }
 
 /* 图表浮层 */
 .chart-layer {
-  position: absolute; inset: 0 0 40px 0; z-index: 25; pointer-events: none; overflow: hidden;
+  position: absolute; inset: 0; z-index: 25; pointer-events: none; overflow: hidden;
+  clip-path: inset(24px 0 60px 0);
 }
 .chart-scroll { position: absolute; inset: 0; will-change: transform; }
 .chart-box {
