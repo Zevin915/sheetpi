@@ -3820,18 +3820,22 @@ export default function App() {
                         {chartFields.map((f, i) => (
                           <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : "") + (chartValueCols.includes(i) ? " on" : "")}
                             title={f.name}
-                            onClick={() => setChartValueCols((p) => {
-                              const next = p.includes(i) ? p.filter((x) => x !== i) : [...p, i].sort((a, b) => a - b);
+                            onClick={() => {
+                              if (!chartFields[i]?.numeric) setChartAggregate(true);
+                              const next = chartValueCols.includes(i)
+                                ? chartValueCols.filter((x) => x !== i)
+                                : [...chartValueCols, i].sort((a, b) => a - b);
+                              setChartValueCols(next);
                               setChartComboLines((lines) => lines.filter((x) => next.includes(x)));
-                              return next;
-                            })}>
+                              setChartComboSecondary((axes) => axes.filter((x) => next.includes(x)));
+                            }}>
                             {f.name}
                           </button>
                         ))}
                       </div>
                       <div className="chart-field-hint">虚线边框=数值列；圆环图取第一个系列。</div>
                       {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值列作 Y 轴，第二个数值列作气泡大小。</div>}
-                      <div className="chart-field-hint">数值列自动求和；字符/分类列无法求和，自动按非空计数。</div>
+                      <div className="chart-field-hint">数值列自动求和；字符/分类列自动按非空计数（选中后会自动开启聚合）。</div>
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-field-section">
