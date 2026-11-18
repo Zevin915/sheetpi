@@ -90,9 +90,9 @@ type HoverSpeed = "slow" | "normal" | "fast";
 const HOVER_DELAYS: Record<HoverSpeed, number> = { slow: 1200, normal: 760, fast: 320 };
 let hoverCloseDelay = HOVER_DELAYS.normal;
 
-function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true }: {
+function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true, anchorLeaveClose = true }: {
   anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
-  hoverClose?: boolean;
+  hoverClose?: boolean; anchorLeaveClose?: boolean;
 }) {
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -133,13 +133,13 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       leaveTimer.current = window.setTimeout(onClose, hoverCloseDelay);
     };
     const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
-    if (hoverClose) anchor.addEventListener("mouseleave", onAnchorLeave);
+    if (hoverClose && anchorLeaveClose) anchor.addEventListener("mouseleave", onAnchorLeave);
     return () => {
       window.clearTimeout(t);
       document.removeEventListener("mousedown", onDocDown);
-      if (hoverClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
+      if (hoverClose && anchorLeaveClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
     };
-  }, [anchor, onClose, width, align, hoverClose]);
+  }, [anchor, onClose, width, align, hoverClose, anchorLeaveClose]);
 
   // 渲染后、绘制前测量并翻转；同时限制高度，底部锚点菜单不能溢出视口
   useLayoutEffect(() => {
@@ -3604,7 +3604,11 @@ export default function App() {
                     <button key={i}
                       className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
                       title={h || `第${i + 1}列`}
-                      onMouseEnter={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}
+                      onMouseEnter={(e) => {
+                        // 菜单已打开时不再被沿途经过的字段劫持，保证能移动到菜单里
+                        if (fieldMenu) return;
+                        setFieldMenu({ anchor: e.currentTarget, index: i });
+                      }}
                       onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
                       {h || `第${i + 1}列`}
                       {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
@@ -3647,7 +3651,7 @@ export default function App() {
       )}
 
       {fieldMenu && (
-        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170}>
+        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={170} anchorLeaveClose={false}>
           <div className="popover-title">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
           {([
             ["行字段", () => {
