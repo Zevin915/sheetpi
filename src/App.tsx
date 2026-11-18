@@ -13,6 +13,7 @@ import { shiftFormula } from "./formula";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
+import { forceUniverRepaint } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import "./App.css";
@@ -2173,7 +2174,7 @@ export default function App() {
     // dev-only 调试钩子（自动化集成测试用）
     if (import.meta.env.DEV) {
       (window as any).__SHEETX__ = {
-        api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents,
+        api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty })),
         switchDoc,
@@ -2453,6 +2454,25 @@ export default function App() {
     const t = setInterval(calc, 800);
     return () => clearInterval(t);
   }, [activeRange, activeKey]);
+
+  /* 滚动停止后强制重绘，清掉 Univer 画布残留的横线/竖线 */
+  useEffect(() => {
+    let timer = 0;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => forceUniverRepaint(getAPI() as any), 140);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(e.key)) schedule();
+    };
+    window.addEventListener("wheel", schedule, { passive: true, capture: true });
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("wheel", schedule, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
 
   /* 图标按钮 title 同步为 aria-label，改善读屏可达性（仅挂载时补一次） */
   useEffect(() => {
