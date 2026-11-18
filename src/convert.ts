@@ -539,6 +539,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
   // 冻结（Univer IFreeze: xSplit/ySplit + startRow/startColumn）
   let freeze: any = { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 };
   const view = (ws.views ?? [])[0] as any;
+  const showGridlines = view?.showGridLines === false ? 0 : 1;
   if (view && view.state === "frozen") {
     const xs = view.xSplit || 0, ys = view.ySplit || 0;
     freeze = { xSplit: xs, ySplit: ys, startRow: ys, startColumn: xs };
@@ -570,6 +571,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     columnData,
     rowData,
     freeze,
+    showGridlines,
     autoFilter,
     protection,
     conditionalFormattings,
@@ -863,8 +865,13 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
   const fz = sd.freeze ?? {};
   const xs = fz.xSplit ?? fz.x ?? 0;
   const ys = fz.ySplit ?? fz.y ?? 0;
-  if (xs > 0 || ys > 0) {
-    ws.views = [{ state: "frozen", xSplit: xs, ySplit: ys }];
+  const hideGrid = sd.showGridlines === 0 || sd.showGridLines === false;
+  if (xs > 0 || ys > 0 || hideGrid) {
+    ws.views = [{
+      state: xs > 0 || ys > 0 ? "frozen" : "normal",
+      xSplit: xs, ySplit: ys,
+      ...(hideGrid ? { showGridLines: false } : {}),
+    } as any];
   }
 }
 

@@ -613,6 +613,7 @@ const FEATURE_GROUPS = [
       { key: "sheets", label: "工作表管理（隐藏/删除）" },
       { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
       { key: "chart", label: "插入图表" },
+      { key: "chartCollection", label: "图表集合（全部图表整理）" },
     ],
   },
   {
@@ -2500,11 +2501,13 @@ export default function App() {
 
   /* 快捷键 */
   const onNewRef = useRef<() => void>(() => {});
+  const collectChartsRef = useRef<() => void>(() => {});
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); doSave(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); onOpenRef.current?.(); }
       if ((e.metaKey || e.ctrlKey) && (e.key === "n" || e.key === "N")) { e.preventDefault(); onNewRef.current?.(); }
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "g" || e.key === "G")) { e.preventDefault(); collectChartsRef.current?.(); }
       if (e.key === "Escape" && painterOn) { setPainterOn(false); painterRef.current = null; showToast("已取消格式刷"); }
     };
     window.addEventListener("keydown", h);
@@ -2798,6 +2801,78 @@ export default function App() {
     setShowChart(true);
   };
 
+  /** 把所有图表复制到「图表集合」：按来源表从上到下，同表图表从左到右 */
+  const collectCharts = () => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      if (!wb) return;
+      const collectionName = "图表集合";
+      const existing = wb.getSheetByName?.(collectionName);
+      const existingId = existing?.getSheetId?.();
+      const all = chartsRef.current[activeKey] ?? [];
+      const sourceCharts = all.filter((c) => c.sheetId !== existingId);
+      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => s.getSheetId?.() !== existingId);
+
+      const clones: any[] = [];
+      let cursor = 0, section = 0;
+      for (const sh of sheets) {
+        const sid = sh.getSheetId?.();
+        const list = sourceCharts
+          .filter((c) => c.sheetId === sid)
+          .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
+        if (!list.length) continue;
+        section++;
+        const chartRow = cursor + 2;
+        list.forEach((c, i) => {
+          const clone = JSON.parse(JSON.stringify(c));
+          clone.id = `collection-${Date.now().toString(36)}-${section}-${i}-${Math.random().toString(36).slice(2, 5)}`;
+          clone.sheetId = "";
+          clone.sheetName = collectionName;
+          clone.sourceSheetName = c.sourceSheetName || sh.getSheetName?.() || "";
+          clone.source = "created";
+          clone.rawPath = undefined;
+          clone.edited = undefined;
+          clone.anchorMoved = undefined;
+          clone.anchor = { col: 1 + i * 6, row: chartRow, width: 480, height: 300 };
+          if (!clone.range) clone.aggregate = true;
+          clones.push(clone);
+        });
+        cursor = chartRow + 14;
+      }
+      if (!clones.length) { showToast("当前工作簿没有可整理的图表"); return; }
+      if (existing && !wb.deleteSheet(existing)) { showToast("替换「图表集合」失败"); return; }
+      const target = wb.insertSheet?.(collectionName);
+      if (!target) { showToast("创建「图表集合」失败"); return; }
+      target.setHiddenGridlines?.(true);
+      target.setColumnWidth?.(0, 180);
+      target.getRange(0, 0, cursor + 2, 1).clearContent?.();
+      let titleRow = 0, no = 0;
+      for (const sh of sheets) {
+        const sid = sh.getSheetId?.();
+        const list = sourceCharts
+          .filter((c) => c.sheetId === sid)
+          .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
+        if (!list.length) continue;
+        no++;
+        target.getRange(titleRow, 0).setValue?.(`${no}. ${sh.getSheetName?.() ?? "Sheet"}`)
+          .setFontWeight?.("bold").setFontSize?.(12).setBackgroundColor?.("#1f2937").setFontColor?.("#ffffff");
+        target.setRowHeight?.(titleRow, 28);
+        titleRow += 16;
+      }
+      const tid = target.getSheetId?.() ?? "";
+      for (const c of clones) c.sheetId = tid;
+      chartsRef.current[activeKey] = [...sourceCharts, ...clones];
+      setChartVersion((v) => v + 1);
+      wb.setActiveSheet?.(target);
+      markUserEdited();
+      showToast(`已整理 ${clones.length} 个图表到「${collectionName}」`);
+    } catch {
+      showToast("整理图表失败");
+    }
+  };
+
+  useEffect(() => { collectChartsRef.current = collectCharts; });
+
   const onOpenSummary = () => {
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
@@ -2999,6 +3074,11 @@ export default function App() {
         {has("chart") && (
           <button className="icon-btn" title="插入图表：先选中数据区" onClick={openChartModal}>
             <span className="txt-icon chart-icon">▥</span>
+          </button>
+        )}
+        {has("chartCollection") && (
+          <button className="icon-btn" title="整理全部图表到「图表集合」（⌘⇧G）" onClick={collectCharts}>
+            <span className="txt-icon chart-icon">集</span>
           </button>
         )}
         {has("dataTools") && (
@@ -3645,6 +3725,7 @@ export default function App() {
                       <span><kbd>⌘X</kbd> 剪切</span>
                       <span><kbd>⌘Enter</kbd> 填满选区</span>
                       <span><kbd>⌘D</kbd> 向下填充</span>
+                      <span><kbd>⌘⇧G</kbd> 全部图表 → 图表集合</span>
                       <span><kbd>Enter</kbd>（多选时输入后）填满选区</span>
                       <span><kbd>Esc</kbd> 取消格式刷</span>
                     </div>

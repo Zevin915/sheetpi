@@ -200,6 +200,18 @@ async function testChartSheet() {
   assert(back.__chartsheets?.[0]?.name === "图表页", "chartsheet 保存保留");
 }
 
+async function testGridlines() {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("G");
+  ws.getCell("A1").value = "x";
+  const buf = ab(await wb.xlsx.writeBuffer());
+  const snap: any = await xlsxToSnapshot(buf);
+  snap.sheets[0].showGridlines = 0;
+  const out = await snapshotToXlsx(snap);
+  const back: any = await xlsxToSnapshot(out);
+  assert(back.sheets[0].showGridlines === 0, "隐藏网格线往返");
+}
+
 async function testMixedChartImage() {
   const b = readFileSync("scripts/fixtures/charts-image.xlsx");
   const ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
@@ -313,6 +325,7 @@ async function main() {
   await testCharts();
   await testChartStyleEdit();
   await testChartSheet();
+  await testGridlines();
   await testMixedChartImage();
   await testConditionalFormatting();
   await testExtras();
