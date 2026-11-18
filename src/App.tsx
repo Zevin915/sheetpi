@@ -923,6 +923,7 @@ export default function App() {
   const [chartHorizontal, setChartHorizontal] = useState(false);
   const [chartTitle, setChartTitle] = useState("图表");
   const [chartSubtitle, setChartSubtitle] = useState("");
+  const [chartSeriesLabels, setChartSeriesLabels] = useState<string[]>([]);
   const [editingChartId, setEditingChartId] = useState<string | null>(null);
   const [chartPalette, setChartPalette] = useState<keyof typeof CHART_PALETTES>("office");
   const [chartLegend, setChartLegend] = useState<"top" | "bottom" | "right" | "leftTop" | "rightTop" | "none">("right");
@@ -2778,6 +2779,7 @@ export default function App() {
     showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY, showAxisY2Values: chartShowAxisY2,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
     axisY2: chartAxisY2.trim() || undefined,
+    seriesNames: chartSeriesLabels.length ? chartSeriesLabels : undefined,
     subtitle: chartSubtitle.trim() || undefined,
   });
 
@@ -2915,6 +2917,7 @@ export default function App() {
         comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
       });
       if (!model) { showToast("请至少选择一个数值系列"); return; }
+      model.series = model.series.map((s, i) => chartSeriesLabels[i]?.trim() ? { ...s, name: chartSeriesLabels[i].trim() } : s);
       model.style = chartStyle();
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
@@ -2985,6 +2988,7 @@ export default function App() {
     setChartHorizontal(false);
     setChartTitle("图表");
     setChartSubtitle("");
+    setChartSeriesLabels([]);
     setChartPalette("office");
     setChartLegend("right");
     setChartLegendInside(false);
@@ -3031,6 +3035,7 @@ export default function App() {
     setChartHorizontal(!!chart.horizontal);
     setChartTitle(chart.title || "图表");
     setChartSubtitle(chart.style?.subtitle ?? "");
+    setChartSeriesLabels(chart.style?.seriesNames?.length ? [...chart.style.seriesNames] : (chart.series ?? []).map((x: any) => x.name || ""));
     setChartPalette((chart.style?.palette as any) ?? "office");
     setChartLegend((chart.style?.legend as any) ?? "right");
     setChartLegendInside(!!chart.style?.legendInside);
@@ -4018,6 +4023,24 @@ export default function App() {
                         onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
                     </div>
                     </div>
+                    {chartPreviewModel?.series?.length > 0 && (
+                      <div className="chart-option-card">
+                        <div className="chart-card-title">图例标签</div>
+                        {chartPreviewModel.series.map((s: any, i: number) => (
+                          <div className="chart-labeled-row" key={i}>
+                            <span>系列 {i + 1}</span>
+                            <input className="input" value={chartSeriesLabels[i] ?? s.name ?? ""}
+                              placeholder={s.name ?? `系列${i + 1}`}
+                              onChange={(e) => setChartSeriesLabels((prev) => {
+                                const next = [...prev];
+                                next[i] = e.target.value;
+                                return next;
+                              })} />
+                          </div>
+                        ))}
+                        <div className="chart-field-hint">修改后图例和悬停提示同步显示。</div>
+                      </div>
+                    )}
                   </div>
                 )}
 

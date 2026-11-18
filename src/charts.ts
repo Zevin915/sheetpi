@@ -36,6 +36,7 @@ export interface ChartStyle {
   axisY?: string;
   axisY2?: string;
   subtitle?: string;
+  seriesNames?: string[];
   secondaryAxis?: boolean;
 }
 export interface ChartAnchor {
