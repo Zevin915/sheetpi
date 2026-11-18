@@ -946,24 +946,25 @@ export default function App() {
   const [chartLegend, setChartLegend] = useState<"top" | "bottom" | "right" | "leftTop" | "rightTop" | "none">("right");
   const [chartDataLabels, setChartDataLabels] = useState(false);
   const [chartDataLabelPos, setChartDataLabelPos] = useState<"center" | "top">("top");
-  const [chartLabelDecimals, setChartLabelDecimals] = useState(0);
+  const [chartLabelDecimals, setChartLabelDecimals] = useState(2);
   const [chartLabelFormat, setChartLabelFormat] = useState<ChartValueFormat>("raw");
   const [chartBarDataLabels, setChartBarDataLabels] = useState(false);
   const [chartBarLabelPos, setChartBarLabelPos] = useState<"center" | "top">("top");
-  const [chartBarLabelDecimals, setChartBarLabelDecimals] = useState(0);
+  const [chartBarLabelDecimals, setChartBarLabelDecimals] = useState(2);
   const [chartBarLabelFormat, setChartBarLabelFormat] = useState<ChartValueFormat>("raw");
   const [chartLineDataLabels, setChartLineDataLabels] = useState(false);
   const [chartLineLabelPos, setChartLineLabelPos] = useState<"center" | "top">("top");
-  const [chartLineLabelDecimals, setChartLineLabelDecimals] = useState(0);
+  const [chartLineLabelDecimals, setChartLineLabelDecimals] = useState(2);
   const [chartLineLabelFormat, setChartLineLabelFormat] = useState<ChartValueFormat>("raw");
   const [chartAxisFormat, setChartAxisFormat] = useState<ChartValueFormat>("raw");
-  const [chartAxisDecimals, setChartAxisDecimals] = useState(0);
+  const [chartAxisDecimals, setChartAxisDecimals] = useState(2);
   const [chartAxis2Format, setChartAxis2Format] = useState<ChartValueFormat>("raw");
-  const [chartAxis2Decimals, setChartAxis2Decimals] = useState(0);
+  const [chartAxis2Decimals, setChartAxis2Decimals] = useState(2);
   const [chartShowAxisX, setChartShowAxisX] = useState(true);
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
   const [chartShowAxisY2, setChartShowAxisY2] = useState(true);
   const [chartShowAxisTitles, setChartShowAxisTitles] = useState(true);
+  const [chartLinkFormat, setChartLinkFormat] = useState(false);
   const [chartShowAxisXTitle, setChartShowAxisXTitle] = useState(true);
   const [chartShowAxisYTitle, setChartShowAxisYTitle] = useState(true);
   const [chartShowAxisY2Title, setChartShowAxisY2Title] = useState(true);
@@ -2811,7 +2812,7 @@ export default function App() {
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
     axis2Format: chartAxis2Format, axis2Decimals: chartAxis2Decimals,
     showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY, showAxisY2Values: chartShowAxisY2,
-    showAxisTitles: chartShowAxisTitles,
+    showAxisTitles: chartShowAxisTitles, linkLabelAxisFormat: chartLinkFormat,
     showAxisXTitle: chartShowAxisXTitle, showAxisYTitle: chartShowAxisYTitle, showAxisY2Title: chartShowAxisY2Title,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
     axisY2: chartAxisY2.trim() || undefined,
@@ -3032,24 +3033,25 @@ export default function App() {
     setChartLegend("right");
     setChartDataLabels(false);
     setChartDataLabelPos("top");
-    setChartLabelDecimals(0);
+    setChartLabelDecimals(2);
     setChartLabelFormat("raw");
     setChartBarDataLabels(false);
     setChartBarLabelPos("top");
-    setChartBarLabelDecimals(0);
+    setChartBarLabelDecimals(2);
     setChartBarLabelFormat("raw");
     setChartLineDataLabels(false);
     setChartLineLabelPos("top");
-    setChartLineLabelDecimals(0);
+    setChartLineLabelDecimals(2);
     setChartLineLabelFormat("raw");
     setChartAxisFormat("raw");
-    setChartAxisDecimals(0);
+    setChartAxisDecimals(2);
     setChartAxis2Format("raw");
-    setChartAxis2Decimals(0);
+    setChartAxis2Decimals(2);
     setChartShowAxisX(true);
     setChartShowAxisY(true);
     setChartShowAxisY2(true);
     setChartShowAxisTitles(true);
+    setChartLinkFormat(false);
     setChartShowAxisXTitle(true);
     setChartShowAxisYTitle(true);
     setChartShowAxisY2Title(true);
@@ -3091,24 +3093,25 @@ export default function App() {
     setChartLegend((chart.style?.legend as any) ?? "right");
     setChartDataLabels(!!chart.style?.dataLabels);
     setChartDataLabelPos(chart.style?.dataLabelPosition ?? "top");
-    setChartLabelDecimals(Number(chart.style?.dataLabelDecimals ?? 0));
+    setChartLabelDecimals(Number(chart.style?.dataLabelDecimals ?? 2));
     setChartLabelFormat(chart.style?.dataLabelFormat ?? "raw");
     setChartBarDataLabels(!!(chart.style?.barDataLabels ?? chart.style?.dataLabels));
     setChartBarLabelPos(chart.style?.barDataLabelPosition ?? chart.style?.dataLabelPosition ?? "top");
-    setChartBarLabelDecimals(Number(chart.style?.barDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 0));
+    setChartBarLabelDecimals(Number(chart.style?.barDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 2));
     setChartBarLabelFormat(chart.style?.barDataLabelFormat ?? chart.style?.dataLabelFormat ?? "raw");
     setChartLineDataLabels(!!(chart.style?.lineDataLabels ?? chart.style?.dataLabels));
     setChartLineLabelPos(chart.style?.lineDataLabelPosition ?? chart.style?.dataLabelPosition ?? "top");
-    setChartLineLabelDecimals(Number(chart.style?.lineDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 0));
+    setChartLineLabelDecimals(Number(chart.style?.lineDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 2));
     setChartLineLabelFormat(chart.style?.lineDataLabelFormat ?? chart.style?.dataLabelFormat ?? "raw");
     setChartAxisFormat(chart.style?.axisFormat ?? "raw");
-    setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 0));
+    setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 2));
     setChartAxis2Format(chart.style?.axis2Format ?? "raw");
-    setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 0));
+    setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 2));
     setChartShowAxisX(chart.style?.showAxisXValues !== false);
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
     setChartShowAxisY2(chart.style?.showAxisY2Values !== false);
     setChartShowAxisTitles(chart.style?.showAxisTitles !== false);
+    setChartLinkFormat(!!chart.style?.linkLabelAxisFormat);
     setChartShowAxisXTitle(chart.style?.showAxisXTitle !== false);
     setChartShowAxisYTitle(chart.style?.showAxisYTitle !== false);
     setChartShowAxisY2Title(chart.style?.showAxisY2Title !== false);
@@ -4191,9 +4194,13 @@ export default function App() {
                     </div>
                     <div className="chart-option-card">
                       <div className="chart-card-title">刻度与数值</div>
+                    <label className="chart-check">
+                      <input type="checkbox" checked={chartLinkFormat} onChange={(e) => setChartLinkFormat(e.target.checked)} />
+                      刻度单位与标签单位一致
+                    </label>
                     <div className="chart-compact-row">
                       <span className="chart-option-label">格式</span>
-                      <select className="unit-select" value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
+                      <select className="unit-select" disabled={chartLinkFormat} value={chartAxisFormat} onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
                         <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
                       </select>
                       <span className="chart-option-label">小数</span>
@@ -4206,7 +4213,7 @@ export default function App() {
                     {chartKind === "combo" && chartValueCols.length > 1 && (
                       <div className="chart-compact-row">
                         <span className="chart-option-label">右轴格式</span>
-                        <select className="unit-select" value={chartAxis2Format} onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
+                        <select className="unit-select" disabled={chartLinkFormat} value={chartAxis2Format} onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
                           <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
                         </select>
                         <span className="chart-option-label">小数</span>
@@ -4230,7 +4237,7 @@ export default function App() {
                         </label>
                       )}
                     </div>
-                    <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。</div>
+                    <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。{chartLinkFormat ? " 刻度单位跟随标签单位。" : ""}</div>
                     </div>
                   </div>
                 )}

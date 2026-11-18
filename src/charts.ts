@@ -41,6 +41,7 @@ export interface ChartStyle {
   showAxisYValues?: boolean;
   showAxisY2Values?: boolean;
   showAxisTitles?: boolean;
+  linkLabelAxisFormat?: boolean;
   showAxisXTitle?: boolean;
   showAxisYTitle?: boolean;
   showAxisY2Title?: boolean;

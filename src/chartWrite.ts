@@ -67,7 +67,7 @@ function numFmtCode(decimals = 0): string {
 function dataLabelsXml(model: ChartModel): string {
   if (!model.style?.dataLabels) return "";
   const pos = model.style.dataLabelPosition === "center" ? "ctr" : "t";
-  return `<c:dLbls><c:numFmt formatCode="${numFmtCode(model.style.dataLabelDecimals)}" sourceLinked="0"/><c:dLblPos val="${pos}"/><c:showVal val="1"/></c:dLbls>`;
+  return `<c:dLbls><c:numFmt formatCode="${numFmtCode(model.style.dataLabelDecimals ?? 2)}" sourceLinked="0"/><c:dLblPos val="${pos}"/><c:showVal val="1"/></c:dLbls>`;
 }
 function axisTitle(text: string | undefined): string {
   return text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr b="1"/><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx></c:title>` : "";
@@ -83,9 +83,11 @@ function titleXml(model: ChartModel): string {
 }
 function axesXml(model: ChartModel): string {
   const horizontal = model.horizontal;
-  const numFmt = numFmtCode(model.style?.axisDecimals);
+  const axisNums = model.series.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
+  const axisDecimals = axisNums.length && axisNums.every((v) => Number.isInteger(v)) ? 0 : (model.style?.axisDecimals ?? 2);
+  const numFmt = numFmtCode(axisDecimals);
   const fmt = numFmt !== "General" ? `<c:numFmt formatCode="${numFmt}" sourceLinked="0"/>` : "";
-  const numFmt2 = numFmtCode(model.style?.axis2Decimals ?? model.style?.axisDecimals);
+  const numFmt2 = numFmtCode(axisNums.length && axisNums.every((v) => Number.isInteger(v)) ? 0 : (model.style?.axis2Decimals ?? model.style?.axisDecimals ?? 2));
   const showTitles = model.style?.showAxisTitles !== false;
   const showXTitle = showTitles && model.style?.showAxisXTitle !== false;
   const showYTitle = showTitles && model.style?.showAxisYTitle !== false;

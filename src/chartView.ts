@@ -7,6 +7,15 @@ import type { ChartModel, ChartValueFormat } from "./charts";
 echarts.use([BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent, CanvasRenderer]);
 
 const PALETTE = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#264478", "#9E480E"];
+function formatAxisValue(v: any, format: ChartValueFormat = "raw", decimals = 2): string {
+  let n = Number(v);
+  if (!Number.isFinite(n)) return "";
+  if (format === "wan") n /= 10000;
+  else if (format === "yi") n /= 100000000;
+  // 刻度是整数时不显示 .00，即使设置了小数位
+  return formatValue(v, format, Number.isInteger(n) ? 0 : decimals);
+}
+
 export const CHART_PALETTES: Record<string, string[]> = {
   office: PALETTE,
   warm: ["#E76F51", "#F4A261", "#E9C46A", "#2A9D8F", "#264653", "#D62828", "#F77F00", "#FCBF49"],
@@ -81,7 +90,15 @@ export function chartOption(model: ChartModel, dark = false): any {
     animation: false, color: palette, title, textStyle: { color: textColor },
     tooltip: { trigger: "axis" as const, textStyle: { color: textColor } },
   };
-  const axisFormatter = (v: any) => formatValue(v, style.axisFormat ?? "raw", style.axisDecimals ?? 0);
+  const labelBarFormat = style.barDataLabelFormat ?? style.dataLabelFormat ?? "raw";
+  const labelLineFormat = style.lineDataLabelFormat ?? style.dataLabelFormat ?? "raw";
+  const axisFormat = style.linkLabelAxisFormat
+    ? (model.kind === "combo" ? labelBarFormat : (style.dataLabelFormat ?? "raw"))
+    : (style.axisFormat ?? "raw");
+  const axis2Format = style.linkLabelAxisFormat
+    ? (model.kind === "combo" ? labelLineFormat : (style.dataLabelFormat ?? "raw"))
+    : (style.axis2Format ?? style.axisFormat ?? "raw");
+  const axisFormatter = (v: any) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2);
   // 组合图按柱状/折线分别取标签配置；其他图沿用全局设置
   const seriesLabelConfig = (s: any) => {
     const isLine = s.type === "line";
@@ -93,8 +110,8 @@ export function chartOption(model: ChartModel, dark = false): any {
       ? (isLine ? style.lineDataLabelPosition : style.barDataLabelPosition) ?? style.dataLabelPosition ?? "top"
       : style.dataLabelPosition ?? "top";
     const decimals = combo
-      ? (isLine ? style.lineDataLabelDecimals : style.barDataLabelDecimals) ?? style.dataLabelDecimals ?? 0
-      : style.dataLabelDecimals ?? 0;
+      ? (isLine ? style.lineDataLabelDecimals : style.barDataLabelDecimals) ?? style.dataLabelDecimals ?? 2
+      : style.dataLabelDecimals ?? 2;
     const fmt = combo
       ? (isLine ? style.lineDataLabelFormat : style.barDataLabelFormat) ?? style.dataLabelFormat ?? "raw"
       : style.dataLabelFormat ?? "raw";
@@ -115,7 +132,7 @@ export function chartOption(model: ChartModel, dark = false): any {
         label: style.dataLabels ? {
           show: true, fontSize: 10,
           position: style.dataLabelPosition === "center" ? "inside" : "outside",
-          formatter: (p: any) => `${p.name}\n${formatValue(p.value, style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 0)}`,
+          formatter: (p: any) => `${p.name}\n${formatValue(p.value, style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 2)}`,
         } : { show: false },
         labelLine: { show: style.dataLabels && style.dataLabelPosition !== "center" },
       }],
@@ -175,13 +192,13 @@ export function chartOption(model: ChartModel, dark = false): any {
         min, max, calculable: false, orient: "horizontal", left: "center", bottom: 8,
         itemWidth: 12, itemHeight: 70,
         textStyle: { fontSize: 9, color: textColor },
-        formatter: (v: any) => formatValue(v, style.axisFormat ?? "raw", style.axisDecimals ?? 0),
+        formatter: (v: any) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2),
         inRange: { color: heatColors.slice(0, 3).length >= 2 ? heatColors.slice(0, 3) : [heatColors[0], heatColors[0]] },
       },
       series: [{
         type: "heatmap", data: points,
         label: { show: labelOn, fontSize: 9, color: "#fff",
-          formatter: (p: any) => formatValue(p.value?.[2], style.dataLabelFormat ?? style.axisFormat ?? "raw", style.dataLabelDecimals ?? style.axisDecimals ?? 0) },
+          formatter: (p: any) => formatValue(p.value?.[2], style.dataLabelFormat ?? style.axisFormat ?? "raw", style.dataLabelDecimals ?? style.axisDecimals ?? 2) },
         emphasis: { itemStyle: { borderColor: "#fff", borderWidth: 1 } },
       }],
     };
@@ -200,7 +217,7 @@ export function chartOption(model: ChartModel, dark = false): any {
     })).filter((d) => d.value[1] !== null);
     const showX = style.showAxisXValues !== false;
     const showY = style.showAxisYValues !== false;
-    const maxYLabel = Math.max(1, ...yVals.filter(Number.isFinite).map((v) => formatValue(v, style.axisFormat ?? "raw", style.axisDecimals ?? 0).length));
+    const maxYLabel = Math.max(1, ...yVals.filter(Number.isFinite).map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2).length));
     return {
       ...base,
       legend: { show: false },
@@ -247,7 +264,7 @@ export function chartOption(model: ChartModel, dark = false): any {
         label: style.dataLabels ? {
           show: true, fontSize: 9, color: textColor,
           position: style.dataLabelPosition === "center" ? "inside" : "top",
-          formatter: (p: any) => formatValue(p.value?.[1], style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 0),
+          formatter: (p: any) => formatValue(p.value?.[1], style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 2),
         } : { show: false },
         emphasis: { scale: 1.1 },
       }],
@@ -279,7 +296,7 @@ export function chartOption(model: ChartModel, dark = false): any {
     emphasis: { focus: "series" },
   }));
   const allNums = seriesData.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
-  const numStr = allNums.length ? Math.max(...allNums.map((v) => formatValue(v, style.axisFormat ?? "raw", style.axisDecimals ?? 0).length)) : 4;
+  const numStr = allNums.length ? Math.max(...allNums.map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2).length)) : 4;
   const catStr = Math.max(1, ...cats.map((c) => String(c ?? "").length));
   const numPx = Math.min(180, numStr * 6.4 + 12);
   const catPx = Math.min(190, catStr * 6.2 + 12);
@@ -338,7 +355,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   const secondaryAxis = secondary ? {
     ...valueAxis, name: showY2Title ? style.axisY2 || undefined : undefined, nameRotate: 90, position: "right", nameGap: 8, splitLine: { show: false },
     axisLabel: { ...valueAxis.axisLabel, show: style.showAxisY2Values !== false,
-      formatter: (v: any) => formatValue(v, style.axis2Format ?? style.axisFormat ?? "raw", style.axis2Decimals ?? style.axisDecimals ?? 0) },
+      formatter: (v: any) => formatAxisValue(v, axis2Format, style.axis2Decimals ?? style.axisDecimals ?? 2) },
   } : null;
   return {
     ...base,
