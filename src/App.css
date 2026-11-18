@@ -1431,3 +1431,12 @@ body { background: var(--bg); }
 .summary-count-warning.danger { background: #fff1ec; border-color: #f0a184; color: #8f2f0b; }
 .summary-count-warning strong { font-weight: 700; }
 .chart-labeled-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend-pos-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; margin: 6px 0; }
+.legend-pos-btn {
+  height: 34px; padding: 2px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--surface); color: var(--text-3); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.legend-pos-btn:hover { border-color: var(--brand); color: var(--text-2); }
+.legend-pos-btn.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-strong); box-shadow: 0 0 0 1px rgba(47,107,255,.16); }
+.legend-pos-btn svg { width: 40px; height: 25px; }

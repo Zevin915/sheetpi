@@ -669,6 +669,23 @@ function ChartTypeGlyph({ kind }: { kind: string; horizontal: boolean }) {
   );
 }
 
+function LegendPosGlyph({ pos }: { pos: string }) {
+  const frame = <rect x="5" y="6" width="54" height="28" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" opacity=".55" />;
+  const block = (x: number, y: number, w: number, h: number) =>
+    <rect x={x} y={y} width={w} height={h} rx="1.5" fill="#1f2937" />;
+  return (
+    <svg viewBox="0 0 64 40" aria-hidden="true">
+      {frame}
+      {pos === "top" && block(16, 1, 32, 5)}
+      {pos === "bottom" && block(16, 34, 32, 5)}
+      {pos === "right" && block(54, 12, 7, 16)}
+      {pos === "leftTop" && block(9, 9, 20, 6)}
+      {pos === "rightTop" && block(35, 9, 20, 6)}
+      {pos === "none" && <path d="M12 10 L52 34" stroke="#b42318" strokeWidth="2" strokeLinecap="round" />}
+    </svg>
+  );
+}
+
 /* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选） */
 const FEATURE_GROUPS = [
   {
@@ -938,6 +955,8 @@ export default function App() {
   const [chartShowAxisX, setChartShowAxisX] = useState(true);
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
   const [chartShowAxisY2, setChartShowAxisY2] = useState(true);
+  const [chartShowAxisTitles, setChartShowAxisTitles] = useState(true);
+  const [chartLegendBorder, setChartLegendBorder] = useState(false);
   const [chartComboSwap, setChartComboSwap] = useState(false);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
   const [chartAxisX, setChartAxisX] = useState("");
@@ -2771,11 +2790,13 @@ export default function App() {
   const chartStyle = (): ChartStyle => ({
     palette: chartPalette, colors: CHART_PALETTES[chartPalette],
     legend: chartLegend, legendInside: chartLegend === "leftTop" || chartLegend === "rightTop",
+    legendBorder: chartLegendBorder,
     dataLabels: chartDataLabels, dataLabelPosition: chartDataLabelPos,
     dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
     axis2Format: chartAxis2Format, axis2Decimals: chartAxis2Decimals,
     showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY, showAxisY2Values: chartShowAxisY2,
+    showAxisTitles: chartShowAxisTitles,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
     axisY2: chartAxisY2.trim() || undefined,
     seriesNames: chartSeriesLabels.length ? chartSeriesLabels : undefined,
@@ -3001,6 +3022,8 @@ export default function App() {
     setChartShowAxisX(true);
     setChartShowAxisY(true);
     setChartShowAxisY2(true);
+    setChartShowAxisTitles(true);
+    setChartLegendBorder(false);
     setChartTab("data");
     setChartAxisX("");
     setChartAxisY("");
@@ -3047,6 +3070,8 @@ export default function App() {
     setChartShowAxisX(chart.style?.showAxisXValues !== false);
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
     setChartShowAxisY2(chart.style?.showAxisY2Values !== false);
+    setChartShowAxisTitles(chart.style?.showAxisTitles !== false);
+    setChartLegendBorder(!!chart.style?.legendBorder);
     setChartComboSwap(chart.kind === "combo" && (
       chart.series?.[0]?.axis === "secondary" || (chart.series?.[0]?.type === "line" && chart.series?.[1]?.type === "bar")
     ));
@@ -4045,6 +4070,10 @@ export default function App() {
                   <div className="chart-tab-panel">
                     <div className="chart-option-card">
                       <div className="chart-card-title">轴标题</div>
+                      <label className="chart-check">
+                        <input type="checkbox" checked={chartShowAxisTitles} onChange={(e) => setChartShowAxisTitles(e.target.checked)} />
+                        显示轴标题
+                      </label>
                     <div className="chart-labeled-row">
                       <span>横轴标题</span>
                       <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="可选" />
@@ -4112,13 +4141,19 @@ export default function App() {
                     {chartKind === "bubble" && <div className="chart-field-hint" style={{ marginTop: 0 }}>气泡图为单系列，图例自动隐藏。</div>}
                     <div className="chart-option-card">
                       <div className="chart-card-title">图例位置</div>
-                    <div className="chart-compact-row">
-                      <span className="chart-option-label">位置</span>
-                      {([["top", "上"], ["bottom", "下"], ["right", "右"], ["leftTop", "左上"], ["rightTop", "右上"], ["none", "无"]] as const).map(([k, label]) => (
-                        <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
+                    <div className="legend-pos-grid">
+                      {([["top", "上（图表外）"], ["bottom", "下（图表外）"], ["right", "右（图表外）"], ["leftTop", "左上（图表内）"], ["rightTop", "右上（图表内）"], ["none", "不显示"]] as const).map(([k, label]) => (
+                        <button key={k} className={"legend-pos-btn" + (chartLegend === k ? " on" : "")}
+                          title={label} aria-label={label} onClick={() => setChartLegend(k)}>
+                          <LegendPosGlyph pos={k} />
+                        </button>
                       ))}
                     </div>
                     <div className="chart-field-hint">上/下/右在图表外；左上/右上在图表内。</div>
+                    <label className="chart-check">
+                      <input type="checkbox" checked={chartLegendBorder} onChange={(e) => setChartLegendBorder(e.target.checked)} />
+                      显示图例边框
+                    </label>
                     </div>
                     <div className="chart-option-card">
                       <div className="chart-card-title">配色</div>
