@@ -52,9 +52,6 @@ export function chartOption(model: ChartModel, dark = false): any {
   const cats = model.series[0]?.categories ?? [];
   const palette = style.colors?.length ? style.colors : PALETTE;
   const legendPos = style.legend ?? "right";
-  const legendInside = style.legendInside === true;
-  const legendCount = model.series.length;
-  const legendHeight = Math.max(20, Math.min(150, legendCount * 18 + 8));
   const legendNameLen = Math.max(1, ...model.series.map((x, i) => String(style.seriesNames?.[i] ?? x.name ?? "").length));
   const legendWidth = Math.min(170, 30 + legendNameLen * 6);
   const legend: any = {
@@ -62,17 +59,15 @@ export function chartOption(model: ChartModel, dark = false): any {
     textStyle: { fontSize: 10, color: textColor },
     itemWidth: 14, itemHeight: 8, itemGap: 8,
   };
-  if (legendPos === "top" || legendPos === "leftTop" || legendPos === "rightTop") {
-    legend.top = legendInside ? titleH + 14 : titleH + 4;
-    if (legendPos === "top") legend.left = "center";
-    else if (legendPos === "leftTop") legend.left = 8;
-    else legend.right = 8;
-    // 上/下横向一行；右、左上、右上一列
-    legend.orient = legendPos === "top" ? "horizontal" : "vertical";
+  if (legendPos === "top") {
+    legend.top = titleH + 4; legend.left = "center"; legend.orient = "horizontal";
   } else if (legendPos === "bottom") {
     legend.left = "center"; legend.bottom = 2; legend.orient = "horizontal";
   } else if (legendPos === "right") {
     legend.right = 4; legend.top = "middle"; legend.orient = "vertical";
+  } else if (legendPos === "leftTop" || legendPos === "rightTop") {
+    // 左上/右上固定在绘图区内；top/左右会在 grid 计算后按绘图区锚定
+    legend.orient = "vertical";
   }
   const base = {
     animation: false, color: palette, title, textStyle: { color: textColor },
@@ -270,16 +265,17 @@ export function chartOption(model: ChartModel, dark = false): any {
   let gridRight = secondary ? 16 + numPx : 18;
   let gridBottom = 8 + xLabelH + (style.axisX ? 14 : 0);
   let gridTop = titleH + 12;
-  if (!legendInside) {
-    if (legendPos === "right") {
-      gridRight += Math.max(100, legendWidth + 34) + (secondary && style.axisY2 ? 18 : 0);
-    } else if (legendPos === "bottom") gridBottom += 22;
-    else if (legendPos === "top") gridTop = titleH + 34;
-    else if (legendPos === "leftTop" || legendPos === "rightTop") gridTop = titleH + legendHeight + 14;
+  if (legendPos === "right") {
+    // 右侧图例在最外面，但只预留图例宽度，避免离绘图区太远
+    gridRight = (secondary ? 16 + numPx : 8) + legendWidth + 18 + (secondary && style.axisY2 ? 18 : 0);
+  } else if (legendPos === "bottom") {
+    gridBottom += 22;
+  } else if (legendPos === "top") {
+    gridTop = titleH + 34;
   }
-  // 图例的位置要相对绘图区，而不是画布角落；这样内侧/外侧都不会压到坐标轴
+  // 左上/右上固定在绘图区的左上/右上角
   if (legendPos === "leftTop" || legendPos === "rightTop") {
-    legend.top = legendInside ? gridTop + 8 : titleH + 4;
+    legend.top = gridTop + 8;
     if (legendPos === "leftTop") {
       legend.left = gridLeft + 8;
       delete legend.right;
@@ -287,8 +283,6 @@ export function chartOption(model: ChartModel, dark = false): any {
       legend.right = gridRight + 8;
       delete legend.left;
     }
-  } else if (legendPos === "right") {
-    legend.right = legendInside ? gridRight + 8 : 4;
   }
 
   const valueAxis: any = {

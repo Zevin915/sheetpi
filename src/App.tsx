@@ -927,7 +927,6 @@ export default function App() {
   const [editingChartId, setEditingChartId] = useState<string | null>(null);
   const [chartPalette, setChartPalette] = useState<keyof typeof CHART_PALETTES>("office");
   const [chartLegend, setChartLegend] = useState<"top" | "bottom" | "right" | "leftTop" | "rightTop" | "none">("right");
-  const [chartLegendInside, setChartLegendInside] = useState(false);
   const [chartDataLabels, setChartDataLabels] = useState(false);
   const [chartDataLabelPos, setChartDataLabelPos] = useState<"center" | "top">("top");
   const [chartLabelDecimals, setChartLabelDecimals] = useState(0);
@@ -2771,7 +2770,7 @@ export default function App() {
 
   const chartStyle = (): ChartStyle => ({
     palette: chartPalette, colors: CHART_PALETTES[chartPalette],
-    legend: chartLegend, legendInside: chartLegendInside,
+    legend: chartLegend, legendInside: chartLegend === "leftTop" || chartLegend === "rightTop",
     dataLabels: chartDataLabels, dataLabelPosition: chartDataLabelPos,
     dataLabelDecimals: chartLabelDecimals, dataLabelFormat: chartLabelFormat,
     axisFormat: chartAxisFormat, axisDecimals: chartAxisDecimals,
@@ -2991,7 +2990,6 @@ export default function App() {
     setChartSeriesLabels([]);
     setChartPalette("office");
     setChartLegend("right");
-    setChartLegendInside(false);
     setChartDataLabels(false);
     setChartDataLabelPos("top");
     setChartLabelDecimals(0);
@@ -3038,7 +3036,6 @@ export default function App() {
     setChartSeriesLabels(chart.style?.seriesNames?.length ? [...chart.style.seriesNames] : (chart.series ?? []).map((x: any) => x.name || ""));
     setChartPalette((chart.style?.palette as any) ?? "office");
     setChartLegend((chart.style?.legend as any) ?? "right");
-    setChartLegendInside(!!chart.style?.legendInside);
     setChartDataLabels(!!chart.style?.dataLabels);
     setChartDataLabelPos(chart.style?.dataLabelPosition ?? "top");
     setChartLabelDecimals(Number(chart.style?.dataLabelDecimals ?? 0));
@@ -4121,12 +4118,7 @@ export default function App() {
                         <button key={k} className={"seg-btn" + (chartLegend === k ? " on" : "")} onClick={() => setChartLegend(k)}>{label}</button>
                       ))}
                     </div>
-                    <div className="chart-compact-row">
-                      <span className="chart-option-label">图例在</span>
-                      {([[true, "图表内"], [false, "图表外"]] as const).map(([k, label]) => (
-                        <button key={label} className={"seg-btn" + (chartLegendInside === k ? " on" : "")} onClick={() => setChartLegendInside(k)}>{label}</button>
-                      ))}
-                    </div>
+                    <div className="chart-field-hint">上/下/右在图表外；左上/右上在图表内。</div>
                     </div>
                     <div className="chart-option-card">
                       <div className="chart-card-title">配色</div>
