@@ -956,6 +956,9 @@ export default function App() {
   const [chartShowAxisY, setChartShowAxisY] = useState(true);
   const [chartShowAxisY2, setChartShowAxisY2] = useState(true);
   const [chartShowAxisTitles, setChartShowAxisTitles] = useState(true);
+  const [chartShowAxisXTitle, setChartShowAxisXTitle] = useState(true);
+  const [chartShowAxisYTitle, setChartShowAxisYTitle] = useState(true);
+  const [chartShowAxisY2Title, setChartShowAxisY2Title] = useState(true);
   const [chartLegendBorder, setChartLegendBorder] = useState(false);
   const [chartComboSwap, setChartComboSwap] = useState(false);
   const [chartTab, setChartTab] = useState<"data" | "labels" | "axes" | "legend">("data");
@@ -2797,6 +2800,7 @@ export default function App() {
     axis2Format: chartAxis2Format, axis2Decimals: chartAxis2Decimals,
     showAxisXValues: chartShowAxisX, showAxisYValues: chartShowAxisY, showAxisY2Values: chartShowAxisY2,
     showAxisTitles: chartShowAxisTitles,
+    showAxisXTitle: chartShowAxisXTitle, showAxisYTitle: chartShowAxisYTitle, showAxisY2Title: chartShowAxisY2Title,
     axisX: chartAxisX.trim() || undefined, axisY: chartAxisY.trim() || undefined,
     axisY2: chartAxisY2.trim() || undefined,
     seriesNames: chartSeriesLabels.length ? chartSeriesLabels : undefined,
@@ -2811,6 +2815,7 @@ export default function App() {
     const f = chartAxisFormat, f2 = chartAxis2Format;
     const d = chartAxisDecimals, d2 = chartAxis2Decimals;
     const showY = chartShowAxisY, showY2 = chartShowAxisY2;
+    const titleY = chartShowAxisYTitle, titleY2 = chartShowAxisY2Title;
     setChartComboSwap((v) => !v);
     setChartAxisY(y2);
     setChartAxisY2(y);
@@ -2820,6 +2825,8 @@ export default function App() {
     setChartAxis2Decimals(d);
     setChartShowAxisY(showY2);
     setChartShowAxisY2(showY);
+    setChartShowAxisYTitle(titleY2);
+    setChartShowAxisY2Title(titleY);
   };
 
   const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
@@ -3023,6 +3030,9 @@ export default function App() {
     setChartShowAxisY(true);
     setChartShowAxisY2(true);
     setChartShowAxisTitles(true);
+    setChartShowAxisXTitle(true);
+    setChartShowAxisYTitle(true);
+    setChartShowAxisY2Title(true);
     setChartLegendBorder(false);
     setChartTab("data");
     setChartAxisX("");
@@ -3071,6 +3081,9 @@ export default function App() {
     setChartShowAxisY(chart.style?.showAxisYValues !== false);
     setChartShowAxisY2(chart.style?.showAxisY2Values !== false);
     setChartShowAxisTitles(chart.style?.showAxisTitles !== false);
+    setChartShowAxisXTitle(chart.style?.showAxisXTitle !== false);
+    setChartShowAxisYTitle(chart.style?.showAxisYTitle !== false);
+    setChartShowAxisY2Title(chart.style?.showAxisY2Title !== false);
     setChartLegendBorder(!!chart.style?.legendBorder);
     setChartComboSwap(chart.kind === "combo" && (
       chart.series?.[0]?.axis === "secondary" || (chart.series?.[0]?.type === "line" && chart.series?.[1]?.type === "bar")
@@ -4077,15 +4090,24 @@ export default function App() {
                     <div className="chart-labeled-row">
                       <span>横轴标题</span>
                       <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="可选" />
+                      <label className="chart-axis-title-check" title="显示横轴标题">
+                        <input type="checkbox" checked={chartShowAxisXTitle} onChange={(e) => setChartShowAxisXTitle(e.target.checked)} />
+                      </label>
                     </div>
                     <div className="chart-labeled-row">
                       <span>纵轴（左）标题</span>
                       <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="可选" />
+                      <label className="chart-axis-title-check" title="显示纵轴（左）标题">
+                        <input type="checkbox" checked={chartShowAxisYTitle} onChange={(e) => setChartShowAxisYTitle(e.target.checked)} />
+                      </label>
                     </div>
                     {chartKind === "combo" && (
                       <div className="chart-labeled-row">
                         <span>纵轴（右）标题</span>
                         <input className="input" value={chartAxisY2} onChange={(e) => setChartAxisY2(e.target.value)} placeholder="可选，次坐标轴" />
+                        <label className="chart-axis-title-check" title="显示纵轴（右）标题">
+                          <input type="checkbox" checked={chartShowAxisY2Title} onChange={(e) => setChartShowAxisY2Title(e.target.checked)} />
+                        </label>
                       </div>
                     )}
                     </div>

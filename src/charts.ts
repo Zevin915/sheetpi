@@ -33,6 +33,9 @@ export interface ChartStyle {
   showAxisYValues?: boolean;
   showAxisY2Values?: boolean;
   showAxisTitles?: boolean;
+  showAxisXTitle?: boolean;
+  showAxisYTitle?: boolean;
+  showAxisY2Title?: boolean;
   legendBorder?: boolean;
   axisX?: string;
   axisY?: string;

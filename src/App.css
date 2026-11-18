@@ -1440,3 +1440,5 @@ body { background: var(--bg); }
 .legend-pos-btn:hover { border-color: var(--brand); color: var(--text-2); }
 .legend-pos-btn.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-strong); box-shadow: 0 0 0 1px rgba(47,107,255,.16); }
 .legend-pos-btn svg { width: 40px; height: 25px; }
+.chart-axis-title-check { display: inline-flex; align-items: center; margin-left: 5px; flex: none; cursor: pointer; }
+.chart-axis-title-check input { width: 14px; height: 14px; }
