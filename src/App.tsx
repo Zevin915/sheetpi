@@ -86,6 +86,10 @@ const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
 ];
 
 /** 通用弹层：固定定位 + Portal，避免被 overflow 容器裁切 */
+type HoverSpeed = "slow" | "normal" | "fast";
+const HOVER_DELAYS: Record<HoverSpeed, number> = { slow: 520, normal: 320, fast: 140 };
+let hoverCloseDelay = HOVER_DELAYS.normal;
+
 function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true }: {
   anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
   hoverClose?: boolean;
@@ -126,7 +130,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
     const onAnchorLeave = () => {
       // 给鼠标留出从字段移动到浮层的时间，避免还没点就消失
       window.clearTimeout(leaveTimer.current);
-      leaveTimer.current = window.setTimeout(onClose, 320);
+      leaveTimer.current = window.setTimeout(onClose, hoverCloseDelay);
     };
     const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
     if (hoverClose) anchor.addEventListener("mouseleave", onAnchorLeave);
@@ -172,7 +176,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       onMouseLeave={() => {
         if (!hoverClose) return;
         window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = window.setTimeout(onClose, 160);
+        leaveTimer.current = window.setTimeout(onClose, Math.round(hoverCloseDelay / 2));
       }}
     >
       {children}
@@ -794,12 +798,18 @@ function cellText(v: any): string {
   return String(v);
 }
 
-interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean }
-const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false };
+interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed }
+const HOVER_SPEEDS: { key: HoverSpeed; label: string }[] = [
+  { key: "slow", label: "慢" },
+  { key: "normal", label: "正常" },
+  { key: "fast", label: "快" },
+];
+const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal" };
 function loadUiPrefs(): UiPrefs {
   try {
     const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") };
     if (!THEME_KEYS.includes(prefs.theme)) prefs.theme = "light";
+    if (!["slow", "normal", "fast"].includes(prefs.hoverSpeed)) prefs.hoverSpeed = "normal";
     return prefs;
   }
   catch { return { ...DEFAULT_UI }; }
@@ -4112,6 +4122,17 @@ export default function App() {
                         默认用本应用打开 xlsx / csv
                       </label>
                       <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
+                    </div>
+                    <div className="pref-row">
+                      <span className="pref-label">悬浮菜单收起</span>
+                      <div className="seg">
+                        {HOVER_SPEEDS.map((x) => (
+                          <button key={x.key}
+                            className={"seg-btn" + (uiPrefs.hoverSpeed === x.key ? " on" : "")}
+                            onClick={() => updateUiPrefs({ hoverSpeed: x.key })}>{x.label}</button>
+                        ))}
+                      </div>
+                      <span className="pref-note">控制鼠标离开按钮后，下拉菜单保留多久；慢更不容易误关。</span>
                     </div>
                   </>
                 )}
