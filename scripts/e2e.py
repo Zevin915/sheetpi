@@ -1097,12 +1097,17 @@ try:
       document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       await new Promise(r => setTimeout(r, 300));
       out.outside = !document.querySelector('.popover');
+      clock.click(); await new Promise(r => setTimeout(r, 300));
+      clock.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 950));
+      out.hoverAway = !document.querySelector('.popover');
       return out;
     })()""")
     check(bool(r["unique"]), "新建标签名唯一")
     check(r["dup"] == ["重名测试.xlsx", "重名测试 (2).xlsx"], f"同名文件自动编号: {r['dup']}")
     check(bool(r["esc"]), "Esc 关闭弹层")
     check(bool(r["outside"]), "点击外部关闭弹层")
+    check(bool(r["hoverAway"]), "鼠标移开自动收起弹层")
 
     # 15.13 悬停即展开：字体颜色 / 水平对齐（mouseover → 面板，Esc 收起）
     r = evalexpr("""(async () => {

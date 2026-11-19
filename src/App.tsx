@@ -106,13 +106,15 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
   const menuRef = useRef<HTMLDivElement>(null);
   const leaveTimer = useRef<number | undefined>(undefined);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCloseRef.current(); };
     const onScroll = (e: Event) => {
       // 弹层内部列表滚动不关闭弹层，只有外部页面滚动才关闭
       const t = e.target as Node | null;
       if (menuRef.current && t && menuRef.current.contains(t)) return;
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("scroll", onScroll, true);
@@ -123,7 +125,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       window.removeEventListener("resize", onScroll);
       window.clearTimeout(leaveTimer.current);
     };
-  }, [onClose]);
+  }, []);
   useEffect(() => {
     if (!anchor) return;
     const r = anchor.getBoundingClientRect();
@@ -134,12 +136,12 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
     const onDocDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest(".popover") || anchor.contains(t)) return;
-      onClose();
+      onCloseRef.current();
     };
     const onAnchorLeave = () => {
       // 给鼠标留出从字段移动到浮层的时间，避免还没点就消失
       window.clearTimeout(leaveTimer.current);
-      leaveTimer.current = window.setTimeout(onClose, hoverCloseDelay);
+      leaveTimer.current = window.setTimeout(() => onCloseRef.current(), hoverCloseDelay);
     };
     const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
     if (hoverClose && anchorLeaveClose) anchor.addEventListener("mouseleave", onAnchorLeave);
@@ -148,7 +150,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       document.removeEventListener("mousedown", onDocDown);
       if (hoverClose && anchorLeaveClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
     };
-  }, [anchor, onClose, width, align, hoverClose, anchorLeaveClose]);
+  }, [anchor, width, align, hoverClose, anchorLeaveClose]);
 
   useEffect(() => {
     if (!closeOutside || !anchor) return;
@@ -157,14 +159,14 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       const t = e.target as Node | null;
       const inside = !!t && (menuRef.current?.contains(t) || anchor.contains(t));
       window.clearTimeout(timer);
-      if (!inside) timer = window.setTimeout(onClose, 520);
+      if (!inside) timer = window.setTimeout(() => onCloseRef.current(), 520);
     };
     document.addEventListener("pointermove", onMove);
     return () => {
       document.removeEventListener("pointermove", onMove);
       window.clearTimeout(timer);
     };
-  }, [closeOutside, anchor, onClose]);
+  }, [closeOutside, anchor]);
 
   // 渲染后、绘制前测量并翻转；同时限制高度，底部锚点菜单不能溢出视口
   useLayoutEffect(() => {
@@ -201,7 +203,7 @@ function Popover({ anchor, onClose, width = 260, children, align = "left", hover
       onMouseLeave={() => {
         if (!hoverClose) return;
         window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = window.setTimeout(onClose, Math.round(hoverCloseDelay / 2));
+        leaveTimer.current = window.setTimeout(() => onCloseRef.current(), Math.round(hoverCloseDelay / 2));
       }}
     >
       {children}
@@ -3086,6 +3088,8 @@ export default function App() {
     document.documentElement.style.setProperty("--btn-size", `${size.btn}px`);
     document.documentElement.dataset.theme = uiPrefs.theme;
   }, [uiPrefs.iconSize, uiPrefs.theme]);
+
+  useEffect(() => { hoverCloseDelay = HOVER_DELAYS[uiPrefs.hoverSpeed]; }, [uiPrefs.hoverSpeed]);
 
   /* 深色主题同步 Univer 画布；其他主题保持默认画布 */
   useEffect(() => {
