@@ -19,7 +19,7 @@ import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./re
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
-import { DataQueryModal } from "./DataQueryModal";
+import { DataQueryModal, type InsertOptions } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
 import { NativeSummaryModal } from "./NativeSummaryModal";
 import { AgentPanel } from "./AgentPanel";
@@ -1101,7 +1101,13 @@ export default function App() {
   }>>({});
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number; sparse?: boolean } | null>(null);
-  const [dataQuery, setDataQuery] = useState<null | { headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]> }>(null);
+  const [dataQuery, setDataQuery] = useState<null | {
+    headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]>;
+    sourceSheetName: string;
+    sheets: { id: string; name: string; active?: boolean }[];
+    getSheetPreview: (id: string, name: string) => Promise<{ rows: any[][]; totalRows: number; totalCols: number }>;
+    onInsert: (columns: string[], rows: any[][], opts: InsertOptions) => Promise<string | void>;
+  }>(null);
   const [nativePath, setNativePath] = useState<string | null>(null);
   const [nativeSummary, setNativeSummary] = useState<null | { headers: (string | null)[]; path: string; sheet: string; sourceName: string }>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
@@ -3809,10 +3815,70 @@ export default function App() {
     showToast(`已生成原生汇总：${rows} 行 × ${cols} 列`);
   };
 
+  const insertQueryResult = async (columns: string[], rows: any[][], opts: InsertOptions): Promise<string> => {
+    const wb = (getAPI() as any).getActiveWorkbook?.();
+    if (!wb) throw new Error("没有活动工作簿");
+    let target: any = null;
+    let row = 0;
+    let col = 0;
+    let name = "";
+    if (opts.mode === "newSheet") {
+      name = "查询";
+      if (wb.getSheetByName?.(name)) {
+        let i = 1;
+        while (wb.getSheetByName?.(`查询_${i}`)) i++;
+        name = `查询_${i}`;
+      }
+      target = wb.insertSheet?.(name);
+      if (!target) throw new Error("创建查询工作表失败");
+    } else {
+      const pos = parseA1Range(opts.cell);
+      if (!pos) throw new Error("单元格格式无效，请使用 A1 形式");
+      target = wb.getActiveSheet?.();
+      if (!target) throw new Error("没有活动工作表");
+      row = pos.row;
+      col = pos.col;
+      name = target.getSheetName?.() ?? "当前工作表";
+    }
+    const table = opts.includeHeader ? [columns, ...rows] : rows;
+    const width = Math.max(columns.length, ...table.map((r) => r.length));
+    if (!table.length || width < 1) throw new Error("没有可写入的数据");
+    const padded = table.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? null));
+    target.getRange(row, col, padded.length, width).setValues(padded);
+    if (opts.includeHeader) {
+      const head = target.getRange(row, col, 1, width);
+      head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
+      if (opts.mode === "newSheet") target.setFrozenRows?.(1);
+    }
+    // 简单格式化：按前 200 行内容估算列宽，数字列右对齐
+    for (let c = 0; c < width; c++) {
+      let maxLen = String(columns[c] ?? "").length;
+      let allNumeric = rows.length > 0;
+      for (let r = 0; r < Math.min(rows.length, 200); r++) {
+        const v = rows[r]?.[c];
+        if (v === null || v === undefined || v === "") continue;
+        const s = String(v);
+        maxLen = Math.max(maxLen, s.length);
+        if (!/^-?\d+(\.\d+)?$/.test(s.trim())) allNumeric = false;
+      }
+      target.setColumnWidth?.(col + c, Math.min(260, Math.max(72, maxLen * 7 + 18)));
+      if (allNumeric && rows.length) {
+        try { target.getRange(row + (opts.includeHeader ? 1 : 0), col + c, rows.length, 1).setNumberFormat("#,##0.00"); } catch { /* ignore */ }
+      }
+    }
+    if (opts.mode === "newSheet") target.setFrozenRows?.(1);
+    wb.setActiveSheet?.(target);
+    try { target.setActiveRange?.(target.getRange(row, col, Math.min(padded.length, 200), width)); } catch { /* ignore */ }
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    showToast(opts.mode === "newSheet" ? `已保存到「${name}」` : `已写入 ${name}!${opts.cell}`);
+    return name;
+  };
+
   const openDataQuery = () => {
     try {
-      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-      if (!sheet) { showToast("没有活动工作表"); return; }
+      const wb = (getAPI() as any).getActiveWorkbook?.();
+      const sheet = wb?.getActiveSheet?.();
+      if (!sheet || !wb) { showToast("没有活动工作表"); return; }
       const sel = sheet.getSelection?.();
       let rng = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       if (!rng || (rng.getHeight?.() ?? 1) < 2) {
@@ -3833,7 +3899,28 @@ export default function App() {
         const values = sheet.getRange(row0 + 1 + start, col0, count, cols).getValues();
         return Array.isArray(values) ? values : [];
       };
-      setDataQuery({ headers, totalRows, getChunk });
+      const activeSheetId = String(sheet.getSheetId?.() ?? "");
+      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0).map((s: any) => ({
+        // 用 name 作为稳定 key：不同 Univer 版本 getSheetId 可能返回空/数字，空 id 会让点击全部失效
+        id: String(s.getSheetName?.() ?? s.getSheetId?.() ?? ""),
+        name: String(s.getSheetName?.() ?? ""),
+        active: String(s.getSheetId?.() ?? "") === activeSheetId || s.getSheetName?.() === sheet.getSheetName?.(),
+      }));
+      const getSheetPreview = async (id: string, name: string) => {
+        const sh = wb.getSheetByName?.(id) ?? wb.getSheetByName?.(name) ?? wb.getSheetBySheetId?.(id);
+        if (!sh) return { rows: [], totalRows: 0, totalCols: 0 };
+        const lastRow = Number(sh.getLastRow?.() ?? -1);
+        const lastCol = Number(sh.getLastColumn?.() ?? -1);
+        const totalRows = Math.max(0, lastRow + 1);
+        const totalCols = Math.max(0, lastCol + 1);
+        if (!totalRows || !totalCols) return { rows: [], totalRows, totalCols };
+        const rows = sh.getRange(0, 0, Math.min(10, totalRows), Math.min(14, totalCols)).getValues();
+        return { rows: Array.isArray(rows) ? rows : [], totalRows, totalCols };
+      };
+      setDataQuery({
+        headers, totalRows, getChunk, sheets, getSheetPreview, onInsert: insertQueryResult,
+        sourceSheetName: String(sheet.getSheetName?.() ?? "当前选区"),
+      });
     } catch (e: any) {
       showToast("打开数据窗口失败：" + (e?.message ?? e));
     }
@@ -4956,7 +5043,9 @@ export default function App() {
 
       {dataQuery && (
         <DataQueryModal headers={dataQuery.headers} totalRows={dataQuery.totalRows}
-          getChunk={dataQuery.getChunk} onClose={() => setDataQuery(null)} />
+          getChunk={dataQuery.getChunk} onClose={() => setDataQuery(null)}
+          sourceSheetName={dataQuery.sourceSheetName} sheets={dataQuery.sheets}
+          getSheetPreview={dataQuery.getSheetPreview} onInsert={dataQuery.onInsert} />
       )}
 
       {showHelp && (
