@@ -8,7 +8,7 @@ export const LIMITS = {
   /** 会话恢复/自动备份/大文档快照保护阈值 */
   sessionSkipCells: 500_000,
   /** Tauri(WKWebView) 普通可编辑模式的上限；超过改走稀疏窗口。
-   *  Web(Chrome) 不套用这个阈值：同一文件 Chrome 约 2–3GB，Tauri 可达 10GB。 */
+   *  Web(Chrome) 不套用这个阈值：同一文件 Chrome 约 2–3GB；Tauri WKWebView 当时 RSS 约 10GB（需复测口径）。 */
   tauriNormalMaxCells: 1_000_000,
   /** 稀疏窗口单次加载的最大行数（视口 + buffer） */
   sparseWindowRows: 400,

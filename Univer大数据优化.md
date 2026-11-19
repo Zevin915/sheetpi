@@ -98,15 +98,26 @@ Tauri 文件
 | SQL 查询 | ≤ 200,000 行 | 建立 SQLite 索引；超过走直接分页窗口 |
 | 多工作簿 | — | 最多同时保留 5 个已加载快照 |
 | Web(Chrome) | > 15MB 文件 | 只警告，不阻止；仍走普通可编辑模式。实测 40MB 级约 2–3GB，用户可接受则继续 |
-| Tauri(WKWebView) | ≥ 1,000,000 格 | 稀疏窗口；同一文件 WKWebView 实测可达 10GB |
+| Tauri(WKWebView) | ≥ 1,000,000 格 | 暂走稀疏窗口；同一文件当时观察到 WebContent RSS 约 10GB，需按统一口径复测 |
 
 注意：
 
 - 1,000,000 是 **Tauri/WKWebView 的工程保护阈值**，不是 Univer 理论上限；Excel 上限 1,048,576 行。
-- Web Chrome 和 Tauri WKWebView 内存表现差异很大：同一 40MB 文件 Chrome 约 2–3GB，WKWebView 可达 10GB。不要把 Tauri 的 sparse 阈值套到 Web。
+- Web Chrome 和 Tauri WKWebView 内存表现可能差异很大：同一 40MB 文件 Chrome 约 2–3GB，WKWebView 当时观察到约 10GB。
+- **注意口径**：不同进程模型的 RSS 不能直接当作“用户可用内存”严格对比；10GB 是当时 Tauri release 的 WebContent RSS 读数，不是严谨 benchmark。应做同文件、同版本、同操作链路的复测，再决定是否值得为 macOS 引入 Electron/CEF。
+- Windows 的 Tauri 使用 WebView2（Chromium），表现可能接近 Chrome，不应直接套用 macOS WKWebView 的结论。
 - 稀疏窗口按 **400 行/窗口**加载，滚动时预取下一段；旧 240 行方案有拼接感，已改为 400 行并在窗口尾部前预取。
 - 用户文件 90,744 × 83 ≈ 7,531,752 格 → 属于“超大文件”，必须稀疏。
 - 文件 29MB 但只有 1,000 行 × 10 列时，按单元格数仍属小文件；反过来说 5MB 也可能是大文件。
+
+## 4.6 如果 WKWebView 确实不适合，其他方案
+
+1. **Web 端 Chrome 全量编辑**：你实测 40MB 级约 2–3GB，可接受就保留；这是最省事的路径。
+2. **Electron / CEF 桌面壳**：用 Chromium 替换 WKWebView，复用现有 React/Univer；代价是安装包更大、内存仍 2–3GB。
+3. **Tauri + 原生稀疏窗口**：当前方案，适合只读/局部编辑，不适合完整公式计算。
+4. **Tauri + 原生虚拟表格（Glide/Perspective）**：不用 Univer 承载大数据，但失去部分表格编辑能力。
+5. **Windows Tauri/WebView2 单独验证**：Chromium 内核，可能不需要 macOS 这套稀疏限制。
+6. **拆文件/只导入需要的列**：最土但最稳。
 
 ## 5. 当前已经采取的“止血”措施
 
