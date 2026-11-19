@@ -808,14 +808,14 @@ const FEATURE_GROUPS = [
       { key: "text2num", label: "文本转数值" },
       { key: "sort", label: "升序 / 降序" },
       { key: "dateTools", label: "日期提取（年 / 年月）" },
-      { key: "summary", label: "汇总表" },
+      { key: "summary", label: "一键汇总（汇总表）" },
       { key: "toc", label: "一键生成目录" },
       { key: "search", label: "查找（内容/公式）" },
       { key: "sheets", label: "工作表管理（隐藏/删除）" },
       { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
       { key: "chart", label: "插入图表" },
       { key: "chartCollection", label: "图表集合（全部图表整理）" },
-      { key: "sql", label: "SQL 只读数据窗口" },
+      { key: "sql", label: "SQL 只读窗口" },
       { key: "native", label: "原生大数据窗口（桌面版）" },
     ],
   },
@@ -823,10 +823,10 @@ const FEATURE_GROUPS = [
     title: "界面",
     items: [
       { key: "formatbar", label: "格式工具栏（字体/颜色/对齐等）" },
-      { key: "autosave", label: "自动保存开关" },
-      { key: "status", label: "保存状态" },
-      { key: "navBall", label: "右下角方向舵悬浮球" },
-      { key: "edgeNav", label: "右侧工作表切换按钮" },
+      { key: "autosave", label: "显示自动保存开关" },
+      { key: "status", label: "显示保存状态" },
+      { key: "navBall", label: "右下角滚动方向盘" },
+      { key: "edgeNav", label: "右侧上一张/下一张工作表" },
       { key: "ai", label: "AI 操作按钮" },
     ],
   },
@@ -4337,7 +4337,7 @@ export default function App() {
           <Icon name="minimal" />
         </button>
         {isTauri && has("native") && (
-          <button className="icon-btn native-btn" title="原生大数据窗口（Rust + DuckDB，只读）" onClick={() => void openNativeData()}>原生</button>
+          <button className="icon-btn native-btn" title="原生只读窗口（大文件）" onClick={() => void openNativeData()}>原生</button>
         )}
         {has("ai") && (
           <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 操作（DeepSeek）"
@@ -4384,7 +4384,7 @@ export default function App() {
         )}
         <span className="sep" />
         {has("beautify") && (
-          <button className="icon-btn" title="一键美化表头：冻结首行 + 深色底 + 白字加粗（再点还原）" onClick={beautifyHeader}><Icon name="beautify" /></button>
+          <button className="icon-btn" title="一键美化表头（再点还原）" onClick={beautifyHeader}><Icon name="beautify" /></button>
         )}
         {has("filter") && (
           <button className="icon-btn" title="筛选：选中数据区（首行表头）后点击" onClick={onToggleFilter}><Icon name="filter" /></button>
@@ -4406,7 +4406,7 @@ export default function App() {
           </button>
         )}
         {has("sql") && (
-          <button className="icon-btn txt-btn" title="只读数据窗口：用本地 SQLite 查询大选区（只读分页）" onClick={openDataQuery}>
+          <button className="icon-btn txt-btn" title="SQL 查询当前选区（只读）" onClick={openDataQuery}>
             <span className="txt-icon">SQL</span>
           </button>
         )}
@@ -5476,7 +5476,7 @@ export default function App() {
 
                 {settingsTab === "general" && (
                   <>
-                    <div className="pane-hint">默认行为与启动选项。</div>
+                    <div className="pane-hint">默认行为、自动保存和启动选项。</div>
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={autoSave} onChange={(e) => updateAutoSave(e.target.checked)} />
@@ -5495,12 +5495,12 @@ export default function App() {
                       <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.defaultOpen} disabled={!isTauri}
                           onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
-                        默认用本应用打开 xlsx / csv
+                        设为 xlsx / csv 默认打开方式（桌面版）
                       </label>
                       <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
                     </div>
                     <div className="pref-row">
-                      <span className="pref-label">悬浮菜单收起</span>
+                      <span className="pref-label">鼠标移开后菜单收起</span>
                       <div className="seg">
                         {HOVER_SPEEDS.map((x) => (
                           <button key={x.key}
@@ -5508,7 +5508,7 @@ export default function App() {
                             onClick={() => updateUiPrefs({ hoverSpeed: x.key })}>{x.label}</button>
                         ))}
                       </div>
-                      <span className="pref-note">悬浮即显示；鼠标移开后菜单保留多久再收起，慢更不容易误关。</span>
+                      <span className="pref-note">悬停即显示；鼠标移开后保留多久再收起，慢更不容易误关。</span>
                     </div>
                   </>
                 )}
@@ -5531,7 +5531,7 @@ export default function App() {
               </div>
             </div>
             <div className="settings-foot">
-              <button onClick={resetAllSettings}>恢复默认</button>
+              <button onClick={resetAllSettings}>恢复全部默认</button>
               <button className="primary" onClick={() => setShowSettings(false)}>完成</button>
             </div>
           </div>

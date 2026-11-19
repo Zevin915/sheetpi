@@ -259,7 +259,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
         <div className="dq-head">
           <div>
             <div className="dq-title">只读数据窗口 <span className="dq-badge">SQLite</span></div>
-            <div className="dq-sub">数据在独立 Worker 中查询；左侧预览工作簿 sheet，右侧运行 SQL 并保存结果。</div>
+            <div className="dq-sub">查询在后台运行；左侧预览工作表，右侧运行 SQL 并保存结果。</div>
           </div>
           <button className="settings-close" title="关闭" onClick={onClose}>×</button>
         </div>
@@ -380,7 +380,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                   </div>
                 </div>
               )}
-              <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>。支持原列名（含中文/空格请用双引号）或 <code>c0</code>…<code>cN</code> 别名。字符串值请用单引号，如 <code>'医疗'</code>。</div>
+              <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>。字段用原列名或 <code>c0</code>…<code>cN</code>；有空格/特殊字符时加双引号。字符串值请用单引号，如 <code>'医疗'</code>。</div>
               {error && <div className="dq-error">{error}</div>}
 
               <div className="dq-result-head">
