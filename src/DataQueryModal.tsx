@@ -10,6 +10,8 @@ interface Props {
 
 const PAGE_SIZE = 100;
 const CHUNK = 5000;
+/** 超过此规模不建全量 SQLite 索引，改用按页直读窗口，避免百万行插入卡死。 */
+const MAX_INDEX_ROWS = 200_000;
 
 function displayHeaders(headers: any[]): string[] {
   return headers.map((h, i) => {
@@ -24,6 +26,8 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
   const cancelledRef = useRef(false);
   const names = useRef(displayHeaders(headers)).current;
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  const [direct] = useState(totalRows > MAX_INDEX_ROWS);
+  const directRef = useRef(totalRows > MAX_INDEX_ROWS);
   const [loaded, setLoaded] = useState(0);
   const [error, setError] = useState("");
   const [sql, setSql] = useState("SELECT * FROM data");
@@ -32,6 +36,20 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
   const [running, setRunning] = useState(false);
 
   const useResult = (r: DataQueryResult) => setResult(r);
+
+  async function loadDirect(p: number) {
+    setRunning(true);
+    setError("");
+    try {
+      const rows = await getChunk(p * PAGE_SIZE, Math.min(PAGE_SIZE, Math.max(0, totalRows - p * PAGE_SIZE)));
+      setResult({ columns: names, rows: rows.map((r) => r.map((v: any) => v && typeof v === "object" ? v.v ?? null : v ?? null)), hasMore: (p + 1) * PAGE_SIZE < totalRows });
+      setPage(p);
+    } catch (e: any) {
+      setError(e?.message ?? String(e));
+    } finally {
+      setRunning(false);
+    }
+  }
 
   async function run(store: DataStore, query: string, p: number) {
     setRunning(true);
@@ -51,6 +69,11 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
     let store: DataStore | null = null;
     (async () => {
       try {
+        if (directRef.current) {
+          setPhase("ready");
+          await loadDirect(0);
+          return;
+        }
         store = new DataStore();
         storeRef.current = store;
         await store.start(names);
@@ -109,15 +132,21 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
 
         {phase === "ready" && (
           <>
-            <div className="dq-toolbar">
-              <input className="input dq-sql" value={sql} spellCheck={false}
-                onChange={(e) => setSql(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (storeRef.current) void run(storeRef.current, sql, 0); } }}
-                placeholder="SELECT * FROM data WHERE …" />
-              <button className="primary dq-run" disabled={running}
-                onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? "查询中…" : "运行"}</button>
-            </div>
-            <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>，列名为 <code>c0</code>…<code>cN</code>。</div>
+            {direct ? (
+              <div className="dq-hint dq-direct-hint">超大表直接窗口模式：不建立全量索引，按页读取 {PAGE_SIZE} 行；支持只读浏览，不支持 SQL。SQLite 索引上限 {MAX_INDEX_ROWS.toLocaleString()} 行。</div>
+            ) : (
+              <>
+                <div className="dq-toolbar">
+                  <input className="input dq-sql" value={sql} spellCheck={false}
+                    onChange={(e) => setSql(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); if (storeRef.current) void run(storeRef.current, sql, 0); } }}
+                    placeholder="SELECT * FROM data WHERE …" />
+                  <button className="primary dq-run" disabled={running}
+                    onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? "查询中…" : "运行"}</button>
+                </div>
+                <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>，列名为 <code>c0</code>…<code>cN</code>。</div>
+              </>
+            )}
             {error && <div className="dq-error">{error}</div>}
             <div className="dq-table-wrap">
               <table className="dq-table">
@@ -133,8 +162,8 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
             <div className="dq-foot">
               <span>第 {page + 1} 页 · 每页 {PAGE_SIZE} 行</span>
               <span className="grow" />
-              <button disabled={page === 0 || running} onClick={() => { if (storeRef.current) void run(storeRef.current, sql, page - 1); }}>上一页</button>
-              <button disabled={!result.hasMore || running} onClick={() => { if (storeRef.current) void run(storeRef.current, sql, page + 1); }}>下一页</button>
+              <button disabled={page === 0 || running} onClick={() => direct ? void loadDirect(page - 1) : (storeRef.current && void run(storeRef.current, sql, page - 1))}>上一页</button>
+              <button disabled={!result.hasMore || running} onClick={() => direct ? void loadDirect(page + 1) : (storeRef.current && void run(storeRef.current, sql, page + 1))}>下一页</button>
             </div>
           </>
         )}

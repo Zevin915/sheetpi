@@ -493,16 +493,14 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     });
   } catch { /* ignore */ }
 
-  // 大文件提示用：统计实际单元格数，避免前端再全量遍历
+  // 大文件提示用：只读 sheet 尺寸元数据，不扫描 cellData（百万行扫描会拖死转换）
   let statCells = 0, statRows = 0, statCols = 0;
   for (const sd of sheets as any[]) {
-    const cd = sd.cellData ?? {};
-    for (const row of Object.values(cd as Record<string, any>)) {
-      const cols = row ? Object.keys(row).length : 0;
-      statCells += cols;
-    }
-    statRows = Math.max(statRows, Number(sd.rowCount ?? 0));
-    statCols = Math.max(statCols, Number(sd.columnCount ?? 0));
+    const rows = Number(sd.rowCount ?? 0);
+    const cols = Math.max(1, Number(sd.columnCount ?? 0));
+    statCells += rows * cols;
+    statRows = Math.max(statRows, rows);
+    statCols = Math.max(statCols, cols);
   }
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   const result: any = {

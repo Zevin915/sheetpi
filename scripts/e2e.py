@@ -628,6 +628,8 @@ try:
       const text = document.querySelector('.large-file-notice')?.textContent ?? '';
       document.querySelector('.large-file-notice button:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
+      const large = S.docs().find(d => d.name === '大文件提示.xlsx');
+      if (large) { await S.closeDoc(large.key); await new Promise(r => setTimeout(r, 300)); }
       return { text, cleared: !document.querySelector('.large-file-notice') };
     })()""")
     check("600,000" in str(r.get("text")) and "大文件" in str(r.get("text")), f"大文件提示可见: {r.get('text')}")
@@ -1908,7 +1910,7 @@ try:
       const S = window.__SHEETX__;
       const docs = S.docs().map(d => d.name);
       await new Promise(r => setTimeout(r, 5000)); // 等会话落盘
-      return docs;
+      return { names: docs, details: S.docs() };
     })()""")
     send("Page.reload", {"ignoreCache": True})
     time.sleep(9)
@@ -1917,8 +1919,9 @@ try:
       count: window.__SHEETX__?.api?.getActiveWorkbook ? 1 : 0,
       status: document.querySelector('.status')?.textContent ?? '',
     }))()""")
-    check(isinstance(after, dict) and len(after.get("tabs") or []) == len(before or []), f"刷新恢复标签数: {len(before or [])} -> {len(after.get('tabs') or [])}")
-    check(isinstance(after, dict) and set(before or []) <= set(after.get("tabs") or []), f"刷新恢复标签名: {after.get('tabs')}")
+    before_names = (before or {}).get("names", []) if isinstance(before, dict) else (before or [])
+    check(isinstance(after, dict) and len(after.get("tabs") or []) == len(before_names), f"刷新恢复标签数: {len(before_names)} -> {len(after.get('tabs') or [])}")
+    check(isinstance(after, dict) and set(before_names) <= set(after.get("tabs") or []), f"刷新恢复标签名: {after.get('tabs')}")
     check(isinstance(after, dict) and bool(after.get("count")), "刷新后工作簿可继续编辑")
 
 

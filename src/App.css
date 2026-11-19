@@ -1605,3 +1605,4 @@ body { background: var(--bg); }
 .agent-btn { font-size: 11px; font-weight: 700; color: #5b5bd6; }
 .agent-btn.on { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
 .large-file-open { border: 1px solid #b8cef7 !important; background: #fff !important; color: #1f57e8 !important; border-radius: 5px; padding: 2px 7px !important; font-size: 10.5px; cursor: pointer; white-space: nowrap; }
+.dq-direct-hint { background: #fffaf0; border: 1px solid #f3dfb5; border-radius: 6px; padding: 6px 9px; color: #8a4b00; margin-top: 10px; }

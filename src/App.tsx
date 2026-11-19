@@ -2132,6 +2132,7 @@ export default function App() {
     if (snap) {
       const prev = docsRef.current.find((d) => d.key === key);
       if (prev?.pivotRaw) snap.__pivotRaw = prev.pivotRaw;
+      if (prev?.snapshot?.__stats && !snap.__stats) snap.__stats = prev.snapshot.__stats;
       patchDoc(key, { snapshot: snap, dirty });
     }
     return snap;
@@ -3563,8 +3564,10 @@ export default function App() {
       const sel = sheet.getSelection?.();
       let rng = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       if (!rng || (rng.getHeight?.() ?? 1) < 2) {
-        const data = sheet.getDataRange?.();
-        if (data && data.getHeight?.() >= 2) rng = data;
+        // 大表不要 getDataRange（可能构造百万行 Range）；用 lastRow/lastColumn 的轻量边界
+        const lastRow = Number(sheet.getLastRow?.() ?? -1);
+        const lastCol = Number(sheet.getLastColumn?.() ?? -1);
+        if (lastRow >= 1 && lastCol >= 0) rng = sheet.getRange(0, 0, lastRow + 1, lastCol + 1);
       }
       if (!rng) { showToast("请先选中包含表头的数据区"); return; }
       const row0 = Number(rng.getRow?.() ?? 0);

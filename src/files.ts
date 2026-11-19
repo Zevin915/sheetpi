@@ -126,11 +126,18 @@ export async function dropCachedSnapshot(key: string): Promise<void> {
 export interface SessionDoc { name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; }
 
 function snapshotCellCount(snap: any): number {
+  // 转换时写入的统计优先；没有统计时按 sheet 尺寸估算，避免对百万行做 8M 次键扫描
+  const stats = snap?.__stats;
+  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells);
   const sheets = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
   let n = 0;
   for (const sd of sheets as any[]) {
     const cd = sd?.cellData ?? {};
-    for (const rk of Object.keys(cd)) n += Object.keys(cd[rk] ?? {}).length;
+    for (const rk of Object.keys(cd)) {
+      n += Object.keys(cd[rk] ?? {}).length;
+      // 活跃快照可能没有 __stats；超过阈值就提前返回，避免百万行全扫
+      if (n > 500_000) return n;
+    }
   }
   return n;
 }
