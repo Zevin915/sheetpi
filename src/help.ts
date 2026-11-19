@@ -213,7 +213,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     category: "数据",
     title: "只读数据窗口",
     summary: "用本地 SQLite 查询当前选区；可预览全部 sheet，结果可保存到新表或指定单元格。",
-    detail: "把当前数据区（首行表头）建立本地 SQLite 索引，在独立 Worker 中执行 SELECT/WITH/PRAGMA/EXPLAIN。左侧列出工作簿全部 sheet 并可预览；结果可分页查看，支持保存为新工作表（查询、查询_1、查询_2…）或写入当前 sheet 的指定 A1 单元格，并自动加粗表头、冻结首行、调整列宽。",
+    detail: "把当前数据区（首行表头）建立本地 SQLite 索引，在独立 Worker 中执行 SELECT/WITH/PRAGMA/EXPLAIN。左侧列出工作簿全部 sheet 并可预览；SQL 编辑器支持字段/表名/函数/关键字自动联想。结果可分页查看，支持保存为新工作表（查询、查询_1、查询_2…）或写入当前 sheet 的指定 A1 单元格，并自动加粗表头、冻结首行、调整列宽。",
     example: "选中数据区 → 点 SQL → 输入 SELECT c0, SUM(c5) FROM data GROUP BY c0 → 保存结果。",
     match: ["只读数据窗口"],
     keywords: ["sql", "sqlite", "数据库", "查询", "大数据", "只读", "保存查询", "预览sheet"],

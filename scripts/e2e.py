@@ -684,6 +684,15 @@ try:
         return document.querySelector('.dq-table tbody tr td')?.textContent ?? '';
       };
       const textareaRows = document.querySelector('.dq-sql')?.tagName === 'TEXTAREA' ? document.querySelector('.dq-sql').rows : 0;
+      // 自动联想：输入 SELECT 后应出现字段建议，点击后插入
+      setter.call(input, 'SELECT '); input.setSelectionRange(7, 7);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 220));
+      const suggestCount = document.querySelectorAll('.dq-suggest-item').length;
+      const colSuggest = [...document.querySelectorAll('.dq-suggest-item')].find(b => b.textContent.includes('数量') || b.textContent.includes('c1'));
+      colSuggest?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const completedSql = document.querySelector('.dq-sql')?.value ?? '';
       const sheetCount = document.querySelectorAll('.dq-sheet').length;
       const secondSheet = document.querySelectorAll('.dq-sheet')[1];
       const secondName = secondSheet?.querySelector('.dq-sheet-name')?.textContent ?? '';
@@ -716,10 +725,12 @@ try:
       const cellSaved = qsheet?.getRange(0, 7).getValue?.() ?? null;
       document.querySelector('.data-query-modal .settings-close')?.click();
       await new Promise(r => setTimeout(r, 250));
-      return { modal, tableRows, headerTexts, textareaRows, sheetCount, previewRows, previewAliases, secondName, previewName, count, byName, byAlias, savedSheet, savedHeader, cellSaved, closed: !document.querySelector('.data-query-modal') };
+      return { modal, tableRows, headerTexts, textareaRows, suggestCount, completedSql, sheetCount, previewRows, previewAliases, secondName, previewName, count, byName, byAlias, savedSheet, savedHeader, cellSaved, closed: !document.querySelector('.data-query-modal') };
     })()""")
     check(r.get("modal") and r.get("tableRows") == 3, f"SQLite 窗口打开并预览: {r.get('tableRows')}")
     check(str(r.get("textareaRows")) == "3", f"SQL 编辑器默认 3 行: {r.get('textareaRows')}")
+    check(int(r.get("suggestCount") or 0) > 0, f"SQL 字段自动联想: {r.get('suggestCount')}")
+    check("数量" in str(r.get("completedSql")) or "c1" in str(r.get("completedSql")), f"联想可插入字段: {r.get('completedSql')}")
     check(int(r.get("sheetCount") or 0) >= 2, f"SQL 窗口显示全部 sheet: {r.get('sheetCount')}")
     check(int(r.get("previewRows") or 0) > 0, f"点击 sheet 可预览表格: {r.get('previewRows')}")
     check(str(r.get("previewName")) == str(r.get("secondName")), f"点击 sheet 切换预览: {r.get('secondName')} -> {r.get('previewName')}")

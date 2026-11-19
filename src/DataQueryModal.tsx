@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DataStore, type DataQueryResult } from "./dataStore";
 import { LIMITS } from "./limits";
+import { applyCompletion, completeSql, type SqlCompletion } from "./sqlComplete";
 
 export interface QuerySheet {
   id: string;
@@ -70,6 +71,9 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
   const [loaded, setLoaded] = useState(0);
   const [error, setError] = useState("");
   const [sql, setSql] = useState("SELECT * FROM data");
+  const [suggestion, setSuggestion] = useState<SqlCompletion | null>(null);
+  const [suggestIndex, setSuggestIndex] = useState(0);
+  const sqlRef = useRef<HTMLTextAreaElement | null>(null);
   const [result, setResult] = useState<DataQueryResult>({ columns: [], rows: [], hasMore: false });
   const [page, setPage] = useState(0);
   const [running, setRunning] = useState(false);
@@ -184,6 +188,32 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
     }
     return c;
   };
+  function refreshSuggestions(force = false, value = sql, caretOverride?: number) {
+    const el = sqlRef.current;
+    if (!el) return;
+    const caret = caretOverride ?? el.selectionStart ?? value.length;
+    const next = completeSql(value, caret, names);
+    if (!next || (!force && !next.items.length)) { setSuggestion(null); return; }
+    // 光标前没有正在输入的词，也没有按 Ctrl+Space 时，不强行弹出
+    const token = value.slice(next.start, next.end);
+    if (!force && !token && !/\s$/.test(value.slice(0, caret))) { setSuggestion(null); return; }
+    setSuggestion(next);
+    setSuggestIndex(0);
+  }
+
+  function chooseSuggestion(item: any) {
+    if (!suggestion) return;
+    const next = applyCompletion(sql, suggestion, item);
+    setSql(next.value);
+    setSuggestion(null);
+    requestAnimationFrame(() => {
+      const el = sqlRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  }
+
   async function collectAllRows(): Promise<any[][]> {
     const out: any[][] = [];
     if (direct) {
@@ -294,17 +324,52 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                 <div className="dq-hint dq-direct-hint">超大表直接窗口模式：不建立全量索引，按页读取 {PAGE_SIZE} 行；支持只读浏览，不支持 SQL。SQLite 索引上限 {MAX_INDEX_ROWS.toLocaleString()} 行。</div>
               ) : (
                 <div className="dq-query-card">
-                  <textarea className="input dq-sql" rows={3} value={sql} spellCheck={false}
-                    onChange={(e) => setSql(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        if (storeRef.current) void run(storeRef.current, sql, 0);
-                      }
-                    }}
-                    placeholder="SELECT * FROM data WHERE …" />
+                  <div className="dq-editor-wrap">
+                    <textarea ref={sqlRef} className="input dq-sql" rows={3} value={sql} spellCheck={false}
+                      onChange={(e) => { const v = e.target.value; setSql(v); refreshSuggestions(false, v, e.target.selectionStart ?? v.length); }}
+                      onBlur={() => window.setTimeout(() => setSuggestion(null), 120)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          setSuggestion(null);
+                          if (storeRef.current) void run(storeRef.current, sql, 0);
+                          return;
+                        }
+                        if ((e.metaKey || e.ctrlKey) && e.key === " ") {
+                          e.preventDefault();
+                          refreshSuggestions(true);
+                          return;
+                        }
+                        if (!suggestion) return;
+                        if (e.key === "ArrowDown") { e.preventDefault(); setSuggestIndex((i) => (i + 1) % suggestion.items.length); return; }
+                        if (e.key === "ArrowUp") { e.preventDefault(); setSuggestIndex((i) => (i - 1 + suggestion.items.length) % suggestion.items.length); return; }
+                        if (e.key === "Enter" || e.key === "Tab") {
+                          e.preventDefault();
+                          chooseSuggestion(suggestion.items[suggestIndex] ?? suggestion.items[0]);
+                          return;
+                        }
+                        if (e.key === "Escape") { e.preventDefault(); setSuggestion(null); }
+                      }}
+                      placeholder="SELECT * FROM data WHERE …" />
+                    {suggestion && (
+                      <div className="dq-suggest" onMouseDown={(e) => e.preventDefault()}>
+                        <div className="dq-suggest-head"><span>字段 / 关键字</span><span>↑↓ 选择 · Enter 插入</span></div>
+                        <div className="dq-suggest-list">
+                          {suggestion.items.map((item, i) => (
+                            <button key={item.kind + item.label} className={"dq-suggest-item" + (i === suggestIndex ? " on" : "")}
+                              onMouseEnter={() => setSuggestIndex(i)}
+                              onClick={() => chooseSuggestion(item)}>
+                              <span className={"dq-suggest-kind " + item.kind}>{item.kind === "column" ? "字段" : item.kind === "function" ? "函数" : item.kind === "table" ? "表" : "关键字"}</span>
+                              <span className="dq-suggest-label">{item.label}</span>
+                              {item.detail && <span className="dq-suggest-detail">{item.detail}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                   <div className="dq-toolbar">
-                    <span className="dq-kbd">⌘/Ctrl + Enter 运行</span>
+                    <span className="dq-kbd">⌘/Ctrl + Enter 运行 · ⌘/Ctrl + Space 联想</span>
                     <button className="primary dq-run" disabled={running}
                       onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? "查询中…" : "运行"}</button>
                   </div>
