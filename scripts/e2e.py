@@ -587,6 +587,11 @@ try:
       newNav?.click();
       await new Promise(r => setTimeout(r, 120));
       const buttonPreview = document.querySelector('.help-button-preview .help-button-label')?.textContent ?? '';
+      const navIconCount = document.querySelectorAll('.help-nav-icon').length;
+      const beautyNav = [...document.querySelectorAll('.help-nav-item')].find(b => b.textContent.includes('一键美化表头'));
+      beautyNav?.click();
+      await new Promise(r => setTimeout(r, 180));
+      const beautyVisual = !!document.querySelector('.help-visual');
       const input = document.querySelector('.help-search input');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(input, '图表'); input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -600,6 +605,10 @@ try:
       await new Promise(r => setTimeout(r, 150));
       const floatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
       const floatPreview = document.querySelector('.help-float .help-button-label')?.textContent ?? '';
+      const beautyBtn = [...document.querySelectorAll('.actionbar button[title]')].find(b => b.getAttribute('title').startsWith('一键美化表头'));
+      beautyBtn?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 150));
+      const beautyFloatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
       const ring = document.querySelector('.help-target-ring');
       const ringBorder = ring ? getComputedStyle(ring).borderColor : '';
       const floatRect = document.querySelector('.help-float')?.getBoundingClientRect?.();
@@ -611,7 +620,7 @@ try:
       const after = document.querySelectorAll('.doc-tab').length;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await new Promise(r => setTimeout(r, 250));
-      return { modal, total, filtered, bar, floatTitle, buttonPreview, floatPreview, ringBorder, floatWidth, floatCenter, viewportWidth: window.innerWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
+      return { modal, total, filtered, bar, floatTitle, buttonPreview, navIconCount, beautyVisual, floatPreview, beautyFloatTitle, ringBorder, floatWidth, floatCenter, viewportWidth: window.innerWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
     })()""")
     if isinstance(r, dict) and r.get("error"):
         check(False, r["error"])
@@ -620,8 +629,11 @@ try:
         check(0 < r["filtered"] < r["total"], f"帮助中心搜索过滤: {r['total']} -> {r['filtered']}")
         check(r["bar"], "进入帮助模式")
         check("新建" in str(r["buttonPreview"]), f"帮助中心显示对应功能区按钮: {r['buttonPreview']}")
+        check(int(r["navIconCount"] or 0) > 0, f"帮助索引有按钮图标: {r['navIconCount']}")
+        check(r["beautyVisual"], "帮助条目有可视化示意")
         check("新建" in str(r["floatTitle"]), f"帮助模式悬停显示说明: {r['floatTitle']}")
         check("新建" in str(r["floatPreview"]), f"帮助浮层显示对应按钮: {r['floatPreview']}")
+        check("一键美化表头" in str(r["beautyFloatTitle"]) and "格式工具栏" not in str(r["beautyFloatTitle"]), f"美化按钮帮助匹配正确: {r['beautyFloatTitle']}")
         check("rgb(229, 72, 77)" in str(r["ringBorder"]), f"帮助模式选中按钮红色边框: {r['ringBorder']}")
         check(float(r["floatWidth"] or 0) >= 380, f"帮助浮层宽度: {r['floatWidth']}")
         check(abs(float(r["floatCenter"] or 0) - float(r["viewportWidth"] or 0) / 2) < 4, f"帮助浮层水平居中: {r['floatCenter']} / {r['viewportWidth']}")

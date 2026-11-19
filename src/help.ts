@@ -11,6 +11,7 @@ export interface HelpEntry {
   keywords?: string[];
   match?: string[];
   docs?: string;
+  visual?: string;
 }
 
 /** 帮助中心的功能索引。title 匹配优先用 match（按钮原生 title 的前缀/片段）。 */
@@ -173,6 +174,56 @@ export const HELP_ENTRIES: HelpEntry[] = [
     keywords: ["条件格式", "重复", "描述统计", "色阶"],
   },
   {
+    id: "beautify",
+    category: "格式",
+    title: "一键美化表头",
+    summary: "给表头加粗、深色底、白字，并冻结首行；再点一次还原。",
+    detail: "选中包含表头的数据区后点击。只处理首行，不改变数据；再次点击会尽量恢复原格式并取消首行冻结。",
+    match: ["一键美化表头"],
+    keywords: ["美化", "表头", "冻结首行", "深色底", "白字", "还原"],
+    visual: "format",
+  },
+  {
+    id: "merge",
+    category: "格式",
+    title: "合并 / 拆分单元格",
+    summary: "把选区合并成一个单元格；已合并时再次点击拆分。",
+    detail: "合并后只保留左上角内容，其余非空单元格会提示丢弃。拆分恢复为普通单元格，不自动还原被丢弃的内容。",
+    match: ["合并 / 拆分", "合并", "拆分单元格"],
+    keywords: ["合并", "拆分", "单元格", "merge"],
+    visual: "merge",
+  },
+  {
+    id: "gridline",
+    category: "格式",
+    title: "网格线",
+    summary: "显示或隐藏当前工作表的网格线。",
+    detail: "网格线是视图辅助线，不是边框，不会作为单元格格式写入数据。隐藏后仍可通过边框/背景色区分区域。",
+    match: ["网格线", "显示网格线", "隐藏网格线"],
+    keywords: ["网格", "gridline", "视图", "辅助线"],
+    visual: "grid",
+  },
+  {
+    id: "auto-split",
+    category: "数据",
+    title: "拆分为多个汇总表",
+    summary: "汇总时选多个值字段，可让每个值字段各生成一张表。",
+    detail: "在一键汇总的选项里勾选“拆分为多个汇总表”。适合减免本金、逾期本金、剩余本金等字段各自成表；不勾选时所有值字段放在同一张汇总矩阵。",
+    match: ["拆分为多个汇总表", "每个值字段一张"],
+    keywords: ["拆分", "汇总", "多张表", "值字段"],
+    visual: "split",
+  },
+  {
+    id: "native-window",
+    category: "数据",
+    title: "原生大数据窗口",
+    summary: "Tauri 桌面端的 Rust + DuckDB 只读窗口，适合超大文件。",
+    detail: "只读分页查看，不把全部数据塞进 WebView。浏览器模式没有此按钮；Web 端使用 SQL 只读窗口或直接普通模式。",
+    match: ["原生大数据窗口", "原生"],
+    keywords: ["原生", "duckdb", "rust", "只读", "大文件"],
+    visual: "native",
+  },
+  {
     id: "format",
     category: "格式",
     title: "格式工具栏",
@@ -321,12 +372,17 @@ export function helpForElement(title: string, text = "", id?: string): HelpEntry
   const raw = (title || text || "界面功能").trim();
   const n = normalize(raw);
   if (n) {
+    // 最长命中优先：避免“一键美化表头”被更宽泛的“加粗/格式”条目抢走
+    let best: { entry: HelpEntry; len: number } | null = null;
     for (const e of HELP_ENTRIES) {
-      if (e.match?.some((m) => {
+      for (const m of e.match ?? []) {
         const mm = normalize(m);
-        return n === mm || n.startsWith(mm) || n.includes(mm);
-      })) return e;
+        if (mm && (n === mm || n.startsWith(mm) || n.includes(mm))) {
+          if (!best || mm.length > best.len) best = { entry: e, len: mm.length };
+        }
+      }
     }
+    if (best) return best.entry;
     const byTitle = HELP_ENTRIES.find((e) => normalize(e.title) === n || n.includes(normalize(e.title)));
     if (byTitle) return byTitle;
   }
@@ -362,12 +418,45 @@ export const HELP_BUTTONS: Record<string, { icon?: string; text?: string; label:
   freeze: { icon: "freeze", label: "冻结" },
   group: { icon: "group", label: "分组" },
   "data-window": { text: "SQL", label: "只读数据窗口" },
+  beautify: { icon: "beautify", label: "一键美化表头" },
+  merge: { icon: "merge", label: "合并 / 拆分" },
+  gridline: { icon: "freeze", label: "网格线" },
+  "auto-split": { text: "Σ", label: "拆分为多个汇总表" },
+  "native-window": { text: "原生", label: "原生大数据窗口" },
   chart: { icon: "chart", label: "插入图表" },
   "chart-collection": { icon: "chartCollection", label: "图表集合" },
   settings: { icon: "gear", label: "设置" },
   legend: { icon: "chart", label: "图表图例" },
+  intro: { text: "?", label: "快速开始" },
+  "workbook-tabs": { icon: "sheets", label: "工作簿标签" },
+  "help-center": { text: "?", label: "帮助中心" },
+  shortcuts: { text: "⌘", label: "常用快捷键" },
+  "formula-pivot": { text: "fx", label: "PIVOT 公式" },
+  "formula-where": { text: "fx", label: "WHERE 公式" },
+  "ai-agent": { text: "AI", label: "AI 操作" },
 };
 
 export function helpButton(id: string): { icon?: string; text?: string; label: string } | null {
   return HELP_BUTTONS[id] ?? null;
+}
+
+const HELP_VISUALS: Record<string, string> = {
+  summary: "pivot",
+  chart: "chart",
+  "chart-collection": "chart",
+  "data-window": "sql",
+  "native-window": "native",
+  format: "format",
+  beautify: "format",
+  merge: "merge",
+  gridline: "grid",
+  "auto-split": "split",
+  shortcuts: "keys",
+  filter: "table",
+  sort: "table",
+  paint: "format",
+};
+
+export function helpVisual(id: string): string | null {
+  return HELP_VISUALS[id] ?? null;
 }
