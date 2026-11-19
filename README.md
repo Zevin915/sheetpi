@@ -90,7 +90,7 @@ pnpm tauri build
 | 格式 | 字体字号、B/I/U、颜色/背景（含「无」）、水平/垂直对齐、换行、合并切换、边框切换、数字格式 |
 | 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色；深色同步 Univer 画布 |
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
-| 自定义公式 | `=PIVOT(data,rowField,colField,valueField,agg,asNumber)` 分组透视；`=WHERE(data,field,op,value,asNumber)` 筛选。仅 SheetX 内可用，导出 Excel 前需转值 |
+| 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetX 内可用，导出 Excel 前需转值，暂不再优化 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M release 打开 1.66s / 首屏 0ms / COUNT 2.23s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，1M release 打开 1.66s、首屏 0ms；前端 UI 尚未接线 |
 | AI 操作 | 顶栏 AI（DeepSeek）：工具调用读取/写入/格式/排序/选择/建表/切换/删除/汇总/保存；只读自动，写操作确认；Key 仅页面内存；未配置 Key 时不可发送 |
