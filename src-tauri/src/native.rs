@@ -1,0 +1,206 @@
+//! 原生 xlsx 解析 + DuckDB 查询（Tauri 桌面侧，不经浏览器转换）。
+use calamine::{open_workbook_auto, Data, Reader};
+use duckdb::{appender_params_from_iter, types::ValueRef, Connection};
+use serde::Serialize;
+use std::time::Instant;
+
+#[derive(Debug, Serialize)]
+pub struct NativeSheetInfo {
+    pub name: String,
+    pub rows: u64,
+    pub cols: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NativeInfo {
+    pub path: String,
+    pub sheets: Vec<NativeSheetInfo>,
+    pub elapsed_ms: u128,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NativeQuery {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub has_more: bool,
+    pub elapsed_ms: u128,
+    pub total_rows: u64,
+}
+
+fn value_ref_to_string(v: ValueRef<'_>) -> Option<String> {
+    match v {
+        ValueRef::Null => None,
+        ValueRef::Boolean(b) => Some(b.to_string()),
+        ValueRef::TinyInt(x) => Some(x.to_string()),
+        ValueRef::SmallInt(x) => Some(x.to_string()),
+        ValueRef::Int(x) => Some(x.to_string()),
+        ValueRef::BigInt(x) => Some(x.to_string()),
+        ValueRef::HugeInt(x) => Some(x.to_string()),
+        ValueRef::UHugeInt(x) => Some(x.to_string()),
+        ValueRef::UTinyInt(x) => Some(x.to_string()),
+        ValueRef::USmallInt(x) => Some(x.to_string()),
+        ValueRef::UInt(x) => Some(x.to_string()),
+        ValueRef::UBigInt(x) => Some(x.to_string()),
+        ValueRef::Float(x) => Some(x.to_string()),
+        ValueRef::Double(x) => Some(x.to_string()),
+        ValueRef::Decimal(x) => Some(x.to_string()),
+        ValueRef::Text(s) => Some(String::from_utf8_lossy(s).to_string()),
+        ValueRef::Blob(b) => Some(format!("<{} bytes>", b.len())),
+        other => Some(format!("{other:?}")),
+    }
+}
+
+fn cell_to_string(c: &Data) -> Option<String> {
+    match c {
+        Data::Empty => None,
+        Data::String(s) => Some(s.clone()),
+        Data::Float(f) => Some(f.to_string()),
+        Data::Int(i) => Some(i.to_string()),
+        Data::Bool(b) => Some(b.to_string()),
+        Data::DateTime(dt) => Some(dt.to_string()),
+        Data::DateTimeIso(s) => Some(s.clone()),
+        Data::DurationIso(s) => Some(s.clone()),
+        Data::Error(e) => Some(format!("#ERR:{e:?}")),
+    }
+}
+
+/// 快速读取工作表尺寸，不构建 Univer 快照。
+#[tauri::command]
+pub fn native_xlsx_info(path: String) -> Result<NativeInfo, String> {
+    let t = Instant::now();
+    let mut wb = open_workbook_auto(&path).map_err(|e| format!("打开 xlsx 失败：{e}"))?;
+    let names = wb.sheet_names().to_vec();
+    let mut sheets = Vec::with_capacity(names.len());
+    for name in names {
+        let range = wb
+            .worksheet_range(&name)
+            .map_err(|e| format!("读取工作表 {name} 失败：{e}"))?;
+        sheets.push(NativeSheetInfo {
+            name,
+            rows: range.height() as u64,
+            cols: range.width() as u64,
+        });
+    }
+    Ok(NativeInfo { path, sheets, elapsed_ms: t.elapsed().as_millis() })
+}
+
+/// 原生读取 xlsx 某表 -> DuckDB 内存表 -> 只读 SQL 分页。
+/// 表名固定 data，列名 c0..cN；所有列按 VARCHAR 写入，SQL 里可 CAST。
+#[tauri::command]
+pub fn native_xlsx_query(
+    path: String,
+    sheet: String,
+    sql: String,
+    page: u32,
+    page_size: u32,
+) -> Result<NativeQuery, String> {
+    let t = Instant::now();
+    let raw = sql.trim().trim_end_matches(';').trim();
+    let lowered = raw.to_ascii_lowercase();
+    if raw.contains(';') {
+        return Err("只允许单条只读查询".into());
+    }
+    if !(lowered.starts_with("select") || lowered.starts_with("with") || lowered.starts_with("explain")) {
+        return Err("只允许只读查询（SELECT / WITH / EXPLAIN）".into());
+    }
+    let mut wb = open_workbook_auto(&path).map_err(|e| format!("打开 xlsx 失败：{e}"))?;
+    let range = wb
+        .worksheet_range(&sheet)
+        .map_err(|e| format!("读取工作表 {sheet} 失败：{e}"))?;
+    let width = range.width();
+    if width == 0 {
+        return Err("工作表为空".into());
+    }
+    let total_rows = range.height().saturating_sub(1) as u64;
+    let conn = Connection::open_in_memory().map_err(|e| format!("DuckDB 初始化失败：{e}"))?;
+    let cols = (0..width).map(|i| format!("c{i} VARCHAR")).collect::<Vec<_>>().join(",");
+    conn.execute_batch(&format!("CREATE TABLE data ({cols})"))
+        .map_err(|e| format!("建表失败：{e}"))?;
+
+    // Appender 批量写入；所有值统一 Option<String>，避免动态类型分派
+    {
+        let mut app = conn.appender("data").map_err(|e| format!("Appender 失败：{e}"))?;
+        for row in range.rows().skip(1) {
+            let vals: Vec<Option<String>> = (0..width).map(|i| row.get(i).and_then(cell_to_string)).collect();
+            app.append_row(appender_params_from_iter(vals))
+                .map_err(|e| format!("写入 DuckDB 失败：{e}"))?;
+        }
+        app.flush().map_err(|e| format!("DuckDB flush 失败：{e}"))?;
+    }
+
+    let page = page.max(0) as u64;
+    let size = page_size.clamp(1, 1000) as u64;
+    let wrapped = format!("SELECT * FROM ({raw}) LIMIT {} OFFSET {}", size + 1, page * size);
+    let mut stmt = conn.prepare(&wrapped).map_err(|e| format!("查询失败：{e}"))?;
+    stmt.execute([]).map_err(|e| format!("执行查询失败：{e}"))?;
+    let columns: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
+    let mut rows_out: Vec<Vec<Option<String>>> = Vec::new();
+    let mut rows = stmt.query([]).map_err(|e| format!("执行查询失败：{e}"))?;
+    while let Some(row) = rows.next().map_err(|e| format!("读取结果失败：{e}"))? {
+        let mut vals = Vec::with_capacity(columns.len());
+        for i in 0..columns.len() {
+            vals.push(row.get_ref(i).ok().and_then(value_ref_to_string));
+        }
+        rows_out.push(vals);
+    }
+    let has_more = rows_out.len() as u64 > size;
+    rows_out.truncate(size as usize);
+    Ok(NativeQuery { columns, rows: rows_out, has_more, elapsed_ms: t.elapsed().as_millis(), total_rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/test-assets/big.xlsx")
+    }
+
+    #[test]
+    fn native_xlsx_parse_and_duckdb_query() {
+        let path = fixture();
+        assert!(path.exists(), "缺少测试文件 {}", path.display());
+        let info = native_xlsx_info(path.to_string_lossy().to_string()).expect("native info");
+        assert_eq!(info.sheets.len(), 1);
+        assert_eq!(info.sheets[0].name, "大数据");
+        assert!(info.sheets[0].rows >= 20_000);
+        assert!(info.sheets[0].cols >= 8);
+
+        let q = native_xlsx_query(
+            path.to_string_lossy().to_string(),
+            "大数据".into(),
+            "SELECT COUNT(*) AS n, SUM(CAST(c2 AS DOUBLE)) AS total FROM data".into(),
+            0,
+            10,
+        )
+        .expect("native query");
+        assert_eq!(q.columns.len(), 2);
+        assert_eq!(q.rows.len(), 1);
+        assert_eq!(q.rows[0][0].as_deref(), Some("20000"));
+        assert!(q.rows[0][1].is_some());
+        assert!(!q.has_more);
+    }
+
+    #[test]
+    fn native_rejects_writes_and_multi_statements() {
+        let path = fixture();
+        let path = path.to_string_lossy().to_string();
+        assert!(native_xlsx_query(path.clone(), "大数据".into(), "UPDATE data SET c0='x'".into(), 0, 10).is_err());
+        assert!(native_xlsx_query(path, "大数据".into(), "SELECT 1; DROP TABLE data".into(), 0, 10).is_err());
+    }
+
+    #[test]
+    #[ignore = "手动大数据基准：cargo test native_1m -- --ignored --nocapture"]
+    fn native_1m_benchmark() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/test-assets/perf-1000000x8.xlsx");
+        assert!(path.exists(), "先生成 1M 资产");
+        let p = path.to_string_lossy().to_string();
+        let info = native_xlsx_info(p.clone()).expect("native info");
+        eprintln!("native info: {:?}", info);
+        let q = native_xlsx_query(p, "数据".into(), "SELECT COUNT(*) AS n FROM data".into(), 0, 10)
+            .expect("native query");
+        eprintln!("native query: {:?}", q);
+        assert_eq!(q.rows[0][0].as_deref(), Some("1000000"));
+    }
+}

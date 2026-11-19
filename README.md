@@ -16,6 +16,8 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端，257 项全绿（含图表/确认弹窗落地后的全量回归）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
+(cd src-tauri && cargo test)            # 原生 Rust 解析/DuckDB（2 项，另有 ignored 1M 基准）
+(cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测（70 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
 pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
@@ -66,7 +68,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 | 格式 | 字体字号、B/I/U、颜色/背景（含「无」）、水平/垂直对齐、换行、合并切换、边框切换、数字格式 |
 | 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色；深色同步 Univer 画布 |
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
-| 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。百万行生产方案见 [大数据技术调研.md](大数据技术调研.md) |
+| 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M release 查询 3.4s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | AI 操作 | 顶栏 AI（DeepSeek）：工具调用读取/写入/格式/排序/选择/建表/切换/删除/汇总/保存；只读自动，写操作确认；Key 仅页面内存；未配置 Key 时不可发送 |
 | 透视保真 | 未编辑的含 pivot 文件保存时回填原始 pivotTable/pivotCache 部件与关系；编辑后保存会提示并静态化 |
 | 帮助 | 设置旁 ? 帮助中心：分类索引、搜索、示例、快捷键；帮助模式悬停/点击控件显示说明并阻止误触 |
@@ -128,6 +130,7 @@ src/
   help.ts       帮助注册表与按钮标题匹配
   dataStore.ts  SQLite Worker 数据层（sql.js）
   DataQueryModal.tsx 大数据只读 SQL/分页窗口（SQLite ≤20 万行）
+  native.ts    Tauri 原生大数据 IPC（native_xlsx_info/query）
   AgentPanel.tsx AI 对话/工具确认面板
   agent.ts      DeepSeek 工具协议与工具定义
   formula.ts    公式相对引用平移（共享公式/排序/⌘D）
@@ -141,6 +144,8 @@ scripts/
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
   perf/         大文件/多工作簿压测（生成资产 + CDP 计时 + 堆观测）
+src-tauri/src/native.rs  calamine + DuckDB 原生解析/查询
+src-tauri/.cargo/config.toml  Cargo 国内镜像
 ```
 
 ## 交互约定
