@@ -11,6 +11,8 @@ import {
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { shiftFormula } from "./formula";
+import { normalizeFormulaWithIssues } from "./formulaNormalize";
+import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
@@ -1136,6 +1138,11 @@ export default function App() {
   const [summarySourceData, setSummarySourceData] = useState<any[][]>([]);
   const [addr, setAddr] = useState("A1");
   const [formulaText, setFormulaText] = useState("");
+  const [formulaConfirm, setFormulaConfirm] = useState<null | {
+    original: string; corrected: string; warnings: string[];
+    apply: (value: string, writeValues: boolean) => void;
+  }>(null);
+  const [formulaWriteValues, setFormulaWriteValues] = useState(false);
   const [formulaFocus, setFormulaFocus] = useState(false);
   const [formulaExpanded, setFormulaExpanded] = useState(false);
   const [fmt, setFmt] = useState({
@@ -1595,6 +1602,33 @@ export default function App() {
       return null; // Univer 尚未初始化
     }
   }, []);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "a") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (document.querySelector(".modal-mask")) return;
+      try {
+        const r = activeRange();
+        const ir = r?.getRange?.();
+        if (!ir || (ir.endRow - ir.startRow + 1) * (ir.endColumn - ir.startColumn + 1) !== 1) return;
+        const sheet = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
+        const data = sheet?.getDataRange?.();
+        const dr = data?.getRange?.();
+        if (!dr) return;
+        const rows = dr.endRow - dr.startRow + 1;
+        const cols = dr.endColumn - dr.startColumn + 1;
+        if (rows * cols <= 1) return;
+        e.preventDefault();
+        e.stopPropagation();
+        sheet.setActiveRange(data);
+        showToast(`已扩展数据区域：${rows} 行 × ${cols} 列`);
+      } catch { /* ignore */ }
+    };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, [activeRange]);
 
   /** 读取当前选区样式，更新格式栏状态 */
   const refreshFmt = useCallback(() => {
@@ -2121,16 +2155,62 @@ export default function App() {
     return () => clearInterval(t);
   }, [refreshFmt, activeKey]);
 
-  const commitFormula = () => {
-    const r = activeRange();
+  const applyFormulaText = (r: any, text: string, fillAll: boolean, writeValues = false) => {
     if (!r) return;
-    const text = formulaText;
     try {
-      if (text.startsWith("=")) r.setFormula(text);
+      const ir = r.getRange?.();
+      if (!fillAll && writeValues && text.startsWith("=")) {
+        const wb = (getAPI() as any).getActiveWorkbook?.();
+        const resolveRange = (ref: string): any[][] | null => {
+          try {
+            const sm = /^(?:(?:'([^']+)'|([^!]+))!)?(.+)$/.exec(ref.trim());
+            const sheetName = sm?.[1] ?? sm?.[2] ?? "";
+            const pos = parseA1Range(sm?.[3] ?? ref);
+            if (!pos) return null;
+            const sh = sheetName ? wb?.getSheetByName?.(sheetName) : wb?.getActiveSheet?.();
+            if (!sh) return null;
+            return sh.getRange(pos.row, pos.col, pos.rows, pos.cols).getValues();
+          } catch { return null; }
+        };
+        const values = evaluateCustomFormula(text, resolveRange);
+        if (values) {
+          const start = ir ?? { startRow: 0, startColumn: 0 };
+          const sh = wb?.getSheetBySheetId?.(r.getSheetId?.()) ?? wb?.getSheetByName?.(r.getSheetName?.()) ?? wb?.getActiveSheet?.();
+          sh?.getRange(start.startRow, start.startColumn, values.length, Math.max(1, ...values.map((row) => row.length))).setValues(values);
+          setFormulaText(text);
+          return;
+        }
+        showToast("无法直接生成结果值，已保留公式");
+      }
+      if (fillAll && ir) {
+        const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
+          Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => text === "" ? null : text));
+        if (text.startsWith("=")) r.setFormulas?.(values); else r.setValues(values);
+      } else if (text.startsWith("=")) r.setFormula(text);
       else r.setValue(text === "" ? null : text);
+      setFormulaText(text);
     } catch (e: any) {
       showToast("写入失败：" + (e?.message ?? e));
     }
+  };
+
+  const commitFormula = (fillAll = false) => {
+    const r = activeRange();
+    if (!r) return;
+    const raw = formulaText;
+    if (!raw.trim().startsWith("=")) {
+      applyFormulaText(r, raw, fillAll);
+      return;
+    }
+    const fix = normalizeFormulaWithIssues(raw);
+    const apply = (value: string, writeValues: boolean) => applyFormulaText(r, value, fillAll, writeValues);
+    const custom = /^=\s*(PIVOT|WHERE)\s*\(/i.test(raw.trim());
+    if (fix.formula !== raw || fix.warnings.length || custom) {
+      setFormulaWriteValues(false);
+      setFormulaConfirm({ original: raw, corrected: fix.formula, warnings: fix.warnings, apply });
+      return;
+    }
+    apply(raw, false);
   };
 
   const activeSheetId = () => {
@@ -4267,29 +4347,14 @@ export default function App() {
               const r0 = activeRange();
               const ir0 = r0?.getRange?.();
               const area0 = ir0 ? (ir0.endRow - ir0.startRow + 1) * (ir0.endColumn - ir0.startColumn + 1) : 1;
-              if (area0 > 1) {
-                const text = formulaText;
-                const values = Array.from({ length: ir0!.endRow - ir0!.startRow + 1 }, () =>
-                  Array.from({ length: ir0!.endColumn - ir0!.startColumn + 1 }, () => text === "" ? null : text));
-                if (typeof text === "string" && text.startsWith("=")) r0!.setFormulas?.(values); else r0!.setValues(values);
-                dirtyRef.current = true; setDirty(true); setStatus("未保存");
-                showToast("已填充整个选区");
-              } else {
-                commitFormula();
-              }
+              commitFormula(area0 > 1);
+              if (area0 > 1) showToast("正在填充整个选区");
               (e.target as HTMLTextAreaElement).blur(); return;
             }
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();
-              const r = activeRange();
-              if (r) {
-                const text = formulaText;
-                const ir = r.getRange();
-                const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
-                  Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => text === "" ? null : text));
-                if (typeof text === "string" && text.startsWith("=")) r.setFormulas?.(values); else r.setValues(values);
-                showToast("已填充整个选区");
-              }
+              commitFormula(true);
+              showToast("正在填充整个选区");
               return;
             }
             if (e.key === "Escape") { setFormulaFocus(false); refreshFmt(); }
@@ -5046,6 +5111,48 @@ export default function App() {
           getChunk={dataQuery.getChunk} onClose={() => setDataQuery(null)}
           sourceSheetName={dataQuery.sourceSheetName} sheets={dataQuery.sheets}
           getSheetPreview={dataQuery.getSheetPreview} onInsert={dataQuery.onInsert} />
+      )}
+
+      {formulaConfirm && (
+        <div className="modal-mask" onClick={() => setFormulaConfirm(null)}>
+          <div className="modal formula-fix-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="dq-head">
+              <div>
+                <div className="dq-title">公式修正确认</div>
+                <div className="dq-sub">检测到可自动修正的格式问题，确认后才会写入单元格。</div>
+              </div>
+              <button className="settings-close" title="关闭" onClick={() => setFormulaConfirm(null)}>×</button>
+            </div>
+            <div className="formula-fix-body">
+              <div className="formula-fix-label">原公式</div>
+              <pre className="formula-fix-code old">{formulaConfirm.original}</pre>
+              <div className="formula-fix-label">修正后</div>
+              <pre className="formula-fix-code new">{formulaConfirm.corrected}</pre>
+              {!!formulaConfirm.warnings.length && (
+                <ul className="formula-fix-warnings">{formulaConfirm.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+              )}
+              <label className="formula-fix-keep">
+                <input type="checkbox" checked={!formulaWriteValues} onChange={(e) => setFormulaWriteValues(!e.target.checked)} />
+                保留公式（取消勾选则只写入计算结果值）
+              </label>
+              <div className="formula-fix-note">说明：PIVOT/WHERE 的第 6 个参数是“数值化”，不是“保留公式”。是否保留公式由这里控制。</div>
+            </div>
+            <div className="formula-fix-foot">
+              <button onClick={() => setFormulaConfirm(null)}>取消</button>
+              <button onClick={() => {
+                const original = formulaConfirm.original;
+                formulaConfirm.apply(original, formulaWriteValues);
+                setFormulaConfirm(null);
+              }}>仍用原公式</button>
+              <button className="primary" onClick={() => {
+                const corrected = formulaConfirm.corrected;
+                formulaConfirm.apply(corrected, formulaWriteValues);
+                setFormulaConfirm(null);
+                showToast("已应用修正公式");
+              }}>使用修正公式</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showHelp && (

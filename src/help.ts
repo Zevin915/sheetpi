@@ -287,7 +287,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     category: "公式",
     title: "PIVOT：分组透视汇总",
     summary: "按一个行字段分组，可再按列字段展开，对值字段求和/计数/平均/最小/最大。",
-    detail: "公式：=PIVOT(data, rowField, colField, valueField, agg, asNumber)。data 必须包含表头；colField 传空字符串表示只按行分组；agg 支持 sum/count/avg/min/max；asNumber 默认 FALSE（不强制数值化），TRUE 时输出数字，方便继续计算。",
+    detail: "公式：=PIVOT(data, rowField, colField, valueField, agg, asNumber)。data 必须包含表头；colField 传空字符串表示只按行分组；agg 支持 sum/count/avg/min/max；asNumber 默认 FALSE（不强制数值化），TRUE 时输出数字。公式栏回车会先弹窗确认修正；弹窗里的“保留公式”控制写入公式还是静态结果值。",
     example: '=PIVOT(A1:E1000,"部门","月份","金额","sum",FALSE)',
     keywords: ["PIVOT", "透视", "分组", "汇总", "sum", "groupby", "公式"],
   },
@@ -296,7 +296,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     category: "公式",
     title: "WHERE：筛选数据",
     summary: "按字段条件过滤数据区，返回包含表头的明细表；可嵌套在 PIVOT 前使用。",
-    detail: "公式：=WHERE(data, field, operator, value, asNumber)。operator 支持 =、<>、>、>=、<、<=、contains；也可用 3 参数简写等值筛选。asNumber 默认 FALSE，TRUE 时把数值文本转成数字。多个条件可嵌套 WHERE，例如 PIVOT(WHERE(...),...)。",
+    detail: "公式：=WHERE(data, field, operator, value, asNumber)。operator 支持 =、<>、>、>=、<、<=、contains；也可用 3 参数简写等值筛选。asNumber 默认 FALSE，TRUE 时把数值文本转成数字。多个条件可嵌套 WHERE，例如 PIVOT(WHERE(...),...)。公式栏回车会先弹窗确认修正；弹窗里的“保留公式”控制写入公式还是静态结果值。",
     example: '=WHERE(A1:E1000,"状态","=","逾期",FALSE)',
     keywords: ["WHERE", "筛选", "过滤", "条件", "公式"],
   }

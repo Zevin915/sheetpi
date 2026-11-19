@@ -1544,6 +1544,21 @@ body { background: var(--bg); }
   font-size: 16px; line-height: 1; padding: 2px 4px;
 }
 [data-theme="dark"] .large-file-notice { background: #16233d; color: #9fc0ff; border-color: #29436d; }
+/* 公式修正确认 */
+.formula-fix-modal { width: min(720px, 94vw); max-height: 88vh; display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.formula-fix-body { padding: 12px 18px; overflow-y: auto; }
+.formula-fix-label { font-size: 10.5px; font-weight: 700; color: var(--text-2); margin: 8px 0 4px; }
+.formula-fix-code { margin: 0; padding: 9px 11px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
+.formula-fix-code.old { color: var(--text-2); }
+.formula-fix-code.new { border-color: #93b4e8; background: #eef4ff; color: #1e3a5f; }
+[data-theme="dark"] .formula-fix-code.new { background: #1e2d44; color: #dbeafe; border-color: #3b557a; }
+.formula-fix-warnings { margin: 9px 0 0; padding-left: 18px; font-size: 10.5px; line-height: 1.65; color: #8a4b00; }
+.formula-fix-keep { display: flex; align-items: center; gap: 6px; margin-top: 11px; font-size: 11.5px; color: var(--text); cursor: pointer; }
+.formula-fix-keep input { accent-color: var(--brand); }
+.formula-fix-note { margin-top: 5px; font-size: 9.5px; color: var(--text-3); line-height: 1.5; }
+.formula-fix-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 18px; border-top: 1px solid var(--border); }
+.formula-fix-foot button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 7px; padding: 6px 12px; font-size: 11px; cursor: pointer; }
+.formula-fix-foot button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
 /* SQLite 只读数据窗口 */
 .data-query-modal { width: min(1180px, 96vw); height: min(820px, 90vh); display: flex; flex-direction: column; padding: 0; overflow: hidden; position: relative; }
 .dq-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }

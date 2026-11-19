@@ -9,6 +9,8 @@
  * TRUE 时聚合结果和筛选结果中的数值会转成真正的数字，方便继续计算。
  */
 
+import { splitArgs } from "./formulaNormalize";
+
 type Matrix = any[][];
 type Agg = "sum" | "count" | "avg" | "min" | "max";
 
@@ -192,6 +194,37 @@ export function whereFormula(...args: any[]): any[][] {
     }));
   }
   return out;
+}
+
+function unquote(s: string): string {
+  const t = s.trim();
+  if (/^"[\s\S]*"$/.test(t)) return t.slice(1, -1).replace(/""/g, '"');
+  return t;
+}
+
+function isRangeRef(s: string): boolean {
+  return /^(?:(?:'[^']+'|[A-Za-z0-9_一-龥]+)!)?\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?$/.test(s.trim());
+}
+
+function isBool(s: string): boolean { return /^(TRUE|FALSE)$/i.test(s.trim()); }
+
+/** 把已经规范化的 PIVOT/WHERE 公式直接算成值，用于“不保留公式”写入。 */
+export function evaluateCustomFormula(formula: string, resolveRange: (ref: string) => Matrix | null): Matrix | null {
+  const m = /^=\s*(PIVOT|WHERE)\s*\(([\s\S]*)\)\s*$/i.exec(formula.trim());
+  if (!m) return null;
+  const name = m[1].toUpperCase();
+  const args = splitArgs(m[2]);
+  const evalArg = (s: string): any => {
+    const t = s.trim();
+    if (/^(PIVOT|WHERE)\s*\(/i.test(t)) return evaluateCustomFormula("=" + t, resolveRange);
+    if (isRangeRef(t)) return resolveRange(t);
+    if (isBool(t)) return /^TRUE$/i.test(t);
+    if (/^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(t)) return Number(t);
+    return unquote(t);
+  };
+  const values = args.map(evalArg);
+  if (name === "PIVOT") return pivotFormula(...values);
+  return whereFormula(...values);
 }
 
 /** 在 Univer 初始化后调用一次。 */

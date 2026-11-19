@@ -771,6 +771,58 @@ try:
     check(len(pv) >= 3 and str(pv[0][0]) == "部门" and str(pv[1][0]) == "A" and float(pv[1][1]) == 3000, f"PIVOT 分组汇总: {pv}")
     check(len(wh) >= 3 and str(wh[0][0]) == "部门" and str(wh[1][0]) == "A" and float(wh[1][2]) == 1000, f"WHERE 筛选行: {wh}")
 
+    # 15.7g 公式自动修正 / Ctrl+A 扩展数据区
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('输入修正', 12, 10);
+      t.getRange(0, 0, 4, 3).setValues([
+        ['部门', '月份', '金额'],
+        ['A', '1', '1,000.00'],
+        ['A', '2', '2,000.00'],
+        ['B', '1', '500.00'],
+      ]);
+      t.setActiveRange(t.getRange(0, 4));
+      await new Promise(r => setTimeout(r, 300));
+      const input = document.querySelector('.fb-formula-input');
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(input, '=PIVOT(A1:C4，部门，，金额，sum，TRUE)');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 250));
+      const fixModal = !!document.querySelector('.formula-fix-modal');
+      [...document.querySelectorAll('.formula-fix-modal button')].find(b => b.textContent === '使用修正公式')?.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const formula = t.getRange(0, 4).getFormula?.() ?? '';
+      // 同一个 PIVOT 选择“只写入结果值”（覆盖 E1 的公式）
+      t.setActiveRange(t.getRange(0, 4));
+      await new Promise(r => setTimeout(r, 200));
+      setter.call(input, '=PIVOT(A1:C4,"部门","","金额","sum",TRUE)');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 250));
+      document.querySelector('.formula-fix-keep input')?.click();
+      [...document.querySelectorAll('.formula-fix-modal button')].find(b => b.textContent === '使用修正公式')?.click();
+      await new Promise(r => setTimeout(r, 700));
+      const valuesFormula = t.getRange(0, 4).getFormula?.() ?? '';
+      const valuesData = t.getRange(0, 4, 3, 2).getValues();
+      // 单独建表测 Ctrl+A
+      const q = wb.create('选择测试', 12, 8);
+      q.getRange(0, 0, 4, 3).setValues([['a','b','c'],['1','2','3'],['4','5','6'],['7','8','9']]);
+      q.setActiveRange(q.getRange(1, 1));
+      await new Promise(r => setTimeout(r, 200));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 250));
+      const ir = q.getSelection?.()?.getActiveRange?.()?.getRange?.();
+      return { formula, fixModal, valuesFormula, valuesData, rows: ir ? ir.endRow - ir.startRow + 1 : 0, cols: ir ? ir.endColumn - ir.startColumn + 1 : 0 };
+    })()""")
+    check(r.get("fixModal"), "公式修正后弹窗确认")
+    check('"' in str(r.get("formula")) and "部门" in str(r.get("formula")), f"公式自动补引号: {r.get('formula')}")
+    check(not str(r.get("valuesFormula") or "").startswith("=") and len(r.get("valuesData") or []) == 3, f"取消保留公式后写入结果值: {r.get('valuesFormula')} / {r.get('valuesData')}")
+    check(int(r.get("rows") or 0) == 4 and int(r.get("cols") or 0) == 3, f"Ctrl+A 扩展数据区: {r.get('rows')}x{r.get('cols')}")
+
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
