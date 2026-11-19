@@ -1,0 +1,104 @@
+# Univer 大数据优化调研（2026-11-19）
+
+> 目标文件：`合同明细_逾期及还款中_20261115_中英表头.xlsx`
+> 规模：**90,744 行 × 88 列 ≈ 800 万格**。
+> 实测普通可编辑模式把 WebKit 进程推到约 **10GB**，必须改变加载模型，不能靠调 CSS/参数解决。
+
+## 1. 已确认的事实
+
+### Univer 的虚拟化只优化“渲染”，不优化“数据模型”
+
+官方维护者在 [Discussion #1109](https://github.com/dream-num/univer/discussions/1109) 明确回复：
+
+> We have virtual scroll working on canvas just like virtual scroll for DOM. Only rows in the viewport would be rendered.
+
+即：**只渲染视口行**，但已载入工作表的单元格数据仍完整驻留在内存。社区继续追问“只懒加载数据、滚动时换窗口、释放旧数据”，官方没有给出内建方案。
+
+所以对我们这个文件：
+
+- 打开时 `xlsxToSnapshot` 已把 8M 单元格变成 JS 对象；
+- 再把 8M 单元格交给 Univer；
+- 切标签时 `getSnapshot` 又可能复制整本；
+- 会话/备份/撤销再叠加副本；
+- 10GB 是数据模型 + 多份快照的结果，不是渲染层。
+
+### 合并单元格/复杂功能会进一步放大问题
+
+[Issue #6488](https://github.com/dream-num/univer/issues/6488)：合并单元格时，1 万条数据筛选可慢 10 多秒，合并越多越慢。大文件上启用筛选/公式/合并/图表只会更糟。
+
+## 2. 不能走的路
+
+- 只加 CSS、`will-change`、减少重绘：不解决 8M 数据对象。
+- 只把 ExcelJS 解析放 Worker：主线程不卡了，但 Univer 仍然吃 8M 数据，内存照样爆。
+- 只把 `cellData` 换成更紧凑对象：能省一部分，但仍是 O(总格数) 内存，且公式/样式/撤销都要保留。
+- 为了“完整编辑”强行加载：用户机器会被拖死，不能作为默认路径。
+
+## 3. 已验证可借鉴的开源架构
+
+[genspark-ai/genoffice](https://github.com/genspark-ai/genoffice) 的 spreadsheet 架构文档明确写了大数据做法：
+
+- Rust sidecar 只读 ZIP 元数据、workbook relationships、worksheet dimensions、shared strings，**不构建 JS 全量工作簿快照**。
+- Univer 先用 **worksheet dimensions + 空 sparse cellData** 启动。
+- 第一次范围请求时，sidecar 流式解析 worksheet XML，按 **256 行 chunk** 建临时索引；范围请求只等需要的 chunk，后台继续解析。
+- 滚动/切换 sheet 时请求 **visible range + buffer**；安装新窗口前清空旧范围和格式，渲染器内存不随总工作簿增长。
+- 大工作簿在流式路径验证期间先做**只读**；写入走 copy-on-write OOXML gateway（只改目标单元格/关系，未触碰条目保持字节不变）。
+
+这比“把 8M 格塞进 Univer”高一个维度：**Univer 只是视口渲染器，数据由 sidecar 按窗口提供。**
+
+## 4. SheetX 应该怎么做
+
+### Phase A：大文件只读稀疏窗口（建议先做）
+
+```text
+Tauri 文件
+  → Rust sparse reader（ZIP + quick-xml，按 256 行 chunk）
+  → sparse_open：sheet 名、行数/列数、首屏窗口
+  → Univer 只创建 sheet 尺寸 + 空 cellData
+  → 滚动/切 sheet：sparse_range(sheet, startRow, rows, cols)
+  → 安装新窗口前 clear 旧窗口
+```
+
+目标：
+
+- 打开首屏 < 2s（不含磁盘 IO）
+- 内存稳定在几十 MB～百 MB
+- 90,744 × 88 可滚动、可看、不卡死
+- 先只读，避免公式/合并/样式写回复杂度
+
+### Phase B：编辑与保存
+
+- 编辑写入本地 **operation journal**；
+- 保存时只 patch 原始 xlsx 中对应 worksheet XML/共享字符串/样式；
+- 未触碰的 OOXML 条目原样保留；
+- 公式、合并、筛选、冻结、图表需要单独兼容测试；
+- 不建议第一版就做“完整编辑 + 8M 格”。
+
+### Phase C：Web 端
+
+- 同一思路：Worker/JSZip 流式解析 + 稀疏窗口；
+- 或 Rust/WASM sidecar；
+- 不做全量 Univer 快照。
+
+## 5. 当前已经采取的“止血”措施
+
+- 打开前按文件尺寸预检：> **1,000,000 格**不再直接进入普通 Univer 加载。
+- 大文件提示原生只读窗口；取消则明确不加载，避免 10GB OOM。
+- 打开时显示等待转圈，避免“点了没反应”。
+- 大文档（>100 万格）跳过会话持久化、自动备份、LRU 搬移，避免切标签/点按钮时反复全量快照。
+- 切换标签时，未修改的文档不再重建快照。
+
+这些只能避免崩溃，**真正解决仍然是稀疏窗口**。
+
+## 6. 结论
+
+- 8M 格不适合进入 Univer 的完整数据模型；这不是 SheetX 参数问题。
+- 不要再尝试“全量加载 + 更多优化”；方向应是 **Univer 视口 + Rust 稀疏 sidecar**。
+- 最接近的成熟参考是 genoffice 的 256-row chunk/visible-range 架构。
+- 下一步应实现 Phase A 只读稀疏窗口，先让这个 90,744×88 文件秒开、可滚动，再讨论编辑。
+
+## 参考
+
+- Univer Discussion #1109：https://github.com/dream-num/univer/discussions/1109
+- Univer Issue #6488：https://github.com/dream-num/univer/issues/6488
+- genoffice architecture：https://github.com/genspark-ai/genoffice/blob/4a40b055959f2041ec9d42838a98370e0b61ad8b/apps/sheets/docs/architecture.md
+- Univer Showcase 性能页：https://office.univer.ai/zh-CN?filter=sheets&category=performance
