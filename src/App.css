@@ -1,5 +1,5 @@
 * { box-sizing: border-box; }
-html, body, #root { height: 100%; margin: 0; }
+html, body, #root { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
 
 /* ================= 设计令牌 ================= */
 :root {
@@ -35,7 +35,7 @@ body {
   background: var(--bg);
 }
 
-.app { display: flex; flex-direction: column; height: 100%; }
+.app { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; overscroll-behavior: none; }
 
 /* ================= 顶栏 ================= */
 .topbar {
@@ -186,7 +186,7 @@ body {
 
 
 
-.univer-container { flex: 1; min-height: 0; }
+.univer-container { flex: 1; min-height: 0; overflow: hidden; position: relative; overscroll-behavior: contain; }
 
 /* ================= 选区统计状态栏 ================= */
 .statusbar {
