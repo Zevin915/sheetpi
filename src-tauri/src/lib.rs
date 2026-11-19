@@ -5,9 +5,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .manage(native::NativeCache::default())
         .invoke_handler(tauri::generate_handler![
             native::native_xlsx_info,
-            native::native_xlsx_query
+            native::native_xlsx_query,
+            native::native_open,
+            native::native_page
         ])
         .on_window_event(|window, event| {
             // 关闭窗口前给前端机会完成最后一次自动保存（前端同步 XHR 风格的写文件在 beforeunload 里不可靠，

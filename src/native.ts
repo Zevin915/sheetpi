@@ -19,6 +19,16 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   return core.invoke<T>(cmd, args);
 }
 
+export interface NativeOpen {
+  info: NativeInfo;
+  headers: (string | null)[];
+  rows: (string | null)[][];
+}
+export interface NativePage { rows: (string | null)[][]; has_more: boolean; }
+
 export const nativeXlsxInfo = (path: string) => invoke<NativeInfo>("native_xlsx_info", { path });
 export const nativeXlsxQuery = (path: string, sheet: string, sql: string, page = 0, pageSize = 100) =>
   invoke<NativeQuery>("native_xlsx_query", { path, sheet, sql, page, pageSize });
+export const nativeOpen = (path: string) => invoke<NativeOpen>("native_open", { path });
+export const nativePage = (path: string, sheet: string, offset: number, limit = 100) =>
+  invoke<NativePage>("native_page", { path, sheet, offset, limit });

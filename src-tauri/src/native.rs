@@ -4,14 +4,14 @@ use duckdb::{appender_params_from_iter, types::ValueRef, Connection};
 use serde::Serialize;
 use std::time::Instant;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct NativeSheetInfo {
     pub name: String,
     pub rows: u64,
     pub cols: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct NativeInfo {
     pub path: String,
     pub sheets: Vec<NativeSheetInfo>,
@@ -196,6 +196,12 @@ mod tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/test-assets/perf-1000000x8.xlsx");
         assert!(path.exists(), "先生成 1M 资产");
         let p = path.to_string_lossy().to_string();
+        let book = load_book(&p).expect("native open");
+        let first = book.info.sheets.first().expect("sheet");
+        let range = book.ranges.get(&first.name).expect("range");
+        let t_page = Instant::now();
+        let (rows, has_more) = page_from_range(range, 0, 200);
+        eprintln!("native open: info={:?} first_page_ms={} rows={} has_more={}", book.info, t_page.elapsed().as_millis(), rows.len(), has_more);
         let info = native_xlsx_info(p.clone()).expect("native info");
         eprintln!("native info: {:?}", info);
         let q = native_xlsx_query(p, "数据".into(), "SELECT COUNT(*) AS n FROM data".into(), 0, 10)
@@ -203,4 +209,98 @@ mod tests {
         eprintln!("native query: {:?}", q);
         assert_eq!(q.rows[0][0].as_deref(), Some("1000000"));
     }
+}
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use calamine::Range;
+use tauri::State;
+
+pub struct CachedBook {
+    pub info: NativeInfo,
+    pub ranges: HashMap<String, Range<Data>>,
+}
+
+#[derive(Default)]
+pub struct NativeCache(pub Mutex<HashMap<String, CachedBook>>);
+
+#[derive(Debug, Serialize)]
+pub struct NativeOpen {
+    pub info: NativeInfo,
+    pub headers: Vec<Option<String>>,
+    pub rows: Vec<Vec<Option<String>>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct NativePage {
+    pub rows: Vec<Vec<Option<String>>>,
+    pub has_more: bool,
+}
+
+fn load_book(path: &str) -> Result<CachedBook, String> {
+    let t = Instant::now();
+    let mut wb = open_workbook_auto(path).map_err(|e| format!("打开 xlsx 失败：{e}"))?;
+    let names = wb.sheet_names().to_vec();
+    let mut sheets = Vec::with_capacity(names.len());
+    let mut ranges = HashMap::new();
+    for name in names {
+        let range = wb
+            .worksheet_range(&name)
+            .map_err(|e| format!("读取工作表 {name} 失败：{e}"))?;
+        sheets.push(NativeSheetInfo {
+            name: name.clone(),
+            rows: range.height() as u64,
+            cols: range.width() as u64,
+        });
+        ranges.insert(name, range);
+    }
+    Ok(CachedBook {
+        info: NativeInfo { path: path.to_string(), sheets, elapsed_ms: t.elapsed().as_millis() },
+        ranges,
+    })
+}
+
+fn page_from_range(range: &Range<Data>, offset: usize, limit: usize) -> (Vec<Vec<Option<String>>>, bool) {
+    let width = range.width();
+    let data_rows = range.height().saturating_sub(1);
+    let size = limit.clamp(1, 5000);
+    let start = offset.min(data_rows);
+    let rows = range
+        .rows()
+        .skip(1 + start)
+        .take(size)
+        .map(|row| (0..width).map(|i| row.get(i).and_then(cell_to_string)).collect())
+        .collect::<Vec<_>>();
+    let has_more = start + rows.len() < data_rows;
+    (rows, has_more)
+}
+
+/// 打开一次：原生解析并缓存所有工作表 Range；返回首屏（最多 200 行）。
+#[tauri::command]
+pub fn native_open(path: String, state: State<'_, NativeCache>) -> Result<NativeOpen, String> {
+    let mut guard = state.0.lock().map_err(|_| "原生缓存锁失败")?;
+    if !guard.contains_key(&path) {
+        guard.insert(path.clone(), load_book(&path)?);
+    }
+    let book = guard.get(&path).ok_or("原生缓存缺失")?;
+    let first = book.info.sheets.first().ok_or("工作簿没有工作表")?;
+    let range = book.ranges.get(&first.name).ok_or("工作表缓存缺失")?;
+    let headers = range.rows().next()
+        .map(|row| (0..range.width()).map(|i| row.get(i).and_then(cell_to_string)).collect())
+        .unwrap_or_default();
+    let (rows, _) = page_from_range(range, 0, 200);
+    Ok(NativeOpen { info: book.info.clone(), headers, rows })
+}
+
+/// 分页读取：不重新解析 xlsx，只访问已缓存的 Range。
+#[tauri::command]
+pub fn native_page(path: String, sheet: String, offset: usize, limit: usize, state: State<'_, NativeCache>) -> Result<NativePage, String> {
+    let mut guard = state.0.lock().map_err(|_| "原生缓存锁失败")?;
+    if !guard.contains_key(&path) {
+        guard.insert(path.clone(), load_book(&path)?);
+    }
+    let book = guard.get(&path).ok_or("原生缓存缺失")?;
+    let range = book.ranges.get(&sheet).ok_or("工作表不存在")?;
+    let (rows, has_more) = page_from_range(range, offset, limit.min(1000));
+    Ok(NativePage { rows, has_more })
 }
