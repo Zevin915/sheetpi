@@ -3450,6 +3450,10 @@ export default function App() {
   };
 
   const openChartModal = () => {
+    if (activeDocIsSparse()) {
+      showToast("稀疏模式暂不支持图表：图表需要完整数据范围；大文件图表应走原生计算");
+      return;
+    }
     const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
     const rng = sheet?.getSelection?.()?.getActiveRange?.();
     if (!rng) { showToast("请先选中数据区"); return; }
@@ -3669,7 +3673,16 @@ export default function App() {
     } catch { return false; }
   };
 
+  const activeDocIsSparse = () => {
+    const d = docsRef.current.find((x) => x.key === activeKeyRef.current);
+    return !!d?.sparse;
+  };
+
   const onOpenSummary = () => {
+    if (activeDocIsSparse()) {
+      showToast("稀疏模式暂不支持汇总表：当前只有视口窗口，公式无法覆盖完整 9 万行；大文件汇总应走原生 DuckDB（下一步接入）");
+      return;
+    }
     if (!ensureSummarySelection()) { showToast("当前没有可汇总的数据区域"); return; }
     const info = summaryFields();
     if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }

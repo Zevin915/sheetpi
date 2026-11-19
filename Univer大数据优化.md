@@ -64,7 +64,8 @@ Tauri 文件
 - `sparse_range`：按 240 行视口窗口读取，临时解压 XML 后随机 seek
 - 前端把 Univer 建成 sheet 尺寸 + 空 cellData，滚动轮询视口，安装/清理窗口
 - 90,744 × 88 打开约 3–4 秒（debug 测试；release 更快），不再 10GB
-- 当前窗口可编辑**单元格值**；保存调用 `sparse_save` patch worksheet XML
+- 当前窗口可编辑**单元格值**；保存调用 `sparse_save` patch worksheet XML。
+稀疏模式下 **Univer 公式汇总/图表不可用**：公式引擎只看到视口 240 行，会得出错误结果；大文件汇总应走原生 DuckDB 计算，而不是 `buildSummary` 公式矩阵。
 
 仍未做：
 
