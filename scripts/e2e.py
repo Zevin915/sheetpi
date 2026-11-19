@@ -723,9 +723,11 @@ try:
       [...document.querySelectorAll('.dq-save-panel button')].find(b => b.textContent === '保存')?.click();
       await new Promise(r => setTimeout(r, 900));
       const cellSaved = qsheet?.getRange(0, 7).getValue?.() ?? null;
+      await runSql('SELECT * FROM data WHERE 数量 = 999');
+      const zeroHint = !!document.querySelector('.dq-zero-hint');
       document.querySelector('.data-query-modal .settings-close')?.click();
       await new Promise(r => setTimeout(r, 250));
-      return { modal, tableRows, headerTexts, textareaRows, suggestCount, completedSql, sheetCount, previewRows, previewAliases, secondName, previewName, count, byName, byAlias, savedSheet, savedHeader, cellSaved, closed: !document.querySelector('.data-query-modal') };
+      return { modal, tableRows, headerTexts, textareaRows, suggestCount, completedSql, sheetCount, previewRows, previewAliases, secondName, previewName, count, byName, byAlias, savedSheet, savedHeader, cellSaved, zeroHint, closed: !document.querySelector('.data-query-modal') };
     })()""")
     check(r.get("modal") and r.get("tableRows") == 3, f"SQLite 窗口打开并预览: {r.get('tableRows')}")
     check(str(r.get("textareaRows")) == "3", f"SQL 编辑器默认 3 行: {r.get('textareaRows')}")
@@ -741,6 +743,7 @@ try:
     check(str(r.get("byAlias")) == "1", f"SQL 支持 cN 别名: {r.get('byAlias')}")
     check(r.get("savedSheet") and str(r.get("savedHeader")) == "n", f"SQL 结果可保存到新工作表: {r.get('savedHeader')}")
     check(str(r.get("cellSaved")) == "n", f"SQL 结果可写入指定单元格 H1: {r.get('cellSaved')}")
+    check(r.get("zeroHint"), "0 行查询显示诊断提示")
     check(r.get("closed"), "SQLite 窗口可关闭")
 
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）

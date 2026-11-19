@@ -78,7 +78,16 @@ function rewriteAliases(sql: string): string {
 }
 
 function bindValue(v: any): any {
-  if (v && typeof v === "object") return v.v ?? null;
+  if (v && typeof v === "object") v = v.v;
+  if (typeof v === "string") {
+    const t = v.trim();
+    // Excel 报表常见 4,689.00 / 1,234,567.89：SQLite 会把带逗号的文本当字符串，SUM 得 0。
+    // 注意只转换带千分位且格式完整的值，金额 ID/贷款号仍按文本保留。
+    if (/^-?\d{1,3}(,\d{3})*(\.\d+)?$/.test(t) && t.includes(",")) {
+      const n = Number(t.replace(/,/g, ""));
+      if (Number.isFinite(n)) return n;
+    }
+  }
   return v ?? null;
 }
 

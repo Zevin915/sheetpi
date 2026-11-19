@@ -324,6 +324,11 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                 <div className="dq-hint dq-direct-hint">超大表直接窗口模式：不建立全量索引，按页读取 {PAGE_SIZE} 行；支持只读浏览，不支持 SQL。SQLite 索引上限 {MAX_INDEX_ROWS.toLocaleString()} 行。</div>
               ) : (
                 <div className="dq-query-card">
+                  <div className="dq-source-line">
+                    <span>SQL 数据源</span>
+                    <b>{sourceSheetName || "当前选区"}</b>
+                    <em>{totalRows.toLocaleString()} 行 · 左侧预览不改变数据源</em>
+                  </div>
                   <div className="dq-editor-wrap">
                     <textarea ref={sqlRef} className="input dq-sql" rows={3} value={sql} spellCheck={false}
                       onChange={(e) => { const v = e.target.value; setSql(v); refreshSuggestions(false, v, e.target.selectionStart ?? v.length); }}
@@ -350,7 +355,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                         }
                         if (e.key === "Escape") { e.preventDefault(); setSuggestion(null); }
                       }}
-                      placeholder="SELECT * FROM data WHERE …" />
+                      placeholder="SELECT * FROM data WHERE fee_name = '医疗'" />
                     {suggestion && (
                       <div className="dq-suggest" onMouseDown={(e) => e.preventDefault()}>
                         <div className="dq-suggest-head"><span>字段 / 关键字</span><span>↑↓ 选择 · Enter 插入</span></div>
@@ -375,7 +380,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                   </div>
                 </div>
               )}
-              <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>。支持原列名（含中文/空格请用双引号）或 <code>c0</code>…<code>cN</code> 别名。</div>
+              <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>。支持原列名（含中文/空格请用双引号）或 <code>c0</code>…<code>cN</code> 别名。字符串值请用单引号，如 <code>'医疗'</code>。</div>
               {error && <div className="dq-error">{error}</div>}
 
               <div className="dq-result-head">
@@ -394,6 +399,13 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                   </tbody>
                 </table>
               </div>
+              {!running && !error && result.rows.length === 0 && (
+                <div className="dq-zero-hint">
+                  查询执行成功，但没有匹配行。请检查：字符串是否完全一致（前后空格/全半角），数值列是否带千分位；可用
+                  <code>SELECT fee_name, length(fee_name) FROM data WHERE fee_name LIKE '%医疗%' LIMIT 5</code>
+                  看原值。
+                </div>
+              )}
 
               {saveOpen && onInsert && (
                 <div className="dq-save-panel">
