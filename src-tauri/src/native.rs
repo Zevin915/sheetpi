@@ -229,6 +229,7 @@ pub struct NativeOpen {
     pub info: NativeInfo,
     pub headers: Vec<Option<String>>,
     pub rows: Vec<Vec<Option<String>>>,
+    pub has_more: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -288,8 +289,8 @@ pub fn native_open(path: String, state: State<'_, NativeCache>) -> Result<Native
     let headers = range.rows().next()
         .map(|row| (0..range.width()).map(|i| row.get(i).and_then(cell_to_string)).collect())
         .unwrap_or_default();
-    let (rows, _) = page_from_range(range, 0, 200);
-    Ok(NativeOpen { info: book.info.clone(), headers, rows })
+    let (rows, has_more) = page_from_range(range, 0, 200);
+    Ok(NativeOpen { info: book.info.clone(), headers, rows, has_more })
 }
 
 /// 分页读取：不重新解析 xlsx，只访问已缓存的 Range。

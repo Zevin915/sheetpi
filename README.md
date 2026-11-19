@@ -25,6 +25,22 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 
 桌面版打包（macOS dmg）暂缓，用户决定先不打包。
 
+## 桌面开发（Tauri）
+
+```bash
+# 开发：前端改动 HMR；只有 Rust 改动才增量编译
+# 不需要每次打 dmg；首次/依赖变化会慢一些
+pnpm tauri dev
+
+# 最终安装包（暂不需要每次都跑）
+pnpm tauri build
+```
+
+- 当前 `beforeDevCommand` 会启动 5188；如果已有 dev server，先停掉再跑 `pnpm tauri dev`。
+- 桌面原生大数据：Tauri 菜单外的「原生」按钮（仅桌面显示）→ 选 xlsx → `native_open`/`native_page`/`native_xlsx_query`。
+- 原生命令已支持 1M：release 打开 1.66s、首屏 0ms、COUNT 2.23s。
+- Windows/macOS 安装包、签名、文件关联和自动更新尚未接；当前是开发壳，不是发布包。
+
 ## 预览部署
 
 | 入口 | 地址 | 说明 |

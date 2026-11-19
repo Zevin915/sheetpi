@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import { nativeOpen, nativePage, nativeXlsxQuery, type NativeInfo, type NativeQuery } from "./native";
+
+interface Props { path: string; onClose: () => void; }
+const PAGE = 100;
+
+export function NativeDataModal({ path, onClose }: Props) {
+  const [info, setInfo] = useState<NativeInfo | null>(null);
+  const [sheet, setSheet] = useState("");
+  const [headers, setHeaders] = useState<(string | null)[]>([]);
+  const [rows, setRows] = useState<(string | null)[][]>([]);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
+  const [error, setError] = useState("");
+  const [sql, setSql] = useState("");
+  const [query, setQuery] = useState<NativeQuery | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const open = await nativeOpen(path);
+        setInfo(open.info);
+        setHeaders(open.headers);
+        setRows(open.rows);
+        setHasMore(open.has_more);
+        setSheet(open.info.sheets[0]?.name ?? "");
+        setPhase("ready");
+      } catch (e: any) {
+        setError(e?.message ?? String(e)); setPhase("error");
+      }
+    })();
+  }, [path]);
+
+  async function loadPage(p: number, name = sheet) {
+    if (!name) return;
+    setBusy(true);
+    try {
+      const r = await nativePage(path, name, p * PAGE, PAGE);
+      setRows(r.rows); setHasMore(r.has_more); setPage(p); setQuery(null);
+    } catch (e: any) { setError(e?.message ?? String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function switchSheet(name: string) {
+    setSheet(name); setHeaders([]); setRows([]); setPage(0); setQuery(null); setBusy(true);
+    try {
+      const r = await nativePage(path, name, 0, PAGE);
+      setRows(r.rows); setHasMore(r.has_more);
+    } catch (e: any) { setError(e?.message ?? String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function runQuery(p = 0) {
+    if (!sheet) return;
+    setBusy(true); setError("");
+    try {
+      const q = await nativeXlsxQuery(path, sheet, sql || `SELECT * FROM data`, p, PAGE);
+      setQuery(q); setPage(p);
+    } catch (e: any) { setError(e?.message ?? String(e)); }
+    finally { setBusy(false); }
+  }
+
+  const columns = query ? query.columns : headers.map((h, i) => h ?? `列${i + 1}`);
+  const displayRows = query ? query.rows : rows;
+  const more = query ? query.has_more : hasMore;
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal native-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="native-head">
+          <div>
+            <div className="native-title">原生大数据窗口 <span className="native-badge">Rust + DuckDB</span></div>
+            <div className="native-sub">只读 · 原生解析一次缓存 · 分页窗口</div>
+          </div>
+          <button className="settings-close" title="关闭" onClick={onClose}>×</button>
+        </div>
+        {phase === "loading" && <div className="dq-loading"><div className="dq-spinner" />正在原生解析 xlsx…</div>}
+        {phase === "error" && <div className="dq-error">{error}</div>}
+        {phase === "ready" && info && (
+          <>
+            <div className="native-bar">
+              <select className="input" value={sheet} onChange={(e) => void switchSheet(e.target.value)}>
+                {info.sheets.map((s) => <option key={s.name} value={s.name}>{s.name}（{s.rows} 行 × {s.cols} 列）</option>)}
+              </select>
+              <span className="native-meta">{query ? `SQL ${query.elapsed_ms}ms` : `原生 ${info.elapsed_ms}ms`}</span>
+              <input className="input native-sql" value={sql} onChange={(e) => setSql(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void runQuery(0); } }}
+                placeholder="SELECT * FROM data  （只读）" />
+              <button className="primary" disabled={busy} onClick={() => void runQuery(0)}>查询</button>
+            </div>
+            {error && <div className="dq-error">{error}</div>}
+            <div className="dq-hint">表名 <code>data</code>，列名 <code>c0</code>…；所有列按文本载入，可 CAST。只允许单条 SELECT/WITH/EXPLAIN。</div>
+            <div className="dq-table-wrap">
+              <table className="dq-table">
+                <thead><tr>{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                <tbody>
+                  {displayRows.slice(0, PAGE).map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v ?? ""}</td>)}</tr>)}
+                  {!displayRows.length && <tr><td colSpan={Math.max(1, columns.length)} className="dq-empty">没有数据</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="dq-foot">
+              <span>第 {page + 1} 页 · 每页 {PAGE} 行</span>
+              <span className="grow" />
+              <button disabled={page === 0 || busy} onClick={() => query ? void runQuery(page - 1) : void loadPage(page - 1)}>上一页</button>
+              <button disabled={!more || busy} onClick={() => query ? void runQuery(page + 1) : void loadPage(page + 1)}>下一页</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

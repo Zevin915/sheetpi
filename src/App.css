@@ -1606,3 +1606,17 @@ body { background: var(--bg); }
 .agent-btn.on { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
 .large-file-open { border: 1px solid #b8cef7 !important; background: #fff !important; color: #1f57e8 !important; border-radius: 5px; padding: 2px 7px !important; font-size: 10.5px; cursor: pointer; white-space: nowrap; }
 .dq-direct-hint { background: #fffaf0; border: 1px solid #f3dfb5; border-radius: 6px; padding: 6px 9px; color: #8a4b00; margin-top: 10px; }
+/* 原生大数据窗口 */
+.native-modal { width: min(1000px, 95vw); height: min(760px, 90vh); display: flex; flex-direction: column; padding: 15px 17px; }
+.native-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.native-title { font-size: 17px; font-weight: 700; color: var(--text); }
+.native-badge { font-size: 10px; color: #fff; background: #0f766e; border-radius: 4px; padding: 1px 5px; vertical-align: 2px; }
+.native-sub { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.native-bar { display: flex; align-items: center; gap: 7px; margin-top: 12px; }
+.native-bar .input { font-size: 11.5px; max-width: 330px; }
+.native-sql { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.native-bar button { border: 1px solid var(--border); border-radius: 6px; padding: 6px 11px; background: var(--surface); color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.native-bar button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.native-bar button:disabled { opacity: .5; }
+.native-meta { font-size: 10px; color: var(--text-3); white-space: nowrap; }
+.native-btn { font-size: 10.5px; font-weight: 700; color: #0f766e; }

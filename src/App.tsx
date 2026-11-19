@@ -20,6 +20,7 @@ import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
 import { DataQueryModal } from "./DataQueryModal";
+import { NativeDataModal } from "./NativeDataModal";
 import { AgentPanel } from "./AgentPanel";
 import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
@@ -1076,6 +1077,7 @@ export default function App() {
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number } | null>(null);
   const [dataQuery, setDataQuery] = useState<null | { headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]> }>(null);
+  const [nativePath, setNativePath] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
@@ -3557,6 +3559,15 @@ export default function App() {
     });
   };
 
+  const openNativeData = async () => {
+    if (!isTauri) { showToast("原生大数据窗口仅桌面版可用"); return; }
+    try {
+      const dialog = await import("@tauri-apps/plugin-dialog");
+      const path = await dialog.open({ multiple: false, filters: [{ name: "表格文件", extensions: ["xlsx"] }] });
+      if (path) setNativePath(String(path));
+    } catch (e: any) { showToast("选择文件失败：" + (e?.message ?? e)); }
+  };
+
   const openDataQuery = () => {
     try {
       const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
@@ -3730,6 +3741,9 @@ export default function App() {
           onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
           <Icon name="minimal" />
         </button>
+        {isTauri && (
+          <button className="icon-btn native-btn" title="原生大数据窗口（Rust + DuckDB，只读）" onClick={() => void openNativeData()}>原生</button>
+        )}
         <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 操作（DeepSeek）"
           aria-label="打开 AI 操作面板" onClick={() => setShowAgent(true)}>AI</button>
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
@@ -4663,6 +4677,8 @@ export default function App() {
           {helpHover.docs && <div className="help-float-note">文档：{helpHover.docs}</div>}
         </aside>
       )}
+
+      {nativePath && <NativeDataModal path={nativePath} onClose={() => setNativePath(null)} />}
 
       {showAgent && <AgentPanel runTool={runAgentTool} onClose={() => setShowAgent(false)} />}
 

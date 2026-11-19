@@ -17,8 +17,16 @@ chrome = subprocess.Popen([
     "--no-first-run", f"--user-data-dir={profile}", "about:blank",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
-    time.sleep(2)
-    info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
+    info = None
+    for _ in range(30):
+        time.sleep(0.5)
+        try:
+            info = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json"))
+            break
+        except Exception:
+            pass
+    if not info:
+        raise RuntimeError("Chrome 调试端口未就绪")
     ws_url = next(t["webSocketDebuggerUrl"] for t in info if t["type"] == "page")
     ws = create_connection(ws_url, timeout=30)
     state = {"mid": 0}

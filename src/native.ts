@@ -23,6 +23,7 @@ export interface NativeOpen {
   info: NativeInfo;
   headers: (string | null)[];
   rows: (string | null)[][];
+  has_more: boolean;
 }
 export interface NativePage { rows: (string | null)[][]; has_more: boolean; }
 
