@@ -240,7 +240,9 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
   const name = path.split("/").pop() || path;
   const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
   // 大文件先做原生尺寸预检：避免 ExcelJS/Univer 把整本 8M 格灌进内存后再卡死
-  if (/\.xlsx$/i.test(name) && isTauri) {
+  // 复现用：VITE_FORCE_FULL=1 时绕过大文件预检，强制全量加载。
+  const forceFull = import.meta.env.DEV && import.meta.env.VITE_FORCE_FULL === "1";
+  if (/\.xlsx$/i.test(name) && isTauri && !forceFull) {
     try {
       const { nativeXlsxInfo } = await import("./native");
       const info = await nativeXlsxInfo(path);
