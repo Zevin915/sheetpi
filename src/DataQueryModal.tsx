@@ -108,6 +108,10 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
     }
     return c;
   };
+  const columnAlias = (c: string): string => {
+    const i = storeRef.current?.columns.indexOf(c) ?? names.indexOf(c);
+    return i >= 0 ? `c${i}` : "";
+  };
 
   return (
     <div className="modal-mask" onClick={onClose}>
@@ -144,13 +148,16 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose }: Props)
                   <button className="primary dq-run" disabled={running}
                     onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? "查询中…" : "运行"}</button>
                 </div>
-                <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>，列名为 <code>c0</code>…<code>cN</code>。</div>
+                <div className="dq-hint">只允许 SELECT / WITH / PRAGMA / EXPLAIN；表名固定为 <code>data</code>。支持原列名（含中文/空格请用双引号）或 <code>c0</code>…<code>cN</code> 别名；表头下方标注对应别名。</div>
               </>
             )}
             {error && <div className="dq-error">{error}</div>}
             <div className="dq-table-wrap">
               <table className="dq-table">
-                <thead><tr>{result.columns.map((c) => <th key={c}>{label(c)}</th>)}</tr></thead>
+                <thead><tr>{result.columns.map((c) => {
+                  const alias = columnAlias(c);
+                  return <th key={c}>{label(c)}{alias && <small className="dq-col-alias">{alias}</small>}</th>;
+                })}</tr></thead>
                 <tbody>
                   {result.rows.map((row, ri) => (
                     <tr key={ri}>{row.map((v, ci) => <td key={ci}>{v === null || v === undefined ? "" : String(v)}</td>)}</tr>

@@ -13,7 +13,69 @@ let SQL: any = null;
 let db: any = null;
 let colCount = 0;
 let rowCount = 0;
+let columns: string[] = [];
+let aliases: string[] = [];
 const pendingRows: any[][] = [];
+
+function quoteId(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+function uniqueColumns(headers: string[]): string[] {
+  const used = new Set<string>();
+  const out: string[] = [];
+  headers.forEach((h, i) => {
+    let base = String(h ?? "").trim() || `列${i + 1}`;
+    let name = base;
+    let n = 2;
+    while (used.has(name.toLowerCase())) name = `${base}_${n++}`;
+    used.add(name.toLowerCase());
+    out.push(name);
+  });
+  return out;
+}
+
+/** 把 SQL 里未加引号的 c0/c1 别名替换为真实列名；跳过字符串/注释。 */
+function rewriteAliases(sql: string): string {
+  let out = "";
+  let i = 0;
+  let quote: string | null = null;
+  while (i < sql.length) {
+    const ch = sql[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) {
+        if (sql[i + 1] === quote) { out += sql[i + 1]; i += 2; continue; }
+        quote = null;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") { quote = ch; out += ch; i++; continue; }
+    if (ch === "-" && sql[i + 1] === "-") {
+      const end = sql.indexOf("\n", i);
+      if (end < 0) { out += sql.slice(i); break; }
+      out += sql.slice(i, end); i = end; continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      if (end < 0) { out += sql.slice(i); break; }
+      out += sql.slice(i, end + 2); i = end + 2; continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < sql.length && /[A-Za-z0-9_$]/.test(sql[j])) j++;
+      const token = sql.slice(i, j);
+      const m = /^c(\d+)$/i.exec(token);
+      const idx = m ? Number(m[1]) : -1;
+      out += idx >= 0 && idx < columns.length ? quoteId(columns[idx]) : token;
+      i = j;
+      continue;
+    }
+    out += ch; i++;
+  }
+  return out;
+}
 
 function bindValue(v: any): any {
   if (v && typeof v === "object") return v.v ?? null;
@@ -37,11 +99,12 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
       if (db) db.close();
       db = new sql.Database();
       colCount = Math.max(1, msg.headers.length);
-      const cols = Array.from({ length: colCount }, (_, i) => `c${i}`).join(",");
-      db.run(`CREATE TABLE data (${cols})`);
+      columns = uniqueColumns(msg.headers.slice(0, colCount));
+      aliases = Array.from({ length: colCount }, (_, i) => `c${i}`);
+      db.run(`CREATE TABLE data (${columns.map(quoteId).join(",")})`);
       rowCount = 0;
       pendingRows.length = 0;
-      reply(msg.id, { ok: true, headers: msg.headers });
+      reply(msg.id, { ok: true, headers: msg.headers, columns, aliases });
       return;
     }
     if (msg.type === "append") {
@@ -62,12 +125,13 @@ self.onmessage = async (ev: MessageEvent<InMsg>) => {
       if (!/^(select|with|pragma|explain)\b/i.test(raw)) throw new Error("只允许只读查询（SELECT / WITH / PRAGMA / EXPLAIN）");
       const page = Math.max(0, Math.floor(msg.page));
       const size = Math.max(1, Math.min(1000, Math.floor(msg.pageSize)));
-      const wrapped = `SELECT * FROM (${raw}) LIMIT ${size + 1} OFFSET ${page * size}`;
+      const rewritten = rewriteAliases(raw);
+      const wrapped = `SELECT * FROM (${rewritten}) LIMIT ${size + 1} OFFSET ${page * size}`;
       const res = db.exec(wrapped);
-      const columns: string[] = res[0]?.columns ?? [];
+      const resultColumns: string[] = res[0]?.columns ?? [];
       const allRows: any[][] = res[0]?.values ?? [];
       rowCount = Math.max(rowCount, 0);
-      reply(msg.id, { ok: true, columns, rows: allRows.slice(0, size), hasMore: allRows.length > size });
+      reply(msg.id, { ok: true, columns: resultColumns, rows: allRows.slice(0, size), hasMore: allRows.length > size });
       return;
     }
     if (msg.type === "close") {

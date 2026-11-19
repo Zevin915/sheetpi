@@ -673,18 +673,27 @@ try:
       await new Promise(r => setTimeout(r, 1200));
       const modal = !!document.querySelector('.data-query-modal');
       const tableRows = document.querySelectorAll('.dq-table tbody tr').length;
+      const headerTexts = [...document.querySelectorAll('.dq-table th')].map(th => th.textContent);
       const input = document.querySelector('.dq-sql');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(input, 'SELECT COUNT(*) AS n FROM data'); input.dispatchEvent(new Event('input', { bubbles: true }));
-      [...document.querySelectorAll('.dq-toolbar button')].find(b => b.textContent === '运行')?.click();
-      await new Promise(r => setTimeout(r, 600));
-      const count = document.querySelector('.dq-table tbody tr td')?.textContent ?? '';
+      const runSql = async (q) => {
+        setter.call(input, q); input.dispatchEvent(new Event('input', { bubbles: true }));
+        [...document.querySelectorAll('.dq-toolbar button')].find(b => b.textContent === '运行')?.click();
+        await new Promise(r => setTimeout(r, 600));
+        return document.querySelector('.dq-table tbody tr td')?.textContent ?? '';
+      };
+      const count = await runSql('SELECT COUNT(*) AS n FROM data');
+      const byName = await runSql('SELECT COUNT(*) AS n FROM data WHERE 数量 = 2');
+      const byAlias = await runSql('SELECT COUNT(*) AS n FROM data WHERE c1 = 2');
       document.querySelector('.data-query-modal .settings-close')?.click();
       await new Promise(r => setTimeout(r, 250));
-      return { modal, tableRows, count, closed: !document.querySelector('.data-query-modal') };
+      return { modal, tableRows, headerTexts, count, byName, byAlias, closed: !document.querySelector('.data-query-modal') };
     })()""")
     check(r.get("modal") and r.get("tableRows") == 3, f"SQLite 窗口打开并预览: {r.get('tableRows')}")
     check(str(r.get("count")) == "3", f"SQLite COUNT 查询: {r.get('count')}")
+    check(any("数量" in str(h) and "c1" in str(h) for h in (r.get("headerTexts") or [])), f"SQL 表头显示 cN 映射: {r.get('headerTexts')}")
+    check(str(r.get("byName")) == "1", f"SQL 支持原列名: {r.get('byName')}")
+    check(str(r.get("byAlias")) == "1", f"SQL 支持 cN 别名: {r.get('byAlias')}")
     check(r.get("closed"), "SQLite 窗口可关闭")
 
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）

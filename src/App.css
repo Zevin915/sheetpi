@@ -1620,3 +1620,4 @@ body { background: var(--bg); }
 .native-bar button:disabled { opacity: .5; }
 .native-meta { font-size: 10px; color: var(--text-3); white-space: nowrap; }
 .native-btn { font-size: 10.5px; font-weight: 700; color: #0f766e; }
+.dq-col-alias { display: block; font-size: 9px; font-weight: 500; color: var(--text-3); margin-top: 1px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

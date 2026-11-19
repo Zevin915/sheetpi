@@ -12,6 +12,8 @@ export class DataStore {
   private pending = new Map<number, Pending>();
   private ready = false;
   headers: string[] = [];
+  columns: string[] = [];
+  aliases: string[] = [];
 
   constructor() {
     this.worker = new Worker(new URL("./dataStore.worker.ts", import.meta.url), { type: "module" });
@@ -40,6 +42,8 @@ export class DataStore {
   async start(headers: string[]): Promise<void> {
     const r = await this.call({ type: "start", headers });
     this.headers = r.headers ?? headers;
+    this.columns = r.columns ?? this.headers;
+    this.aliases = r.aliases ?? this.columns.map((_, i) => `c${i}`);
     this.ready = true;
   }
 
