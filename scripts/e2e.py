@@ -689,8 +689,9 @@ try:
       const secondName = secondSheet?.querySelector('.dq-sheet-name')?.textContent ?? '';
       secondSheet?.click();
       await new Promise(r => setTimeout(r, 450));
-      const previewRows = document.querySelectorAll('.dq-preview-table tr').length;
+      const previewRows = document.querySelectorAll('.dq-preview-table tbody tr').length;
       const previewName = document.querySelector('.dq-preview-head b')?.textContent ?? '';
+      const previewAliases = [...document.querySelectorAll('.dq-preview-alias-row td')].map(td => td.textContent);
       const count = await runSql('SELECT COUNT(*) AS n FROM data');
       const byName = await runSql('SELECT COUNT(*) AS n FROM data WHERE 数量 = 2');
       const byAlias = await runSql('SELECT COUNT(*) AS n FROM data WHERE c1 = 2');
@@ -715,7 +716,7 @@ try:
       const cellSaved = qsheet?.getRange(0, 7).getValue?.() ?? null;
       document.querySelector('.data-query-modal .settings-close')?.click();
       await new Promise(r => setTimeout(r, 250));
-      return { modal, tableRows, headerTexts, textareaRows, sheetCount, previewRows, secondName, previewName, count, byName, byAlias, savedSheet, savedHeader, cellSaved, closed: !document.querySelector('.data-query-modal') };
+      return { modal, tableRows, headerTexts, textareaRows, sheetCount, previewRows, previewAliases, secondName, previewName, count, byName, byAlias, savedSheet, savedHeader, cellSaved, closed: !document.querySelector('.data-query-modal') };
     })()""")
     check(r.get("modal") and r.get("tableRows") == 3, f"SQLite 窗口打开并预览: {r.get('tableRows')}")
     check(str(r.get("textareaRows")) == "3", f"SQL 编辑器默认 3 行: {r.get('textareaRows')}")
@@ -723,7 +724,8 @@ try:
     check(int(r.get("previewRows") or 0) > 0, f"点击 sheet 可预览表格: {r.get('previewRows')}")
     check(str(r.get("previewName")) == str(r.get("secondName")), f"点击 sheet 切换预览: {r.get('secondName')} -> {r.get('previewName')}")
     check(str(r.get("count")) == "3", f"SQLite COUNT 查询: {r.get('count')}")
-    check(any("数量" in str(h) and "c1" in str(h) for h in (r.get("headerTexts") or [])), f"SQL 表头显示 cN 映射: {r.get('headerTexts')}")
+    check(any("数量" in str(h) for h in (r.get("headerTexts") or [])), f"查询结果显示真实列名: {r.get('headerTexts')}")
+    check("c1" in (r.get("previewAliases") or []), f"预览表头显示 cN 映射: {r.get('previewAliases')}")
     check(str(r.get("byName")) == "1", f"SQL 支持原列名: {r.get('byName')}")
     check(str(r.get("byAlias")) == "1", f"SQL 支持 cN 别名: {r.get('byAlias')}")
     check(r.get("savedSheet") and str(r.get("savedHeader")) == "n", f"SQL 结果可保存到新工作表: {r.get('savedHeader')}")

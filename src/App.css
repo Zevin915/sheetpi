@@ -1580,7 +1580,7 @@ body { background: var(--bg); }
 .dq-preview-wrap { flex: 1; min-height: 0; overflow: auto; }
 .dq-preview-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 10.5px; }
 .dq-preview-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 4px 8px; color: var(--text); white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
-.dq-preview-table tr:first-child td { background: var(--surface-2); color: var(--text); font-weight: 700; }
+.dq-preview-table tbody tr:first-child td { background: var(--surface-2); color: var(--text); font-weight: 700; }
 .dq-preview-table td.head { position: sticky; top: 0; background: var(--surface-2) !important; color: var(--text); font-weight: 700; }
 .dq-preview-empty { color: var(--text-3) !important; text-align: center; padding: 12px !important; }
 .dq-query-card { border: 1px solid var(--border); border-radius: 9px; background: var(--surface); padding: 8px 9px 6px; flex: none; }
@@ -1598,8 +1598,9 @@ body { background: var(--bg); }
 .dq-table th, .dq-table td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 5px 8px; text-align: left; white-space: nowrap; }
 .dq-table th { position: sticky; top: 0; background: var(--surface-2); color: var(--text); font-weight: 700; z-index: 1; }
 .dq-table td { color: var(--text); }
-.dq-col-alias { display: inline-flex; align-items: center; margin-left: 5px; padding: 1px 5px; border-radius: 4px; background: #dbe7fb; border: 1px solid #93b4e8; color: #1e3a5f; font-size: 10px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; vertical-align: 1px; }
-[data-theme="dark"] .dq-col-alias { background: #334155; border-color: #64748b; color: #f8fafc; }
+.dq-preview-table thead { position: sticky; top: 0; z-index: 2; }
+.dq-preview-alias-row td { background: #e8f0fe !important; color: #1e3a5f !important; border-bottom: 1px solid #c9d9f2 !important; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; font-weight: 700; letter-spacing: .02em; padding: 3px 8px !important; }
+[data-theme="dark"] .dq-preview-alias-row td { background: #24344d !important; color: #dbeafe !important; border-bottom-color: #3b557a !important; }
 .dq-empty { color: var(--text-3) !important; text-align: center !important; padding: 20px !important; }
 .dq-foot { display: flex; align-items: center; gap: 8px; padding-top: 7px; font-size: 11px; color: var(--text-3); }
 .dq-foot button { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 5px 10px; cursor: pointer; color: var(--text-2); }

@@ -184,11 +184,6 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
     }
     return c;
   };
-  const columnAlias = (c: string): string => {
-    const i = storeRef.current?.columns.indexOf(c) ?? names.indexOf(c);
-    return i >= 0 ? `c${i}` : "";
-  };
-
   async function collectAllRows(): Promise<any[][]> {
     const out: any[][] = [];
     if (direct) {
@@ -278,6 +273,11 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                 </div>
                 <div className="dq-preview-wrap">
                   <table className="dq-preview-table">
+                    <thead>
+                      <tr className="dq-preview-alias-row">
+                        {Array.from({ length: previewCols }, (_, ci) => <td key={ci}>c{ci}</td>)}
+                      </tr>
+                    </thead>
                     <tbody>
                       {previewRows.map((row, ri) => (
                         <tr key={ri}>{Array.from({ length: previewCols }, (_, ci) => (
@@ -320,10 +320,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
               </div>
               <div className="dq-table-wrap">
                 <table className="dq-table">
-                  <thead><tr>{result.columns.map((c) => {
-                    const alias = columnAlias(c);
-                    return <th key={c}><span>{label(c)}</span>{alias && <small className="dq-col-alias">{alias}</small>}</th>;
-                  })}</tr></thead>
+                  <thead><tr>{result.columns.map((c) => <th key={c}>{label(c)}</th>)}</tr></thead>
                   <tbody>
                     {result.rows.map((row, ri) => (
                       <tr key={ri}>{row.map((v, ci) => <td key={ci}>{v === null || v === undefined ? "" : String(v)}</td>)}</tr>
