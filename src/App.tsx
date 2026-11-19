@@ -874,14 +874,14 @@ interface Doc {
 function isLargeDoc(doc: Doc | undefined | null): boolean {
   if (!doc?.snapshot) return false;
   const stats = doc.snapshot.__stats;
-  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells) >= LIMITS.normalMaxCells;
+  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells) >= LIMITS.tauriNormalMaxCells;
   const sheets = Array.isArray(doc.snapshot.sheets) ? doc.snapshot.sheets : Object.values(doc.snapshot.sheets ?? {});
   let cells = 0;
   for (const sd of sheets as any[]) {
     cells += Math.max(0, Number(sd?.rowCount ?? 0)) * Math.max(1, Number(sd?.columnCount ?? 1));
-    if (cells >= LIMITS.normalMaxCells) return true;
+    if (cells >= LIMITS.tauriNormalMaxCells) return true;
   }
-  return cells >= LIMITS.normalMaxCells;
+  return cells >= LIMITS.tauriNormalMaxCells;
 }
 
 function docKeyFor(ref: FileRef | null) {

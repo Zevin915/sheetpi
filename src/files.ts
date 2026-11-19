@@ -245,7 +245,7 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
       const { nativeXlsxInfo } = await import("./native");
       const info = await nativeXlsxInfo(path);
       const cells = info.sheets.reduce((n, s) => n + s.rows * s.cols, 0);
-      if (cells >= LIMITS.normalMaxCells) {
+      if (cells >= LIMITS.tauriNormalMaxCells) {
         return {
           name, ref: { name, path }, snapshot: null,
           large: { cells, rows: Math.max(...info.sheets.map((s) => s.rows), 0), cols: Math.max(...info.sheets.map((s) => s.cols), 0), sheets: info.sheets },
