@@ -341,7 +341,7 @@ export function helpForElement(title: string, text = "", id?: string): HelpEntry
 }
 
 /** 帮助中心里的“功能区按钮”对照；没有对应按钮的条目返回 null。 */
-export const HELP_BUTTONS: Record<string, { icon: string; label: string }> = {
+export const HELP_BUTTONS: Record<string, { icon?: string; text?: string; label: string }> = {
   new: { icon: "new", label: "新建" },
   open: { icon: "open", label: "打开" },
   save: { icon: "save", label: "保存" },
@@ -351,7 +351,7 @@ export const HELP_BUTTONS: Record<string, { icon: string; label: string }> = {
   filter: { icon: "filter", label: "筛选" },
   sort: { icon: "asc", label: "排序" },
   text2num: { icon: "tools", label: "文本转数值" },
-  summary: { icon: "beautify", label: "汇总表" },
+  summary: { text: "Σ", label: "汇总表" },
   toc: { icon: "toc", label: "目录" },
   find: { icon: "search", label: "查找" },
   "sheet-manager": { icon: "sheets", label: "管理工作表" },
@@ -361,13 +361,13 @@ export const HELP_BUTTONS: Record<string, { icon: string; label: string }> = {
   paint: { icon: "painter", label: "格式刷" },
   freeze: { icon: "freeze", label: "冻结" },
   group: { icon: "group", label: "分组" },
-  "data-window": { icon: "tools", label: "SQL 只读窗口" },
+  "data-window": { text: "SQL", label: "只读数据窗口" },
   chart: { icon: "chart", label: "插入图表" },
   "chart-collection": { icon: "chartCollection", label: "图表集合" },
   settings: { icon: "gear", label: "设置" },
   legend: { icon: "chart", label: "图表图例" },
 };
 
-export function helpButton(id: string): { icon: string; label: string } | null {
+export function helpButton(id: string): { icon?: string; text?: string; label: string } | null {
   return HELP_BUTTONS[id] ?? null;
 }

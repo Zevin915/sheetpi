@@ -600,15 +600,18 @@ try:
       await new Promise(r => setTimeout(r, 150));
       const floatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
       const floatPreview = document.querySelector('.help-float .help-button-label')?.textContent ?? '';
-      const targetOutline = newBtn ? getComputedStyle(newBtn).outlineColor : '';
-      const floatWidth = document.querySelector('.help-float')?.getBoundingClientRect?.().width ?? 0;
+      const ring = document.querySelector('.help-target-ring');
+      const ringBorder = ring ? getComputedStyle(ring).borderColor : '';
+      const floatRect = document.querySelector('.help-float')?.getBoundingClientRect?.();
+      const floatWidth = floatRect?.width ?? 0;
+      const floatCenter = floatRect ? floatRect.left + floatRect.width / 2 : 0;
       const before = document.querySelectorAll('.doc-tab').length;
       newBtn?.click();
       await new Promise(r => setTimeout(r, 250));
       const after = document.querySelectorAll('.doc-tab').length;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await new Promise(r => setTimeout(r, 250));
-      return { modal, total, filtered, bar, floatTitle, buttonPreview, floatPreview, targetOutline, floatWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
+      return { modal, total, filtered, bar, floatTitle, buttonPreview, floatPreview, ringBorder, floatWidth, floatCenter, viewportWidth: window.innerWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
     })()""")
     if isinstance(r, dict) and r.get("error"):
         check(False, r["error"])
@@ -619,8 +622,9 @@ try:
         check("新建" in str(r["buttonPreview"]), f"帮助中心显示对应功能区按钮: {r['buttonPreview']}")
         check("新建" in str(r["floatTitle"]), f"帮助模式悬停显示说明: {r['floatTitle']}")
         check("新建" in str(r["floatPreview"]), f"帮助浮层显示对应按钮: {r['floatPreview']}")
-        check("rgb(229, 72, 77)" in str(r["targetOutline"]), f"帮助模式选中按钮红色边框: {r['targetOutline']}")
+        check("rgb(229, 72, 77)" in str(r["ringBorder"]), f"帮助模式选中按钮红色边框: {r['ringBorder']}")
         check(float(r["floatWidth"] or 0) >= 380, f"帮助浮层宽度: {r['floatWidth']}")
+        check(abs(float(r["floatCenter"] or 0) - float(r["viewportWidth"] or 0) / 2) < 4, f"帮助浮层水平居中: {r['floatCenter']} / {r['viewportWidth']}")
         check(r["before"] == r["after"], "帮助模式阻止按钮误触")
         check(r["exited"], "Esc 退出帮助模式")
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { initUniver, getAPI } from "./univer";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
@@ -625,6 +625,9 @@ const ICONS: Record<string, ReactElement> = {
   desc: (
     <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="8" y2="6" /><line x1="4" y1="12" x2="11" y2="12" /><line x1="4" y1="18" x2="14" y2="18" /><line x1="18" y1="6" x2="18" y2="18" /><polyline points="14 14 18 18 22 14" /></svg>
   ),
+  hand: (
+    <svg viewBox="0 0 24 24"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10" /><path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V10" /><path d="M14 10V6a1.5 1.5 0 0 1 3 0v6" /><path d="M17 9.5a1.5 1.5 0 0 1 3 0v4.2c0 4-2.6 6.8-6.7 6.8-2.2 0-3.7-.8-5-2.4l-3.8-4.6a1.7 1.7 0 0 1 2.5-2.3L9 13" /><path d="M8 13V9.5a1.5 1.5 0 0 1 3 0V12" /></svg>
+  ),
 };
 
 function Icon({ name }: { name: string }) {
@@ -1091,7 +1094,10 @@ export default function App() {
   const [helpQuery, setHelpQuery] = useState("");
   const [helpMode, setHelpMode] = useState(false);
   const [helpHover, setHelpHover] = useState<HelpEntry | null>(null);
+  const [helpRing, setHelpRing] = useState<null | { left: number; top: number; width: number; height: number }>(null);
+  const [helpFloatPos, setHelpFloatPos] = useState<null | { left: number; top: number }>(null);
   const helpTargetRef = useRef<HTMLElement | null>(null);
+  const helpFloatRef = useRef<HTMLElement | null>(null);
   const lastUsedRef = useRef<Record<string, number>>({});
   const sparseRef = useRef<Record<string, {
     path: string; sheet: string; rows: number; cols: number; loading: boolean;
@@ -4041,13 +4047,18 @@ export default function App() {
       return;
     }
     const isHelpUi = (el: Element | null) => !!el?.closest(".help-modal,.help-mode-bar,.help-float,.help-btn");
+    const markTarget = (target: HTMLElement) => {
+      helpTargetRef.current = target;
+      const r = target.getBoundingClientRect();
+      setHelpRing({ left: r.left - 4, top: r.top - 4, width: r.width + 8, height: r.height + 8 });
+    };
     const onOver = (e: PointerEvent) => {
       const target = (e.target as HTMLElement | null)?.closest("button,[role=button],label,input,select,textarea") as HTMLElement | null;
       if (!target || isHelpUi(target)) return;
       if (helpTargetRef.current !== target) {
         helpTargetRef.current?.classList.remove("help-target");
         target.classList.add("help-target");
-        helpTargetRef.current = target;
+        markTarget(target);
       }
       const title = target.getAttribute("title") || target.getAttribute("aria-label") || target.textContent?.trim() || "";
       setHelpHover(helpForElement(title, target.textContent?.trim() || "", target.dataset.helpId));
@@ -4061,6 +4072,8 @@ export default function App() {
         const btn = target.closest("button,[role=button],label,input,select,textarea") as HTMLElement | null;
         if (btn) {
           const title = btn.getAttribute("title") || btn.getAttribute("aria-label") || btn.textContent?.trim() || "";
+          btn.classList.add("help-target");
+          markTarget(btn);
           setHelpHover(helpForElement(title, btn.textContent?.trim() || "", btn.dataset.helpId));
         }
       }
@@ -4075,8 +4088,62 @@ export default function App() {
       window.removeEventListener("keydown", onKey);
       helpTargetRef.current?.classList.remove("help-target");
       helpTargetRef.current = null;
+      setHelpRing(null);
     };
   }, [helpMode]);
+
+  // 帮助选中框用 fixed 覆盖层，避免被工具栏 overflow 裁掉
+  useEffect(() => {
+    if (!helpMode) return;
+    const sync = () => {
+      const el = helpTargetRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      setHelpRing({ left: r.left - 4, top: r.top - 4, width: r.width + 8, height: r.height + 8 });
+    };
+    window.addEventListener("scroll", sync, true);
+    window.addEventListener("resize", sync);
+    return () => { window.removeEventListener("scroll", sync, true); window.removeEventListener("resize", sync); };
+  }, [helpMode]);
+
+  // 帮助浮层居中；若与已打开的菜单/弹窗重叠，自动换到其左/右/上/下
+  useLayoutEffect(() => {
+    if (!helpMode || !helpHover) { setHelpFloatPos(null); return; }
+    const place = () => {
+      const el = helpFloatRef.current;
+      if (!el) return;
+      const w = el.offsetWidth || 440;
+      const h = el.offsetHeight || 420;
+      const margin = 16;
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      let left = (vw - w) / 2;
+      let top = (vh - h) / 2;
+      const blockers = Array.from(document.querySelectorAll(".popover,.modal,.help-mode-bar"))
+        .filter((node) => node !== el && !el.contains(node))
+        .map((node) => ({ node, r: (node as HTMLElement).getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 0 && r.height > 0);
+      const overlaps = (a: any, b: any) => a.left < b.right + 8 && a.right + 8 > b.left && a.top < b.bottom + 8 && a.bottom + 8 > b.top;
+      for (const { r } of blockers) {
+        const panel = { left, top, right: left + w, bottom: top + h };
+        if (!overlaps(panel, r)) continue;
+        const candidates = [
+          { left: r.right + margin, top: clamp(r.top, 80, vh - h - 20) },
+          { left: r.left - w - margin, top: clamp(r.top, 80, vh - h - 20) },
+          { left: clamp((vw - w) / 2, margin, vw - w - margin), top: r.bottom + margin },
+          { left: clamp((vw - w) / 2, margin, vw - w - margin), top: r.top - h - margin },
+        ].filter((p) => p.left >= margin && p.left + w <= vw - margin && p.top >= 70 && p.top + h <= vh - margin);
+        if (candidates.length) { left = candidates[0].left; top = candidates[0].top; break; }
+        left = margin; top = Math.max(80, vh - h - margin);
+      }
+      setHelpFloatPos({ left, top });
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    if (helpFloatRef.current) ro.observe(helpFloatRef.current);
+    window.addEventListener("resize", place);
+    return () => { ro.disconnect(); window.removeEventListener("resize", place); };
+  }, [helpMode, helpHover]);
 
   useEffect(() => {
     if (!showHelp) return;
@@ -4176,7 +4243,7 @@ export default function App() {
           onClick={() => {
             if (helpMode) { setHelpMode(false); setHelpHover(null); }
             else setShowHelp(true);
-          }}>?</button>
+          }}><Icon name="hand" /></button>
         <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
           <Icon name="gear" />
         </button>
@@ -5075,13 +5142,17 @@ export default function App() {
           <button onClick={() => setHelpMode(false)}>退出 Esc</button>
         </div>
       )}
+      {helpMode && helpRing && (
+        <div className="help-target-ring" style={{ left: helpRing.left, top: helpRing.top, width: helpRing.width, height: helpRing.height }} />
+      )}
       {helpMode && helpHover && (
-        <aside className="help-float">
+        <aside ref={helpFloatRef} className="help-float"
+          style={helpFloatPos ? ({ left: helpFloatPos.left, top: helpFloatPos.top, transform: "none" } as CSSProperties) : undefined}>
           <div className="help-float-cat">{helpHover.category}</div>
           <div className="help-float-title">{helpHover.title}</div>
           {(() => { const b = helpButton(helpHover.id); return b ? (
             <div className="help-button-preview float">
-              <span className="help-button-icon"><Icon name={b.icon} /></span>
+              <span className="help-button-icon">{b.text ? <b className="help-button-text">{b.text}</b> : b.icon ? <Icon name={b.icon} /> : "?"}</span>
               <span className="help-button-label">{b.label}</span>
               <span className="help-button-tag">功能区按钮</span>
             </div>
@@ -5200,7 +5271,7 @@ export default function App() {
                 <h2>{helpSelected.title}</h2>
                 {(() => { const b = helpButton(helpSelected.id); return b ? (
                   <div className="help-button-preview">
-                    <span className="help-button-icon"><Icon name={b.icon} /></span>
+                    <span className="help-button-icon">{b.text ? <b className="help-button-text">{b.text}</b> : b.icon ? <Icon name={b.icon} /> : "?"}</span>
                     <span className="help-button-label">{b.label}</span>
                     <span className="help-button-tag">功能区按钮</span>
                   </div>
