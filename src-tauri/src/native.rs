@@ -1,7 +1,7 @@
 //! 原生 xlsx 解析 + DuckDB 查询（Tauri 桌面侧，不经浏览器转换）。
 use calamine::{open_workbook_auto, Data, Reader};
 use duckdb::{appender_params_from_iter, types::ValueRef, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,6 +191,15 @@ mod tests {
     }
 
     #[test]
+    fn native_summary_groups_full_data() {
+        let path = fixture().to_string_lossy().to_string();
+        let r = native_summary(path, "大数据".into(), vec![4], vec![SummaryValue { field: 2, agg: "sum".into() }]).expect("summary");
+        assert_eq!(r.columns.len(), 2);
+        assert_eq!(r.rows.len(), 4);
+        assert!(r.rows.iter().all(|row| row[1].as_deref().and_then(|v| v.parse::<f64>().ok()).is_some()));
+    }
+
+    #[test]
     #[ignore = "手动大数据基准：cargo test native_1m -- --ignored --nocapture"]
     fn native_1m_benchmark() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/test-assets/perf-1000000x8.xlsx");
@@ -304,4 +313,65 @@ pub fn native_page(path: String, sheet: String, offset: usize, limit: usize, sta
     let range = book.ranges.get(&sheet).ok_or("工作表不存在")?;
     let (rows, has_more) = page_from_range(range, offset, limit.min(1000));
     Ok(NativePage { rows, has_more })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SummaryValue { pub field: u32, pub agg: String }
+
+#[derive(Debug, Serialize)]
+pub struct NativeSummary { pub columns: Vec<String>, pub rows: Vec<Vec<Option<String>>>, pub elapsed_ms: u128 }
+
+#[tauri::command]
+pub fn native_summary(path: String, sheet: String, row_fields: Vec<u32>, values: Vec<SummaryValue>) -> Result<NativeSummary, String> {
+    if values.is_empty() { return Err("至少选择一个值字段".into()); }
+    let t = Instant::now();
+    let mut wb = open_workbook_auto(&path).map_err(|e| format!("打开 xlsx 失败：{e}"))?;
+    let range = wb.worksheet_range(&sheet).map_err(|e| format!("读取工作表失败：{e}"))?;
+    let width = range.width();
+    if width == 0 { return Err("工作表为空".into()); }
+    let conn = Connection::open_in_memory().map_err(|e| format!("DuckDB 初始化失败：{e}"))?;
+    let cols = (0..width).map(|i| format!("c{i} VARCHAR")).collect::<Vec<_>>().join(",");
+    conn.execute_batch(&format!("CREATE TABLE data ({cols})")).map_err(|e| e.to_string())?;
+    {
+        let mut app = conn.appender("data").map_err(|e| e.to_string())?;
+        for row in range.rows().skip(1) {
+            let vals: Vec<Option<String>> = (0..width).map(|i| row.get(i).and_then(cell_to_string)).collect();
+            app.append_row(appender_params_from_iter(vals)).map_err(|e| e.to_string())?;
+        }
+        app.flush().map_err(|e| e.to_string())?;
+    }
+    let group_expr = if row_fields.is_empty() {
+        String::new()
+    } else {
+        row_fields.iter().map(|f| format!("COALESCE(c{f}, '(空白)') AS c{f}")).collect::<Vec<_>>().join(", ") + ", "
+    };
+    let value_expr = values.iter().map(|v| {
+        let c = format!("c{}", v.field);
+        let expr = match v.agg.as_str() {
+            "count" => "COUNT(*)".to_string(),
+            "avg" => format!("AVG(TRY_CAST({c} AS DOUBLE))"),
+            "max" => format!("MAX(TRY_CAST({c} AS DOUBLE))"),
+            "min" => format!("MIN(TRY_CAST({c} AS DOUBLE))"),
+            _ => format!("SUM(TRY_CAST({c} AS DOUBLE))"),
+        };
+        format!("{expr} AS v{}", v.field)
+    }).collect::<Vec<_>>().join(", ");
+    let group_by = if row_fields.is_empty() { String::new() } else {
+        format!(" GROUP BY {}", row_fields.iter().map(|f| format!("c{f}")).collect::<Vec<_>>().join(", "))
+    };
+    let order = if row_fields.is_empty() { String::new() } else {
+        format!(" ORDER BY {}", row_fields.iter().map(|f| format!("c{f}")).collect::<Vec<_>>().join(", "))
+    };
+    let sql = format!("SELECT {group_expr}{value_expr} FROM data{group_by}{order} LIMIT 5000");
+    let mut stmt = conn.prepare(&sql).map_err(|e| format!("汇总 SQL 失败：{e}"))?;
+    stmt.execute([]).map_err(|e| e.to_string())?;
+    let columns: Vec<String> = stmt.column_names();
+    let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+    let mut r = stmt.query([]).map_err(|e| e.to_string())?;
+    while let Some(row) = r.next().map_err(|e| e.to_string())? {
+        let mut vals = Vec::with_capacity(columns.len());
+        for i in 0..columns.len() { vals.push(row.get_ref(i).ok().and_then(value_ref_to_string)); }
+        rows.push(vals);
+    }
+    Ok(NativeSummary { columns, rows, elapsed_ms: t.elapsed().as_millis() })
 }

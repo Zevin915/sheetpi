@@ -13,6 +13,7 @@ pub fn run() {
             native::native_xlsx_query,
             native::native_open,
             native::native_page,
+            native::native_summary,
             sparse::sparse_open,
             sparse::sparse_range,
             sparse::sparse_save

@@ -40,6 +40,12 @@ export const sparseRange = (path: string, sheet: string, startRow: number, start
   invoke<SparseRange>("sparse_range", { path, sheet, startRow, startCol, rows, cols });
 
 export interface SparseEdit { row: number; col: number; value: string | null; }
+export interface NativeSummaryValue { field: number; agg: string; }
+export interface NativeSummary { columns: string[]; rows: (string | null)[][]; elapsed_ms: number; }
+
+export const nativeSummary = (path: string, sheet: string, rowFields: number[], values: NativeSummaryValue[]) =>
+  invoke<NativeSummary>("native_summary", { path, sheet, rowFields, values });
+
 export const sparseSave = (path: string, sheet: string, edits: SparseEdit[], output: string) =>
   invoke<void>("sparse_save", { path, sheet, edits, output });
 export const nativePage = (path: string, sheet: string, offset: number, limit = 100) =>

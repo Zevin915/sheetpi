@@ -1640,3 +1640,20 @@ body { background: var(--bg); }
 @keyframes opening-spin { to { transform: rotate(360deg); } }
 .opening-title { font-size: 14px; font-weight: 600; color: var(--text); }
 .opening-hint { margin-top: 6px; font-size: 11px; color: var(--text-3); line-height: 1.5; }
+/* 原生大数据汇总 */
+.native-summary-modal { width: min(720px, 94vw); max-height: 88vh; display: flex; flex-direction: column; padding: 16px 18px; }
+.ns-row { display: flex; align-items: center; gap: 10px; margin: 14px 0; font-size: 12px; color: var(--text-2); }
+.ns-row select { max-width: 360px; }
+.ns-values { min-height: 0; display: flex; flex-direction: column; }
+.ns-label { font-size: 11px; font-weight: 600; color: var(--text-2); margin-bottom: 7px; }
+.ns-grid { overflow-y: auto; max-height: 48vh; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
+.ns-item { display: flex; align-items: center; gap: 5px; padding: 4px 5px; border-radius: 6px; font-size: 11.5px; color: var(--text-2); min-width: 0; }
+.ns-item.on { background: var(--brand-soft); }
+.ns-item input { flex: none; }
+.ns-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ns-agg { flex: none; height: 22px; font-size: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.ns-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.ns-hint { flex: 1; font-size: 10.5px; color: var(--text-3); }
+.ns-foot button { border: 1px solid var(--border); border-radius: 7px; padding: 7px 14px; background: var(--surface); color: var(--text-2); cursor: pointer; }
+.ns-foot button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.ns-foot button:disabled { opacity: .5; }
