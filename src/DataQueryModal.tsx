@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { DataStore, type DataQueryResult } from "./dataStore";
+import { LIMITS } from "./limits";
 
 interface Props {
   headers: any[];
@@ -11,7 +12,7 @@ interface Props {
 const PAGE_SIZE = 100;
 const CHUNK = 5000;
 /** 超过此规模不建全量 SQLite 索引，改用按页直读窗口，避免百万行插入卡死。 */
-const MAX_INDEX_ROWS = 200_000;
+const MAX_INDEX_ROWS = LIMITS.sqlIndexMaxRows;
 
 function displayHeaders(headers: any[]): string[] {
   return headers.map((h, i) => {

@@ -21,9 +21,11 @@ import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
 import { DataQueryModal } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
+import { NativeSummaryModal } from "./NativeSummaryModal";
 import { AgentPanel } from "./AgentPanel";
 import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
+import { LIMITS } from "./limits";
 import "./App.css";
 
 function blankName(existing: string[] = []) {
@@ -867,21 +869,19 @@ interface Doc {
   sparse?: { path: string; sheet: string; rows: number; cols: number };
 }
 
-const MAX_LOADED_SNAPSHOTS = 5;
 /** 大文档不做频繁全量快照/会话/备份，避免切标签和点按钮时卡死 */
-const LARGE_DOC_CELLS = 1_000_000;
 
 function isLargeDoc(doc: Doc | undefined | null): boolean {
   if (!doc?.snapshot) return false;
   const stats = doc.snapshot.__stats;
-  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells) >= LARGE_DOC_CELLS;
+  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells) >= LIMITS.normalMaxCells;
   const sheets = Array.isArray(doc.snapshot.sheets) ? doc.snapshot.sheets : Object.values(doc.snapshot.sheets ?? {});
   let cells = 0;
   for (const sd of sheets as any[]) {
     cells += Math.max(0, Number(sd?.rowCount ?? 0)) * Math.max(1, Number(sd?.columnCount ?? 1));
-    if (cells >= LARGE_DOC_CELLS) return true;
+    if (cells >= LIMITS.normalMaxCells) return true;
   }
-  return cells >= LARGE_DOC_CELLS;
+  return cells >= LIMITS.normalMaxCells;
 }
 
 function docKeyFor(ref: FileRef | null) {
@@ -1096,12 +1096,14 @@ export default function App() {
     loaded?: { row: number; col: number; rows: number; cols: number };
     original?: (string | null)[][];
     journal: Map<string, string | null>;
+    headers?: (string | null)[];
     wheelRow?: number; wheelCol?: number; wheelMoved?: boolean;
   }>>({});
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number; sparse?: boolean } | null>(null);
   const [dataQuery, setDataQuery] = useState<null | { headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]> }>(null);
   const [nativePath, setNativePath] = useState<string | null>(null);
+  const [nativeSummary, setNativeSummary] = useState<null | { headers: (string | null)[]; path: string; sheet: string; sourceName: string }>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
@@ -2198,7 +2200,7 @@ export default function App() {
     }
     const stats = doc.snapshot?.__stats;
     const cells = Number(stats?.cells ?? 0);
-    setLargeFileNotice(cells >= 500_000 ? { name: doc.name, cells, rows: Number(stats.rows ?? 0), cols: Number(stats.cols ?? 0), sparse: !!doc.snapshot?.__sparse } : null);
+    setLargeFileNotice(cells >= LIMITS.noticeCells ? { name: doc.name, cells, rows: Number(stats.rows ?? 0), cols: Number(stats.cols ?? 0), sparse: !!doc.snapshot?.__sparse } : null);
     if (doc.snapshot?.__sparse) {
       sparseRef.current[doc.key] = { ...doc.snapshot.__sparse, loading: false, journal: new Map() };
       window.setTimeout(() => { void loadSparseWindow(doc.key, 0, 0, true); }, 120);
@@ -2251,7 +2253,7 @@ export default function App() {
       .sort((a, b) => (lastUsedRef.current[a.key] ?? 0) - (lastUsedRef.current[b.key] ?? 0));
     let loadedInactive = candidates.length;
     for (const d of candidates) {
-      if (loadedInactive < MAX_LOADED_SNAPSHOTS) break;
+      if (loadedInactive < LIMITS.maxLoadedSnapshots) break;
       try {
         await cacheSnapshot(d.key, d.snapshot);
         patchDoc(d.key, { snapshot: null, evicted: true });
@@ -2382,38 +2384,53 @@ export default function App() {
     }
   };
 
-  const loadSparseWindow = async (key: string, requestedRow: number, requestedCol: number, force = false) => {
+  const loadSparseWindow = async (key: string, requestedRow: number, _requestedCol: number, force = false) => {
     const ctx = sparseRef.current[key];
     if (!ctx || ctx.loading) return;
     if (key !== activeKeyRef.current) return;
     const wb = (getAPI() as any).getActiveWorkbook?.();
     const sheet = wb?.getSheetByName?.(ctx.sheet);
     if (!sheet) return;
+    // 横向一次装下整行，纵向用较大窗口；避免左右窗口造成的横向跳变
     const startRow = Math.max(0, Math.min(ctx.rows - 1, Math.floor(requestedRow)));
-    const startCol = Math.max(0, Math.min(ctx.cols - 1, Math.floor(requestedCol)));
-    const rows = Math.min(240, ctx.rows - startRow);
-    const cols = Math.min(88, ctx.cols - startCol);
-    if (!force && ctx.loaded && Math.abs(startRow - ctx.loaded.row) < 20 && Math.abs(startCol - ctx.loaded.col) < 8) return;
+    const startCol = 0;
+    const rows = Math.min(400, ctx.rows - startRow);
+    const cols = ctx.cols;
+    const old = ctx.loaded;
+    if (!force && old && startRow >= old.row && startRow + rows <= old.row + old.rows) return;
     ctx.loading = true;
     try {
       const { sparseRange } = await import("./native");
       const r = await sparseRange(ctx.path, ctx.sheet, startRow, startCol, rows, cols);
       if (key !== activeKeyRef.current) return;
       captureSparseWindow(ctx);
-      // 清掉上一窗口，避免把旧视口数据留在新视口
-      const old = ctx.loaded;
-      if (old && (old.row !== startRow || old.col !== startCol)) {
-        const blank = Array.from({ length: old.rows }, () => Array(old.cols).fill(null));
-        try { sheet.getRange(old.row, old.col, old.rows, old.cols).setValues(blank); } catch { /* ignore */ }
-      }
-      // 稀疏只读模式先保留原始文本：18 位贷款号转 Number 会丢精度，
-      // 日期序列号也应由后续 styles 格式化处理，不能在这里直接转数字。
       const vals = (r.values ?? []).map((row) => row.map((v) => (v === null || v === undefined || v === "" ? null : v)));
       const padded = Array.from({ length: rows }, (_, i) => {
         const row = vals[i] ?? [];
         return Array.from({ length: cols }, (_, j) => row[j] ?? null);
       });
+      // 先写新窗口，再清旧窗口的非重叠部分，避免滚动时短暂空白
       sheet.getRange(startRow, startCol, rows, cols).setValues(padded);
+      if (old) {
+        const oldEnd = old.row + old.rows;
+        const newEnd = startRow + rows;
+        if (old.row < startRow) {
+          const n = Math.min(oldEnd, startRow) - old.row;
+          if (n > 0) {
+            const blank = Array.from({ length: n }, () => Array(old.cols).fill(null));
+            try { sheet.getRange(old.row, 0, n, old.cols).setValues(blank); } catch { /* ignore */ }
+          }
+        }
+        if (oldEnd > newEnd) {
+          const from = Math.max(old.row, newEnd);
+          const n = oldEnd - from;
+          if (n > 0) {
+            const blank = Array.from({ length: n }, () => Array(old.cols).fill(null));
+            try { sheet.getRange(from, 0, n, old.cols).setValues(blank); } catch { /* ignore */ }
+          }
+        }
+      }
+      if (startRow === 0) ctx.headers = (r.values?.[0] ?? []).map((v) => (v === null || v === undefined ? null : String(v)));
       ctx.original = padded;
       ctx.loaded = { row: startRow, col: startCol, rows, cols };
       forceUniverRepaint(getAPI() as any);
@@ -3680,7 +3697,10 @@ export default function App() {
 
   const onOpenSummary = () => {
     if (activeDocIsSparse()) {
-      showToast("稀疏模式暂不支持汇总表：当前只有视口窗口，公式无法覆盖完整 9 万行；大文件汇总应走原生 DuckDB（下一步接入）");
+      const doc = docsRef.current.find((x) => x.key === activeKeyRef.current);
+      const ctx = doc ? sparseRef.current[doc.key] : null;
+      if (!doc?.sparse || !ctx?.headers) { showToast("请先滚动加载表头，再打开汇总"); return; }
+      setNativeSummary({ headers: ctx.headers, path: ctx.path, sheet: ctx.sheet, sourceName: doc.name });
       return;
     }
     if (!ensureSummarySelection()) { showToast("当前没有可汇总的数据区域"); return; }
@@ -3767,6 +3787,26 @@ export default function App() {
       const path = await dialog.open({ multiple: false, filters: [{ name: "表格文件", extensions: ["xlsx"] }] });
       if (path) setNativePath(String(path));
     } catch (e: any) { showToast("选择文件失败：" + (e?.message ?? e)); }
+  };
+
+  const createNativeSummaryDoc = async (title: string, table: (string | number | null)[][]) => {
+    const rows = table.length;
+    const cols = Math.max(1, ...table.map((r) => r.length));
+    const cellData: Record<number, Record<number, any>> = {};
+    table.forEach((row, r) => row.forEach((v, c) => {
+      if (v === null || v === undefined || v === "") return;
+      cellData[r] ??= {};
+      cellData[r][c] = { v };
+    }));
+    const sid = "summary";
+    const snap: any = {
+      id: sid, name: sid, sheetOrder: [sid],
+      sheets: [{ id: sid, name: "汇总", rowCount: Math.max(rows + 20, 200), columnCount: Math.max(cols + 2, 12), cellData, freeze: { xSplit: 0, ySplit: 1, startRow: 0, startColumn: 0 } }],
+      styles: {}, __stats: { cells: rows * cols, rows, cols },
+    };
+    setNativeSummary(null);
+    await addDoc(snap, title, null);
+    showToast(`已生成原生汇总：${rows} 行 × ${cols} 列`);
   };
 
   const openDataQuery = () => {
@@ -3879,24 +3919,6 @@ export default function App() {
   }, [showHelp]);
 
   useEffect(() => {
-    const host = document.querySelector(".univer-container") as HTMLElement | null;
-    if (!host) return;
-    const onWheel = (e: WheelEvent) => {
-      const key = activeKeyRef.current;
-      const ctx = sparseRef.current[key];
-      if (!ctx) return;
-      ctx.wheelMoved = true;
-      const baseRow = ctx.wheelRow ?? ctx.loaded?.row ?? 0;
-      const baseCol = ctx.wheelCol ?? ctx.loaded?.col ?? 0;
-      ctx.wheelRow = Math.max(0, Math.min(ctx.rows - 1, baseRow + Math.round(e.deltaY / 24)));
-      ctx.wheelCol = Math.max(0, Math.min(ctx.cols - 1, baseCol + Math.round(e.deltaX / 88)));
-      void loadSparseWindow(key, ctx.wheelRow, ctx.wheelCol);
-    };
-    host.addEventListener("wheel", onWheel, { passive: true });
-    return () => host.removeEventListener("wheel", onWheel);
-  }, [activeKey]);
-
-  useEffect(() => {
     const t = window.setInterval(() => {
       const key = activeKeyRef.current;
       const ctx = sparseRef.current[key];
@@ -3904,10 +3926,10 @@ export default function App() {
       const sc = getViewportScroll(getAPI() as any);
       if (!sc) return;
       const row = Math.max(0, Math.floor(sc.y / 24) - 12);
-      const col = Math.max(0, Math.floor(sc.x / 88) - 2);
-      if (!ctx.loaded || Math.abs(row - ctx.loaded.row) > 20 || Math.abs(col - ctx.loaded.col) > 8) {
-        void loadSparseWindow(key, row, col);
-      }
+      const loaded = ctx.loaded;
+      // 在窗口尾部前 40 行预取下一段，避免滚到边界才加载造成空白
+      const need = !loaded || row < loaded.row + 4 || row + 32 > loaded.row + loaded.rows - 40;
+      if (need) void loadSparseWindow(key, Math.max(0, row - 20), 0);
     }, 300);
     return () => window.clearInterval(t);
   }, []);
@@ -4921,6 +4943,11 @@ export default function App() {
             <div className="opening-hint">大文件解析需要一些时间，期间窗口可能暂时无响应</div>
           </div>
         </div>
+      )}
+
+      {nativeSummary && (
+        <NativeSummaryModal {...nativeSummary} onClose={() => setNativeSummary(null)}
+          onCreate={(title, table) => void createNativeSummaryDoc(title, table)} />
       )}
 
       {nativePath && <NativeDataModal path={nativePath} onClose={() => setNativePath(null)} />}

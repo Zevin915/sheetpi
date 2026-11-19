@@ -1,6 +1,7 @@
 // 文件打开/保存：双后端 —— 桌面(Tauri 原生对话框+fs) / 浏览器(File System Access + 下载兜底)
 // 最近打开与崩溃备份：IndexedDB
 import { snapshotToXlsx, xlsxToSnapshot } from "./convert";
+import { LIMITS } from "./limits";
 
 /** 文件引用：桌面存路径，浏览器存句柄 */
 export interface FileRef {
@@ -146,7 +147,7 @@ function snapshotCellCount(snap: any): number {
     for (const rk of Object.keys(cd)) {
       n += Object.keys(cd[rk] ?? {}).length;
       // 活跃快照可能没有 __stats；超过阈值就提前返回，避免百万行全扫
-      if (n > 500_000) return n;
+      if (n > LIMITS.sessionSkipCells) return n;
     }
   }
   return n;
@@ -158,7 +159,7 @@ export async function saveSession(docs: SessionDoc[], activeName?: string): Prom
   try {
     // 超大快照不写 IndexedDB，避免刷新恢复点拖慢/卡死；由上层提示一次
     const cells = kept.reduce((n, d) => n + snapshotCellCount(d.snapshot), 0);
-    if (cells > 500_000) return { saved: 0, total: docs.length, skipped: true };
+    if (cells > LIMITS.sessionSkipCells) return { saved: 0, total: docs.length, skipped: true };
     const tx = db.transaction("session", "readwrite");
     tx.objectStore("session").put({ docs: kept, activeName, ts: Date.now() }, "open");
     await txDone(tx);
@@ -239,7 +240,7 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
       const { nativeXlsxInfo } = await import("./native");
       const info = await nativeXlsxInfo(path);
       const cells = info.sheets.reduce((n, s) => n + s.rows * s.cols, 0);
-      if (cells >= 1_000_000) {
+      if (cells >= LIMITS.normalMaxCells) {
         return {
           name, ref: { name, path }, snapshot: null,
           large: { cells, rows: Math.max(...info.sheets.map((s) => s.rows), 0), cols: Math.max(...info.sheets.map((s) => s.cols), 0), sheets: info.sheets },
