@@ -16,7 +16,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端，260 项全绿（含图表/确认弹窗落地后的全量回归）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
-(cd src-tauri && cargo test)            # 原生 Rust 解析/DuckDB（2 项，另有 ignored 1M 基准）
+(cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（4 项，另有 ignored 基准）
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测（70 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
@@ -168,6 +168,7 @@ scripts/
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
   perf/         大文件/多工作簿压测（生成资产 + CDP 计时 + 堆观测）
 src-tauri/src/native.rs  calamine + DuckDB 原生解析/查询
+src-tauri/src/sparse.rs 稀疏 sheet XML 窗口/保存 patch
 src-tauri/.cargo/config.toml  Cargo 国内镜像
 ```
 

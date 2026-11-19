@@ -47,7 +47,7 @@
 
 ## 4. SheetX 应该怎么做
 
-### Phase A：大文件只读稀疏窗口（建议先做）
+### Phase A：大文件稀疏窗口（已落地 MVP）
 
 ```text
 Tauri 文件
@@ -58,20 +58,26 @@ Tauri 文件
   → 安装新窗口前 clear 旧窗口
 ```
 
-目标：
+已实现：
 
-- 打开首屏 < 2s（不含磁盘 IO）
-- 内存稳定在几十 MB～百 MB
-- 90,744 × 88 可滚动、可看、不卡死
-- 先只读，避免公式/合并/样式写回复杂度
+- `sparse_open`：ZIP 元数据 + worksheet dimensions + shared strings + 行索引
+- `sparse_range`：按 240 行视口窗口读取，临时解压 XML 后随机 seek
+- 前端把 Univer 建成 sheet 尺寸 + 空 cellData，滚动轮询视口，安装/清理窗口
+- 90,744 × 88 打开约 3–4 秒（debug 测试；release 更快），不再 10GB
+- 当前窗口可编辑**单元格值**；保存调用 `sparse_save` patch worksheet XML
 
-### Phase B：编辑与保存
+仍未做：
 
-- 编辑写入本地 **operation journal**；
-- 保存时只 patch 原始 xlsx 中对应 worksheet XML/共享字符串/样式；
-- 未触碰的 OOXML 条目原样保留；
-- 公式、合并、筛选、冻结、图表需要单独兼容测试；
-- 不建议第一版就做“完整编辑 + 8M 格”。
+- 公式/样式/合并/筛选/日期格式保真
+- 完整编辑兼容（Phase B 后续）
+
+### Phase B：编辑与保存（值级 MVP）
+
+- 视口内编辑收进 journal；
+- 保存时 Rust 按行 patch worksheet XML，其他 ZIP 条目原样复制；
+- 值支持数字和 inlineStr；公式、样式、合并、筛选、冻结、图表尚未兼容；
+- 有单元测试验证“改一个单元格、其他行不变”；
+- 完整编辑兼容仍要单独做。
 
 ### Phase C：Web 端
 

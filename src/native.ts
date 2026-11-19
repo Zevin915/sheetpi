@@ -30,6 +30,17 @@ export interface NativePage { rows: (string | null)[][]; has_more: boolean; }
 export const nativeXlsxInfo = (path: string) => invoke<NativeInfo>("native_xlsx_info", { path });
 export const nativeXlsxQuery = (path: string, sheet: string, sql: string, page = 0, pageSize = 100) =>
   invoke<NativeQuery>("native_xlsx_query", { path, sheet, sql, page, pageSize });
+export interface SparseSheet { name: string; rows: number; cols: number; }
+export interface SparseOpen { path: string; sheets: SparseSheet[]; elapsed_ms: number; }
+export interface SparseRange { start_row: number; start_col: number; rows: number; cols: number; values: (string | null)[][]; }
+
 export const nativeOpen = (path: string) => invoke<NativeOpen>("native_open", { path });
+export const sparseOpen = (path: string) => invoke<SparseOpen>("sparse_open", { path });
+export const sparseRange = (path: string, sheet: string, startRow: number, startCol: number, rows: number, cols: number) =>
+  invoke<SparseRange>("sparse_range", { path, sheet, startRow, startCol, rows, cols });
+
+export interface SparseEdit { row: number; col: number; value: string | null; }
+export const sparseSave = (path: string, sheet: string, edits: SparseEdit[], output: string) =>
+  invoke<void>("sparse_save", { path, sheet, edits, output });
 export const nativePage = (path: string, sheet: string, offset: number, limit = 100) =>
   invoke<NativePage>("native_page", { path, sheet, offset, limit });

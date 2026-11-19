@@ -15,7 +15,7 @@ import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { IconArrowsUpDown } from "@tabler/icons-react";
-import { forceUniverRepaint, viewportScrollDebug } from "./repaint";
+import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
@@ -864,6 +864,7 @@ interface Doc {
   pivotSheets?: string[];
   pivotRaw?: any;
   evicted?: boolean;
+  sparse?: { path: string; sheet: string; rows: number; cols: number };
 }
 
 const MAX_LOADED_SNAPSHOTS = 5;
@@ -1090,8 +1091,14 @@ export default function App() {
   const [helpHover, setHelpHover] = useState<HelpEntry | null>(null);
   const helpTargetRef = useRef<HTMLElement | null>(null);
   const lastUsedRef = useRef<Record<string, number>>({});
+  const sparseRef = useRef<Record<string, {
+    path: string; sheet: string; rows: number; cols: number; loading: boolean;
+    loaded?: { row: number; col: number; rows: number; cols: number };
+    original?: (string | null)[][];
+    journal: Map<string, string | null>;
+  }>>({});
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
-  const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number } | null>(null);
+  const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number; sparse?: boolean } | null>(null);
   const [dataQuery, setDataQuery] = useState<null | { headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]> }>(null);
   const [nativePath, setNativePath] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
@@ -2147,6 +2154,12 @@ export default function App() {
     const key = activeKeyRef.current;
     const dirty = dirtyRef.current;
     const prev = docsRef.current.find((d) => d.key === key);
+    // 稀疏文档只有视口窗口；离开前把当前窗口的编辑收进 journal
+    if (prev?.sparse) {
+      const ctx = sparseRef.current[key];
+      if (ctx) captureSparseWindow(ctx);
+      return prev.snapshot;
+    }
     // 无修改时不需要重建整本快照；大文件切标签的主要卡顿来源之一
     if (!dirty && prev?.snapshot) return prev.snapshot;
     const snap = await getSnapshot();
@@ -2184,7 +2197,13 @@ export default function App() {
     }
     const stats = doc.snapshot?.__stats;
     const cells = Number(stats?.cells ?? 0);
-    setLargeFileNotice(cells >= 500_000 ? { name: doc.name, cells, rows: Number(stats.rows ?? 0), cols: Number(stats.cols ?? 0) } : null);
+    setLargeFileNotice(cells >= 500_000 ? { name: doc.name, cells, rows: Number(stats.rows ?? 0), cols: Number(stats.cols ?? 0), sparse: !!doc.snapshot?.__sparse } : null);
+    if (doc.snapshot?.__sparse) {
+      sparseRef.current[doc.key] = { ...doc.snapshot.__sparse, loading: false, journal: new Map() };
+      window.setTimeout(() => { void loadSparseWindow(doc.key, 0, 0, true); }, 120);
+    } else {
+      delete sparseRef.current[doc.key];
+    }
     setChartVersion((v) => v + 1);
     if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
     if (doc.snapshot?.__searchLinks) {
@@ -2287,17 +2306,134 @@ export default function App() {
     return `${base} (${n}).xlsx`;
   };
 
+  const openSparseFile = async (r: any) => {
+    try {
+      await beginOpening("正在建立稀疏视口索引…");
+      const { sparseOpen } = await import("./native");
+      const info = await sparseOpen(r.ref.path);
+      const first = info.sheets[0];
+      if (!first) throw new Error("工作簿没有工作表");
+      const sid = "sparse";
+      const snap: any = {
+        id: sid, name: sid, sheetOrder: [sid],
+        sheets: [{
+          id: sid, name: first.name, rowCount: first.rows, columnCount: first.cols,
+          cellData: {}, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 },
+          defaultColumnWidth: 88, defaultRowHeight: 24,
+        }],
+        styles: {},
+        __stats: { cells: first.rows * first.cols, rows: first.rows, cols: first.cols },
+        __sparse: { path: r.ref.path, sheet: first.name, rows: first.rows, cols: first.cols },
+      };
+      await addDoc(snap, r.name, r.ref);
+      showToast(`已用稀疏只读模式打开：${first.rows.toLocaleString()} 行 × ${first.cols} 列`);
+    } catch (e: any) {
+      showToast("稀疏打开失败：" + (e?.message ?? e));
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  const captureSparseWindow = (ctx: any) => {
+    const old = ctx.loaded;
+    if (!old) return;
+    const wb = (getAPI() as any).getActiveWorkbook?.();
+    const sheet = wb?.getSheetByName?.(ctx.sheet);
+    if (!sheet) return;
+    try {
+      const values = sheet.getRange(old.row, old.col, old.rows, old.cols).getValues?.() ?? [];
+      for (let i = 0; i < values.length; i++) {
+        for (let j = 0; j < (values[i]?.length ?? 0); j++) {
+          const cell = values[i][j];
+          const raw = cell && typeof cell === "object" ? cell.v ?? null : cell ?? null;
+          const orig = ctx.original?.[i]?.[j] ?? null;
+          if (String(raw ?? "") !== String(orig ?? "")) {
+            ctx.journal.set(`${old.row + i},${old.col + j}`, raw === null || raw === undefined ? null : String(raw));
+          }
+        }
+      }
+    } catch { /* ignore */ }
+  };
+
+  const saveSparseDoc = async (doc: Doc, silent = false): Promise<void> => {
+    const ctx = sparseRef.current[doc.key];
+    if (!ctx) return;
+    captureSparseWindow(ctx);
+    const edits = [...ctx.journal.entries()].map(([k, value]) => {
+      const [row, col] = k.split(",").map(Number);
+      return { row: row + 1, col, value };
+    });
+    if (!edits.length) {
+      if (!silent) showToast("没有需要保存的修改");
+      return;
+    }
+    if (!doc.ref?.path) { showToast("稀疏模式只能保存到本地路径"); return; }
+    const output = doc.ref.path;
+    try {
+      const { sparseSave } = await import("./native");
+      await sparseSave(output, ctx.sheet, edits, output);
+      ctx.journal.clear();
+      patchDoc(doc.key, { dirty: false, snapshot: { ...doc.snapshot, __sparseDirty: false } });
+      if (doc.key === activeKeyRef.current) { dirtyRef.current = false; setDirty(false); setStatus("已保存"); }
+      showToast(`已写回 ${edits.length} 个单元格`);
+    } catch (e: any) {
+      showToast("稀疏保存失败：" + (e?.message ?? e));
+    }
+  };
+
+  const loadSparseWindow = async (key: string, requestedRow: number, requestedCol: number, force = false) => {
+    const ctx = sparseRef.current[key];
+    if (!ctx || ctx.loading) return;
+    if (key !== activeKeyRef.current) return;
+    const wb = (getAPI() as any).getActiveWorkbook?.();
+    const sheet = wb?.getSheetByName?.(ctx.sheet);
+    if (!sheet) return;
+    const startRow = Math.max(0, Math.min(ctx.rows - 1, Math.floor(requestedRow)));
+    const startCol = Math.max(0, Math.min(ctx.cols - 1, Math.floor(requestedCol)));
+    const rows = Math.min(240, ctx.rows - startRow);
+    const cols = Math.min(88, ctx.cols - startCol);
+    if (!force && ctx.loaded && Math.abs(startRow - ctx.loaded.row) < 20 && Math.abs(startCol - ctx.loaded.col) < 8) return;
+    ctx.loading = true;
+    try {
+      const { sparseRange } = await import("./native");
+      const r = await sparseRange(ctx.path, ctx.sheet, startRow, startCol, rows, cols);
+      if (key !== activeKeyRef.current) return;
+      captureSparseWindow(ctx);
+      // 清掉上一窗口，避免把旧视口数据留在新视口
+      const old = ctx.loaded;
+      if (old && (old.row !== startRow || old.col !== startCol)) {
+        const blank = Array.from({ length: old.rows }, () => Array(old.cols).fill(null));
+        try { sheet.getRange(old.row, old.col, old.rows, old.cols).setValues(blank); } catch { /* ignore */ }
+      }
+      // 稀疏只读模式先保留原始文本：18 位贷款号转 Number 会丢精度，
+      // 日期序列号也应由后续 styles 格式化处理，不能在这里直接转数字。
+      const vals = (r.values ?? []).map((row) => row.map((v) => (v === null || v === undefined || v === "" ? null : v)));
+      const padded = Array.from({ length: rows }, (_, i) => {
+        const row = vals[i] ?? [];
+        return Array.from({ length: cols }, (_, j) => row[j] ?? null);
+      });
+      sheet.getRange(startRow, startCol, rows, cols).setValues(padded);
+      ctx.original = padded;
+      ctx.loaded = { row: startRow, col: startCol, rows, cols };
+      forceUniverRepaint(getAPI() as any);
+    } catch (e: any) {
+      showToast("加载视口失败：" + (e?.message ?? e));
+    } finally {
+      ctx.loading = false;
+    }
+  };
+
   const handleLargeOpen = (r: any): boolean => {
     if (!r?.large) return false;
     const { cells, rows, cols } = r.large;
-    const canNative = isTauri && !!r.ref?.path;
+    const canSparse = isTauri && !!r.ref?.path;
     const msg = `检测到大文件：${rows.toLocaleString()} 行 × ${cols} 列（约 ${cells.toLocaleString()} 格）。
 
-普通可编辑模式会把约 800 万格装入内存，实测会占用数 GB 并卡死。
+普通模式会把全部数据装入内存（实测约 10GB）并卡死。
 
-${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；点「取消」则先不打开。" : "浏览器普通模式不适合这个规模，请先拆分文件或减少列。"}`;
-    if (canNative && window.confirm(msg)) { setNativePath(r.ref.path); return true; }
-    showToast("已取消大文件完整加载；请使用原生只读窗口，或先拆分/减少行列");
+是否用稀疏只读窗口打开？只加载当前视口，内存几十 MB。`;
+    if (canSparse && window.confirm(msg)) { void openSparseFile(r); return true; }
+    showToast(canSparse ? "已取消大文件加载" : "浏览器普通模式不适合这个规模，请拆分文件或减少列");
     return true;
   };
 
@@ -2325,7 +2461,7 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
     await captureActive();
     const uniqueName = dedupeName(fileName, ref);
     const pivotCount = Number(snap?.__pivots?.count ?? 0);
-    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false, pivotCount, pivotSheets: snap?.__pivots?.sheets ?? [], pivotRaw: snap?.__pivotRaw };
+    const doc: Doc = { key: docKeyFor(ref), name: uniqueName, ref, snapshot: snap, dirty: false, pivotCount, pivotSheets: snap?.__pivots?.sheets ?? [], pivotRaw: snap?.__pivotRaw, sparse: snap?.__sparse };
     syncDocs([...docsRef.current, doc]);
     applyDoc(doc);
   };
@@ -2334,6 +2470,7 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc) return;
+    if (doc.sparse) { await saveSparseDoc(doc, silent); return; }
     if (saveLocksRef.current.has(key)) return; // 同一文档不并发写
     saveLocksRef.current.add(key);
     try {
@@ -2403,7 +2540,7 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
       if (!sessionReadyRef.current) return;
       if (!docsRef.current.length) return;
       // 任一标签是大文档时不写全量会话恢复，避免每次 docs 变化触发 28MB 序列化
-      if (docsRef.current.some(isLargeDoc)) return;
+      if (docsRef.current.some((d) => d.sparse || isLargeDoc(d))) return;
       const activeSnap = await getSnapshot();
       const activeKey = activeKeyRef.current;
       const list: SessionDoc[] = [];
@@ -2514,7 +2651,7 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
     const t = setInterval(() => {
       if (!dirtyRef.current) return;
       const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
-      if (isLargeDoc(activeDoc)) return; // 大文档不在后台反复 getSnapshot 备份
+      if (activeDoc?.sparse || isLargeDoc(activeDoc)) return; // 稀疏/大文档不在后台反复 getSnapshot 备份
       const ref = activeDoc?.ref ?? null;
       const pcount = activeDoc ? Number(activeDoc.pivotCount ?? activeDoc.snapshot?.__pivots?.count ?? 0) : 0;
       if (autoSaveRef.current && ref && (ref.path || ref.handle) && !pcount) {
@@ -2918,6 +3055,7 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc || saveLocksRef.current.has(key)) return;
+    if (doc.sparse) { showToast("稀疏模式暂不支持另存为，请用 ⌘S 写回原文件"); return; }
     saveLocksRef.current.add(key);
     try {
       const snap = await getSnapshot();
@@ -3726,6 +3864,22 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
     return () => window.removeEventListener("keydown", onKey);
   }, [showHelp]);
 
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const key = activeKeyRef.current;
+      const ctx = sparseRef.current[key];
+      if (!ctx || ctx.loading) return;
+      const sc = getViewportScroll();
+      if (!sc) return;
+      const row = Math.max(0, Math.floor(sc.y / 24) - 12);
+      const col = Math.max(0, Math.floor(sc.x / 88) - 2);
+      if (!ctx.loaded || Math.abs(row - ctx.loaded.row) > 20 || Math.abs(col - ctx.loaded.col) > 8) {
+        void loadSparseWindow(key, row, col);
+      }
+    }, 300);
+    return () => window.clearInterval(t);
+  }, []);
+
   let chartPreviewModel: any = null;
   if (showChart && chartRangeObj && chartValueCols.length) {
     try {
@@ -3809,8 +3963,8 @@ ${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；�
 
       {largeFileNotice && (
         <div className="large-file-notice">
-          <span>大文件：{largeFileNotice.cells.toLocaleString()} 个单元格（{largeFileNotice.rows.toLocaleString()} 行 × {largeFileNotice.cols} 列）。当前为内存模式，全表排序/汇总/图表可能变慢；可打开 SQLite 只读窗口分页查看。</span>
-          <button className="large-file-open" onClick={openDataQuery}>SQL 只读窗口</button>
+          <span>{largeFileNotice.sparse ? `稀疏模式：${largeFileNotice.rows.toLocaleString()} 行 × ${largeFileNotice.cols} 列。只加载当前视口；可编辑单元格值并保存，公式/样式/合并暂不写回。` : `大文件：${largeFileNotice.cells.toLocaleString()} 个单元格（${largeFileNotice.rows.toLocaleString()} 行 × ${largeFileNotice.cols} 列）。当前为内存模式，全表排序/汇总/图表可能变慢；可打开 SQLite 只读窗口分页查看。`}</span>
+          {!largeFileNotice.sparse && <button className="large-file-open" onClick={openDataQuery}>SQL 只读窗口</button>}
           <button onClick={() => setLargeFileNotice(null)} title="关闭提示">×</button>
         </div>
       )}
