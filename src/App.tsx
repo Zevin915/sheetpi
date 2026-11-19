@@ -25,7 +25,7 @@ import { DataQueryModal, type InsertOptions } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
 import { NativeSummaryModal } from "./NativeSummaryModal";
 import { AgentPanel } from "./AgentPanel";
-import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, type HelpEntry } from "./help";
+import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, helpButton, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import { LIMITS } from "./limits";
 import "./App.css";
@@ -5079,6 +5079,13 @@ export default function App() {
         <aside className="help-float">
           <div className="help-float-cat">{helpHover.category}</div>
           <div className="help-float-title">{helpHover.title}</div>
+          {(() => { const b = helpButton(helpHover.id); return b ? (
+            <div className="help-button-preview float">
+              <span className="help-button-icon"><Icon name={b.icon} /></span>
+              <span className="help-button-label">{b.label}</span>
+              <span className="help-button-tag">功能区按钮</span>
+            </div>
+          ) : null; })()}
           <div className="help-float-summary">{helpHover.summary}</div>
           <div className="help-float-detail">{helpHover.detail}</div>
           {helpHover.example && <div className="help-float-note">示例：{helpHover.example}</div>}
@@ -5191,6 +5198,13 @@ export default function App() {
               <article className="help-content">
                 <div className="help-content-cat">{helpSelected.category}</div>
                 <h2>{helpSelected.title}</h2>
+                {(() => { const b = helpButton(helpSelected.id); return b ? (
+                  <div className="help-button-preview">
+                    <span className="help-button-icon"><Icon name={b.icon} /></span>
+                    <span className="help-button-label">{b.label}</span>
+                    <span className="help-button-tag">功能区按钮</span>
+                  </div>
+                ) : null; })()}
                 <p className="help-content-summary">{helpSelected.summary}</p>
                 <p>{helpSelected.detail}</p>
                 {helpSelected.example && <div className="help-example"><b>示例</b><br />{helpSelected.example}</div>}

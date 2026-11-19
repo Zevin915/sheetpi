@@ -583,6 +583,10 @@ try:
       await new Promise(r => setTimeout(r, 300));
       const modal = !!document.querySelector('.help-modal');
       const total = document.querySelectorAll('.help-nav-item').length;
+      const newNav = [...document.querySelectorAll('.help-nav-item')].find(b => b.textContent === '新建');
+      newNav?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const buttonPreview = document.querySelector('.help-button-preview .help-button-label')?.textContent ?? '';
       const input = document.querySelector('.help-search input');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       setter.call(input, '图表'); input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -595,13 +599,16 @@ try:
       newBtn?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
       await new Promise(r => setTimeout(r, 150));
       const floatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
+      const floatPreview = document.querySelector('.help-float .help-button-label')?.textContent ?? '';
+      const targetOutline = newBtn ? getComputedStyle(newBtn).outlineColor : '';
+      const floatWidth = document.querySelector('.help-float')?.getBoundingClientRect?.().width ?? 0;
       const before = document.querySelectorAll('.doc-tab').length;
       newBtn?.click();
       await new Promise(r => setTimeout(r, 250));
       const after = document.querySelectorAll('.doc-tab').length;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await new Promise(r => setTimeout(r, 250));
-      return { modal, total, filtered, bar, floatTitle, before, after, exited: !document.querySelector('.help-mode-bar') };
+      return { modal, total, filtered, bar, floatTitle, buttonPreview, floatPreview, targetOutline, floatWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
     })()""")
     if isinstance(r, dict) and r.get("error"):
         check(False, r["error"])
@@ -609,7 +616,11 @@ try:
         check(r["modal"] and r["total"] >= 20, f"帮助中心可打开且有索引: {r['total']}")
         check(0 < r["filtered"] < r["total"], f"帮助中心搜索过滤: {r['total']} -> {r['filtered']}")
         check(r["bar"], "进入帮助模式")
+        check("新建" in str(r["buttonPreview"]), f"帮助中心显示对应功能区按钮: {r['buttonPreview']}")
         check("新建" in str(r["floatTitle"]), f"帮助模式悬停显示说明: {r['floatTitle']}")
+        check("新建" in str(r["floatPreview"]), f"帮助浮层显示对应按钮: {r['floatPreview']}")
+        check("rgb(229, 72, 77)" in str(r["targetOutline"]), f"帮助模式选中按钮红色边框: {r['targetOutline']}")
+        check(float(r["floatWidth"] or 0) >= 380, f"帮助浮层宽度: {r['floatWidth']}")
         check(r["before"] == r["after"], "帮助模式阻止按钮误触")
         check(r["exited"], "Esc 退出帮助模式")
 

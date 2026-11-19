@@ -339,3 +339,35 @@ export function helpForElement(title: string, text = "", id?: string): HelpEntry
     keywords: [raw],
   };
 }
+
+/** 帮助中心里的“功能区按钮”对照；没有对应按钮的条目返回 null。 */
+export const HELP_BUTTONS: Record<string, { icon: string; label: string }> = {
+  new: { icon: "new", label: "新建" },
+  open: { icon: "open", label: "打开" },
+  save: { icon: "save", label: "保存" },
+  "save-as": { icon: "saveAs", label: "另存为" },
+  recents: { icon: "clock", label: "最近打开" },
+  autosave: { icon: "clock", label: "自动保存" },
+  filter: { icon: "filter", label: "筛选" },
+  sort: { icon: "asc", label: "排序" },
+  text2num: { icon: "tools", label: "文本转数值" },
+  summary: { icon: "beautify", label: "汇总表" },
+  toc: { icon: "toc", label: "目录" },
+  find: { icon: "search", label: "查找" },
+  "sheet-manager": { icon: "sheets", label: "管理工作表" },
+  "date-extract": { icon: "calendar", label: "日期提取" },
+  "data-tools": { icon: "tools", label: "数据工具" },
+  format: { icon: "minimal", label: "格式栏" },
+  paint: { icon: "painter", label: "格式刷" },
+  freeze: { icon: "freeze", label: "冻结" },
+  group: { icon: "group", label: "分组" },
+  "data-window": { icon: "tools", label: "SQL 只读窗口" },
+  chart: { icon: "chart", label: "插入图表" },
+  "chart-collection": { icon: "chartCollection", label: "图表集合" },
+  settings: { icon: "gear", label: "设置" },
+  legend: { icon: "chart", label: "图表图例" },
+};
+
+export function helpButton(id: string): { icon: string; label: string } | null {
+  return HELP_BUTTONS[id] ?? null;
+}
