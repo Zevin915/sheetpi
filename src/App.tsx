@@ -815,6 +815,8 @@ const FEATURE_GROUPS = [
       { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
       { key: "chart", label: "插入图表" },
       { key: "chartCollection", label: "图表集合（全部图表整理）" },
+      { key: "sql", label: "SQL 只读数据窗口" },
+      { key: "native", label: "原生大数据窗口（桌面版）" },
     ],
   },
   {
@@ -825,6 +827,7 @@ const FEATURE_GROUPS = [
       { key: "status", label: "保存状态" },
       { key: "navBall", label: "右下角方向舵悬浮球" },
       { key: "edgeNav", label: "右侧工作表切换按钮" },
+      { key: "ai", label: "AI 操作按钮" },
     ],
   },
 ] as const;
@@ -1105,7 +1108,10 @@ export default function App() {
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
-  const [autoSave, setAutoSave] = useState(canWriteBack);
+  const [autoSave, setAutoSave] = useState(() => {
+    try { const v = localStorage.getItem("sheetx.autosave"); return v === null ? canWriteBack : v === "1"; }
+    catch { return canWriteBack; }
+  });
   const [recents, setRecents] = useState<RecentEntry[]>([]);
   type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets" | "dateTools";
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
@@ -1275,9 +1281,19 @@ export default function App() {
     try { localStorage.setItem("sheetx.features", JSON.stringify(next)); }
     catch { /* 配额/隐私模式失败不影响当前界面状态 */ }
   };
+  const updateAutoSave = (next: boolean) => {
+    setAutoSave(next);
+    try { localStorage.setItem("sheetx.autosave", next ? "1" : "0"); } catch { /* ignore */ }
+  };
   const resetFeatures = () => {
     setFeatures({ ...ALL_ON });
     localStorage.removeItem("sheetx.features");
+  };
+  const resetAllSettings = () => {
+    resetFeatures();
+    setUiPrefs({ ...DEFAULT_UI });
+    try { localStorage.removeItem("sheetx.ui"); localStorage.removeItem("sheetx.autosave"); } catch { /* ignore */ }
+    updateAutoSave(canWriteBack);
   };
 
   const extractDateColumn = (format: "year" | "ym", pos: "right" | "end") => {
@@ -4310,7 +4326,7 @@ export default function App() {
         <span className="grow" />
         {has("autosave") && (
           <label className="autosave" title="自动保存（定时写回原文件）">
-            <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} />
+            <input type="checkbox" checked={autoSave} onChange={(e) => updateAutoSave(e.target.checked)} />
             <span className="switch" />
           </label>
         )}
@@ -4320,13 +4336,15 @@ export default function App() {
           onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
           <Icon name="minimal" />
         </button>
-        {isTauri && (
+        {isTauri && has("native") && (
           <button className="icon-btn native-btn" title="原生大数据窗口（Rust + DuckDB，只读）" onClick={() => void openNativeData()}>原生</button>
         )}
-        <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 操作（DeepSeek）"
-          aria-label="打开 AI 操作面板" onClick={() => setShowAgent(true)}>AI</button>
+        {has("ai") && (
+          <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 操作（DeepSeek）"
+            aria-label="打开 AI 操作面板" onClick={() => setShowAgent(true)}>AI</button>
+        )}
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
-          title={helpMode ? "退出帮助模式" : "帮助中心（?）"}
+          title={helpMode ? "退出帮助模式" : "帮助中心"}
           aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
           onClick={() => {
             if (helpMode) { setHelpMode(false); setHelpHover(null); }
@@ -4387,9 +4405,11 @@ export default function App() {
             <span className="txt-icon">Σ</span>
           </button>
         )}
-        <button className="icon-btn txt-btn" title="只读数据窗口：用本地 SQLite 查询大选区（只读分页）" onClick={openDataQuery}>
-          <span className="txt-icon">SQL</span>
-        </button>
+        {has("sql") && (
+          <button className="icon-btn txt-btn" title="只读数据窗口：用本地 SQLite 查询大选区（只读分页）" onClick={openDataQuery}>
+            <span className="txt-icon">SQL</span>
+          </button>
+        )}
         {has("chart") && (
           <button className="icon-btn" title="插入图表：先选中数据区" onClick={openChartModal}>
             <Icon name="chart" />
@@ -5326,7 +5346,7 @@ export default function App() {
           <div className="modal help-modal" onClick={(e) => e.stopPropagation()}>
             <div className="help-head">
               <div>
-                <div className="help-title">帮助中心</div>
+                <div className="help-title"><span className="help-title-icon"><Icon name="hand" /></span>帮助中心</div>
                 <div className="help-sub">按索引浏览，或搜索功能名/关键词</div>
               </div>
               <button className="settings-close" title="关闭" onClick={() => setShowHelp(false)}>×</button>
@@ -5459,6 +5479,20 @@ export default function App() {
                     <div className="pane-hint">默认行为与启动选项。</div>
                     <div className="pref-row">
                       <label className="pref-check">
+                        <input type="checkbox" checked={autoSave} onChange={(e) => updateAutoSave(e.target.checked)} />
+                        自动保存（有写回权限时定时保存）
+                      </label>
+                      <span className="pref-note">无写回权限时只保存本地恢复点，不触发下载。</span>
+                    </div>
+                    <div className="pref-row">
+                      <label className="pref-check">
+                        <input type="checkbox" checked={uiPrefs.minimal} onChange={(e) => updateUiPrefs({ minimal: e.target.checked })} />
+                        极简模式（隐藏工具栏和公式栏）
+                      </label>
+                      <span className="pref-note">适合只看表格/演示；顶栏按钮也可以快速切换。</span>
+                    </div>
+                    <div className="pref-row">
+                      <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.defaultOpen} disabled={!isTauri}
                           onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
                         默认用本应用打开 xlsx / csv
@@ -5497,7 +5531,7 @@ export default function App() {
               </div>
             </div>
             <div className="settings-foot">
-              <button onClick={resetFeatures}>恢复默认</button>
+              <button onClick={resetAllSettings}>恢复默认</button>
               <button className="primary" onClick={() => setShowSettings(false)}>完成</button>
             </div>
           </div>

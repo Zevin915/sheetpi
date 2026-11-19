@@ -609,6 +609,10 @@ try:
       beautyBtn?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
       await new Promise(r => setTimeout(r, 150));
       const beautyFloatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
+      const borderBtn = [...document.querySelectorAll('.formatbar button[title]')].find(b => b.getAttribute('title').startsWith('边框'));
+      borderBtn?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }));
+      await new Promise(r => setTimeout(r, 150));
+      const borderFloatTitle = document.querySelector('.help-float-title')?.textContent ?? '';
       const ring = document.querySelector('.help-target-ring');
       const ringBorder = ring ? getComputedStyle(ring).borderColor : '';
       const floatRect = document.querySelector('.help-float')?.getBoundingClientRect?.();
@@ -620,7 +624,7 @@ try:
       const after = document.querySelectorAll('.doc-tab').length;
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await new Promise(r => setTimeout(r, 250));
-      return { modal, total, filtered, bar, floatTitle, buttonPreview, navIconCount, beautyVisual, floatPreview, beautyFloatTitle, ringBorder, floatWidth, floatCenter, viewportWidth: window.innerWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
+      return { modal, total, filtered, bar, floatTitle, buttonPreview, navIconCount, beautyVisual, floatPreview, beautyFloatTitle, borderFloatTitle, ringBorder, floatWidth, floatCenter, viewportWidth: window.innerWidth, before, after, exited: !document.querySelector('.help-mode-bar') };
     })()""")
     if isinstance(r, dict) and r.get("error"):
         check(False, r["error"])
@@ -634,6 +638,7 @@ try:
         check("新建" in str(r["floatTitle"]), f"帮助模式悬停显示说明: {r['floatTitle']}")
         check("新建" in str(r["floatPreview"]), f"帮助浮层显示对应按钮: {r['floatPreview']}")
         check("一键美化表头" in str(r["beautyFloatTitle"]) and "格式工具栏" not in str(r["beautyFloatTitle"]), f"美化按钮帮助匹配正确: {r['beautyFloatTitle']}")
+        check("边框" in str(r["borderFloatTitle"]) and "格式工具栏" not in str(r["borderFloatTitle"]), f"边框按钮帮助匹配正确: {r['borderFloatTitle']}")
         check("rgb(229, 72, 77)" in str(r["ringBorder"]), f"帮助模式选中按钮红色边框: {r['ringBorder']}")
         check(float(r["floatWidth"] or 0) >= 380, f"帮助浮层宽度: {r['floatWidth']}")
         check(abs(float(r["floatCenter"] or 0) - float(r["viewportWidth"] or 0) / 2) < 4, f"帮助浮层水平居中: {r['floatCenter']} / {r['viewportWidth']}")
