@@ -1096,6 +1096,7 @@ export default function App() {
     loaded?: { row: number; col: number; rows: number; cols: number };
     original?: (string | null)[][];
     journal: Map<string, string | null>;
+    wheelRow?: number; wheelCol?: number; wheelMoved?: boolean;
   }>>({});
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number; sparse?: boolean } | null>(null);
@@ -3865,11 +3866,29 @@ export default function App() {
   }, [showHelp]);
 
   useEffect(() => {
+    const host = document.querySelector(".univer-container") as HTMLElement | null;
+    if (!host) return;
+    const onWheel = (e: WheelEvent) => {
+      const key = activeKeyRef.current;
+      const ctx = sparseRef.current[key];
+      if (!ctx) return;
+      ctx.wheelMoved = true;
+      const baseRow = ctx.wheelRow ?? ctx.loaded?.row ?? 0;
+      const baseCol = ctx.wheelCol ?? ctx.loaded?.col ?? 0;
+      ctx.wheelRow = Math.max(0, Math.min(ctx.rows - 1, baseRow + Math.round(e.deltaY / 24)));
+      ctx.wheelCol = Math.max(0, Math.min(ctx.cols - 1, baseCol + Math.round(e.deltaX / 88)));
+      void loadSparseWindow(key, ctx.wheelRow, ctx.wheelCol);
+    };
+    host.addEventListener("wheel", onWheel, { passive: true });
+    return () => host.removeEventListener("wheel", onWheel);
+  }, [activeKey]);
+
+  useEffect(() => {
     const t = window.setInterval(() => {
       const key = activeKeyRef.current;
       const ctx = sparseRef.current[key];
       if (!ctx || ctx.loading) return;
-      const sc = getViewportScroll();
+      const sc = getViewportScroll(getAPI() as any);
       if (!sc) return;
       const row = Math.max(0, Math.floor(sc.y / 24) - 12);
       const col = Math.max(0, Math.floor(sc.x / 88) - 2);
