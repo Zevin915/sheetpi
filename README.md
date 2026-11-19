@@ -32,11 +32,15 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 # 不需要每次打 dmg；首次/依赖变化会慢一些
 pnpm tauri dev
 
+# 测试 1M/原生性能：用 release 开发模式（不要用 debug 测大数据）
+pnpm tauri dev --release
+
 # 最终安装包（暂不需要每次都跑）
 pnpm tauri build
 ```
 
 - 当前 `beforeDevCommand` 会启动 5188；如果已有 dev server，先停掉再跑 `pnpm tauri dev`。
+- debug 构建适合改 UI，但 1M 原生解析可能慢 10–20 倍；性能测试必须用 `--release`。
 - 桌面原生大数据：Tauri 菜单外的「原生」按钮（仅桌面显示）→ 选 xlsx → `native_open`/`native_page`/`native_xlsx_query`。
 - 原生命令已支持 1M：release 打开 1.66s、首屏 0ms、COUNT 2.23s。
 - Windows/macOS 安装包、签名、文件关联和自动更新尚未接；当前是开发壳，不是发布包。
