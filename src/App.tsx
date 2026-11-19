@@ -83,6 +83,26 @@ function blankSnapshot(sheetName = "Sheet1") {
   };
 }
 
+function snapshotHasContent(snap: any): boolean {
+  if (!snap) return false;
+  if (snap.__charts?.length || snap.__images?.length || snap.__pivots?.count || snap.__toc) return true;
+  const sheets = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
+  for (const sheet of sheets as any[]) {
+    if (!sheet) continue;
+    if (sheet.mergeData?.length) return true;
+    const cellData = sheet.cellData ?? {};
+    for (const row of Object.values(cellData) as any[]) {
+      if (!row) continue;
+      for (const cell of Object.values(row) as any[]) {
+        if (cell === null || cell === undefined) continue;
+        if (typeof cell === "object" && (cell.v === undefined || cell.v === null || cell.v === "")) continue;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 const FONT_OPTIONS = ["Arial", "PingFang SC", "微软雅黑", "宋体", "黑体", "Helvetica", "Times New Roman", "Georgia", "Courier New"];
 const SIZE_OPTIONS = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36];
 const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
@@ -2473,7 +2493,9 @@ export default function App() {
     const idx = list.findIndex((d) => d.key === key);
     if (idx < 0) return;
     const isActive = key === activeKeyRef.current;
-    if (isActive && dirtyRef.current && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
+    // 空白工作簿即使被初始化 mutation 标脏，也不应该弹“未保存”确认
+    const blankActive = isActive && !snapshotHasContent(list[idx]?.snapshot);
+    if (isActive && dirtyRef.current && !blankActive && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
     const nextList = list.filter((d) => d.key !== key);
     void dropCachedSnapshot(key);
     if (nextList.length === 0) {
@@ -2825,7 +2847,12 @@ export default function App() {
       showToast(`已恢复上次打开的 ${restored.length} 个文件`);
     }).catch(() => { sessionReadyRef.current = true; });
     refreshRecents();
-    getBackup().then((b) => { if (b) setBackupOffer({ name: b.name, ts: b.ts }); }).catch(() => {});
+    getBackup().then((b) => {
+      if (!b) return;
+      // 旧版本可能在空白工作簿上留下备份；空白备份不再打扰用户
+      if (!snapshotHasContent(b.snapshot)) { void clearBackup().catch(() => {}); return; }
+      setBackupOffer({ name: b.name, ts: b.ts });
+    }).catch(() => {});
 
     const cmdService = (api as any)._commandService;
     if (cmdService?.onCommandExecuted) {
@@ -2873,7 +2900,10 @@ export default function App() {
       if (autoSaveRef.current && ref && (ref.path || ref.handle) && !pcount) {
         doSave(true);
       } else {
-        getSnapshot().then((snap) => snap && saveBackup(snap, nameRef.current)).catch(() => {});
+        getSnapshot().then((snap) => {
+          if (snap && snapshotHasContent(snap)) return saveBackup(snap, nameRef.current);
+          return undefined;
+        }).catch(() => {});
       }
     }, 15000);
     return () => clearInterval(t);
