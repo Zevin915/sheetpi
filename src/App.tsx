@@ -4406,7 +4406,7 @@ export default function App() {
           </button>
         )}
         {has("sql") && (
-          <button className="icon-btn txt-btn" title="SQL 查询当前选区（只读）" onClick={openDataQuery}>
+          <button className="icon-btn txt-btn" title="只读数据窗口：SQL 查询当前选区（只读）" onClick={openDataQuery}>
             <span className="txt-icon">SQL</span>
           </button>
         )}

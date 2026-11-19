@@ -523,7 +523,7 @@ try:
       cb?.click();
       await new Promise(r => setTimeout(r, 300));
       const after = document.querySelectorAll('.actionbar .txt-btn').length;
-      const reset = [...(modal?.querySelectorAll('.settings-foot button') || [])].find(b => b.textContent.includes('恢复默认'));
+      const reset = [...(modal?.querySelectorAll('.settings-foot button') || [])].find(b => b.textContent.includes('恢复'));
       reset?.click();
       await new Promise(r => setTimeout(r, 300));
       const restored = document.querySelectorAll('.actionbar .txt-btn').length;
@@ -1954,14 +1954,14 @@ try:
       modal?.querySelector('.settings-tab')?.click();
       await new Promise(r2 => setTimeout(r2, 300));
       const texts = [...modal.querySelectorAll('*')].map(e => e.textContent.trim());
-      out.labels = ['一键生成目录', '查找（内容/公式）', '工作表管理（隐藏/删除）', '右下角方向舵悬浮球', '右侧工作表切换按钮']
+      out.labels = ['一键生成目录', '查找（内容/公式）', '工作表管理（隐藏/删除）', '右下角滚动方向盘', '右侧上一张/下一张工作表']
         .filter(t => texts.includes(t));
       const toggle = (text) => {
         const el = [...modal.querySelectorAll('label, .feat-row, li, div')].find(e => e.textContent.trim() === text);
         el?.querySelector('input')?.click();
       };
-      toggle('右下角方向舵悬浮球');
-      toggle('右侧工作表切换按钮');
+      toggle('右下角滚动方向盘');
+      toggle('右侧上一张/下一张工作表');
       await new Promise(r2 => setTimeout(r2, 400));
       [...modal.querySelectorAll('.settings-foot button')].find(b => b.textContent === '完成')?.click();
       await new Promise(r2 => setTimeout(r2, 500));
