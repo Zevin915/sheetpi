@@ -1,0 +1,209 @@
+/**
+ * SheetX 自定义公式：PIVOT / WHERE
+ *
+ * 公式签名：
+ *   =PIVOT(data, rowField, colField, valueField, agg, asNumber)
+ *   =WHERE(data, field, operator, value, asNumber)
+ *
+ * data 必须包含首行表头。asNumber 默认 FALSE，保留千分位/文本格式；
+ * TRUE 时聚合结果和筛选结果中的数值会转成真正的数字，方便继续计算。
+ */
+
+type Matrix = any[][];
+type Agg = "sum" | "count" | "avg" | "min" | "max";
+
+const MAX_ROWS = 5000;
+const MAX_COLS = 100;
+
+function unwrap(v: any): any {
+  if (v && typeof v === "object") {
+    if (typeof v.getArrayValue === "function") return v.getArrayValue();
+    if (typeof v.getValue === "function") return v.getValue();
+    if ("v" in v) return v.v;
+  }
+  return v;
+}
+
+function toMatrix(arg: any): Matrix {
+  const v = unwrap(arg);
+  if (!Array.isArray(v)) return [[v]];
+  if (v.length && Array.isArray(v[0])) return v as Matrix;
+  return [v];
+}
+
+function text(v: any): string {
+  const x = unwrap(v);
+  return x === null || x === undefined ? "" : String(x);
+}
+
+function headerIndex(header: any[], field: any): number {
+  const raw = text(field).trim();
+  if (!raw) return -1;
+  const lower = raw.toLowerCase();
+  let i = header.findIndex((h) => text(h).trim().toLowerCase() === lower);
+  if (i >= 0) return i;
+  const m = /^c(\d+)$/i.exec(raw);
+  if (m) {
+    const idx = Number(m[1]);
+    if (idx >= 0 && idx < header.length) return idx;
+  }
+  // 兼容数字字段：1 表示第一列（不是 0）
+  const n = Number(raw);
+  if (Number.isInteger(n) && n >= 1 && n <= header.length) return n - 1;
+  return -1;
+}
+
+function num(v: any): number | null {
+  const x = unwrap(v);
+  if (typeof x === "number") return Number.isFinite(x) ? x : null;
+  if (typeof x !== "string") return null;
+  const s = x.trim().replace(/[,\s¥￥]/g, "");
+  if (!s || !/^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+function isTrue(v: any): boolean {
+  const x = unwrap(v);
+  if (typeof x === "boolean") return x;
+  if (typeof x === "number") return x !== 0;
+  return /^(true|1|yes|是|数值)$/i.test(text(x).trim());
+}
+
+function fmt(n: number, decimals = 2): string {
+  if (!Number.isFinite(n)) return "";
+  return n.toLocaleString("zh-CN", { minimumFractionDigits: 0, maximumFractionDigits: decimals });
+}
+
+function preserve(v: any): any {
+  // 不数值化：数字只做显示格式化，文本原样保留；需要参与后续计算请 asNumber=TRUE
+  if (typeof v === "number") return fmt(v, 2);
+  return v;
+}
+
+function parseAgg(v: any): Agg {
+  const s = text(v).trim().toLowerCase();
+  if (s === "count" || s === "计数") return "count";
+  if (s === "avg" || s === "average" || s === "平均") return "avg";
+  if (s === "min" || s === "最小") return "min";
+  if (s === "max" || s === "最大") return "max";
+  return "sum";
+}
+
+
+export function pivotFormula(...args: any[]): any[][] {
+  const data = toMatrix(args[0]);
+  if (data.length < 2) return [["#VALUE!"], ["PIVOT 需要包含表头的数据区"]];
+  const header = data[0].map(text);
+  const rowField = headerIndex(header, args[1]);
+  const colField = text(args[2]).trim() ? headerIndex(header, args[2]) : -1;
+  const valueField = headerIndex(header, args[3]);
+  if (rowField < 0) return [["#VALUE!"], [`找不到行字段：${text(args[1])}`]];
+  if (colField < 0 && text(args[2]).trim()) return [["#VALUE!"], [`找不到列字段：${text(args[2])}`]];
+  if (valueField < 0) return [["#VALUE!"], [`找不到值字段：${text(args[3])}`]];
+  const agg = parseAgg(args[4]);
+  const numeric = isTrue(args[5]);
+
+  const rows = data.slice(1).filter((r) => r.some((v) => text(v).trim() !== ""));
+  const rowKeys: string[] = [];
+  const colKeys: string[] = [];
+  const rowSeen = new Set<string>();
+  const colSeen = new Set<string>();
+  const cells = new Map<string, { sum: number; count: number; ncount: number; min: number; max: number }>();
+
+  for (const row of rows) {
+    const rv = text(row[rowField]).trim() || "(空白)";
+    const cv = colField >= 0 ? (text(row[colField]).trim() || "(空白)") : "";
+    if (!rowSeen.has(rv)) { rowSeen.add(rv); rowKeys.push(rv); }
+    if (colField >= 0 && !colSeen.has(cv)) { colSeen.add(cv); colKeys.push(cv); }
+    const key = `${rv}\u0001${cv}`;
+    const x = num(row[valueField]);
+    const g = cells.get(key) ?? { sum: 0, count: 0, ncount: 0, min: Infinity, max: -Infinity };
+    g.count++;
+    if (x !== null) { g.sum += x; g.ncount++; g.min = Math.min(g.min, x); g.max = Math.max(g.max, x); }
+    cells.set(key, g);
+  }
+  if (rowKeys.length > MAX_ROWS || colKeys.length > MAX_COLS) {
+    return [["#VALUE!"], [`PIVOT 结果超过 ${MAX_ROWS} 行或 ${MAX_COLS} 列`]];
+  }
+  rowKeys.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+  colKeys.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+  const outCols = colField >= 0 ? colKeys : [""];
+  const out: any[][] = [[header[rowField], ...(colField >= 0 ? colKeys : [header[valueField]])]];
+  for (const rv of rowKeys) {
+    const line: any[] = [rv];
+    for (const cv of outCols) {
+      const g = cells.get(`${rv}\u0001${cv}`);
+      if (!g) { line.push(numeric ? 0 : "0"); continue; }
+      const value = agg === "count" ? g.count : agg === "avg" ? g.sum / Math.max(1, g.ncount) : agg === "min" ? g.min : agg === "max" ? g.max : g.sum;
+      line.push(numeric ? value : fmt(value, agg === "count" ? 0 : 2));
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+function compare(a: any, b: any, op: string): boolean {
+  const left = text(a).trim();
+  const right = text(b).trim();
+  if (op === "contains" || op === "包含") return left.includes(right);
+  if (op === "startsWith" || op === "开头") return left.startsWith(right);
+  if (op === "endsWith" || op === "结尾") return left.endsWith(right);
+  if (op === "!=" || op === "<>") return left !== right;
+  if (op === ">" || op === ">=" || op === "<" || op === "<=") {
+    const x = num(a), y = num(b);
+    if (x === null || y === null) return false;
+    if (op === ">") return x > y;
+    if (op === ">=") return x >= y;
+    if (op === "<") return x < y;
+    return x <= y;
+  }
+  return left === right;
+}
+
+export function whereFormula(...args: any[]): any[][] {
+  const data = toMatrix(args[0]);
+  if (data.length < 2) return [["#VALUE!"], ["WHERE 需要包含表头的数据区"]];
+  const header = data[0].map(text);
+  const field = headerIndex(header, args[1]);
+  if (field < 0) return [["#VALUE!"], [`找不到字段：${text(args[1])}`]];
+  // 支持 WHERE(data, field, value) 的等值简写
+  let op = "=";
+  let value: any = args[2];
+  let numeric = false;
+  if (args.length >= 5) {
+    op = text(args[2]).trim() || "="; value = args[3]; numeric = isTrue(args[4]);
+  } else if (args.length === 4) {
+    // WHERE(data, field, value, asNumber) 简写；operator 版必须传 5 个参数
+    if (typeof unwrap(args[3]) === "boolean") { value = args[2]; numeric = isTrue(args[3]); }
+    else { op = text(args[2]).trim() || "="; value = args[3]; }
+  } else if (args.length >= 3 && /^(=|<>|!=|>|>=|<|<=|contains|包含|startsWith|开头|endsWith|结尾)$/i.test(text(args[2]).trim())) {
+    op = text(args[2]).trim(); value = "";
+  }
+  const out: any[][] = [header];
+  for (const row of data.slice(1)) {
+    if (out.length > MAX_ROWS) return [...out.slice(0, 2), ["#VALUE!"], [`WHERE 结果超过 ${MAX_ROWS} 行`]];
+    if (!row.some((v) => text(v).trim() !== "")) continue;
+    if (!compare(row[field], value, op)) continue;
+    out.push(row.map((v) => {
+      if (!numeric) return preserve(v);
+      const n = num(v);
+      return n === null ? v : n;
+    }));
+  }
+  return out;
+}
+
+/** 在 Univer 初始化后调用一次。 */
+export function registerSheetXFormulas(api: any): boolean {
+  try {
+    const formula = api?.getFormula?.();
+    if (!formula?.registerFunction) return false;
+    formula.registerFunction("PIVOT", (...args: any[]) => pivotFormula(...args), "PIVOT(data,rowField,colField,valueField,agg,asNumber)：分组透视汇总");
+    formula.registerFunction("WHERE", (...args: any[]) => whereFormula(...args), "WHERE(data,field,operator,value,asNumber)：筛选数据");
+    return true;
+  } catch (e) {
+    console.warn("[SheetX] 自定义公式注册失败", e);
+    return false;
+  }
+}

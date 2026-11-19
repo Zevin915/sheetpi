@@ -1,4 +1,4 @@
-export type HelpCategory = "开始" | "文件" | "数据" | "格式" | "工作表" | "图表" | "设置" | "快捷键";
+export type HelpCategory = "开始" | "文件" | "数据" | "格式" | "工作表" | "图表" | "公式" | "设置" | "快捷键";
 
 export interface HelpEntry {
   id: string;
@@ -282,9 +282,27 @@ export const HELP_ENTRIES: HelpEntry[] = [
     shortcut: "⌘S · ⌘O · ⌘N · ⌘Enter · ⌘D · Esc",
     keywords: ["快捷键", "keyboard", "保存", "填充"],
   },
+  {
+    id: "formula-pivot",
+    category: "公式",
+    title: "PIVOT：分组透视汇总",
+    summary: "按一个行字段分组，可再按列字段展开，对值字段求和/计数/平均/最小/最大。",
+    detail: "公式：=PIVOT(data, rowField, colField, valueField, agg, asNumber)。data 必须包含表头；colField 传空字符串表示只按行分组；agg 支持 sum/count/avg/min/max；asNumber 默认 FALSE（不强制数值化），TRUE 时输出数字，方便继续计算。",
+    example: '=PIVOT(A1:E1000,"部门","月份","金额","sum",FALSE)',
+    keywords: ["PIVOT", "透视", "分组", "汇总", "sum", "groupby", "公式"],
+  },
+  {
+    id: "formula-where",
+    category: "公式",
+    title: "WHERE：筛选数据",
+    summary: "按字段条件过滤数据区，返回包含表头的明细表；可嵌套在 PIVOT 前使用。",
+    detail: "公式：=WHERE(data, field, operator, value, asNumber)。operator 支持 =、<>、>、>=、<、<=、contains；也可用 3 参数简写等值筛选。asNumber 默认 FALSE，TRUE 时把数值文本转成数字。多个条件可嵌套 WHERE，例如 PIVOT(WHERE(...),...)。",
+    example: '=WHERE(A1:E1000,"状态","=","逾期",FALSE)',
+    keywords: ["WHERE", "筛选", "过滤", "条件", "公式"],
+  }
 ];
 
-export const HELP_CATEGORIES: HelpCategory[] = ["开始", "文件", "数据", "格式", "工作表", "图表", "设置", "快捷键"];
+export const HELP_CATEGORIES: HelpCategory[] = ["开始", "文件", "数据", "格式", "工作表", "图表", "公式", "设置", "快捷键"];
 
 export function helpById(id: string): HelpEntry {
   return HELP_ENTRIES.find((e) => e.id === id) ?? HELP_ENTRIES[0];

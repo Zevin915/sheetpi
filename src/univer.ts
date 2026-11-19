@@ -6,6 +6,7 @@ import { UniverSheetsFilterPreset } from "@univerjs/preset-sheets-filter";
 import zhCNFilter from "@univerjs/preset-sheets-filter/locales/zh-CN";
 import "@univerjs/preset-sheets-core/lib/index.css";
 import "@univerjs/preset-sheets-filter/lib/index.css";
+import { registerSheetXFormulas } from "./customFormulas";
 
 let univerAPI: FUniver | null = null;
 
@@ -30,6 +31,7 @@ export function initUniver(container: HTMLElement): FUniver {
     ],
   });
   univerAPI = api;
+  registerSheetXFormulas(api);
   // 兜底：部分环境下 Univer 空白工作簿的初始渲染不触发（懒渲染依赖 rAF/焦点），
   // 初始化后主动补发 resize 唤醒重绘（对已正常的环境无副作用）
   for (const delay of [400, 1200, 2500]) {

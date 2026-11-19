@@ -746,6 +746,31 @@ try:
     check(r.get("zeroHint"), "0 行查询显示诊断提示")
     check(r.get("closed"), "SQLite 窗口可关闭")
 
+    # 15.7f 自定义公式 PIVOT / WHERE
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('公式测试', 20, 10);
+      t.getRange(0, 0, 4, 3).setValues([
+        ['部门', '月份', '金额'],
+        ['A', '1', '1,000.00'],
+        ['A', '2', '2,000.00'],
+        ['B', '1', '500.00'],
+      ]);
+      await new Promise(r => setTimeout(r, 250));
+      t.getRange(0, 4).setFormula('=PIVOT(A1:C4,"部门","","金额","sum",TRUE)');
+      t.getRange(0, 6).setFormula('=WHERE(A1:C4,"部门","=","A",FALSE)');
+      await new Promise(r => setTimeout(r, 1800));
+      const pv = t.getRange(0, 4, 3, 2).getValues();
+      const wh = t.getRange(0, 6, 3, 3).getValues();
+      const whDisp = t.getRange(1, 8).getDisplayValue?.() ?? '';
+      return { pv, wh, whDisp };
+    })()""")
+    pv = r.get("pv") or []
+    wh = r.get("wh") or []
+    check(len(pv) >= 3 and str(pv[0][0]) == "部门" and str(pv[1][0]) == "A" and float(pv[1][1]) == 3000, f"PIVOT 分组汇总: {pv}")
+    check(len(wh) >= 3 and str(wh[0][0]) == "部门" and str(wh[1][0]) == "A" and float(wh[1][2]) == 1000, f"WHERE 筛选行: {wh}")
+
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

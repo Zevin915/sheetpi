@@ -14,7 +14,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，270 项全绿（含图表/确认弹窗落地后的全量回归）
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，272 项全绿（含图表/确认弹窗落地后的全量回归）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
 (cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（5 项，另有 ignored 基准）
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
@@ -65,7 +65,7 @@ pnpm tauri build
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
 
-计划文档区分“已实现”和“规划”，当前测试基线是 70 项数据回归 + 270 项 e2e。
+计划文档区分“已实现”和“规划”，当前测试基线是 70 项数据回归 + 272 项 e2e。
 
 > 规模边界：<50 万格普通；50–100 万格普通+提示；≥100 万格 Tauri 稀疏窗口；SQL 索引 ≤20 万行。详见 [Univer大数据优化.md](Univer大数据优化.md)。
 
@@ -90,6 +90,7 @@ pnpm tauri build
 | 格式 | 字体字号、B/I/U、颜色/背景（含「无」）、水平/垂直对齐、换行、合并切换、边框切换、数字格式 |
 | 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色；深色同步 Univer 画布 |
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
+| 自定义公式 | `=PIVOT(data,rowField,colField,valueField,agg,asNumber)` 分组透视；`=WHERE(data,field,op,value,asNumber)` 筛选。仅 SheetX 内可用，导出 Excel 前需转值 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M release 打开 1.66s / 首屏 0ms / COUNT 2.23s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，1M release 打开 1.66s、首屏 0ms；前端 UI 尚未接线 |
 | AI 操作 | 顶栏 AI（DeepSeek）：工具调用读取/写入/格式/排序/选择/建表/切换/删除/汇总/保存；只读自动，写操作确认；Key 仅页面内存；未配置 Key 时不可发送 |
@@ -164,7 +165,7 @@ src/
   App.tsx       外壳、功能弹层、查找、目录、工作表管理、日期提取、极简模式、悬浮球
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（270 项）
+  e2e.py        CDP 端到端（272 项）
   test-convert.ts 转换回环
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
