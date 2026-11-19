@@ -1621,3 +1621,22 @@ body { background: var(--bg); }
 .native-meta { font-size: 10px; color: var(--text-3); white-space: nowrap; }
 .native-btn { font-size: 10.5px; font-weight: 700; color: #0f766e; }
 .dq-col-alias { display: block; font-size: 9px; font-weight: 500; color: var(--text-3); margin-top: 1px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* 打开/解析中的等待层 */
+.opening-overlay {
+  position: fixed; inset: 0; z-index: 2600;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(15, 20, 30, .28); backdrop-filter: blur(2px);
+}
+.opening-card {
+  min-width: 260px; max-width: 360px; padding: 22px 26px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-l); text-align: center;
+}
+.opening-spinner {
+  width: 30px; height: 30px; margin: 0 auto 12px; border-radius: 50%;
+  border: 3px solid #dbe4f5; border-top-color: var(--brand);
+  animation: opening-spin .8s linear infinite;
+}
+@keyframes opening-spin { to { transform: rotate(360deg); } }
+.opening-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.opening-hint { margin-top: 6px; font-size: 11px; color: var(--text-3); line-height: 1.5; }

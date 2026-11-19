@@ -9,10 +9,13 @@ export interface FileRef {
   handle?: FileSystemFileHandle;    // FSA 后端
 }
 
+export interface LargeFileInfo { cells: number; rows: number; cols: number; sheets: { name: string; rows: number; cols: number }[]; }
+
 export interface OpenedFile {
   name: string;
   ref: FileRef;
   snapshot: any;
+  large?: LargeFileInfo;
 }
 
 /** 该引用是否指向 CSV（写回时必须走 CSV 序列化，绝不能写 xlsx 二进制） */
@@ -230,6 +233,20 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
   const data: Uint8Array = await fs.readFile(path);
   const name = path.split("/").pop() || path;
   const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+  // 大文件先做原生尺寸预检：避免 ExcelJS/Univer 把整本 8M 格灌进内存后再卡死
+  if (/\.xlsx$/i.test(name) && isTauri) {
+    try {
+      const { nativeXlsxInfo } = await import("./native");
+      const info = await nativeXlsxInfo(path);
+      const cells = info.sheets.reduce((n, s) => n + s.rows * s.cols, 0);
+      if (cells >= 1_000_000) {
+        return {
+          name, ref: { name, path }, snapshot: null,
+          large: { cells, rows: Math.max(...info.sheets.map((s) => s.rows), 0), cols: Math.max(...info.sheets.map((s) => s.cols), 0), sheets: info.sheets },
+        };
+      }
+    } catch { /* 预检失败则走普通加载 */ }
+  }
   return { name, ref: { name, path }, snapshot: await parseBuffer(name, buf) };
 }
 

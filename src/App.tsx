@@ -867,6 +867,21 @@ interface Doc {
 }
 
 const MAX_LOADED_SNAPSHOTS = 5;
+/** 大文档不做频繁全量快照/会话/备份，避免切标签和点按钮时卡死 */
+const LARGE_DOC_CELLS = 1_000_000;
+
+function isLargeDoc(doc: Doc | undefined | null): boolean {
+  if (!doc?.snapshot) return false;
+  const stats = doc.snapshot.__stats;
+  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells) >= LARGE_DOC_CELLS;
+  const sheets = Array.isArray(doc.snapshot.sheets) ? doc.snapshot.sheets : Object.values(doc.snapshot.sheets ?? {});
+  let cells = 0;
+  for (const sd of sheets as any[]) {
+    cells += Math.max(0, Number(sd?.rowCount ?? 0)) * Math.max(1, Number(sd?.columnCount ?? 1));
+    if (cells >= LARGE_DOC_CELLS) return true;
+  }
+  return cells >= LARGE_DOC_CELLS;
+}
 
 function docKeyFor(ref: FileRef | null) {
   return ref?.path || (ref?.handle ? `${ref.handle.name}-${Math.random().toString(36).slice(2, 6)}` : "doc-" + Math.random().toString(36).slice(2, 8));
@@ -1068,6 +1083,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
+  const [opening, setOpening] = useState<{ title: string } | null>(null);
   const [helpEntryId, setHelpEntryId] = useState("intro");
   const [helpQuery, setHelpQuery] = useState("");
   const [helpMode, setHelpMode] = useState(false);
@@ -2130,9 +2146,11 @@ export default function App() {
   const captureActive = async () => {
     const key = activeKeyRef.current;
     const dirty = dirtyRef.current;
+    const prev = docsRef.current.find((d) => d.key === key);
+    // 无修改时不需要重建整本快照；大文件切标签的主要卡顿来源之一
+    if (!dirty && prev?.snapshot) return prev.snapshot;
     const snap = await getSnapshot();
     if (snap) {
-      const prev = docsRef.current.find((d) => d.key === key);
       if (prev?.pivotRaw) snap.__pivotRaw = prev.pivotRaw;
       if (prev?.snapshot?.__stats && !snap.__stats) snap.__stats = prev.snapshot.__stats;
       patchDoc(key, { snapshot: snap, dirty });
@@ -2209,7 +2227,7 @@ export default function App() {
 
   const evictInactive = async (activeKey: string) => {
     const candidates = docsRef.current
-      .filter((d) => d.key !== activeKey && !!d.snapshot && !d.evicted)
+      .filter((d) => d.key !== activeKey && !!d.snapshot && !d.evicted && !isLargeDoc(d))
       .sort((a, b) => (lastUsedRef.current[a.key] ?? 0) - (lastUsedRef.current[b.key] ?? 0));
     let loadedInactive = candidates.length;
     for (const d of candidates) {
@@ -2267,6 +2285,20 @@ export default function App() {
     let n = 2;
     while (docsRef.current.some((d) => d.name === `${base} (${n}).xlsx`)) n++;
     return `${base} (${n}).xlsx`;
+  };
+
+  const handleLargeOpen = (r: any): boolean => {
+    if (!r?.large) return false;
+    const { cells, rows, cols } = r.large;
+    const canNative = isTauri && !!r.ref?.path;
+    const msg = `检测到大文件：${rows.toLocaleString()} 行 × ${cols} 列（约 ${cells.toLocaleString()} 格）。
+
+普通可编辑模式会把约 800 万格装入内存，实测会占用数 GB 并卡死。
+
+${canNative ? "点「确定」用桌面原生只读窗口打开（推荐）；点「取消」则先不打开。" : "浏览器普通模式不适合这个规模，请先拆分文件或减少列。"}`;
+    if (canNative && window.confirm(msg)) { setNativePath(r.ref.path); return true; }
+    showToast("已取消大文件完整加载；请使用原生只读窗口，或先拆分/减少行列");
+    return true;
   };
 
   const pivotCountOf = (doc: Doc) => Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
@@ -2370,6 +2402,8 @@ export default function App() {
     try {
       if (!sessionReadyRef.current) return;
       if (!docsRef.current.length) return;
+      // 任一标签是大文档时不写全量会话恢复，避免每次 docs 变化触发 28MB 序列化
+      if (docsRef.current.some(isLargeDoc)) return;
       const activeSnap = await getSnapshot();
       const activeKey = activeKeyRef.current;
       const list: SessionDoc[] = [];
@@ -2480,6 +2514,7 @@ export default function App() {
     const t = setInterval(() => {
       if (!dirtyRef.current) return;
       const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+      if (isLargeDoc(activeDoc)) return; // 大文档不在后台反复 getSnapshot 备份
       const ref = activeDoc?.ref ?? null;
       const pcount = activeDoc ? Number(activeDoc.pivotCount ?? activeDoc.snapshot?.__pivots?.count ?? 0) : 0;
       if (autoSaveRef.current && ref && (ref.path || ref.handle) && !pcount) {
@@ -2800,10 +2835,18 @@ export default function App() {
     document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · 简表 SheetX`;
   }, [docs, activeKey, dirty]);
 
+  const beginOpening = async (title: string) => {
+    setOpening({ title });
+    // 先让 spinner 完成一帧绘制，再进入同步较重的解析
+    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 30)));
+  };
+
   const onOpen = async () => {
+    await beginOpening("正在打开文件…");
     try {
       const r = await openFile();
       if (!r) return;
+      if (handleLargeOpen(r)) return;
       await addDoc(r.snapshot, r.name, r.ref);
       // 无论是否拿到可写句柄都记录最近打开（input 兜底打开的也能在列表里看到）
       await addRecent(r.name, r.ref);
@@ -2813,6 +2856,8 @@ export default function App() {
       }
     } catch (e: any) {
       if (e?.name !== "AbortError") showToast("打开失败：" + (e?.message ?? e));
+    } finally {
+      setOpening(null);
     }
   };
   const onOpenRef = useRef(onOpen);
@@ -2831,6 +2876,7 @@ export default function App() {
       setDragOver(false);
       const files = e.dataTransfer?.files;
       if (!files?.length) return;
+      await beginOpening("正在读取拖入的文件…");
       try {
         const r = await openDroppedFiles(files);
         if (!r) { showToast("只支持 .xlsx / .csv 文件"); return; }
@@ -2840,6 +2886,8 @@ export default function App() {
         showToast(`已打开 ${r.name}（首次保存需选择位置）`);
       } catch (e: any) {
         showToast("打开失败：" + (e?.message ?? e));
+      } finally {
+        setOpening(null);
       }
     };
     window.addEventListener("dragover", onDragOver);
@@ -2856,6 +2904,7 @@ export default function App() {
     closePop();
     const r = await openRecent(entry);
     if (r) {
+      if (handleLargeOpen(r)) return;
       await addDoc(r.snapshot, r.name, r.ref);
       await addRecent(r.name, r.ref);
       refreshRecents();
@@ -4676,6 +4725,16 @@ export default function App() {
           {helpHover.shortcut && <div className="help-float-note">快捷键：{helpHover.shortcut}</div>}
           {helpHover.docs && <div className="help-float-note">文档：{helpHover.docs}</div>}
         </aside>
+      )}
+
+      {opening && (
+        <div className="opening-overlay" role="status" aria-live="polite">
+          <div className="opening-card">
+            <div className="opening-spinner" />
+            <div className="opening-title">{opening.title}</div>
+            <div className="opening-hint">大文件解析需要一些时间，期间窗口可能暂时无响应</div>
+          </div>
+        </div>
       )}
 
       {nativePath && <NativeDataModal path={nativePath} onClose={() => setNativePath(null)} />}
