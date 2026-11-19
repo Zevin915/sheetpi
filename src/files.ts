@@ -27,8 +27,15 @@ export const canWriteBack = isTauri || fsaSupported;
 
 const XLSX_EXT = ["xlsx"];
 
-async function tauriMod<T = any>(name: string): Promise<T> {
-  return (await import(/* @vite-ignore */ `@tauri-apps/${name}`)) as any;
+const TAURI_MODULES = {
+  "plugin-fs": () => import("@tauri-apps/plugin-fs"),
+  "plugin-dialog": () => import("@tauri-apps/plugin-dialog"),
+} as const;
+
+async function tauriMod<T = any>(name: keyof typeof TAURI_MODULES): Promise<T> {
+  const loader = TAURI_MODULES[name];
+  if (!loader) throw new Error(`未知 Tauri 模块：${name}`);
+  return (await loader()) as T;
 }
 
 function extFilter() {
