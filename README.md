@@ -16,7 +16,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端，260 项全绿（含图表/确认弹窗落地后的全量回归）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
-(cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（4 项，另有 ignored 基准）
+(cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（5 项，另有 ignored 基准）
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测（70 项）
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
@@ -153,6 +153,8 @@ src/
   help.ts       帮助注册表与按钮标题匹配
   dataStore.ts  SQLite Worker 数据层（sql.js）
   DataQueryModal.tsx 大数据只读 SQL/分页窗口（SQLite ≤20 万行）
+  NativeSummaryModal.tsx 稀疏大文件 DuckDB 原生汇总
+  limits.ts     统一规模边界（单元格/行数）
   native.ts    Tauri 原生大数据 IPC（native_xlsx_info/query）
   AgentPanel.tsx AI 对话/工具确认面板
   agent.ts      DeepSeek 工具协议与工具定义

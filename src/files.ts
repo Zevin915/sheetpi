@@ -218,6 +218,11 @@ export async function clearBackup(): Promise<void> {
 
 /* ---------- 解析 ---------- */
 
+function warnWebLarge(file: File): boolean {
+  if (file.size <= LIMITS.webWarnBytes) return true;
+  return window.confirm(`文件约 ${(file.size / 1024 / 1024).toFixed(1)}MB，Web 端会全量载入 Univer，可能占用大量内存。\n\n建议使用桌面版稀疏窗口，或先拆分文件。仍要用普通模式打开吗？`);
+}
+
 async function parseBuffer(name: string, buf: ArrayBuffer) {
   if (/\.csv$/i.test(name)) return csvToSnapshot(name, buf);
   return xlsxToSnapshot(buf);
@@ -253,6 +258,7 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
 
 async function readFsaHandle(handle: FileSystemFileHandle): Promise<OpenedFile> {
   const file = await handle.getFile();
+  if (!warnWebLarge(file)) throw new DOMException("用户取消打开", "AbortError");
   const buf = await file.arrayBuffer();
   return { name: file.name, ref: { name: file.name, handle }, snapshot: await parseBuffer(file.name, buf) };
 }
@@ -284,6 +290,7 @@ export async function openFile(): Promise<OpenedFile | null> {
   // 兜底：<input type=file>
   const file = await pickInputFile();
   if (!file) return null;
+  if (!warnWebLarge(file)) return null;
   const buf = await file.arrayBuffer();
   return { name: file.name, ref: { name: file.name }, snapshot: await parseBuffer(file.name, buf) };
 }
@@ -313,6 +320,7 @@ export async function openRecent(entry: RecentEntry): Promise<OpenedFile | null>
 export async function openDroppedFiles(files: FileList | File[]): Promise<OpenedFile | null> {
   const file = Array.from(files).find((f) => /\.(xlsx|csv)$/i.test(f.name));
   if (!file) return null;
+  if (!warnWebLarge(file)) return null;
   const buf = await file.arrayBuffer();
   return { name: file.name, ref: { name: file.name }, snapshot: await parseBuffer(file.name, buf) };
 }
