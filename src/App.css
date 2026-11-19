@@ -39,7 +39,7 @@ body {
 
 /* ================= 顶栏 ================= */
 .topbar {
-  display: flex; align-items: center; gap: 2px;
+  display: flex; align-items: center; gap: 4px;
   padding: 7px 12px;
   background: var(--chrome);
   border-bottom: 1px solid var(--border);
@@ -88,7 +88,7 @@ body {
 .status {
   display: inline-flex; align-items: center; gap: 6px;
   flex: none; white-space: nowrap;
-  padding: 4px 10px;
+  height: var(--btn-size, 30px); padding: 0 10px; box-sizing: border-box;
   border-radius: 999px;
   font-size: 12px; color: var(--text-2);
   background: var(--surface-2);
@@ -103,8 +103,9 @@ body {
 
 /* ================= 自动保存开关 ================= */
 .autosave {
-  display: inline-flex; align-items: center;
-  padding: 4px 6px; border-radius: var(--radius-s);
+  display: inline-flex; align-items: center; justify-content: center;
+  height: var(--btn-size, 30px); padding: 0 6px; box-sizing: border-box;
+  border-radius: var(--radius-s);
   cursor: pointer; color: var(--text-1); user-select: none;
   flex: none;
 }
@@ -713,8 +714,8 @@ body { background: var(--bg); }
 }
 
 /* ================= 设置：多级选项卡 ================= */
-.settings-gear { width: calc(var(--btn-size, 30px) + 4px); height: calc(var(--btn-size, 30px) + 4px); }
-.settings-gear .icon-svg, .settings-gear .icon-svg svg { width: calc(var(--icon-size, 16px) + 2px); height: calc(var(--icon-size, 16px) + 2px); }
+.settings-gear { width: var(--btn-size, 30px); height: var(--btn-size, 30px); }
+.settings-gear .icon-svg, .settings-gear .icon-svg svg { width: calc(var(--icon-size, 16px) + 1px); height: calc(var(--icon-size, 16px) + 1px); }
 
 .settings-modal {
   width: 640px; max-width: calc(100vw - 48px);
@@ -1454,10 +1455,10 @@ body { background: var(--bg); }
 /* 帮助中心 / 帮助模式 */
 .help-btn {
   font-size: 16px; font-weight: 700; color: var(--text-2);
-  width: 30px; height: 28px; line-height: 1;
+  width: var(--btn-size, 30px); height: var(--btn-size, 30px); line-height: 1;
   border: 1px solid transparent;
 }
-.help-btn .icon-svg { width: 18px; height: 18px; }
+.help-btn .icon-svg { display: block; width: 17px; height: 17px; }
 .help-btn:hover { background: var(--surface-2); color: var(--text); }
 .help-btn.on { background: transparent; color: #d93a3f; border-color: rgba(217,58,63,.35); box-shadow: inset 0 0 0 1px rgba(217,58,63,.08); }
 .help-mode-bar {
@@ -1748,7 +1749,7 @@ body { background: var(--bg); }
 .agent-compose button.agent-stop { color: #b42318; }
 .agent-compose button:disabled { opacity: .45; cursor: default; }
 /* AI 顶栏按钮 */
-.agent-btn { font-size: 11px; font-weight: 700; color: #5b5bd6; }
+.agent-btn { width: var(--btn-size, 30px); height: var(--btn-size, 30px); padding: 0 !important; font-size: 10.5px; line-height: 1; font-weight: 800; letter-spacing: -.02em; color: #5b5bd6; align-items: center; justify-content: center; }
 .agent-btn.on { background: #5b5bd6; color: #fff; border-color: #5b5bd6; }
 .large-file-open { border: 1px solid #b8cef7 !important; background: #fff !important; color: #1f57e8 !important; border-radius: 5px; padding: 2px 7px !important; font-size: 10.5px; cursor: pointer; white-space: nowrap; }
 .dq-direct-hint { background: #fffaf0; border: 1px solid #f3dfb5; border-radius: 6px; padding: 6px 9px; color: #8a4b00; margin-top: 10px; }
@@ -1765,7 +1766,7 @@ body { background: var(--bg); }
 .native-bar button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
 .native-bar button:disabled { opacity: .5; }
 .native-meta { font-size: 10px; color: var(--text-3); white-space: nowrap; }
-.native-btn { font-size: 10.5px; font-weight: 700; color: #0f766e; }
+.native-btn { width: auto; min-width: var(--btn-size, 30px); padding: 0 7px !important; font-size: 10.5px; font-weight: 700; color: #0f766e; }
 /* 打开/解析中的等待层 */
 .opening-overlay {
   position: fixed; inset: 0; z-index: 2600;
