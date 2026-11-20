@@ -4142,6 +4142,10 @@ export default function App() {
       if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
       if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
       const shSum = sheetByName(args.sheet);
+      if (args.range && shSum) {
+        const t0 = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        shSum.setActiveRange?.(shSum.getRange(t0.bounds.r1, t0.bounds.c1, t0.bounds.r2 - t0.bounds.r1 + 1, t0.bounds.c2 - t0.bounds.c1 + 1));
+      }
       const metaSum = getMeta();
       const smSum = metaSum?.sheets.find((x) => x.name === shSum?.getSheetName?.()) ?? null;
       const colsSum = smSum?.primary?.columns ?? [];
@@ -4530,6 +4534,10 @@ export default function App() {
       if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
       // 字段解析：列名/列字母 → 绝对列号 → 相对选区列号；数字兼容 0 基相对
       const shSum = sheetByName(args.sheet);
+      if (args.range && shSum) {
+        const t0 = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        shSum.setActiveRange?.(shSum.getRange(t0.bounds.r1, t0.bounds.c1, t0.bounds.r2 - t0.bounds.r1 + 1, t0.bounds.c2 - t0.bounds.c1 + 1));
+      }
       const metaSum = getMeta();
       const smSum = metaSum?.sheets.find((x) => x.name === shSum?.getSheetName?.()) ?? null;
       const colsSum = smSum?.primary?.columns ?? [];

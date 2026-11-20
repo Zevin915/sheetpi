@@ -107,6 +107,9 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   const unit = cfg.unit ?? "yuan";
   const decimals = Math.max(0, Math.min(6, cfg.decimals ?? 2));
   const split = !!cfg.split && values.length > 1;
+  // 同一字段出现多次不同聚合时，表头加聚合后缀区分（如“金额（求和）/金额（计数）”）
+  const fieldAggCount = new Map<number, number>();
+  for (const v of values) fieldAggCount.set(v.field, (fieldAggCount.get(v.field) ?? 0) + 1);
   for (const v of values) {
     if (v.agg !== "count" && v.field < 0) throw new Error("该聚合方式需要选择值字段");
   }
@@ -210,15 +213,20 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     rowFields.forEach((f, i) => { grid[0][i] = String(headers[f] ?? `字段${i + 1}`); });
     const fieldShort = (spec: ValueSpec) =>
       spec.field >= 0 ? String(headers[spec.field] ?? "") : (spec.agg === "count" ? "计数" : "值");
+    const fieldLabel = (spec: ValueSpec) => {
+      const h = fieldShort(spec);
+      const dup = (fieldAggCount.get(spec.field) ?? 0) > 1;
+      return dup ? `${h}（${AGG_LABEL[spec.agg]}）` : h;
+    };
     let c = R;
     if (hasCol) {
       for (let j = 0; j < colKeys.length; j++) {
         const ck = colKeys[j].map(displayKey).join(" / ");
-        for (const spec of specs) grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldShort(spec)}` : ck;
+        for (const spec of specs) grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldLabel(spec)}` : ck;
       }
       if (totalCol) grid[0][c++] = "总计";
     } else {
-      for (const spec of specs) grid[0][c++] = fieldShort(spec);
+      for (const spec of specs) grid[0][c++] = fieldLabel(spec);
     }
     rowKeys.forEach((combo, i) => combo.forEach((v, f) => { grid[i + 1][f] = displayKey(v); }));
     grid[height - 1][0] = "总计";
