@@ -121,6 +121,7 @@ export function AgentSidebar(props: Props) {
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [pendingAsk, setPendingAsk] = useState<{ question: string; options: string[] } | null>(null);
+  const [refChips, setRefChips] = useState<string[]>([]);
   const [ctx, setCtx] = useState<AgentContextInfo | null>(null);
   const [convId, setConvId] = useState("");
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
@@ -725,6 +726,11 @@ export function AgentSidebar(props: Props) {
 
       {error && <div className="agent-error">{error}</div>}
 
+      {refChips.length > 0 && (
+        <div className="agent-ref-chips">
+          {refChips.map((c, i) => <span key={i} className="agent-ref-chip">{c}</span>)}
+        </div>
+      )}
       <div className="agent-composer">
         <div className="agent-quick">
           {quick.slice(0, 3).map((q) => (
@@ -744,9 +750,19 @@ export function AgentSidebar(props: Props) {
           <div className="agent-input-row">
             <span className="agent-input-hint">⌘J 聚焦 · 焦点跟随当前工作表</span>
             <span className="grow" />
-            {busy
-              ? <button className="agent-btn" onClick={() => abortRef.current?.abort()}>停止</button>
-              : <button className="agent-btn primary" onClick={() => void send()} disabled={!input.trim()}>发送</button>}
+            <>
+              <button className="agent-btn" title="插入当前选区引用（#表!区域）" onClick={() => {
+                try {
+                  const c = getContext();
+                  const token = `#${c.sheetName}!${c.range}`;
+                  setInput((v) => (v ? v + " " : "") + token);
+                  setRefChips((v) => [...v, `[引用区域] ${c.sheetName}!${c.range}`]);
+                } catch { /* ignore */ }
+              }}>引用选区</button>
+              {busy
+                ? <button className="agent-btn" onClick={() => abortRef.current?.abort()}>停止</button>
+                : <button className="agent-btn primary" onClick={() => void send()} disabled={!input.trim()}>发送</button>}
+            </>
           </div>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { IconPlus, IconTrash, IconSparkles, IconCheck } from "@tabler/icons-react";
 import { deepseekComplete } from "./agent";
 import { deleteSkill, saveSkills, toggleSkill, upsertSkill, type Skill } from "./skillStore";
@@ -17,6 +17,48 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
   const [draft, setDraft] = useState<{ name: string; summary: string; body: string } | null>(null);
   const [suggest, setSuggest] = useState("");
   const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  function exportSkills() {
+    const blob = new Blob([JSON.stringify(skills, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "sheetx-skills.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  function importSkills(file: File | null) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const arr = JSON.parse(String(reader.result));
+        if (!Array.isArray(arr)) throw new Error("格式不对");
+        const now = Date.now();
+        const next = [...skills];
+        for (const s of arr) {
+          if (!s || !s.name) continue;
+          next.push({
+            id: `sk-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            name: String(s.name),
+            summary: String(s.summary ?? ""),
+            body: String(s.body ?? ""),
+            enabled: false,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+        saveSkills(next);
+        onChange(next);
+      } catch (e: any) {
+        setSuggest(`导入失败：${e?.message ?? e}`);
+      }
+    };
+    reader.readAsText(file);
+  }
 
   const editing = draft ?? (active ? { name: active.name, summary: active.summary, body: active.body } : { name: "", summary: "", body: "" });
   const isNew = !active && !draft;
@@ -89,6 +131,10 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
           <div className="skill-title">技能中心</div>
           <div className="skill-head-actions">
             <button className="skill-btn" onClick={startNew}><IconPlus size={14} stroke={1.8} /> 新建</button>
+            <button className="skill-btn" onClick={exportSkills}>导出</button>
+            <button className="skill-btn" onClick={() => fileRef.current?.click()}>导入</button>
+            <input ref={fileRef} type="file" accept="application/json" style={{ display: "none" }}
+              onChange={(e) => { importSkills(e.target.files?.[0] ?? null); e.target.value = ""; }} />
             <button className="skill-btn" onClick={onClose}>关闭</button>
           </div>
         </div>

@@ -54,6 +54,10 @@ export const TASKS: TaskDef[] = [
   { id: "animate-list", label: "列出动画", description: "列出当前工作簿的动画浮层（id/title/kind）。", params: "无", examples: ["现在有哪些动画"], risk: "read" },
   { id: "animate-delete", label: "删除动画", description: "按 id 删除动画浮层（不可撤销）。", params: "id 必填", examples: ["删掉正弦动画"], risk: "danger" },
   { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表（id/title/kind/range）。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
+  { id: "view", label: "视图设置", description: "缩放/主题/极简：action=zoom（ratio 0.4–2.5）、theme（light|dark）、minimal（true|false）。", params: "action=zoom|theme|minimal ratio? theme? minimal?", examples: ["放大到 150%"], risk: "write" },
+  { id: "conditional-format", label: "条件格式", description: "给数值区域上色阶：action=highRed（越大越红）、highGreen（越小越红）、clear（清除底色）。", params: "action=highRed|highGreen|clear range? sheet?", examples: ["金额列越大越红"], risk: "write" },
+  { id: "toc-create", label: "生成目录", description: "生成“目录”工作表：列出所有工作表、数据行列、可见状态，点击“打开”跳转；目录放在最前。", params: "无", examples: ["生成工作表目录"], risk: "write" },
+  { id: "chart-update", label: "更新图表", description: "修改图表标题/图例位置/数据标签/配色/副标题（不重建图表）。", params: "id? title? legend? dataLabels? palette? subtitle?", examples: ["把图表标题改成月度趋势"], risk: "write" },
   { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
 
   // 危险

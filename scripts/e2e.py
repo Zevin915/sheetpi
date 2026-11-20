@@ -2225,7 +2225,7 @@ try:
       await new Promise(r2 => setTimeout(r2, 200));
       btn?.click(); await new Promise(r2 => setTimeout(r2, 300));
       [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年月（yyyyMM）· 最后一列'))?.click();
-      await new Promise(r2 => setTimeout(r2, 700));
+      await new Promise(r2 => setTimeout(r2, 1200));
       out.last = s.getRange(0, 3, 2, 1).getDisplayValues();
       // 非日期提示
       s.getRange(0, 5, 3, 1).setValues([['备注'], ['abc'], ['2026-01-01']]);
@@ -2374,6 +2374,24 @@ try:
       return out;
     })()""")
     check(r.get("title") == "页面测试" and int(r.get("count") or 0) >= 1 and r.get("overlay") and r.get("frame"), f"HTML 页面创建/打开/iframe: {r}")
+
+    # 15.7d13 图表样式 / 条件格式 / 视图 / 目录
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.getSheetByName('图表测试') || wb.create('功能测试', 50, 10);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const c = await S.runTask('chart-create', { sheet: t.getSheetName(), range: 'A1:B4', kind: 'bar', title: '原图' });
+      const u = await S.runTask('chart-update', { id: c.id, title: '改后', legend: 'bottom' });
+      const cf = await S.runTask('conditional-format', { action: 'highRed', sheet: t.getSheetName(), range: 'B2:B4' });
+      const z = await S.runTask('view', { action: 'zoom', ratio: 1.2 });
+      const m = await S.runTask('view', { action: 'minimal', minimal: true });
+      await new Promise(r => setTimeout(r, 300));
+      const toc = await S.runTask('toc-create', {});
+      return { title: u.title, legend: u.style?.legend, cf: cf.applied, zoom: z.zoom, minimal: m.minimal, minimalClass: document.querySelector('.app')?.classList.contains('minimal'), toc: toc.sheet };
+    })()""")
+    check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})

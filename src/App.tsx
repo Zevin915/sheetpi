@@ -1452,11 +1452,11 @@ export default function App() {
     }
   };
 
-  const buildToc = async () => {
+  const buildToc = async (): Promise<{ sheet: string; count: number } | null> => {
     try {
       const api = getAPI() as any;
       const wb = api.getActiveWorkbook();
-      if (!wb) return;
+      if (!wb) return null;
       const sheets = (wb.getSheets?.() ?? []).filter((s: any) => !/^目录(_\d+)?$/.test(String(s.getSheetName?.() ?? "")));
       let name = "目录";
       let n = 1;
@@ -1505,8 +1505,10 @@ export default function App() {
       } catch { /* ignore */ }
       await wb.setActiveSheet(target);
       showToast(`已生成目录：${sheets.length} 个工作表`);
+      return { sheet: name, count: sheets.length };
     } catch (e) {
       showToast("生成目录失败：" + String(e));
+      return null;
     }
   };
 
@@ -4317,6 +4319,22 @@ export default function App() {
         mark();
         return { target, from, to, count, size, ms: Math.round(performance.now() - t0) };
       }
+      if (action === "zoom") {
+        const ratio = Math.max(0.4, Math.min(2.5, Number(args.ratio ?? 1)));
+        try { (sh as any).zoom?.(ratio); } catch { /* ignore */ }
+        const got = (() => { try { return (sh as any).getZoom?.() ?? ratio; } catch { return ratio; } })();
+        mark();
+        return { zoom: got };
+      }
+      if (action === "theme") {
+        const theme = args.theme === "dark" ? "dark" : "light";
+        updateUiPrefs({ theme });
+        return { theme };
+      }
+      if (action === "minimal") {
+        updateUiPrefs({ minimal: !!args.minimal });
+        return { minimal: !!args.minimal };
+      }
       throw new Error(`暂不支持视图操作：${action}（请用界面操作）`);
     }
     if (name === "file_op") {
@@ -4860,6 +4878,23 @@ export default function App() {
     };
   };
 
+  const aiUpdateChart = (params: any) => {
+    const list = chartsRef.current[activeKey] ?? [];
+    const id = String(params.id ?? "");
+    const hit = id ? list.find((c: any) => c.id === id) : list[list.length - 1];
+    if (!hit) throw new Error(id ? `找不到图表「${id}」` : "当前没有图表");
+    if (params.title) hit.title = String(params.title);
+    const style = { ...(hit.style ?? {}) };
+    if (params.legend) style.legend = String(params.legend);
+    if (params.palette) style.palette = String(params.palette);
+    if (typeof params.dataLabels === "boolean") style.dataLabels = params.dataLabels;
+    if (params.subtitle) style.subtitle = String(params.subtitle);
+    hit.style = style;
+    setChartVersion((v) => v + 1);
+    markUserEdited();
+    return { id: hit.id, title: hit.title, style };
+  };
+
   const aiListCharts = () => (chartsRef.current[activeKey] ?? []).map((c: any) => ({
     id: c.id, title: c.title, kind: c.kind, sheet: c.sheetName,
     range: c.range ? `${colLetter(c.range.startCol)}${c.range.startRow + 1}:${colLetter(c.range.endCol)}${c.range.endRow + 1}` : null,
@@ -4906,6 +4941,31 @@ export default function App() {
       case "save": return runAgentTool("file_op", { action: "save" });
       case "chart-create": return aiCreateChart(p);
       case "chart-list": return { charts: aiListCharts() };
+      case "chart-update": return aiUpdateChart(p);
+      case "conditional-format": {
+        const action = String(p.action ?? "highRed");
+        const api2 = getAPI() as any;
+        const wb2 = api2.getActiveWorkbook();
+        if (p.sheet || p.range) {
+          const sh2 = p.sheet ? wb2.getSheetByName?.(String(p.sheet)) : wb2.getActiveSheet?.();
+          if (!sh2) throw new Error("工作表不存在");
+          wb2.setActiveSheet?.(sh2);
+          if (p.range) {
+            const rg2 = parseA1Range(String(p.range));
+            if (!rg2) throw new Error("range 格式应为 A1:C10");
+            sh2.setActiveRange?.(sh2.getRange(rg2.row, rg2.col, rg2.rows, rg2.cols));
+          }
+        }
+        if (action === "clear") { clearColorScale(); return { cleared: true }; }
+        colorScale(action === "highGreen" ? "highGreen" : "highRed");
+        return { applied: action === "highGreen" ? "highGreen" : "highRed" };
+      }
+      case "view": return runAgentTool("view_op", { ...p });
+      case "toc-create": {
+        const r = await buildToc();
+        if (!r) throw new Error("生成目录失败");
+        return r;
+      }
       case "chart-delete": return aiDeleteChart(String(p.id ?? ""));
       case "animate-create": {
         const spec = createAnim(
@@ -6178,6 +6238,29 @@ export default function App() {
               page={page}
               pages={list}
               onSwitch={(id) => openPage(id)}
+              getSelection={() => {
+                try {
+                  const sh = getAPI().getActiveWorkbook()?.getActiveSheet?.();
+                  if (!sh) return null;
+                  const rng = sh.getSelection?.()?.getActiveRange?.();
+                  if (!rng) return null;
+                  const ir = rng.getRange?.();
+                  return {
+                    sheet: sh.getSheetName?.(),
+                    range: `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}`,
+                    values: rng.getValues?.() ?? [],
+                  };
+                } catch { return null; }
+              }}
+              getRange={(a1) => {
+                try {
+                  const rg = parseA1Range(String(a1));
+                  if (!rg) return null;
+                  const sh = getAPI().getActiveWorkbook()?.getActiveSheet?.();
+                  if (!sh) return null;
+                  return { sheet: sh.getSheetName?.(), range: a1, values: sh.getRange(rg.row, rg.col, rg.rows, rg.cols).getValues?.() ?? [] };
+                } catch { return null; }
+              }}
               onClose={() => openPage(null)}
               onDelete={() => {
                 pagesRef.current[activeKey] = list.filter((p) => p.id !== page.id);

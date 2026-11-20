@@ -1317,7 +1317,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 |---|---|---|
 | P0 | `animate` 任务 + 动画浮层（sine/ellipse/orbit） | ✅ 已实现 |
 | P1 | 页面 tab + iframe + `page-create/list/open/delete` + 快照 | ✅ 已实现 |
-| P2 | 页面与表格数据桥（postMessage，只读优先）+ 导出 | 待做 |
+| P2 | 页面与表格数据桥（postMessage，只读优先）+ 导出 | ✅ 只读桥 + 导出 HTML 已实现 |
 | P3 | 预置 p5/Three 等库 | 待做 |
 
 ### 33.4 P1 实现（2026-11-20）
@@ -1354,3 +1354,21 @@ task(resize, { target: "col", range: "all", size: 60 })
 | Markdown 渲染与复制 | §27 |
 | 任务制（模型只选任务） | §26 |
 | 批量 resize 的 Univer 坑 | §32.3 |
+
+## 35. 本轮补齐能力（2026-11-21）
+
+| 能力 | 任务/入口 | 状态 |
+|---|---|---|
+| 页面数据桥 | 页面 postMessage `sheetx:getSelection` / `sheetx:getRange` → 宿主只读返回 | ✅ |
+| 页面导出 | PageOverlay「导出 HTML」 | ✅ |
+| 图表样式 | `task(chart-update,{id?,title,legend,dataLabels,palette})` | ✅ |
+| 一键目录 | `task(toc-create)` | ✅ |
+| 条件格式 | `task(conditional-format,{action:highRed|highGreen|clear,range})` | ✅ |
+| 视图 | `task(view,{action:zoom|theme|minimal,...})` | ✅ |
+| 引用 chip | 输入 `/ @ #` 实时显示 chips；「引用选区」按钮插入 `#表!区域` | ✅ |
+| 技能导入导出 | 技能中心「导出/导入」JSON | ✅ |
+
+说明：
+- 页面数据桥只读（不写回），页面需自行 `parent.postMessage({type:"sheetx:getSelection"})`；宿主回复 `sheetx:selection`。
+- 粘贴 Excel 区域坐标识别未做（剪贴板无标准坐标），当前用 `#表!区域` 文本或「引用选区」。
+- e2e 305 全绿。
