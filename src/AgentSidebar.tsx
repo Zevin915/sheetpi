@@ -416,6 +416,23 @@ export function AgentSidebar(props: Props) {
     }
   }
 
+  async function clearConversation() {
+    if (busy) return;
+    if (!window.confirm("清除当前对话？消息与模型历史都会删除，不可恢复。")) return;
+    if (convId) await deleteConversation(convId);
+    const id = crypto.randomUUID();
+    setConvId(id);
+    createdRef.current = Date.now();
+    setMessages([]);
+    historyRef.current = [];
+    imageRef.current = [];
+    setPending(null);
+    setPendingAsk(null);
+    setCompactInfo(null);
+    setError("");
+    setConversations((prev) => prev.filter((c) => c.id !== convId));
+  }
+
   function estimateTokens(msgs: AgentChatMessage[]): number {
     return msgs.reduce((n, m) => n + Math.ceil(String(m.content ?? "").length / 1.6) + 24, 0);
   }
@@ -668,7 +685,8 @@ export function AgentSidebar(props: Props) {
           <div className="agent-usage-bar"><i className={usage.pct >= 65 ? "hot" : usage.pct >= 50 ? "warm" : ""} style={{ width: `${usage.pct}%` }} /></div>
           <span>{usage.pct.toFixed(1)}%</span>
         </div>
-        <button className="agent-status-compact" onClick={() => void compactHistory(true)} disabled={busy} title="手动压缩历史：摘要旧消息，保留最近 10 条">压缩</button>
+        <button className="agent-status-icon" onClick={() => void compactHistory(true)} disabled={busy} title="压缩历史：摘要旧消息，保留最近 10 条">🗜</button>
+        <button className="agent-status-icon" onClick={() => void clearConversation()} disabled={busy} title="清除当前对话：删除消息与模型历史（不可恢复）">🗑</button>
       </div>
     </aside>
   );

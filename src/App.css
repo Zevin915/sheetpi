@@ -2098,3 +2098,8 @@ body.meta-open .nav-ball { right: 432px; }
 .md-code { border: 1px solid var(--border); border-radius: 8px; margin: 6px 0; overflow: hidden; background: var(--surface-2); }
 .md-code-bar { display: flex; align-items: center; justify-content: space-between; padding: 3px 6px; border-bottom: 1px solid var(--border); font-size: 9.5px; color: var(--text-3); }
 .md-code pre { margin: 0; padding: 7px 8px; overflow-x: auto; font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; line-height: 1.55; color: var(--text-2); }
+
+/* 状态栏图标按钮（压缩/清除） */
+.agent-status-icon { border: 1px solid var(--border); background: var(--surface); border-radius: 5px; padding: 1px 5px; font-size: 10px; line-height: 16px; cursor: pointer; color: var(--text-2); }
+.agent-status-icon:hover { border-color: var(--brand); color: var(--brand-strong); }
+.agent-status-icon:disabled { opacity: .45; cursor: default; }
