@@ -651,7 +651,7 @@ export function AgentSidebar(props: Props) {
         {pendingAsk && (
           <div className="agent-confirm">
             <div className="agent-confirm-head">{pendingAsk.question}</div>
-            <div className="agent-confirm-actions" style={{ flexWrap: "wrap" }}>
+            <div className="agent-ask-options">
               {pendingAsk.options.map((o) => (
                 <button key={o} className="agent-btn" onClick={() => answerAsk(o)}>{o}</button>
               ))}

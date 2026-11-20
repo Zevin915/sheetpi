@@ -2107,3 +2107,8 @@ body.meta-open .nav-ball { right: 432px; }
 /* 数字输入（轮数/保留条数） */
 .num-input { width: 52px; height: 24px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-2); font-size: 11px; padding: 0 6px; text-align: center; margin-left: 4px; }
 .num-input:focus { outline: none; border-color: var(--brand); }
+
+/* ask_user 选项：一行一个，长文本正常换行 */
+.agent-ask-options { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.agent-ask-options .agent-btn { width: 100%; text-align: left; white-space: normal; line-height: 1.5; padding: 7px 10px; height: auto; border: 1px solid var(--border); background: var(--surface); }
+.agent-ask-options .agent-btn:hover { border-color: var(--brand); background: var(--surface-2); }
