@@ -120,6 +120,33 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           </label>
           <span className="pref-note">默认关闭；大表仍受单次 5000 格上限约束，避免一次传输过多数据。</span>
         </div>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={prefs.autoCompact} onChange={(e) => onChange({ autoCompact: e.target.checked })} />
+            自动压缩历史（保留最近 6 条 + 摘要）
+          </label>
+          <span className="pref-note">达到上下文占比时压缩，压缩后重新注入系统提示词与当前时间。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">压缩阈值</span>
+          <div className="seg">
+            {[50, 65, 80].map((p) => (
+              <button key={p} className={"seg-btn" + (prefs.compactPercent === p ? " on" : "")}
+                onClick={() => onChange({ compactPercent: p })}>{p}%</button>
+            ))}
+          </div>
+          <span className="pref-note">按 1M 上下文估算；默认 65%。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">摘要长度</span>
+          <div className="seg">
+            {[3000, 5000, 8000].map((n) => (
+              <button key={n} className={"seg-btn" + (prefs.summaryMaxChars === n ? " on" : "")}
+                onClick={() => onChange({ summaryMaxChars: n })}>{n} 字</button>
+            ))}
+          </div>
+          <span className="pref-note">压缩后摘要的字数上限；3000 字能保留主要操作链，长任务可选 8000。</span>
+        </div>
       </div>
 
       <div className="settings-group">

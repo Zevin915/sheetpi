@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { AGENT_DESTRUCTIVE, deepseekChatStream, type AgentChatMessage } from "./agent";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AGENT_DESTRUCTIVE, deepseekChatStream, deepseekSummarize, type AgentChatMessage } from "./agent";
+import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 
@@ -22,6 +23,9 @@ interface Props {
   onOpenSettings: () => void;
   model: string;
   mode: AgentConfirmMode;
+  autoCompact: boolean;
+  compactPercent: number;
+  summaryMaxChars: number;
   runTool: (name: string, args: any) => Promise<any>;
   locateTool: (name: string, args: any) => void;
   getContext: () => AgentContextInfo;
@@ -43,14 +47,19 @@ interface PendingConfirm {
 const READ_ONLY = new Set(["get_context", "read_range", "select_range", "switch_sheet"]);
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
+  const { apiKey, model, mode, autoCompact, compactPercent, summaryMaxChars, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [ctx, setCtx] = useState<AgentContextInfo | null>(null);
+  const [convId, setConvId] = useState("");
+  const [conversations, setConversations] = useState<StoredConversation[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [compactInfo, setCompactInfo] = useState<{ summaryChars: number; kept: number } | null>(null);
   const historyRef = useRef<AgentChatMessage[]>([]);
+  const createdRef = useRef(Date.now());
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
   const seqRef = useRef(1);
@@ -58,6 +67,19 @@ export function AgentSidebar(props: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const nextId = () => seqRef.current++;
+
+  const manualText = useMemo(() => buildAiManual(prefsSummary, customInstructions), [prefsSummary, customInstructions]);
+  const usage = useMemo(() => {
+    const sys = Math.ceil(manualText.length / 1.6);
+    const hist = historyRef.current.reduce((n, m) => n + Math.ceil(String(m.content ?? "").length / 1.6) + 24, 0);
+    const total = sys + hist;
+    return { pct: Math.min(100, (total / 1_000_000) * 100), sysK: Math.round(sys / 1000), histK: Math.round(hist / 1000) };
+  }, [manualText, messages]);
+  const currentTitle = useMemo(() => {
+    const c = conversations.find((x) => x.id === convId);
+    const firstUser = messages.find((m) => m.kind === "user") as any;
+    return c?.title || String(firstUser?.text ?? "").slice(0, 20) || "当前对话";
+  }, [conversations, convId, messages]);
 
   useEffect(() => {
     const tick = () => {
@@ -67,6 +89,51 @@ export function AgentSidebar(props: Props) {
     const t = window.setInterval(tick, 600);
     return () => window.clearInterval(t);
   }, [getContext]);
+
+  // 加载最近未归档会话
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const list = await listConversations();
+        if (!alive) return;
+        setConversations(list);
+        const recent = list.find((c) => !c.archived);
+        if (recent) {
+          setConvId(recent.id);
+          setMessages((recent.messages ?? []) as UIMessage[]);
+          historyRef.current = (recent.history ?? []) as AgentChatMessage[];
+          createdRef.current = recent.createdAt;
+          seqRef.current = Math.max(1, ...(recent.messages ?? []).map((m: any) => Number(m?.id) || 0)) + 1;
+        } else {
+          setConvId(crypto.randomUUID());
+          createdRef.current = Date.now();
+        }
+      } catch { /* ignore */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  // 自动保存对话（debounce）
+  useEffect(() => {
+    if (!convId || !messages.length) return;
+    const t = window.setTimeout(() => {
+      const firstUser = messages.find((m) => m.kind === "user") as any;
+      const title = String(firstUser?.text ?? "").slice(0, 24) || "未命名对话";
+      const conv: StoredConversation = {
+        id: convId,
+        title,
+        createdAt: createdRef.current,
+        updatedAt: Date.now(),
+        archived: false,
+        messages,
+        history: historyRef.current,
+      };
+      void putConversation(conv);
+      setConversations((prev) => [conv, ...prev.filter((c) => c.id !== convId)]);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [messages, convId]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
@@ -125,6 +192,9 @@ export function AgentSidebar(props: Props) {
     setError("");
     setBusy(true);
     abortRef.current = new AbortController();
+    if (autoCompact && historyRef.current.length > 8 && estimateTokens(historyRef.current) > 1_000_000 * (compactPercent / 100)) {
+      await compactHistory();
+    }
     add({ id: nextId(), kind: "user", text });
     // L2 动态上下文：放在本轮 user 末尾，保持 system 前缀稳定（缓存友好）
     const env = (() => {
@@ -132,7 +202,10 @@ export function AgentSidebar(props: Props) {
         const c = getContext();
         const fields = c.fields.length ? `；字段=${c.fields.join("、")}` : "";
         const pref = prefsSummary ? `；偏好=${prefsSummary}` : "";
-        return `\n\n[环境] 焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${pref}`;
+        const d = new Date();
+        const pad = (n: number) => String(n).padStart(2, "0");
+        const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        return `\n\n[环境] 时间=${stamp}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
     let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
@@ -210,13 +283,88 @@ export function AgentSidebar(props: Props) {
     }
   }
 
-  function reset() {
+  function estimateTokens(msgs: AgentChatMessage[]): number {
+    return msgs.reduce((n, m) => n + Math.ceil(String(m.content ?? "").length / 1.6) + 24, 0);
+  }
+
+  async function newConversation() {
+    if (convId) {
+      const firstUser = messages.find((m) => m.kind === "user") as any;
+      void putConversation({
+        id: convId,
+        title: String(firstUser?.text ?? "").slice(0, 24) || "未命名对话",
+        createdAt: createdRef.current,
+        updatedAt: Date.now(),
+        archived: true,
+        messages,
+        history: historyRef.current,
+      });
+    }
+    const id = crypto.randomUUID();
+    setConvId(id);
+    createdRef.current = Date.now();
     setMessages([]);
     historyRef.current = [];
     setError("");
     setPending(null);
-    confirmRef.current?.(false);
-    confirmRef.current = null;
+    setHistoryOpen(false);
+  }
+
+  async function loadConv(id: string) {
+    const c = await getConversation(id);
+    if (!c) return;
+    setConvId(id);
+    createdRef.current = c.createdAt;
+    setMessages((c.messages ?? []) as UIMessage[]);
+    historyRef.current = (c.history ?? []) as AgentChatMessage[];
+    seqRef.current = Math.max(1, ...(c.messages ?? []).map((m: any) => Number(m?.id) || 0)) + 1;
+    setHistoryOpen(false);
+  }
+
+  async function removeConv(id: string) {
+    await deleteConversation(id);
+    setConversations((prev) => prev.filter((c) => c.id !== id));
+    if (id === convId) {
+      const id2 = crypto.randomUUID();
+      setConvId(id2);
+      createdRef.current = Date.now();
+      setMessages([]);
+      historyRef.current = [];
+    }
+  }
+
+  async function compactHistory(manual = false): Promise<boolean> {
+    const hasMock = !!(window as any).__SHEETX__?.summarizeMock;
+    if (!apiKey.trim() && !hasMock) {
+      if (manual) setError("未连接：无法生成摘要");
+      return false;
+    }
+    if (historyRef.current.length < (manual ? 4 : 6)) {
+      if (manual) setError("历史太短，不需要压缩");
+      return false;
+    }
+    if (manual && !window.confirm(`压缩会把较早消息摘要成一段（≤${summaryMaxChars} 字），模型之后只看到摘要和最近 10 条；界面记录仍保留。继续？`)) return false;
+    add({ id: nextId(), kind: "status", text: manual ? "正在压缩历史…" : "上下文接近上限，正在压缩历史…" });
+    const text = historyRef.current.map((m) => `${m.role}: ${String(m.content ?? "").slice(0, 1200)}`).join("\n").slice(-120000);
+    try {
+      const summarize = (window as any).__SHEETX__?.summarizeMock ?? deepseekSummarize;
+      const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars })).trim();
+      if (!summary) throw new Error("摘要为空");
+      const finalSummary = summary.slice(0, summaryMaxChars);
+      const keep = historyRef.current.slice(-10);
+      historyRef.current = [
+        { role: "user", content: `[历史摘要]\n${finalSummary}` },
+        { role: "assistant", content: "已压缩历史，继续。" },
+        ...keep,
+      ];
+      setCompactInfo({ summaryChars: finalSummary.length, kept: keep.length });
+      add({ id: nextId(), kind: "status", text: `已压缩历史：摘要 ${finalSummary.length} 字，保留最近 ${keep.length} 条；系统提示词、当前时间已重新注入。` });
+      logEvent({ type: "ai.compact", actor: "ai", action: manual ? "手动压缩" : "自动压缩", detail: `chars=${text.length} summary=${finalSummary.length}` });
+      return true;
+    } catch (e: any) {
+      add({ id: nextId(), kind: "status", text: `压缩失败：${e?.message ?? e}` });
+      return false;
+    }
   }
 
   const quick = [
@@ -235,7 +383,8 @@ export function AgentSidebar(props: Props) {
           <div className="agent-sub">{connected ? "已连接 DeepSeek API" : "未连接 · 设置 → 智能"}</div>
         </div>
         <div className="agent-head-actions">
-          <button className="agent-icon-btn" title="新对话" onClick={reset}>⊕</button>
+          <button className="agent-icon-btn" title="历史对话" onClick={() => setHistoryOpen((v) => !v)}>☰</button>
+          <button className="agent-icon-btn" title="新对话" onClick={() => void newConversation()}>⊕</button>
           <button className="agent-icon-btn" title="关闭" onClick={onClose}>×</button>
         </div>
       </div>
@@ -248,6 +397,25 @@ export function AgentSidebar(props: Props) {
         <span className="agent-ctx-meta">{ctx ? `${ctx.rows} 行 × ${ctx.cols} 列` : ""}</span>
         <button className="agent-ctx-refresh" title="刷新上下文" onClick={() => setCtx(getContext())}>⟳</button>
       </div>
+
+      {historyOpen && (
+        <div className="agent-conv-drawer">
+          <div className="agent-conv-head">
+            <span>对话记录</span>
+            <button onClick={() => void newConversation()}>新建</button>
+          </div>
+          {!conversations.length && <div className="agent-conv-empty">还没有保存的对话</div>}
+          {conversations.map((c) => (
+            <div key={c.id} className={"agent-conv-item" + (c.id === convId ? " on" : "")} onClick={() => void loadConv(c.id)}>
+              <div className="agent-conv-main">
+                <div className="agent-conv-title">{c.title || "未命名对话"}</div>
+                <div className="agent-conv-meta">{new Date(c.updatedAt).toLocaleString("zh-CN", { hour12: false })} · {(c.messages ?? []).length} 条</div>
+              </div>
+              <button className="agent-conv-del" onClick={(e) => { e.stopPropagation(); void removeConv(c.id); }}>删</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="agent-messages" ref={scrollRef}>
         {!messages.length && !busy && (
@@ -336,6 +504,18 @@ export function AgentSidebar(props: Props) {
               : <button className="agent-btn primary" onClick={() => void send()} disabled={!input.trim()}>发送</button>}
           </div>
         </div>
+      </div>
+
+      <div className="agent-statusbar">
+        <button className="agent-status-conv" onClick={() => setHistoryOpen((v) => !v)} title={`${conversations.length} 个对话；点击切换`}>
+          🗂 {currentTitle}
+        </button>
+        <div className="agent-status-usage"
+          title={`上下文用量：系统提示约 ${usage.sysK}k tokens，历史约 ${usage.histK}k（按 1M 估算）${compactInfo ? `；上次压缩：摘要 ${compactInfo.summaryChars} 字，保留 ${compactInfo.kept} 条` : ""}`}>
+          <div className="agent-usage-bar"><i className={usage.pct >= 65 ? "hot" : usage.pct >= 50 ? "warm" : ""} style={{ width: `${usage.pct}%` }} /></div>
+          <span>{usage.pct.toFixed(1)}%</span>
+        </div>
+        <button className="agent-status-compact" onClick={() => void compactHistory(true)} disabled={busy} title="手动压缩历史：摘要旧消息，保留最近 10 条">压缩</button>
       </div>
     </aside>
   );

@@ -29,6 +29,12 @@ export interface AiPrefs {
   allowWholeSheet: boolean;
   /** 关闭侧栏后是否保留对话（sessionStorage） */
   keepHistory: boolean;
+  /** 自动压缩历史（达到阈值时摘要旧消息） */
+  autoCompact: boolean;
+  /** 压缩阈值：上下文窗口百分比 */
+  compactPercent: number;
+  /** 压缩摘要字数上限 */
+  summaryMaxChars: number;
   /** 用户追加指令，拼进系统提示词（≤500 字） */
   customInstructions: string;
 }
@@ -48,6 +54,9 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   contextScope: "selection",
   allowWholeSheet: false,
   keepHistory: true,
+  autoCompact: true,
+  compactPercent: 65,
+  summaryMaxChars: 3000,
   customInstructions: "",
 };
 

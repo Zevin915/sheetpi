@@ -2019,3 +2019,36 @@ body.meta-open .nav-ball { right: 432px; }
 .agent-empty-connect { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; font-size: 11px; color: #b42318; background: #fff1f0; border: 1px solid #f5c2c0; border-radius: 8px; padding: 8px 10px; line-height: 1.6; }
 .agent-connect-btn { border: 1px solid #f0b8b4; background: #fff; color: #b42318; border-radius: 7px; padding: 4px 9px; font-size: 11px; cursor: pointer; }
 .agent-connect-btn:hover { background: #fff7f6; border-color: #e79b96; }
+
+/* 对话抽屉 */
+.agent-sidebar { position: fixed; }
+.agent-conv-drawer {
+  position: absolute; left: 0; right: 0; top: 86px; bottom: 0; z-index: 5;
+  display: flex; flex-direction: column; gap: 2px; padding: 10px;
+  background: var(--surface); border-top: 1px solid var(--border);
+  overflow-y: auto;
+}
+.agent-conv-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 8px; font-size: 12px; font-weight: 650; color: var(--text); }
+.agent-conv-head button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 6px; padding: 2px 8px; font-size: 10.5px; cursor: pointer; }
+.agent-conv-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+.agent-conv-item:hover { background: var(--surface-2); }
+.agent-conv-item.on { border-color: var(--brand); background: var(--brand-soft); }
+.agent-conv-main { flex: 1; min-width: 0; }
+.agent-conv-title { font-size: 11.5px; color: var(--text); font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-conv-meta { font-size: 9.5px; color: var(--text-3); margin-top: 1px; }
+.agent-conv-del { border: 0; background: transparent; color: var(--text-3); font-size: 10px; cursor: pointer; padding: 2px 4px; }
+.agent-conv-del:hover { color: #b42318; }
+.agent-conv-empty { padding: 20px 8px; text-align: center; color: var(--text-3); font-size: 11px; }
+
+/* 侧栏底部状态栏：历史对话 / 上下文用量 / 手动压缩 */
+.agent-statusbar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 4px 12px 6px; border-top: 1px solid var(--border); background: var(--surface); }
+.agent-status-conv { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: var(--text-2); font-size: 10px; cursor: pointer; padding: 0; text-align: left; }
+.agent-status-conv:hover { color: var(--brand-strong); }
+.agent-status-usage { flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; font-size: 9.5px; color: var(--text-3); }
+.agent-usage-bar { flex: 1; height: 4px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.agent-usage-bar i { display: block; height: 100%; border-radius: 3px; background: #9aa1ab; transition: width .2s; }
+.agent-usage-bar i.warm { background: #d9a441; }
+.agent-usage-bar i.hot { background: #d9534f; }
+.agent-status-compact { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 5px; padding: 1px 7px; font-size: 9.5px; cursor: pointer; }
+.agent-status-compact:hover { border-color: var(--brand); color: var(--brand-strong); }
+.agent-status-compact:disabled { opacity: .45; cursor: default; }

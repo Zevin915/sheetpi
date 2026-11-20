@@ -6483,6 +6483,9 @@ export default function App() {
           onOpenSettings={() => { setShowAgent(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
           mode={aiPrefs.confirmMode}
+          autoCompact={aiPrefs.autoCompact}
+          compactPercent={aiPrefs.compactPercent}
+          summaryMaxChars={aiPrefs.summaryMaxChars}
           runTool={runAgentTool}
           locateTool={(name: string, args: any) => {
             const box = ["format_range", "write_range", "clear_range", "sort_range"].includes(name)

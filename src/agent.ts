@@ -387,3 +387,38 @@ export async function deepseekChatStream(opts: {
   const valid = calls.filter((c) => c && c.function?.name);
   return { content, tool_calls: valid.length ? valid : null };
 }
+
+
+/** 把长对话压缩成要点（不带工具，用于上下文压缩） */
+export async function deepseekSummarize(opts: {
+  apiKey: string;
+  model: string;
+  text: string;
+  maxChars?: number;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const maxChars = Math.max(500, Math.min(20000, Number(opts.maxChars ?? 3000)));
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+    body: JSON.stringify({
+      model: opts.model,
+      messages: [
+        {
+          role: "system",
+          content: `你是对话压缩器。把对话压缩成要点，保留：1) 用户目标与约束；2) 已执行操作（工作簿/工作表/区域/结果/字段名）；3) 未完成事项与下一步；4) 关键数据引用（保留区域引用，不要贴原始数据）。输出不超过 ${maxChars} 字；信息优先，不要为了短而丢操作链。`,
+        },
+        { role: "user", content: opts.text },
+      ],
+      temperature: 0.1,
+      stream: false,
+    }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(`压缩失败 ${res.status}: ${err.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  return String(json?.choices?.[0]?.message?.content ?? "").trim();
+}
