@@ -20,6 +20,7 @@ interface Props {
   onRemember: (v: boolean) => void;
   onForget: () => void;
   prefsSummary: string;
+  customInstructions: string;
   accountName: string;
   accountHue: number;
   connected: boolean;
@@ -48,7 +49,7 @@ interface PendingConfirm {
 const READ_ONLY = new Set(["get_context", "read_range", "select_range", "switch_sheet"]);
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, onApiKey, remember, onRemember, onForget, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, accountName, connected } = props;
+  const { apiKey, onApiKey, remember, onRemember, onForget, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, accountName, connected } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -152,7 +153,7 @@ export function AgentSidebar(props: Props) {
         let out: { content: string; tool_calls: any[] | null };
         try {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
-          const manual = buildAiManual(prefsSummary);
+          const manual = buildAiManual(prefsSummary, customInstructions);
           const withManual: AgentChatMessage[] = [{ role: "system", content: manual }, ...list];
           out = await callModel(withManual, (t) => {
             streamed += t;

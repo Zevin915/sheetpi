@@ -1,4 +1,6 @@
-import type { AiPrefs } from "./aiPrefs";
+import { prefsPrompt, type AiPrefs } from "./aiPrefs";
+import { AGENT_SYSTEM_PROMPT } from "./agent";
+import { buildAiManual } from "./aiManual";
 
 export function AiAvatar({ hue, name, size = 26 }: { hue: number; name: string; size?: number }) {
   const letter = (name || "?").trim().slice(0, 1).toUpperCase() || "?";
@@ -26,6 +28,7 @@ interface Props {
 
 /** 设置 · AI 页签：账号、模型、交互、上下文、隐私 */
 export function AiSettings({ prefs, onChange, hasKey, onForgetKey, onOpenAgent }: Props) {
+  const fullPrompt = `${AGENT_SYSTEM_PROMPT}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions)}`;
   return (
     <div className="ai-settings">
       <div className="pane-hint">AI 的账号、模型、回答习惯和上下文范围。修改即时生效。</div>
@@ -138,6 +141,35 @@ export function AiSettings({ prefs, onChange, hasKey, onForgetKey, onOpenAgent }
             允许 AI 读取整表
           </label>
           <span className="pref-note">默认关闭；大表仍受单次 5000 格上限约束，避免一次传输过多数据。</span>
+        </div>
+      </div>
+
+      <div className="settings-group">
+        <div className="settings-group-title">系统提示词与上下文</div>
+        <div className="pane-hint">
+          每次请求依次发送：角色规则 → 能力手册 → 对话历史 → 用户原话 + [环境]。元数据由工具按需读取，不整表塞入。
+        </div>
+        <div className="pref-row" style={{ display: "block" }}>
+          <span className="pref-label">用户追加指令（拼进系统提示词）</span>
+          <textarea
+            className="input ai-custom"
+            rows={3}
+            maxLength={500}
+            value={prefs.customInstructions}
+            onChange={(e) => onChange({ customInstructions: e.target.value })}
+            placeholder="例如：我是财务，金额统一用万元；回答控制在 3 行内；不要改动公式列。"
+          />
+          <span className="pref-note">
+            {prefs.customInstructions.length}/500 · 改完下一轮生效；越短越省 token。安全规则（确认/不编造）不可覆盖。
+          </span>
+        </div>
+        <details className="ai-prompt-view">
+          <summary>查看内置提示词（角色规则 + 能力手册）</summary>
+          <pre>{fullPrompt}</pre>
+        </details>
+        <div className="pref-note" style={{ marginTop: 6 }}>
+          元数据：<code>src/meta.ts</code>（get_context/read_range 读取）；接口文档：<code>src/commands.ts</code>（手册自动生成）；
+          帮助：<code>src/help.ts</code>；偏好与追加指令：本页。
         </div>
       </div>
 

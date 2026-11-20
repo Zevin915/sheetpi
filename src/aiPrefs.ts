@@ -29,6 +29,8 @@ export interface AiPrefs {
   allowWholeSheet: boolean;
   /** 关闭侧栏后是否保留对话（sessionStorage） */
   keepHistory: boolean;
+  /** 用户追加指令，拼进系统提示词（≤500 字） */
+  customInstructions: string;
 }
 
 const LS_KEY = "sheetx.ai.prefs.v1";
@@ -46,6 +48,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   contextScope: "selection",
   allowWholeSheet: false,
   keepHistory: true,
+  customInstructions: "",
 };
 
 export function loadAiPrefs(): AiPrefs {

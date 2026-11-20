@@ -959,6 +959,7 @@ open prototype/ai-sidebar.html
 | 模型 | deepseek-flash / deepseek-v4-pro |
 | 交互 | 写操作确认（每次/仅危险/后台）、显示工具过程、回答风格、语言 |
 | 上下文 | 默认操作域（选区/焦点表/整表）、允许读取整表 |
+| 系统提示词与上下文 | 查看内置提示词（角色规则 + 能力手册）、用户追加指令（≤500 字）、元数据/接口/帮助/偏好位置说明 |
 | 隐私 | 记住 Key（加密）、保留对话、数据流向说明 |
 
 偏好存 `localStorage`（`sheetx.ai.prefs.v1`），不含 Key；Key 由 `keystore.ts` 单独加密。
@@ -975,7 +976,7 @@ open prototype/ai-sidebar.html
 
 ```
 system 1: agent.ts 的角色规则（稳定）
-system 2: aiManual.ts 的能力手册（稳定，含命令清单）
+system 2: aiManual.ts 的能力手册（稳定，含命令清单 + 元数据/文档/偏好位置 + 用户追加指令）
 user 1..N: 对话历史（append-only）
 user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 ```

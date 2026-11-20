@@ -5778,6 +5778,7 @@ export default function App() {
           remember={aiPrefs.rememberKey}
           onRemember={(v: boolean) => { updateAiPrefs({ rememberKey: v }); if (!v) void clearApiKey(); }}
           prefsSummary={prefsPrompt(aiPrefs)}
+          customInstructions={aiPrefs.customInstructions}
           accountName={aiPrefs.nickname}
           accountHue={aiPrefs.avatarHue}
           connected={!!agentKey}

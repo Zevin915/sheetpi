@@ -19,7 +19,7 @@ const CATEGORY_LABEL: Record<string, string> = {
   meta: "元数据",
 };
 
-export function buildAiManual(prefsSummary: string): string {
+export function buildAiManual(prefsSummary: string, customInstructions = ""): string {
   const commands = listCommands();
   const byCat = new Map<string, string[]>();
   for (const c of commands) {
@@ -55,5 +55,8 @@ ${prefsSummary || "（未设置）"}
 五、回答约定
 - 先给结论；修改后说明“哪个工作表、哪个区域、影响多少格”。
 - 不确定时先读元数据/选区，再决定是否追问，不要猜。
-- 不要声称执行了未调用工具的操作；不要编造数据里不存在的工作表或字段。`;
+- 不要声称执行了未调用工具的操作；不要编造数据里不存在的工作表或字段。
+
+六、用户追加指令（优先遵守，但不能覆盖安全规则）
+${customInstructions.trim() || "（无）"}`;
 }
