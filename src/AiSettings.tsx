@@ -71,8 +71,11 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
               <button key={n} className={"seg-btn" + (prefs.maxToolRounds === n ? " on" : "")}
                 onClick={() => onChange({ maxToolRounds: n })}>{n}</button>
             ))}
+            <input className="num-input" type="number" min={4} max={60} step={1} value={prefs.maxToolRounds}
+              onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange({ maxToolRounds: Math.max(4, Math.min(60, Math.round(v))) }); }}
+              title="自定义 4–60" />
           </div>
-          <span className="pref-note">单次任务最多调用工具轮数；到上限会停下，避免连续试错。</span>
+          <span className="pref-note">单次任务最多调用工具轮数（4–60，可自定义）；到上限会停下，避免连续试错。</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">权限模式</span>
@@ -133,9 +136,16 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <label className="pref-check">
             <input type="checkbox" checked={prefs.autoCompact} onChange={(e) => onChange({ autoCompact: e.target.checked })} />
-            自动压缩历史（保留最近 6 条 + 摘要）
+            自动压缩历史（保留最近 {prefs.compactKeep} 条 + 摘要）
           </label>
           <span className="pref-note">达到上下文占比时压缩，压缩后重新注入系统提示词与当前时间。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">压缩保留条数</span>
+          <input className="num-input" type="number" min={2} max={50} step={1} value={prefs.compactKeep}
+            onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange({ compactKeep: Math.max(2, Math.min(50, Math.round(v))) }); }}
+            title="压缩后保留最近 2–50 条原文" />
+          <span className="pref-note">压缩后保留最近 N 条原文，其余摘要；默认 10（约最近 5 轮问答）。</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">压缩阈值</span>

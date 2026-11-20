@@ -2103,3 +2103,7 @@ body.meta-open .nav-ball { right: 432px; }
 .agent-status-icon { border: 0; background: transparent; border-radius: 5px; padding: 2px 4px; cursor: pointer; color: var(--text-3); display: inline-flex; align-items: center; }
 .agent-status-icon:hover { background: var(--surface-2); color: var(--text); }
 .agent-status-icon:disabled { opacity: .45; cursor: default; }
+
+/* 数字输入（轮数/保留条数） */
+.num-input { width: 52px; height: 24px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-2); font-size: 11px; padding: 0 6px; text-align: center; margin-left: 4px; }
+.num-input:focus { outline: none; border-color: var(--brand); }

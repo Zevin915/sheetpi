@@ -34,6 +34,7 @@ interface Props {
   compactPercent: number;
   summaryMaxChars: number;
   maxToolRounds: number;
+  compactKeep: number;
   runTool: (name: string, args: any) => Promise<any>;
   runTask: (taskId: string, params: any) => Promise<any>;
   locateTool: (name: string, args: any) => void;
@@ -78,7 +79,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
+  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -511,7 +512,8 @@ export function AgentSidebar(props: Props) {
       if (manual) setError("历史太短，不需要压缩");
       return false;
     }
-    if (manual && !window.confirm(`压缩会把较早消息摘要成一段（≤${summaryMaxChars} 字），模型之后只看到摘要和最近 10 条；界面记录仍保留。继续？`)) return false;
+    const keepCount = Math.max(2, Math.min(50, Number(compactKeep) || 10));
+    if (manual && !window.confirm(`压缩会把较早消息摘要成一段（≤${summaryMaxChars} 字），模型之后只看到摘要和最近 ${keepCount} 条；界面记录仍保留。继续？`)) return false;
     add({ id: nextId(), kind: "status", text: manual ? "正在压缩历史…" : "上下文接近上限，正在压缩历史…" });
     const contentText = (c: any) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p?.type === "text" ? p.text : "[截图]")).join(" ") : String(c ?? ""));
     const text = historyRef.current.map((m) => `${m.role}: ${contentText(m.content).slice(0, 1200)}`).join("\n").slice(-120000);
@@ -520,7 +522,7 @@ export function AgentSidebar(props: Props) {
       const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars })).trim();
       if (!summary) throw new Error("摘要为空");
       const finalSummary = summary.slice(0, summaryMaxChars);
-      const keep = historyRef.current.slice(-10);
+      const keep = historyRef.current.slice(-keepCount);
       historyRef.current = [
         { role: "user", content: `[历史摘要]\n${finalSummary}` },
         { role: "assistant", content: "已压缩历史，继续。" },
