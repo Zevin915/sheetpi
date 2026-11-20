@@ -142,9 +142,12 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           </span>
         </div>
         <details className="ai-prompt-view">
-          <summary>查看内置提示词（角色规则 + 能力手册）</summary>
+          <summary>查看内置提示词（角色规则 + 能力手册 · 约 {Math.round(fullPrompt.length / 1.6).toLocaleString()} tokens）</summary>
           <pre>{fullPrompt}</pre>
         </details>
+        <div className="pref-note">
+          手册一次性装入全部能力（工具、元数据/字典、{528} 个公式、功能索引、设置项），约 6–7k tokens，占 1M 上下文不到 1%；内容稳定可命中前缀缓存。
+        </div>
         <div className="pref-note" style={{ marginTop: 6 }}>
           元数据：<code>src/meta.ts</code>（get_context/read_range 读取）；接口文档：<code>src/commands.ts</code>（手册自动生成）；
           帮助：<code>src/help.ts</code>；偏好与追加指令：本页。

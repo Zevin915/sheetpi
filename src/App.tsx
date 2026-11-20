@@ -29,6 +29,7 @@ import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
 import { logEvent, logFeature, setLogEnabled, pruneLogs, downloadLogs, clearAllLogs, getRingCount, getRecentLogs } from "./logger";
+import { FORMULA_NAMES } from "./formulaList";
 import { AiSettings } from "./AiSettings";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
@@ -3786,6 +3787,118 @@ export default function App() {
       const cols = Math.max(1, Math.min(500, Number(args.cols ?? 1)));
       const vals = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).getValues?.() ?? [];
       return { values: vals.map((r: any[]) => r.map(raw)), formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)) };
+    }
+    if (name === "list_formulas") {
+      const q = String(args.query ?? "").trim().toUpperCase();
+      const limit = Math.max(1, Math.min(FORMULA_NAMES.length, Number(args.limit ?? 80)));
+      const hit = q ? FORMULA_NAMES.filter((n) => n.includes(q)) : FORMULA_NAMES;
+      return { total: FORMULA_NAMES.length, query: q || null, count: hit.length, names: hit.slice(0, limit) };
+    }
+    if (name === "evaluate_formula") {
+      const formula = String(args.formula ?? "").trim();
+      if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
+      const sh = sheetByName(args.sheet);
+      if (!sh) throw new Error("工作表不存在");
+      const lastRow = Number(sh.getLastRow?.() ?? 0);
+      let r = Math.max(0, lastRow + 2);
+      let c = 0;
+      for (let i = 0; i < 20; i++) {
+        const v = sh.getRange(r, c, 1, 1).getValue?.();
+        if (v === null || v === undefined || String(v).trim() === "") break;
+        c += 1;
+      }
+      const cell = sh.getRange(r, c, 1, 1);
+      const wasDirty = dirtyRef.current;
+      try {
+        cell.setFormula(formula);
+        let value: any = null;
+        let display: any = null;
+        for (let i = 0; i < 20; i++) {
+          await new Promise((res) => setTimeout(res, 60));
+          const raw = cell.getValue?.();
+          const disp = cell.getDisplayValue?.();
+          const text = disp === null || disp === undefined ? "" : String(disp).trim();
+          if (text !== "" && text !== "#VALUE!" && text !== "#NAME?") { value = raw; display = disp; break; }
+          if (text.startsWith("#")) { value = text; display = text; break; }
+        }
+        return { formula, sheet: sh.getSheetName?.(), cell: `${colLetter(c)}${r + 1}`, value, display };
+      } finally {
+        try { cell.setValues([[null]]); } catch { /* ignore */ }
+        if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus("就绪"); }
+      }
+    }
+    if (name === "freeze_op") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      if (args.mode === "none") {
+        sh.setFrozenRows?.(0); sh.setFrozenColumns?.(0);
+      } else {
+        if (Number.isFinite(Number(args.rows))) sh.setFrozenRows?.(Math.max(0, Math.min(200, Number(args.rows))));
+        if (Number.isFinite(Number(args.cols))) sh.setFrozenColumns?.(Math.max(0, Math.min(100, Number(args.cols))));
+      }
+      mark();
+      const fr = (() => { try { return sh.getFrozenRowRange?.(); } catch { return null; } })();
+      const fc = (() => { try { return sh.getFrozenColumnRange?.(); } catch { return null; } })();
+      return {
+        frozenRows: fr && typeof fr.endRow === "number" ? Math.max(0, fr.endRow + 1) : 0,
+        frozenCols: fc && typeof fc.endColumn === "number" ? Math.max(0, fc.endColumn + 1) : 0,
+        note: "已读回实际冻结状态；frozenRows/frozenCols 为前 N 行/N 列",
+      };
+    }
+    if (name === "switch_workbook") {
+      const target = String(args.name ?? "").trim();
+      if (!target) throw new Error("请提供工作簿名");
+      const norm = (s: string) => s.replace(/\.(xlsx|xls|csv)$/i, "").replace(/\s+/g, "").toLowerCase();
+      const list = docsRef.current;
+      const hit = list.find((d) => d.name === target)
+        ?? list.find((d) => norm(d.name) === norm(target))
+        ?? list.find((d) => norm(d.name).includes(norm(target)));
+      if (!hit) throw new Error(`没有打开的工作簿「${target}」，当前：${list.map((d) => d.name).join("、")}`);
+      if (hit.key !== activeKeyRef.current) await switchDoc(hit.key);
+      return { switched: hit.name, active: nameRef.current };
+    }
+    if (name === "rename_sheet") {
+      const from = String(args.from ?? "").trim();
+      const to = String(args.to ?? "").trim();
+      if (!from || !to) throw new Error("需要 from 和 to");
+      const sh = wb.getSheetByName?.(from);
+      if (!sh) throw new Error(`找不到工作表「${from}」，现有：${(wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()).join("、")}`);
+      if (wb.getSheetByName?.(to)) throw new Error(`工作表「${to}」已存在`);
+      try { (sh as any).setSheetName?.(to); } catch { /* ignore */ }
+      if (!wb.getSheetByName?.(to)) {
+        try { (sh as any).setName?.(to); } catch { /* ignore */ }
+      }
+      if (!wb.getSheetByName?.(to)) throw new Error("当前版本不支持重命名工作表");
+      mark(); invalidateMeta();
+      return { renamed: to, former: from };
+    }
+    if (name === "resize") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const target = args.target === "row" ? "row" : "col";
+      const index = Math.max(0, Number(args.index ?? 0));
+      let size = Number(args.size ?? 0);
+      if (args.auto) {
+        const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 200);
+        let maxLen = 8;
+        const col = target === "col" ? index : 0;
+        const rows = target === "col" ? lastRow : 1;
+        for (let r = 0; r <= rows; r++) {
+          const v = sh.getRange(r, col, 1, 1).getDisplayValue?.() ?? "";
+          maxLen = Math.max(maxLen, String(v).length);
+        }
+        size = target === "col" ? Math.min(400, Math.max(60, maxLen * 8 + 20)) : Math.min(200, Math.max(18, maxLen * 1.4 + 8));
+      }
+      if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true");
+      if (target === "col") sh.setColumnWidth?.(index, Math.max(20, Math.min(800, size)));
+      else sh.setRowHeight?.(index, Math.max(10, Math.min(400, size)));
+      mark();
+      return { target, index, size };
+    }
+    if (name === "run_command") {
+      const id = String(args.id ?? "");
+      if (!id) throw new Error("需要命令 id");
+      const res = await executeCommand(id, args.params ?? {}, cmdCtxRef.current as CommandCtx, "ai");
+      if (!res.ok) throw new Error(res.message ?? `命令 ${id} 失败`);
+      return { ok: true, message: res.message, data: res.data };
     }
     if (name === "create_summary") {
       if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
