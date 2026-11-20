@@ -21,7 +21,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     category: "开始",
     title: "快速开始",
     summary: "用 SheetX 打开 xlsx / csv，直接编辑，保存回原文件。",
-    detail: "点击左上角打开文件，或把文件拖进窗口。表格画布与主流电子表格一致：双击编辑、拖拽填充、⌘S 保存。不使用 AI 操作时，数据只在本机处理；使用 AI 时只发送你指定的选区内容到 DeepSeek。",
+    detail: "点击左上角打开文件，或把文件拖进窗口。表格画布与主流电子表格一致：双击编辑、拖拽填充、⌘S 保存。不使用智能助手时，数据只在本机处理；使用时只发送你指定的选区内容到 DeepSeek。",
     example: "拖入一个 xlsx → 双击单元格修改 → ⌘S 保存；若浏览器没有写回权限，会引导你另存为。",
     keywords: ["开始", "入门", "打开", "保存", "拖拽"],
     docs: "README.md · 运行 / 功能总览",
@@ -301,11 +301,11 @@ export const HELP_ENTRIES: HelpEntry[] = [
   {
     id: "ai-agent",
     category: "设置",
-    title: "AI 操作（DeepSeek）",
+    title: "智能助手（DeepSeek）",
     summary: "用自然语言让 AI 通过工具读写当前工作簿。",
     detail: "顶栏 AI 打开右侧侧边栏。首次填入 DeepSeek API Key 后可勾选“记住此设备”：密钥以 AES-GCM 加密保存在本机（密钥在 IndexedDB、密文在 localStorage），下次打开自动恢复；不勾选则只保存在当前页面内存，关闭即失。AI 可读取/写入区域、格式、排序、建表/切换表、删除表和保存；写操作会先确认。",
     example: "“读取 A1:E20，检查异常值” → “给表头加粗并设置浅灰背景”。设置 → AI 可改模型、确认级别、回答风格和上下文范围；顶栏头像显示连接状态。",
-    match: ["AI 操作"],
+    match: ["智能助手"],
     keywords: ["ai", "deepseek", "agent", "自然语言", "操作"],
   },
   {
@@ -444,7 +444,7 @@ export const HELP_BUTTONS: Record<string, { icon?: string; text?: string; label:
   shortcuts: { text: "⌘", label: "常用快捷键" },
   "formula-pivot": { text: "fx", label: "PIVOT 公式" },
   "formula-where": { text: "fx", label: "WHERE 公式" },
-  "ai-agent": { text: "AI", label: "AI 操作" },
+  "ai-agent": { text: "智能", label: "智能助手" },
 };
 
 export function helpButton(id: string): { icon?: string; text?: string; label: string } | null {

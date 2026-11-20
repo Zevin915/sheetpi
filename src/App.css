@@ -2007,3 +2007,14 @@ body.meta-open .nav-ball { right: 432px; }
 .ai-prompt-view { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .ai-prompt-view summary { cursor: pointer; padding: 6px 9px; font-size: 11px; color: var(--text-2); }
 .ai-prompt-view pre { margin: 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-family: ui-monospace, Menlo, monospace; font-size: 10px; line-height: 1.55; color: var(--text-2); background: var(--surface-2); border-top: 1px solid var(--border); white-space: pre-wrap; }
+
+/* 智能设置页：连接区 */
+.ai-conn-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.ai-key-row { display: flex; gap: 6px; margin-bottom: 8px; }
+.ai-key-row .input { flex: 1; min-width: 0; font-size: 11.5px; }
+.ai-eye { border: 1px solid var(--border); background: var(--surface); color: var(--text-3); border-radius: 6px; padding: 0 9px; font-size: 10.5px; cursor: pointer; white-space: nowrap; }
+.ai-eye:hover { background: var(--surface-2); color: var(--text-2); }
+.ai-eye:disabled { opacity: .45; cursor: default; }
+/* 侧栏未连接引导 */
+.agent-empty-connect { font-size: 11px; color: #b42318; background: #fff1f0; border: 1px solid #f5c2c0; border-radius: 8px; padding: 7px 9px; line-height: 1.65; }
+.agent-link { border: 0; background: transparent; color: var(--brand-strong); cursor: pointer; padding: 0 2px; font-size: 11px; text-decoration: underline; }

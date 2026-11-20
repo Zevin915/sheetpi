@@ -44,7 +44,7 @@ try:
       const S = window.__SHEETX__;
       let captured = null;
       S.agentMock = async (opts) => { captured = opts.messages; return { choices: [{ message: { role: 'assistant', content: '好的。' } }] }; };
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 300));
       const ta = document.querySelector('.agent-inputbox textarea');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;

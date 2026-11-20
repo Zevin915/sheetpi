@@ -67,7 +67,7 @@ try:
 
     print("sidebar:", ev("""(async () => {
       document.querySelector('.meta-close')?.click();
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 400));
       return {
         open: !!document.querySelector('.agent-sidebar'),

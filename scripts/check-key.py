@@ -44,32 +44,32 @@ try:
     boot()
 
     print("save:", ev("""(async () => {
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
+      document.querySelector('button[title="设置"]')?.click();
       await new Promise(r => setTimeout(r, 300));
-      document.querySelector('.agent-head-actions .agent-icon-btn[title="设置"]')?.click();
-      await new Promise(r => setTimeout(r, 150));
+      [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.trim() === '智能')?.click();
+      await new Promise(r => setTimeout(r, 300));
       const inp = document.querySelector('.agent-key-input');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(inp, 'sk-test-1234567890');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 900));
       const raw = localStorage.getItem('sheetx.agent.key.v1');
-      return { stored: !!raw, plain: raw ? raw.includes('sk-test') : null, remember: document.querySelector('.agent-remember input')?.checked };
+      return { stored: !!raw, plain: raw ? raw.includes('sk-test') : null, remember: !!document.querySelector('.ai-key-row') };
     })()"""))
 
     # 刷新后恢复
     boot()
     print("restore:", ev("""(async () => {
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
-      await new Promise(r => setTimeout(r, 400));
-      document.querySelector('.agent-head-actions .agent-icon-btn[title="设置"]')?.click();
-      await new Promise(r => setTimeout(r, 200));
+      document.querySelector('button[title="设置"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.trim() === '智能')?.click();
+      await new Promise(r => setTimeout(r, 300));
       const v = document.querySelector('.agent-key-input')?.value ?? '';
       return { restored: v === 'sk-test-1234567890', len: v.length };
     })()"""))
 
     print("clear:", ev("""(async () => {
-      document.querySelector('.agent-forget')?.click();
+      [...document.querySelectorAll('.ai-eye')].find(b => b.textContent === '清除')?.click();
       await new Promise(r => setTimeout(r, 300));
       return { stored: !!localStorage.getItem('sheetx.agent.key.v1'), value: document.querySelector('.agent-key-input')?.value ?? '' };
     })()"""))

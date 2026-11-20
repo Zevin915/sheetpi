@@ -1,73 +1,51 @@
+import { useState } from "react";
 import { prefsPrompt, type AiPrefs } from "./aiPrefs";
 import { AGENT_SYSTEM_PROMPT } from "./agent";
 import { buildAiManual } from "./aiManual";
 
-export function AiAvatar({ hue, name, size = 26 }: { hue: number; name: string; size?: number }) {
-  const letter = (name || "?").trim().slice(0, 1).toUpperCase() || "?";
-  return (
-    <span
-      className="ai-avatar"
-      style={{
-        width: size,
-        height: size,
-        fontSize: Math.max(10, Math.round(size * 0.42)),
-        background: `linear-gradient(135deg, hsl(${hue} 72% 56%), hsl(${(hue + 46) % 360} 68% 46%))`,
-      }}
-      aria-hidden="true"
-    >{letter}</span>
-  );
-}
-
 interface Props {
   prefs: AiPrefs;
   onChange: (patch: Partial<AiPrefs>) => void;
+  apiKey: string;
+  onApiKey: (v: string) => void;
   hasKey: boolean;
   onForgetKey: () => void;
-  onOpenAgent: () => void;
 }
 
-/** 设置 · AI 页签：账号、模型、交互、上下文、隐私 */
-export function AiSettings({ prefs, onChange, hasKey, onForgetKey, onOpenAgent }: Props) {
+/** 设置 · 智能页签：连接、模型、交互、上下文、系统提示词、隐私 */
+export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForgetKey }: Props) {
+  const [showKey, setShowKey] = useState(false);
   const fullPrompt = `${AGENT_SYSTEM_PROMPT}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions)}`;
   return (
     <div className="ai-settings">
-      <div className="pane-hint">AI 的账号、模型、回答习惯和上下文范围。修改即时生效。</div>
+      <div className="pane-hint">智能助手的连接、模型、回答习惯和上下文范围。修改即时生效。</div>
 
       <div className="settings-group">
-        <div className="settings-group-title">账号</div>
-        <div className="ai-account">
-          <AiAvatar hue={prefs.avatarHue} name={prefs.nickname} size={40} />
-          <div className="ai-account-main">
-            <div className="ai-account-line">
-              <input
-                className="input ai-nickname"
-                value={prefs.nickname}
-                maxLength={12}
-                onChange={(e) => onChange({ nickname: e.target.value })}
-                placeholder="显示名"
-              />
-              <span className={"ai-conn" + (hasKey ? " on" : "")}>{hasKey ? "已连接" : "未连接"}</span>
-            </div>
-            <div className="ai-account-sub">
-              {hasKey ? "使用 DeepSeek API Key（加密保存在本机）" : "填入 API Key 后启用 AI。DeepSeek 暂未开放第三方账号登录。"}
-            </div>
-          </div>
+        <div className="settings-group-title">连接</div>
+        <div className="ai-conn-row">
+          <span className={"ai-conn" + (hasKey ? " on" : "")}>{hasKey ? "已连接" : "未连接"}</span>
+          <span className="pref-note">
+            {hasKey ? "使用 DeepSeek API Key（加密保存在本机）" : "填入 API Key 后启用助手。DeepSeek 暂未开放第三方账号登录。"}
+          </span>
         </div>
-        <div className="ai-avatar-hues">
-          <span className="pref-note">头像颜色</span>
-          {[222, 268, 318, 24, 142, 190].map((h) => (
-            <button
-              key={h}
-              className={"ai-hue" + (prefs.avatarHue === h ? " on" : "")}
-              style={{ background: `linear-gradient(135deg, hsl(${h} 72% 56%), hsl(${(h + 46) % 360} 68% 46%))` }}
-              title={`色相 ${h}`}
-              onClick={() => onChange({ avatarHue: h })}
-            />
-          ))}
+        <div className="ai-key-row">
+          <input
+            type={showKey ? "text" : "password"}
+            className="input agent-key-input"
+            value={apiKey}
+            onChange={(e) => onApiKey(e.target.value)}
+            placeholder="DeepSeek API Key（sk-...）"
+            autoComplete="off"
+          />
+          <button className="ai-eye" onClick={() => setShowKey((v) => !v)}>{showKey ? "隐藏" : "显示"}</button>
+          <button className="ai-eye" onClick={onForgetKey} disabled={!hasKey}>清除</button>
         </div>
-        <div className="ai-account-actions">
-          <button className="btn" onClick={onOpenAgent}>打开 AI 侧栏</button>
-          <button className="btn" onClick={onForgetKey} disabled={!hasKey}>清除已保存的 Key</button>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={prefs.rememberKey} onChange={(e) => onChange({ rememberKey: e.target.checked })} />
+            记住此设备（AES-GCM 加密保存）
+          </label>
+          <span className="pref-note">关闭后只保存在当前页面内存；公共电脑请关闭。Key 不写日志、不进对话历史。</span>
         </div>
       </div>
 
@@ -138,7 +116,7 @@ export function AiSettings({ prefs, onChange, hasKey, onForgetKey, onOpenAgent }
         <div className="pref-row">
           <label className="pref-check">
             <input type="checkbox" checked={prefs.allowWholeSheet} onChange={(e) => onChange({ allowWholeSheet: e.target.checked })} />
-            允许 AI 读取整表
+            允许读取整表
           </label>
           <span className="pref-note">默认关闭；大表仍受单次 5000 格上限约束，避免一次传输过多数据。</span>
         </div>
@@ -177,20 +155,13 @@ export function AiSettings({ prefs, onChange, hasKey, onForgetKey, onOpenAgent }
         <div className="settings-group-title">隐私</div>
         <div className="pref-row">
           <label className="pref-check">
-            <input type="checkbox" checked={prefs.rememberKey} onChange={(e) => onChange({ rememberKey: e.target.checked })} />
-            记住 API Key（AES-GCM 加密保存到本机）
-          </label>
-          <span className="pref-note">关闭后只保存在当前页面内存；公共电脑请关闭。</span>
-        </div>
-        <div className="pref-row">
-          <label className="pref-check">
             <input type="checkbox" checked={prefs.keepHistory} onChange={(e) => onChange({ keepHistory: e.target.checked })} />
             关闭侧栏后保留对话（仅本标签页）
           </label>
           <span className="pref-note">只存摘要与引用，不存单元格内容；刷新页面即清空。</span>
         </div>
         <div className="pane-hint" style={{ marginTop: 6 }}>
-          数据流向：只把当前选区/结构摘要按需发送到 DeepSeek；Key 不写日志、不进对话历史。DeepSeek 暂未开放第三方账号登录，因此这里显示的是本机连接状态，不是 DeepSeek 账号头像。
+          数据流向：只把当前选区/结构摘要按需发送到 DeepSeek；Key 不写日志、不进对话历史。连接状态显示在本机，不代表 DeepSeek 账号身份。
         </div>
       </div>
     </div>

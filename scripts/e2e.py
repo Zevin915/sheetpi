@@ -563,7 +563,7 @@ try:
       return { open: !!modal, tabs, groups, before, after, restored, closed: !document.querySelector('.settings-modal'), iconVar, theme, fbBtnHeight, hasDefaultOpen, shortcuts, coolApplied, darkApplied, bgDark };
     })()""")
     check(bool(r["open"]), "设置弹窗可打开")
-    check(r["tabs"] == ["功能显示", "外观", "通用", "AI", "快捷键"], f"设置选项卡: {r['tabs']}")
+    check(r["tabs"] == ["功能显示", "外观", "通用", "智能", "快捷键"], f"设置选项卡: {r['tabs']}")
     check(r["groups"] == ["文件", "数据处理", "界面"], f"功能页分组: {r['groups']}")
     check(r["after"] == r["before"] - 1, f"取消勾选后按钮隐藏: {r['before']}→{r['after']}")
     check(r["restored"] == r["before"], f"恢复默认: {r['restored']}")
@@ -676,34 +676,42 @@ try:
     check("600,000" in str(r.get("text")) and "大文件" in str(r.get("text")), f"大文件提示可见: {r.get('text')}")
     check(r.get("cleared"), "大文件提示可关闭")
 
-    # 15.7d2 AI 侧边栏（不是弹窗；焦点上下文 + 设置 + 关闭）
+    # 15.7d2 智能侧边栏（不是弹窗；焦点上下文 + 连接状态 + 关闭）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 350));
       const side = !!document.querySelector('.agent-sidebar');
       const modal = !!document.querySelector('.modal-mask');
       const empty = document.querySelector('.agent-empty-title')?.textContent ?? '';
       const ctxText = document.querySelector('.agent-ctx')?.textContent ?? '';
-      document.querySelector('.agent-head-actions .agent-icon-btn[title="设置"]')?.click();
-      await new Promise(r => setTimeout(r, 150));
+      const status = document.querySelector('.agent-sub')?.textContent ?? '';
+      const connectHint = !!document.querySelector('.agent-empty-connect');
+      document.querySelector('button[title="设置"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.trim() === '智能')?.click();
+      await new Promise(r => setTimeout(r, 300));
       const key = !!document.querySelector('.agent-key-input');
-      const modes = [...document.querySelectorAll('.agent-mode-chip')].map(x => x.textContent).join('/');
+      const modes = [...document.querySelectorAll('.ai-settings .seg-btn')].map(x => x.textContent);
+      const promptView = !!document.querySelector('.ai-prompt-view');
+      document.querySelector('.settings-close')?.click();
+      await new Promise(r => setTimeout(r, 200));
       const ctx = await S.agentRun('get_context', {});
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
       await new Promise(r => setTimeout(r, 250));
       return {
-        side, modal, key, modes, empty,
+        side, modal, key, modes, promptView, empty, status, connectHint,
         ctxText, sheets: ctx?.sheets?.length ?? 0,
         closed: !document.querySelector('.agent-sidebar'),
         widened: !document.querySelector('.app.agent-open'),
         meta: (() => { const m = S.meta(); return { sheets: m?.sheets?.length ?? 0, header: m?.sheets?.[0]?.primary?.headerRow }; })(),
       };
     })()""")
-    check(r.get("side") and not r.get("modal"), "AI 侧边栏可打开（非弹窗）")
-    check(r.get("key") and r.get("modes") == "每次/仅危险/后台", f"侧栏设置与确认模式: {r.get('modes')}")
+    check(r.get("side") and not r.get("modal"), "智能侧边栏可打开（非弹窗）")
+    check(r.get("key") and "每次" in str(r.get("modes")) and r.get("promptView"), f"设置→智能：Key/确认/提示词: {r.get('modes')}")
+    check("未连接" in str(r.get("status")) and r.get("connectHint"), f"侧栏显示未连接引导: {r.get('status')}")
     check("焦点" in str(r.get("ctxText")) and int(r.get("sheets") or 0) > 0, f"侧栏上下文胶囊 + 工具上下文: {r.get('ctxText')}")
-    check(r.get("closed") and r.get("widened"), "AI 侧边栏可关闭并恢复布局")
+    check(r.get("closed") and r.get("widened"), "智能侧边栏可关闭并恢复布局")
     check(int((r.get("meta") or {}).get("sheets") or 0) > 0 and (r.get("meta") or {}).get("header") == 0, f"元数据索引可读: {r.get('meta')}")
 
     # 15.7d3 AI 侧栏：mock provider 跑通「工具调用 → 确认 → 执行 → 撤销」
@@ -722,7 +730,7 @@ try:
           function: { name: 'format_range', arguments: JSON.stringify({ startRow: 1, startCol: 1, rows: 2, cols: 2, bold: true }) }
         }] } }] };
       };
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 300));
       const ta = document.querySelector('.agent-inputbox textarea');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;

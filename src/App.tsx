@@ -24,7 +24,7 @@ import { ChartPreview } from "./ChartPreview";
 import { DataQueryModal, type InsertOptions } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
 import { NativeSummaryModal } from "./NativeSummaryModal";
-import { AgentSidebar, type AgentConfirmMode, type AgentContextInfo } from "./AgentSidebar";
+import { AgentSidebar, type AgentContextInfo } from "./AgentSidebar";
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
@@ -862,7 +862,7 @@ const FEATURE_GROUPS = [
       { key: "status", label: "显示保存状态" },
       { key: "navBall", label: "右下角滚动方向盘" },
       { key: "edgeNav", label: "右侧上一张/下一张工作表" },
-      { key: "ai", label: "AI 操作按钮" },
+      { key: "ai", label: "智能助手按钮" },
     ],
   },
 ] as const;
@@ -3886,7 +3886,7 @@ export default function App() {
     if (agentUndoRef.current) {
       agentUndoRef.current();
       agentUndoRef.current = null;
-      showToast("已撤销这次 AI 操作");
+      showToast("已撤销这次智能操作");
       invalidateMeta();
       return;
     }
@@ -4834,8 +4834,8 @@ export default function App() {
           </button>
         )}
         {has("ai") && (
-          <button className={"icon-btn" + (showAgent ? " on" : "")} title="AI 助手（⌘J）"
-            aria-label="打开 AI 侧边栏" onClick={() => { logFeature(showAgent ? "ai.close" : "ai.open"); setShowAgent((v) => !v); setShowMeta(false); }}>
+          <button className={"icon-btn" + (showAgent ? " on" : "")} title="智能助手（⌘J）"
+            aria-label="打开智能侧边栏" onClick={() => { logFeature(showAgent ? "ai.close" : "ai.open"); setShowAgent((v) => !v); setShowMeta(false); }}>
             <IconRobot size={18} stroke={1.7} />
           </button>
         )}
@@ -5808,19 +5808,12 @@ export default function App() {
       {showAgent && (
         <AgentSidebar
           apiKey={agentKey}
-          onApiKey={setAgentKey}
-          remember={aiPrefs.rememberKey}
-          onRemember={(v: boolean) => { updateAiPrefs({ rememberKey: v }); if (!v) void clearApiKey(); }}
           prefsSummary={prefsPrompt(aiPrefs)}
           customInstructions={aiPrefs.customInstructions}
-          accountName={aiPrefs.nickname}
-          accountHue={aiPrefs.avatarHue}
           connected={!!agentKey}
-          onForget={forgetAgentKey}
+          onOpenSettings={() => { setShowAgent(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
-          onModel={(v: string) => updateAiPrefs({ model: v })}
           mode={aiPrefs.confirmMode}
-          onMode={(m: AgentConfirmMode) => updateAiPrefs({ confirmMode: m })}
           runTool={runAgentTool}
           locateTool={(name: string, args: any) => {
             const box = ["format_range", "write_range", "clear_range", "sort_range"].includes(name)
@@ -5971,7 +5964,7 @@ export default function App() {
                   ["features", "功能显示"],
                   ["appearance", "外观"],
                   ["general", "通用"],
-                  ["ai", "AI"],
+                  ["ai", "智能"],
                   ["shortcuts", "快捷键"],
                 ] as const).map(([k, label]) => (
                   <button key={k} className={"settings-tab" + (settingsTab === k ? " on" : "")}
@@ -6030,9 +6023,10 @@ export default function App() {
                   <AiSettings
                     prefs={aiPrefs}
                     onChange={updateAiPrefs}
+                    apiKey={agentKey}
+                    onApiKey={setAgentKey}
                     hasKey={!!agentKey}
                     onForgetKey={forgetAgentKey}
-                    onOpenAgent={() => { setShowSettings(false); setShowAgent(true); }}
                   />
                 )}
 

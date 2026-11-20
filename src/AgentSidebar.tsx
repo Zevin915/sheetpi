@@ -16,19 +16,12 @@ export interface AgentContextInfo {
 
 interface Props {
   apiKey: string;
-  onApiKey: (v: string) => void;
-  remember: boolean;
-  onRemember: (v: boolean) => void;
-  onForget: () => void;
   prefsSummary: string;
   customInstructions: string;
-  accountName: string;
-  accountHue: number;
   connected: boolean;
+  onOpenSettings: () => void;
   model: string;
-  onModel: (v: string) => void;
   mode: AgentConfirmMode;
-  onMode: (m: AgentConfirmMode) => void;
   runTool: (name: string, args: any) => Promise<any>;
   locateTool: (name: string, args: any) => void;
   getContext: () => AgentContextInfo;
@@ -50,15 +43,13 @@ interface PendingConfirm {
 const READ_ONLY = new Set(["get_context", "read_range", "select_range", "switch_sheet"]);
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, onApiKey, remember, onRemember, onForget, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, accountName, connected } = props;
+  const { apiKey, model, mode, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [ctx, setCtx] = useState<AgentContextInfo | null>(null);
-  const [showKey, setShowKey] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   const historyRef = useRef<AgentChatMessage[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
@@ -129,7 +120,7 @@ export function AgentSidebar(props: Props) {
     const text = input.trim();
     if (!text || busy) return;
     const hasMock = !!(window as any).__SHEETX__?.agentMock;
-    if (!apiKey.trim() && !hasMock) { setShowSettings(true); setError("请先填入 DeepSeek API Key（只保存在本次页面内存）"); return; }
+    if (!apiKey.trim() && !hasMock) { setError("未连接：请到 设置 → 智能 填 API Key"); return; }
     setInput("");
     setError("");
     setBusy(true);
@@ -236,16 +227,15 @@ export function AgentSidebar(props: Props) {
   ];
 
   return (
-    <aside className="agent-sidebar" aria-label="AI 助手">
+    <aside className="agent-sidebar" aria-label="智能助手">
       <div className="agent-sidebar-head">
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">
-          <div className="agent-name">SheetX AI <span className="agent-model-chip">{model}</span></div>
-          <div className="agent-sub">{connected ? `已连接 · ${accountName}` : "未连接 · 在设置里填 API Key"}</div>
+          <div className="agent-name">SheetX 智能 <span className="agent-model-chip">{model}</span></div>
+          <div className="agent-sub">{connected ? "已连接 DeepSeek API" : "未连接 · 设置 → 智能"}</div>
         </div>
         <div className="agent-head-actions">
           <button className="agent-icon-btn" title="新对话" onClick={reset}>⊕</button>
-          <button className="agent-icon-btn" title="设置" onClick={() => setShowSettings((v) => !v)}>⚙</button>
           <button className="agent-icon-btn" title="关闭" onClick={onClose}>×</button>
         </div>
       </div>
@@ -259,45 +249,18 @@ export function AgentSidebar(props: Props) {
         <button className="agent-ctx-refresh" title="刷新上下文" onClick={() => setCtx(getContext())}>⟳</button>
       </div>
 
-      {showSettings && (
-        <div className="agent-settings">
-          <input
-            type={showKey ? "text" : "password"}
-            className="input agent-key-input"
-            value={apiKey}
-            onChange={(e) => onApiKey(e.target.value)}
-            placeholder="DeepSeek API Key（只保存在本次页面内存）"
-            autoComplete="off"
-          />
-          <button className="agent-eye" onClick={() => setShowKey((v) => !v)}>{showKey ? "隐藏" : "显示"}</button>
-          <select className="input agent-model-select" value={model} onChange={(e) => onModel(e.target.value)}>
-            <option value="deepseek-flash">deepseek-flash</option>
-            <option value="deepseek-v4-pro">deepseek-v4-pro</option>
-          </select>
-          <div className="agent-mode-row">
-            <span>写操作确认</span>
-            {(["confirm", "danger", "silent"] as AgentConfirmMode[]).map((m) => (
-              <button key={m} className={"agent-mode-chip" + (mode === m ? " on" : "")} onClick={() => onMode(m)}>
-                {m === "confirm" ? "每次" : m === "danger" ? "仅危险" : "后台"}
-              </button>
-            ))}
-          </div>
-          <div className="agent-remember-row">
-            <label className="agent-remember">
-              <input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />
-              记住此设备（AES-GCM 加密）
-            </label>
-            <button className="agent-forget" onClick={onForget}>清除已保存</button>
-          </div>
-          <div className="agent-key-hint">Key 是 Bearer 密钥，不是登录密码。勾选后密钥加密保存在本机（密钥在 IndexedDB、密文在 localStorage），不写日志、不进对话历史；公共电脑请取消勾选。真实数据会按需发送到 DeepSeek。</div>
-        </div>
-      )}
-
       <div className="agent-messages" ref={scrollRef}>
         {!messages.length && !busy && (
           <div className="agent-empty">
-            <div className="agent-empty-title">让 AI 直接操作这张表</div>
+            <div className="agent-empty-title">让智能助手直接操作这张表</div>
             <div className="agent-empty-hint">当前焦点就是对话上下文；说“这里/这块”会指到你选中的区域。</div>
+            {!connected && (
+              <div className="agent-empty-connect">
+                未连接 DeepSeek。
+                <button className="agent-link" onClick={onOpenSettings}>打开 设置 → 智能</button>
+                填 API Key。
+              </div>
+            )}
             {quick.map((q) => (
               <button key={q.label} onClick={() => { setInput(q.text); inputRef.current?.focus(); }}>{q.label}</button>
             ))}
@@ -361,7 +324,7 @@ export function AgentSidebar(props: Props) {
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="告诉 AI 要做什么；Enter 发送，Shift+Enter 换行"
+            placeholder="告诉智能助手要做什么；Enter 发送，Shift+Enter 换行"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
             }}
