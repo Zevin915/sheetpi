@@ -110,6 +110,7 @@ export function AgentSidebar(props: Props) {
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
   const askRef = useRef<((v: string) => void) | null>(null);
+  const lastTaskRef = useRef<{ task: string; sheet?: string; range?: string } | null>(null);
   const seqRef = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -300,7 +301,9 @@ export function AgentSidebar(props: Props) {
         const pad = (n: number) => String(n).padStart(2, "0");
         const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
         const perm = mode === "ask" ? "问答（只读，不能修改）" : mode === "approve" ? "审批（写前会确认）" : "自主（自动执行，不可逆操作确认）";
-        return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
+        const last = lastTaskRef.current;
+        const lastText = last ? `；上一步=${last.task}→${last.sheet ?? "?"}${last.range ? " " + last.range : ""}` : "";
+        return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${lastText}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
     let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
@@ -367,7 +370,18 @@ export function AgentSidebar(props: Props) {
             let out: any;
             const toolAt = Date.now();
             try {
-              if (name === "task") out = await runTask(String(args.task ?? ""), args.params ?? {});
+              if (name === "task") {
+                out = await runTask(String(args.task ?? ""), args.params ?? {});
+                if (out && typeof out === "object" && !out.error) {
+                  const target = {
+                    task: String(args.task ?? ""),
+                    sheet: out.sheet ?? out.sheetName,
+                    range: out.range ?? out.expanded ?? out.cleared ?? out.anchor,
+                  };
+                  lastTaskRef.current = target;
+                  out = { ...out, _hint: `上一步=${target.task}→${target.sheet ?? "?"}${target.range ? " " + target.range : ""}；后续“这个表/这个描述统计”指它` };
+                }
+              }
               else if (name === "ask_user") out = { chosen: await askUser(String(args.question ?? ""), Array.isArray(args.options) ? args.options.map(String) : []) };
               else out = await runTool(name, args);
             }
@@ -432,6 +446,7 @@ export function AgentSidebar(props: Props) {
     setPending(null);
     setPendingAsk(null);
     setCompactInfo(null);
+    lastTaskRef.current = null;
     setError("");
     setConversations((prev) => prev.filter((c) => c.id !== convId));
   }

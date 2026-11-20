@@ -2162,7 +2162,7 @@ export default function App() {
     return { duplicates: dupCount };
   };
 
-  const describeSelection = (): { sheetName: string; columns: number } | null => {
+  const describeSelection = (): { sheetName: string; columns: number; range: string } | null => {
     closePop();
     const r = activeRange();
     if (!r) { showToast("请先选择数据区域"); return null; }
@@ -2215,7 +2215,7 @@ export default function App() {
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
     wb.setActiveSheet?.(target);
     showToast(`已在「${sumName}」生成 ${headers.length} 列统计`);
-    return { sheetName: sumName, columns: headers.length };
+    return { sheetName: sumName, columns: headers.length, range: `A1:${colLetter(head.length - 1)}${data.length}` };
   };
 
   /** 格式刷 */
@@ -4077,7 +4077,7 @@ export default function App() {
         }
         const res = describeSelection();
         if (!res) throw new Error("描述统计失败：请先选中包含表头的数据区");
-        return { sheet: res.sheetName, columns: res.columns };
+        return { sheet: res.sheetName, columns: res.columns, range: res.range };
       }
       if (action === "text2num") {
         const { changed } = cmdFxRef.current.textToNumbers();
@@ -4685,8 +4685,15 @@ export default function App() {
     if (!wb) throw new Error("没有打开的工作簿");
     const sheet = params.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
     if (!sheet) throw new Error(`找不到工作表「${params.sheet ?? ""}」`);
-    const rg = parseA1Range(String(params.range ?? ""));
-    if (!rg) throw new Error("需要 range，例如 A1:C10");
+    const rg = params.range
+      ? parseA1Range(String(params.range))
+      : (() => {
+          const dr = sheet.getDataRange?.();
+          const ir = dr?.getRange?.();
+          if (!ir) return null;
+          return { row: ir.startRow, col: ir.startColumn, rows: ir.endRow - ir.startRow + 1, cols: ir.endColumn - ir.startColumn + 1 };
+        })();
+    if (!rg) throw new Error("需要 range，例如 A1:C10；或让工作表有数据区");
     if (rg.rows < 2 || rg.cols < 2) throw new Error("图表区域至少 2 行 2 列（第一行表头、第一列分类）");
     const kind = ["bar", "line", "pie", "scatter", "combo"].includes(String(params.kind)) ? String(params.kind) : "bar";
     const model = buildChartModel(sheet, {
