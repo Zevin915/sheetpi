@@ -38,7 +38,7 @@ export const TASKS: TaskDef[] = [
   { id: "text2num", label: "文本转数值", description: "把选中的文本数字批量转成数值。", params: "sheet? range?", examples: ["把金额列转成数值"], risk: "write" },
   { id: "format-style", label: "设置格式", description: "设置区域样式：加粗/斜体/字号/字色/背景/对齐/换行。", params: "range style{bold,italic,fontSize,color,bg,align,valign,wrap} sheet?", examples: ["把 A1 加粗，背景浅灰"], risk: "write" },
   { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "write" },
-  { id: "resize", label: "列宽行高", description: "调整列宽/行高或自适应。", params: "target=col|row index size? auto? sheet?", examples: ["第一列宽 180"], risk: "write" },
+  { id: "resize", label: "列宽行高", description: "调整列宽/行高，支持批量：target=col range=A:AN size=6；target=row range=49:200 size=20；range=all 全部；auto 仅限 ≤200 行/列。", params: "target=col|row range?（A:AN / 49:200 / all）index? size? auto? sheet?", examples: ["把 A:AN 列宽设为 6", "49:200 行高 20"], risk: "write" },
   { id: "write-range", label: "写入数据", description: "把二维数组写入指定区域。", params: "startRow startCol values[][] sheet?", examples: ["在 A10 写两行数据"], risk: "write" },
   { id: "formula-write", label: "写入公式", description: "把公式写入指定区域。", params: "range formula sheet?", examples: ["G2 写 =SUM(B2:F2)"], risk: "write" },
   { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },

@@ -896,6 +896,19 @@ try:
     })()""")
     check(r.get("has") and r.get("created"), f"对话创建技能 {r}")
 
+    # 15.7d10 批量列宽/行高
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('尺寸测试', 200, 10);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const col = await S.runTask('resize', { target: 'col', range: 'A:J', size: 6, sheet: '尺寸测试' });
+      const row = await S.runTask('resize', { target: 'row', range: '49:200', size: 20, sheet: '尺寸测试' });
+      return { col: col.count, row: row.count, w: t.getColumnWidth(0), h: t.getRowHeight(60) };
+    })()""")
+    check(int(r.get("col") or 0) == 10 and int(r.get("row") or 0) == 152 and int(r.get("h") or 0) == 20 and int(r.get("w") or 0) in (6, 20), f"批量列宽/行高: {r}")
+
     # 15.7e SQLite 只读数据窗口
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

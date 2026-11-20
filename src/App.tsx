@@ -49,6 +49,23 @@ function blankName(existing: string[] = []) {
   return `工作簿${n}.xlsx`;
 }
 
+function parseColSpan(text: string): [number, number] | null {
+  const m = text.replace(/\$/g, "").match(/^([A-Za-z]+)(?::([A-Za-z]+))?$/);
+  if (!m) return null;
+  const idx = (t: string) => { let n = 0; for (const ch of t.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
+  const a = idx(m[1]);
+  const b = m[2] ? idx(m[2]) : a;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
+function parseRowSpan(text: string): [number, number] | null {
+  const m = text.replace(/\$/g, "").match(/^(\d+)(?::(\d+))?$/);
+  if (!m) return null;
+  const a = Number(m[1]) - 1;
+  const b = m[2] ? Number(m[2]) - 1 : a;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
 function parseA1Range(text: string): { row: number; col: number; rows: number; cols: number } | null {
   const m = text.trim().replace(/\$/g, "").replace(/^[^!]*!/, "").match(/^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/);
   if (!m) return null;
@@ -4202,24 +4219,72 @@ export default function App() {
       if (action === "resize") {
         if (!sh) throw new Error("工作表不存在");
         const target = args.target === "row" ? "row" : "col";
-        const index = Math.max(0, Number(args.index ?? 0));
-        let size = Number(args.size ?? 0);
-        if (args.auto) {
-          const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 200);
-          let maxLen = 8;
-          const col = target === "col" ? index : 0;
-          const rows = target === "col" ? lastRow : 1;
-          for (let r = 0; r <= rows; r++) {
-            const v = sh.getRange(r, col, 1, 1).getDisplayValue?.() ?? "";
-            maxLen = Math.max(maxLen, String(v).length);
+        const rangeText = String(args.range ?? "").trim();
+        let from: number | null = null;
+        let to: number | null = null;
+        if (rangeText && rangeText.toLowerCase() !== "all") {
+          if (target === "col") {
+            const span = parseColSpan(rangeText);
+            if (span) [from, to] = span;
+            else {
+              const a1 = parseA1Range(rangeText);
+              if (a1) { from = a1.col; to = a1.col + a1.cols - 1; }
+            }
+          } else {
+            const span = parseRowSpan(rangeText);
+            if (span) [from, to] = span;
+            else {
+              const a1 = parseA1Range(rangeText);
+              if (a1) { from = a1.row; to = a1.row + a1.rows - 1; }
+            }
           }
-          size = target === "col" ? Math.min(400, Math.max(60, maxLen * 8 + 20)) : Math.min(200, Math.max(18, maxLen * 1.4 + 8));
+        }
+        if (from === null && Number.isFinite(Number(args.index))) {
+          from = to = Math.max(0, Number(args.index));
+        }
+        if (rangeText.toLowerCase() === "all") {
+          from = 0;
+          to = target === "col" ? Math.max(0, Number(sh.getMaxColumns?.() ?? 26) - 1) : Math.max(0, Number(sh.getMaxRows?.() ?? 1000) - 1);
+        }
+        if (from === null || to === null) throw new Error("需要 range（列 A:AN / 行 49:200 / all）或 index");
+        const count = to - from + 1;
+        if (count > 2000) throw new Error("范围过大（最多 2000 行/列）");
+        let size = Number(args.size ?? 0);
+        const t0 = performance.now();
+        if (args.auto) {
+          if (count > 200) throw new Error("auto 最多 200 行/列，请显式传 size");
+          for (let i = from; i <= to; i++) {
+            const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 200);
+            let maxLen = 8;
+            const rows = target === "col" ? lastRow : 1;
+            const col = target === "col" ? i : 0;
+            for (let r = 0; r <= rows; r++) {
+              const v = sh.getRange(r, col, 1, 1).getDisplayValue?.() ?? "";
+              maxLen = Math.max(maxLen, String(v).length);
+            }
+            const w = target === "col" ? Math.min(400, Math.max(60, maxLen * 8 + 20)) : Math.min(200, Math.max(18, maxLen * 1.4 + 8));
+            if (target === "col") sh.setColumnWidth?.(i, w);
+            else sh.setRowHeight?.(i, w);
+            await Promise.resolve();
+          }
+          mark();
+          return { target, from, to, count, auto: true, ms: Math.round(performance.now() - t0) };
         }
         if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true");
-        if (target === "col") sh.setColumnWidth?.(index, Math.max(20, Math.min(800, size)));
-        else sh.setRowHeight?.(index, Math.max(10, Math.min(400, size)));
+        // 列宽用批量接口；行高用命令层（facade 的 setRowHeights 对 < 默认行高会转成“自动行高”，设不进去）
+        if (target === "col") {
+          const w = Math.max(20, Math.min(800, size));
+          if (typeof sh.setColumnWidths === "function") sh.setColumnWidths(from, count, w);
+          else for (let i = from; i <= to; i++) sh.setColumnWidth?.(i, w);
+        } else {
+          const h = Math.max(10, Math.min(400, size));
+          const ranges = [{ startRow: from, endRow: to, startColumn: 0, endColumn: Math.max(0, Number(sh.getMaxColumns?.() ?? 100) - 1) }];
+          (getAPI() as any).executeCommand("sheet.command.set-row-height", {
+            unitId: wb.getId(), subUnitId: sh.getSheetId(), ranges, value: h,
+          });
+        }
         mark();
-        return { target, index, size };
+        return { target, from, to, count, size, ms: Math.round(performance.now() - t0) };
       }
       throw new Error(`暂不支持视图操作：${action}（请用界面操作）`);
     }
@@ -4801,7 +4866,7 @@ export default function App() {
       case "text2num": return runAgentTool("data_op", { action: "text2num", sheet: p.sheet, range: p.range });
       case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
       case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
-      case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, index: p.index, size: p.size, auto: p.auto });
+      case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, range: p.range, index: p.index, size: p.size, auto: p.auto });
       case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, startRow: p.startRow, startCol: p.startCol, values: p.values });
       case "formula-write": return runAgentTool("formula_op", { action: "write", sheet: p.sheet, range: p.range, formula: p.formula });
       case "new-sheet": return runAgentTool("sheet_op", { action: "create", name: p.name, rows: p.rows, cols: p.cols });

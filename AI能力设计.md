@@ -1264,3 +1264,33 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 输入框内的引用 chip 高亮（当前是消息文本里保留原文）。
 - 粘贴 Excel 区域自动转 `#sheet!range`（需要解析剪贴板 HTML 坐标，暂未做）。
 - 技能版本/导入导出。
+
+## 32. 批量列宽/行高（2026-11-20 晚）
+
+### 32.1 之前为什么不行
+
+`resize` 只接受单个 `index`，所以 `A:AN`、`49:200`、`all` 都被当成无效参数（index:null）。
+
+### 32.2 现在支持
+
+```
+task(resize, { target: "col", range: "A:AN", size: 6 })
+task(resize, { target: "row", range: "49:200", size: 20 })
+task(resize, { target: "col", range: "all", size: 60 })
+```
+
+- `range` 支持列范围（A:AN）、行范围（49:200）、A1 区域（按 target 取列/行）、`all`。
+- `auto` 仍按单列/单行计算（≤200 行/列）。
+
+### 32.3 两个 Univer 坑
+
+- **单行/单列接口在同一事件循环内连续调用会被合并**，只有第一次生效。批量改用：
+  - 列宽：`setColumnWidths(from, count, width)`
+  - 行高：命令层 `sheet.command.set-row-height`（`ranges` 数组）
+- **行高小于默认行高（24）时，facade 的 `setRowHeights` 会转成“自动行高”**，设置被忽略。所以行高走命令层，20 也能设。
+
+### 32.4 验证
+
+- 列 A:J 10 列、行 49:200 共 152 行，`count` 正确；行高 20 读回 20。
+- 列宽最小 20px（设 6 读回 20），极窄列需要隐藏或缩放，不要用 6px。
+- e2e 302 全绿。
