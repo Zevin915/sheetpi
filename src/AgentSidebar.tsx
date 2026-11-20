@@ -7,6 +7,7 @@ import type { PermissionMode } from "./aiPrefs";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
+import { Markdown, CopyBtn } from "./Markdown";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -572,7 +573,7 @@ export function AgentSidebar(props: Props) {
           if (m.kind === "user") {
             return (
               <div key={m.id} className="agent-msg user">
-                <div className="agent-role">你</div>
+                <div className="agent-role"><span>你</span><CopyBtn text={m.text} /></div>
                 <div className="agent-text">{m.text}</div>
               </div>
             );
@@ -580,8 +581,8 @@ export function AgentSidebar(props: Props) {
           if (m.kind === "assistant") {
             return (
               <div key={m.id} className="agent-msg assistant">
-                <div className="agent-role">AI</div>
-                <div className="agent-text">{m.text}</div>
+                <div className="agent-role"><span>AI</span><CopyBtn text={m.text} /></div>
+                <div className="agent-text-md"><Markdown text={m.text} /></div>
               </div>
             );
           }

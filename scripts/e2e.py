@@ -753,7 +753,7 @@ try:
       let text = '';
       for (let i = 0; i < 50; i++) {
         await new Promise(r => setTimeout(r, 120));
-        const msgs = [...document.querySelectorAll('.agent-msg.assistant .agent-text')];
+        const msgs = [...document.querySelectorAll('.agent-msg.assistant .md')];
         if (msgs.length) { text = msgs[msgs.length - 1].textContent || ''; break; }
       }
       const sh = S.api.getActiveWorkbook().getActiveSheet();
@@ -772,6 +772,35 @@ try:
     check(r.get("boldAfter") is True, f"工具生效：A1 加粗={r.get('boldAfter')}")
     check(r.get("undoBtn"), "结果可撤销")
     check(r.get("boldUndone") is False, f"撤销恢复: {r.get('boldUndone')}")
+
+    # 15.7d4 Markdown 渲染 + 表格/消息复制
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      S.agentMock = async () => ({ choices: [{ message: { role: 'assistant', content: ['**完成**', '', '| 区域 | 金额 |', '| --- | --- |', '| 华东 | 100 |', '| 华南 | 200 |', '', '- 第一项', '', '`=SUM(A1:A2)`'].join(String.fromCharCode(10)) } }] });
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+      await new Promise(r => setTimeout(r, 350));
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '给我个汇总'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      await new Promise(r => setTimeout(r, 700));
+      const md = document.querySelector('.agent-msg.assistant .md');
+      const out = {
+        strong: !!md?.querySelector('strong'),
+        table: !!md?.querySelector('table'),
+        rows: md?.querySelectorAll('table tbody tr').length ?? 0,
+        copyTable: !!md?.querySelector('.md-table .md-copy'),
+        msgCopy: document.querySelectorAll('.agent-msg .agent-role .md-copy').length,
+        text: md?.textContent?.slice(0, 40) ?? '',
+      };
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()""")
+    check(r.get("strong") and r.get("table") and r.get("copyTable"), f"Markdown 渲染：粗体/表格/复制按钮 {r}")
+    check(int(r.get("rows") or 0) == 2 and int(r.get("msgCopy") or 0) >= 2, f"表格 2 行 + 消息复制 {r}")
 
     # 15.7e SQLite 只读数据窗口
     r = evalexpr("""(async () => {
