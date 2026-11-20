@@ -256,9 +256,8 @@ export function AgentSidebar(props: Props) {
             <div className="agent-empty-hint">当前焦点就是对话上下文；说“这里/这块”会指到你选中的区域。</div>
             {!connected && (
               <div className="agent-empty-connect">
-                未连接 DeepSeek。
-                <button className="agent-link" onClick={onOpenSettings}>打开 设置 → 智能</button>
-                填 API Key。
+                <div>未连接 DeepSeek。请先在「设置 → 智能」填入 API Key。</div>
+                <button className="agent-connect-btn" onClick={onOpenSettings}>打开 设置 → 智能</button>
               </div>
             )}
             {quick.map((q) => (
