@@ -14,9 +14,11 @@ import { shiftFormula } from "./formula";
 import { normalizeFormulaWithIssues } from "./formulaNormalize";
 import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
+import { SkillCenter } from "./SkillCenter";
+import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown } from "@tabler/icons-react";
+import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -1218,6 +1220,8 @@ export default function App() {
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showSkills, setShowSkills] = useState(false);
+  const [skills, setSkills] = useState<Skill[]>(() => loadSkills());
   const [showHelp, setShowHelp] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
   const [showMeta, setShowMeta] = useState(false);
@@ -5757,6 +5761,12 @@ export default function App() {
             <IconRobot size={18} stroke={1.7} />
           </button>
         )}
+        {has("ai") && (
+          <button className="icon-btn" title="技能中心" aria-label="打开技能中心"
+            onClick={() => { logFeature("skills.open"); setShowSkills(true); }}>
+            <IconSparkles size={17} stroke={1.7} />
+          </button>
+        )}
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
           title={helpMode ? "退出帮助模式" : "帮助中心"}
           aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
@@ -6876,6 +6886,15 @@ export default function App() {
         </div>
       )}
 
+      {showSkills && (
+        <SkillCenter
+          skills={skills}
+          apiKey={agentKey}
+          model={aiPrefs.model}
+          onChange={(list) => { setSkills(list); saveSkills(list); }}
+          onClose={() => setShowSkills(false)}
+        />
+      )}
       {showSettings && (
         <div className="modal-mask" onClick={() => setShowSettings(false)}>
           <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>

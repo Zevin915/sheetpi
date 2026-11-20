@@ -1,0 +1,142 @@
+import { useMemo, useState } from "react";
+import { IconPlus, IconTrash, IconSparkles, IconCheck } from "@tabler/icons-react";
+import { deepseekComplete } from "./agent";
+import { deleteSkill, saveSkills, toggleSkill, upsertSkill, type Skill } from "./skillStore";
+
+interface Props {
+  skills: Skill[];
+  apiKey: string;
+  model: string;
+  onChange: (list: Skill[]) => void;
+  onClose: () => void;
+}
+
+export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props) {
+  const [activeId, setActiveId] = useState<string | null>(skills[0]?.id ?? null);
+  const active = useMemo(() => skills.find((s) => s.id === activeId) ?? null, [skills, activeId]);
+  const [draft, setDraft] = useState<{ name: string; summary: string; body: string } | null>(null);
+  const [suggest, setSuggest] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const editing = draft ?? (active ? { name: active.name, summary: active.summary, body: active.body } : { name: "", summary: "", body: "" });
+  const isNew = !active && !draft;
+
+  function startNew() {
+    setDraft({ name: "", summary: "", body: "" });
+    setActiveId(null);
+    setSuggest("");
+  }
+
+  function choose(id: string) {
+    setDraft(null);
+    setActiveId(id);
+    setSuggest("");
+  }
+
+  function commit() {
+    if (!editing.name.trim()) return;
+    const next = upsertSkill(skills, {
+      ...(active && !draft ? { id: active.id } : {}),
+      name: editing.name.trim(),
+      summary: editing.summary.trim(),
+      body: editing.body,
+    });
+    saveSkills(next);
+    onChange(next);
+    const saved = next.find((s) => s.name === editing.name.trim());
+    if (saved) setActiveId(saved.id);
+    setDraft(null);
+  }
+
+  function remove() {
+    if (!active) return;
+    if (!window.confirm(`删除技能「${active.name}」？`)) return;
+    const next = deleteSkill(skills, active.id);
+    saveSkills(next);
+    onChange(next);
+    setActiveId(next[0]?.id ?? null);
+    setDraft(null);
+  }
+
+  async function optimize() {
+    if (!apiKey.trim()) { setSuggest("未连接：先到 设置 → 智能 填 API Key。"); return; }
+    const target = editing;
+    if (!target.name.trim() && !target.summary.trim() && !target.body.trim()) { setSuggest("先填写名称/简介/正文。"); return; }
+    setBusy(true);
+    setSuggest("");
+    try {
+      const text = await deepseekComplete({
+        apiKey: apiKey.trim(),
+        model,
+        temperature: 0.4,
+        messages: [
+          { role: "system", content: "你是 SheetX 表格助手技能编辑器。技能会被注入助手系统提示词，指导它完成某类表格任务。请检查技能并给出改进建议：1) 简介是否说清适用场景；2) 正文步骤是否可执行、是否引用正确任务；3) 是否缺验收标准。只输出建议（要点，≤300 字），不要重写全文。" },
+          { role: "user", content: `名称：${target.name}\n简介：${target.summary}\n正文：\n${target.body.slice(0, 6000)}` },
+        ],
+      });
+      setSuggest(text);
+    } catch (e: any) {
+      setSuggest(`优化失败：${e?.message ?? e}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="skill-overlay" onClick={onClose}>
+      <div className="skill-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="skill-head">
+          <div className="skill-title">技能中心</div>
+          <div className="skill-head-actions">
+            <button className="skill-btn" onClick={startNew}><IconPlus size={14} stroke={1.8} /> 新建</button>
+            <button className="skill-btn" onClick={onClose}>关闭</button>
+          </div>
+        </div>
+        <div className="skill-body">
+          <div className="skill-list">
+            {skills.length === 0 && <div className="skill-empty">还没有技能，点“新建”写一个。</div>}
+            {skills.map((s) => (
+              <div key={s.id} className={"skill-item" + (s.id === activeId ? " on" : "")} onClick={() => choose(s.id)}>
+                <button className={"skill-check" + (s.enabled ? " on" : "")} title={s.enabled ? "已启用" : "未启用"}
+                  onClick={(e) => { e.stopPropagation(); const next = toggleSkill(skills, s.id); saveSkills(next); onChange(next); }}>
+                  {s.enabled ? <IconCheck size={13} stroke={2} /> : null}
+                </button>
+                <div className="skill-item-main">
+                  <div className="skill-item-name">{s.name}</div>
+                  <div className="skill-item-summary">{s.summary}</div>
+                </div>
+                <button className="skill-del" title="删除" onClick={(e) => { e.stopPropagation(); if (!window.confirm(`删除技能「${s.name}」？`)) return; const next = deleteSkill(skills, s.id); saveSkills(next); onChange(next); if (s.id === activeId) setActiveId(next[0]?.id ?? null); }}>
+                  <IconTrash size={13} stroke={1.8} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="skill-editor">
+            <div className="skill-field">
+              <label>名称</label>
+              <input value={editing.name} placeholder="如：表格体检"
+                onChange={(e) => setDraft({ ...editing, name: e.target.value })} />
+            </div>
+            <div className="skill-field">
+              <label>简要描述（会注入系统提示词，也用于技能列表）</label>
+              <textarea rows={2} value={editing.summary} placeholder="一句话说明这个技能做什么、什么时候用"
+                onChange={(e) => setDraft({ ...editing, summary: e.target.value })} />
+            </div>
+            <div className="skill-field">
+              <label>详细内容（Markdown，勾选启用后注入系统提示词）</label>
+              <textarea rows={12} value={editing.body} placeholder={"# 步骤\n1. ...\n2. ...\n\n验收：..."}
+                onChange={(e) => setDraft({ ...editing, body: e.target.value })} />
+            </div>
+            <div className="skill-actions">
+              <button className="skill-btn primary" onClick={commit} disabled={!editing.name.trim()}>{draft ? "创建技能" : "保存"}</button>
+              <button className="skill-btn" onClick={() => void optimize()} disabled={busy}><IconSparkles size={13} stroke={1.8} /> {busy ? "分析中…" : "AI 建议"}</button>
+              {active && !draft && <button className="skill-btn danger" onClick={remove}><IconTrash size={13} stroke={1.8} /> 删除</button>}
+              <span className="skill-hint">{isNew ? "填写后创建" : active?.enabled ? "已启用：注入系统提示词" : "未启用"}</span>
+            </div>
+            {suggest && <div className="skill-suggest"><div className="skill-suggest-head">AI 建议</div><pre>{suggest}</pre></div>}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

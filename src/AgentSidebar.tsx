@@ -3,6 +3,7 @@ import { deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMess
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
+import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import type { PermissionMode } from "./aiPrefs";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
@@ -27,6 +28,7 @@ interface Props {
   customInstructions: string;
   connected: boolean;
   onOpenSettings: () => void;
+  onSkillsChanged?: () => void;
   model: string;
   mode: PermissionMode;
   onMode: (m: PermissionMode) => void;
@@ -72,6 +74,28 @@ const FAST_RULES: { re: RegExp; label: string; name: string; args: () => any; de
   { re: /^(取消冻结|解除冻结)$/, label: "取消冻结", name: "view_op", args: () => ({ action: "freeze", mode: "none" }) },
 ];
 
+/** 解析 /技能名、@工作表、#表!区域 引用，返回附加说明（不改变原文） */
+function parseRefs(text: string): string[] {
+  const refs: string[] = [];
+  const skills = loadSkills();
+  const wb = (window as any).__SHEETX__?.api?.getActiveWorkbook?.();
+  const sheetNames: string[] = (wb?.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
+  text.replace(/(^|[\s，。])\/([^\s/，。]+)/g, (m, _pre, name) => {
+    const sk = skillByName(skills, name);
+    if (sk) refs.push(`[引用技能] ${sk.name}${sk.enabled ? "" : "（未启用，仅参考内容）"}`);
+    return m;
+  });
+  text.replace(/#([^\s!#，。]+)!([A-Za-z]+\d+(?::[A-Za-z]+\d+)?)/g, (m, sh, rg) => {
+    refs.push(`[引用区域] ${sh}!${rg}（只引用位置，不要读整块原始数据）`);
+    return m;
+  });
+  text.replace(/@([^\s@，。]+)/g, (m, name) => {
+    if (sheetNames.includes(name)) refs.push(`[引用工作表] ${name}`);
+    return m;
+  });
+  return refs;
+}
+
 function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
   return msgs.map((m) => (Array.isArray(m.content)
     ? { ...m, content: m.content.map((p: any) => (p?.type === "image_url" ? { type: "text", text: "[截图]" } : p)) }
@@ -79,7 +103,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
+  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -228,6 +252,7 @@ export function AgentSidebar(props: Props) {
   function isWriteCall(name: string, args: any): boolean {
     if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet") return false;
     if (name === "task") return taskRisk(String(args?.task ?? "")) !== "read";
+    if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
     // 兼容旧工具名（e2e/历史调用）
     const action = String(args?.action ?? "");
@@ -307,7 +332,9 @@ export function AgentSidebar(props: Props) {
         return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${lastText}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
-    let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
+    const refs = parseRefs(text);
+    const refText = refs.length ? `\n\n${refs.join("\n")}` : "";
+    let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + refText + env }];
     historyRef.current = list;
     try {
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
@@ -330,7 +357,9 @@ export function AgentSidebar(props: Props) {
         try {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
           const manual = buildAiManual(prefsSummary, customInstructions);
-          const withManual: AgentChatMessage[] = [{ role: "system", content: manual }, ...list];
+          const skillText = skillsPrompt(loadSkills());
+          const systemText = skillText ? `${manual}\n\n## 已启用技能\n${skillText}` : manual;
+          const withManual: AgentChatMessage[] = [{ role: "system", content: systemText }, ...list];
           out = await callModel(withManual, (t) => {
             streamed += t;
             setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: streamed } : m)));
@@ -371,7 +400,29 @@ export function AgentSidebar(props: Props) {
             let out: any;
             const toolAt = Date.now();
             try {
-              if (name === "task") {
+              if (name === "skill_op") {
+                const action = String(args.action ?? "");
+                let list2 = loadSkills();
+                if (action === "create") {
+                  const nm = String(args.name ?? "").trim();
+                  if (!nm) throw new Error("需要技能名");
+                  list2 = upsertSkill(list2, { name: nm, summary: String(args.summary ?? ""), body: String(args.body ?? ""), enabled: false });
+                  saveSkills(list2);
+                  onSkillsChanged?.();
+                  out = { created: nm, enabled: false, note: "已创建但未启用；问用户是否启用" };
+                } else if (action === "list") {
+                  out = { skills: list2.map((x) => ({ name: x.name, enabled: x.enabled, summary: x.summary })) };
+                } else if (action === "enable" || action === "disable") {
+                  const sk = skillByName(list2, String(args.name ?? ""));
+                  if (!sk) throw new Error(`找不到技能「${args.name}」`);
+                  list2 = list2.map((x) => (x.id === sk.id ? { ...x, enabled: action === "enable", updatedAt: Date.now() } : x));
+                  saveSkills(list2);
+                  onSkillsChanged?.();
+                  out = { [action]: sk.name };
+                } else {
+                  throw new Error(`未知技能操作：${action}`);
+                }
+              } else if (name === "task") {
                 out = await runTask(String(args.task ?? ""), args.params ?? {});
                 if (out && typeof out === "object" && !out.error) {
                   const target = {

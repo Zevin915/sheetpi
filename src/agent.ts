@@ -63,6 +63,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     type: "function",
     function: {
+      name: "skill_op",
+      description: "技能库操作：create（name/summary/body，创建后默认不启用，需询问用户是否启用）、list、enable（name）、disable（name）。用户说“把…存成技能/做成技能”时用。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["create", "list", "enable", "disable"] },
+          name: { type: "string" },
+          summary: { type: "string", description: "一句话说明适用场景" },
+          body: { type: "string", description: "Markdown 步骤/验收标准" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "screenshot",
       description: "截取当前表格视口或图表，返回图片供你检查样式、颜色、对齐、遮挡。target=viewport|chart。",
       parameters: {
@@ -277,4 +294,30 @@ export async function fetchBalance(apiKey: string): Promise<BalanceInfo | null> 
   } catch {
     return null;
   }
+}
+
+
+/** 非流式补全（无工具），用于技能优化/建议 */
+export async function deepseekComplete(opts: {
+  apiKey: string;
+  model: string;
+  messages: AgentChatMessage[];
+  temperature?: number;
+}): Promise<string> {
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+    body: JSON.stringify({
+      model: opts.model,
+      messages: opts.messages.map((m) => ({ role: m.role, content: m.content })),
+      temperature: opts.temperature ?? 0.3,
+      stream: false,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(`请求失败 ${res.status}: ${err.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  return String(json?.choices?.[0]?.message?.content ?? "").trim();
 }

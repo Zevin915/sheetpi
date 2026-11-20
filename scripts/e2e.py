@@ -831,6 +831,71 @@ try:
     })()""")
     check(int(r.get("row") or 0) == 39 and "A40" in str(r.get("visible")), f"滚动到区域任务: {r}")
 
+    # 15.7d7 技能中心：打开/列表/启用
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      document.querySelector('button[aria-label="打开技能中心"]')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const open = !!document.querySelector('.skill-modal');
+      const items = document.querySelectorAll('.skill-item').length;
+      document.querySelector('.skill-check')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      const saved = JSON.parse(localStorage.getItem('sheetx.skills.v1') || '[]');
+      const enabled = saved.filter(s => s.enabled).length;
+      document.querySelector('.skill-head-actions button:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { open, items, enabled };
+    })()""")
+    check(r.get("open") and int(r.get("items") or 0) >= 2 and int(r.get("enabled") or 0) >= 1, f"技能中心：打开/列表/启用 {r}")
+
+    # 15.7d8 引用解析：/技能 @工作表 #表!区域
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; let cap = null;
+      S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: 'ok' } }] }; };
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '用 /表格体检 检查 @测试 的 #测试!A1:E7 区域');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      for (let i = 0; i < 30 && !cap; i++) await new Promise(r => setTimeout(r, 100));
+      delete S.agentMock;
+      const user = String((cap || []).filter(m => m.role === 'user').map(m => m.content).join(''));
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { skill: user.includes('[引用技能]'), sheet: user.includes('[引用工作表]'), range: user.includes('[引用区域]') };
+    })()""")
+    check(r.get("skill") and r.get("sheet") and r.get("range"), f"引用解析 /技能 @表 #表!区域 {r}")
+
+    # 15.7d9 对话创建技能
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; let round = 0; let tool = null;
+      S.agentMock = async (o) => {
+        round++;
+        if (round === 1) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 's1', type: 'function', function: { name: 'skill_op', arguments: JSON.stringify({ action: 'create', name: '测试技能', summary: '测试', body: '步骤' }) } }] } }] };
+        tool = (o.messages || []).filter(m => m.role === 'tool').pop();
+        return { choices: [{ message: { role: 'assistant', content: '技能已创建，是否启用？' } }] };
+      };
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '把这个做成技能'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      for (let i = 0; i < 40 && !tool; i++) await new Promise(r => setTimeout(r, 100));
+      delete S.agentMock;
+      const saved = JSON.parse(localStorage.getItem('sheetx.skills.v1') || '[]');
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { has: saved.some(s => s.name === '测试技能'), created: String(tool?.content || '').includes('created') };
+    })()""")
+    check(r.get("has") and r.get("created"), f"对话创建技能 {r}")
+
     # 15.7e SQLite 只读数据窗口
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
@@ -945,6 +1010,11 @@ try:
     # 15.7g 公式自动修正 / Ctrl+A 扩展数据区
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
+      // 清理可能残留的侧栏/弹窗，避免遮挡公式栏
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      document.querySelector('.skill-head-actions button:last-child')?.click();
+      document.querySelector('.settings-close')?.click();
+      await new Promise(r => setTimeout(r, 250));
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('输入修正', 12, 10);
       t.getRange(0, 0, 4, 3).setValues([
