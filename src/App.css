@@ -1807,14 +1807,20 @@ body { background: var(--bg); }
 .ns-foot button:disabled { opacity: .5; }
 
 /* ---------- AI 侧边栏（AI能力设计.md §11） ---------- */
-.app.agent-open .grid-wrap { margin-right: 392px; }
+.app.agent-open { --agent-w: 392px; }
+.app.agent-open .grid-wrap,
+.app.agent-open .formulabar,
+.app.agent-open .large-file-notice,
+.app.agent-open .pivot-notice { margin-right: 392px; }
 .agent-sidebar {
-  position: fixed; top: 114px; right: 0; bottom: 0; width: 392px; z-index: 40;
+  position: fixed; right: 0; bottom: 0; width: 392px; z-index: 40;
+  /* 顶部严格对齐第二行工具栏底部：标题栏(14+btn+1) + 工具栏(10+btn+1) */
+  top: calc(14px + var(--btn-size, 30px) + 1px + 10px + var(--btn-size, 30px) + 1px);
   display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); border-left: 1px solid var(--border);
   box-shadow: -12px 0 32px rgba(16, 20, 28, .05);
 }
-.app.minimal .agent-sidebar { top: 42px; }
+.app.minimal .agent-sidebar { top: calc(14px + var(--btn-size, 30px) + 1px); }
 .agent-sidebar-head { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; padding: 11px 13px 9px; border-bottom: 1px solid var(--border); }
 .agent-orb {
   width: 26px; height: 26px; flex: 0 0 26px; border-radius: 9px; display: grid; place-items: center;
@@ -1902,14 +1908,18 @@ body.meta-open .nav-dock { right: 432px; }
 body.meta-open .nav-ball { right: 432px; }
 
 /* ---------- 元数据面板（AI能力设计.md §6.7） ---------- */
-.app.meta-open .grid-wrap { margin-right: 420px; }
+.app.meta-open .grid-wrap,
+.app.meta-open .formulabar,
+.app.meta-open .large-file-notice,
+.app.meta-open .pivot-notice { margin-right: 420px; }
 .meta-panel {
-  position: fixed; top: 114px; right: 0; bottom: 0; width: 420px; z-index: 41;
+  position: fixed; right: 0; bottom: 0; width: 420px; z-index: 41;
+  top: calc(14px + var(--btn-size, 30px) + 1px + 10px + var(--btn-size, 30px) + 1px);
   display: flex; flex-direction: column; min-height: 0;
   background: var(--surface); border-left: 1px solid var(--border);
   box-shadow: -12px 0 32px rgba(16, 20, 28, .05);
 }
-.app.minimal .meta-panel { top: 42px; }
+.app.minimal .meta-panel { top: calc(14px + var(--btn-size, 30px) + 1px); }
 .meta-head { flex: 0 0 auto; display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px 10px; border-bottom: 1px solid var(--border); }
 .meta-title { font-size: 14px; font-weight: 700; color: var(--text); }
 .meta-sub { font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
