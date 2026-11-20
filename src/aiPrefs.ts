@@ -44,7 +44,7 @@ const LS_KEY = "sheetx.ai.prefs.v1";
 export const DEFAULT_AI_PREFS: AiPrefs = {
   enabled: true,
   model: "deepseek-flash",
-  confirmMode: "confirm",
+  confirmMode: "danger",
   rememberKey: true,
   nickname: "我",
   avatarHue: 222,

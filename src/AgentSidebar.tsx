@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AGENT_DESTRUCTIVE, deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type BalanceInfo, type UsageInfo } from "./agent";
+import { deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type BalanceInfo, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
@@ -173,11 +173,17 @@ export function AgentSidebar(props: Props) {
     setPending(null);
   }
 
-  function needConfirm(name: string): boolean {
+  function needConfirm(name: string, args: any): boolean {
     if (READ_ONLY.has(name)) return false;
-    if (mode === "silent") return AGENT_DESTRUCTIVE.has(name);
-    if (mode === "danger") return AGENT_DESTRUCTIVE.has(name) || name === "delete_sheet" || name === "save";
-    return true; // confirm：所有写操作
+    const action = String(args?.action ?? "");
+    const irreversible =
+      (name === "sheet_op" && action === "delete") ||
+      (name === "workbook_op" && action === "close") ||
+      (name === "file_op" && action === "save-as") ||
+      (name === "range_op" && action === "clear") ||
+      name === "run_command";
+    if (mode === "confirm") return true; // 每次：所有写操作
+    return irreversible; // 仅危险 / 后台：只拦不可逆操作
   }
 
   /** 统一模型调用：真实流式；e2e 可注入 __SHEETX__.agentMock（非流式） */
@@ -264,7 +270,7 @@ export function AgentSidebar(props: Props) {
             const name = call?.function?.name ?? "unknown";
             let args: any = {};
             try { args = JSON.parse(call?.function?.arguments || "{}"); } catch { args = {}; }
-            if (needConfirm(name)) {
+            if (needConfirm(name, args)) {
               const ok = await askConfirm(name, args);
               if (!ok) {
                 list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: "用户取消" }) }];

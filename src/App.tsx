@@ -4244,17 +4244,31 @@ export default function App() {
     if (name === "get_context") {
       const sh = wb.getActiveSheet?.();
       const rng = sh?.getSelection?.()?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sh?.getSelection?.()?.getActiveRange?.();
-      const meta = getMeta();
-      const sm = meta?.sheets.find((x) => x.id === meta?.activeSheetId) ?? null;
+      const meta = getMeta(true);
+      const activeId = String(sh?.getSheetId?.() ?? meta?.activeSheetId ?? "");
+      const sm = meta?.sheets.find((x) => x.id === activeId)
+        ?? meta?.sheets.find((x) => x.name === sh?.getSheetName?.())
+        ?? null;
+      const sheetList = (meta?.sheets ?? []).map((x) => ({
+        name: x.name,
+        rows: x.rows,
+        cols: x.cols,
+        headerRow: x.primary?.headerRow ?? null,
+        fields: (x.primary?.columns ?? []).filter((c) => c.name).length,
+        empty: x.rows === 0 || x.cols === 0,
+      }));
+      const hasFields = (sm?.primary?.columns ?? []).some((c) => c.name);
       return {
         workbook: wb.getName?.(),
-        sheets: (wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()),
+        sheets: sheetList,
         activeSheet: sh?.getSheetName?.(),
         selection: rng ? { row: rng.getRow?.(), col: rng.getColumn?.(), rows: rng.getHeight?.(), cols: rng.getWidth?.() } : null,
         usedRange: sm?.primary?.range ?? null,
         headerRow: sm?.primary?.headerRow ?? null,
         columns: (sm?.primary?.columns ?? []).filter((c) => c.name).slice(0, 80).map((c) => ({ letter: c.letter, name: c.name, type: c.type })),
-        note: "rowFields/colFields/values.field 可直接用列名或列字母，不用先数第几列；需要样本再用 read_range 读小范围。",
+        note: hasFields
+          ? "当前表字段见 columns；rowFields/values.field 可直接用列名或字母，不用先数第几列；需要样本再用 read_range 读小范围。"
+          : "当前表没有可识别字段（空表或无表头）。看 sheets 里哪张表 fields>0 且有数据，切过去再操作；不要手工建表搬运数据。",
       };
     }
     if (name === "describe_sheet") {

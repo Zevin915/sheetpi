@@ -717,6 +717,15 @@ try:
     # 15.7d3 AI 侧栏：mock provider 跑通「工具调用 → 确认 → 执行 → 撤销」
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
+      // 默认“仅危险”不弹确认；本测试切到“每次”验证确认卡
+      document.querySelector('button[title="设置"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.trim() === '智能')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.seg-btn')].find(b => b.textContent === '每次')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      document.querySelector('.settings-close')?.click();
+      await new Promise(r => setTimeout(r, 250));
       const wb = S.api.getActiveWorkbook();
       const sh0 = wb.getSheetByName('测试') || wb.getActiveSheet();
       wb.setActiveSheet(sh0);
