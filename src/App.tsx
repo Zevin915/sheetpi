@@ -24,7 +24,13 @@ import { ChartPreview } from "./ChartPreview";
 import { DataQueryModal, type InsertOptions } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
 import { NativeSummaryModal } from "./NativeSummaryModal";
-import { AgentPanel } from "./AgentPanel";
+import { AgentSidebar, type AgentConfirmMode, type AgentContextInfo } from "./AgentSidebar";
+import { MetaPanel } from "./MetaPanel";
+import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
+import {
+  registerCommand, executeCommand, resolveTarget, resolveColumnIndex, targetA1, targetCells, getAudit,
+  type CommandCtx,
+} from "./commands";
 import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, helpButton, helpVisual, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import { LIMITS } from "./limits";
@@ -1205,6 +1211,14 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
+  const [showMeta, setShowMeta] = useState(false);
+  const agentUndoRef = useRef<(() => void) | null>(null);
+  const [agentKey, setAgentKey] = useState("");
+  const [agentModel, setAgentModel] = useState(() => localStorage.getItem("sheetx.agent.model") || "deepseek-flash");
+  const [agentMode, setAgentMode] = useState<AgentConfirmMode>(() => {
+    const v = localStorage.getItem("sheetx.agent.mode");
+    return v === "danger" || v === "silent" ? v : "confirm";
+  });
   const [opening, setOpening] = useState<{ title: string } | null>(null);
   const [helpEntryId, setHelpEntryId] = useState("intro");
   const [helpQuery, setHelpQuery] = useState("");
@@ -1702,6 +1716,19 @@ export default function App() {
     } catch { /* ignore */ }
   };
 
+  useEffect(() => {
+    document.body.classList.toggle("agent-open", showAgent);
+    document.body.classList.toggle("meta-open", showMeta);
+    return () => { document.body.classList.remove("agent-open"); document.body.classList.remove("meta-open"); };
+  }, [showAgent, showMeta]);
+
+  useEffect(() => {
+    try { localStorage.setItem("sheetx.agent.model", agentModel); } catch { /* ignore */ }
+  }, [agentModel]);
+  useEffect(() => {
+    try { localStorage.setItem("sheetx.agent.mode", agentMode); } catch { /* ignore */ }
+  }, [agentMode]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.clearTimeout(toastTimerRef.current);
@@ -1734,6 +1761,22 @@ export default function App() {
       return null; // Univer 尚未初始化
     }
   }, []);
+
+  /** AI 侧边栏的上下文胶囊：焦点工作表 + 当前选区 */
+  const agentContextInfo = useCallback((): AgentContextInfo => {
+    const meta = getMeta();
+    const r = activeRange();
+    const ir = r?.getRange?.();
+    const sheetMeta = meta?.sheets.find((s) => s.id === meta?.activeSheetId) ?? null;
+    const sheetName = meta?.activeSheetName || sheetMeta?.name || "—";
+    const range = ir
+      ? `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}`
+      : sheetMeta?.primary?.range ?? "—";
+    const rows = ir ? ir.endRow - ir.startRow + 1 : sheetMeta?.rows ?? 0;
+    const cols = ir ? ir.endColumn - ir.startColumn + 1 : sheetMeta?.cols ?? 0;
+    const fields = (sheetMeta?.primary?.columns ?? []).filter((c) => c.name).slice(0, 12).map((c) => c.name as string);
+    return { sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields };
+  }, [activeRange]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -2438,6 +2481,8 @@ export default function App() {
     setGroupVersion((v) => v + 1);
     markLoading(true);
     api.createWorkbook(normalized);
+    invalidateMeta();
+    agentUndoRef.current = null;
     activeKeyRef.current = doc.key;
     setActiveKey(doc.key);
     nameRef.current = doc.name;
@@ -2879,6 +2924,16 @@ export default function App() {
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
         agentRun: (name: string, args: any) => runAgentTool(name, args),
+        meta: (force?: boolean) => {
+          const m = getMeta(!!force);
+          return m ? { ...m, sheets: m.sheets.map((s) => ({ ...s, desc: describeSheet(s) })) } : null;
+        },
+        metaInvalidate: () => invalidateMeta(),
+        resolveSheet: (q: string) => resolveSheet(getMeta(), q),
+        resolveColumn: (sheetName: string, q: string) => resolveColumn(sheetMetaByName(getMeta(), sheetName), q),
+        runCommand: (id: string, params: any) => executeCommand(id, params ?? {}, cmdCtxRef.current as CommandCtx),
+        agentUndo: () => agentUndo(),
+        audit: () => getAudit(),
         switchDoc,
         closeDoc,
       };
@@ -3335,6 +3390,302 @@ export default function App() {
     }
   };
 
+  /* ---------- 命令层：UI 与 AI 共用的操作入口（AI能力设计.md §8） ---------- */
+  const cmdCtxRef = useRef<CommandCtx | null>(null);
+  cmdCtxRef.current = {
+    getAPI: () => getAPI() as any,
+    activeRange,
+    markDirty: () => { dirtyRef.current = true; setDirty(true); setStatus("未保存"); },
+    toast: showToast,
+  };
+  const cmdFxRef = useRef({ beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave });
+  cmdFxRef.current = { beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave };
+  const cmdCtx = () => cmdCtxRef.current as CommandCtx;
+
+  useEffect(() => {
+    const ctx = () => cmdCtx();
+    const metaCtx = () => {
+      invalidateMeta();
+      return getMeta();
+    };
+
+    registerCommand({
+      id: "range.select", title: "选中区域", category: "range", risk: "read",
+      params: { sheet: { type: "string", description: "工作表名，省略=活动表" }, range: { type: "string", description: "A1 区域", required: true } },
+      run: (p) => {
+        const t = resolveTarget(p, ctx());
+        const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+        t.sheet.setActiveRange?.(r);
+        return { ok: true, message: `已选中 ${t.sheetMeta?.name ?? ""}!${targetA1(t)}` };
+      },
+    });
+
+    registerCommand({
+      id: "range.expandToData", title: "扩展到数据区域", category: "range", risk: "read",
+      run: () => {
+        const t = resolveTarget({ useSelection: false }, ctx());
+        const dr = t.sheet.getDataRange?.();
+        if (!dr) throw new Error("当前工作表没有数据");
+        t.sheet.setActiveRange?.(dr);
+        const ir = dr.getRange?.();
+        return { ok: true, message: `已扩展到 ${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}` };
+      },
+    });
+
+    registerCommand({
+      id: "range.write", title: "写入区域", category: "range", risk: "write",
+      params: {
+        sheet: { type: "string", description: "工作表名" },
+        startRow: { type: "number", description: "0 基起始行", required: true },
+        startCol: { type: "number", description: "0 基起始列", required: true },
+        values: { type: "array", description: "二维数组", required: true },
+      },
+      preview: (p, c) => {
+        const t = resolveTarget({ sheet: p.sheet, range: `${colLetter(Number(p.startCol ?? 0))}${Number(p.startRow ?? 0) + 1}` }, c);
+        const rows = Array.isArray(p.values) ? p.values.length : 0;
+        const cols = rows ? (p.values[0]?.length ?? 0) : 0;
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `写入 ${rows}×${cols} 数据`, affectedCells: rows * cols };
+      },
+      run: (p) => {
+        const t = resolveTarget({ sheet: p.sheet, range: `${colLetter(Number(p.startCol ?? 0))}${Number(p.startRow ?? 0) + 1}` }, ctx());
+        const values = Array.isArray(p.values) ? p.values : [];
+        if (!values.length || !values[0]?.length) throw new Error("values 为空");
+        if (values.length * values[0].length > 20000) throw new Error("写入区域过大（最多 20000 格）");
+        t.sheet.getRange(t.bounds.r1, t.bounds.c1, values.length, values[0].length).setValues(values);
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: `已写入 ${values.length}×${values[0].length}` };
+      },
+    });
+
+    registerCommand({
+      id: "range.clear", title: "清空区域内容", category: "range", risk: "destructive",
+      params: { sheet: { type: "string", description: "工作表名" }, range: { type: "string", description: "A1 区域，省略=当前选区" } },
+      preview: (p, c) => {
+        const t = resolveTarget(p, c);
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `清空 ${targetA1(t)} 的内容（保留格式）`, affectedCells: targetCells(t) };
+      },
+      run: (p) => {
+        const t = resolveTarget(p, ctx());
+        const rows = t.bounds.r2 - t.bounds.r1 + 1;
+        const cols = t.bounds.c2 - t.bounds.c1 + 1;
+        t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setValues(Array.from({ length: rows }, () => Array(cols).fill(null)));
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: `已清空 ${targetA1(t)}` };
+      },
+    });
+
+    registerCommand({
+      id: "format.set", title: "设置格式", category: "format", risk: "write",
+      params: {
+        sheet: { type: "string", description: "工作表名" },
+        range: { type: "string", description: "A1 区域，省略=当前选区" },
+        style: { type: "object", description: "bold/italic/underline/fontSize/color/bg/align/valign/wrap" },
+      },
+      preview: (p, c) => {
+        const t = resolveTarget(p, c);
+        const names = Object.keys(p.style ?? {}).join("、");
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `设置 ${targetA1(t)}：${names}`, affectedCells: targetCells(t) };
+      },
+      run: (p) => {
+        const t = resolveTarget(p, ctx());
+        const rows = t.bounds.r2 - t.bounds.r1 + 1;
+        const cols = t.bounds.c2 - t.bounds.c1 + 1;
+        const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols);
+        const s = p.style ?? {};
+        if (typeof s.bold === "boolean") r.setFontWeight?.(s.bold ? "bold" : "normal");
+        if (typeof s.italic === "boolean") r.setFontStyle?.(s.italic ? "italic" : "normal");
+        if (typeof s.underline === "boolean") r.setFontLine?.(s.underline ? "underline" : "none");
+        if (s.fontSize) r.setFontSize?.(Number(s.fontSize));
+        if (s.color) r.setFontColor?.(String(s.color));
+        if (s.bg) r.setBackgroundColor?.(String(s.bg));
+        if (s.align) r.setHorizontalAlignment?.(String(s.align));
+        if (s.valign) r.setVerticalAlignment?.(String(s.valign));
+        if (typeof s.wrap === "boolean") r.setWrap?.(s.wrap);
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: `已设置 ${targetA1(t)}` };
+      },
+    });
+
+    registerCommand({
+      id: "format.merge", title: "合并/拆分单元格", category: "format", risk: "write",
+      params: { sheet: { type: "string", description: "工作表名" }, range: { type: "string", description: "A1 区域" }, merge: { type: "boolean", description: "true 合并，false 拆分；省略=切换" } },
+      preview: (p, c) => {
+        const t = resolveTarget(p, c);
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `${p.merge === false ? "拆分" : "合并"} ${targetA1(t)}`, affectedCells: targetCells(t) };
+      },
+      run: (p) => {
+        const t = resolveTarget(p, ctx());
+        const api = ctx().getAPI() as any;
+        const ir = { startRow: t.bounds.r1, startColumn: t.bounds.c1, endRow: t.bounds.r2, endColumn: t.bounds.c2 };
+        const merged = t.sheet.getCellMergeData?.(t.bounds.r1, t.bounds.c1);
+        const wantMerge = typeof p.merge === "boolean" ? p.merge : !merged;
+        if (wantMerge) {
+          if (merged) throw new Error("该区域已合并");
+          const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+          r.merge?.({ isForceMerge: true });
+        } else {
+          api.executeCommand("sheet.command.remove-worksheet-merge", { unitId: api.getActiveWorkbook().getId(), subUnitId: t.sheet.getSheetId(), ranges: [ir] });
+        }
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: wantMerge ? "已合并" : "已拆分" };
+      },
+    });
+
+    registerCommand({
+      id: "format.beautifyHeader", title: "一键美化表头", category: "format", risk: "write",
+      params: { sheet: { type: "string", description: "工作表名" } },
+      preview: (p, c) => {
+        const t = resolveTarget({ sheet: p.sheet }, c);
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: "表头深色白字加粗 + 冻结首行（可再次点击还原）", affectedCells: targetCells(t) };
+      },
+      run: (p) => {
+        if (p.sheet) {
+          const t = resolveTarget({ sheet: p.sheet }, ctx());
+          t.sheet.setActiveRange?.(t.sheet.getRange(t.bounds.r1, t.bounds.c1, 1, t.bounds.c2 - t.bounds.c1 + 1));
+        }
+        cmdFxRef.current.beautifyHeader();
+        metaCtx();
+        return { ok: true, message: "已美化表头" };
+      },
+    });
+
+    registerCommand({
+      id: "data.sort", title: "排序", category: "data", risk: "write",
+      params: { sheet: { type: "string", description: "工作表名" }, range: { type: "string", description: "A1 区域，省略=当前选区" }, direction: { type: "string", description: "asc / desc", required: true, enum: ["asc", "desc"] } },
+      preview: (p, c) => {
+        const t = resolveTarget(p, c);
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `按首列${p.direction === "desc" ? "降序" : "升序"}排列`, affectedCells: targetCells(t) };
+      },
+      run: async (p) => {
+        const t = resolveTarget(p, ctx());
+        const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+        t.sheet.setActiveRange?.(r);
+        const res = await cmdFxRef.current.sortSelection(p.direction === "desc" ? "desc" : "asc");
+        if (res.sorted) { ctx().markDirty(); metaCtx(); }
+        return { ok: !!res.sorted, message: res.message ?? (res.sorted ? `已排序 ${res.rows} 行` : "未排序"), data: res };
+      },
+    });
+
+    registerCommand({
+      id: "data.text2num", title: "文本转数值", category: "data", risk: "write",
+      run: () => {
+        const { changed } = cmdFxRef.current.textToNumbers();
+        if (changed > 0) { ctx().markDirty(); metaCtx(); }
+        return { ok: changed > 0, message: changed > 0 ? `已转换 ${changed} 个文本为数值` : "没有可转换的文本数字" };
+      },
+    });
+
+    registerCommand({
+      id: "sheet.activate", title: "切换工作表", category: "sheet", risk: "read",
+      params: { name: { type: "string", description: "工作表名", required: true } },
+      run: (p) => {
+        const wb = ctx().getAPI().getActiveWorkbook?.();
+        if (!wb) throw new Error("没有打开的工作簿");
+        const hit = resolveSheet(getMeta(), String(p.name ?? ""));
+        if (!hit.value) {
+          if (hit.candidates.length) throw new Error(`工作表「${p.name}」不唯一：${hit.candidates.map((c) => c.name).join("、")}`);
+          throw new Error(`找不到工作表「${p.name}」`);
+        }
+        const sh = wb.getSheetByName?.(hit.value.name);
+        if (!sh) throw new Error("工作表不存在");
+        wb.setActiveSheet?.(sh);
+        invalidateMeta();
+        return { ok: true, message: `已切换到「${hit.value.name}」` };
+      },
+    });
+
+    registerCommand({
+      id: "sheet.create", title: "新建工作表", category: "sheet", risk: "write",
+      params: { name: { type: "string", description: "工作表名", required: true }, rows: { type: "number", description: "行数" }, cols: { type: "number", description: "列数" } },
+      run: (p) => {
+        const wb = ctx().getAPI().getActiveWorkbook?.();
+        if (!wb) throw new Error("没有打开的工作簿");
+        const name = String(p.name ?? "").trim();
+        if (!name) throw new Error("工作表名不能为空");
+        if (wb.getSheetByName?.(name)) throw new Error(`工作表「${name}」已存在`);
+        const sh = wb.create(name, Math.max(20, Number(p.rows ?? 200)), Math.max(2, Number(p.cols ?? 26)));
+        wb.setActiveSheet?.(sh);
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: `已新建「${name}」` };
+      },
+    });
+
+    registerCommand({
+      id: "sheet.delete", title: "删除工作表", category: "sheet", risk: "irreversible",
+      params: { name: { type: "string", description: "工作表名", required: true } },
+      preview: (p, c) => {
+        const t = resolveTarget({ sheet: p.name }, c);
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `删除工作表「${t.sheetMeta?.name}」（不可撤销）`, affectedCells: targetCells(t) };
+      },
+      run: (p) => {
+        const wb = ctx().getAPI().getActiveWorkbook?.();
+        if (!wb) throw new Error("没有打开的工作簿");
+        const hit = resolveSheet(getMeta(), String(p.name ?? ""));
+        if (!hit.value) throw new Error(`找不到工作表「${p.name}」`);
+        const sheets = wb.getSheets?.() ?? [];
+        if (sheets.length <= 1) throw new Error("至少保留一个工作表");
+        const sh = wb.getSheetByName?.(hit.value.name);
+        if (!sh || typeof wb.deleteSheet !== "function") throw new Error("当前版本不支持删除工作表");
+        wb.deleteSheet(sh);
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: `已删除「${hit.value.name}」` };
+      },
+    });
+
+    registerCommand({
+      id: "summary.create", title: "生成汇总表", category: "summary", risk: "write",
+      params: {
+        sheet: { type: "string", description: "源工作表名" },
+        range: { type: "string", description: "源数据区域（含表头），省略=当前选区" },
+        rowFields: { type: "array", description: "行字段（列名或字母）", required: true },
+        colFields: { type: "array", description: "列字段（可选）" },
+        values: { type: "array", description: "[{field, agg}]，field 为列名/字母", required: true },
+        unit: { type: "string", description: "元/万元/亿元" },
+        decimals: { type: "number", description: "小数位" },
+      },
+      preview: (p, c) => {
+        const t = resolveTarget(p, c);
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `按 ${(p.rowFields ?? []).join("、")} 汇总，值 ${(p.values ?? []).map((v: any) => v.field).join("、")}`, affectedCells: targetCells(t) };
+      },
+      run: (p) => {
+        const t = resolveTarget(p, ctx());
+        t.sheet.setActiveRange?.(t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1));
+        const baseCol = t.bounds.c1;
+        const sheetMeta = t.sheetMeta;
+        const toRel = (ref: any): number => {
+          if (typeof ref === "number") return ref;
+          const abs = resolveColumnIndex(sheetMeta, String(ref));
+          return abs - baseCol;
+        };
+        const rowFields = (Array.isArray(p.rowFields) ? p.rowFields : []).map(toRel);
+        const colFields = (Array.isArray(p.colFields) ? p.colFields : []).map(toRel);
+        const values = (Array.isArray(p.values) ? p.values : []).map((v: any) => ({ field: toRel(v.field), agg: String(v.agg ?? "sum") }));
+        if (!rowFields.length) throw new Error("至少需要一个行字段");
+        if (!values.length) throw new Error("至少需要一个值字段");
+        const result = cmdFxRef.current.buildSummary({
+          rowFields,
+          colFields,
+          values,
+          unit: p.unit === "万元" ? "wan" : p.unit === "亿元" ? "yi" : "yuan",
+          decimals: Number.isFinite(Number(p.decimals)) ? Number(p.decimals) : 2,
+          split: !!p.split,
+        });
+        ctx().markDirty(); metaCtx();
+        return { ok: true, message: `已生成「${result.sheetName}」`, data: result };
+      },
+    });
+
+    registerCommand({
+      id: "file.save", title: "保存", category: "file", risk: "irreversible",
+      run: async () => {
+        await cmdFxRef.current.doSave();
+        return { ok: true, message: "已保存" };
+      },
+    });
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const runAgentTool = async (name: string, args: any): Promise<any> => {
     const api = getAPI() as any;
     const wb = api.getActiveWorkbook?.();
@@ -3398,14 +3749,52 @@ export default function App() {
     }
     if (name === "format_range") {
       const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
-      const r = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), Math.max(1, Number(args.rows ?? 1)), Math.max(1, Number(args.cols ?? 1)));
+      const startRow = Number(args.startRow ?? 0), startCol = Number(args.startCol ?? 0);
+      const rows = Math.max(1, Number(args.rows ?? 1)), cols = Math.max(1, Number(args.cols ?? 1));
+      const r = sh.getRange(startRow, startCol, rows, cols);
+      // 记录每格原样式（≤2000 格），用于撤销这次 AI 操作
+      const hex = (c: any) => (c?.rgb ? "#" + String(c.rgb).replace(/^#/, "").slice(-6) : null);
+      let before: any[] | null = null;
+      if (rows * cols <= 2000) {
+        before = [];
+        for (let ri = 0; ri < rows; ri++) {
+          for (let ci = 0; ci < cols; ci++) {
+            const cell = sh.getRange(startRow + ri, startCol + ci, 1, 1);
+            const st = cell.getCellStyle?.() ?? {};
+            before.push({
+              r: startRow + ri, c: startCol + ci,
+              bold: !!st.bold, italic: !!st.italic, underline: !!st.underline,
+              fontSize: st.fontSize ?? null, color: hex(st.color), bg: hex(st.background),
+              align: cell.getHorizontalAlignment?.() ?? null, valign: cell.getVerticalAlignment?.() ?? null,
+              wrap: !!st.wrap,
+            });
+          }
+        }
+      }
       if (typeof args.bold === "boolean") r.setFontWeight?.(args.bold ? "bold" : "normal");
       if (Number.isFinite(Number(args.fontSize))) r.setFontSize?.(Number(args.fontSize));
       if (args.color) r.setFontColor?.(String(args.color));
       if (args.bg) r.setBackgroundColor?.(String(args.bg));
       if (args.align) r.setHorizontalAlignment?.(String(args.align));
+      if (before) {
+        agentUndoRef.current = () => {
+          for (const b of before as any[]) {
+            const cell = sh.getRange(b.r, b.c, 1, 1);
+            cell.setFontWeight?.(b.bold ? "bold" : "normal");
+            cell.setFontStyle?.(b.italic ? "italic" : "normal");
+            cell.setFontLine?.(b.underline ? "underline" : "none");
+            if (b.fontSize) cell.setFontSize?.(b.fontSize);
+            cell.setFontColor?.(b.color);
+            cell.setBackgroundColor?.(b.bg);
+            if (b.align === "left" || b.align === "center" || b.align === "right") cell.setHorizontalAlignment?.(b.align);
+            if (b.valign === "top" || b.valign === "middle" || b.valign === "bottom") cell.setVerticalAlignment?.(b.valign);
+            cell.setWrap?.(!!b.wrap);
+          }
+          dirtyRef.current = true; setDirty(true); setStatus("未保存");
+        };
+      }
       mark();
-      return { formatted: true };
+      return { formatted: true, undoable: !!before };
     }
     if (name === "sort_range") {
       const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
@@ -3442,6 +3831,21 @@ export default function App() {
     }
     throw new Error("未知工具：" + name);
   };
+
+  /** 撤销最近一次 AI 写操作：优先命令级 before 快照，其次 Univer undo */
+  const agentUndo = useCallback(() => {
+    if (agentUndoRef.current) {
+      agentUndoRef.current();
+      agentUndoRef.current = null;
+      showToast("已撤销这次 AI 操作");
+      invalidateMeta();
+      return;
+    }
+    const api = getAPI() as any;
+    void api.undo?.();
+    showToast("已撤销上一步");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showToast]);
 
   const onNew = async () => {
     await captureActive();
@@ -4331,7 +4735,7 @@ export default function App() {
   }
 
   return (
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "")}>
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
       <div className="topbar titlebar">
         <button
@@ -4374,8 +4778,12 @@ export default function App() {
           <button className="icon-btn native-btn" title="原生只读窗口（大文件）" onClick={() => void openNativeData()}>原生</button>
         )}
         {has("ai") && (
-          <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 操作（DeepSeek）"
-            aria-label="打开 AI 操作面板" onClick={() => setShowAgent(true)}>AI</button>
+          <button className={"icon-btn txt-btn meta-btn" + (showMeta ? " on" : "")} title="工作簿结构（元数据）"
+            aria-label="打开工作簿结构" onClick={() => { setShowMeta((v) => !v); setShowAgent(false); }}><span className="txt-icon">结构</span></button>
+        )}
+        {has("ai") && (
+          <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 助手（⌘J）"
+            aria-label="打开 AI 侧边栏" onClick={() => { setShowAgent((v) => !v); setShowMeta(false); }}>AI</button>
         )}
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
           title={helpMode ? "退出帮助模式" : "帮助中心"}
@@ -5324,7 +5732,45 @@ export default function App() {
 
       {nativePath && <NativeDataModal path={nativePath} onClose={() => setNativePath(null)} />}
 
-      {showAgent && <AgentPanel runTool={runAgentTool} onClose={() => setShowAgent(false)} />}
+      {showMeta && (
+        <MetaPanel
+          onClose={() => setShowMeta(false)}
+          onSelectSheet={(sheetId: string) => {
+            const wb = (getAPI() as any).getActiveWorkbook?.();
+            const sh = (wb?.getSheets?.() ?? []).find((x: any) => String(x.getSheetId?.()) === sheetId);
+            if (sh) { wb.setActiveSheet?.(sh); }
+          }}
+        />
+      )}
+      {showAgent && (
+        <AgentSidebar
+          apiKey={agentKey}
+          onApiKey={setAgentKey}
+          model={agentModel}
+          onModel={setAgentModel}
+          mode={agentMode}
+          onMode={setAgentMode}
+          runTool={runAgentTool}
+          locateTool={(name: string, args: any) => {
+            const box = ["format_range", "write_range", "clear_range", "sort_range"].includes(name)
+              && Number.isFinite(Number(args?.startRow)) && Number.isFinite(Number(args?.startCol));
+            if (box) {
+              void runAgentTool("select_range", {
+                sheet: args.sheet,
+                startRow: Number(args.startRow),
+                startCol: Number(args.startCol),
+                rows: Math.max(1, Number(args.rows ?? 1)),
+                cols: Math.max(1, Number(args.cols ?? 1)),
+              });
+              return;
+            }
+            if (name === "switch_sheet" || name === "delete_sheet") void runAgentTool("switch_sheet", { name: args.name });
+          }}
+          getContext={agentContextInfo}
+          onUndo={agentUndo}
+          onClose={() => setShowAgent(false)}
+        />
+      )}
 
       {dataQuery && (
         <DataQueryModal headers={dataQuery.headers} totalRows={dataQuery.totalRows}

@@ -159,13 +159,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
 ];
 
-export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格操作助手。你可以调用工具直接读取和修改工作簿，而不是只回答问题。
+export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格操作助手（侧边栏形态）。你可以调用工具直接读取和修改当前工作簿，而不是只回答“应该点哪里”。
 规则：
-1. 先 get_context/read_range 了解数据，再修改；不要猜测行列。
-2. 写入、清空、格式、排序、删除、保存必须让用户确认；确认由宿主 UI 处理。
-3. 工具返回错误时解释错误并停止，不要反复猜测。
-4. 回答简洁，用中文；修改后说明改了哪个工作表/区域。
-5. 不要声称执行了未调用工具的操作。`;
+1. 用户消息末尾的 [环境] 是宿主提供的当前真实状态（焦点工作表、选区、行列数、字段、metaVersion）。优先信任它；需要更多结构时调 get_context/read_range，不要猜测行列。
+2. 用户说“这里/这块/当前选区”指 [环境] 里的选区；用户说“这张表/当前表”指焦点工作表。
+3. 修改前列出目标工作表与区域；写入、清空、格式、排序、删除、保存等写操作由宿主弹确认，你只负责给出准确参数。
+4. 工具返回 error 时读错误信息并修正一次；仍失败就停止并说明原因，不要反复猜。
+5. 回答简洁，用中文；修改后说明改了哪个工作表/区域、影响多少单元格。
+6. 不要声称执行了未调用工具的操作；不要编造数据里不存在的工作表或字段。`
 
 export interface AgentChatMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -200,4 +201,82 @@ export async function deepseekChat(opts: {
     throw new Error(`DeepSeek API ${res.status}: ${text.slice(0, 300)}`);
   }
   return res.json();
+}
+
+/** 流式响应：增量文本 + 累积工具调用（OpenAI 兼容格式） */
+export interface StreamResult {
+  content: string;
+  tool_calls: any[] | null;
+}
+
+export async function deepseekChatStream(opts: {
+  apiKey: string;
+  model: string;
+  messages: AgentChatMessage[];
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
+}): Promise<StreamResult> {
+  const body = {
+    model: opts.model,
+    messages: [{ role: "system", content: AGENT_SYSTEM_PROMPT }, ...opts.messages],
+    tools: AGENT_TOOLS,
+    tool_choice: "auto",
+    temperature: 0.2,
+    stream: true,
+  };
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+    body: JSON.stringify(body),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`DeepSeek API ${res.status}: ${text.slice(0, 300)}`);
+  }
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("当前环境不支持流式响应");
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  const calls: any[] = [];
+
+  const handleLine = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("data:")) return;
+    const data = trimmed.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    let json: any;
+    try { json = JSON.parse(data); } catch { return; }
+    const delta = json?.choices?.[0]?.delta;
+    if (!delta) return;
+    if (typeof delta.content === "string" && delta.content) {
+      content += delta.content;
+      opts.onDelta?.(delta.content);
+    }
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const i = Number.isFinite(tc?.index) ? tc.index : 0;
+        if (!calls[i]) calls[i] = { id: "", type: "function", function: { name: "", arguments: "" } };
+        if (tc.id) calls[i].id = tc.id;
+        if (tc.function?.name) calls[i].function.name += tc.function.name;
+        if (tc.function?.arguments) calls[i].function.arguments += tc.function.arguments;
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf("\n");
+    while (idx >= 0) {
+      handleLine(buffer.slice(0, idx));
+      buffer = buffer.slice(idx + 1);
+      idx = buffer.indexOf("\n");
+    }
+  }
+  if (buffer) handleLine(buffer);
+  const valid = calls.filter((c) => c && c.function?.name);
+  return { content, tool_calls: valid.length ? valid : null };
 }
