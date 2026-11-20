@@ -4733,6 +4733,33 @@ export default function App() {
     };
   };
 
+  /** 滚动视野到区域/单元格（不改数据） */
+  const aiScrollTo = async (params: any) => {
+    const wb = (getAPI() as any).getActiveWorkbook();
+    if (!wb) throw new Error("没有打开的工作簿");
+    const sh = params.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
+    if (!sh) throw new Error(`找不到工作表「${params.sheet ?? ""}」`);
+    if (params.sheet) wb.setActiveSheet?.(sh);
+    let row = Number(params.row ?? NaN);
+    let col = Number(params.col ?? NaN);
+    if (params.range) {
+      const rg = parseA1Range(String(params.range));
+      if (!rg) throw new Error("range 格式应为 A1:H20");
+      row = rg.row; col = rg.col;
+      try { sh.setActiveRange?.(sh.getRange(rg.row, rg.col, rg.rows, rg.cols)); } catch { /* ignore */ }
+    }
+    if (!Number.isFinite(row)) row = 0;
+    if (!Number.isFinite(col)) col = 0;
+    sh.scrollToCell?.(row, col);
+    await new Promise((r) => setTimeout(r, 300));
+    const vr = sh.getVisibleRange?.();
+    return {
+      sheet: sh.getSheetName?.(),
+      row, col,
+      visible: vr ? `${colLetter(vr.startColumn)}${vr.startRow + 1}:${colLetter(vr.endColumn)}${vr.endRow + 1}` : null,
+    };
+  };
+
   const aiListCharts = () => (chartsRef.current[activeKey] ?? []).map((c: any) => ({
     id: c.id, title: c.title, kind: c.kind, sheet: c.sheetName,
     range: c.range ? `${colLetter(c.range.startCol)}${c.range.startRow + 1}:${colLetter(c.range.endCol)}${c.range.endRow + 1}` : null,
@@ -4780,6 +4807,7 @@ export default function App() {
       case "chart-create": return aiCreateChart(p);
       case "chart-list": return { charts: aiListCharts() };
       case "chart-delete": return aiDeleteChart(String(p.id ?? ""));
+      case "scroll-to": return aiScrollTo(p);
       default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
     }
   };

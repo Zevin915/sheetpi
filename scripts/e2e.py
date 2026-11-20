@@ -806,7 +806,7 @@ try:
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
       const wb = S.api.getActiveWorkbook();
-      const t = wb.create('图表测试', 20, 6);
+      const t = wb.create('图表测试', 200, 6);
       t.getRange(0, 0, 4, 2).setValues([['类别', '值'], ['A', 10], ['B', 20], ['C', 30]]);
       wb.setActiveSheet(t);
       await new Promise(r => setTimeout(r, 400));
@@ -815,6 +815,21 @@ try:
       return { id: c.id, title: c.title, count: list.charts.length, range: c.range };
     })()""")
     check(r.get("id") and r.get("title") == "测试图" and int(r.get("count") or 0) >= 1, f"图表任务创建/列表: {r}")
+
+    # 15.7d6 滚动到区域任务
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sh = wb.getSheetByName('图表测试') || wb.getActiveSheet();
+      const data = [['行号', '值']];
+      for (let i = 1; i <= 150; i++) data.push([i, i * 2]);
+      sh.getRange(0, 0, data.length, 2).setValues(data);
+      wb.setActiveSheet(sh);
+      await new Promise(r => setTimeout(r, 300));
+      const r = await S.runTask('scroll-to', { range: 'A40:A50' });
+      return { visible: r.visible, row: r.row };
+    })()""")
+    check(int(r.get("row") or 0) == 39 and "A40" in str(r.get("visible")), f"滚动到区域任务: {r}")
 
     # 15.7e SQLite 只读数据窗口
     r = evalexpr("""(async () => {

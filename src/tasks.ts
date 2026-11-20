@@ -45,6 +45,7 @@ export const TASKS: TaskDef[] = [
   { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
 
   { id: "chart-create", label: "创建图表", description: "按区域创建图表（柱状/折线/饼图/散点/组合），第一列分类、其余列数值。分析后画图用这个，一次生成。", params: "range 必填 kind=bar|line|pie|scatter|combo title? sheet? categoryCol? valueCols[] aggregate? horizontal?", examples: ["按区域画柱状图", "给月度趋势画折线图"], risk: "write" },
+  { id: "scroll-to", label: "滚动到区域", description: "把表格视野滚动到指定区域/单元格（不改数据），让用户直接看到结果。", params: "range 必填（如 A1:H20）sheet?", examples: ["带我看 A1:H20", "定位到总计行"], risk: "read" },
   { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表（id/title/kind/range）。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
   { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
 
