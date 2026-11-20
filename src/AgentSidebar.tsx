@@ -8,6 +8,7 @@ import { listConversations, getConversation, putConversation, deleteConversation
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
+import { IconArrowsMinimize, IconTrash } from "@tabler/icons-react";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -685,8 +686,8 @@ export function AgentSidebar(props: Props) {
           <div className="agent-usage-bar"><i className={usage.pct >= 65 ? "hot" : usage.pct >= 50 ? "warm" : ""} style={{ width: `${usage.pct}%` }} /></div>
           <span>{usage.pct.toFixed(1)}%</span>
         </div>
-        <button className="agent-status-icon" onClick={() => void compactHistory(true)} disabled={busy} title="压缩历史：摘要旧消息，保留最近 10 条">🗜</button>
-        <button className="agent-status-icon" onClick={() => void clearConversation()} disabled={busy} title="清除当前对话：删除消息与模型历史（不可恢复）">🗑</button>
+        <button className="agent-status-icon" onClick={() => void compactHistory(true)} disabled={busy} title="压缩历史：摘要旧消息，保留最近 10 条" aria-label="压缩历史"><IconArrowsMinimize size={14} stroke={1.8} /></button>
+        <button className="agent-status-icon" onClick={() => void clearConversation()} disabled={busy} title="清除当前对话：删除消息与模型历史（不可恢复）" aria-label="清除对话"><IconTrash size={14} stroke={1.8} /></button>
       </div>
     </aside>
   );
