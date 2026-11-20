@@ -675,7 +675,9 @@ body { background: var(--bg); }
   width: 24px; height: 26px; flex: none;
   border: none; background: transparent; border-radius: 6px;
   color: var(--text-3); cursor: pointer; font-size: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
 }
+.fb-expand svg { display: block; }
 .fb-expand:hover { background: var(--surface-2); color: var(--text-1); }
 
 /* 标题行/动作行按钮基础样式（不依赖 .topbar 作用域） */

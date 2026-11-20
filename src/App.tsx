@@ -16,7 +16,7 @@ import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconLayoutNavbar } from "@tabler/icons-react";
+import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -4797,7 +4797,7 @@ export default function App() {
         <button className="icon-btn minimal-btn"
           title={uiPrefs.minimal ? "退出极简模式" : "极简模式：只保留工作簿标题，隐藏工具栏与公式栏"}
           onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
-          <IconLayoutNavbar size={18} stroke={1.7} />
+          <IconArrowBarUp size={18} stroke={1.7} />
         </button>
         {isTauri && has("native") && (
           <button className="icon-btn native-btn" title="原生只读窗口（大文件）" onClick={() => void openNativeData()}>原生</button>
@@ -5007,7 +5007,9 @@ export default function App() {
           }}
         />
         <button className="fb-expand" title={formulaExpanded ? "收起公式栏" : "展开公式栏（查看完整公式）"}
-          onClick={() => setFormulaExpanded((v) => !v)}>{formulaExpanded ? "▴" : "▾"}</button>
+          onClick={() => setFormulaExpanded((v) => !v)}>
+          {formulaExpanded ? <IconChevronUp size={14} stroke={1.9} /> : <IconChevronDown size={14} stroke={1.9} />}
+        </button>
       </div>
 
       {backupOffer && (
