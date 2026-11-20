@@ -65,6 +65,8 @@ ${tools}
 - 字段解析：列名（金额）、列字母（E）、0 基列号都可用；重名会返回候选，按候选追问或用字母。
 - 不要为了“确认第几列”反复读表；元数据已经给出列字母。
 
+提示：Univer 不支持动态数组溢出；TEXTJOIN/FILTER/UNIQUE 等可能返回 #SPILL! 或 #VALUE!。统计/汇总请用 task(describe/summary)，不要用公式造表。
+
 五、公式（引擎支持 ${FORMULA_NAMES.length} 个函数）
 常用：${COMMON_FORMULAS.join("、")}
 全部函数名：${FORMULA_NAMES.join("、")}

@@ -6632,6 +6632,7 @@ export default function App() {
           autoCompact={aiPrefs.autoCompact}
           compactPercent={aiPrefs.compactPercent}
           summaryMaxChars={aiPrefs.summaryMaxChars}
+          maxToolRounds={aiPrefs.maxToolRounds}
           runTool={runAgentTool}
           runTask={runTask}
           locateTool={(name: string, args: any) => {

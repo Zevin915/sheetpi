@@ -33,6 +33,7 @@ interface Props {
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
+  maxToolRounds: number;
   runTool: (name: string, args: any) => Promise<any>;
   runTask: (taskId: string, params: any) => Promise<any>;
   locateTool: (name: string, args: any) => void;
@@ -77,7 +78,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
+  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -305,7 +306,8 @@ export function AgentSidebar(props: Props) {
     let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
     historyRef.current = list;
     try {
-      for (let round = 0; round < 12; round++) {
+      const roundLimit = Math.max(4, Math.min(40, Number(maxToolRounds) || 12));
+      for (let round = 0; round < roundLimit; round++) {
         const reqAt = Date.now();
         logEvent({ type: "ai.request", actor: "ai", action: model, detail: `round=${round}` });
         if (imageRef.current.length) {
@@ -393,7 +395,7 @@ export function AgentSidebar(props: Props) {
         historyRef.current = list;
         return;
       }
-      add({ id: nextId(), kind: "status", text: "已达到 12 轮工具调用上限，已停止。可以先把任务拆小，或选中目标区域后直接说“汇总这块”。" });
+      add({ id: nextId(), kind: "status", text: `已达到 ${Math.max(4, Math.min(40, Number(maxToolRounds) || 12))} 轮工具调用上限，已停止。可以先把任务拆小、选中目标区域，或到 设置 → 智能 → 工具轮数上限 调高。` });
     } catch (e: any) {
       if (e?.name !== "AbortError") {
         setError(e?.message ?? String(e));

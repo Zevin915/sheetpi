@@ -65,6 +65,16 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
       <div className="settings-group">
         <div className="settings-group-title">交互</div>
         <div className="pref-row">
+          <span className="pref-label">工具轮数上限</span>
+          <div className="seg">
+            {[8, 12, 16, 24].map((n) => (
+              <button key={n} className={"seg-btn" + (prefs.maxToolRounds === n ? " on" : "")}
+                onClick={() => onChange({ maxToolRounds: n })}>{n}</button>
+            ))}
+          </div>
+          <span className="pref-note">单次任务最多调用工具轮数；到上限会停下，避免连续试错。</span>
+        </div>
+        <div className="pref-row">
           <span className="pref-label">权限模式</span>
           <div className="seg">
             {([["ask", "问答"], ["approve", "审批"], ["auto", "自主"]] as const).map(([k, label]) => (

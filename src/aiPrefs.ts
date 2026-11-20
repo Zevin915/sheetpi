@@ -41,6 +41,8 @@ export interface AiPrefs {
   compactPercent: number;
   /** 压缩摘要字数上限 */
   summaryMaxChars: number;
+  /** 单次任务工具轮数上限 */
+  maxToolRounds: number;
   /** 用户追加指令，拼进系统提示词（≤500 字） */
   customInstructions: string;
 }
@@ -64,6 +66,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   autoCompact: true,
   compactPercent: 65,
   summaryMaxChars: 3000,
+  maxToolRounds: 12,
   customInstructions: "",
   __v: 3,
 };

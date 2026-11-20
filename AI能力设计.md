@@ -1123,6 +1123,8 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 原子工具（range_op/format_op/data_op/summary_op/view_op/file_op/workbook_op/formula_op/sheet_op/run_command）**不再暴露**，模型无法自己拼。
 - `task` 的参数只描述槽位；真实执行在 `runTask` 里对接现有函数/命令。
 - 任务目录 27 个，分 read / write / danger（`src/tasks.ts`）。
+- 描述统计/汇总必须一次完成；禁止用公式/写入任务手工造表；同一任务失败一次即停。
+- 手册提示：Univer 不支持动态数组溢出（TEXTJOIN/FILTER 可能 #SPILL!），统计/汇总用 task。
 
 ### 26.2 权限三档
 
@@ -1133,6 +1135,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 | 自主 | 写任务自动执行；danger 任务（删除工作表/保存）仍确认 |
 
 - 状态栏左侧可一键循环：自主 → 问答 → 审批。
+- 工具轮数上限：设置 → 智能 → 交互（8/12/16/24，默认 12）；到上限会停下并提示可调高。
 - 设置 → 智能 → 交互 也可切。
 - 环境块每轮带 `权限=...`，模型知道当前模式。
 - [环境] 里同时带当前时间与规则提醒。
