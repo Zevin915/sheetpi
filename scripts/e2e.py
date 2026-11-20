@@ -554,7 +554,7 @@ try:
       await new Promise(r => setTimeout(r, 250));
       const hasDefaultOpen = !!modal.querySelector('.pref-check input');
       // 快捷键页
-      modal.querySelectorAll('.settings-tab')[3]?.click();
+      [...modal.querySelectorAll('.settings-tab')].find(b => b.textContent === '快捷键')?.click();
       await new Promise(r => setTimeout(r, 250));
       const shortcuts = modal.querySelectorAll('kbd').length;
       const done = [...(modal.querySelectorAll('.settings-foot button') || [])].find(b => b.textContent === '完成');
@@ -563,7 +563,7 @@ try:
       return { open: !!modal, tabs, groups, before, after, restored, closed: !document.querySelector('.settings-modal'), iconVar, theme, fbBtnHeight, hasDefaultOpen, shortcuts, coolApplied, darkApplied, bgDark };
     })()""")
     check(bool(r["open"]), "设置弹窗可打开")
-    check(r["tabs"] == ["功能显示", "外观", "通用", "快捷键"], f"设置选项卡: {r['tabs']}")
+    check(r["tabs"] == ["功能显示", "外观", "通用", "AI", "快捷键"], f"设置选项卡: {r['tabs']}")
     check(r["groups"] == ["文件", "数据处理", "界面"], f"功能页分组: {r['groups']}")
     check(r["after"] == r["before"] - 1, f"取消勾选后按钮隐藏: {r['before']}→{r['after']}")
     check(r["restored"] == r["before"], f"恢复默认: {r['restored']}")

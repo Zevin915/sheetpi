@@ -922,3 +922,68 @@ open prototype/ai-sidebar.html
 - 撤销调用 Univer 原生 `undo()`，未做命令级 before 快照。
 - 完整回归：2026-11-20 跑通 **293 ok / 0 FAIL**（含 AI 侧栏 8 项：打开/设置/上下文/关闭恢复/元数据/确认卡/工具生效/撤销）。
 
+
+---
+
+## 22. 账号、头像与 AI 设置（2026-11-20）
+
+### 22.1 账号状态怎么定
+
+当前只有一种工作模式：**DeepSeek API Key**。
+
+- 顶栏头像 = 本地昵称首字母 + 色相（可在设置里改），**不是 DeepSeek 账号头像**。
+- 头像右下角小圆点：绿色=已连接（有可用 Key），灰色=未连接。
+- 侧栏头部显示“已连接 · 昵称”或“未连接 · 在设置里填 API Key”。
+
+### 22.2 为什么不做 DeepSeek 账号登录
+
+调研结论（2026-11-20）：
+
+| 事实 | 结论 |
+|---|---|
+| 官方 API 文档没有 OAuth/账号登录指南 | 没有公开的第三方接入方式 |
+| 存在 `@deepseek-ai/dsh-deepseek-account-platform`（浏览器 PKCE） | 它是 DeepSeek Harness 插件，peer 依赖 dsh-credentials/dsh-authorization/dsh-host-webserver，不是通用 SDK |
+| 该包提供 profile/balance（`/auth-api/v0/users/current`） | 账号资料 ≠ API 调用凭据；模型调用仍需 Bearer Key |
+| 没有公开 client_id / 回调白名单 / scope 文档 | 硬接等于逆向，不稳定、有合规风险 |
+
+因此：**暂不做扫码登录**。等官方开放 OAuth 后，在 `AccountProvider` 抽象里加一种模式：
+`api-key`（现在） → `deepseek-oauth`（未来，换取可调用凭据或代理调用）。
+
+### 22.3 设置页在哪
+
+**设置 → AI**（顶栏 ⚙ 或头像入口），五个分组：
+
+| 分组 | 内容 |
+|---|---|
+| 账号 | 头像/昵称、色相、连接状态、打开侧栏、清除已保存 Key |
+| 模型 | deepseek-flash / deepseek-v4-pro |
+| 交互 | 写操作确认（每次/仅危险/后台）、显示工具过程、回答风格、语言 |
+| 上下文 | 默认操作域（选区/焦点表/整表）、允许读取整表 |
+| 隐私 | 记住 Key（加密）、保留对话、数据流向说明 |
+
+偏好存 `localStorage`（`sheetx.ai.prefs.v1`），不含 Key；Key 由 `keystore.ts` 单独加密。
+
+### 22.4 上下文注入：三个“在哪里”
+
+| 资源 | 位置 | 注入方式 |
+|---|---|---|
+| 表格元数据 | `src/meta.ts`（区域/字段/表头）+ 元数据面板 | 工具 `get_context`/`read_range` 按需读取；每轮 `[环境]` 带焦点摘要 |
+| 接口/能力文档 | `src/commands.ts`（命令注册表）+ `src/help.ts`（用户帮助） | `src/aiManual.ts` 运行时生成《SheetX 能力手册》，作为稳定 system 前缀 |
+| 用户偏好 | `src/aiPrefs.ts`（设置 → AI 写入） | `prefsPrompt()` 生成简短描述，放在每轮 `[环境]` 末尾 |
+
+请求结构：
+
+```
+system 1: agent.ts 的角色规则（稳定）
+system 2: aiManual.ts 的能力手册（稳定，含命令清单）
+user 1..N: 对话历史（append-only）
+user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
+```
+
+手册与偏好稳定时可命中 DeepSeek 前缀缓存；环境块随每轮变化，放在末尾不影响前缀。
+
+### 22.5 已知限制
+
+- 头像/昵称是本地展示，不具备账号身份含义；换设备不同步。
+- 未做“余额/额度”展示：没有公开的余额接口。
+- 设置页的“允许读取整表”目前只是提示，工具上限仍是 5000 格/次。

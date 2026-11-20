@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AGENT_DESTRUCTIVE, deepseekChatStream, type AgentChatMessage } from "./agent";
+import { buildAiManual } from "./aiManual";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -18,6 +19,10 @@ interface Props {
   remember: boolean;
   onRemember: (v: boolean) => void;
   onForget: () => void;
+  prefsSummary: string;
+  accountName: string;
+  accountHue: number;
+  connected: boolean;
   model: string;
   onModel: (v: string) => void;
   mode: AgentConfirmMode;
@@ -43,7 +48,7 @@ interface PendingConfirm {
 const READ_ONLY = new Set(["get_context", "read_range", "select_range", "switch_sheet"]);
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, onApiKey, remember, onRemember, onForget, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose } = props;
+  const { apiKey, onApiKey, remember, onRemember, onForget, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, accountName, connected } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -133,7 +138,8 @@ export function AgentSidebar(props: Props) {
       try {
         const c = getContext();
         const fields = c.fields.length ? `；字段=${c.fields.join("、")}` : "";
-        return `\n\n[环境] 焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}`;
+        const pref = prefsSummary ? `；偏好=${prefsSummary}` : "";
+        return `\n\n[环境] 焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${pref}`;
       } catch { return ""; }
     })();
     let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
@@ -145,7 +151,10 @@ export function AgentSidebar(props: Props) {
         setMessages((prev) => [...prev, { id: streamId, kind: "assistant", text: "" }]);
         let out: { content: string; tool_calls: any[] | null };
         try {
-          out = await callModel(list, (t) => {
+          // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
+          const manual = buildAiManual(prefsSummary);
+          const withManual: AgentChatMessage[] = [{ role: "system", content: manual }, ...list];
+          out = await callModel(withManual, (t) => {
             streamed += t;
             setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: streamed } : m)));
           });
@@ -218,7 +227,7 @@ export function AgentSidebar(props: Props) {
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">
           <div className="agent-name">SheetX AI <span className="agent-model-chip">{model}</span></div>
-          <div className="agent-sub">读取和修改当前工作簿</div>
+          <div className="agent-sub">{connected ? `已连接 · ${accountName}` : "未连接 · 在设置里填 API Key"}</div>
         </div>
         <div className="agent-head-actions">
           <button className="agent-icon-btn" title="新对话" onClick={reset}>⊕</button>

@@ -304,7 +304,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     title: "AI 操作（DeepSeek）",
     summary: "用自然语言让 AI 通过工具读写当前工作簿。",
     detail: "顶栏 AI 打开右侧侧边栏。首次填入 DeepSeek API Key 后可勾选“记住此设备”：密钥以 AES-GCM 加密保存在本机（密钥在 IndexedDB、密文在 localStorage），下次打开自动恢复；不勾选则只保存在当前页面内存，关闭即失。AI 可读取/写入区域、格式、排序、建表/切换表、删除表和保存；写操作会先确认。",
-    example: "“读取 A1:E20，检查异常值” → “给表头加粗并设置浅灰背景”。",
+    example: "“读取 A1:E20，检查异常值” → “给表头加粗并设置浅灰背景”。设置 → AI 可改模型、确认级别、回答风格和上下文范围；顶栏头像显示连接状态。",
     match: ["AI 操作"],
     keywords: ["ai", "deepseek", "agent", "自然语言", "操作"],
   },

@@ -1945,3 +1945,25 @@ body.meta-open .nav-ball { right: 432px; }
 .agent-remember input { accent-color: var(--brand); }
 .agent-forget { margin-left: auto; border: 1px solid var(--border); background: var(--surface); color: var(--text-3); border-radius: 6px; padding: 2px 7px; font-size: 10px; cursor: pointer; }
 .agent-forget:hover { border-color: #f5c2c0; color: #b42318; background: #fff1f0; }
+
+/* ---------- AI 头像与 AI 设置页 ---------- */
+.ai-avatar { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 700; line-height: 1; flex: none; box-shadow: 0 2px 8px rgba(16, 20, 28, .18); }
+.ai-avatar-btn { position: relative; width: 30px; height: 30px; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; border-radius: 50%; flex: none; }
+.ai-avatar-btn:hover { background: var(--surface-2); }
+.ai-avatar-dot { position: absolute; right: 2px; bottom: 2px; width: 8px; height: 8px; border-radius: 50%; background: #c3c8d0; border: 1.5px solid var(--surface); }
+.ai-avatar-dot.on { background: #22c55e; }
+.ai-settings { display: flex; flex-direction: column; gap: 4px; }
+.ai-account { display: flex; gap: 10px; align-items: center; }
+.ai-account-main { flex: 1; min-width: 0; }
+.ai-account-line { display: flex; align-items: center; gap: 8px; }
+.ai-nickname { max-width: 150px; height: 26px; font-size: 12px; }
+.ai-conn { font-size: 10px; border-radius: 20px; padding: 1px 7px; background: var(--surface-2); color: var(--text-3); }
+.ai-conn.on { background: #eafaf1; color: #0b6b3a; }
+.ai-account-sub { font-size: 10.5px; color: var(--text-3); margin-top: 3px; line-height: 1.5; }
+.ai-avatar-hues { display: flex; align-items: center; gap: 6px; margin: 8px 0 2px; }
+.ai-hue { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.ai-hue.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface); }
+.ai-account-actions { display: flex; gap: 7px; margin-top: 8px; }
+.ai-account-actions .btn { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 7px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
+.ai-account-actions .btn:hover { background: var(--surface-2); }
+.ai-account-actions .btn:disabled { opacity: .45; cursor: default; }

@@ -27,6 +27,8 @@ import { NativeSummaryModal } from "./NativeSummaryModal";
 import { AgentSidebar, type AgentConfirmMode, type AgentContextInfo } from "./AgentSidebar";
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
+import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
+import { AiSettings, AiAvatar } from "./AiSettings";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
   registerCommand, executeCommand, resolveTarget, resolveColumnIndex, targetA1, targetCells, getAudit,
@@ -1215,14 +1217,14 @@ export default function App() {
   const [showMeta, setShowMeta] = useState(false);
   const agentUndoRef = useRef<(() => void) | null>(null);
   const [agentKey, setAgentKey] = useState("");
-  const [agentRemember, setAgentRemember] = useState(() => {
-    try { return localStorage.getItem("sheetx.agent.remember") !== "0"; } catch { return true; }
-  });
-  const [agentModel, setAgentModel] = useState(() => localStorage.getItem("sheetx.agent.model") || "deepseek-flash");
-  const [agentMode, setAgentMode] = useState<AgentConfirmMode>(() => {
-    const v = localStorage.getItem("sheetx.agent.mode");
-    return v === "danger" || v === "silent" ? v : "confirm";
-  });
+  const [aiPrefs, setAiPrefs] = useState<AiPrefs>(() => loadAiPrefs());
+  const updateAiPrefs = useCallback((patch: Partial<AiPrefs>) => {
+    setAiPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveAiPrefs(next);
+      return next;
+    });
+  }, []);
   const [opening, setOpening] = useState<{ title: string } | null>(null);
   const [helpEntryId, setHelpEntryId] = useState("intro");
   const [helpQuery, setHelpQuery] = useState("");
@@ -1252,7 +1254,7 @@ export default function App() {
   }>(null);
   const [nativePath, setNativePath] = useState<string | null>(null);
   const [nativeSummary, setNativeSummary] = useState<null | { headers: (string | null)[]; path: string; sheet: string; sourceName: string }>(null);
-  const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "shortcuts">("features");
+  const [settingsTab, setSettingsTab] = useState<"features" | "appearance" | "general" | "ai" | "shortcuts">("features");
   const [features, setFeatures] = useState<Record<string, boolean>>(loadFeatures);
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef<number | undefined>(undefined);
@@ -1334,6 +1336,8 @@ export default function App() {
     setUiPrefs({ ...DEFAULT_UI });
     try { localStorage.removeItem("sheetx.ui"); localStorage.removeItem("sheetx.autosave"); } catch { /* ignore */ }
     updateAutoSave(canWriteBack);
+    setAiPrefs({ ...DEFAULT_AI_PREFS });
+    saveAiPrefs({ ...DEFAULT_AI_PREFS });
   };
 
   const extractDateColumn = (format: "year" | "ym", pos: "right" | "end") => {
@@ -1729,18 +1733,12 @@ export default function App() {
 
   // 记住此设备：加密保存（debounce），取消勾选立即清除
   useEffect(() => {
-    try { localStorage.setItem("sheetx.agent.remember", agentRemember ? "1" : "0"); } catch { /* ignore */ }
-    if (!agentRemember) return;
+    if (!aiPrefs.rememberKey) return;
     const text = agentKey.trim();
     if (!text) return;
     const t = window.setTimeout(() => { void saveApiKey(text); }, 500);
     return () => window.clearTimeout(t);
-  }, [agentKey, agentRemember]);
-
-  const updateAgentRemember = useCallback((v: boolean) => {
-    setAgentRemember(v);
-    if (!v) void clearApiKey();
-  }, []);
+  }, [agentKey, aiPrefs.rememberKey]);
 
 
 
@@ -1749,13 +1747,6 @@ export default function App() {
     document.body.classList.toggle("meta-open", showMeta);
     return () => { document.body.classList.remove("agent-open"); document.body.classList.remove("meta-open"); };
   }, [showAgent, showMeta]);
-
-  useEffect(() => {
-    try { localStorage.setItem("sheetx.agent.model", agentModel); } catch { /* ignore */ }
-  }, [agentModel]);
-  useEffect(() => {
-    try { localStorage.setItem("sheetx.agent.mode", agentMode); } catch { /* ignore */ }
-  }, [agentMode]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -4819,6 +4810,13 @@ export default function App() {
           <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 助手（⌘J）"
             aria-label="打开 AI 侧边栏" onClick={() => { setShowAgent((v) => !v); setShowMeta(false); }}>AI</button>
         )}
+        {has("ai") && (
+          <button className="ai-avatar-btn" title={agentKey ? `AI 已连接 · ${aiPrefs.nickname}（点击查看偏好）` : "AI 未连接（点击查看偏好）"}
+            aria-label="AI 账号与偏好" onClick={() => { setShowSettings(true); setSettingsTab("ai"); }}>
+            <AiAvatar hue={aiPrefs.avatarHue} name={aiPrefs.nickname} size={26} />
+            <span className={"ai-avatar-dot" + (agentKey ? " on" : "")} />
+          </button>
+        )}
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
           title={helpMode ? "退出帮助模式" : "帮助中心"}
           aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
@@ -5780,13 +5778,17 @@ export default function App() {
         <AgentSidebar
           apiKey={agentKey}
           onApiKey={setAgentKey}
-          remember={agentRemember}
-          onRemember={updateAgentRemember}
+          remember={aiPrefs.rememberKey}
+          onRemember={(v: boolean) => { updateAiPrefs({ rememberKey: v }); if (!v) void clearApiKey(); }}
+          prefsSummary={prefsPrompt(aiPrefs)}
+          accountName={aiPrefs.nickname}
+          accountHue={aiPrefs.avatarHue}
+          connected={!!agentKey}
           onForget={forgetAgentKey}
-          model={agentModel}
-          onModel={setAgentModel}
-          mode={agentMode}
-          onMode={setAgentMode}
+          model={aiPrefs.model}
+          onModel={(v: string) => updateAiPrefs({ model: v })}
+          mode={aiPrefs.confirmMode}
+          onMode={(m: AgentConfirmMode) => updateAiPrefs({ confirmMode: m })}
           runTool={runAgentTool}
           locateTool={(name: string, args: any) => {
             const box = ["format_range", "write_range", "clear_range", "sort_range"].includes(name)
@@ -5937,6 +5939,7 @@ export default function App() {
                   ["features", "功能显示"],
                   ["appearance", "外观"],
                   ["general", "通用"],
+                  ["ai", "AI"],
                   ["shortcuts", "快捷键"],
                 ] as const).map(([k, label]) => (
                   <button key={k} className={"settings-tab" + (settingsTab === k ? " on" : "")}
@@ -5989,6 +5992,16 @@ export default function App() {
                       </div>
                     </div>
                   </>
+                )}
+
+                {settingsTab === "ai" && (
+                  <AiSettings
+                    prefs={aiPrefs}
+                    onChange={updateAiPrefs}
+                    hasKey={!!agentKey}
+                    onForgetKey={forgetAgentKey}
+                    onOpenAgent={() => { setShowSettings(false); setShowAgent(true); }}
+                  />
                 )}
 
                 {settingsTab === "general" && (

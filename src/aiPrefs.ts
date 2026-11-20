@@ -1,0 +1,87 @@
+/**
+ * AI 偏好（账号、模型、交互、上下文、隐私）。
+ *
+ * 存放：localStorage（不含 Key；Key 由 keystore 单独加密保存）。
+ * 用途：设置页读写 + 注入 system prompt（回答风格/语言/确认级别）。
+ * 迁移：首次加载读取旧键 sheetx.agent.model / mode / remember，之后以本结构为准。
+ */
+export type AiConfirmMode = "confirm" | "danger" | "silent";
+export type AiReplyStyle = "concise" | "detailed";
+export type AiLanguage = "auto" | "zh" | "en";
+export type AiContextScope = "selection" | "focus" | "sheet";
+
+export interface AiPrefs {
+  /** AI 入口是否显示（顶栏 AI/结构） */
+  enabled: boolean;
+  model: string;
+  confirmMode: AiConfirmMode;
+  rememberKey: boolean;
+  /** 本地显示名（不做账号注册） */
+  nickname: string;
+  /** 头像色相 0–360 */
+  avatarHue: number;
+  replyStyle: AiReplyStyle;
+  language: AiLanguage;
+  showToolCalls: boolean;
+  /** 默认操作域：选区 / 焦点表 / 整表 */
+  contextScope: AiContextScope;
+  /** 允许 AI 读取整表（大表仍受工具上限约束） */
+  allowWholeSheet: boolean;
+  /** 关闭侧栏后是否保留对话（sessionStorage） */
+  keepHistory: boolean;
+}
+
+const LS_KEY = "sheetx.ai.prefs.v1";
+
+export const DEFAULT_AI_PREFS: AiPrefs = {
+  enabled: true,
+  model: "deepseek-flash",
+  confirmMode: "confirm",
+  rememberKey: true,
+  nickname: "我",
+  avatarHue: 222,
+  replyStyle: "concise",
+  language: "auto",
+  showToolCalls: true,
+  contextScope: "selection",
+  allowWholeSheet: false,
+  keepHistory: true,
+};
+
+export function loadAiPrefs(): AiPrefs {
+  let prefs: AiPrefs = { ...DEFAULT_AI_PREFS };
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) prefs = { ...prefs, ...JSON.parse(raw) };
+  } catch { /* ignore */ }
+  // 旧键迁移（2026-11 之前）
+  try {
+    const oldModel = localStorage.getItem("sheetx.agent.model");
+    const oldMode = localStorage.getItem("sheetx.agent.mode");
+    const oldRemember = localStorage.getItem("sheetx.agent.remember");
+    if (!localStorage.getItem(LS_KEY)) {
+      if (oldModel) prefs.model = oldModel;
+      if (oldMode === "confirm" || oldMode === "danger" || oldMode === "silent") prefs.confirmMode = oldMode;
+      if (oldRemember === "0") prefs.rememberKey = false;
+    }
+  } catch { /* ignore */ }
+  return prefs;
+}
+
+export function saveAiPrefs(prefs: AiPrefs): void {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
+}
+
+/** 生成注入 system 的简短偏好描述（控制 token） */
+export function prefsPrompt(prefs: AiPrefs): string {
+  const lang = prefs.language === "zh" ? "中文" : prefs.language === "en" ? "英文" : "跟随用户语言";
+  const style = prefs.replyStyle === "detailed" ? "详细（可分段解释）" : "简洁（先结论，必要时再展开）";
+  const scope = prefs.contextScope === "sheet" ? "整表" : prefs.contextScope === "focus" ? "焦点工作表" : "当前选区";
+  return [
+    `回答语言：${lang}`,
+    `回答风格：${style}`,
+    `默认操作域：${scope}`,
+    prefs.allowWholeSheet ? "允许读取整表（仍受单次上限约束）" : "不要主动读取整表，先看摘要/选区",
+    prefs.showToolCalls ? "用户可见工具过程" : "工具过程默认折叠",
+  ].join("；");
+}
