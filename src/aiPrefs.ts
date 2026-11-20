@@ -68,10 +68,10 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   autoCompact: true,
   compactPercent: 65,
   summaryMaxChars: 3000,
-  maxToolRounds: 12,
+  maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",
-  __v: 3,
+  __v: 4,
 };
 
 export function loadAiPrefs(): AiPrefs {
@@ -85,7 +85,13 @@ export function loadAiPrefs(): AiPrefs {
   if (!stored || Number(stored.__v ?? 0) < 3) {
     // 旧版：confirm→审批，danger/silent→自主
     if (!prefs.permissionMode) prefs.permissionMode = prefs.confirmMode === "confirm" ? "approve" : "auto";
-    prefs.__v = 3;
+  }
+  if (!stored || Number(stored.__v ?? 0) < 4) {
+    // 旧默认 12 偏保守；未被自定义（<=12）时提升到 30
+    if (Number(prefs.maxToolRounds) <= 12) prefs.maxToolRounds = 30;
+  }
+  prefs.__v = 4;
+  if (!stored || Number(stored.__v ?? 0) < 4) {
     try { saveAiPrefs(prefs); } catch { /* ignore */ }
   }
   // 旧键迁移（2026-11 之前）
