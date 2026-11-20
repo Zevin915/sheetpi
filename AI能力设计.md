@@ -1011,7 +1011,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 | `workbook_op` | switch / close |
 | `range_op` | write / clear / expand |
 | `format_op` | style / numfmt / border / merge / unmerge / beautify |
-| `data_op` | sort / filter-on / filter-off / filter-set / filter-clear / filter-info / text2num |
+| `data_op` | sort / filter-on / filter-off / filter-set / filter-clear / filter-info / text2num / describe |
 | `summary_op` | create |
 | `view_op` | freeze / resize |
 | `file_op` | new / save / save-as / close |

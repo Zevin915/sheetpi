@@ -2159,15 +2159,15 @@ export default function App() {
     showToast(dupCount > 0 ? `已标记 ${dupCount} 个重复项` : "未发现重复值");
   };
 
-  const describeSelection = () => {
+  const describeSelection = (): { sheetName: string; columns: number } | null => {
     closePop();
     const r = activeRange();
-    if (!r) return showToast("请先选择数据区域");
+    if (!r) { showToast("请先选择数据区域"); return null; }
     const api = getAPI() as any;
     const wb = api.getActiveWorkbook();
     const ir = r.getRange();
     const vals = r.getValues?.() ?? [];
-    if (!vals.length) return;
+    if (!vals.length) return null;
     const cols = ir.endColumn - ir.startColumn + 1;
     const headers: string[] = [];
     // 第一行若全为文本，当作表头
@@ -2206,12 +2206,13 @@ export default function App() {
       sumName = `描述统计_${i}`;
     }
     const target = wb.insertSheet?.(sumName);
-    if (!target) { showToast("创建描述统计表失败"); return; }
+    if (!target) { showToast("创建描述统计表失败"); return null; }
     target.getRange(0, 0, data.length, head.length).setValues(data);
     target.getRange(0, 0, 1, head.length).setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
     wb.setActiveSheet?.(target);
     showToast(`已在「${sumName}」生成 ${headers.length} 列统计`);
+    return { sheetName: sumName, columns: headers.length };
   };
 
   /** 格式刷 */
@@ -4003,6 +4004,16 @@ export default function App() {
         const res = await cmdFxRef.current.sortSelection(args.direction === "desc" ? "desc" : "asc");
         if (res.sorted) { mark(); invalidateMeta(); }
         return { sorted: !!res.sorted, rows: res.rows, message: res.message };
+      }
+      if (action === "describe") {
+        if (args.sheet || args.range) {
+          const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+          const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+          t.sheet.setActiveRange?.(r);
+        }
+        const res = describeSelection();
+        if (!res) throw new Error("描述统计失败：请先选中包含表头的数据区");
+        return { sheet: res.sheetName, columns: res.columns };
       }
       if (action === "text2num") {
         const { changed } = cmdFxRef.current.textToNumbers();
