@@ -67,15 +67,15 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">工具轮数上限</span>
           <div className="seg">
-            {[8, 12, 16, 24].map((n) => (
+            {[30, 50, 100, 500].map((n) => (
               <button key={n} className={"seg-btn" + (prefs.maxToolRounds === n ? " on" : "")}
                 onClick={() => onChange({ maxToolRounds: n })}>{n}</button>
             ))}
-            <input className="num-input" type="number" min={4} max={60} step={1} value={prefs.maxToolRounds}
-              onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange({ maxToolRounds: Math.max(4, Math.min(60, Math.round(v))) }); }}
-              title="自定义 4–60" />
+            <input className="num-input" type="number" min={4} max={999} step={1} value={prefs.maxToolRounds}
+              onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange({ maxToolRounds: Math.max(4, Math.min(999, Math.round(v))) }); }}
+              title="自定义 4–999" />
           </div>
-          <span className="pref-note">单次任务最多调用工具轮数（4–60，可自定义）；到上限会停下，避免连续试错。</span>
+          <span className="pref-note">单次任务最多调用工具轮数（4–999，可自定义）；默认 30。</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">权限模式</span>
