@@ -44,6 +44,10 @@ export const TASKS: TaskDef[] = [
   { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },
   { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
 
+  { id: "chart-create", label: "创建图表", description: "按区域创建图表（柱状/折线/饼图/散点/组合），第一列分类、其余列数值。分析后画图用这个，一次生成。", params: "range 必填 kind=bar|line|pie|scatter|combo title? sheet? categoryCol? valueCols[] aggregate? horizontal?", examples: ["按区域画柱状图", "给月度趋势画折线图"], risk: "write" },
+  { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表（id/title/kind/range）。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
+  { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
+
   // 危险
   { id: "delete-sheet", label: "删除工作表", description: "删除指定工作表（不可撤销）。", params: "name 必填", examples: ["删除临时表"], risk: "danger" },
   { id: "save", label: "保存", description: "保存当前工作簿（可能覆盖原文件）。", params: "无", examples: ["保存"], risk: "danger" },

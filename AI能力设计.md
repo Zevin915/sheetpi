@@ -1150,12 +1150,20 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - task 返回 `ok`/`error`/`verify`；模型据此判断，失败修正一次。
 - 格式类任务返回 `undoable`，结果卡可撤销；筛选返回 `filteredOut`；冻结/列宽读回实际值。
 
-### 26.5 验证
+### 26.5 图表任务
+
+- `chart-create`：按区域构建图表模型并直接插入（柱状/折线/饼图/散点/组合）；第一列分类、其余数值；可传 title/sheet/categoryCol/valueCols/aggregate/horizontal。宿主调用 `buildChartModel`，不经过图表弹窗。
+- `chart-list`：列出图表（id/title/kind/range/sheet）。
+- `chart-delete`：按 id 删除（danger）。
+- 连续任务（分析→画图）：先 `task(describe)`，再 `task(chart-create)`；后者必须显式传 sheet/range，因为 describe 会新建“描述统计”表并切过去。
+- 之前没支持图表的原因：图表是 UI 浮动层（ChartOverlay + ECharts），没有 API 入口；现按选区构建 model 接入。
+
+### 26.6 验证
 
 - 任务：非快路径表述触发 `task(describe)` → 一次生成描述统计（rounds=2，无拼凑）。
 - 权限：问答模式拒绝写任务且不弹确认；审批弹确认；自主直接执行。
 - ask_user：选项卡片出现，点击后继续。
-- e2e 294 全绿。
+- e2e 297 全绿（含图表任务）。
 
 ## 27. Markdown 渲染与复制（2026-11-20 晚）
 

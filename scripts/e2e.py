@@ -802,6 +802,20 @@ try:
     check(r.get("strong") and r.get("table") and r.get("copyTable"), f"Markdown 渲染：粗体/表格/复制按钮 {r}")
     check(int(r.get("rows") or 0) == 2 and int(r.get("msgCopy") or 0) >= 2, f"表格 2 行 + 消息复制 {r}")
 
+    # 15.7d5 图表任务：创建 / 列表
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('图表测试', 20, 6);
+      t.getRange(0, 0, 4, 2).setValues([['类别', '值'], ['A', 10], ['B', 20], ['C', 30]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 400));
+      const c = await S.runTask('chart-create', { sheet: '图表测试', range: 'A1:B4', kind: 'bar', title: '测试图' });
+      const list = await S.runTask('chart-list', {});
+      return { id: c.id, title: c.title, count: list.charts.length, range: c.range };
+    })()""")
+    check(r.get("id") and r.get("title") == "测试图" and int(r.get("count") or 0) >= 1, f"图表任务创建/列表: {r}")
+
     # 15.7e SQLite 只读数据窗口
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

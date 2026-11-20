@@ -2975,6 +2975,7 @@ export default function App() {
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
         agentRun: (name: string, args: any) => runAgentTool(name, args),
+        runTask: (id: string, params: any) => runTaskRef.current ? runTaskRef.current(id, params) : Promise.reject(new Error("任务层未就绪")),
         meta: (force?: boolean) => {
           const m = getMeta(!!force);
           return m ? { ...m, sheets: m.sheets.map((s) => ({ ...s, desc: describeSheet(s) })) } : null;
@@ -4676,6 +4677,61 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showToast]);
 
+  const runTaskRef = useRef<((id: string, p: any) => Promise<any>) | null>(null);
+
+  /** 图表任务：直接构建图表模型并加入当前工作簿（不经过 UI 弹窗） */
+  const aiCreateChart = (params: any) => {
+    const wb = (getAPI() as any).getActiveWorkbook();
+    if (!wb) throw new Error("没有打开的工作簿");
+    const sheet = params.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
+    if (!sheet) throw new Error(`找不到工作表「${params.sheet ?? ""}」`);
+    const rg = parseA1Range(String(params.range ?? ""));
+    if (!rg) throw new Error("需要 range，例如 A1:C10");
+    if (rg.rows < 2 || rg.cols < 2) throw new Error("图表区域至少 2 行 2 列（第一行表头、第一列分类）");
+    const kind = ["bar", "line", "pie", "scatter", "combo"].includes(String(params.kind)) ? String(params.kind) : "bar";
+    const model = buildChartModel(sheet, {
+      kind: kind as any,
+      grouping: kind === "line" && params.grouping === "clustered" ? "standard" : (params.grouping ?? "clustered"),
+      horizontal: kind === "bar" ? !!params.horizontal : false,
+      title: String(params.title || "图表"),
+      range: rg,
+      categoryCol: Number(params.categoryCol ?? 0),
+      valueCols: Array.isArray(params.valueCols) && params.valueCols.length ? params.valueCols.map((x: any) => Number(x)) : [1],
+      aggregate: params.aggregate ?? "sum",
+      secondaryAxis: false,
+    } as any);
+    if (!model) throw new Error("没有可用的数值系列（第一列作分类，其余作数值）");
+    model.style = { palette: "office", legend: "right", dataLabels: false, subtitle: params.subtitle ? String(params.subtitle) : undefined };
+    model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
+    model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
+    model.anchor = { col: Math.max(0, rg.col + rg.cols + 1), row: rg.row, width: 720, height: 420 };
+    chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
+    setChartVersion((v) => v + 1);
+    markUserEdited();
+    return {
+      id: model.id,
+      title: model.title,
+      kind: model.kind,
+      sheet: model.sheetName,
+      range: `${colLetter(rg.col)}${rg.row + 1}:${colLetter(rg.col + rg.cols - 1)}${rg.row + rg.rows}`,
+      anchor: `${colLetter(model.anchor.col)}${model.anchor.row + 1}`,
+    };
+  };
+
+  const aiListCharts = () => (chartsRef.current[activeKey] ?? []).map((c: any) => ({
+    id: c.id, title: c.title, kind: c.kind, sheet: c.sheetName,
+    range: c.range ? `${colLetter(c.range.startCol)}${c.range.startRow + 1}:${colLetter(c.range.endCol)}${c.range.endRow + 1}` : null,
+  }));
+
+  const aiDeleteChart = (id: string) => {
+    const list = chartsRef.current[activeKey] ?? [];
+    if (!list.some((c: any) => c.id === id)) throw new Error(`找不到图表「${id}」`);
+    chartsRef.current[activeKey] = list.filter((c: any) => c.id !== id);
+    setChartVersion((v) => v + 1);
+    markUserEdited();
+    return { deleted: id, remaining: chartsRef.current[activeKey].length };
+  };
+
   /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
   const runTask = async (taskId: string, params: any): Promise<any> => {
     const p = params ?? {};
@@ -4706,9 +4762,14 @@ export default function App() {
       case "rename-sheet": return runAgentTool("sheet_op", { action: "rename", from: p.from, to: p.to });
       case "delete-sheet": return runAgentTool("sheet_op", { action: "delete", name: p.name });
       case "save": return runAgentTool("file_op", { action: "save" });
+      case "chart-create": return aiCreateChart(p);
+      case "chart-list": return { charts: aiListCharts() };
+      case "chart-delete": return aiDeleteChart(String(p.id ?? ""));
       default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
     }
   };
+
+  runTaskRef.current = runTask;
 
   const onNew = async () => {
     await captureActive();
