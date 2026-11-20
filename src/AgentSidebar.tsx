@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type BalanceInfo, type UsageInfo } from "./agent";
+import { deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk } from "./tasks";
+import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import type { PermissionMode } from "./aiPrefs";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
@@ -87,8 +88,19 @@ export function AgentSidebar(props: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [compactInfo, setCompactInfo] = useState<{ summaryChars: number; kept: number } | null>(null);
   const [usageToday, setUsageToday] = useState<UsageRow>(() => getTodayUsage());
-  const [balance, setBalance] = useState<BalanceInfo | null>(null);
+  const [balance, setBalance] = useState<BalanceCache | null>(() => loadBalanceCache());
   const [balanceBusy, setBalanceBusy] = useState(false);
+
+  // 余额：启动时若缓存超过 30 分钟立即刷新；之后每 30 分钟自动刷新
+  useEffect(() => {
+    const key = apiKey.trim();
+    if (!key) return;
+    const cached = loadBalanceCache();
+    if (!cached || Date.now() - cached.updatedAt > 30 * 60 * 1000) void refreshBalance();
+    const t = window.setInterval(() => { void refreshBalance(); }, 30 * 60 * 1000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiKey]);
   const historyRef = useRef<AgentChatMessage[]>([]);
   const imageRef = useRef<string[]>([]);
   const createdRef = useRef(Date.now());
@@ -396,7 +408,7 @@ export function AgentSidebar(props: Props) {
     setBalanceBusy(true);
     try {
       const b = await fetchBalance(apiKey.trim());
-      if (b) setBalance(b);
+      if (b) setBalance(saveBalanceCache({ total: b.total, currency: b.currency, available: b.available }));
       else setError("余额查询失败（Key 无效或网络不可用）");
     } finally {
       setBalanceBusy(false);
@@ -646,7 +658,8 @@ export function AgentSidebar(props: Props) {
         </button>
         <span className="agent-status-item" title="今日输入 + 输出 tokens">今日 {formatTokens(usageToday.prompt + usageToday.completion)} tok</span>
         <span className="agent-status-item" title="今日估算费用（off-peak 价 ×7.2，仅供参考）">{formatCost(usageToday.cost)}</span>
-        <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy} title="点击刷新 DeepSeek 余额">
+        <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy}
+          title={`DeepSeek 余额${balance ? `（更新于 ${new Date(balance.updatedAt).toLocaleTimeString("zh-CN", { hour12: false })}）` : ""}；点击立即刷新；每 30 分钟自动刷新`}>
           {balance ? `余额 ¥${balance.total}` : "余额 —"}
         </button>
         <div className="agent-status-usage"
