@@ -1002,36 +1002,41 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 
 ## 24. 工具覆盖与功能映射（2026-11-20 下午）
 
-### 24.1 工具清单（20 个）
+### 24.1 工具集（15 个，按域合并）
 
-读取/元数据：`get_context`、`describe_sheet`、`read_range`、`select_range`
-公式：`list_formulas`、`evaluate_formula`
-写入/格式：`write_range`、`clear_range`、`format_range`、`sort_range`、`create_summary`
-工作表：`create_sheet`、`switch_sheet`、`delete_sheet`、`rename_sheet`、`resize`
-视图：`freeze_op`
-工作簿：`switch_workbook`
-文件：`save`
-兜底：`run_command`（执行命令层）
+| 工具 | 动作 |
+|---|---|
+| `get_context` / `describe_sheet` / `read_range` / `select_range` | 读取元数据、样本、选区 |
+| `sheet_op` | create / delete / rename / hide / show / activate |
+| `workbook_op` | switch / close |
+| `range_op` | write / clear / expand |
+| `format_op` | style / numfmt / border / merge / unmerge / beautify |
+| `data_op` | sort / filter-on / filter-off / filter-set / filter-clear / filter-info / text2num |
+| `summary_op` | create |
+| `view_op` | freeze / resize |
+| `file_op` | new / save / save-as / close |
+| `formula_op` | list / evaluate / write |
+| `run_command` | 命令层兜底 |
+
+旧工具名（format_range/write_range/create_summary/freeze_op…）保留为**别名归一化**，e2e 与旧调用不崩。
 
 ### 24.2 工作流程（写进系统提示）
 
 1. **语义理解**：判断用户要做什么、作用在哪个工作簿/工作表/区域。
 2. **调用工具**：优先专用工具，没有专用工具再用 `run_command`。
-3. **检查结果**：工具返回的 `ok`/`check`/`error` 是执行后的真实状态（冻结读回、列宽读回、写入回读）。
+3. **检查结果**：工具返回的 `ok`/`check`/`error` 是执行后的真实状态（冻结读回、列宽读回、筛选过滤行数、写入回读）。
 4. **失败修复**：按 error 与候选修正一次；仍失败说明原因并停止。
 
-### 24.3 功能 → 触发映射
+### 24.3 明确不支持（诚实报错，不假装执行）
 
-手册第六节列出：切换工作簿/工作表、冻结（rows/cols/mode）、重命名、列宽行高、新建/删除表、汇总、排序、美化表头、合并、文本转数值、清除、保存。
-
-明确标注“暂不支持由助手执行、需界面操作”：打开/另存为/最近、筛选、查找、图表/图表集合/图例、目录、隐藏工作表、日期提取、数据工具、网格线、格式刷、分组、SQL 窗口、原生窗口。模型被问到时如实说明，不假装执行。
+行列插入/删除/隐藏、去重、查找、插入图表/图表集合/图例、目录、隐藏工作表、日期提取、条件格式/描述统计、网格线、格式刷、分组、缩放/主题/极简、SQL 窗口、原生窗口。工具会返回“暂不支持，请用界面操作”。
 
 ### 24.4 手册体积
 
-- 11,587 字符 ≈ 7,242 tokens（按 1.6 字符/token）。
-- 1M 上下文占比约 0.7%，远低于 10% 阈值；稳定前缀可命中缓存。
+- 12,029 字符 ≈ 7,518 tokens（按 1.6 字符/token）。
+- 1M 上下文占比约 0.75%，远低于 10% 阈值；稳定前缀可命中缓存。
 - 设置 → 智能 → 系统提示词里显示实时估算。
 
-### 24.5 元数据变化提示
+### 24.5 验证（2026-11-20）
 
-手册第一条写明：`[环境]` 的 `metaVersion` 变化表示结构变了，引用字段前重新 `get_context`/`describe_sheet`，不要依赖旧记忆。
+逐域脚本验证通过：工作表增删改名/隐藏、工作簿切换、区域写入/清空、格式样式/数字格式/边框/合并拆分/美化、排序、筛选开/关/设值/清条件/查看、文本转数值、汇总、冻结、列宽、公式清单/临时计算/写入。e2e **294 全绿**。

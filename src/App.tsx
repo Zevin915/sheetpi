@@ -3448,8 +3448,8 @@ export default function App() {
     markDirty: () => { dirtyRef.current = true; setDirty(true); setStatus("未保存"); },
     toast: showToast,
   };
-  const cmdFxRef = useRef({ beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave });
-  cmdFxRef.current = { beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave };
+  const cmdFxRef = useRef({ beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave, onSaveAs });
+  cmdFxRef.current = { beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave, onSaveAs };
   const cmdCtx = () => cmdCtxRef.current as CommandCtx;
 
   useEffect(() => {
@@ -3743,6 +3743,470 @@ export default function App() {
     const sheetByName = (n?: string) => n ? wb.getSheetByName?.(n) : wb.getActiveSheet?.();
     const raw = (c: any) => c && typeof c === "object" ? (c.v ?? null) : (c ?? null);
     const mark = () => { dirtyRef.current = true; setDirty(true); setStatus("未保存"); };
+    const cctx = () => cmdCtxRef.current as CommandCtx;
+    // 旧工具名 → 新域工具（保持兼容，模型只看到新工具）
+    const a1Of = (a: any) => {
+      const r0 = Number(a.startRow ?? 0), c0 = Number(a.startCol ?? 0);
+      const rows = Math.max(1, Number(a.rows ?? 1)), cols = Math.max(1, Number(a.cols ?? 1));
+      return `${colLetter(c0)}${r0 + 1}:${colLetter(c0 + cols - 1)}${r0 + rows}`;
+    };
+    if (name === "format_range") {
+      name = "format_op";
+      args = {
+        action: "style", sheet: args.sheet, range: a1Of(args),
+        style: { bold: args.bold, fontSize: args.fontSize, color: args.color, bg: args.bg, align: args.align },
+      };
+    } else if (name === "write_range") {
+      name = "range_op";
+      args = { action: "write", sheet: args.sheet, startRow: args.startRow, startCol: args.startCol, values: args.values };
+    } else if (name === "clear_range") {
+      name = "range_op";
+      args = { action: "clear", sheet: args.sheet, range: a1Of(args) };
+    } else if (name === "sort_range") {
+      name = "data_op";
+      args = { action: "sort", sheet: args.sheet, range: a1Of(args), direction: args.direction };
+    } else if (name === "create_summary") {
+      name = "summary_op";
+      args = { action: "create", ...args };
+    } else if (name === "create_sheet") {
+      name = "sheet_op";
+      args = { action: "create", name: args.name, rows: args.rows, cols: args.cols };
+    } else if (name === "switch_sheet") {
+      name = "sheet_op";
+      args = { action: "activate", name: args.name };
+    } else if (name === "delete_sheet") {
+      name = "sheet_op";
+      args = { action: "delete", name: args.name };
+    } else if (name === "rename_sheet") {
+      name = "sheet_op";
+      args = { action: "rename", from: args.from, to: args.to };
+    } else if (name === "freeze_op") {
+      name = "view_op";
+      args = { action: "freeze", sheet: args.sheet, rows: args.rows, cols: args.cols, mode: args.mode };
+    } else if (name === "resize") {
+      name = "view_op";
+      args = { action: "resize", ...args };
+    } else if (name === "switch_workbook") {
+      name = "workbook_op";
+      args = { action: "switch", name: args.name };
+    } else if (name === "save") {
+      name = "file_op";
+      args = { action: "save" };
+    } else if (name === "filter_op") {
+      name = "data_op";
+      args = { ...args, action: `filter-${String(args.action ?? "on")}` };
+    } else if (name === "list_formulas") {
+      name = "formula_op";
+      args = { action: "list", query: args.query, limit: args.limit };
+    } else if (name === "evaluate_formula") {
+      name = "formula_op";
+      args = { action: "evaluate", formula: args.formula, sheet: args.sheet };
+    }
+    if (name === "sheet_op") {
+      const action = String(args.action ?? "");
+      if (action === "create") {
+        const nm = String(args.name ?? "").trim();
+        if (!nm) throw new Error("需要工作表名");
+        if (wb.getSheetByName?.(nm)) throw new Error(`工作表「${nm}」已存在`);
+        const sh = wb.create(nm, Math.max(20, Number(args.rows ?? 200)), Math.max(2, Number(args.cols ?? 26)));
+        wb.setActiveSheet?.(sh); mark(); invalidateMeta();
+        return { created: nm };
+      }
+      if (action === "delete") {
+        const hit = resolveSheet(getMeta(), String(args.name ?? ""));
+        if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+        if ((wb.getSheets?.() ?? []).length <= 1) throw new Error("至少保留一个工作表");
+        const sh = wb.getSheetByName?.(hit.value.name);
+        if (!sh || typeof wb.deleteSheet !== "function") throw new Error("当前版本不支持删除工作表");
+        wb.deleteSheet(sh); mark(); invalidateMeta();
+        return { deleted: hit.value.name };
+      }
+      if (action === "rename") {
+        const from = String(args.from ?? "").trim();
+        const to = String(args.to ?? "").trim();
+        if (!from || !to) throw new Error("需要 from 和 to");
+        const sh = wb.getSheetByName?.(from);
+        if (!sh) throw new Error(`找不到工作表「${from}」`);
+        if (wb.getSheetByName?.(to)) throw new Error(`工作表「${to}」已存在`);
+        try { (sh as any).setSheetName?.(to); } catch { /* ignore */ }
+        if (!wb.getSheetByName?.(to)) { try { (sh as any).setName?.(to); } catch { /* ignore */ } }
+        if (!wb.getSheetByName?.(to)) throw new Error("当前版本不支持重命名工作表");
+        mark(); invalidateMeta();
+        return { renamed: to, former: from };
+      }
+      if (action === "activate") {
+        const hit = resolveSheet(getMeta(), String(args.name ?? ""));
+        if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+        const sh = wb.getSheetByName?.(hit.value.name);
+        if (!sh) throw new Error("工作表不存在");
+        wb.setActiveSheet?.(sh); invalidateMeta();
+        return { active: hit.value.name };
+      }
+      if (action === "hide" || action === "show") {
+        const nm = String(args.name ?? "").trim();
+        const sh = wb.getSheetByName?.(nm);
+        if (!sh) throw new Error(`找不到工作表「${nm}」`);
+        await api.executeCommand("sheet.mutation.set-worksheet-hidden", {
+          unitId: wb.getId?.(), subUnitId: sh.getSheetId?.(), hidden: action === "hide" ? 1 : 0,
+        });
+        mark(); invalidateMeta();
+        return { [action]: nm };
+      }
+      throw new Error(`暂不支持工作表操作：${action}`);
+    }
+    if (name === "workbook_op") {
+      const action = String(args.action ?? "");
+      if (action === "switch") {
+        const target = String(args.name ?? "").trim();
+        if (!target) throw new Error("请提供工作簿名");
+        const norm = (x: string) => x.replace(/\.(xlsx|xls|csv)$/i, "").replace(/\s+/g, "").toLowerCase();
+        const list = docsRef.current;
+        const hit = list.find((d) => d.name === target)
+          ?? list.find((d) => norm(d.name) === norm(target))
+          ?? list.find((d) => norm(d.name).includes(norm(target)));
+        if (!hit) throw new Error(`没有打开的工作簿「${target}」，当前：${list.map((d) => d.name).join("、")}`);
+        if (hit.key !== activeKeyRef.current) await switchDoc(hit.key);
+        return { switched: hit.name };
+      }
+      if (action === "close") {
+        const key = activeKeyRef.current;
+        const nm = docsRef.current.find((d) => d.key === key)?.name ?? "";
+        await closeDoc(key);
+        return { closed: nm };
+      }
+      throw new Error(`暂不支持工作簿操作：${action}`);
+    }
+    if (name === "range_op") {
+      const action = String(args.action ?? "");
+      if (action === "write") {
+        const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+        const values = Array.isArray(args.values) ? args.values : [];
+        if (!values.length || !values[0]?.length) throw new Error("values 为空");
+        if (values.length * values[0].length > 20000) throw new Error("写入区域过大（最多 20000 格）");
+        sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), values.length, values[0].length).setValues(values);
+        mark(); invalidateMeta();
+        return { written: values.length * values[0].length };
+      }
+      if (action === "clear") {
+        const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        const rows = t.bounds.r2 - t.bounds.r1 + 1;
+        const cols = t.bounds.c2 - t.bounds.c1 + 1;
+        t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setValues(Array.from({ length: rows }, () => Array(cols).fill(null)));
+        mark(); invalidateMeta();
+        return { cleared: targetA1(t) };
+      }
+      if (action === "expand") {
+        const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+        const dr = sh.getDataRange?.();
+        if (!dr) throw new Error("当前工作表没有数据");
+        sh.setActiveRange?.(dr);
+        const ir = dr.getRange?.();
+        return { expanded: `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}` };
+      }
+      throw new Error(`暂不支持区域操作：${action}（请用界面操作）`);
+    }
+    if (name === "format_op") {
+      const action = String(args.action ?? "style");
+      const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+      const rows = t.bounds.r2 - t.bounds.r1 + 1;
+      const cols = t.bounds.c2 - t.bounds.c1 + 1;
+      const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols);
+      if (action === "beautify") {
+        t.sheet.setActiveRange?.(t.sheet.getRange(t.bounds.r1, t.bounds.c1, 1, cols));
+        cmdFxRef.current.beautifyHeader();
+        invalidateMeta();
+        return { ok: true, action };
+      }
+      if (action === "style") {
+        const st = args.style ?? {};
+        const hex = (c: any) => (c?.rgb ? "#" + String(c.rgb).replace(/^#/, "").slice(-6) : null);
+        let before: any[] | null = null;
+        if (rows * cols <= 2000) {
+          before = [];
+          for (let ri = 0; ri < rows; ri++) {
+            for (let ci = 0; ci < cols; ci++) {
+              const cell = t.sheet.getRange(t.bounds.r1 + ri, t.bounds.c1 + ci, 1, 1);
+              const cs = cell.getCellStyle?.() ?? {};
+              before.push({
+                r: t.bounds.r1 + ri, c: t.bounds.c1 + ci,
+                bold: !!cs.bold, italic: !!cs.italic, underline: !!cs.underline,
+                fontSize: cs.fontSize ?? null, color: hex(cs.color), bg: hex(cs.background),
+                align: cell.getHorizontalAlignment?.() ?? null, valign: cell.getVerticalAlignment?.() ?? null,
+                wrap: !!cs.wrap,
+              });
+            }
+          }
+        }
+        if (typeof st.bold === "boolean") r.setFontWeight?.(st.bold ? "bold" : "normal");
+        if (typeof st.italic === "boolean") r.setFontStyle?.(st.italic ? "italic" : "normal");
+        if (typeof st.underline === "boolean") r.setFontLine?.(st.underline ? "underline" : "none");
+        if (st.fontSize) r.setFontSize?.(Number(st.fontSize));
+        if (st.color) r.setFontColor?.(String(st.color));
+        if (st.bg) r.setBackgroundColor?.(String(st.bg));
+        if (st.align) r.setHorizontalAlignment?.(String(st.align));
+        if (st.valign) r.setVerticalAlignment?.(String(st.valign));
+        if (typeof st.wrap === "boolean") r.setWrap?.(st.wrap);
+        if (before) {
+          agentUndoRef.current = () => {
+            for (const b of before as any[]) {
+              const cell = t.sheet.getRange(b.r, b.c, 1, 1);
+              cell.setFontWeight?.(b.bold ? "bold" : "normal");
+              cell.setFontStyle?.(b.italic ? "italic" : "normal");
+              cell.setFontLine?.(b.underline ? "underline" : "none");
+              if (b.fontSize) cell.setFontSize?.(b.fontSize);
+              cell.setFontColor?.(b.color);
+              cell.setBackgroundColor?.(b.bg);
+              if (b.align === "left" || b.align === "center" || b.align === "right") cell.setHorizontalAlignment?.(b.align);
+              if (b.valign === "top" || b.valign === "middle" || b.valign === "bottom") cell.setVerticalAlignment?.(b.valign);
+              cell.setWrap?.(!!b.wrap);
+            }
+            mark();
+          };
+        }
+        mark(); invalidateMeta();
+        return { ok: true, action, range: targetA1(t), undoable: !!before };
+      } else if (action === "numfmt") {
+        const pattern = String(args.numfmt ?? "");
+        if (!pattern) throw new Error("需要 numfmt，例如 #,##0.00");
+        const values: any[] = [];
+        for (let row = t.bounds.r1; row <= t.bounds.r2; row++) {
+          for (let col = t.bounds.c1; col <= t.bounds.c2; col++) values.push({ row, col, pattern });
+        }
+        api.executeCommand("sheet.command.numfmt.set.numfmt", { values });
+      } else if (action === "border") {
+        if (args.border === "none") {
+          api.executeCommand("sheet.command.set-border-basic", {
+            unitId: wb.getId(), subUnitId: t.sheet.getSheetId(), ranges: [r.getRange()],
+            value: { type: "none", style: "none", color: "#000000" },
+          });
+        } else {
+          r.setBorder(api.Enum.BorderType.ALL, api.Enum.BorderStyleTypes.THIN, "#333333");
+        }
+      } else if (action === "merge") {
+        r.merge?.({ isForceMerge: true });
+      } else if (action === "unmerge") {
+        api.executeCommand("sheet.command.remove-worksheet-merge", {
+          unitId: wb.getId(), subUnitId: t.sheet.getSheetId(), ranges: [r.getRange()],
+        });
+      } else {
+        throw new Error(`暂不支持格式操作：${action}`);
+      }
+      mark(); invalidateMeta();
+      return { ok: true, action, range: targetA1(t) };
+    }
+    if (name === "data_op") {
+      const action = String(args.action ?? "");
+      if (action === "sort") {
+        const t = resolveTarget({ sheet: args.sheet, range: args.range, useSelection: false }, cctx());
+        const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+        t.sheet.setActiveRange?.(r);
+        const res = await cmdFxRef.current.sortSelection(args.direction === "desc" ? "desc" : "asc");
+        if (res.sorted) { mark(); invalidateMeta(); }
+        return { sorted: !!res.sorted, rows: res.rows, message: res.message };
+      }
+      if (action === "text2num") {
+        const { changed } = cmdFxRef.current.textToNumbers();
+        if (changed > 0) { mark(); invalidateMeta(); }
+        return { changed, message: changed > 0 ? `已转换 ${changed} 个` : "没有可转换的文本数字" };
+      }
+      if (action.startsWith("filter-")) {
+        const sub = action.slice("filter-".length);
+        const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+        const current = (() => { try { return sh.getFilter?.() ?? null; } catch { return null; } })();
+        if (sub === "off") {
+          if (!current) return { filter: false, note: "当前没有筛选" };
+          current.remove?.(); mark();
+          return { filter: false };
+        }
+        if (sub === "on") {
+          const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+          const rng = sh.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+          const f = rng.createFilter?.() ?? rng.getFilter?.() ?? sh.getFilter?.();
+          mark();
+          return { filter: !!f, range: targetA1(t) };
+        }
+        if (!current) throw new Error("当前工作表没有筛选，请先 filter-on");
+        if (sub === "clear") {
+          current.removeFilterCriteria?.(); mark();
+          return { cleared: true };
+        }
+        if (sub === "set") {
+          const colRef = String(args.column ?? "").trim();
+          if (!colRef) throw new Error("需要 column");
+          let meta = getMeta();
+          const sid = String(sh.getSheetId?.() ?? "");
+          const pick = (m: any) => m?.sheets?.find((x: any) => x.id === sid)
+            ?? m?.sheets?.find((x: any) => x.name === sh.getSheetName?.()) ?? null;
+          let sm = pick(meta);
+          if (!sm?.primary?.columns?.length) { meta = getMeta(true); sm = pick(meta); }
+          const abs = resolveColumnIndex(sm, colRef);
+          const values = Array.isArray(args.values) ? args.values.map(String) : [];
+          current.setColumnFilterCriteria?.(abs, { colId: abs, filters: { filters: values, blank: !!args.blank } });
+          mark();
+          await new Promise((res) => setTimeout(res, 150));
+          const f2 = (() => { try { return sh.getFilter?.() ?? current; } catch { return current; } })();
+          let filteredOut: number | null = null;
+          try { filteredOut = f2?.getFilteredOutRows?.().length ?? null; } catch { /* ignore */ }
+          return { column: colRef, colId: abs, values, filteredOut };
+        }
+        if (sub === "info") {
+          const f = current;
+          const rng = (() => { try { return f.getRange?.()?.getRange?.(); } catch { return null; } })();
+          let filteredOut: number | null = null;
+          try { filteredOut = f.getFilteredOutRows?.().length ?? null; } catch { /* ignore */ }
+          return {
+            filter: !!f,
+            range: rng ? `${colLetter(rng.startColumn)}${rng.startRow + 1}:${colLetter(rng.endColumn)}${rng.endRow + 1}` : null,
+            filteredOut,
+          };
+        }
+      }
+      throw new Error(`暂不支持数据操作：${action}（请用界面操作）`);
+    }
+    if (name === "summary_op") {
+      if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
+      if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
+      const shSum = sheetByName(args.sheet);
+      const metaSum = getMeta();
+      const smSum = metaSum?.sheets.find((x) => x.name === shSum?.getSheetName?.()) ?? null;
+      const colsSum = smSum?.primary?.columns ?? [];
+      const rngSum = shSum?.getSelection?.()?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? shSum?.getSelection?.()?.getActiveRange?.();
+      const baseCol = Number(rngSum?.getColumn?.() ?? 0);
+      const baseWidth = Number(rngSum?.getWidth?.() ?? 1);
+      const resolveField = (v: any): number => {
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+        const text = String(v ?? "").trim();
+        if (/^\d+$/.test(text)) return Number(text);
+        const norm = text.replace(/\s+/g, "");
+        const hit = colsSum.find((c) => c.name && c.name === text)
+          ?? colsSum.find((c) => c.name && c.name.replace(/\s+/g, "") === norm)
+          ?? colsSum.find((c) => c.letter.toUpperCase() === text.toUpperCase());
+        if (!hit) throw new Error(`找不到字段「${text}」，可用：${colsSum.filter((c) => c.name).slice(0, 20).map((c) => c.name).join("、")}`);
+        const rel = hit.index - baseCol;
+        if (rel < 0 || rel >= baseWidth) throw new Error(`字段「${text}」不在当前选区内，请先选中包含它的区域`);
+        return rel;
+      };
+      const result = buildSummary({
+        rowFields: args.rowFields.map(resolveField),
+        colFields: Array.isArray(args.colFields) ? args.colFields.map(resolveField) : [],
+        values: args.values.map((v: any) => ({ field: resolveField(v.field), agg: String(v.agg || "sum") as any })),
+        unit: args.unit === "万元" ? "wan" : args.unit === "亿元" ? "yi" : "yuan",
+        decimals: Number.isFinite(Number(args.decimals)) ? Number(args.decimals) : 2,
+        split: !!args.split,
+      });
+      mark(); invalidateMeta();
+      return { sheet: result.sheetName, rows: result.rows, rowKeys: result.rowKeys, colKeys: result.colKeys };
+    }
+    if (name === "view_op") {
+      const action = String(args.action ?? "");
+      const sh = sheetByName(args.sheet);
+      if (action === "freeze") {
+        if (!sh) throw new Error("工作表不存在");
+        if (args.mode === "none") {
+          sh.setFrozenRows?.(0); sh.setFrozenColumns?.(0);
+        } else {
+          if (Number.isFinite(Number(args.rows))) sh.setFrozenRows?.(Math.max(0, Math.min(200, Number(args.rows))));
+          if (Number.isFinite(Number(args.cols))) sh.setFrozenColumns?.(Math.max(0, Math.min(100, Number(args.cols))));
+        }
+        mark();
+        const fr = (() => { try { return sh.getFrozenRowRange?.(); } catch { return null; } })();
+        const fc = (() => { try { return sh.getFrozenColumnRange?.(); } catch { return null; } })();
+        return {
+          frozenRows: fr && typeof fr.endRow === "number" ? Math.max(0, fr.endRow + 1) : 0,
+          frozenCols: fc && typeof fc.endColumn === "number" ? Math.max(0, fc.endColumn + 1) : 0,
+        };
+      }
+      if (action === "resize") {
+        if (!sh) throw new Error("工作表不存在");
+        const target = args.target === "row" ? "row" : "col";
+        const index = Math.max(0, Number(args.index ?? 0));
+        let size = Number(args.size ?? 0);
+        if (args.auto) {
+          const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 200);
+          let maxLen = 8;
+          const col = target === "col" ? index : 0;
+          const rows = target === "col" ? lastRow : 1;
+          for (let r = 0; r <= rows; r++) {
+            const v = sh.getRange(r, col, 1, 1).getDisplayValue?.() ?? "";
+            maxLen = Math.max(maxLen, String(v).length);
+          }
+          size = target === "col" ? Math.min(400, Math.max(60, maxLen * 8 + 20)) : Math.min(200, Math.max(18, maxLen * 1.4 + 8));
+        }
+        if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true");
+        if (target === "col") sh.setColumnWidth?.(index, Math.max(20, Math.min(800, size)));
+        else sh.setRowHeight?.(index, Math.max(10, Math.min(400, size)));
+        mark();
+        return { target, index, size };
+      }
+      throw new Error(`暂不支持视图操作：${action}（请用界面操作）`);
+    }
+    if (name === "file_op") {
+      const action = String(args.action ?? "");
+      if (action === "new") { onNewRef.current?.(); return { ok: true, action }; }
+      if (action === "save") { await cmdFxRef.current.doSave(); return { saved: true }; }
+      if (action === "save-as") { await cmdFxRef.current.onSaveAs(); return { ok: true, action }; }
+      if (action === "close") {
+        const key = activeKeyRef.current;
+        await closeDoc(key);
+        return { closed: true };
+      }
+      throw new Error(`暂不支持文件操作：${action}（打开/最近需文件选择器，请用界面）`);
+    }
+    if (name === "formula_op") {
+      const action = String(args.action ?? "");
+      if (action === "list") {
+        const q = String(args.query ?? "").trim().toUpperCase();
+        const limit = Math.max(1, Math.min(FORMULA_NAMES.length, Number(args.limit ?? 80)));
+        const hit = q ? FORMULA_NAMES.filter((n) => n.includes(q)) : FORMULA_NAMES;
+        return { total: FORMULA_NAMES.length, query: q || null, count: hit.length, names: hit.slice(0, limit) };
+      }
+      if (action === "evaluate") {
+        const formula = String(args.formula ?? "").trim();
+        if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
+        const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+        const lastRow = Number(sh.getLastRow?.() ?? 0);
+        let r = Math.max(0, lastRow + 2);
+        let c = 0;
+        for (let i = 0; i < 20; i++) {
+          const v = sh.getRange(r, c, 1, 1).getValue?.();
+          if (v === null || v === undefined || String(v).trim() === "") break;
+          c += 1;
+        }
+        const cell = sh.getRange(r, c, 1, 1);
+        const wasDirty = dirtyRef.current;
+        try {
+          cell.setFormula(formula);
+          let value: any = null;
+          let display: any = null;
+          for (let i = 0; i < 20; i++) {
+            await new Promise((res) => setTimeout(res, 60));
+            const raw = cell.getValue?.();
+            const disp = cell.getDisplayValue?.();
+            const text = disp === null || disp === undefined ? "" : String(disp).trim();
+            if (text !== "" && text !== "#VALUE!" && text !== "#NAME?") { value = raw; display = disp; break; }
+            if (text.startsWith("#")) { value = text; display = text; break; }
+          }
+          return { formula, cell: `${colLetter(c)}${r + 1}`, value, display };
+        } finally {
+          try { cell.setValues([[null]]); } catch { /* ignore */ }
+          if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus("就绪"); }
+        }
+      }
+      if (action === "write") {
+        const formula = String(args.formula ?? "").trim();
+        if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
+        const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        const rows = t.bounds.r2 - t.bounds.r1 + 1;
+        const cols = t.bounds.c2 - t.bounds.c1 + 1;
+        const vals = Array.isArray(args.values) && args.values.length
+          ? args.values
+          : Array.from({ length: rows }, () => Array(cols).fill(formula));
+        t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setFormulas?.(vals);
+        mark(); invalidateMeta();
+        return { written: rows * cols, formula };
+      }
+      throw new Error(`暂不支持公式操作：${action}`);
+    }
     if (name === "get_context") {
       const sh = wb.getActiveSheet?.();
       const rng = sh?.getSelection?.()?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sh?.getSelection?.()?.getActiveRange?.();
@@ -3899,6 +4363,55 @@ export default function App() {
       const res = await executeCommand(id, args.params ?? {}, cmdCtxRef.current as CommandCtx, "ai");
       if (!res.ok) throw new Error(res.message ?? `命令 ${id} 失败`);
       return { ok: true, message: res.message, data: res.data };
+    }
+    if (name === "filter_op") {
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const action = String(args.action ?? "on");
+      const current = (() => { try { return sh.getFilter?.() ?? null; } catch { return null; } })();
+      if (action === "off") {
+        if (!current) return { filter: false, note: "当前没有筛选" };
+        current.remove?.(); mark();
+        return { filter: false };
+      }
+      if (action === "on") {
+        const t = resolveTarget({ sheet: args.sheet, range: args.range }, cmdCtxRef.current as CommandCtx);
+        const rng = sh.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+        const f = rng.createFilter?.() ?? rng.getFilter?.() ?? sh.getFilter?.();
+        mark();
+        return { filter: !!f, range: targetA1(t) };
+      }
+      if (!current) throw new Error("当前工作表没有筛选，请先 action=on");
+      if (action === "clear") {
+        current.removeFilterCriteria?.(); mark();
+        return { cleared: true };
+      }
+      if (action === "set") {
+        const colRef = String(args.column ?? "").trim();
+        if (!colRef) throw new Error("需要 column（列名或字母）");
+        const meta = getMeta();
+        const sm = meta?.sheets.find((x) => x.name === sh.getSheetName?.()) ?? null;
+        const abs = resolveColumnIndex(sm, colRef);
+        const values = Array.isArray(args.values) ? args.values.map(String) : [];
+        current.setColumnFilterCriteria?.(abs, { colId: abs, filters: { filters: values, blank: !!args.blank } });
+        mark();
+        await new Promise((res) => setTimeout(res, 150));
+        const f2 = (() => { try { return sh.getFilter?.() ?? current; } catch { return current; } })();
+        let filteredOut: number | null = null;
+        try { filteredOut = f2?.getFilteredOutRows?.().length ?? null; } catch { /* ignore */ }
+        return { column: colRef, colId: abs, values, blank: !!args.blank, filteredOut };
+      }
+      if (action === "info") {
+        const f = current;
+        const rng = (() => { try { return f.getRange?.()?.getRange?.(); } catch { return null; } })();
+        let filteredOut: number | null = null;
+        try { filteredOut = f.getFilteredOutRows?.().length ?? null; } catch { /* ignore */ }
+        return {
+          filter: !!f,
+          range: rng ? `${colLetter(rng.startColumn)}${rng.startRow + 1}:${colLetter(rng.endColumn)}${rng.endRow + 1}` : null,
+          filteredOut,
+        };
+      }
+      throw new Error(`未知筛选动作：${action}`);
     }
     if (name === "create_summary") {
       if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");

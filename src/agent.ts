@@ -24,57 +24,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "describe_sheet",
-      description: "返回指定工作表的字段（列名/字母/类型）、表头行、已用范围和当前选区。汇总/格式前用它确认字段，不要逐列读数据。",
-      parameters: {
-        type: "object",
-        properties: { sheet: { type: "string", description: "工作表名，省略=活动表" } },
-        required: [],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "list_formulas",
-      description: "列出表格引擎支持的公式函数名（共 528 个），可按关键字过滤。需要写公式验证时先查。",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "关键字，如 SUM、日期、文本；省略返回常用与全部" },
-          limit: { type: "integer", description: "最多返回个数，默认 80" },
-        },
-        required: [],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "evaluate_formula",
-      description: "在临时空白单元格计算一个公式并返回结果（用完清除，不写回数据）。用于汇总/计数/条件统计的验证，避免读取原始数据。例：=SUM('数据'!E2:E7)、=COUNTIF(D2:D100,\"上海\")。",
-      parameters: {
-        type: "object",
-        properties: {
-          formula: { type: "string", description: "以 = 开头的公式" },
-          sheet: { type: "string", description: "在哪个工作表计算，省略=活动表" },
-        },
-        required: ["formula"],
-      },
+      description: "返回指定工作表的字段（列名/字母/类型/样本）、表头行和已用范围。汇总/格式前用它确认字段，不要读原始数据。",
+      parameters: { type: "object", properties: { sheet: { type: "string", description: "工作表名，省略=活动表" } }, required: [] },
     },
   },
   {
     type: "function",
     function: {
       name: "read_range",
-      description: "读取指定工作表区域的值（最多 5000 格）。返回二维数组和公式。",
+      description: "读取指定区域的值（最多 5000 格，建议 ≤20 行）。只在需要看具体文本/样本时用；统计验证请用 formula_op(evaluate)。",
       parameters: {
         type: "object",
         properties: {
-          sheet: { type: "string", description: "工作表名，省略则使用活动工作表" },
-          startRow: { type: "integer", description: "0 基起始行" },
-          startCol: { type: "integer", description: "0 基起始列" },
-          rows: { type: "integer" },
-          cols: { type: "integer" },
+          sheet: { type: "string" }, startRow: { type: "integer" }, startCol: { type: "integer" },
+          rows: { type: "integer" }, cols: { type: "integer" },
         },
         required: ["startRow", "startCol", "rows", "cols"],
       },
@@ -84,73 +47,194 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "select_range",
-      description: "选中指定区域；汇总等工具使用活动选区。",
+      description: "选中并滚动到指定区域；后续用“当前选区”的工具（汇总/筛选/格式）都依赖它。",
       parameters: {
         type: "object",
-        properties: { sheet: { type: "string" }, startRow: { type: "integer" }, startCol: { type: "integer" }, rows: { type: "integer" }, cols: { type: "integer" } },
-        required: ["startRow", "startCol", "rows", "cols"],
+        properties: { sheet: { type: "string" }, range: { type: "string", description: "A1 区域，如 A1:H20" } },
+        required: ["range"],
       },
     },
   },
   {
     type: "function",
     function: {
-      name: "freeze_op",
-      description: "冻结行/列。rows=冻结前几行，cols=冻结前几列；例：冻结表头 rows:1；冻结第一列 cols:1；冻结第一列和第三行 rows:3,cols:1；mode=\"none\" 取消冻结。",
+      name: "sheet_op",
+      description: "工作表操作：create 新建 / delete 删除 / rename 重命名 / hide 隐藏 / show 显示 / activate 切换 / reorder 调序 / duplicate 复制。例：切到汇总表=activate(name=汇总)；把测试改名数据=rename(from=测试,to=数据)。",
       parameters: {
         type: "object",
         properties: {
-          sheet: { type: "string", description: "工作表名，省略=活动表" },
-          rows: { type: "integer", description: "冻结前几行，0=不冻结" },
-          cols: { type: "integer", description: "冻结前几列，0=不冻结" },
-          mode: { type: "string", enum: ["set", "none"], description: "none=取消全部冻结" },
+          action: { type: "string", enum: ["create", "delete", "rename", "hide", "show", "activate", "reorder", "duplicate"] },
+          name: { type: "string", description: "工作表名（create/activate/delete/hide/show）" },
+          from: { type: "string", description: "rename 的原名" },
+          to: { type: "string", description: "rename 的新名" },
+          position: { type: "integer", description: "reorder 的目标位置（0 基）" },
+          rows: { type: "integer" }, cols: { type: "integer" },
         },
-        required: [],
+        required: ["action"],
       },
     },
   },
   {
     type: "function",
     function: {
-      name: "switch_workbook",
-      description: "切换到已打开的工作簿标签。name 可传文件名（可省略 .xlsx，模糊匹配）。",
-      parameters: {
-        type: "object",
-        properties: { name: { type: "string", description: "工作簿文件名" } },
-        required: ["name"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "rename_sheet",
-      description: "重命名工作表。from=原名，to=新名。",
+      name: "workbook_op",
+      description: "工作簿标签操作：switch 切换（name 可省略 .xlsx，模糊匹配）/ close 关闭。例：切到 test.xlsx=switch(name=test)。",
       parameters: {
         type: "object",
         properties: {
-          from: { type: "string", description: "原工作表名" },
-          to: { type: "string", description: "新工作表名" },
+          action: { type: "string", enum: ["switch", "close"] },
+          name: { type: "string", description: "工作簿文件名" },
         },
-        required: ["from", "to"],
+        required: ["action"],
       },
     },
   },
   {
     type: "function",
     function: {
-      name: "resize",
-      description: "调整列宽/行高。target=\"col\" 或 \"row\"，index 为 0 基，size 为像素；index 省略且 auto=true 时按内容自适应。",
+      name: "range_op",
+      description: "区域/行列操作：write 写入 / clear 清空 / expand 扩到数据区 / insert-rows / delete-rows / insert-cols / delete-cols / hide-rows / show-rows / hide-cols / show-cols。写入用 values 二维数组；行列操作传 startRow/startCol/rows/cols。",
       parameters: {
         type: "object",
         properties: {
-          sheet: { type: "string", description: "工作表名，省略=活动表" },
-          target: { type: "string", enum: ["col", "row"] },
-          index: { type: "integer", description: "0 基列号/行号" },
-          size: { type: "number", description: "像素宽/高" },
-          auto: { type: "boolean", description: "自适应" },
+          action: { type: "string", enum: ["write", "clear", "expand", "insert-rows", "delete-rows", "insert-cols", "delete-cols", "hide-rows", "show-rows", "hide-cols", "show-cols"] },
+          sheet: { type: "string" },
+          range: { type: "string", description: "A1 区域；省略=当前选区" },
+          startRow: { type: "integer" }, startCol: { type: "integer" },
+          rows: { type: "integer" }, cols: { type: "integer" },
+          values: { type: "array", items: { type: "array", items: {} }, description: "action=write 的二维数组" },
         },
-        required: ["target"],
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "format_op",
+      description: "格式操作：style 样式 / numfmt 数字格式 / border 边框 / merge 合并 / unmerge 拆分 / beautify 美化表头。style 支持 bold/italic/underline/fontSize/color/bg/align/valign/wrap；numfmt 例：'#,##0.00'、'0.00%'。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["style", "numfmt", "border", "merge", "unmerge", "beautify"] },
+          sheet: { type: "string" }, range: { type: "string", description: "A1 区域；省略=当前选区" },
+          style: {
+            type: "object",
+            properties: {
+              bold: { type: "boolean" }, italic: { type: "boolean" }, underline: { type: "boolean" },
+              fontSize: { type: "integer" }, color: { type: "string" }, bg: { type: "string" },
+              align: { type: "string", enum: ["left", "center", "right"] },
+              valign: { type: "string", enum: ["top", "middle", "bottom"] },
+              wrap: { type: "boolean" },
+            },
+          },
+          numfmt: { type: "string", description: "数字格式 pattern" },
+          border: { type: "string", enum: ["all", "none"] },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "data_op",
+      description: "数据操作：sort 排序 / filter-on 开筛选 / filter-off 关筛选 / filter-set 设可见值 / filter-clear 清条件 / filter-info 查看 / text2num 文本转数值 / dedup 标记重复 / find 查找 / date-extract 提取日期 / describe 描述统计。例：筛选城市=上海=filter-set(column=城市,values=[上海])。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["sort", "filter-on", "filter-off", "filter-set", "filter-clear", "filter-info", "text2num", "dedup", "find", "date-extract", "describe"] },
+          sheet: { type: "string" }, range: { type: "string" },
+          direction: { type: "string", enum: ["asc", "desc"] },
+          column: { type: "string", description: "排序/筛选/提取的列（列名或字母）" },
+          values: { type: "array", items: { type: "string" }, description: "filter-set 可见值" },
+          blank: { type: "boolean" },
+          query: { type: "string", description: "find 的关键词" },
+          mode: { type: "string", description: "date-extract: year/ym；dedup: mark" },
+          position: { type: "string", description: "date-extract: right/end" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "summary_op",
+      description: "生成汇总表（一键汇总）。rowFields/colFields/values.field 直接传列名或字母；values 聚合 sum/count/avg/max/min；split=true 每个值字段一张表。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["create"], description: "固定 create" },
+          sheet: { type: "string" }, range: { type: "string", description: "源数据区（含表头），省略=当前选区" },
+          rowFields: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] } },
+          colFields: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] } },
+          values: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { field: { anyOf: [{ type: "string" }, { type: "integer" }] }, agg: { type: "string", enum: ["sum", "count", "avg", "max", "min"] } },
+              required: ["field", "agg"],
+            },
+          },
+          unit: { type: "string", enum: ["元", "万元", "亿元"] },
+          decimals: { type: "integer" }, split: { type: "boolean" },
+        },
+        required: ["rowFields", "values"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "view_op",
+      description: "视图操作：freeze 冻结 / resize 列宽行高 / gridline 网格线 / zoom 缩放 / theme 主题 / minimal 极简。freeze: rows=前几行、cols=前几列、mode=none 取消。resize: target=col|row、index 0 基、size 像素、auto=true 自适应。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["freeze", "resize", "gridline", "zoom", "theme", "minimal"] },
+          sheet: { type: "string" },
+          rows: { type: "integer" }, cols: { type: "integer" }, mode: { type: "string" },
+          target: { type: "string", enum: ["col", "row"] }, index: { type: "integer" },
+          size: { type: "number" }, auto: { type: "boolean" },
+          visible: { type: "boolean" }, percent: { type: "number" }, theme: { type: "string" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "file_op",
+      description: "文件操作：new 新建工作簿 / save 保存 / save-as 另存为（会弹出文件选择器）/ close 关闭当前 / open-recent 打开最近文件。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["new", "save", "save-as", "close", "open-recent"] },
+          name: { type: "string", description: "open-recent 的文件名（可选，模糊匹配）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "formula_op",
+      description: "公式：list 列出引擎支持的函数（可 query 过滤）/ evaluate 在空白格临时计算并返回结果（用完清除）/ write 把公式写入指定区域。例：验证合计=formula_op(evaluate, formula='=SUM(E2:E100)')。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "evaluate", "write"] },
+          formula: { type: "string", description: "以 = 开头" },
+          sheet: { type: "string" },
+          query: { type: "string" },
+          limit: { type: "integer" },
+          range: { type: "string", description: "write 的目标区域（单格或同尺寸）" },
+          values: { type: "array", items: { type: "array", items: {} }, description: "write 的公式二维数组（可选）" },
+        },
+        required: ["action"],
       },
     },
   },
@@ -161,129 +245,9 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       description: "执行 SheetX 命令层的命令（高级兜底）。id 见手册命令清单（如 format.merge、sheet.create），params 按命令参数。",
       parameters: {
         type: "object",
-        properties: {
-          id: { type: "string", description: "命令 id" },
-          params: { type: "object", description: "命令参数" },
-        },
+        properties: { id: { type: "string" }, params: { type: "object" } },
         required: ["id"],
       },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "create_summary",
-      description: "对活动选区生成汇总表。rowFields/colFields/values.field 直接传列名（如 区域、金额）或列字母（C），宿主会解析；也兼容 0 基列号。不需要先读数据。",
-      parameters: {
-        type: "object",
-        properties: {
-          rowFields: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] }, description: "行字段：列名或列字母" },
-          colFields: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] }, description: "列字段（可选）" },
-          values: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                field: { anyOf: [{ type: "string" }, { type: "integer" }], description: "值字段：列名或列字母" },
-                agg: { type: "string", enum: ["sum", "count", "avg", "max", "min"] },
-              },
-              required: ["field", "agg"],
-            },
-          },
-          unit: { type: "string", enum: ["元", "万元", "亿元"] },
-          decimals: { type: "integer" },
-          split: { type: "boolean" },
-        },
-        required: ["rowFields", "values"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "write_range",
-      description: "写入二维数组到指定区域。写入前必须向用户展示影响范围并确认。",
-      parameters: {
-        type: "object",
-        properties: {
-          sheet: { type: "string" },
-          startRow: { type: "integer" },
-          startCol: { type: "integer" },
-          values: { type: "array", items: { type: "array", items: {} } },
-        },
-        required: ["startRow", "startCol", "values"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "clear_range",
-      description: "清空指定区域内容（保留格式）。这是破坏性操作，必须确认。",
-      parameters: {
-        type: "object",
-        properties: { sheet: { type: "string" }, startRow: { type: "integer" }, startCol: { type: "integer" }, rows: { type: "integer" }, cols: { type: "integer" } },
-        required: ["startRow", "startCol", "rows", "cols"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "format_range",
-      description: "设置区域格式：粗体、字号、字体色、背景色、水平对齐。破坏性，需确认。",
-      parameters: {
-        type: "object",
-        properties: {
-          sheet: { type: "string" }, startRow: { type: "integer" }, startCol: { type: "integer" }, rows: { type: "integer" }, cols: { type: "integer" },
-          bold: { type: "boolean" }, fontSize: { type: "integer" }, color: { type: "string" }, bg: { type: "string" }, align: { type: "string", enum: ["left", "center", "right"] },
-        },
-        required: ["startRow", "startCol", "rows", "cols"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "sort_range",
-      description: "按区域首列升序/降序排序。破坏性，需确认。",
-      parameters: {
-        type: "object",
-        properties: { sheet: { type: "string" }, startRow: { type: "integer" }, startCol: { type: "integer" }, rows: { type: "integer" }, cols: { type: "integer" }, direction: { type: "string", enum: ["asc", "desc"] } },
-        required: ["startRow", "startCol", "rows", "cols", "direction"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "create_sheet",
-      description: "新建工作表并激活。",
-      parameters: { type: "object", properties: { name: { type: "string" }, rows: { type: "integer" }, cols: { type: "integer" } }, required: ["name"] },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "switch_sheet",
-      description: "切换到指定工作表。",
-      parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "delete_sheet",
-      description: "删除指定工作表。破坏性，必须确认。",
-      parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "save",
-      description: "保存当前工作簿。破坏性（可能覆盖文件），必须确认。",
-      parameters: { type: "object", properties: {}, required: [] },
     },
   },
 ];

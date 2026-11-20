@@ -72,20 +72,16 @@ ${tools}
 ${help}
 
 六、功能 → 触发方式（用户说功能名时，按这里选工具）
-- 切换工作簿：switch_workbook（name 可省略扩展名）
-- 切换工作表：switch_sheet（name）
-- 冻结：freeze_op（rows=前几行、cols=前几列、mode=none 取消）；例：表头 rows:1；第一列 cols:1；第一列+第三行 rows:3,cols:1
-- 重命名工作表：rename_sheet（from/to）
-- 列宽/行高：resize（target=col|row、index 0 基、size 像素、auto=true 自适应）
-- 新建/删除工作表：create_sheet / delete_sheet
-- 汇总：create_summary（字段用列名）
-- 排序：sort_range
-- 美化表头：run_command(id="format.beautifyHeader")
-- 合并/拆分：run_command(id="format.merge", params={range,merge})
-- 文本转数值：run_command(id="data.text2num")
-- 清除内容：clear_range
-- 保存：save
-- 暂不支持由助手执行、需界面操作：打开/另存为/最近打开、筛选、查找、插入图表/图表集合/图例、一键生成目录、管理工作表（隐藏）、日期提取、数据工具（条件格式/重复/描述统计）、网格线、格式刷、分组、SQL 窗口、原生窗口。用户问到时如实说明“这个需要点界面按钮”，不要假装执行。
+- 工作表：sheet_op（create/delete/rename/hide/show/activate；reorder/duplicate 暂不支持）
+- 工作簿：workbook_op（switch 切标签、close 关闭）
+- 区域/行列：range_op（write 写入、clear 清空、expand 扩到数据区；插入/删除/隐藏行列暂不支持）
+- 格式：format_op（style 样式、numfmt 数字格式、border 边框、merge/unmerge 合并拆分、beautify 美化表头）
+- 数据：data_op（sort 排序、filter-on/off/set/clear/info 筛选、text2num 文本转数值；去重/查找/日期提取/描述统计暂不支持）
+- 汇总：summary_op（create；字段用列名）
+- 视图：view_op（freeze 冻结、resize 列宽行高；网格线/缩放/主题/极简暂不支持）
+- 文件：file_op（new 新建、save 保存、save-as 另存为、close 关闭；打开/最近需文件选择器）
+- 公式：formula_op（list 函数清单、evaluate 临时验证、write 写公式）
+- 暂不支持由助手执行、需界面操作：行列插入/删除/隐藏、去重、查找、插入图表/图表集合/图例、一键生成目录、隐藏工作表、日期提取、数据工具（条件格式/重复/描述统计）、网格线、格式刷、分组、缩放/主题/极简、SQL 窗口、原生窗口。用户问到时如实说明“这个需要点界面按钮”，不要假装执行。
 
 七、设置项（用户可改，你不需要操作）
 - 功能显示：勾选工具栏按钮；外观：图标大小、主题；通用：自动保存、极简、开右侧面板隐藏方向舵、使用日志。
