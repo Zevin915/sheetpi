@@ -14,7 +14,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，最近完整全量 285 项全绿；另有 1 项鼠标移开用例单项通过，286 全量待复跑
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，最近完整全量 293 项全绿（含 AI 侧栏 8 项）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
 (cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（5 项，另有 ignored 基准）
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
@@ -60,7 +60,7 @@ pnpm tauri build
 
 - 百万行/多工作簿压测与稳定性基线（已初测）（已完成初测，见 scripts/perf/README.md）
 - 帮助中心（? 按钮）、带索引的功能文档、帮助模式（已完成 v1）
-- DeepSeek 完整 SheetX 操作 Agent（只读是安全起步；写操作带确认/撤销；调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)）
+- DeepSeek 完整 SheetX 操作 Agent（只读是安全起步；写操作带确认/撤销；调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)；方案见 [AI能力设计.md](AI能力设计.md)）
 - SQLite 本地数据缓存与只读窗口（已落地 MVP；DuckDB 待评估）
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
@@ -93,7 +93,8 @@ pnpm tauri build
 | 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetX 内可用，导出 Excel 前需转值，暂不再优化 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M release 打开 1.66s / 首屏 0ms / COUNT 2.23s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，1M release 打开 1.66s、首屏 0ms；前端 UI 尚未接线 |
-| AI 操作 | 顶栏 AI（DeepSeek）：工具调用读取/写入/格式/排序/选择/建表/切换/删除/汇总/保存；只读自动，写操作确认；Key 仅页面内存；未配置 Key 时不可发送 |
+| AI 操作 | 顶栏 AI 打开右侧侧边栏（不再遮挡表格）：焦点工作表/选区即上下文，流式回复；三档确认（每次/仅危险/后台）；写操作确认卡可“在表中定位”；`format_range` 支持撤销；Key 仅页面内存；e2e 可用 `__SHEETX__.agentMock` 注入 mock |
+| 元数据 | 顶栏“结构”打开面板（只读）：工作表/数据区域/表头行与置信度/字段名/类型/非空率/样本；每 700ms 自动刷新；“AI 看到的结构”页签展示发给模型的摘要 |
 | 透视保真 | 未编辑的含 pivot 文件保存时回填原始 pivotTable/pivotCache 部件与关系；编辑后保存会提示并静态化 |
 | 帮助 | 设置旁 ? 帮助中心：分类索引、搜索、示例、快捷键；帮助模式悬停/点击控件显示说明并阻止误触 |
 | 设置 | 功能显示开关（文件/数据/界面全部按钮）、图标大小、主题、悬浮菜单收起速度（慢/正常/快）、默认打开说明、快捷键速查；新增目录/查找/工作表管理/日期/方向舵/右侧按钮开关 |

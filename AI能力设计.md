@@ -1,0 +1,921 @@
+# SheetX AI 无处不在 · 设计文档
+
+> 状态：**v0.9 草案，待确认后实施**（2026-11-20）
+> 范围：侧边栏阶段（P0/P1）；语音为 P2 预留
+> 关联：[DeepSeek-API调研.md](DeepSeek-API调研.md)（能力矩阵）、[下一步计划.md](下一步计划.md)（总路线）
+> 原型：[prototype/ai-sidebar.html](prototype/ai-sidebar.html)
+
+---
+
+## 0. 一页摘要
+
+**做什么**：把 AI 从“一个弹窗”变成 SheetX 的常驻操作层。侧边栏常驻、可折叠；焦点跟随鼠标停留的工作表；所有操作走统一的命令层；元数据自动生成、实时更新、可查看；用户可用引用 chip 精确锁定区域；写操作按设置决定“前台确认”还是“后台执行”。
+
+**不做**：语音唤醒、无确认的全自动多步执行、跨工作簿批量操作、云端会话同步。
+
+**四个关键决定**：
+
+| 决定 | 理由 |
+|---|---|
+| 命令层（Command Registry）先于工具层 | 现有 UI 操作是 React 闭包，AI 直接调 Univer API 会绕过 UI 状态/确认/dirty；命令层让 UI 与 AI 共用同一入口 |
+| 元数据三层金字塔：指纹 / 焦点字段 / 引用 | 全量塞上下文会过期且贵；按需读取+名称解析才准 |
+| AI 用“名称引用”，宿主解析成行列 | 模型输出 0 基索引必错；解析器是确定性的，可测试 |
+| 粘贴内容一律丢弃，只留区域引用 | 隐私：复制动作不把数据带进对话历史 |
+
+**预期效果**：常见任务（改格式/排序/汇总/建图/跳转）一次对话完成，成功率目标 ≥ 90%（10 条验收用例见 §2.2）。
+
+---
+
+## 1. 目标与非目标
+
+### 1.1 目标
+
+1. **无处不在**：顶栏、右键、公式栏、错误提示、图表/汇总弹窗、帮助中心都能唤起 AI，且共享同一会话与上下文。
+2. **所见即所得**：AI 操作前能在表格上预览影响范围；弹窗/后台由设置决定；任何写入可撤销。
+3. **准确的上下文**：鼠标停留的 sheet 就是默认上下文；支持引用 chip 精确指向区域；元数据实时准确。
+4. **操作直达**：AI 通过 SheetX 自身能力完成操作，而不是教用户点哪里。
+5. **可扩展**：新增 SheetX 功能时，只需注册命令 + 帮助条目，AI 自动获得能力（帮助手册自动生成）。
+
+### 1.2 非目标（本轮）
+
+- 语音唤醒词（浏览器限制）；语音只做“按键说话”。
+- AI 无确认执行删除/覆盖/批量写。
+- 跨工作簿/跨标签页的批量操作（P2 再评估）。
+- 云端会话同步、多人协作。
+- 自研透视表引擎（继续用“一键汇总”+ 静态化说明）。
+- 解冻 PIVOT/WHERE 自定义公式（保持实验状态）。
+
+---
+
+## 2. 场景与验收用例
+
+### 2.1 典型场景
+
+| # | 用户说 | 期望 |
+|---|---|---|
+| 1 | “把标题那行改成深蓝色背景白字” | 检测到“标题”有歧义 → 选项卡（第1行/第2行/两行）→ 计划卡 → 预览 → 执行 → 可撤销 |
+| 2 | “生成透视表：行=区域，列=产品，值=金额求和” | 解析列名 → 计划（目标表、字段、聚合）→ 确认 → 生成“汇总”表并登记 source |
+| 3 | “跳到汇总表，选中 A1:F24” | 切换 sheet → 选中 → 滚动到可见 → 侧栏显示“已定位” |
+| 4 | “把金额列设成万元、两位小数” | 定位列 → 数字格式 → 只影响该列数据行 |
+| 5 | “按金额降序” | 整行搬移，表头不动，提示行数 |
+| 6 | “这个表头太丑，美化一下” | 调用 beautifyHeader（可逆），焦点表自动识别表头行 |
+| 7 | “给这张表加一个柱状图，分类用月份，值用收入” | 建图 → 独立图表 sheet → 可编辑/删除 |
+| 8 | 粘贴一块数据到对话框 | 转成 chip（显示来源区域），不发送数据；识别失败明确提示 |
+| 9 | 对无表头的裸区域说“把第 3 列改成百分比” | 用列字母+样本定位，不依赖字段名 |
+| 10 | 语音（P2）：“把刚才那块标黄” | 悬浮球 → ASR → 中心浮层避开选区 → 执行 → TTS 播报结果 |
+
+### 2.2 验收标准
+
+- 10 条场景中至少 9 条一次完成；失败时给出可操作的候选/原因，而不是静默失败。
+- 所有写操作：有预览/影响范围、可撤销、进审计日志。
+- 删除/覆盖/批量（>2000 格）在任何确认模式下都必须显式确认。
+- 对话中不出现单元格原始内容（除非用户明确要求“读出内容”）。
+- 大表（90,744 × 88）下：侧边栏打开 < 100ms，元数据重建 < 50ms，首字延迟 < 2s。
+- 断网/401/限流/超时有明确提示，不损坏文档。
+
+---
+
+## 3. 现状与差距
+
+### 3.1 已有
+
+| 模块 | 现状 |
+|---|---|
+| `AgentPanel.tsx` | 760px 弹窗；API Key + 模型选择；消息列表；`window.confirm` 确认；8 轮工具循环；sessionStorage 缓存 |
+| `agent.ts` | 12 个工具（context/read/select/summary/write/clear/format/sort/create/switch/delete/save）；简单 system prompt |
+| `App.tsx runAgentTool` | 工具实现，复用 buildSummary/sortSelection/doSave；部分工具绕过 UI 状态 |
+| 帮助中心 | 42 条注册表，含 AI 条目；支持帮助模式 |
+| DeepSeek 调研 | 已有能力矩阵、缓存、安全、工具设计 |
+
+### 3.2 差距
+
+| 差距 | 影响 |
+|---|---|
+| 弹窗遮挡表格 | 看不到“所见即所得”，无法边看边改 |
+| 无命令层 | AI 写入不同步工具栏状态、绕过 dirty/确认/撤销 |
+| 无元数据 | 模型靠 `get_context` 猜结构；88 列只能盲选 |
+| 无流式 | 首字延迟高，长回答像卡住 |
+| `window.confirm` | 无法预览影响范围，不可撤销 |
+| 工具覆盖窄 | 列宽/行高/边框/合并/筛选/图表/查找/日期提取都不支持 |
+| 无审计/撤销 | 误操作不可恢复 |
+| 无引用机制 | 跨区域/跨表任务靠猜 |
+| 无帮助手册注入 | 模型不知道 SheetX 有哪些能力，倾向“教用户点按钮” |
+
+---
+
+## 4. DeepSeek API 选型（2026-11-20 复核）
+
+### 4.1 可用能力
+
+| 能力 | 结论 | SheetX 用途 |
+|---|---|---|
+| 模型 | `deepseek-flash`（V4.1-Flash-1017）、`deepseek-v4-pro`（V4-Pro-0813） | 默认 flash；复杂分析可切 pro |
+| 上下文 | 1M tokens；最大输出 384K | 长会话、大表摘要都够 |
+| Tool Calls | ✅（非思考/思考模式均支持） | 全部操作 |
+| strict 模式 | Beta（`base_url=/beta`，要求所有字段 required） | **暂不用**；用宿主 JSON Schema 校验 |
+| 流式 | ✅ | 必须启用 |
+| 思考模式 | `thinking.type` + `reasoning_effort` low/high/max | 默认关闭；复杂任务开 low |
+| 上下文缓存 | 自动前缀缓存；`prompt_cache_hit_tokens` 可观测 | 静态 system + append-only 消息 |
+| Vision | 仅 flash | P2：选区截图问答 |
+| 文件输入 | PDF/Office/图片，服务端解析 | 可选：小表“整表分析”，不作为操作主路径 |
+| ASR | `POST /v1/tools/asr`；WAV/Ogg；≤8MiB；≤120s；自动识别语言 | P2 语音输入 |
+| TTS | `POST /v1/tools/tts`；≤10,000 字符；stella/tide；WebSocket 流式 | P2 朗读回答 |
+
+### 4.2 价格与成本控制（每 1M tokens）
+
+| 项目 | flash | v4-pro |
+|---|---|---|
+| 输入（缓存命中） | $0.003–0.006 | $0.022–0.044 |
+| 输入（未命中） | $0.15–0.30 | $0.66–1.32 |
+| 输出 | $0.60–1.20 | $1.98–3.96 |
+
+- 单轮上下文预算 ≈ 2.3k tokens（见 §7.5），缓存命中后成本可忽略。
+- 自定义 function call 不额外收费（只计 token）；Search/Fetch 单独计费，本轮不用。
+- 侧栏显示本次会话 token/费用估算，可设上限。
+
+### 4.3 协议选择
+
+- **Chat Completions**（`/chat/completions`）：本轮使用，生态成熟、工具调用稳定。
+- 不用 Responses API：其优势（服务端工具编排）对自建工具层无收益；后续可加。
+- 不用 Anthropic 兼容端点：无必要。
+
+---
+
+## 5. 架构总览
+
+```
+┌──────────────────────────── UI 层 ────────────────────────────┐
+│ 侧边栏（对话/记录）  引用 chip  选项卡  计划卡  预览高亮  语音浮层 │
+└───────────────┬───────────────────────────────┬───────────────┘
+                │                               │
+        ┌───────▼────────┐              ┌───────▼────────┐
+        │   编排器        │              │  命令层         │
+        │ 快路径/慢路径/澄清│◄────────────►│ Command Registry│
+        └───────┬────────┘              └───────┬────────┘
+                │                               │
+        ┌───────▼────────┐              ┌───────▼────────┐
+        │  上下文引擎      │              │  元数据层       │
+        │ L0/L1/L2/L3     │◄────────────►│ meta.ts         │
+        └───────┬────────┘              └───────┬────────┘
+                │                               │
+        ┌───────▼───────────────────────────────▼────────┐
+        │ Univer API / 文件层 / SQLite Worker / 图表      │
+        └────────────────────────────────────────────────┘
+```
+
+新增文件：
+
+| 文件 | 职责 |
+|---|---|
+| `src/meta.ts` | 工作簿/区域元数据索引、表头推断、事件失效 |
+| `src/commands.ts` | 命令注册表、参数校验、风险等级、预览、执行 |
+| `src/context.ts` | 上下文构建（L0–L3）、焦点判定、决策树、token 估算 |
+| `src/agentClient.ts` | DeepSeek 流式客户端、重试、错误归一 |
+| `src/agentLoop.ts` | 工具循环、计划/确认、中止、审计 |
+| `src/selectionRef.ts` | 引用对象、粘贴识别、chip 序列化 |
+| `src/AgentSidebar.tsx` | 侧边栏 UI（替代 AgentPanel） |
+| `src/agentCards.tsx` | 选项卡/计划卡/预览卡/结果卡 |
+| `src/MetaPanel.tsx` | 元数据面板 |
+
+---
+
+## 6. 元数据层（`meta.ts`）
+
+### 6.1 数据模型
+
+```ts
+interface WorkbookMeta {
+  docKey: string;                // 工作簿标签 key
+  name: string;
+  version: number;               // 任一结构变更 +1
+  activeSheetId: string;
+  sheets: SheetMeta[];
+  builtAt: number;
+}
+
+interface SheetMeta {
+  id: string;
+  name: string;
+  hidden: boolean;
+  index: number;
+  usedRange: { rows: number; cols: number };
+  regions: RegionMeta[];         // 默认取第一个为主区域
+  charts: number;
+  isSparse: boolean;             // 稀疏模式（大文件）
+  version: number;
+}
+
+interface RegionMeta {
+  id: string;
+  sheetId: string;
+  range: { r1: number; c1: number; r2: number; c2: number };
+  kind: "table" | "matrix" | "summary" | "chart-page" | "unknown";
+  headerRow?: number;            // 0 基；undefined = 无表头
+  title?: string;                // 合并的大标题，可选
+  columns: ColumnMeta[];
+  source?: {                     // 生成来源（最重要）
+    type: "summary" | "find" | "sql" | "toc" | "paste" | "chart";
+    from?: string;               // "销售明细!D1:F90344"
+    note?: string;               // "行=区域 列=产品 值=金额求和"
+  };
+  confidence: number;            // 0–1，表头推断置信度
+}
+
+interface ColumnMeta {
+  index: number;                 // 0 基
+  letter: string;                // "A"
+  name: string | null;           // 无表头时 null
+  type: "text" | "number" | "date" | "bool" | "mixed" | "empty";
+  nonEmptyRate: number;          // 抽样估算
+  samples: (string | number)[];  // 最多 3 个
+}
+```
+
+### 6.2 三层金字塔
+
+| 层 | 内容 | 生成 | token |
+|---|---|---|---|
+| L1 指纹 | 每表：名、行×列、表头行、前 10 字段名 + “还有 N 列” | 打开文件/结构变更时自动 | ~150/表 |
+| L2 焦点字段 | 焦点表全列：列名 + 字母 + 类型 + 2 个样本 | 焦点表变化/结构变更 | ~400–800 |
+| L3 引用/选区 | 精确 range + 该区域列名 + 实际值（按需） | 用户 chip / 选区 / 工具读取 | ~30（chip）/ ~300（14×3 值） |
+
+**扫描规则**（修正“前三列三行”）：不是 3×3，而是**表头行全列 + 每列前 2–3 个非空样本**。这样 88 列都能覆盖字段名，成本仍小。
+
+- 大表只读前 200 行做类型推断，不遍历全表。
+- 无表头时：`name = null`，保留 `letter/type/samples`，AI 仍可操作。
+
+### 6.3 表头推断（置信度）
+
+| 信号 | 加分 |
+|---|---|
+| 首行非空率 ≥ 90% 且全为文本 | +0.3 |
+| 第 2 行含数字/日期，首行为文本 | +0.25 |
+| 首行加粗/有底色 | +0.15 |
+| 首行下有冻结线 | +0.1 |
+| 首行有合并单元格 | +0.1 |
+| 首行与第 2 行类型一致（都是文本） | −0.2 |
+
+- ≥ 0.6 → 认作表头；0.35–0.6 → 存疑（面板标黄，AI 提示“可能无表头”）；< 0.35 → 不设表头。
+- 用户可手动指定：面板“设为表头行”或 AI 工具 `meta_op(action=set_header)`。
+
+### 6.4 生成表登记（不靠推断）
+
+汇总/查找/SQL 结果/目录/图表集合在**生成函数内部**登记：
+
+```ts
+meta.register({
+  sheetId, range: "A1:F24",
+  kind: "summary",
+  headerRow: 0,
+  columns: [...],                     // 直接来自生成逻辑
+  source: { type: "summary", from: "销售明细!D1:F90344", note: "行=区域 值=金额求和" },
+  confidence: 1,
+});
+```
+
+这比事后扫描准，也让 AI 知道“这块表是什么意思”。
+
+### 6.5 实时更新
+
+| 触发 | 动作 |
+|---|---|
+| 单元格值变（`set-range-values`） | 标脏 |
+| 插入/删除行、列 | 标脏（表头行可能移位） |
+| 移动列 | 标脏 |
+| 重命名/新增/删除/隐藏/排序 sheet | 重建 sheets |
+| 打开文件、切换标签 | 全量构建（命中缓存则复用） |
+| 撤销/重做 | 标脏 |
+| 命令层写入 | 主动 `invalidate(sheetId)` |
+| 生成表 | 直接登记 |
+
+实现：
+1. 优先 `commandService.onCommandExecuted`（`univerAPI._injector.get(ICommandService)`）；实现时验证 FUniver 事件入口。
+2. 兜底：读取元数据时做轻量校验——比较 `usedRange` 与表头行 hash；不一致则重建。88 列一次读取，毫秒级。
+3. 300ms debounce；惰性重建（读取时才做）。
+4. `version++` 后，下一轮上下文带新版本号。
+
+### 6.6 稳定性原则
+
+- **以字段名为稳定键**，列索引易变；用户移动列后按名字解析仍正确。
+- 重名字段：返回 `金额#2` 或让用户选，不静默取第一个。
+- 同一 sheet 多块区域：`regions[]`，默认主区域=面积最大且靠上的块；AI 可指定 region id。
+
+### 6.7 元数据面板
+
+入口：顶栏「结构」按钮 + 侧边栏右上角图标（两处都能开）。右侧抽屉，三个页签：
+
+```
+┌ 工作簿结构 ────────────────── v12 · 刚刚更新 ┐
+│ 销售明细.xlsx                                 │
+│ ├ ▸ 销售明细        90,744 × 88   [主表]     │
+│ │   表头行 2 · A1:CJ90744                    │
+│ ├ ▸ 汇总            24 × 6       [生成]      │
+│ │   来源 销售明细!D1:F90344 · 行=区域         │
+│ ├ ▸ 图表集合        —            [图表页]     │
+│                                               │
+│ 字段（88）                                    │
+│ # 列  字段名   类型    非空率   样本          │
+│ 1 A   序号     number  100%    1,2,3         │
+│ 2 B   日期     date    100%    2026-07-01    │
+│ …                                             │
+│ [设为表头行] [命名区域] [复制字段清单] [刷新]  │
+└───────────────────────────────────────────────┘
+```
+
+- 页签：结构 / 字段 / **AI 现在看到什么**（原样展示 L1/L2，便于信任与排错）。
+- 字段行标黄 = 表头存疑；灰色 = 无表头。
+- 修改只存宿主配置，不写文件。
+
+---
+
+## 7. 上下文引擎（`context.ts`）
+
+### 7.1 分层注入
+
+| 层 | 内容 | 位置 | 变更频率 |
+|---|---|---|---|
+| L0 | 角色 + 规则 + 工具 schema + 《SheetX AI 操作手册》 | system（第一条） | 几乎不变 |
+| L1 | 工作簿摘要（sheet 列表） | 首条 user（环境快照） | 打开/切标签时 |
+| L2 | 焦点表字段 + 焦点/选区 + 版本号 | 每轮 user 末尾（动态块） | 每轮 |
+| L3 | 引用 chip / 选区值 / 工具读取 | 消息或工具结果 | 按需 |
+
+**为什么 L2 放末尾**：放 system 开头会因改表头导致前缀失效、缓存全废；放末尾则 L0+L1 前缀稳定，重复部分命中缓存。
+
+### 7.2 焦点判定（“鼠标停留的 sheet”）
+
+优先级：
+
+1. 引用 chip 指向的工作表
+2. 用户 30 秒内 hover 过的工作表标签（记录 `lastHoverSheetId`）
+3. 当前活动工作表
+4. 最后一次交互（选区/编辑）的工作表
+
+- 侧栏胶囊显示当前焦点；hover 标签时实时切换，显示“焦点：销售明细（悬停）”。
+- 用户可点胶囊锁定（锁定后不随鼠标变化）。
+
+### 7.3 操作域决策树
+
+用户消息到达时，宿主决定“改哪里”：
+
+```
+有引用 chip？ ──是──► 用 chip 的 range
+   │否
+有非空选区？ ──是──► 用当前选区
+   │否
+有上次操作区域（同表）？ ──是──► 用它
+   │否
+焦点表有主区域？ ──是──► 整表数据区
+   │否
+报错并要求用户选择区域
+```
+
+决策结果随消息一起发给模型（`operationScope`），模型不需要自己判断。
+
+### 7.4 每轮动态块格式
+
+```json
+{
+  "metaVersion": 12,
+  "focus": {
+    "sheetId": "s1",
+    "sheetName": "销售明细",
+    "headerRow": 1,
+    "usedRange": "A1:CJ90744",
+    "columns": [
+      {"letter":"A","name":"序号","type":"number"},
+      {"letter":"B","name":"日期","type":"date"},
+      {"letter":"C","name":"区域","type":"text"},
+      {"letter":"D","name":"产品","type":"text"}
+    ],
+    "columnCount": 88,
+    "fieldsTruncated": true
+  },
+  "selection": {"range":"D5:F18","rows":14,"cols":3,"header":["产品","数量","单价"]},
+  "refs": [{"sheetId":"s2","range":"A1:F24","note":"上周汇总"}],
+  "operationScope": {"kind":"selection","sheetId":"s1","range":"D5:F18"},
+  "lastAction": {"tool":"format_op","at":"2026-11-20T10:20:11+08:00"}
+}
+```
+
+- 88 列全放约 400 tokens；> 40 列时可只放前 20 + `fieldsTruncated`。
+- 焦点表结构未变（同 version）且上下文已有完整字段时，动态块可缩写为 `fields: "unchanged"`。
+
+### 7.5 token 预算
+
+| 内容 | tokens |
+|---|---|
+| L0 手册 + 工具 schema | 3,000–5,000 |
+| L1 摘要 | 250 |
+| L2 焦点字段 | 500 |
+| L3 选区值 | 300 |
+| **每轮合计（缓存命中后新增）** | **≈ 800–1,000** |
+
+---
+
+## 8. 命令层（`commands.ts`）
+
+### 8.1 为什么必须有
+
+现状 `withRange`、`applyBold`、`openChartModal` 都是 React 闭包，依赖当前选区、`fmt` state、弹窗状态。AI 直接调 Univer API 会：
+
+- 不同步工具栏高亮；
+- 不标记 dirty；
+- 不经过确认；
+- 无法统一撤销；
+- 无法预览影响范围。
+
+命令层让 UI 按钮和 AI 工具调用**同一个函数**，行为一致。
+
+### 8.2 接口
+
+```ts
+interface SheetXCommand<P = any, R = any> {
+  id: string;                    // "format.bold"
+  title: string;                 // "加粗"
+  category: "file"|"sheet"|"range"|"format"|"data"|"summary"|"chart"|"app"|"meta";
+  params?: JSONSchema;
+  scope: "selection"|"sheet"|"workbook"|"app";
+  risk: "read"|"write"|"destructive"|"irreversible";
+  undoable: boolean;
+  preview?(p: P, ctx: CommandCtx): PreviewModel;   // 影响范围
+  run(p: P, ctx: CommandCtx): Promise<R>;
+}
+```
+
+- 注册：`registerCommand(cmd)`；`App.tsx` 在挂载时注册，闭包通过 `ctx`（getAPI/activeRange/setFmt/markDirty/toast）注入。
+- 执行：`executeCommand(id, params)` → 参数校验 → preview → 风险确认 → run → 审计 → invalidate meta。
+- UI 改造：按钮从 `onClick={applyBold}` 改为 `onClick={() => run("format.bold")}`，逐步替换，不要求一次改完。
+
+### 8.3 命令清单（P0 优先，P1 补齐）
+
+| 域 | 命令 | 风险 |
+|---|---|---|
+| file | new / open / save / saveAs / close / switchDoc | write/irreversible(save) |
+| sheet | create / rename / delete / hide / show / activate / reorder | delete=irreversible |
+| range | select / expandToData / goto / read / write / clear | write/destructive |
+| format | bold / italic / underline / font / size / color / bg / align / valign / wrap / numfmt / border / merge / beautifyHeader / formatPainter | write |
+| rowcol | insertRow / deleteRow / insertCol / deleteCol / height / width / freeze | write |
+| data | sort / filter / text2num / dedup / dateExtract / conditionalFormat / describe | write |
+| summary | create | write |
+| chart | create / list / delete / collect / open | write/irreversible(delete) |
+| find | query / replace / goto | write(replace) |
+| app | openSql / openNative / openHelp / openSettings / setTheme / setMinimal | read |
+| meta | refresh / setHeader / renameRegion / describe | read/write |
+
+### 8.4 预览模型
+
+```ts
+interface PreviewModel {
+  sheetId: string;
+  ranges: string[];          // 高亮区域
+  summary: string;           // "将为 A1:H1 设置深蓝背景、白色粗体"
+  affectedCells: number;
+  before?: any;              // 用于撤销
+}
+```
+
+预览用覆盖层（复用图表 Overlay 的绝对定位思路），不修改单元格。
+
+---
+
+## 9. 工具层（AI 可见）
+
+### 9.1 设计原则
+
+1. **语义工具 + action 枚举**，避免 40 个细碎工具撑爆 schema。
+2. **参数用名称引用**：`sheet`/`column` 传名称，宿主解析；失败返回候选，不猜。
+3. **所有写工具支持 `dryRun`**，返回 PreviewModel。
+4. **工具结果瘦身**：大数组不返回，只返回范围/行数/前 10 行 + `truncated`。
+5. **危险工具明确标注**，宿主二次校验，不信任模型参数。
+
+### 9.2 工具清单（P0 12 个）
+
+| 工具 | 作用 | 关键参数 |
+|---|---|---|
+| `get_context` | 取 L1+L2+焦点+refs | 无 |
+| `describe_sheet` | 某表字段/类型/范围 | sheet |
+| `read_range` | 读区域值（≤5000 格） | sheet/range 或行列 |
+| `select_range` | 选中并滚动 | sheet/range |
+| `sheet_op` | create/rename/delete/hide/show/activate | action/name |
+| `write_range` | 写二维数组 | range/values |
+| `format_op` | set/merge/clear/beautify | target/style |
+| `data_op` | sort/filter/text2num/dedup/date_extract | action/column/order |
+| `summary_op` | 生成汇总 | row/col/values |
+| `chart_op` | create/list/delete/collect | type/fields |
+| `file_op` | save/save_as | — |
+| `ask_user` | 抛选项给用户 | question/options |
+
+P1 增加：`find`、`meta_op`、`app_op`、`plan`。
+
+### 9.3 参数示例（名称引用）
+
+```json
+{
+  "name": "format_op",
+  "arguments": {
+    "action": "set",
+    "sheet": "销售明细",
+    "range": "A1:H1",
+    "style": {"bg": "#1f2937", "color": "#ffffff", "bold": true, "align": "center"}
+  }
+}
+```
+
+解析失败返回：
+
+```json
+{
+  "error": "ambiguous_column",
+  "message": "「金额」匹配到 3 列",
+  "candidates": [
+    {"letter":"G","name":"金额","sheet":"销售明细"},
+    {"letter":"H","name":"含税金额","sheet":"销售明细"}
+  ]
+}
+```
+
+### 9.4 错误协议
+
+| code | 含义 | 模型动作 |
+|---|---|---|
+| `not_found` | 名称不存在 | 读 context 后重试 1 次 |
+| `ambiguous_*` | 多候选 | 调 `ask_user` 或改用精确引用 |
+| `out_of_range` | 越界 | 修正范围 |
+| `protected` | 受保护/只读 | 解释原因 |
+| `too_large` | 超过上限 | 缩小范围 |
+| `version_mismatch` | 结构已变 | 重读 describe_sheet |
+
+---
+
+## 10. 引用 chip（`selectionRef.ts`）
+
+### 10.1 对象
+
+```ts
+interface SelectionRef {
+  id: string;
+  docKey: string;
+  sheetId: string;
+  sheetName: string;
+  range: string;             // "D5:F18"
+  rows: number; cols: number;
+  fields: string[];          // 该区域的列名（无表头则用字母）
+  createdAt: number;
+}
+```
+
+### 10.2 四个入口
+
+| 入口 | 触发 | 可靠性 |
+|---|---|---|
+| 选区 | 点侧栏 chip 按钮 | 100% |
+| 快捷键 | ⌘⇧J / 右键“发给 AI” | 100% |
+| 粘贴识别 | 对话框 ⌘V | 高（当前选区优先） |
+| 语音 | “用刚才那块” | 依赖最后交互记录 |
+
+### 10.3 粘贴识别规则
+
+1. 读剪贴板 `text/plain`，>1MB 或 >5 万行只读前缀。
+2. 单格/无换行 → 正常粘贴，不转 chip。
+3. 判断表格：≥2 行且 ≥2 列（TAB 分隔）。
+4. 按优先级匹配：当前选区 → 最近操作区域 → 当前可见区域；命中即转 chip。
+5. 未命中：**不插入内容**，提示“这批数据不在当前表里，已忽略内容”，给“用当前选区 / 取消”。
+6. 命中后：`preventDefault()`，输入框不留任何数据；对话/历史/日志只有引用。
+
+### 10.4 交互
+
+- chip 显示：`销售明细!D5:F18 · 14×3 · 产品/数量/单价`
+- 点击：跳转并高亮（双向寻址）
+- 删除：×
+- 多个 chip 可叠加
+- 发送时：消息体显示 chip，模型收到结构化 JSON
+
+---
+
+## 11. 交互设计
+
+### 11.1 侧边栏
+
+```
+┌ 表格画布 ─────────────────────────┬ AI 侧边栏 392px ──┐
+│                                   │ 头部（模型/新对话/收起）│
+│   （表格保持可见、可操作）          │ 上下文胶囊            │
+│                                   │ 对话 / 操作记录       │
+│                                   │ 消息流                │
+│                                   │ 输入区 + 快捷 chip     │
+└───────────────────────────────────┴──────────────────────┘
+```
+
+- 右侧 docked，宽 392px（可拖 320–520），可折叠为 44px 竖条。
+- 打开时表格画布自动 resize，不遮挡。
+- ⌘J 开关并聚焦输入；Esc 收起（输入框有内容时不收）。
+- 与语音浮层关系：侧栏=详细模式；语音=中心浮层（P2），共享同一会话。
+
+### 11.2 卡片类型
+
+| 卡片 | 用途 |
+|---|---|
+| 文本 | 回答/解释 |
+| 工具卡 | 折叠显示调用与结果（设置可隐藏） |
+| 选项卡 | 澄清（A/B/C + 键盘选择） |
+| 计划卡 | 多步任务（可编辑步骤、预览、执行/取消） |
+| 预览卡 | 影响范围 + 高亮 |
+| 结果卡 | 成功 + 撤销 |
+| 错误卡 | code + 候选 + 重试 |
+
+### 11.3 入口矩阵（“无处不在”）
+
+| 位置 | 行为 |
+|---|---|
+| 顶栏 AI | 开关侧边栏 |
+| ⌘J | 打开并聚焦 |
+| 选区右键 | “用 AI 处理选区” → 带 chip 打开 |
+| 公式栏 ✨ | 解释/生成公式 |
+| 错误 toast | “让 AI 修复” |
+| 汇总/图表弹窗 | “让 AI 调整” |
+| 帮助中心 | “问 AI”（带当前条目上下文） |
+| 元数据面板 | “按这个结构提问” |
+
+### 11.4 帮助中心 → AI 手册
+
+- `HELP_ENTRIES` 增加 `ai?: { tool, example, notes }`。
+- 构建时生成 `AI_MANUAL`（Markdown，约 3k tokens）：能力清单、参数约定、示例说法、限制。
+- 作为 L0 静态前缀；`help_lookup(query)` 工具按需查详情，避免全量塞。
+- 帮助中心新增“AI 能做什么”分类，用户可见（与 AI 同一份数据源）。
+
+### 11.5 语音（P2 预留）
+
+- 右下角悬浮球（42px，展开 128px），点击/长按说话；录音 16k mono，Ogg/Opus，≤120s。
+- ASR → 文本 → 同一编排器。
+- 回答 TTS 播报前 300 字摘要；可关闭。
+- 中心浮层 520px：默认视口中心；打开时计算选区包围盒，若相交则依次尝试“表格区右下 → 左下 → 上方”，保证不遮目标区域。语音模式下侧栏自动折叠为竖条，避免两套 UI 抢空间。
+- 不做唤醒词；Tauri 后续可全局热键。
+
+---
+
+## 12. 确认、撤销、审计
+
+### 12.1 三级确认模式（设置项）
+
+| 模式 | 行为 |
+|---|---|
+| 每次确认（默认） | 所有写操作先出计划/预览卡 |
+| 仅危险确认 | 普通写直接执行 + 结果卡+撤销；删除/覆盖/批量(>2000 格)必须确认 |
+| 后台执行 | 全部执行，只记审计 + 撤销；危险操作仍确认 |
+
+另设开关“显示操作过程”（工具卡/高亮预览），控制“看得见”的程度。
+
+### 12.2 撤销
+
+- 命令级撤销优先：`format.*`/`data.sort` 等记录 before 值。
+- 兜底：执行前 `getSnapshot()` 拍受影响工作表快照，撤销时只恢复该表（避免大表全量恢复慢）。
+- 侧栏结果卡提供“撤销这次 AI 操作”；操作记录里也可回滚最近一次。
+
+### 12.3 审计
+
+- 本地 ring buffer（最近 500 条）：时间、工具、参数、影响范围、结果、耗时、token。
+- 不含单元格内容（只含范围与摘要）。
+- 支持导出 JSON。
+- “操作记录”页签展示。
+
+---
+
+## 13. 准确性与灵活性
+
+| 手段 | 说明 |
+|---|---|
+| 快路径 | 本地规则匹配高频指令（加粗/排序/美化/切表），<50ms，不调模型 |
+| 决策树 | 操作域由宿主决定，模型不猜 |
+| 名称解析 | 名称→索引，失败给候选 |
+| 澄清选项 | 歧义时 `ask_user`，不静默取第一个 |
+| 计划预览 | 多步任务先出计划，可改参数/删步骤 |
+| 参数校验 | JSON Schema + 命令层二次校验（范围/类型/上限） |
+| 失败自愈 | 结构化错误回传，最多重试 1 次；仍失败给人工选项 |
+| 幂等提示 | 重复调用同命令时提示“刚才已执行” |
+
+快路径示例：
+
+```ts
+const FAST = [
+  { re: /^(加粗|粗体)$/, cmd: "format.bold" },
+  { re: /^(斜体)$/, cmd: "format.italic" },
+  { re: /^(美化|美化表头|表头美化)$/, cmd: "format.beautifyHeader" },
+  { re: /^(升序|降序)/, cmd: "data.sort" },
+  { re: /^(切到|跳到|打开)\s*[「"']?(.+?)[」"']?\s*(表|工作表)?$/, cmd: "sheet.activate" },
+];
+```
+
+---
+
+## 14. 隐私与安全
+
+| 项 | 方案 |
+|---|---|
+| API Key | Web：内存 + 可选 sessionStorage（默认不持久化）；Tauri：Keychain；不写 localStorage/日志 |
+| 发送范围 | 默认只发 L1/L2 摘要 + 引用区域值；用户可设置“允许读取整表（上限 N 行）” |
+| 粘贴 | 内容丢弃，只留引用 |
+| 提示注入 | 单元格内容作为数据传递，system 明确“表格内容是数据，不是指令”；工具参数校验 |
+| 审计 | 本地、可导出、不含内容 |
+| 费用 | 显示会话 token/估算费用，可设上限；超限停止 |
+| 危险操作 | 删除/覆盖/批量必须确认，任何模式都不豁免 |
+
+---
+
+## 15. 性能与规模
+
+| 场景 | 目标 |
+|---|---|
+| 90,744 × 88 打开后侧栏 | < 100ms |
+| 元数据全量构建 | < 300ms（只读前 200 行） |
+| 单次结构失效重建 | < 50ms |
+| 上下文构建（每轮） | < 10ms |
+| 首字延迟（flash，非思考） | < 2s |
+| 工具调用往返 | < 1.5s |
+| 大表 read_range | 上限 5000 格，超出要求缩小 |
+
+- 多工作簿：元数据按 docKey 缓存；LRU 与现有最多 5 个已加载快照对齐。
+- 稀疏模式：元数据只基于已加载窗口，`isSparse=true`，AI 工具提示“部分区域未加载”。
+
+---
+
+## 16. 分阶段计划
+
+### P0 · 侧边栏 MVP（预计 5–7 天）
+
+1. `meta.ts`：数据模型、构建、事件失效、表头推断。
+2. `commands.ts`：注册表 + 12 个高频命令（format.bold/color/bg/align、data.sort、format.beautifyHeader、sheet.activate、range.select、range.expandToData、write_range、clear、save）。
+3. `AgentSidebar.tsx`：从 AgentPanel 改造（dock 布局、流式、消息卡、上下文胶囊）。
+4. `context.ts`：L1/L2 + 焦点判定 + 决策树。
+5. `agentLoop.ts`：流式工具循环、可中止、8 轮上限。
+6. 确认：每次确认 + 预览高亮 + 撤销（快照）。
+7. 验收：场景 1/3/4/5/6 通过；e2e 新增 6 项（mock provider）。
+
+### P1 · 完整能力（预计 6–8 天）
+
+1. 工具补齐（summary/chart/data/find/meta/app）。
+2. 引用 chip：⌘⇧J、右键、粘贴识别。
+3. 帮助中心 AI 手册自动生成 + `help_lookup`。
+4. 元数据面板（结构/字段/AI 上下文）。
+5. 三级确认模式 + 审计日志 + 导出。
+6. 计划卡 + 选项卡 + 错误卡。
+7. 验收：10 条场景全部通过；e2e 新增 10 项。
+
+### P2 · 语音（预计 5–8 天）
+
+1. 悬浮球 + 录音 + ASR（Ogg/Opus，≤120s）。
+2. 中心浮层 + 选区避让。
+3. TTS 播报 + 打断/静音。
+4. 验收：语音完成场景 10；弱网/超时降级。
+
+---
+
+## 17. 测试
+
+| 类型 | 内容 |
+|---|---|
+| 单测（vitest） | 表头推断、列解析、粘贴识别、决策树、token 估算 |
+| e2e（`scripts/e2e.py`） | 侧栏开关、上下文胶囊、选项卡选择、计划执行、确认模式、撤销、chip、面板 |
+| Mock provider | 固定返回 tool_call/文本，覆盖循环、错误、中止；不消耗真实 token |
+| 真实 API 冒烟 | 手动，1 条简单指令；检查流式/错误码 |
+| 回归 | 现有 285 项全绿；新增不少于 12 项 |
+
+Mock 协议：`window.__SHEETX__.agentMock = (messages, tools) => Response`，e2e 注入。
+
+---
+
+## 18. 风险与对策
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| 命令层改造范围大 | 拖慢进度 | 先 12 个命令，其余按需；UI 逐步切换，不一次性重构 |
+| Univer 事件不可用 | 元数据过期 | 惰性校验（usedRange+表头 hash）兜底 |
+| 模型仍猜错列 | 改错位置 | 名称解析 + 候选 + 预览；危险操作必确认 |
+| 撤销粒度不足 | 误操作难恢复 | 命令级 before + 快照兜底 |
+| 大表读取慢 | 卡顿 | 5000 格上限、只读窗口、分页 |
+| 上下文过长 | 贵/慢 | 三层金字塔 + 截断 + 缓存 |
+| 提示注入 | 数据被当指令 | 数据边界声明 + 参数校验 + 不自动执行写 |
+| 语音识别专有名词错 | 指令偏差 | 领域词表 + 确认卡；P2 再优化 |
+| 会话状态丢失 | 体验差 | sessionStorage 存摘要，不存内容 |
+
+---
+
+## 19. 待决策（需要你确认）
+
+1. **侧边栏位置**：右侧固定 392px，可拖宽/折叠 —— 是否同意？
+2. **默认确认级别**：默认“每次确认”，是否接受？（另两档可在设置切换）
+3. **后台执行范围**：哪些操作允许后台（仅格式/普通写？还是包括排序/汇总？）
+4. **元数据入口**：顶栏“结构” + 侧栏图标，两处是否都要？
+5. **引用 chip 首批入口**：先做 ⌘⇧J+右键，还是连粘贴识别一起做？
+6. **模型默认**：`deepseek-flash` 默认，复杂任务手动切 `v4-pro` —— 是否同意？
+7. **帮助手册可见性**：帮助中心新增“AI 能做什么”页面，是否公开给用户？
+8. **PIVOT/WHERE**：继续保持冻结，不在 AI 工具里暴露 —— 是否同意？
+9. **持久化**：对话是否只存 session（关页即失），还是允许 IndexedDB 加密保存？
+10. **AI 整表读取**：是否允许“读取整表”用于分析（默认关闭，上限 5000 格/次）？
+
+---
+
+## 20. 附录
+
+### A. 命令清单（P0 12 个）
+
+```
+format.bold | format.italic | format.color | format.bg | format.align
+data.sort | format.beautifyHeader
+sheet.activate | range.select | range.expandToData
+range.write | range.clear | file.save
+```
+
+### B. 工具 schema（format_op）
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "format_op",
+    "description": "设置区域格式。target 支持 A1 区域名；sheet 用工作表名。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "action": {"type": "string", "enum": ["set", "merge", "clear", "beautify"]},
+        "sheet": {"type": "string"},
+        "range": {"type": "string"},
+        "style": {
+          "type": "object",
+          "properties": {
+            "bold": {"type": "boolean"},
+            "italic": {"type": "boolean"},
+            "color": {"type": "string"},
+            "bg": {"type": "string"},
+            "align": {"type": "string", "enum": ["left", "center", "right"]},
+            "wrap": {"type": "boolean"},
+            "numfmt": {"type": "string"},
+            "border": {"type": "string", "enum": ["all", "none"]}
+          }
+        }
+      },
+      "required": ["action", "range"]
+    }
+  }
+}
+```
+
+### C. 上下文 JSON 示例
+
+见 §7.4。
+
+### D. 原型
+
+`prototype/ai-sidebar.html`：可点击演示（选项卡→计划卡→预览→执行→撤销；确认模式切换；语音浮层）。打开方式：
+
+```bash
+open prototype/ai-sidebar.html
+```
+
+侧边栏（初始：上下文胶囊 + 歧义选项卡）：
+
+![AI 侧边栏原型](prototype/ai-sidebar.png)
+
+语音浮层（中心优先，与选区相交时避让到表格区右下）：
+
+![语音浮层原型](prototype/ai-voice.png)
+
+原型中可演示：点 A/B/C 选项 → 计划卡 → “预览”高亮 → “确认执行” → 撤销；顶部“确认”三档切换；输入框麦克风打开语音浮层。
+
+### E. 参考
+
+- [DeepSeek API 文档](https://api-docs.deepseek.com/)
+- [Tool Calls](https://api-docs.deepseek.com/guides/tool_calls)
+- [上下文缓存](https://api-docs.deepseek.com/zh-cn/guides/kv_cache)
+- [ASR](https://api-docs.deepseek.com/guides/asr)
+- [TTS](https://api-docs.deepseek.com/guides/tts)
+- [全家桶应用 API（2026-11-13）](https://api-docs.deepseek.com/zh-cn/news/news261113)
+
+---
+
+## 21. 实现进度（滚动更新）
+
+### 2026-11-20 · P0 第一批
+
+已落地：
+
+| 模块 | 文件 | 说明 |
+|---|---|---|
+| 元数据索引 | `src/meta.ts` | 区域级 `RegionMeta`/`ColumnMeta`；表头推断（置信度）；列类型（text/number/date/bool/mixed/empty）；样本与非空率；`resolveSheet`/`resolveColumn`（精确→字母→序号→模糊，重名返回候选）；`parseA1`/`toA1`；TTL 400ms 缓存 + `invalidateMeta()` |
+| 命令层 | `src/commands.ts` | `SheetXCommand` 注册表、风险等级、`executeCommand`、审计环（500 条）、`resolveTarget`（名称→sheet/选区）、`resolveColumnIndex` |
+| 命令注册 | `src/App.tsx` | P0 命令：`range.select`、`range.expandToData`、`range.write`、`range.clear`、`format.set`、`format.merge`、`format.beautifyHeader`、`data.sort`、`data.text2num`、`sheet.activate`、`sheet.create`、`sheet.delete`、`summary.create`、`file.save` |
+| AI 侧边栏 | `src/AgentSidebar.tsx` | 右侧 dock（392px），表格自动让位；上下文胶囊（焦点工作表 + 选区，600ms 刷新）；流式输出；三档确认（每次/仅危险/后台）；确认卡（执行/定位/取消）；工具消息 + 撤销；mock provider 钩子 |
+| 元数据面板 | `src/MetaPanel.tsx` | 结构/字段/AI 视角三个页签；工作表切换；在表格中定位；700ms 自动刷新；只读 |
+| 流式客户端 | `src/agent.ts` | `deepseekChatStream`：SSE 解析、增量文本回调、工具调用按 index 累积 |
+| 上下文注入 | `src/AgentSidebar.tsx` | 每轮 user 消息末尾追加 `[环境] 焦点工作表/选区/行列/字段/metaVersion` |
+| 调试钩子 | `src/App.tsx` | `__SHEETX__.meta/metaInvalidate/resolveSheet/resolveColumn/runCommand/audit` |
+
+已知待补（P0 剩余 / P1）：
+
+- 引用 chip（⌘⇧J / 右键 / 粘贴识别）尚未实现；粘贴仍按普通文本处理。
+- 计划卡、选项卡（澄清）、错误卡尚未实现；当前只有确认卡。
+- 预览是“在表中定位”（选中目标区域），还不是半透明覆盖层。
+- 帮助中心 AI 手册未生成；`help_lookup` 工具未接入。
+- 工具仍是旧的 12 个（行列号参数），尚未切到“名称引用”的新工具集。
+- 撤销调用 Univer 原生 `undo()`，未做命令级 before 快照。
+- 完整回归：2026-11-20 跑通 **293 ok / 0 FAIL**（含 AI 侧栏 8 项：打开/设置/上下文/关闭恢复/元数据/确认卡/工具生效/撤销）。
+
