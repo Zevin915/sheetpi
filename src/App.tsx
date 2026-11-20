@@ -28,6 +28,7 @@ import { AgentSidebar, type AgentConfirmMode, type AgentContextInfo } from "./Ag
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
+import { logEvent, logFeature, setLogEnabled, pruneLogs, downloadLogs, clearAllLogs, getRingCount, getRecentLogs } from "./logger";
 import { AiSettings } from "./AiSettings";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
@@ -968,13 +969,13 @@ function cellText(v: any): string {
   return String(v);
 }
 
-interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed; hideNavWhenAgent: boolean }
+interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed; hideNavWhenAgent: boolean; logEnabled: boolean }
 const HOVER_SPEEDS: { key: HoverSpeed; label: string }[] = [
   { key: "slow", label: "慢" },
   { key: "normal", label: "正常" },
   { key: "fast", label: "快" },
 ];
-const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal", hideNavWhenAgent: true };
+const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal", hideNavWhenAgent: true, logEnabled: true };
 function loadUiPrefs(): UiPrefs {
   try {
     const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") };
@@ -1163,6 +1164,7 @@ export default function App() {
     const run = async (action: "hide" | "unhide" | "delete") => {
       const sel = all.filter((s) => sheetSel.includes(idOf(s)));
       if (!sel.length) return showToast("请先勾选工作表");
+      logEvent({ type: `sheet.${action}`, actor: "user", action: action === "delete" ? "删除工作表" : action === "hide" ? "隐藏工作表" : "取消隐藏", detail: sel.map(nameOf).join("、") });
       if (action === "delete") {
         if (!window.confirm(`确定删除选中的 ${sel.length} 个工作表吗？此操作不可撤销。`)) return;
         if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
@@ -1744,6 +1746,18 @@ export default function App() {
   }, [agentKey, aiPrefs.rememberKey]);
 
 
+
+  // 使用日志：启动/关闭 + 开关同步
+  useEffect(() => {
+    setLogEnabled(uiPrefs.logEnabled);
+    void pruneLogs();
+    logEvent({ type: "app.start", actor: "system", action: "启动", detail: `${isTauri ? "tauri" : "web"} ${navigator.language}` });
+    const onUnload = () => logEvent({ type: "app.close", actor: "system", action: "关闭" });
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { setLogEnabled(uiPrefs.logEnabled); }, [uiPrefs.logEnabled]);
 
   useEffect(() => {
     document.body.classList.toggle("agent-open", showAgent);
@@ -2559,6 +2573,7 @@ export default function App() {
     const fresh = await ensureDocLoaded(key);
     if (!fresh) return;
     applyDoc(fresh);
+    logEvent({ type: "file.switch", actor: "user", action: "切换工作簿", doc: fresh.name });
   };
 
   const closeDoc = async (key: string) => {
@@ -2569,6 +2584,7 @@ export default function App() {
     // 空白工作簿即使被初始化 mutation 标脏，也不应该弹“未保存”确认
     const blankActive = isActive && !snapshotHasContent(list[idx]?.snapshot);
     if (isActive && dirtyRef.current && !blankActive && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
+    logEvent({ type: "file.close", actor: "user", action: "关闭工作簿", doc: list[idx]?.name });
     const nextList = list.filter((d) => d.key !== key);
     void dropCachedSnapshot(key);
     if (nextList.length === 0) {
@@ -2758,6 +2774,7 @@ export default function App() {
     );
   };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
+    logEvent({ type: "file.open", actor: "user", action: "打开工作簿", doc: fileName, detail: ref?.path ? "path" : ref ? "handle" : "memory" });
     let existing: Doc | undefined;
     for (const d of docsRef.current) {
       if (ref?.path && d.ref?.path === ref.path) { existing = d; break; }
@@ -2778,6 +2795,7 @@ export default function App() {
   };
 
   const doSave = useCallback(async (silent = false) => {
+    logEvent({ type: "file.save", actor: "system", action: silent ? "自动保存" : "保存" });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc) return;
@@ -2961,6 +2979,7 @@ export default function App() {
         resolveColumn: (sheetName: string, q: string) => resolveColumn(sheetMetaByName(getMeta(), sheetName), q),
         runCommand: (id: string, params: any) => executeCommand(id, params ?? {}, cmdCtxRef.current as CommandCtx),
         agentUndo: () => agentUndo(),
+        logs: (n?: number) => getRecentLogs(n ?? 100),
         audit: () => getAudit(),
         switchDoc,
         closeDoc,
@@ -3310,6 +3329,7 @@ export default function App() {
   };
 
   const onOpen = async () => {
+    logEvent({ type: "file.open", actor: "user", action: "打开" });
     await beginOpening("正在打开文件…");
     try {
       const r = await openFile();
@@ -3383,6 +3403,7 @@ export default function App() {
   };
 
   const onSaveAs = async () => {
+    logEvent({ type: "file.saveAs", actor: "user", action: "另存为" });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc || saveLocksRef.current.has(key)) return;
@@ -3881,6 +3902,7 @@ export default function App() {
     const doc: Doc = { key: docKeyFor(null), name: n, ref: null, snapshot: blankSnapshot(), dirty: false, pivotCount: 0, pivotSheets: [] };
     syncDocs([...docsRef.current, doc]);
     applyDoc(doc);
+    logEvent({ type: "file.new", actor: "user", action: "新建工作簿", doc: n });
   };
   onNewRef.current = onNew;
 
@@ -4807,13 +4829,13 @@ export default function App() {
         )}
         {has("ai") && (
           <button className={"icon-btn meta-btn" + (showMeta ? " on" : "")} title="工作簿结构（元数据）"
-            aria-label="打开工作簿结构" onClick={() => { setShowMeta((v) => !v); setShowAgent(false); }}>
+            aria-label="打开工作簿结构" onClick={() => { logFeature(showMeta ? "meta.close" : "meta.open"); setShowMeta((v) => !v); setShowAgent(false); }}>
             <IconDatabase size={17} stroke={1.7} />
           </button>
         )}
         {has("ai") && (
           <button className={"icon-btn" + (showAgent ? " on" : "")} title="AI 助手（⌘J）"
-            aria-label="打开 AI 侧边栏" onClick={() => { setShowAgent((v) => !v); setShowMeta(false); }}>
+            aria-label="打开 AI 侧边栏" onClick={() => { logFeature(showAgent ? "ai.close" : "ai.open"); setShowAgent((v) => !v); setShowMeta(false); }}>
             <IconRobot size={18} stroke={1.7} />
           </button>
         )}
@@ -4821,10 +4843,11 @@ export default function App() {
           title={helpMode ? "退出帮助模式" : "帮助中心"}
           aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
           onClick={() => {
+            logFeature(helpMode ? "help.mode.close" : "help.open");
             if (helpMode) { setHelpMode(false); setHelpHover(null); }
             else setShowHelp(true);
           }}><IconHandStop size={17} stroke={1.7} /></button>
-        <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
+        <button className="icon-btn settings-gear" title="设置" onClick={() => { logFeature("settings.open"); setShowSettings(true); }}>
           <IconSettings size={18} stroke={1.7} />
         </button>
       </div>
@@ -6036,6 +6059,19 @@ export default function App() {
                         打开右侧面板时自动隐藏方向舵
                       </label>
                       <span className="pref-note">默认开启；关闭后方向舵会停在面板左侧，不遮挡内容。</span>
+                    </div>
+                    <div className="pref-row">
+                      <label className="pref-check">
+                        <input type="checkbox" checked={uiPrefs.logEnabled} onChange={(e) => updateUiPrefs({ logEnabled: e.target.checked })} />
+                        记录使用日志（启动/关闭/功能/AI/错误）
+                      </label>
+                      <span className="pref-note">只记录操作类型、区域与耗时，不记录单元格内容、输入原文或 API Key；本机保留 7 天。</span>
+                    </div>
+                    <div className="pref-row">
+                      <span className="pref-label">日志</span>
+                      <button className="btn" onClick={() => { void downloadLogs().then((n) => showToast(`已导出 ${n} 条日志`)); }}>导出 JSON</button>
+                      <button className="btn" onClick={() => { void clearAllLogs().then(() => showToast("日志已清空")); }}>清空</button>
+                      <span className="pref-note">{getRingCount()} 条（本次会话）</span>
                     </div>
                     <div className="pref-row">
                       <label className="pref-check">

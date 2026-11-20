@@ -12,6 +12,7 @@
  * - 失败抛错，executeCommand 统一转成 { ok:false, message }。
  */
 import { getMeta, resolveSheet, resolveColumn, parseA1, toA1, colLetter, type SheetMeta } from "./meta";
+import { logCommand, type LogActor } from "./logger";
 
 export type CommandRisk = "read" | "write" | "destructive" | "irreversible";
 export type CommandCategory = "file" | "sheet" | "range" | "format" | "data" | "summary" | "chart" | "app" | "meta";
@@ -83,17 +84,21 @@ export function commandManifest(): Array<{ id: string; title: string; category: 
   return listCommands().map((c) => ({ id: c.id, title: c.title, category: c.category, risk: c.risk }));
 }
 
-export async function executeCommand(id: string, params: Record<string, any>, ctx: CommandCtx): Promise<CommandResult> {
+export async function executeCommand(id: string, params: Record<string, any>, ctx: CommandCtx, actor: LogActor = "user"): Promise<CommandResult> {
   const cmd = registry.get(id);
   if (!cmd) return { ok: false, message: `未知命令：${id}` };
   const started = Date.now();
   try {
     const result = await cmd.run(params ?? {}, ctx);
-    pushAudit({ at: started, id, params: shrink(params), ok: result.ok, message: result.message, ms: Date.now() - started });
+    const ms = Date.now() - started;
+    pushAudit({ at: started, id, params: shrink(params), ok: result.ok, message: result.message, ms });
+    logCommand(id, params, actor, result.ok, ms, result.message);
     return result;
   } catch (e: any) {
     const message = e?.message ?? String(e);
-    pushAudit({ at: started, id, params: shrink(params), ok: false, message, ms: Date.now() - started });
+    const ms = Date.now() - started;
+    pushAudit({ at: started, id, params: shrink(params), ok: false, message, ms });
+    logCommand(id, params, actor, false, ms, message);
     return { ok: false, message };
   }
 }

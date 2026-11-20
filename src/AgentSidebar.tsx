@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AGENT_DESTRUCTIVE, deepseekChatStream, type AgentChatMessage } from "./agent";
 import { buildAiManual } from "./aiManual";
+import { logEvent } from "./logger";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -147,6 +148,8 @@ export function AgentSidebar(props: Props) {
     historyRef.current = list;
     try {
       for (let round = 0; round < 8; round++) {
+        const reqAt = Date.now();
+        logEvent({ type: "ai.request", actor: "ai", action: model, detail: `round=${round}` });
         const streamId = nextId();
         let streamed = "";
         setMessages((prev) => [...prev, { id: streamId, kind: "assistant", text: "" }]);
@@ -163,6 +166,7 @@ export function AgentSidebar(props: Props) {
           setMessages((prev) => prev.filter((m) => m.id !== streamId));
           throw e;
         }
+        logEvent({ type: "ai.response", actor: "ai", action: model, detail: `round=${round}${out.tool_calls ? " tool" : ""}`, ms: Date.now() - reqAt });
         if (out.tool_calls && out.tool_calls.length) {
           if (!streamed) setMessages((prev) => prev.filter((m) => m.id !== streamId));
           list = [...list, { role: "assistant", content: out.content || null, tool_calls: out.tool_calls }];
@@ -181,12 +185,18 @@ export function AgentSidebar(props: Props) {
               }
             }
             let out: any;
+            const toolAt = Date.now();
             try { out = await runTool(name, args); }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }
+            const failed = out && typeof out === "object" && "error" in out;
+            logEvent({
+              type: "ai.tool", actor: "ai", action: name,
+              detail: `keys=${Object.keys(args ?? {}).slice(0, 8).join(",") || "-"}${failed ? ` err=${String(out.error).slice(0, 80)}` : ""}`,
+              ms: Date.now() - toolAt,
+            });
             const content = JSON.stringify(out).slice(0, 8000);
             list = [...list, { role: "tool", tool_call_id: call.id, content }];
             historyRef.current = list;
-            const failed = out && typeof out === "object" && "error" in out;
             add({ id: nextId(), kind: "tool", name, args, result: failed ? undefined : content.slice(0, 600), error: failed ? String(out.error) : undefined, undoable: !failed && !!(out && typeof out === "object" && (out as any).undoable) });
           }
           continue;
@@ -199,7 +209,10 @@ export function AgentSidebar(props: Props) {
       }
       add({ id: nextId(), kind: "status", text: "达到工具调用轮次上限，已停止。请把任务拆小。" });
     } catch (e: any) {
-      if (e?.name !== "AbortError") setError(e?.message ?? String(e));
+      if (e?.name !== "AbortError") {
+        setError(e?.message ?? String(e));
+        logEvent({ type: "ai.error", actor: "ai", action: "request", detail: String(e?.message ?? e).slice(0, 120) });
+      }
     } finally {
       setBusy(false);
       abortRef.current = null;
