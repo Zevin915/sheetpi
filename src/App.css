@@ -2148,3 +2148,13 @@ body.meta-open .nav-ball { right: 432px; }
 .skill-suggest-head { font-size: 10.5px; color: var(--text-3); margin-bottom: 4px; }
 .skill-suggest pre { white-space: pre-wrap; font-family: inherit; font-size: 11.5px; color: var(--text-2); margin: 0; }
 .skill-empty { padding: 24px 10px; text-align: center; color: var(--text-3); font-size: 11px; }
+
+/* 参数化动画浮层 */
+.anim-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
+.anim-box { position: absolute; background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(17, 24, 39, .12); pointer-events: auto; overflow: hidden; }
+.anim-head { height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.anim-title { font-size: 11px; color: var(--text-2); font-weight: 600; }
+.anim-actions { display: flex; gap: 2px; }
+.anim-btn { border: 0; background: transparent; color: var(--text-3); cursor: pointer; padding: 3px; border-radius: 4px; display: inline-flex; }
+.anim-btn:hover { background: var(--surface); color: var(--text); }
+.anim-box canvas { display: block; }

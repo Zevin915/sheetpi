@@ -46,6 +46,9 @@ export const TASKS: TaskDef[] = [
 
   { id: "chart-create", label: "创建图表", description: "按区域创建图表（柱状/折线/饼图/散点/组合），第一列分类、其余列数值。分析后画图用这个，一次生成。", params: "range 必填 kind=bar|line|pie|scatter|combo title? sheet? categoryCol? valueCols[] aggregate? horizontal?", examples: ["按区域画柱状图", "给月度趋势画折线图"], risk: "write" },
   { id: "scroll-to", label: "滚动到区域", description: "把表格视野滚动到指定区域/单元格（不改数据），让用户直接看到结果。", params: "range 必填（如 A1:H20）sheet?", examples: ["带我看 A1:H20", "定位到总计行"], risk: "read" },
+  { id: "animate-create", label: "创建动画", description: "在工作表上创建参数化动画浮层（不写代码）：kind=sine（正弦曲线，params A/omega/speed）、ellipse（椭圆，a/b/rotate）、orbit（天体轨道，bodies:[{r,speed}]）。用于演示函数与天体运行。", params: "kind=sine|ellipse|orbit title? params? col? row? width? height?", examples: ["演示正弦函数", "演示天体运行"], risk: "write" },
+  { id: "animate-list", label: "列出动画", description: "列出当前工作簿的动画浮层（id/title/kind）。", params: "无", examples: ["现在有哪些动画"], risk: "read" },
+  { id: "animate-delete", label: "删除动画", description: "按 id 删除动画浮层（不可撤销）。", params: "id 必填", examples: ["删掉正弦动画"], risk: "danger" },
   { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表（id/title/kind/range）。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
   { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
 

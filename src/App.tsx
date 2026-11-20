@@ -14,6 +14,8 @@ import { shiftFormula } from "./formula";
 import { normalizeFormulaWithIssues } from "./formulaNormalize";
 import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
+import { AnimationOverlay } from "./AnimationOverlay";
+import { createAnim, type AnimSpec } from "./animations";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
@@ -1223,6 +1225,8 @@ export default function App() {
   const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> }>>({});
   const searchRestoreRef = useRef<Record<string, { groups: Record<string, boolean>; sheets: Record<string, number> }>>({});
   const chartsRef = useRef<Record<string, any[]>>({});
+  const animationsRef = useRef<Record<string, AnimSpec[]>>({});
+  const [animVersion, setAnimVersion] = useState(0);
   const chartRawRef = useRef<Record<string, any[]>>({});
   const imagesRef = useRef<Record<string, any[]>>({});
   const chartSheetsRef = useRef<Record<string, any[]>>({});
@@ -2474,6 +2478,7 @@ export default function App() {
       snap.__toc = tocRef.current[key] ?? null;
       snap.__searchLinks = searchLinkRef.current[key] ?? null;
       snap.__charts = chartsRef.current[key] ?? [];
+      snap.__animations = animationsRef.current[key] ?? [];
       snap.__chartRaw = chartRawRef.current[key] ?? [];
       snap.__images = imagesRef.current[key] ?? [];
       snap.__chartsheets = chartSheetsRef.current[key] ?? [];
@@ -2515,6 +2520,7 @@ export default function App() {
     const incoming = (doc.snapshot?.__groups ?? []).filter((g: any) => g && g.kind && typeof g.start === "number");
     groupsRef.current[doc.key] = incoming;
     chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
+    animationsRef.current[doc.key] = doc.snapshot?.__animations ?? [];
     chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
     imagesRef.current[doc.key] = doc.snapshot?.__images ?? [];
     chartSheetsRef.current[doc.key] = doc.snapshot?.__chartsheets ?? [];
@@ -4876,6 +4882,29 @@ export default function App() {
       case "chart-create": return aiCreateChart(p);
       case "chart-list": return { charts: aiListCharts() };
       case "chart-delete": return aiDeleteChart(String(p.id ?? ""));
+      case "animate-create": {
+        const spec = createAnim(
+          String(p.kind ?? "sine") as any,
+          String(p.title ?? "动画"),
+          p.params ?? {},
+          { col: p.col ?? 8, row: p.row ?? 2, width: p.width ?? 520, height: p.height ?? 320 },
+          activeSheetId(),
+        );
+        animationsRef.current[activeKey] = [...(animationsRef.current[activeKey] ?? []), spec];
+        setAnimVersion((v) => v + 1);
+        markUserEdited();
+        return { id: spec.id, title: spec.title, kind: spec.kind };
+      }
+      case "animate-list": return { animations: (animationsRef.current[activeKey] ?? []).map((a) => ({ id: a.id, title: a.title, kind: a.kind })) };
+      case "animate-delete": {
+        const id = String(p.id ?? "");
+        const list = animationsRef.current[activeKey] ?? [];
+        if (!list.some((a) => a.id === id)) throw new Error(`找不到动画「${id}」`);
+        animationsRef.current[activeKey] = list.filter((a) => a.id !== id);
+        setAnimVersion((v) => v + 1);
+        markUserEdited();
+        return { deleted: id };
+      }
       case "scroll-to": return aiScrollTo(p);
       default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
     }
@@ -6079,6 +6108,11 @@ export default function App() {
           setChartVersion((v) => v + 1);
           markUserEdited();
           showToast("已删除图表");
+        }} />
+        <AnimationOverlay animations={animationsRef.current[activeKey] ?? []} version={animVersion} onDelete={(id) => {
+          animationsRef.current[activeKey] = (animationsRef.current[activeKey] ?? []).filter((a) => a.id !== id);
+          setAnimVersion((v) => v + 1);
+          markUserEdited();
         }} />
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}

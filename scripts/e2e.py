@@ -2204,6 +2204,7 @@ try:
     # 15.35 日期提取：年 / 年月，右侧插入 / 最后一列，非日期提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('日期提取测试', 50, 20);
+      wb.setActiveSheet(s);
       s.getRange(0, 0, 4, 2).setValues([['日期', '原有列'], ['2026-01-15', 'a'], ['2026/02/20', 'b'], ['2026年3月5日', 'c']]);
       await new Promise(r2 => setTimeout(r2, 400));
       s.setActiveRange(s.getRange(0, 0, 4, 1));
@@ -2347,6 +2348,18 @@ try:
     check(bool(r.get("evicted")), f"多工作簿 LRU 释放非活动快照: {r.get('evicted')}")
     check("lru-2.xlsx" in (r.get("active") or []), f"LRU 切换回目标标签: {r.get('active')}")
     check(bool(r.get("a1")), f"LRU 恢复快照内容: {r.get('a1')!r}")
+
+    # 15.7d11 动画浮层（参数化）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const a = await S.runTask('animate-create', { kind: 'sine', title: '正弦测试', params: { A: 1, omega: 2 }, col: 2, row: 2 });
+      const list = await S.runTask('animate-list', {});
+      await new Promise(r => setTimeout(r, 500));
+      const boxes = document.querySelectorAll('.anim-box').length;
+      await S.runTask('animate-delete', { id: a.id });
+      return { id: a.id, title: a.title, count: list.animations.length, boxes };
+    })()""")
+    check(r.get("id") and r.get("title") == "正弦测试" and int(r.get("count") or 0) >= 1 and int(r.get("boxes") or 0) >= 1, f"动画浮层创建/列表: {r}")
 
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})

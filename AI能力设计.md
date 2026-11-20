@@ -1313,12 +1313,20 @@ task(resize, { target: "col", range: "all", size: 60 })
 
 ### 33.3 路线
 
-| 阶段 | 内容 |
-|---|---|
-| P0 | `animate` 任务 + 动画浮层（sine/ellipse/orbit） |
-| P1 | 页面 tab + iframe + `page-create/list/delete` + 快照 |
-| P2 | 页面与表格数据桥（postMessage，只读优先）+ 导出 |
-| P3 | 预置 p5/Three 等库 |
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P0 | `animate` 任务 + 动画浮层（sine/ellipse/orbit） | ✅ 已实现 |
+| P1 | 页面 tab + iframe + `page-create/list/delete` + 快照 | 待做 |
+| P2 | 页面与表格数据桥（postMessage，只读优先）+ 导出 | 待做 |
+| P3 | 预置 p5/Three 等库 | 待做 |
+
+### 33.4 P0 实现（2026-11-20）
+
+- 新增 `src/animations.ts`（AnimSpec）与 `src/AnimationOverlay.tsx`（canvas 浮层）。
+- 任务：`animate-create`（kind=sine/ellipse/orbit；params 见任务目录）、`animate-list`、`animate-delete`。
+- 浮层特征：可播放/暂停/删除，随文档快照保存（`__animations`），刷新恢复。
+- 安全：AI 只生成参数，不执行任何 JS。
+- 验证：正弦曲线 + 天体轨道两个浮层同时渲染；e2e 303 全绿。
 
 详见《动画与页面方案.md》。
 
