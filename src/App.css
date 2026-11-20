@@ -1853,7 +1853,7 @@ body { background: var(--bg); }
 .agent-mode-chip.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-strong); font-weight: 600; }
 .agent-key-hint { flex: 1 1 100%; font-size: 10px; color: var(--text-3); line-height: 1.55; }
 
-.agent-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 13px 4px; }
+.agent-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 13px 4px; background: var(--surface); border: 0; border-radius: 0; }
 .agent-messages::-webkit-scrollbar { width: 8px; }
 .agent-messages::-webkit-scrollbar-thumb { background: #d8dce2; border-radius: 8px; border: 2px solid var(--surface); }
 .agent-empty { padding: 14px 4px; color: var(--text-2); font-size: 12px; display: flex; flex-direction: column; gap: 7px; }
