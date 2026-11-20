@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AGENT_DESTRUCTIVE, deepseekChatStream, deepseekSummarize, type AgentChatMessage } from "./agent";
+import { AGENT_DESTRUCTIVE, deepseekChatStream, deepseekSummarize, type AgentChatMessage, type AgentContentPart } from "./agent";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
@@ -44,7 +44,13 @@ interface PendingConfirm {
   args: any;
 }
 
-const READ_ONLY = new Set(["get_context", "read_range", "select_range", "switch_sheet"]);
+const READ_ONLY = new Set(["get_context", "describe_sheet", "read_range", "select_range", "screenshot", "list_formulas", "switch_sheet"]);
+
+function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
+  return msgs.map((m) => (Array.isArray(m.content)
+    ? { ...m, content: m.content.map((p: any) => (p?.type === "image_url" ? { type: "text", text: "[截图]" } : p)) }
+    : m));
+}
 
 export function AgentSidebar(props: Props) {
   const { apiKey, model, mode, autoCompact, compactPercent, summaryMaxChars, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
@@ -59,6 +65,7 @@ export function AgentSidebar(props: Props) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [compactInfo, setCompactInfo] = useState<{ summaryChars: number; kept: number } | null>(null);
   const historyRef = useRef<AgentChatMessage[]>([]);
+  const imageRef = useRef<string[]>([]);
   const createdRef = useRef(Date.now());
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
@@ -127,7 +134,7 @@ export function AgentSidebar(props: Props) {
         updatedAt: Date.now(),
         archived: false,
         messages,
-        history: historyRef.current,
+        history: stripImages(historyRef.current),
       };
       void putConversation(conv);
       setConversations((prev) => [conv, ...prev.filter((c) => c.id !== convId)]);
@@ -214,6 +221,15 @@ export function AgentSidebar(props: Props) {
       for (let round = 0; round < 12; round++) {
         const reqAt = Date.now();
         logEvent({ type: "ai.request", actor: "ai", action: model, detail: `round=${round}` });
+        if (imageRef.current.length) {
+          const imgs = imageRef.current.splice(0);
+          const parts: AgentContentPart[] = [
+            { type: "text", text: "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。" },
+            ...imgs.map((url): AgentContentPart => ({ type: "image_url", image_url: { url } })),
+          ];
+          list = [...list, { role: "user", content: parts }];
+          historyRef.current = list;
+        }
         const streamId = nextId();
         let streamed = "";
         setMessages((prev) => [...prev, { id: streamId, kind: "assistant", text: "" }]);
@@ -253,6 +269,10 @@ export function AgentSidebar(props: Props) {
             try { out = await runTool(name, args); }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }
             const failed = out && typeof out === "object" && "error" in out;
+            if (out && typeof out === "object" && typeof out.image === "string") {
+              imageRef.current.push(String(out.image));
+              out = { ...out, image: "[attached]" };
+            }
             logEvent({
               type: "ai.tool", actor: "ai", action: name,
               detail: `keys=${Object.keys(args ?? {}).slice(0, 8).join(",") || "-"}${failed ? ` err=${String(out.error).slice(0, 80)}` : ""}`,
@@ -345,7 +365,8 @@ export function AgentSidebar(props: Props) {
     }
     if (manual && !window.confirm(`压缩会把较早消息摘要成一段（≤${summaryMaxChars} 字），模型之后只看到摘要和最近 10 条；界面记录仍保留。继续？`)) return false;
     add({ id: nextId(), kind: "status", text: manual ? "正在压缩历史…" : "上下文接近上限，正在压缩历史…" });
-    const text = historyRef.current.map((m) => `${m.role}: ${String(m.content ?? "").slice(0, 1200)}`).join("\n").slice(-120000);
+    const contentText = (c: any) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p?.type === "text" ? p.text : "[截图]")).join(" ") : String(c ?? ""));
+    const text = historyRef.current.map((m) => `${m.role}: ${contentText(m.content).slice(0, 1200)}`).join("\n").slice(-120000);
     try {
       const summarize = (window as any).__SHEETX__?.summarizeMock ?? deepseekSummarize;
       const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars })).trim();

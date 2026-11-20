@@ -4152,6 +4152,29 @@ export default function App() {
       }
       throw new Error(`暂不支持文件操作：${action}（打开/最近需文件选择器，请用界面）`);
     }
+    if (name === "screenshot") {
+      const target = String(args.target ?? "viewport");
+      const pick = (list: HTMLCanvasElement[]) => list.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+      let canvas: HTMLCanvasElement | null = null;
+      if (target === "chart") {
+        canvas = pick(Array.from(document.querySelectorAll(".chart-overlay canvas")) as HTMLCanvasElement[]);
+      } else {
+        const container = document.getElementById("univer-container");
+        canvas = container ? pick(Array.from(container.querySelectorAll("canvas")) as HTMLCanvasElement[]) : null;
+      }
+      if (!canvas) throw new Error(target === "chart" ? "当前没有图表可截图" : "没有可截图的表格画布");
+      const maxW = 1280;
+      const scale = Math.min(1, maxW / Math.max(1, canvas.width));
+      const w = Math.max(1, Math.round(canvas.width * scale));
+      const h = Math.max(1, Math.round(canvas.height * scale));
+      const off = document.createElement("canvas");
+      off.width = w; off.height = h;
+      const g = off.getContext("2d");
+      if (!g) throw new Error("无法创建截图画布");
+      g.drawImage(canvas, 0, 0, w, h);
+      const image = off.toDataURL("image/jpeg", 0.72);
+      return { image, width: w, height: h, target, purpose: String(args.purpose ?? "").slice(0, 200) };
+    }
     if (name === "formula_op") {
       const action = String(args.action ?? "");
       if (action === "list") {

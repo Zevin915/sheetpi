@@ -1016,6 +1016,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 | `view_op` | freeze / resize |
 | `file_op` | new / save / save-as / close |
 | `formula_op` | list / evaluate / write |
+| `screenshot` | viewport / chart（截图作为 vision 输入回传） |
 | `run_command` | 命令层兜底 |
 
 旧工具名（format_range/write_range/create_summary/freeze_op…）保留为**别名归一化**，e2e 与旧调用不崩。
@@ -1037,7 +1038,14 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 1M 上下文占比约 0.75%，远低于 10% 阈值；稳定前缀可命中缓存。
 - 设置 → 智能 → 系统提示词里显示实时估算。
 
-### 24.5 验证（2026-11-20）
+### 24.5 助手截图
+
+- 工具 `screenshot`：截当前表格视口或图表，缩到 1280 宽 JPEG（约 70KB）。
+- 结果里的图片由宿主取出，下一轮以 `image_url` 形式作为 vision 输入发送；工具结果只留 `image:"[attached]"`，避免重复占 token。
+- 用途：样式、颜色、对齐、遮挡检查；对话存档时图片替换为 `[截图]`，避免 IndexedDB 膨胀。
+- 已验证：viewport 截图 1280×532、vision 消息包含 image_url。
+
+### 24.6 验证（2026-11-20）
 
 逐域脚本验证通过：工作表增删改名/隐藏、工作簿切换、区域写入/清空、格式样式/数字格式/边框/合并拆分/美化、排序、筛选开/关/设值/清条件/查看、文本转数值、汇总、冻结、列宽、公式清单/临时计算/写入。e2e **294 全绿**。
 

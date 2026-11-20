@@ -221,6 +221,21 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     type: "function",
     function: {
+      name: "screenshot",
+      description: "截取当前表格视口或图表，返回图片供你检查样式、颜色、对齐、遮挡。target=viewport（表格）/ chart（图表）。截图会缩到 1280 宽 JPEG，不返回原始数据。",
+      parameters: {
+        type: "object",
+        properties: {
+          target: { type: "string", enum: ["viewport", "chart"], description: "截取对象" },
+          purpose: { type: "string", description: "为什么截图（可选，便于后续判断）" },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "formula_op",
       description: "公式：list 列出引擎支持的函数（可 query 过滤）/ evaluate 在空白格临时计算并返回结果（用完清除）/ write 把公式写入指定区域。例：验证合计=formula_op(evaluate, formula='=SUM(E2:E100)')。",
       parameters: {
@@ -275,9 +290,13 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格操作助手（侧边
 7. 回答简洁，用中文；修改后说明改了哪个工作表/区域、影响多少单元格。
 8. 不要声称执行了未调用工具的操作；不要编造数据里不存在的工作表或字段。`;
 
+export type AgentContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 export interface AgentChatMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  content: string | null | AgentContentPart[];
   tool_calls?: any[];
   tool_call_id?: string;
   name?: string;
