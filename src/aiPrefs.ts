@@ -11,6 +11,8 @@ export type AiLanguage = "auto" | "zh" | "en";
 export type AiContextScope = "selection" | "focus" | "sheet";
 
 export interface AiPrefs {
+  /** 偏好结构版本，用于迁移 */
+  __v?: number;
   /** AI 入口是否显示（顶栏 AI/结构） */
   enabled: boolean;
   model: string;
@@ -58,14 +60,22 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   compactPercent: 65,
   summaryMaxChars: 3000,
   customInstructions: "",
+  __v: 2,
 };
 
 export function loadAiPrefs(): AiPrefs {
   let prefs: AiPrefs = { ...DEFAULT_AI_PREFS };
+  let stored: any = null;
   try {
     const raw = localStorage.getItem(LS_KEY);
-    if (raw) prefs = { ...prefs, ...JSON.parse(raw) };
+    if (raw) { stored = JSON.parse(raw); prefs = { ...prefs, ...stored }; }
   } catch { /* ignore */ }
+  // 旧版本迁移：过去默认“每次确认”导致每个工具都弹，改为“仅危险”
+  if (!stored || !stored.__v) {
+    if (prefs.confirmMode === "confirm") prefs.confirmMode = "danger";
+    prefs.__v = 2;
+    try { saveAiPrefs(prefs); } catch { /* ignore */ }
+  }
   // 旧键迁移（2026-11 之前）
   try {
     const oldModel = localStorage.getItem("sheetx.agent.model");

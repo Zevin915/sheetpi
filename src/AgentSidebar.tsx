@@ -47,6 +47,22 @@ interface PendingConfirm {
 
 const READ_ONLY = new Set(["get_context", "describe_sheet", "read_range", "select_range", "screenshot", "list_formulas", "switch_sheet"]);
 
+/** 本地快速指令：不调模型、不确认，直接执行高频只读/可逆操作 */
+const FAST_RULES: { re: RegExp; label: string; name: string; args: () => any; describe?: (out: any) => string }[] = [
+  {
+    re: /^(描述统计|数据描述统计|统计一下|做个描述统计|当前表描述统计)$/,
+    label: "描述统计",
+    name: "data_op",
+    args: () => ({ action: "describe" }),
+    describe: (o) => `已在「${o?.sheet ?? "描述统计"}」生成描述统计（${o?.columns ?? "?"} 列）。`,
+  },
+  { re: /美化(表头|标题)/, label: "美化表头", name: "format_op", args: () => ({ action: "beautify" }) },
+  { re: /^冻结表头$/, label: "冻结表头", name: "view_op", args: () => ({ action: "freeze", rows: 1 }) },
+  { re: /^冻结(首行首列|第一列和第一行)$/, label: "冻结首行首列", name: "view_op", args: () => ({ action: "freeze", rows: 1, cols: 1 }) },
+  { re: /^冻结(首列|第一列)$/, label: "冻结首列", name: "view_op", args: () => ({ action: "freeze", cols: 1 }) },
+  { re: /^(取消冻结|解除冻结)$/, label: "取消冻结", name: "view_op", args: () => ({ action: "freeze", mode: "none" }) },
+];
+
 function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
   return msgs.map((m) => (Array.isArray(m.content)
     ? { ...m, content: m.content.map((p: any) => (p?.type === "image_url" ? { type: "text", text: "[截图]" } : p)) }
@@ -182,7 +198,11 @@ export function AgentSidebar(props: Props) {
       (name === "file_op" && action === "save-as") ||
       (name === "range_op" && action === "clear") ||
       name === "run_command";
-    if (mode === "confirm") return true; // 每次：所有写操作
+    // 只读类 action 一律不确认（即便“每次”模式）
+    if (name === "formula_op" && (action === "list" || action === "evaluate")) return false;
+    if (name === "data_op" && (action === "find" || action === "filter-info" || action === "describe")) return false;
+    if (name === "view_op" && (action === "freeze" || action === "resize")) return false;
+    if (mode === "confirm") return true; // 每次：其余写操作
     return irreversible; // 仅危险 / 后台：只拦不可逆操作
   }
 
@@ -204,6 +224,21 @@ export function AgentSidebar(props: Props) {
   async function send() {
     const text = input.trim();
     if (!text || busy) return;
+    const fast = FAST_RULES.find((r) => r.re.test(text));
+    if (fast) {
+      setInput("");
+      setError("");
+      add({ id: nextId(), kind: "user", text });
+      add({ id: nextId(), kind: "status", text: `本地快速指令：${fast.label}（不调用模型）` });
+      try {
+        const out = await runTool(fast.name, fast.args());
+        add({ id: nextId(), kind: "assistant", text: fast.describe ? fast.describe(out) : `已执行：${fast.label}` });
+        logEvent({ type: "ai.fastpath", actor: "user", action: fast.label, detail: JSON.stringify(fast.args()).slice(0, 160) });
+      } catch (e: any) {
+        add({ id: nextId(), kind: "assistant", text: `快速指令失败：${e?.message ?? e}。可以让我用完整流程重试。` });
+      }
+      return;
+    }
     const hasMock = !!(window as any).__SHEETX__?.agentMock;
     if (!apiKey.trim() && !hasMock) { setError("未连接：请到 设置 → 智能 填 API Key"); return; }
     setInput("");
