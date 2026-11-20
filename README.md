@@ -93,7 +93,7 @@ pnpm tauri build
 | 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetX 内可用，导出 Excel 前需转值，暂不再优化 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M release 打开 1.66s / 首屏 0ms / COUNT 2.23s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，1M release 打开 1.66s、首屏 0ms；前端 UI 尚未接线 |
-| 智能助手 | 顶栏机器人图标打开右侧侧栏（纯对话）：焦点工作表/选区即上下文，流式回复；工具按域合并（sheet/workbook/range/format/data/summary/view/file/formula + run_command）；三档确认；对话持久化（IndexedDB，多会话/归档/切换）；自动/手动压缩；底部状态栏显示今日 token/估算费用/余额/上下文占比；e2e 可用 `__SHEETX__.agentMock` 注入 mock |
+| 智能助手 | 顶栏机器人图标打开右侧侧栏（纯对话）：焦点工作表/选区即上下文，流式回复；工具按域合并（sheet/workbook/range/format/data/summary/view/file/formula + run_command，data_op 含排序/筛选/描述统计/标记重复/查找/日期提取）；三档确认；对话持久化（IndexedDB，多会话/归档/切换）；自动/手动压缩；底部状态栏显示今日 token/估算费用/余额/上下文占比；e2e 可用 `__SHEETX__.agentMock` 注入 mock |
 | 元数据 | 顶栏“结构”打开面板（只读）：工作表/数据区域/表头行与置信度/字段名/类型/非空率/样本；每 700ms 自动刷新；“AI 看到的结构”页签展示发给模型的摘要 |
 | 智能设置 | 设置 → 智能：API Key（AES-GCM 加密保存/清除/记住此设备）、模型、确认级别、回答风格、语言、默认操作域、是否允许读整表、追加系统指令、查看内置提示词；连接状态同时在侧栏头部；DeepSeek 暂未开放第三方账号登录 |
 | 透视保真 | 未编辑的含 pivot 文件保存时回填原始 pivotTable/pivotCache 部件与关系；编辑后保存会提示并静态化 |

@@ -1011,7 +1011,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 | `workbook_op` | switch / close |
 | `range_op` | write / clear / expand |
 | `format_op` | style / numfmt / border / merge / unmerge / beautify |
-| `data_op` | sort / filter-on / filter-off / filter-set / filter-clear / filter-info / text2num / describe |
+| `data_op` | sort / filter-on/off/set/clear/info / text2num / dedup / find / date-extract / describe |
 | `summary_op` | create |
 | `view_op` | freeze / resize |
 | `file_op` | new / save / save-as / close |
@@ -1035,7 +1035,8 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 ### 24.3b 多步任务与确认
 
 - 一个任务里模型可以连续调用多个工具；宿主只在不可逆操作时确认，避免“每步都问”。
-- `get_context` 返回每张表的 `{rows, cols, headerRow, fields, empty}`；当前表为空时提示模型切到有数据的表。
+- `get_context` 返回每张表的 `{rows, cols, headerRow, fields, empty}`；当前表为空时**列出有数据的表请用户指定**，不自动切表。
+- 手册的“工具动作”段由 `AGENT_TOOLS` schema 自动生成（action 枚举 + 描述），不再手写，避免提示词与实现漂移。
 - 手册明确：描述统计用 `data_op(describe)`、汇总用 `summary_op`，禁止新建空表手工搬运数据。
 
 ### 24.4 手册体积

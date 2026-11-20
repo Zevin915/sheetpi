@@ -71,18 +71,12 @@ ${tools}
 五、SheetX 功能索引（用户可用的功能）
 ${help}
 
-六、功能 → 触发方式（用户说功能名时，按这里选工具）
-- 工作表：sheet_op（create/delete/rename/hide/show/activate；reorder/duplicate 暂不支持）
-- 工作簿：workbook_op（switch 切标签、close 关闭）
-- 区域/行列：range_op（write 写入、clear 清空、expand 扩到数据区；插入/删除/隐藏行列暂不支持）
-- 格式：format_op（style 样式、numfmt 数字格式、border 边框、merge/unmerge 合并拆分、beautify 美化表头）
-- 数据：data_op（sort 排序、filter-on/off/set/clear/info 筛选、text2num 文本转数值、describe 描述统计；去重/查找/日期提取暂不支持）
-- 汇总：summary_op（create；字段用列名）
-- 视图：view_op（freeze 冻结、resize 列宽行高；网格线/缩放/主题/极简暂不支持）
-- 文件：file_op（new 新建、save 保存、save-as 另存为、close 关闭；打开/最近需文件选择器）
-- 公式：formula_op（list 函数清单、evaluate 临时验证、write 写公式）
-- 截图：screenshot（target=viewport/chart；图片会随下一轮发给模型）
-- 暂不支持由助手执行、需界面操作：行列插入/删除/隐藏、去重、查找、插入图表/图表集合/图例、一键生成目录、隐藏工作表、日期提取、数据工具（条件格式/标记重复）、网格线、格式刷、分组、缩放/主题/极简、SQL 窗口、原生窗口。用户问到时如实说明“这个需要点界面按钮”，不要假装执行。
+六、工具动作（以 schema 为准，自动生成）
+${AGENT_TOOLS.map((t) => {
+  const en = (t.function.parameters?.properties as any)?.action?.enum;
+  const a = Array.isArray(en) ? `（${en.join(" / ")}）` : "";
+  return `- ${t.function.name}${a}：${String(t.function.description ?? "").replace(/\s+/g, " ").slice(0, 180)}`;
+}).join("\n")}
 
 七、设置项（用户可改，你不需要操作）
 - 功能显示：勾选工具栏按钮；外观：图标大小、主题；通用：自动保存、极简、开右侧面板隐藏方向舵、使用日志。

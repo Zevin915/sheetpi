@@ -1346,14 +1346,14 @@ export default function App() {
     saveAiPrefs({ ...DEFAULT_AI_PREFS });
   };
 
-  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end") => {
+  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end"): { written: number; targetCol: number } | null => {
     try {
       const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-      if (!sheet) return;
+      if (!sheet) return null;
       const rng = sheet.getSelection?.()?.getActiveRange?.();
-      if (!rng) { showToast("请先选中日期列"); return; }
+      if (!rng) { showToast("请先选中日期列"); return null; }
       const values: any[][] = rng.getValues?.() ?? [];
-      if (!values.length) { showToast("请先选中日期列"); return; }
+      if (!values.length) { showToast("请先选中日期列"); return null; }
       const startRow = rng.getRow();
       const startCol = rng.getColumn();
       const rawOf = (cell: any) => (cell && typeof cell === "object" ? cell.v : cell);
@@ -1368,11 +1368,11 @@ export default function App() {
         if (empty) continue;
         if (!parsed[i]) {
           showToast(`第 ${startRow + i + 1} 行不是有效日期`);
-          return;
+          return null;
         }
         dateCount++;
       }
-      if (!dateCount) { showToast("所选列不是有效日期"); return; }
+      if (!dateCount) { showToast("所选列不是有效日期"); return null; }
       // 插入/定位目标列
       let targetCol: number;
       if (pos === "right") {
@@ -1413,8 +1413,10 @@ export default function App() {
       target.setValues(outRows);
       try { target.setNumberFormat?.("0"); } catch { /* ignore */ }
       showToast(`已生成 ${dateCount} 个${format === "year" ? "年份" : "年月"}${pos === "right" ? "（右侧新列）" : "（最后一列）"}`);
+      return { written: dateCount, targetCol };
     } catch (e) {
       showToast("日期提取失败：" + String(e));
+      return null;
     }
   };
 
@@ -2116,10 +2118,10 @@ export default function App() {
     showToast("已清除色阶底色");
   };
 
-  const markDuplicates = () => {
+  const markDuplicates = (): { duplicates: number } | null => {
     closePop();
     const r = activeRange();
-    if (!r) return showToast("请先选择要检查的区域");
+    if (!r) { showToast("请先选择要检查的区域"); return null; }
     const api = getAPI() as any;
     const sheet = api.getActiveWorkbook().getActiveSheet();
     const ir = r.getRange();
@@ -2157,6 +2159,7 @@ export default function App() {
     }
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
     showToast(dupCount > 0 ? `已标记 ${dupCount} 个重复项` : "未发现重复值");
+    return { duplicates: dupCount };
   };
 
   const describeSelection = (): { sheetName: string; columns: number } | null => {
@@ -4005,6 +4008,66 @@ export default function App() {
         if (res.sorted) { mark(); invalidateMeta(); }
         return { sorted: !!res.sorted, rows: res.rows, message: res.message };
       }
+      if (action === "dedup") {
+        if (args.sheet || args.range) {
+          const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+          const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
+          t.sheet.setActiveRange?.(r);
+        }
+        const res = markDuplicates();
+        if (!res) throw new Error("标记重复失败：请先选中区域");
+        mark(); invalidateMeta();
+        return res;
+      }
+      if (action === "date-extract") {
+        const mode = args.mode === "ym" ? "ym" : "year";
+        const pos = args.position === "end" ? "end" : "right";
+        const sh = sheetByName(args.sheet);
+        if (!sh) throw new Error("工作表不存在");
+        let r0 = 0, c0 = 0, rows = 0;
+        if (args.range) {
+          const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+          r0 = t.bounds.r1; c0 = t.bounds.c1; rows = t.bounds.r2 - t.bounds.r1 + 1;
+        } else if (args.column) {
+          const meta = getMeta(true);
+          const sid = String(sh.getSheetId?.() ?? "");
+          const sm = meta?.sheets.find((x) => x.id === sid) ?? meta?.sheets.find((x) => x.name === sh.getSheetName?.()) ?? null;
+          const abs = resolveColumnIndex(sm, String(args.column));
+          const last = Number(sh.getLastRow?.() ?? 0);
+          r0 = 0; c0 = abs; rows = Math.max(1, last + 1);
+        } else {
+          const r = sh.getSelection?.()?.getActiveRange?.();
+          if (!r) throw new Error("需要 range 或 column，或先选中日期列");
+          r0 = Number(r.getRow?.() ?? 0); c0 = Number(r.getColumn?.() ?? 0); rows = Math.max(1, Number(r.getHeight?.() ?? 1));
+        }
+        sh.setActiveRange?.(sh.getRange(r0, c0, rows, 1));
+        const res = extractDateColumn(mode, pos);
+        if (!res) throw new Error("日期提取失败：该列可能不是有效日期");
+        mark(); invalidateMeta();
+        return { ...res, mode, position: pos };
+      }
+      if (action === "find") {
+        const q = String(args.query ?? "").trim();
+        if (!q) throw new Error("需要 query（要查找的内容）");
+        const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        const rows = Math.min(t.bounds.r2 - t.bounds.r1 + 1, 200);
+        const cols = Math.min(t.bounds.c2 - t.bounds.c1 + 1, 100);
+        const vals = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).getValues?.() ?? [];
+        const hits: any[] = [];
+        for (let ri = 0; ri < vals.length; ri++) {
+          for (let ci = 0; ci < (vals[ri]?.length ?? 0); ci++) {
+            const cell = vals[ri][ci];
+            const v = cell && typeof cell === "object" ? (cell as any).v : cell;
+            if (v === null || v === undefined || String(v).trim() === "") continue;
+            if (String(v).includes(q)) {
+              hits.push({ cell: `${colLetter(t.bounds.c1 + ci)}${t.bounds.r1 + ri + 1}`, value: String(v).slice(0, 60) });
+              if (hits.length >= 50) break;
+            }
+          }
+          if (hits.length >= 50) break;
+        }
+        return { query: q, range: targetA1(t), scanned: rows * cols, hits, truncated: hits.length >= 50 };
+      }
       if (action === "describe") {
         if (args.sheet || args.range) {
           const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
@@ -4268,7 +4331,7 @@ export default function App() {
         columns: (sm?.primary?.columns ?? []).filter((c) => c.name).slice(0, 80).map((c) => ({ letter: c.letter, name: c.name, type: c.type })),
         note: hasFields
           ? "当前表字段见 columns；rowFields/values.field 可直接用列名或字母，不用先数第几列；需要样本再用 read_range 读小范围。"
-          : "当前表没有可识别字段（空表或无表头）。看 sheets 里哪张表 fields>0 且有数据，切过去再操作；不要手工建表搬运数据。",
+          : "当前表没有可识别字段（空表或无表头）。列出 sheets 里有数据的表（fields>0），请用户指定要操作哪一张；不要自动切表，也不要手工建表搬运数据。",
       };
     }
     if (name === "describe_sheet") {
