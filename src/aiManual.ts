@@ -11,6 +11,7 @@ import { AGENT_TOOLS } from "./agent";
 import { HELP_ENTRIES } from "./help";
 import { FORMULA_NAMES } from "./formulaList";
 import { listCommands } from "./commands";
+import { taskCatalog } from "./tasks";
 
 const COMMON_FORMULAS = [
   "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT", "COUNT", "COUNTA", "COUNTIF", "COUNTIFS",
@@ -50,33 +51,29 @@ export function buildAiManual(prefsSummary: string, customInstructions = ""): st
 - 汇总用 create_summary（字段直接传列名）；格式用 format_range；排序用 sort_range。
 - [环境] 里的 metaVersion 是当前结构版本；若它变化（或工具报 version_mismatch），说明表头/列/工作表变了，重新 get_context 或 describe_sheet，不要依赖旧记忆。
 
-二、工具 API（宿主提供的真实接口）
+二、任务目录（优先用 task 工具；宿主负责组装已有函数）
+${taskCatalog()}
+
+三、工具 API（宿主提供的真实接口）
 ${tools}
 限制：读取单次 ≤5000 格；写入单次 ≤20000 格；工具循环 ≤12 轮。写操作由宿主弹确认。
 
-三、元数据与字典
+四、元数据与字典
 - get_context：工作簿、工作表列表、活动表、选区、已用范围、表头行、字段（列名/字母/类型）。
 - describe_sheet：单表字段详情（含 2 个样本）。
 - 字段类型：text / number / date / bool / mixed / empty。
 - 字段解析：列名（金额）、列字母（E）、0 基列号都可用；重名会返回候选，按候选追问或用字母。
 - 不要为了“确认第几列”反复读表；元数据已经给出列字母。
 
-四、公式（引擎支持 ${FORMULA_NAMES.length} 个函数）
+五、公式（引擎支持 ${FORMULA_NAMES.length} 个函数）
 常用：${COMMON_FORMULAS.join("、")}
 全部函数名：${FORMULA_NAMES.join("、")}
 - 查函数：list_formulas（可传 query 过滤）。
 - 临时计算：evaluate_formula（在空白格算完即清除，不写回数据）。
 - 跨表引用：工作表名!A1:B2；带空格/中文用 '工作表名'!A1:B2。
 
-五、SheetX 功能索引（用户可用的功能）
+六、SheetX 功能索引（用户可用的功能）
 ${help}
-
-六、工具动作（以 schema 为准，自动生成）
-${AGENT_TOOLS.map((t) => {
-  const en = (t.function.parameters?.properties as any)?.action?.enum;
-  const a = Array.isArray(en) ? `（${en.join(" / ")}）` : "";
-  return `- ${t.function.name}${a}：${String(t.function.description ?? "").replace(/\s+/g, " ").slice(0, 180)}`;
-}).join("\n")}
 
 七、设置项（用户可改，你不需要操作）
 - 功能显示：勾选工具栏按钮；外观：图标大小、主题；通用：自动保存、极简、开右侧面板隐藏方向舵、使用日志。

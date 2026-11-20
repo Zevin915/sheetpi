@@ -1,0 +1,63 @@
+/**
+ * SheetX 任务目录（Task Registry）。
+ *
+ * 原则：模型只选任务 + 填参数；宿主负责把任务组装成已有函数/命令并执行。
+ * 原子工具不再暴露给模型，避免它自己拼 formula_op/range_op 等。
+ */
+export type TaskRisk = "read" | "write" | "danger";
+
+export interface TaskDef {
+  id: string;
+  label: string;
+  description: string;
+  params: string;
+  examples: string[];
+  risk: TaskRisk;
+}
+
+export const TASKS: TaskDef[] = [
+  // 只读
+  { id: "find", label: "查找", description: "在区域中查关键词，返回命中位置。", params: "query 必填；sheet? range?", examples: ["查找“上海”"], risk: "read" },
+  { id: "switch-sheet", label: "切换工作表", description: "切换到指定工作表并激活。", params: "name 必填", examples: ["切到汇总表"], risk: "read" },
+  { id: "switch-workbook", label: "切换工作簿", description: "切换到已打开的工作簿标签。", params: "name 必填", examples: ["切到 test.xlsx"], risk: "read" },
+  { id: "formula-evaluate", label: "公式验证", description: "在空白格临时计算公式并返回结果（用完清除），用于核对统计。", params: "formula 必填（以 = 开头）sheet?", examples: ["核对金额合计 =SUM(E2:E100)"], risk: "read" },
+  { id: "screenshot", label: "截图检查", description: "截取表格视口或图表，返回图片供检查样式/颜色/遮挡。", params: "target=viewport|chart", examples: ["看下表头颜色"], risk: "read" },
+
+  // 写
+  { id: "describe", label: "描述统计", description: "对当前数据区生成「描述统计」表（非空/数值/文本/缺失/去重/最小/最大/求和/均值/中位数/众数）。一次完成，不要用公式逐项算。", params: "sheet? range?", examples: ["描述统计当前表格"], risk: "write" },
+  { id: "summary", label: "汇总/透视", description: "按行/列字段分组，对值字段聚合，生成汇总表。字段用列名。", params: "rowFields[] colFields[] values[{field,agg}] unit? decimals? split? sheet? range?", examples: ["按区域汇总金额"], risk: "write" },
+  { id: "filter-on", label: "开启筛选", description: "对选区（含表头）开启筛选。", params: "sheet? range?", examples: ["给这个表加筛选"], risk: "write" },
+  { id: "filter-off", label: "取消筛选", description: "取消当前工作表的筛选。", params: "sheet?", examples: ["取消筛选"], risk: "write" },
+  { id: "filter-set", label: "设置筛选条件", description: "只保留某列的指定值（可含空白）。", params: "column values[] blank? sheet?", examples: ["城市只看上海和北京"], risk: "write" },
+  { id: "filter-clear", label: "清除筛选条件", description: "保留筛选但清除所有列条件。", params: "sheet?", examples: ["清除筛选条件"], risk: "write" },
+  { id: "dedup", label: "标记重复", description: "标记区域内重复值（单列按值、多列按整行）。", params: "sheet? range?", examples: ["标记重复值"], risk: "write" },
+  { id: "date-extract", label: "日期提取", description: "从日期列提取年或年月，写到右侧或最后一列。", params: "mode=year|ym position=right|end column? range? sheet?", examples: ["提取年份"], risk: "write" },
+  { id: "beautify", label: "美化表头", description: "表头深色白字加粗 + 冻结首行；再执行一次可还原。", params: "sheet? range?", examples: ["美化表头"], risk: "write" },
+  { id: "freeze", label: "冻结行列", description: "冻结前 N 行/前 N 列；mode=none 取消。", params: "rows? cols? mode? sheet?", examples: ["冻结第一列和第三行"], risk: "write" },
+  { id: "sort", label: "排序", description: "按区域首列升序/降序排列整行。", params: "direction=asc|desc sheet? range?", examples: ["按金额降序"], risk: "write" },
+  { id: "text2num", label: "文本转数值", description: "把选中的文本数字批量转成数值。", params: "sheet? range?", examples: ["把金额列转成数值"], risk: "write" },
+  { id: "format-style", label: "设置格式", description: "设置区域样式：加粗/斜体/字号/字色/背景/对齐/换行。", params: "range style{bold,italic,fontSize,color,bg,align,valign,wrap} sheet?", examples: ["把 A1 加粗，背景浅灰"], risk: "write" },
+  { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "write" },
+  { id: "resize", label: "列宽行高", description: "调整列宽/行高或自适应。", params: "target=col|row index size? auto? sheet?", examples: ["第一列宽 180"], risk: "write" },
+  { id: "write-range", label: "写入数据", description: "把二维数组写入指定区域。", params: "startRow startCol values[][] sheet?", examples: ["在 A10 写两行数据"], risk: "write" },
+  { id: "formula-write", label: "写入公式", description: "把公式写入指定区域。", params: "range formula sheet?", examples: ["G2 写 =SUM(B2:F2)"], risk: "write" },
+  { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },
+  { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
+
+  // 危险
+  { id: "delete-sheet", label: "删除工作表", description: "删除指定工作表（不可撤销）。", params: "name 必填", examples: ["删除临时表"], risk: "danger" },
+  { id: "save", label: "保存", description: "保存当前工作簿（可能覆盖原文件）。", params: "无", examples: ["保存"], risk: "danger" },
+];
+
+export function taskById(id: string): TaskDef | null {
+  return TASKS.find((t) => t.id === id) ?? null;
+}
+
+export function taskRisk(id: string): TaskRisk {
+  return taskById(id)?.risk ?? "write";
+}
+
+/** 生成任务目录文本（手册/错误提示共用） */
+export function taskCatalog(): string {
+  return TASKS.map((t) => `- ${t.id}（${t.label}·${t.risk}）：${t.description} 参数：${t.params} 例：${t.examples[0]}`).join("\n");
+}

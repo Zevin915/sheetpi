@@ -708,7 +708,7 @@ try:
       };
     })()""")
     check(r.get("side") and not r.get("modal"), "智能侧边栏可打开（非弹窗）")
-    check(r.get("key") and "每次" in str(r.get("modes")) and r.get("promptView"), f"设置→智能：Key/确认/提示词: {r.get('modes')}")
+    check(r.get("key") and all(x in str(r.get("modes")) for x in ["问答", "审批", "自主"]) and r.get("promptView"), f"设置→智能：Key/权限/提示词: {r.get('modes')}")
     check("未连接" in str(r.get("status")) and r.get("connectHint"), f"侧栏显示未连接引导: {r.get('status')}")
     check("焦点" in str(r.get("ctxText")) and int(r.get("sheets") or 0) > 0, f"侧栏上下文胶囊 + 工具上下文: {r.get('ctxText')}")
     check(r.get("closed") and r.get("widened"), "智能侧边栏可关闭并恢复布局")
@@ -717,12 +717,12 @@ try:
     # 15.7d3 AI 侧栏：mock provider 跑通「工具调用 → 确认 → 执行 → 撤销」
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
-      // 默认“仅危险”不弹确认；本测试切到“每次”验证确认卡
+      // 默认“自主”不弹确认；本测试切到“审批”验证确认卡
       document.querySelector('button[title="设置"]')?.click();
       await new Promise(r => setTimeout(r, 300));
       [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.trim() === '智能')?.click();
       await new Promise(r => setTimeout(r, 300));
-      [...document.querySelectorAll('.seg-btn')].find(b => b.textContent === '每次')?.click();
+      [...document.querySelectorAll('.seg-btn')].find(b => b.textContent === '审批')?.click();
       await new Promise(r => setTimeout(r, 200));
       document.querySelector('.settings-close')?.click();
       await new Promise(r => setTimeout(r, 250));
@@ -736,7 +736,7 @@ try:
         }
         return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
           id: 'call_1', type: 'function',
-          function: { name: 'format_range', arguments: JSON.stringify({ startRow: 1, startCol: 1, rows: 2, cols: 2, bold: true }) }
+          function: { name: 'task', arguments: JSON.stringify({ task: 'format-style', params: { range: 'B2:C3', style: { bold: true } } }) }
         }] } }] };
       };
       document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();

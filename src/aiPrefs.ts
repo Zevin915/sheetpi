@@ -6,6 +6,7 @@
  * 迁移：首次加载读取旧键 sheetx.agent.model / mode / remember，之后以本结构为准。
  */
 export type AiConfirmMode = "confirm" | "danger" | "silent";
+export type PermissionMode = "ask" | "approve" | "auto";
 export type AiReplyStyle = "concise" | "detailed";
 export type AiLanguage = "auto" | "zh" | "en";
 export type AiContextScope = "selection" | "focus" | "sheet";
@@ -16,6 +17,9 @@ export interface AiPrefs {
   /** AI 入口是否显示（顶栏 AI/结构） */
   enabled: boolean;
   model: string;
+  /** 权限模式：ask=问答只读 / approve=审批 / auto=自主 */
+  permissionMode: PermissionMode;
+  /** @deprecated 旧字段，仅迁移用 */
   confirmMode: AiConfirmMode;
   rememberKey: boolean;
   /** 本地显示名（不做账号注册） */
@@ -46,6 +50,7 @@ const LS_KEY = "sheetx.ai.prefs.v1";
 export const DEFAULT_AI_PREFS: AiPrefs = {
   enabled: true,
   model: "deepseek-flash",
+  permissionMode: "auto",
   confirmMode: "danger",
   rememberKey: true,
   nickname: "我",
@@ -60,7 +65,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   compactPercent: 65,
   summaryMaxChars: 3000,
   customInstructions: "",
-  __v: 2,
+  __v: 3,
 };
 
 export function loadAiPrefs(): AiPrefs {
@@ -71,9 +76,10 @@ export function loadAiPrefs(): AiPrefs {
     if (raw) { stored = JSON.parse(raw); prefs = { ...prefs, ...stored }; }
   } catch { /* ignore */ }
   // 旧版本迁移：过去默认“每次确认”导致每个工具都弹，改为“仅危险”
-  if (!stored || !stored.__v) {
-    if (prefs.confirmMode === "confirm") prefs.confirmMode = "danger";
-    prefs.__v = 2;
+  if (!stored || Number(stored.__v ?? 0) < 3) {
+    // 旧版：confirm→审批，danger/silent→自主
+    if (!prefs.permissionMode) prefs.permissionMode = prefs.confirmMode === "confirm" ? "approve" : "auto";
+    prefs.__v = 3;
     try { saveAiPrefs(prefs); } catch { /* ignore */ }
   }
   // 旧键迁移（2026-11 之前）

@@ -65,14 +65,14 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
       <div className="settings-group">
         <div className="settings-group-title">交互</div>
         <div className="pref-row">
-          <span className="pref-label">写操作确认</span>
+          <span className="pref-label">权限模式</span>
           <div className="seg">
-            {([["confirm", "每次"], ["danger", "仅危险"], ["silent", "后台"]] as const).map(([k, label]) => (
-              <button key={k} className={"seg-btn" + (prefs.confirmMode === k ? " on" : "")}
-                onClick={() => onChange({ confirmMode: k })}>{label}</button>
+            {([["ask", "问答"], ["approve", "审批"], ["auto", "自主"]] as const).map(([k, label]) => (
+              <button key={k} className={"seg-btn" + (prefs.permissionMode === k ? " on" : "")}
+                onClick={() => onChange({ permissionMode: k })}>{label}</button>
             ))}
           </div>
-          <span className="pref-note">删除/覆盖/批量写在任何模式下都必须确认。</span>
+          <span className="pref-note">问答=只读；审批=写前确认；自主=自动执行（删除/保存等不可逆仍确认）。</span>
         </div>
         <div className="pref-row">
           <label className="pref-check">

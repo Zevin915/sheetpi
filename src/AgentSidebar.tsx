@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type BalanceInfo, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
+import { taskRisk } from "./tasks";
+import type { PermissionMode } from "./aiPrefs";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
@@ -23,11 +25,13 @@ interface Props {
   connected: boolean;
   onOpenSettings: () => void;
   model: string;
-  mode: AgentConfirmMode;
+  mode: PermissionMode;
+  onMode: (m: PermissionMode) => void;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
   runTool: (name: string, args: any) => Promise<any>;
+  runTask: (taskId: string, params: any) => Promise<any>;
   locateTool: (name: string, args: any) => void;
   getContext: () => AgentContextInfo;
   onUndo: () => void;
@@ -70,12 +74,13 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, autoCompact, compactPercent, summaryMaxChars, runTool, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
+  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
+  const [pendingAsk, setPendingAsk] = useState<{ question: string; options: string[] } | null>(null);
   const [ctx, setCtx] = useState<AgentContextInfo | null>(null);
   const [convId, setConvId] = useState("");
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
@@ -89,6 +94,7 @@ export function AgentSidebar(props: Props) {
   const createdRef = useRef(Date.now());
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
+  const askRef = useRef<((v: string) => void) | null>(null);
   const seqRef = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -189,21 +195,36 @@ export function AgentSidebar(props: Props) {
     setPending(null);
   }
 
-  function needConfirm(name: string, args: any): boolean {
+  function askUser(question: string, options: string[]): Promise<string> {
+    return new Promise((resolve) => {
+      askRef.current = resolve;
+      setPendingAsk({ question, options });
+    });
+  }
+
+  function answerAsk(v: string) {
+    askRef.current?.(v);
+    askRef.current = null;
+    setPendingAsk(null);
+  }
+
+  function isWriteCall(name: string, args: any): boolean {
+    if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet") return false;
+    if (name === "task") return taskRisk(String(args?.task ?? "")) !== "read";
     if (READ_ONLY.has(name)) return false;
+    // 兼容旧工具名（e2e/历史调用）
     const action = String(args?.action ?? "");
-    const irreversible =
-      (name === "sheet_op" && action === "delete") ||
-      (name === "workbook_op" && action === "close") ||
-      (name === "file_op" && action === "save-as") ||
-      (name === "range_op" && action === "clear") ||
-      name === "run_command";
-    // 只读类 action 一律不确认（即便“每次”模式）
     if (name === "formula_op" && (action === "list" || action === "evaluate")) return false;
-    if (name === "data_op" && (action === "find" || action === "filter-info" || action === "describe")) return false;
-    if (name === "view_op" && (action === "freeze" || action === "resize")) return false;
-    if (mode === "confirm") return true; // 每次：其余写操作
-    return irreversible; // 仅危险 / 后台：只拦不可逆操作
+    if (name === "data_op" && (action === "find" || action === "filter-info")) return false;
+    return true;
+  }
+
+  function needConfirm(name: string, args: any): boolean {
+    if (!isWriteCall(name, args)) return false;
+    const risk = name === "task" ? taskRisk(String(args?.task ?? "")) : "write";
+    if (mode === "ask") return false; // 问答：不弹，直接拒绝
+    if (mode === "approve") return true; // 审批：写前确认
+    return risk === "danger"; // 自主：仅不可逆确认
   }
 
   /** 统一模型调用：真实流式；e2e 可注入 __SHEETX__.agentMock（非流式） */
@@ -225,6 +246,11 @@ export function AgentSidebar(props: Props) {
     const text = input.trim();
     if (!text || busy) return;
     const fast = FAST_RULES.find((r) => r.re.test(text));
+    if (fast && mode === "ask") {
+      add({ id: nextId(), kind: "user", text });
+      add({ id: nextId(), kind: "assistant", text: "当前是问答模式（只读），这条指令会修改表格，已跳过。切换到「审批」或「自主」后再试。" });
+      return;
+    }
     if (fast) {
       setInput("");
       setError("");
@@ -258,7 +284,8 @@ export function AgentSidebar(props: Props) {
         const d = new Date();
         const pad = (n: number) => String(n).padStart(2, "0");
         const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-        return `\n\n[环境] 时间=${stamp}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
+        const perm = mode === "ask" ? "问答（只读，不能修改）" : mode === "approve" ? "审批（写前会确认）" : "自主（自动执行，不可逆操作确认）";
+        return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
     let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
@@ -305,6 +332,13 @@ export function AgentSidebar(props: Props) {
             const name = call?.function?.name ?? "unknown";
             let args: any = {};
             try { args = JSON.parse(call?.function?.arguments || "{}"); } catch { args = {}; }
+            if (mode === "ask" && isWriteCall(name, args)) {
+              const blocked = { error: "当前是问答模式：未执行修改。切换到「审批」或「自主」后再试。" };
+              list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify(blocked) }];
+              historyRef.current = list;
+              add({ id: nextId(), kind: "tool", name, args, error: blocked.error });
+              continue;
+            }
             if (needConfirm(name, args)) {
               const ok = await askConfirm(name, args);
               if (!ok) {
@@ -316,7 +350,11 @@ export function AgentSidebar(props: Props) {
             }
             let out: any;
             const toolAt = Date.now();
-            try { out = await runTool(name, args); }
+            try {
+              if (name === "task") out = await runTask(String(args.task ?? ""), args.params ?? {});
+              else if (name === "ask_user") out = { chosen: await askUser(String(args.question ?? ""), Array.isArray(args.options) ? args.options.map(String) : []) };
+              else out = await runTool(name, args);
+            }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }
             const failed = out && typeof out === "object" && "error" in out;
             if (out && typeof out === "object" && typeof out.image === "string") {
@@ -560,7 +598,17 @@ export function AgentSidebar(props: Props) {
             </div>
           </div>
         )}
-        {busy && !pending && <div className="agent-msg status"><div className="agent-text">正在思考 / 执行工具…</div></div>}
+        {pendingAsk && (
+          <div className="agent-confirm">
+            <div className="agent-confirm-head">{pendingAsk.question}</div>
+            <div className="agent-confirm-actions" style={{ flexWrap: "wrap" }}>
+              {pendingAsk.options.map((o) => (
+                <button key={o} className="agent-btn" onClick={() => answerAsk(o)}>{o}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {busy && !pending && !pendingAsk && <div className="agent-msg status"><div className="agent-text">正在思考 / 执行工具…</div></div>}
       </div>
 
       {error && <div className="agent-error">{error}</div>}
@@ -592,6 +640,10 @@ export function AgentSidebar(props: Props) {
       </div>
 
       <div className="agent-statusbar">
+        <button className={"agent-status-mode " + mode} onClick={() => onMode(mode === "ask" ? "approve" : mode === "approve" ? "auto" : "ask")}
+          title="权限模式：问答（只读）/ 审批（写前确认）/ 自主（自动执行）">
+          {mode === "ask" ? "问答" : mode === "approve" ? "审批" : "自主"}
+        </button>
         <span className="agent-status-item" title="今日输入 + 输出 tokens">今日 {formatTokens(usageToday.prompt + usageToday.completion)} tok</span>
         <span className="agent-status-item" title="今日估算费用（off-peak 价 ×7.2，仅供参考）">{formatCost(usageToday.cost)}</span>
         <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy} title="点击刷新 DeepSeek 余额">

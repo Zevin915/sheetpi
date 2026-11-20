@@ -1105,3 +1105,50 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - system 手册每轮请求都会发送（`deepseekChatStream` 固定拼 `[system, ...messages]`）。
 - 每轮 `[环境]` 附带：当前时间（YYYY-MM-DD HH:mm）、规则提醒（先 get_context / 只读元数据 / 写操作确认 / 失败修正一次）。
 - 压缩后同一轮立即重注入，避免摘要“腐化”。
+
+## 26. 任务制与权限三档（2026-11-20 晚）
+
+### 26.1 为什么要任务层
+
+此前模型只看到原子工具（range_op/format_op/formula_op…），遇到“描述统计”会自己拼 `formula_op` 算 SUM/AVERAGE/MEDIAN，既慢又容易超轮次。根因不是提示词，而是**缺少任务层**：模型被迫自己组装工具。
+
+现在改为：
+
+```
+用户指令 → 权限判定 → 任务（task）→ 宿主组装已有函数 → 执行 → 验收
+```
+
+- 模型只看到：`get_context`、`describe_sheet`、`task`、`ask_user`、`screenshot`。
+- 原子工具（range_op/format_op/data_op/summary_op/view_op/file_op/workbook_op/formula_op/sheet_op/run_command）**不再暴露**，模型无法自己拼。
+- `task` 的参数只描述槽位；真实执行在 `runTask` 里对接现有函数/命令。
+- 任务目录 27 个，分 read / write / danger（`src/tasks.ts`）。
+
+### 26.2 权限三档
+
+| 模式 | 行为 |
+|---|---|
+| 问答 | 只读：写任务直接拒绝（返回错误），不弹确认；只允许 get_context/describe_sheet/find/公式验证/截图 |
+| 审批 | 写任务执行前弹确认卡 |
+| 自主 | 写任务自动执行；danger 任务（删除工作表/保存）仍确认 |
+
+- 状态栏左侧可一键循环：自主 → 问答 → 审批。
+- 设置 → 智能 → 交互 也可切。
+- 环境块每轮带 `权限=...`，模型知道当前模式。
+- [环境] 里同时带当前时间与规则提醒。
+
+### 26.3 提问
+
+- `ask_user(question, options[2–4])`：宿主渲染选项卡片，用户点击后作为 tool 结果继续。
+- 用于歧义（哪张表/哪一行/哪个列）而不是猜。
+
+### 26.4 验收
+
+- task 返回 `ok`/`error`/`verify`；模型据此判断，失败修正一次。
+- 格式类任务返回 `undoable`，结果卡可撤销；筛选返回 `filteredOut`；冻结/列宽读回实际值。
+
+### 26.5 验证
+
+- 任务：非快路径表述触发 `task(describe)` → 一次生成描述统计（rounds=2，无拼凑）。
+- 权限：问答模式拒绝写任务且不弹确认；审批弹确认；自主直接执行。
+- ask_user：选项卡片出现，点击后继续。
+- e2e 294 全绿。

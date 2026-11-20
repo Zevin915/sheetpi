@@ -4676,6 +4676,40 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showToast]);
 
+  /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
+  const runTask = async (taskId: string, params: any): Promise<any> => {
+    const p = params ?? {};
+    switch (taskId) {
+      case "find": return runAgentTool("data_op", { action: "find", sheet: p.sheet, range: p.range, query: p.query });
+      case "switch-sheet": return runAgentTool("sheet_op", { action: "activate", name: p.name });
+      case "switch-workbook": return runAgentTool("workbook_op", { action: "switch", name: p.name });
+      case "formula-evaluate": return runAgentTool("formula_op", { action: "evaluate", formula: p.formula, sheet: p.sheet });
+      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", purpose: p.purpose });
+      case "describe": return runAgentTool("data_op", { action: "describe", sheet: p.sheet, range: p.range });
+      case "summary": return runAgentTool("summary_op", { ...p });
+      case "filter-on": return runAgentTool("data_op", { action: "filter-on", sheet: p.sheet, range: p.range });
+      case "filter-off": return runAgentTool("data_op", { action: "filter-off", sheet: p.sheet });
+      case "filter-set": return runAgentTool("data_op", { action: "filter-set", sheet: p.sheet, column: p.column, values: p.values, blank: p.blank });
+      case "filter-clear": return runAgentTool("data_op", { action: "filter-clear", sheet: p.sheet });
+      case "dedup": return runAgentTool("data_op", { action: "dedup", sheet: p.sheet, range: p.range });
+      case "date-extract": return runAgentTool("data_op", { action: "date-extract", sheet: p.sheet, column: p.column, range: p.range, mode: p.mode, position: p.position });
+      case "beautify": return runAgentTool("format_op", { action: "beautify", sheet: p.sheet, range: p.range });
+      case "freeze": return runAgentTool("view_op", { action: "freeze", sheet: p.sheet, rows: p.rows, cols: p.cols, mode: p.mode });
+      case "sort": return runAgentTool("data_op", { action: "sort", sheet: p.sheet, range: p.range, direction: p.direction });
+      case "text2num": return runAgentTool("data_op", { action: "text2num", sheet: p.sheet, range: p.range });
+      case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
+      case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
+      case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, index: p.index, size: p.size, auto: p.auto });
+      case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, startRow: p.startRow, startCol: p.startCol, values: p.values });
+      case "formula-write": return runAgentTool("formula_op", { action: "write", sheet: p.sheet, range: p.range, formula: p.formula });
+      case "new-sheet": return runAgentTool("sheet_op", { action: "create", name: p.name, rows: p.rows, cols: p.cols });
+      case "rename-sheet": return runAgentTool("sheet_op", { action: "rename", from: p.from, to: p.to });
+      case "delete-sheet": return runAgentTool("sheet_op", { action: "delete", name: p.name });
+      case "save": return runAgentTool("file_op", { action: "save" });
+      default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
+    }
+  };
+
   const onNew = async () => {
     await captureActive();
     const n = blankName(docsRef.current.map((d) => d.name));
@@ -6593,11 +6627,13 @@ export default function App() {
           connected={!!agentKey}
           onOpenSettings={() => { setShowAgent(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
-          mode={aiPrefs.confirmMode}
+          mode={aiPrefs.permissionMode}
+          onMode={(m) => updateAiPrefs({ permissionMode: m })}
           autoCompact={aiPrefs.autoCompact}
           compactPercent={aiPrefs.compactPercent}
           summaryMaxChars={aiPrefs.summaryMaxChars}
           runTool={runAgentTool}
+          runTask={runTask}
           locateTool={(name: string, args: any) => {
             const box = ["format_range", "write_range", "clear_range", "sort_range"].includes(name)
               && Number.isFinite(Number(args?.startRow)) && Number.isFinite(Number(args?.startCol));
