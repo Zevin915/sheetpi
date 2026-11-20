@@ -3745,11 +3745,33 @@ export default function App() {
     if (name === "get_context") {
       const sh = wb.getActiveSheet?.();
       const rng = sh?.getSelection?.()?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sh?.getSelection?.()?.getActiveRange?.();
+      const meta = getMeta();
+      const sm = meta?.sheets.find((x) => x.id === meta?.activeSheetId) ?? null;
       return {
         workbook: wb.getName?.(),
         sheets: (wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()),
         activeSheet: sh?.getSheetName?.(),
         selection: rng ? { row: rng.getRow?.(), col: rng.getColumn?.(), rows: rng.getHeight?.(), cols: rng.getWidth?.() } : null,
+        usedRange: sm?.primary?.range ?? null,
+        headerRow: sm?.primary?.headerRow ?? null,
+        columns: (sm?.primary?.columns ?? []).filter((c) => c.name).slice(0, 80).map((c) => ({ letter: c.letter, name: c.name, type: c.type })),
+        note: "rowFields/colFields/values.field 可直接用列名或列字母，不用先数第几列；需要样本再用 read_range 读小范围。",
+      };
+    }
+    if (name === "describe_sheet") {
+      const meta = getMeta();
+      const wanted = String(args.sheet ?? "").trim();
+      const sm = wanted
+        ? (resolveSheet(meta, wanted).value ?? null)
+        : (meta?.sheets.find((x) => x.id === meta?.activeSheetId) ?? null);
+      if (!sm) throw new Error(wanted ? `找不到工作表「${wanted}」` : "没有活动工作表");
+      return {
+        sheet: sm.name,
+        rows: sm.rows,
+        cols: sm.cols,
+        range: sm.primary?.range ?? null,
+        headerRow: sm.primary?.headerRow ?? null,
+        columns: (sm.primary?.columns ?? []).slice(0, 200).map((c) => ({ letter: c.letter, name: c.name, type: c.type, samples: c.samples.slice(0, 2) })),
       };
     }
     if (name === "select_range") {
@@ -3768,10 +3790,31 @@ export default function App() {
     if (name === "create_summary") {
       if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
       if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
+      // 字段解析：列名/列字母 → 绝对列号 → 相对选区列号；数字兼容 0 基相对
+      const shSum = sheetByName(args.sheet);
+      const metaSum = getMeta();
+      const smSum = metaSum?.sheets.find((x) => x.name === shSum?.getSheetName?.()) ?? null;
+      const colsSum = smSum?.primary?.columns ?? [];
+      const rngSum = shSum?.getSelection?.()?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? shSum?.getSelection?.()?.getActiveRange?.();
+      const baseCol = Number(rngSum?.getColumn?.() ?? 0);
+      const baseWidth = Number(rngSum?.getWidth?.() ?? 1);
+      const resolveField = (v: any): number => {
+        if (typeof v === "number" && Number.isFinite(v)) return v;
+        const text = String(v ?? "").trim();
+        if (/^\d+$/.test(text)) return Number(text);
+        const norm = text.replace(/\s+/g, "");
+        const hit = colsSum.find((c) => c.name && c.name === text)
+          ?? colsSum.find((c) => c.name && c.name.replace(/\s+/g, "") === norm)
+          ?? colsSum.find((c) => c.letter.toUpperCase() === text.toUpperCase());
+        if (!hit) throw new Error(`找不到字段「${text}」，可用：${colsSum.filter((c) => c.name).slice(0, 20).map((c) => c.name).join("、")}`);
+        const rel = hit.index - baseCol;
+        if (rel < 0 || rel >= baseWidth) throw new Error(`字段「${text}」不在当前选区内，请先选中包含它的区域`);
+        return rel;
+      };
       const result = buildSummary({
-        rowFields: args.rowFields.map(Number),
-        colFields: Array.isArray(args.colFields) ? args.colFields.map(Number) : [],
-        values: args.values.map((v: any) => ({ field: Number(v.field), agg: String(v.agg || "sum") as any })),
+        rowFields: args.rowFields.map(resolveField),
+        colFields: Array.isArray(args.colFields) ? args.colFields.map(resolveField) : [],
+        values: args.values.map((v: any) => ({ field: resolveField(v.field), agg: String(v.agg || "sum") as any })),
         unit: (args.unit === "万元" || args.unit === "亿元") ? args.unit : "元",
         decimals: Number.isFinite(Number(args.decimals)) ? Number(args.decimals) : 2,
         split: !!args.split,

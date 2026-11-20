@@ -16,8 +16,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "get_context",
-      description: "读取当前工作簿、活动工作表、选区和已用范围。先调用它了解环境。",
+      description: "一次拿到工作簿、活动工作表、选区、已用范围、表头行和字段（列名/字母/类型）。先调用它，字段可直接用列名。",
       parameters: { type: "object", properties: {}, required: [] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "describe_sheet",
+      description: "返回指定工作表的字段（列名/字母/类型）、表头行、已用范围和当前选区。汇总/格式前用它确认字段，不要逐列读数据。",
+      parameters: {
+        type: "object",
+        properties: { sheet: { type: "string", description: "工作表名，省略=活动表" } },
+        required: [],
+      },
     },
   },
   {
@@ -54,13 +66,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "create_summary",
-      description: "对活动选区生成汇总表；rowFields/colFields 是 0 基列号，values 指定值字段与聚合方式（sum/count/avg/max/min）。",
+      description: "对活动选区生成汇总表。rowFields/colFields/values.field 直接传列名（如 区域、金额）或列字母（C），宿主会解析；也兼容 0 基列号。不需要先读数据。",
       parameters: {
         type: "object",
         properties: {
-          rowFields: { type: "array", items: { type: "integer" } },
-          colFields: { type: "array", items: { type: "integer" } },
-          values: { type: "array", items: { type: "object", properties: { field: { type: "integer" }, agg: { type: "string", enum: ["sum", "count", "avg", "max", "min"] } }, required: ["field", "agg"] } },
+          rowFields: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] }, description: "行字段：列名或列字母" },
+          colFields: { type: "array", items: { anyOf: [{ type: "string" }, { type: "integer" }] }, description: "列字段（可选）" },
+          values: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                field: { anyOf: [{ type: "string" }, { type: "integer" }], description: "值字段：列名或列字母" },
+                agg: { type: "string", enum: ["sum", "count", "avg", "max", "min"] },
+              },
+              required: ["field", "agg"],
+            },
+          },
           unit: { type: "string", enum: ["元", "万元", "亿元"] },
           decimals: { type: "integer" },
           split: { type: "boolean" },
@@ -161,12 +183,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
 
 export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格操作助手（侧边栏形态）。你可以调用工具直接读取和修改当前工作簿，而不是只回答“应该点哪里”。
 规则：
-1. 用户消息末尾的 [环境] 是宿主提供的当前真实状态（焦点工作表、选区、行列数、字段、metaVersion）。优先信任它；需要更多结构时调 get_context/read_range，不要猜测行列。
-2. 用户说“这里/这块/当前选区”指 [环境] 里的选区；用户说“这张表/当前表”指焦点工作表。
-3. 修改前列出目标工作表与区域；写入、清空、格式、排序、删除、保存等写操作由宿主弹确认，你只负责给出准确参数。
-4. 工具返回 error 时读错误信息并修正一次；仍失败就停止并说明原因，不要反复猜。
-5. 回答简洁，用中文；修改后说明改了哪个工作表/区域、影响多少单元格。
-6. 不要声称执行了未调用工具的操作；不要编造数据里不存在的工作表或字段。`
+1. 用户消息末尾的 [环境] 是宿主提供的当前真实状态（焦点工作表、选区、行列数、字段、metaVersion）。先调一次 get_context 拿到完整字段；字段可直接用列名或字母，不需要先数第几列。
+2. 只有需要看具体值时才用 read_range 读小范围（≤20 行），不要整表读取或逐列试探。
+3. 用户说“这里/这块/当前选区”指 [环境] 里的选区；用户说“这张表/当前表”指焦点工作表。
+4. 修改前列出目标工作表与区域；写入、清空、格式、排序、删除、保存等写操作由宿主弹确认，你只负责给出准确参数。
+5. 汇总直接调 create_summary（rowFields/values 用列名）；格式直接调 format_range。不要为了“确认列号”反复读表。
+6. 工具返回 error 时读错误信息并修正一次；仍失败就停止并说明原因，不要反复猜。
+7. 回答简洁，用中文；修改后说明改了哪个工作表/区域、影响多少单元格。
+8. 不要声称执行了未调用工具的操作；不要编造数据里不存在的工作表或字段。`;
 
 export interface AgentChatMessage {
   role: "system" | "user" | "assistant" | "tool";

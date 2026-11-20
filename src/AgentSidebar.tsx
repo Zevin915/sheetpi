@@ -138,7 +138,7 @@ export function AgentSidebar(props: Props) {
     let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + env }];
     historyRef.current = list;
     try {
-      for (let round = 0; round < 8; round++) {
+      for (let round = 0; round < 12; round++) {
         const reqAt = Date.now();
         logEvent({ type: "ai.request", actor: "ai", action: model, detail: `round=${round}` });
         const streamId = nextId();
@@ -198,7 +198,7 @@ export function AgentSidebar(props: Props) {
         historyRef.current = list;
         return;
       }
-      add({ id: nextId(), kind: "status", text: "达到工具调用轮次上限，已停止。请把任务拆小。" });
+      add({ id: nextId(), kind: "status", text: "已达到 12 轮工具调用上限，已停止。可以先把任务拆小，或选中目标区域后直接说“汇总这块”。" });
     } catch (e: any) {
       if (e?.name !== "AbortError") {
         setError(e?.message ?? String(e));
