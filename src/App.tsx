@@ -424,7 +424,7 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
 }
 
 /** 右下角悬浮方向球：小球点开变大球，鼠标距中心越远滚动越快，移出即停 */
-function DirectionBall({ showEdge, showBall }: { showEdge: boolean; showBall: boolean }) {
+function DirectionBall({ showEdge, showBall, hidden }: { showEdge: boolean; showBall: boolean; hidden?: boolean }) {
   const [open, setOpen] = useState(false);
   const vec = useRef({ x: 0, y: 0 });
   const rafRef = useRef<number | undefined>(undefined);
@@ -508,6 +508,9 @@ function DirectionBall({ showEdge, showBall }: { showEdge: boolean; showBall: bo
     vec.current = { x: Math.max(-1, Math.min(1, nx)), y: Math.max(-1, Math.min(1, ny)) };
   };
 
+  // 打开右侧面板时自动隐藏方向舵（设置可关）；隐藏前先收起展开态，避免残留
+  useEffect(() => { if (hidden) setOpen(false); }, [hidden]);
+
   return (
     <>
       {showEdge && createPortal(
@@ -527,7 +530,7 @@ function DirectionBall({ showEdge, showBall }: { showEdge: boolean; showBall: bo
         </div>,
         document.body,
       )}
-      {showBall && createPortal(
+      {showBall && !hidden && createPortal(
         open ? (
           <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title="移动鼠标控制方向与速度，移出圆圈即停止">
             <div className="nav-ball-center" />
@@ -965,13 +968,13 @@ function cellText(v: any): string {
   return String(v);
 }
 
-interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed }
+interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed; hideNavWhenAgent: boolean }
 const HOVER_SPEEDS: { key: HoverSpeed; label: string }[] = [
   { key: "slow", label: "慢" },
   { key: "normal", label: "正常" },
   { key: "fast", label: "快" },
 ];
-const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal" };
+const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal", hideNavWhenAgent: true };
 function loadUiPrefs(): UiPrefs {
   try {
     const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") };
@@ -5067,7 +5070,13 @@ export default function App() {
           onToggle={toggleGroup}
         />
         <FooterSum info={sumInfo} />
-        {!uiPrefs.minimal && <DirectionBall showEdge={has("edgeNav")} showBall={has("navBall")} />}
+        {!uiPrefs.minimal && (
+          <DirectionBall
+            showEdge={has("edgeNav")}
+            showBall={has("navBall")}
+            hidden={uiPrefs.hideNavWhenAgent && (showAgent || showMeta)}
+          />
+        )}
         <ColOutlineOverlay
           key={`col-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "col" && (!g.sheetId || g.sheetId === activeSheetId()))}
@@ -6020,6 +6029,13 @@ export default function App() {
                         极简模式（隐藏工具栏和公式栏）
                       </label>
                       <span className="pref-note">适合只看表格/演示；顶栏按钮也可以快速切换。</span>
+                    </div>
+                    <div className="pref-row">
+                      <label className="pref-check">
+                        <input type="checkbox" checked={uiPrefs.hideNavWhenAgent} onChange={(e) => updateUiPrefs({ hideNavWhenAgent: e.target.checked })} />
+                        打开右侧面板时自动隐藏方向舵
+                      </label>
+                      <span className="pref-note">默认开启；关闭后方向舵会停在面板左侧，不遮挡内容。</span>
                     </div>
                     <div className="pref-row">
                       <label className="pref-check">
