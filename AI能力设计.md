@@ -1316,11 +1316,21 @@ task(resize, { target: "col", range: "all", size: 60 })
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P0 | `animate` 任务 + 动画浮层（sine/ellipse/orbit） | ✅ 已实现 |
-| P1 | 页面 tab + iframe + `page-create/list/delete` + 快照 | 待做 |
+| P1 | 页面 tab + iframe + `page-create/list/open/delete` + 快照 | ✅ 已实现 |
 | P2 | 页面与表格数据桥（postMessage，只读优先）+ 导出 | 待做 |
 | P3 | 预置 p5/Three 等库 | 待做 |
 
-### 33.4 P0 实现（2026-11-20）
+### 33.4 P1 实现（2026-11-20）
+
+- 新增 `src/pages.ts`（PageDoc）与 `src/PageOverlay.tsx`（iframe sandbox 预览）。
+- 任务：`page-create`（title/html）、`page-list`、`page-open`、`page-delete`。
+- 打开页面时：自动进入极简模式 + 打开智能侧栏；返回表格时恢复原极简状态。
+- 页面顶部 tab：`表格 | 页面标题…`，点击切换；删除页面自动回到表格。
+- 保存：随文档快照 `__pages`（保存/刷新恢复）；导出 xlsx 不含页面。
+- 安全：iframe `sandbox="allow-scripts"`（不开 same-origin），srcDoc 渲染。
+- 验证：太阳系演示页正常动画；e2e 304 全绿。
+
+### 33.5 P0 实现（2026-11-20）
 
 - 新增 `src/animations.ts`（AnimSpec）与 `src/AnimationOverlay.tsx`（canvas 浮层）。
 - 任务：`animate-create`（kind=sine/ellipse/orbit；params 见任务目录）、`animate-list`、`animate-delete`。

@@ -2361,6 +2361,20 @@ try:
     })()""")
     check(r.get("id") and r.get("title") == "正弦测试" and int(r.get("count") or 0) >= 1 and int(r.get("boxes") or 0) >= 1, f"动画浮层创建/列表: {r}")
 
+    # 15.7d12 HTML 页面（iframe sandbox）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const html = '<!doctype html><html><body style="margin:0;background:#0b1220"><canvas id="c"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");function f(){c.width=innerWidth;c.height=innerHeight;x.fillStyle="#0b1220";x.fillRect(0,0,c.width,c.height);x.fillStyle="#fbbf24";x.beginPath();x.arc(c.width/2,c.height/2,10,0,7);x.fill();requestAnimationFrame(f)}f();<\/script></body></html>';
+      const p = await S.runTask('page-create', { title: '页面测试', html });
+      const list = await S.runTask('page-list', {});
+      const open = await S.runTask('page-open', { id: p.id });
+      await new Promise(r => setTimeout(r, 400));
+      const out = { title: open.opened, count: list.pages.length, overlay: !!document.querySelector('.page-overlay'), frame: !!document.querySelector('.page-frame') };
+      await S.runTask('page-delete', { id: p.id });
+      return out;
+    })()""")
+    check(r.get("title") == "页面测试" and int(r.get("count") or 0) >= 1 and r.get("overlay") and r.get("frame"), f"HTML 页面创建/打开/iframe: {r}")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64

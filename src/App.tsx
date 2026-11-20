@@ -16,11 +16,13 @@ import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
 import { AnimationOverlay } from "./AnimationOverlay";
 import { createAnim, type AnimSpec } from "./animations";
+import { PageOverlay } from "./PageOverlay";
+import { createPage, BLANK_PAGE_HTML, type PageDoc } from "./pages";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles } from "@tabler/icons-react";
+import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -1227,6 +1229,11 @@ export default function App() {
   const chartsRef = useRef<Record<string, any[]>>({});
   const animationsRef = useRef<Record<string, AnimSpec[]>>({});
   const [animVersion, setAnimVersion] = useState(0);
+  const pagesRef = useRef<Record<string, PageDoc[]>>({});
+  const [pagesVersion, setPagesVersion] = useState(0);
+  const [showPages, setShowPages] = useState(false);
+  const [activePageId, setActivePageId] = useState<string | null>(null);
+  const prevMinimalRef = useRef<boolean | null>(null);
   const chartRawRef = useRef<Record<string, any[]>>({});
   const imagesRef = useRef<Record<string, any[]>>({});
   const chartSheetsRef = useRef<Record<string, any[]>>({});
@@ -2460,6 +2467,22 @@ export default function App() {
     apply(raw, false);
   };
 
+  /** 打开页面：自动极简 + 打开智能侧栏；返回表格时恢复之前的极简状态 */
+  const openPage = (id: string | null) => {
+    if (id) {
+      if (prevMinimalRef.current === null) prevMinimalRef.current = uiPrefs.minimal;
+      updateUiPrefs({ minimal: true });
+      setShowAgent(true);
+      setActivePageId(id);
+    } else {
+      setActivePageId(null);
+      if (prevMinimalRef.current !== null) {
+        updateUiPrefs({ minimal: prevMinimalRef.current });
+        prevMinimalRef.current = null;
+      }
+    }
+  };
+
   const activeSheetId = () => {
     try { return getAPI().getActiveWorkbook()?.getActiveSheet()?.getSheetId?.() ?? ""; } catch { return ""; }
   };
@@ -2479,6 +2502,7 @@ export default function App() {
       snap.__searchLinks = searchLinkRef.current[key] ?? null;
       snap.__charts = chartsRef.current[key] ?? [];
       snap.__animations = animationsRef.current[key] ?? [];
+      snap.__pages = pagesRef.current[key] ?? [];
       snap.__chartRaw = chartRawRef.current[key] ?? [];
       snap.__images = imagesRef.current[key] ?? [];
       snap.__chartsheets = chartSheetsRef.current[key] ?? [];
@@ -2521,6 +2545,7 @@ export default function App() {
     groupsRef.current[doc.key] = incoming;
     chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
     animationsRef.current[doc.key] = doc.snapshot?.__animations ?? [];
+    pagesRef.current[doc.key] = doc.snapshot?.__pages ?? [];
     chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
     imagesRef.current[doc.key] = doc.snapshot?.__images ?? [];
     chartSheetsRef.current[doc.key] = doc.snapshot?.__chartsheets ?? [];
@@ -4896,6 +4921,31 @@ export default function App() {
         return { id: spec.id, title: spec.title, kind: spec.kind };
       }
       case "animate-list": return { animations: (animationsRef.current[activeKey] ?? []).map((a) => ({ id: a.id, title: a.title, kind: a.kind })) };
+      case "page-create": {
+        const pg = createPage(String(p.title ?? "页面"), String(p.html ?? ""));
+        pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
+        setPagesVersion((v) => v + 1);
+        markUserEdited();
+        return { id: pg.id, title: pg.title };
+      }
+      case "page-list": return { pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })) };
+      case "page-open": {
+        const id = String(p.id ?? "");
+        const hit = (pagesRef.current[activeKey] ?? []).find((x) => x.id === id);
+        if (!hit) throw new Error(`找不到页面「${id}」`);
+        openPage(id);
+        return { opened: hit.title };
+      }
+      case "page-delete": {
+        const id = String(p.id ?? "");
+        const list = pagesRef.current[activeKey] ?? [];
+        if (!list.some((x) => x.id === id)) throw new Error(`找不到页面「${id}」`);
+        pagesRef.current[activeKey] = list.filter((x) => x.id !== id);
+        if (activePageId === id) openPage(null);
+        setPagesVersion((v) => v + 1);
+        markUserEdited();
+        return { deleted: id };
+      }
       case "animate-delete": {
         const id = String(p.id ?? "");
         const list = animationsRef.current[activeKey] ?? [];
@@ -5861,6 +5911,12 @@ export default function App() {
             <IconSparkles size={17} stroke={1.7} />
           </button>
         )}
+        {has("ai") && (
+          <button className="icon-btn" title="页面（HTML 演示）" aria-label="打开页面列表"
+            onClick={() => { logFeature("pages.open"); setShowPages(true); }}>
+            <IconLayoutDashboard size={17} stroke={1.7} />
+          </button>
+        )}
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
           title={helpMode ? "退出帮助模式" : "帮助中心"}
           aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
@@ -6114,6 +6170,24 @@ export default function App() {
           setAnimVersion((v) => v + 1);
           markUserEdited();
         }} />
+        {(() => {
+          const list = pagesRef.current[activeKey] ?? [];
+          const page = activePageId ? list.find((p) => p.id === activePageId) : null;
+          return page ? (
+            <PageOverlay
+              page={page}
+              pages={list}
+              onSwitch={(id) => openPage(id)}
+              onClose={() => openPage(null)}
+              onDelete={() => {
+                pagesRef.current[activeKey] = list.filter((p) => p.id !== page.id);
+                openPage(null);
+                setPagesVersion((v) => v + 1);
+                markUserEdited();
+              }}
+            />
+          ) : null;
+        })()}
         <RowOutlineOverlay
           key={`row-${activeKey}-${groupVersion}`}
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
@@ -6985,6 +7059,44 @@ export default function App() {
         </div>
       )}
 
+      {showPages && (
+        <div className="page-list-overlay" onClick={() => setShowPages(false)}>
+          <div className="page-list-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="page-list-head">
+              <span>页面（HTML 演示）</span>
+              <div className="page-list-actions">
+                <button className="page-btn" onClick={() => {
+                  const pg = createPage("新页面", BLANK_PAGE_HTML);
+                  pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
+                  setPagesVersion((v) => v + 1);
+                  markUserEdited();
+                  openPage(pg.id);
+                  setShowPages(false);
+                }}>新建页面</button>
+                <button className="page-btn" onClick={() => setShowPages(false)}>关闭</button>
+              </div>
+            </div>
+            <div className="page-list-body" key={pagesVersion}>
+              {(() => {
+                const list = pagesRef.current[activeKey] ?? [];
+                if (!list.length) return <div className="page-list-empty">还没有页面。新建一个，或让助手“做一个太阳系演示页”。</div>;
+                return list.map((p) => (
+                  <div key={p.id} className="page-list-item" onClick={() => { openPage(p.id); setShowPages(false); }}>
+                    <span className="page-list-name">{p.title}</span>
+                    <button className="page-list-del" onClick={(e) => {
+                      e.stopPropagation();
+                      pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
+                      if (activePageId === p.id) setActivePageId(null);
+                      setPagesVersion((v) => v + 1);
+                      markUserEdited();
+                    }}>删除</button>
+                  </div>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
       {showSkills && (
         <SkillCenter
           skills={skills}
