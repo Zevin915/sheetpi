@@ -15,6 +15,9 @@ export interface AgentContextInfo {
 interface Props {
   apiKey: string;
   onApiKey: (v: string) => void;
+  remember: boolean;
+  onRemember: (v: boolean) => void;
+  onForget: () => void;
   model: string;
   onModel: (v: string) => void;
   mode: AgentConfirmMode;
@@ -40,7 +43,7 @@ interface PendingConfirm {
 const READ_ONLY = new Set(["get_context", "read_range", "select_range", "switch_sheet"]);
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, onApiKey, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose } = props;
+  const { apiKey, onApiKey, remember, onRemember, onForget, model, onModel, mode, onMode, runTool, locateTool, getContext, onUndo, onClose } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -256,7 +259,14 @@ export function AgentSidebar(props: Props) {
               </button>
             ))}
           </div>
-          <div className="agent-key-hint">Key 是 Bearer 密钥，不是登录密码；不写 localStorage。真实数据会按需发送到 DeepSeek。</div>
+          <div className="agent-remember-row">
+            <label className="agent-remember">
+              <input type="checkbox" checked={remember} onChange={(e) => onRemember(e.target.checked)} />
+              记住此设备（AES-GCM 加密）
+            </label>
+            <button className="agent-forget" onClick={onForget}>清除已保存</button>
+          </div>
+          <div className="agent-key-hint">Key 是 Bearer 密钥，不是登录密码。勾选后密钥加密保存在本机（密钥在 IndexedDB、密文在 localStorage），不写日志、不进对话历史；公共电脑请取消勾选。真实数据会按需发送到 DeepSeek。</div>
         </div>
       )}
 

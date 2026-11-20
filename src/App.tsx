@@ -26,6 +26,7 @@ import { NativeDataModal } from "./NativeDataModal";
 import { NativeSummaryModal } from "./NativeSummaryModal";
 import { AgentSidebar, type AgentConfirmMode, type AgentContextInfo } from "./AgentSidebar";
 import { MetaPanel } from "./MetaPanel";
+import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
   registerCommand, executeCommand, resolveTarget, resolveColumnIndex, targetA1, targetCells, getAudit,
@@ -1214,6 +1215,9 @@ export default function App() {
   const [showMeta, setShowMeta] = useState(false);
   const agentUndoRef = useRef<(() => void) | null>(null);
   const [agentKey, setAgentKey] = useState("");
+  const [agentRemember, setAgentRemember] = useState(() => {
+    try { return localStorage.getItem("sheetx.agent.remember") !== "0"; } catch { return true; }
+  });
   const [agentModel, setAgentModel] = useState(() => localStorage.getItem("sheetx.agent.model") || "deepseek-flash");
   const [agentMode, setAgentMode] = useState<AgentConfirmMode>(() => {
     const v = localStorage.getItem("sheetx.agent.mode");
@@ -1716,6 +1720,30 @@ export default function App() {
     } catch { /* ignore */ }
   };
 
+  // 启动时恢复加密保存的 API Key（只在这台设备；失败静默）
+  useEffect(() => {
+    let alive = true;
+    loadApiKey().then((k) => { if (alive && k) setAgentKey(k); }).catch(() => { /* ignore */ });
+    return () => { alive = false; };
+  }, []);
+
+  // 记住此设备：加密保存（debounce），取消勾选立即清除
+  useEffect(() => {
+    try { localStorage.setItem("sheetx.agent.remember", agentRemember ? "1" : "0"); } catch { /* ignore */ }
+    if (!agentRemember) return;
+    const text = agentKey.trim();
+    if (!text) return;
+    const t = window.setTimeout(() => { void saveApiKey(text); }, 500);
+    return () => window.clearTimeout(t);
+  }, [agentKey, agentRemember]);
+
+  const updateAgentRemember = useCallback((v: boolean) => {
+    setAgentRemember(v);
+    if (!v) void clearApiKey();
+  }, []);
+
+
+
   useEffect(() => {
     document.body.classList.toggle("agent-open", showAgent);
     document.body.classList.toggle("meta-open", showMeta);
@@ -1734,6 +1762,12 @@ export default function App() {
     window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(""), 2500);
   }, []);
+
+  const forgetAgentKey = useCallback(() => {
+    void clearApiKey();
+    setAgentKey("");
+    showToast("已清除保存的 API Key");
+  }, [showToast]);
 
   const syncDocs = (next: Doc[]) => {
     docsRef.current = next;
@@ -5746,6 +5780,9 @@ export default function App() {
         <AgentSidebar
           apiKey={agentKey}
           onApiKey={setAgentKey}
+          remember={agentRemember}
+          onRemember={updateAgentRemember}
+          onForget={forgetAgentKey}
           model={agentModel}
           onModel={setAgentModel}
           mode={agentMode}
