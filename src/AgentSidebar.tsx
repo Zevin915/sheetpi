@@ -74,23 +74,34 @@ const FAST_RULES: { re: RegExp; label: string; name: string; args: () => any; de
   { re: /^(取消冻结|解除冻结)$/, label: "取消冻结", name: "view_op", args: () => ({ action: "freeze", mode: "none" }) },
 ];
 
-/** 解析 /技能名、@工作表、#表!区域 引用，返回附加说明（不改变原文） */
+/** 解析引用：/技能名、@工作表或工作簿、#表!区域 或 #区域（当前表） */
 function parseRefs(text: string): string[] {
   const refs: string[] = [];
   const skills = loadSkills();
-  const wb = (window as any).__SHEETX__?.api?.getActiveWorkbook?.();
+  const S = (window as any).__SHEETX__;
+  const wb = S?.api?.getActiveWorkbook?.();
   const sheetNames: string[] = (wb?.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
+  const active = String(wb?.getActiveSheet?.()?.getSheetName?.() ?? sheetNames[0] ?? "");
+  const docNames: string[] = (S?.docs?.() ?? []).map((d: any) => String(d.name ?? ""));
   text.replace(/(^|[\s，。])\/([^\s/，。]+)/g, (m, _pre, name) => {
     const sk = skillByName(skills, name);
     if (sk) refs.push(`[引用技能] ${sk.name}${sk.enabled ? "" : "（未启用，仅参考内容）"}`);
     return m;
   });
-  text.replace(/#([^\s!#，。]+)!([A-Za-z]+\d+(?::[A-Za-z]+\d+)?)/g, (m, sh, rg) => {
-    refs.push(`[引用区域] ${sh}!${rg}（只引用位置，不要读整块原始数据）`);
+  text.replace(/#([^\s#，。]+)/g, (m, raw) => {
+    const bang = raw.match(/^([^!]+)!(.+)$/);
+    if (bang) { refs.push(`[引用区域] ${bang[1]}!${bang[2]}（只引用位置，不要读整块原始数据）`); return m; }
+    if (/^[A-Za-z]+\d+(?::[A-Za-z]+\d+)?$/.test(raw) && active) {
+      refs.push(`[引用区域] ${active}!${raw}（只引用位置，不要读整块原始数据）`);
+      return m;
+    }
+    if (sheetNames.includes(raw)) { refs.push(`[引用整表] ${raw}`); return m; }
     return m;
   });
   text.replace(/@([^\s@，。]+)/g, (m, name) => {
-    if (sheetNames.includes(name)) refs.push(`[引用工作表] ${name}`);
+    if (sheetNames.includes(name)) { refs.push(`[引用工作表] ${name}`); return m; }
+    const hit = docNames.find((d) => d === name || d.replace(/\.(xlsx|xls|csv)$/i, "") === name);
+    if (hit) refs.push(`[引用工作簿] ${hit}`);
     return m;
   });
   return refs;
