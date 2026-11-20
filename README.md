@@ -14,7 +14,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，最近完整全量 293 项全绿（含 AI 侧栏 8 项）
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，最近完整全量 294 项全绿（含智能侧栏 9 项）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
 (cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（5 项，另有 ignored 基准）
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
