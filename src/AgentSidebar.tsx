@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AGENT_DESTRUCTIVE, deepseekChatStream, deepseekSummarize, type AgentChatMessage, type AgentContentPart } from "./agent";
+import { AGENT_DESTRUCTIVE, deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type BalanceInfo, type UsageInfo } from "./agent";
+import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
@@ -64,6 +65,9 @@ export function AgentSidebar(props: Props) {
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [compactInfo, setCompactInfo] = useState<{ summaryChars: number; kept: number } | null>(null);
+  const [usageToday, setUsageToday] = useState<UsageRow>(() => getTodayUsage());
+  const [balance, setBalance] = useState<BalanceInfo | null>(null);
+  const [balanceBusy, setBalanceBusy] = useState(false);
   const historyRef = useRef<AgentChatMessage[]>([]);
   const imageRef = useRef<string[]>([]);
   const createdRef = useRef(Date.now());
@@ -177,7 +181,7 @@ export function AgentSidebar(props: Props) {
   }
 
   /** 统一模型调用：真实流式；e2e 可注入 __SHEETX__.agentMock（非流式） */
-  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void): Promise<{ content: string; tool_calls: any[] | null }> {
+  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void): Promise<{ content: string; tool_calls: any[] | null; usage?: UsageInfo }> {
     const mock = (window as any).__SHEETX__?.agentMock;
     if (mock) {
       const res = await mock({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal });
@@ -185,6 +189,7 @@ export function AgentSidebar(props: Props) {
       return {
         content: String(msg.content ?? ""),
         tool_calls: Array.isArray(msg.tool_calls) && msg.tool_calls.length ? msg.tool_calls : null,
+        usage: (res as any)?.usage,
       };
     }
     return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta });
@@ -233,7 +238,7 @@ export function AgentSidebar(props: Props) {
         const streamId = nextId();
         let streamed = "";
         setMessages((prev) => [...prev, { id: streamId, kind: "assistant", text: "" }]);
-        let out: { content: string; tool_calls: any[] | null };
+        let out: { content: string; tool_calls: any[] | null; usage?: UsageInfo };
         try {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
           const manual = buildAiManual(prefsSummary, customInstructions);
@@ -245,6 +250,10 @@ export function AgentSidebar(props: Props) {
         } catch (e) {
           setMessages((prev) => prev.filter((m) => m.id !== streamId));
           throw e;
+        }
+        if (out.usage) {
+          addUsage(model, out.usage);
+          setUsageToday(getTodayUsage());
         }
         logEvent({ type: "ai.response", actor: "ai", action: model, detail: `round=${round}${out.tool_calls ? " tool" : ""}`, ms: Date.now() - reqAt });
         if (out.tool_calls && out.tool_calls.length) {
@@ -300,6 +309,18 @@ export function AgentSidebar(props: Props) {
     } finally {
       setBusy(false);
       abortRef.current = null;
+    }
+  }
+
+  async function refreshBalance() {
+    if (!apiKey.trim()) { setError("未连接：无法查询余额"); return; }
+    setBalanceBusy(true);
+    try {
+      const b = await fetchBalance(apiKey.trim());
+      if (b) setBalance(b);
+      else setError("余额查询失败（Key 无效或网络不可用）");
+    } finally {
+      setBalanceBusy(false);
     }
   }
 
@@ -401,7 +422,9 @@ export function AgentSidebar(props: Props) {
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">
           <div className="agent-name">SheetX 智能 <span className="agent-model-chip">{model}</span></div>
-          <div className="agent-sub">{connected ? "已连接 DeepSeek API" : "未连接 · 设置 → 智能"}</div>
+          <button className="agent-conv-title" onClick={() => setHistoryOpen((v) => !v)} title="切换对话">
+            🗂 {currentTitle} · {connected ? "已连接" : "未连接"}
+          </button>
         </div>
         <div className="agent-head-actions">
           <button className="agent-icon-btn" title="历史对话" onClick={() => setHistoryOpen((v) => !v)}>☰</button>
@@ -528,8 +551,10 @@ export function AgentSidebar(props: Props) {
       </div>
 
       <div className="agent-statusbar">
-        <button className="agent-status-conv" onClick={() => setHistoryOpen((v) => !v)} title={`${conversations.length} 个对话；点击切换`}>
-          🗂 {currentTitle}
+        <span className="agent-status-item" title="今日输入 + 输出 tokens">今日 {formatTokens(usageToday.prompt + usageToday.completion)} tok</span>
+        <span className="agent-status-item" title="今日估算费用（off-peak 价 ×7.2，仅供参考）">{formatCost(usageToday.cost)}</span>
+        <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy} title="点击刷新 DeepSeek 余额">
+          {balance ? `余额 ¥${balance.total}` : "余额 —"}
         </button>
         <div className="agent-status-usage"
           title={`上下文用量：系统提示约 ${usage.sysK}k tokens，历史约 ${usage.histK}k（按 1M 估算）${compactInfo ? `；上次压缩：摘要 ${compactInfo.summaryChars} 字，保留 ${compactInfo.kept} 条` : ""}`}>

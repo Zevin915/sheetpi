@@ -335,13 +335,19 @@ export interface StreamResult {
   tool_calls: any[] | null;
 }
 
+export interface UsageInfo {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_cache_hit_tokens?: number;
+}
+
 export async function deepseekChatStream(opts: {
   apiKey: string;
   model: string;
   messages: AgentChatMessage[];
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
-}): Promise<StreamResult> {
+}): Promise<StreamResult & { usage?: UsageInfo }> {
   const body = {
     model: opts.model,
     messages: [{ role: "system", content: AGENT_SYSTEM_PROMPT }, ...opts.messages],
@@ -349,6 +355,7 @@ export async function deepseekChatStream(opts: {
     tool_choice: "auto",
     temperature: 0.2,
     stream: true,
+    stream_options: { include_usage: true },
   };
   const res = await fetch("https://api.deepseek.com/chat/completions", {
     method: "POST",
@@ -365,6 +372,7 @@ export async function deepseekChatStream(opts: {
   const decoder = new TextDecoder();
   let buffer = "";
   let content = "";
+  let usage: UsageInfo | undefined;
   const calls: any[] = [];
 
   const handleLine = (line: string) => {
@@ -374,6 +382,7 @@ export async function deepseekChatStream(opts: {
     if (!data || data === "[DONE]") return;
     let json: any;
     try { json = JSON.parse(data); } catch { return; }
+    if (json?.usage) usage = json.usage as UsageInfo;
     const delta = json?.choices?.[0]?.delta;
     if (!delta) return;
     if (typeof delta.content === "string" && delta.content) {
@@ -404,7 +413,7 @@ export async function deepseekChatStream(opts: {
   }
   if (buffer) handleLine(buffer);
   const valid = calls.filter((c) => c && c.function?.name);
-  return { content, tool_calls: valid.length ? valid : null };
+  return { content, tool_calls: valid.length ? valid : null, usage };
 }
 
 
@@ -440,4 +449,35 @@ export async function deepseekSummarize(opts: {
   }
   const json = await res.json();
   return String(json?.choices?.[0]?.message?.content ?? "").trim();
+}
+
+
+/** 查询账户余额（DeepSeek /user/balance） */
+export interface BalanceInfo {
+  currency: string;
+  total: string;
+  granted: string;
+  toppedUp: string;
+  available: boolean;
+}
+
+export async function fetchBalance(apiKey: string): Promise<BalanceInfo | null> {
+  try {
+    const res = await fetch("https://api.deepseek.com/user/balance", {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    const info = (json?.balance_infos ?? [])[0];
+    if (!info) return null;
+    return {
+      currency: String(info.currency ?? "CNY"),
+      total: String(info.total_balance ?? "0"),
+      granted: String(info.granted_balance ?? "0"),
+      toppedUp: String(info.topped_up_balance ?? "0"),
+      available: !!json.is_available,
+    };
+  } catch {
+    return null;
+  }
 }

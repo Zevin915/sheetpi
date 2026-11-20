@@ -685,7 +685,7 @@ try:
       const modal = !!document.querySelector('.modal-mask');
       const empty = document.querySelector('.agent-empty-title')?.textContent ?? '';
       const ctxText = document.querySelector('.agent-ctx')?.textContent ?? '';
-      const status = document.querySelector('.agent-sub')?.textContent ?? '';
+      const status = document.querySelector('.agent-conv-title')?.textContent ?? '';
       const connectHint = !!document.querySelector('.agent-empty-connect');
       document.querySelector('button[title="设置"]')?.click();
       await new Promise(r => setTimeout(r, 300));

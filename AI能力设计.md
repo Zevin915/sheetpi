@@ -1076,13 +1076,23 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 前缀缓存只降低重复前缀的计费，不做压缩。
 - 因此压缩必须客户端做；这也是我们保留最近 10 条 + 摘要的原因。
 
-### 25.5 底部状态栏
+### 25.5 头部与底部状态栏
 
-- 左：当前对话标题（点击打开历史抽屉，切换/新建/删除）。
-- 中：上下文用量条（系统提示 + 历史 / 1M；<50% 灰、50–65% 黄、>65% 红；hover 显示 token 分解与上次压缩信息）。
-- 右：手动压缩按钮。
+- 头部：`🗂 当前对话标题 · 已连接/未连接`（点击打开历史抽屉，切换/新建/删除）。
+- 底部状态栏（从左到右）：
+  - 今日 token（输入 + 输出，按天累计，存 `sheetx.ai.usage.v1`）
+  - 今日估算费用（DeepSeek off-peak 价 × 7.2，仅供参考）
+  - 余额（点击查询 `GET /user/balance`；无 Key 显示“—”，不缓存）
+  - 上下文进度条（固定 56px；<50% 灰、50–65% 黄、>65% 红）+ 百分比
+  - 手动压缩按钮
 
-### 25.6 防遗忘
+### 25.6 用量与余额
+
+- `src/usage.ts`：按天累计 prompt/completion/cacheHit tokens 与估算费用；价格表 flash/pro。
+- `fetchBalance`：`GET https://api.deepseek.com/user/balance`（Bearer Key），返回 currency/total/granted/topped_up；点击状态栏余额触发。
+- token 来自流式响应的 `usage`（请求带 `stream_options.include_usage`）；缓存命中数单独计价。
+
+### 25.7 防遗忘
 
 - system 手册每轮请求都会发送（`deepseekChatStream` 固定拼 `[system, ...messages]`）。
 - 每轮 `[环境]` 附带：当前时间（YYYY-MM-DD HH:mm）、规则提醒（先 get_context / 只读元数据 / 写操作确认 / 失败修正一次）。

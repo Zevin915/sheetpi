@@ -2052,3 +2052,14 @@ body.meta-open .nav-ball { right: 432px; }
 .agent-status-compact { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 5px; padding: 1px 7px; font-size: 9.5px; cursor: pointer; }
 .agent-status-compact:hover { border-color: var(--brand); color: var(--brand-strong); }
 .agent-status-compact:disabled { opacity: .45; cursor: default; }
+
+/* 头部会话标题 */
+.agent-conv-title { border: 0; background: transparent; padding: 0; margin-top: 1px; font-size: 10.5px; color: var(--text-3); cursor: pointer; text-align: left; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-conv-title:hover { color: var(--brand-strong); }
+/* 状态栏新布局 */
+.agent-statusbar { gap: 6px; }
+.agent-status-item { font-size: 9.5px; color: var(--text-3); white-space: nowrap; }
+.agent-status-balance { border: 0; background: transparent; color: var(--text-3); font-size: 9.5px; cursor: pointer; padding: 0; white-space: nowrap; }
+.agent-status-balance:hover { color: var(--brand-strong); }
+.agent-status-balance:disabled { opacity: .5; cursor: default; }
+.agent-usage-bar { flex: 0 0 56px; }
