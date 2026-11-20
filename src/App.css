@@ -1938,8 +1938,11 @@ body.meta-open .nav-ball { right: 432px; }
 .meta-ai { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 14px; font-family: ui-monospace, Menlo, monospace; font-size: 10.5px; line-height: 1.6; color: var(--text-2); background: var(--surface-2); }
 .meta-foot { flex: 0 0 auto; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 10px; color: var(--text-3); line-height: 1.5; }
 .meta-empty { padding: 16px 14px; font-size: 11.5px; color: var(--text-3); }
-/* 顶栏“结构”按钮：两字需要自适应宽度，不折行 */
-.icon-btn.meta-btn { width: auto !important; min-width: var(--btn-size, 30px); padding: 0 7px !important; white-space: nowrap; }
+/* 顶栏图标按钮统一 30×30、居中 */
+.icon-btn.meta-btn { width: var(--btn-size, 30px) !important; height: var(--btn-size, 30px); padding: 0 !important; }
+.titlebar .meta-btn svg, .titlebar .help-btn svg { width: 17px; height: 17px; display: block; }
+.titlebar button.meta-btn.on { background: var(--brand-soft); color: var(--brand-strong); }
+
 .agent-remember-row { flex: 1 1 100%; display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: var(--text-2); }
 .agent-remember { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .agent-remember input { accent-color: var(--brand); }
@@ -1950,7 +1953,7 @@ body.meta-open .nav-ball { right: 432px; }
 .ai-avatar { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: #fff; font-weight: 700; line-height: 1; flex: none; box-shadow: 0 2px 8px rgba(16, 20, 28, .18); }
 .ai-avatar-btn { position: relative; width: 30px; height: 30px; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; border-radius: 50%; flex: none; }
 .ai-avatar-btn:hover { background: var(--surface-2); }
-.ai-avatar-dot { position: absolute; right: 2px; bottom: 2px; width: 8px; height: 8px; border-radius: 50%; background: #c3c8d0; border: 1.5px solid var(--surface); }
+.ai-avatar-dot { position: absolute; right: 0; bottom: 0; width: 8px; height: 8px; border-radius: 50%; background: #c3c8d0; border: 1.5px solid var(--surface); }
 .ai-avatar-dot.on { background: #22c55e; }
 .ai-settings { display: flex; flex-direction: column; gap: 4px; }
 .ai-account { display: flex; gap: 10px; align-items: center; }
@@ -1967,3 +1970,24 @@ body.meta-open .nav-ball { right: 432px; }
 .ai-account-actions .btn { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 7px; padding: 5px 10px; font-size: 11px; cursor: pointer; }
 .ai-account-actions .btn:hover { background: var(--surface-2); }
 .ai-account-actions .btn:disabled { opacity: .45; cursor: default; }
+
+/* 顶栏图标按钮统一样式：同尺寸、同粗细、垂直居中、无彩色 */
+.titlebar .icon-btn,
+.titlebar .help-btn,
+.titlebar .minimal-btn,
+.titlebar .settings-gear {
+  width: var(--btn-size, 30px) !important;
+  height: var(--btn-size, 30px) !important;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: var(--radius-s);
+}
+.titlebar .icon-btn > svg {
+  width: calc(var(--icon-size, 19px) - 1px);
+  height: calc(var(--icon-size, 19px) - 1px);
+  stroke-width: 1.7;
+}
+.titlebar .icon-btn.on { background: var(--surface-2); color: var(--text); }

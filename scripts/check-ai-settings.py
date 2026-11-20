@@ -59,21 +59,18 @@ try:
     })()"""))
     shot("prototype/ai-settings.png")
 
-    print("avatar:", ev("""(async () => {
-      document.querySelector('.settings-close')?.click();
-      await new Promise(r => setTimeout(r, 200));
-      document.querySelector('.ai-avatar-btn')?.click();
-      await new Promise(r => setTimeout(r, 300));
-      return { tab: [...document.querySelectorAll('.settings-tab.on')].map(x => x.textContent)[0] ?? null, pane: !!document.querySelector('.ai-settings') };
-    })()"""))
-
-    print("sidebar:", ev("""(async () => {
+    print("topbar:", ev("""(async () => {
       document.querySelector('.settings-close')?.click();
       await new Promise(r => setTimeout(r, 150));
-      document.querySelector('button[aria-label="打开 AI 侧边栏"]')?.click();
-      await new Promise(r => setTimeout(r, 350));
-      return { sub: document.querySelector('.agent-sub')?.textContent, dot: document.querySelector('.ai-avatar-dot')?.className };
+      const q = (sel) => document.querySelector(sel);
+      return {
+        noAvatar: !q('.ai-avatar-btn'),
+        ai: !!q('button[aria-label="打开 AI 侧边栏"]'),
+        meta: !!q('button[aria-label="打开工作簿结构"]'),
+        help: !!q('.help-btn'),
+        gear: !!q('.settings-gear'),
+        sizes: [...document.querySelectorAll('.titlebar .icon-btn')].map(b => [Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height), Math.round(b.getBoundingClientRect().top)]),
+      };
     })()"""))
-    shot("prototype/ai-avatar-head.png")
 finally:
     chrome.terminate()

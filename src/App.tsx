@@ -16,7 +16,7 @@ import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { IconArrowsUpDown } from "@tabler/icons-react";
+import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconLayoutNavbar } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -28,7 +28,7 @@ import { AgentSidebar, type AgentConfirmMode, type AgentContextInfo } from "./Ag
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
-import { AiSettings, AiAvatar } from "./AiSettings";
+import { AiSettings } from "./AiSettings";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
   registerCommand, executeCommand, resolveTarget, resolveColumnIndex, targetA1, targetCells, getAudit,
@@ -4797,24 +4797,21 @@ export default function App() {
         <button className="icon-btn minimal-btn"
           title={uiPrefs.minimal ? "退出极简模式" : "极简模式：只保留工作簿标题，隐藏工具栏与公式栏"}
           onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
-          <Icon name="minimal" />
+          <IconLayoutNavbar size={18} stroke={1.7} />
         </button>
         {isTauri && has("native") && (
           <button className="icon-btn native-btn" title="原生只读窗口（大文件）" onClick={() => void openNativeData()}>原生</button>
         )}
         {has("ai") && (
-          <button className={"icon-btn txt-btn meta-btn" + (showMeta ? " on" : "")} title="工作簿结构（元数据）"
-            aria-label="打开工作簿结构" onClick={() => { setShowMeta((v) => !v); setShowAgent(false); }}><span className="txt-icon">结构</span></button>
+          <button className={"icon-btn meta-btn" + (showMeta ? " on" : "")} title="工作簿结构（元数据）"
+            aria-label="打开工作簿结构" onClick={() => { setShowMeta((v) => !v); setShowAgent(false); }}>
+            <IconDatabase size={17} stroke={1.7} />
+          </button>
         )}
         {has("ai") && (
-          <button className={"icon-btn agent-btn" + (showAgent ? " on" : "")} title="AI 助手（⌘J）"
-            aria-label="打开 AI 侧边栏" onClick={() => { setShowAgent((v) => !v); setShowMeta(false); }}>AI</button>
-        )}
-        {has("ai") && (
-          <button className="ai-avatar-btn" title={agentKey ? `AI 已连接 · ${aiPrefs.nickname}（点击查看偏好）` : "AI 未连接（点击查看偏好）"}
-            aria-label="AI 账号与偏好" onClick={() => { setShowSettings(true); setSettingsTab("ai"); }}>
-            <AiAvatar hue={aiPrefs.avatarHue} name={aiPrefs.nickname} size={26} />
-            <span className={"ai-avatar-dot" + (agentKey ? " on" : "")} />
+          <button className={"icon-btn" + (showAgent ? " on" : "")} title="AI 助手（⌘J）"
+            aria-label="打开 AI 侧边栏" onClick={() => { setShowAgent((v) => !v); setShowMeta(false); }}>
+            <IconRobot size={18} stroke={1.7} />
           </button>
         )}
         <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
@@ -4823,9 +4820,9 @@ export default function App() {
           onClick={() => {
             if (helpMode) { setHelpMode(false); setHelpHover(null); }
             else setShowHelp(true);
-          }}><Icon name="hand" /></button>
+          }}><IconHandStop size={17} stroke={1.7} /></button>
         <button className="icon-btn settings-gear" title="设置" onClick={() => setShowSettings(true)}>
-          <Icon name="gear" />
+          <IconSettings size={18} stroke={1.7} />
         </button>
       </div>
 
