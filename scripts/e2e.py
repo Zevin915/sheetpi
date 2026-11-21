@@ -2393,6 +2393,20 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d15 页面兜底/保存/重命名
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const p = await S.runTask('page-create', { title: '保存页' });
+      await new Promise(r => setTimeout(r, 800));
+      const list = await S.runTask('page-list', {});
+      const open = await S.runTask('page-open', { id: p.id });
+      await new Promise(r => setTimeout(r, 400));
+      const out = { iframe: !!document.querySelector('.page-frame'), title: open.opened, saved: (list.pages || []).some(x => x.title === '保存页') };
+      await S.runTask('page-delete', { id: p.id });
+      return out;
+    })()""")
+    check(r.get("iframe") and r.get("title") == "保存页" and r.get("saved"), f"页面兜底/保存/重命名入口: {r}")
+
     # 15.7d14 页面上下文：当前页面 + page-update
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

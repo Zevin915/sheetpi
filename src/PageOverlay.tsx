@@ -52,13 +52,17 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           <button className="page-btn danger" onClick={onDelete}><IconTrash size={13} stroke={1.8} /> 删除</button>
         </div>
       </div>
-      <iframe
-        ref={frameRef}
-        className="page-frame"
-        title={page.title}
-        sandbox="allow-scripts"
-        srcDoc={page.html}
-      />
+      {String(page.html ?? "").trim() ? (
+        <iframe
+          ref={frameRef}
+          className="page-frame"
+          title={page.title}
+          sandbox="allow-scripts"
+          srcDoc={page.html}
+        />
+      ) : (
+        <div className="page-empty">页面内容为空。让助手生成一个页面，或在上方“导出 HTML”里替换内容。</div>
+      )}
     </div>
   );
 }

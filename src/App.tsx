@@ -4987,10 +4987,11 @@ export default function App() {
       }
       case "animate-list": return { animations: (animationsRef.current[activeKey] ?? []).map((a) => ({ id: a.id, title: a.title, kind: a.kind })) };
       case "page-create": {
-        const pg = createPage(String(p.title ?? "页面"), String(p.html ?? ""));
+        const pg = createPage(String(p.title ?? "页面"), String(p.html ?? "").trim() || BLANK_PAGE_HTML);
         pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
         setPagesVersion((v) => v + 1);
         markUserEdited();
+        void persistSession();
         return { id: pg.id, title: pg.title };
       }
       case "page-list": return { pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })) };
@@ -5004,6 +5005,7 @@ export default function App() {
         hit.updatedAt = Date.now();
         setPagesVersion((v) => v + 1);
         markUserEdited();
+        void persistSession();
         return { id: hit.id, title: hit.title, updated: true };
       }
       case "page-open": {
@@ -5021,6 +5023,7 @@ export default function App() {
         if (activePageId === id) openPage(null);
         setPagesVersion((v) => v + 1);
         markUserEdited();
+        void persistSession();
         return { deleted: id };
       }
       case "animate-delete": {
@@ -7184,6 +7187,16 @@ export default function App() {
                 return list.map((p) => (
                   <div key={p.id} className="page-list-item" onClick={() => { openPage(p.id); setShowPages(false); }}>
                     <span className="page-list-name">{p.title}</span>
+                    <button className="page-list-rename" onClick={(e) => {
+                      e.stopPropagation();
+                      const t = window.prompt("页面标题", p.title);
+                      if (!t || !t.trim()) return;
+                      p.title = t.trim().slice(0, 60);
+                      p.updatedAt = Date.now();
+                      setPagesVersion((v) => v + 1);
+                      markUserEdited();
+                      void persistSession();
+                    }}>改名</button>
                     <button className="page-list-del" onClick={(e) => {
                       e.stopPropagation();
                       pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
