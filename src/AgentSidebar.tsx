@@ -122,6 +122,33 @@ function parseRefs(text: string): string[] {
   return refs;
 }
 
+/** 清洗历史：移除没有完整 tool 结果的 assistant(tool_calls) 与孤立 tool 消息，避免 API 400 */
+function sanitizeToolHistory(msgs: AgentChatMessage[]): AgentChatMessage[] {
+  const out: AgentChatMessage[] = [];
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i];
+    if (m.role === "assistant" && Array.isArray((m as any).tool_calls) && (m as any).tool_calls.length) {
+      const ids: string[] = (m as any).tool_calls.map((c: any) => String(c?.id ?? ""));
+      let j = i + 1;
+      const got = new Set<string>();
+      while (j < msgs.length && msgs[j].role === "tool") {
+        const id = String((msgs[j] as any).tool_call_id ?? "");
+        if (id) got.add(id);
+        j++;
+      }
+      if (ids.length && ids.every((id) => got.has(id))) {
+        out.push(m);
+        for (let k = i + 1; k < j; k++) out.push(msgs[k]);
+      }
+      i = j - 1;
+      continue;
+    }
+    if (m.role === "tool") continue; // 孤立 tool
+    out.push(m);
+  }
+  return out;
+}
+
 function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
   return msgs.map((m) => (Array.isArray(m.content)
     ? { ...m, content: m.content.map((p: any) => (p?.type === "image_url" ? { type: "text", text: "[截图]" } : p)) }
@@ -198,7 +225,6 @@ export function AgentSidebar(props: Props) {
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
-  busyRef.current = busy;
 
   function beep(kind: "done" | "ask") {
     try {
@@ -239,10 +265,22 @@ export function AgentSidebar(props: Props) {
     if (autoRef.current && voiceMode) window.setTimeout(() => startAutoListen(), 350);
   }
 
-  function fallbackSpeak(text: string) {
+  useEffect(() => { busyRef.current = busy; }, [busy]);
+
+  const speakSeqRef = useRef(0);
+
+  function stopSpeaking() {
+    try { audioRef.current?.pause?.(); } catch { /* ignore */ }
+    audioRef.current = null;
+    try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
+    setSpeaking(false);
+    speakingRef.current = false;
+  }
+
+  function fallbackSpeak(text: string, seq: number) {
     try {
       const synth = window.speechSynthesis;
-      if (!synth) { setSpeaking(false); speakingRef.current = false; return; }
+      if (!synth) { if (seq === speakSeqRef.current) { setSpeaking(false); speakingRef.current = false; } return; }
       synth.cancel();
       const u = new SpeechSynthesisUtterance(text.slice(0, 200));
       u.lang = "zh-CN";
@@ -252,13 +290,27 @@ export function AgentSidebar(props: Props) {
       const preferred = voiceName ? voices.find((v) => v.name === voiceName) : null;
       const zh = preferred ?? voices.find((v) => /zh/i.test(v.lang));
       if (zh) u.voice = zh;
-      u.onend = () => { setSpeaking(false); speakingRef.current = false; gatewayRef.current?.setPaused(false); resumeAuto(); };
-      u.onerror = () => { setSpeaking(false); speakingRef.current = false; };
+      u.onend = () => {
+        if (seq !== speakSeqRef.current) return;
+        setSpeaking(false);
+        speakingRef.current = false;
+        gatewayRef.current?.setPaused(false);
+        resumeAuto();
+      };
+      u.onerror = () => {
+        if (seq !== speakSeqRef.current) return;
+        setSpeaking(false);
+        speakingRef.current = false;
+      };
       synth.speak(u);
-    } catch { setSpeaking(false); speakingRef.current = false; }
+    } catch {
+      if (seq === speakSeqRef.current) { setSpeaking(false); speakingRef.current = false; }
+    }
   }
 
   async function speak(text: string) {
+    const seq = ++speakSeqRef.current;
+    stopSpeaking();
     let clean = cleanForSpeech(text);
     // 只念摘要：取前两句，最多 120 字
     const parts = clean.split(/(?<=[。！？!?；;])/).filter((x) => x.trim());
@@ -269,20 +321,34 @@ export function AgentSidebar(props: Props) {
     gatewayRef.current?.setPaused(true);
     speakingRef.current = true;
     setSpeaking(true);
-    try { audioRef.current?.pause?.(); } catch { /* ignore */ }
     if (apiKey.trim()) {
       try {
         const blob = await deepseekTTS({ apiKey: apiKey.trim(), text: clean, voice: ttsVoice ?? "stella" });
+        if (seq !== speakSeqRef.current) return; // 已被更新的播报取代
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audioRef.current = audio;
-        audio.onended = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); gatewayRef.current?.setPaused(false); resumeAuto(); };
-        audio.onerror = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); fallbackSpeak(clean); };
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          if (seq !== speakSeqRef.current) return;
+          setSpeaking(false);
+          speakingRef.current = false;
+          gatewayRef.current?.setPaused(false);
+          resumeAuto();
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          if (seq !== speakSeqRef.current) return;
+          setSpeaking(false);
+          speakingRef.current = false;
+          fallbackSpeak(clean, seq);
+        };
         await audio.play();
         return;
       } catch { /* fallback */ }
     }
-    fallbackSpeak(clean);
+    if (seq !== speakSeqRef.current) return;
+    fallbackSpeak(clean, seq);
   }
 
   // 进入语音模式：播报“我在”
@@ -337,7 +403,7 @@ export function AgentSidebar(props: Props) {
 
   function startWake() {
     if (!voiceSupported) { setError("当前浏览器不支持语音识别"); return; }
-    stopAutoListen();
+    stopOtherVoiceModes("wake");
     try {
       const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       const rec = new SR();
@@ -521,7 +587,7 @@ export function AgentSidebar(props: Props) {
         updatedAt: Date.now(),
         archived: false,
         messages,
-        history: stripImages(historyRef.current),
+        history: stripImages(sanitizeToolHistory(historyRef.current)),
       };
       void putConversation(conv);
       setConversations((prev) => [conv, ...prev.filter((c) => c.id !== convId)]);
@@ -750,8 +816,7 @@ export function AgentSidebar(props: Props) {
     }
     if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key"); return; }
     try {
-      stopAutoListen();
-      stopWake();
+      stopOtherVoiceModes("realtime");
       const gw = new VoiceGatewayClient(apiKey.trim(), model, {
         onAsr: (text) => { void send(text); },
         onError: (msg) => setError(msg),
@@ -766,8 +831,37 @@ export function AgentSidebar(props: Props) {
   }
 
   useEffect(() => {
-    return () => { gatewayRef.current?.stop(); gatewayRef.current = null; };
+    return () => {
+      gatewayRef.current?.stop();
+      gatewayRef.current = null;
+      try { audioRef.current?.pause?.(); } catch { /* ignore */ }
+      try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
+    };
   }, []);
+
+  function stopRecordingSilently() {
+    const m = recMediaRef.current;
+    recMediaRef.current = null;
+    setRecording(false);
+    if (!m) return;
+    try { m.proc.disconnect(); m.stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    try { void m.ctx.close(); } catch { /* ignore */ }
+  }
+
+  function stopOtherVoiceModes(keep: "record" | "realtime" | "wake" | "auto") {
+    if (keep !== "record" && recording) stopRecordingSilently();
+    if (keep !== "realtime" && realtimeOn) {
+      gatewayRef.current?.stop();
+      gatewayRef.current = null;
+      setRealtimeOn(false);
+    }
+    if (keep !== "wake" && wakeMode) {
+      wakeRef.current = false;
+      try { recRef.current?.stop?.(); } catch { /* ignore */ }
+      setWakeMode(false);
+    }
+    if (keep !== "auto") stopAutoListen();
+  }
 
   async function startRecording() {
     if (!apiKey.trim()) {
@@ -779,8 +873,7 @@ export function AgentSidebar(props: Props) {
     setError("");
     setMicInfo("正在请求麦克风权限…");
     try {
-      stopAutoListen();
-      stopWake();
+      stopOtherVoiceModes("record");
       // 打断当前朗读
       try { audioRef.current?.pause?.(); } catch { /* ignore */ }
       try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
@@ -875,7 +968,7 @@ export function AgentSidebar(props: Props) {
 
   async function send(textOverride?: string) {
     const text = (textOverride ?? input).trim();
-    if (!text || busy) return;
+    if (!text || busy || busyRef.current) return;
     if (!textOverride) setInput("");
     const fast = FAST_RULES.find((r) => r.re.test(text));
     if (fast && mode === "ask") {
@@ -902,6 +995,7 @@ export function AgentSidebar(props: Props) {
     setInput("");
     setError("");
     setBusy(true);
+    busyRef.current = true;
     abortRef.current = new AbortController();
     if (autoCompact && historyRef.current.length > 8 && estimateTokens(historyRef.current) > 1_000_000 * (compactPercent / 100)) {
       await compactHistory();
@@ -933,7 +1027,7 @@ export function AgentSidebar(props: Props) {
     const userContent: any = imgs.length
       ? [{ type: "text", text: textContent }, ...imgs.map((url): AgentContentPart => ({ type: "image_url", image_url: { url } }))]
       : textContent;
-    let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: userContent }];
+    let list: AgentChatMessage[] = sanitizeToolHistory([...historyRef.current, { role: "user", content: userContent }]);
     historyRef.current = list;
     try {
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
@@ -1071,6 +1165,7 @@ export function AgentSidebar(props: Props) {
       }
     } finally {
       setBusy(false);
+      busyRef.current = false;
       abortRef.current = null;
     }
   }
@@ -1176,11 +1271,11 @@ export function AgentSidebar(props: Props) {
       if (!summary) throw new Error("摘要为空");
       const finalSummary = summary.slice(0, summaryMaxChars);
       const keep = historyRef.current.slice(-keepCount);
-      historyRef.current = [
+      historyRef.current = sanitizeToolHistory([
         { role: "user", content: `[历史摘要]\n${finalSummary}` },
         { role: "assistant", content: "已压缩历史，继续。" },
         ...keep,
-      ];
+      ]);
       setCompactInfo({ summaryChars: finalSummary.length, kept: keep.length });
       add({ id: nextId(), kind: "status", text: `已压缩历史：摘要 ${finalSummary.length} 字，保留最近 ${keep.length} 条；系统提示词、当前时间已重新注入。` });
       logEvent({ type: "ai.compact", actor: "ai", action: manual ? "手动压缩" : "自动压缩", detail: `chars=${text.length} summary=${finalSummary.length}` });
