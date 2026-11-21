@@ -2393,6 +2393,23 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d16 页面画廊
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const a = await S.runTask('page-create', { title: '画廊A', html: '<!doctype html><html><body>a</body></html>' });
+      const b = await S.runTask('page-create', { title: '画廊B', html: '<!doctype html><html><body>b</body></html>' });
+      await new Promise(r => setTimeout(r, 300));
+      document.querySelector('button[aria-label="打开页面列表"]')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const out = { cards: document.querySelectorAll('.page-card').length, frames: document.querySelectorAll('.page-card-frame').length };
+      document.querySelector('.page-list-actions .page-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      await S.runTask('page-delete', { id: a.id });
+      await S.runTask('page-delete', { id: b.id });
+      return out;
+    })()""")
+    check(int(r.get("cards") or 0) >= 3 and int(r.get("frames") or 0) >= 2, f"页面画廊卡片/缩略图: {r}")
+
     # 15.7d15 页面兜底/保存/重命名
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

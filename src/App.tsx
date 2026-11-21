@@ -18,6 +18,7 @@ import { AnimationOverlay } from "./AnimationOverlay";
 import { createAnim, type AnimSpec } from "./animations";
 import { PageOverlay } from "./PageOverlay";
 import { createPage, BLANK_PAGE_HTML, type PageDoc } from "./pages";
+import { loadPagesForDoc, savePagesForDoc } from "./pageStore";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
@@ -2471,6 +2472,12 @@ export default function App() {
     apply(raw, false);
   };
 
+  const savePagesNow = () => {
+    const name = docsRef.current.find((d) => d.key === activeKey)?.name ?? "";
+    if (name) void savePagesForDoc(name, pagesRef.current[activeKey] ?? []);
+    void persistSession();
+  };
+
   /** 打开页面：自动极简 + 打开智能侧栏；返回表格时恢复之前的极简状态 */
   const openPage = (id: string | null) => {
     if (id) {
@@ -2550,6 +2557,12 @@ export default function App() {
     chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
     animationsRef.current[doc.key] = doc.snapshot?.__animations ?? [];
     pagesRef.current[doc.key] = doc.snapshot?.__pages ?? [];
+    void loadPagesForDoc(doc.name).then((pages) => {
+      if (!(pagesRef.current[doc.key]?.length) && pages.length) {
+        pagesRef.current[doc.key] = pages;
+        setPagesVersion((v) => v + 1);
+      }
+    });
     chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
     imagesRef.current[doc.key] = doc.snapshot?.__images ?? [];
     chartSheetsRef.current[doc.key] = doc.snapshot?.__chartsheets ?? [];
@@ -4991,7 +5004,7 @@ export default function App() {
         pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
         setPagesVersion((v) => v + 1);
         markUserEdited();
-        void persistSession();
+        savePagesNow();
         return { id: pg.id, title: pg.title };
       }
       case "page-list": return { pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })) };
@@ -5005,7 +5018,7 @@ export default function App() {
         hit.updatedAt = Date.now();
         setPagesVersion((v) => v + 1);
         markUserEdited();
-        void persistSession();
+        savePagesNow();
         return { id: hit.id, title: hit.title, updated: true };
       }
       case "page-open": {
@@ -5023,7 +5036,7 @@ export default function App() {
         if (activePageId === id) openPage(null);
         setPagesVersion((v) => v + 1);
         markUserEdited();
-        void persistSession();
+        savePagesNow();
         return { deleted: id };
       }
       case "animate-delete": {
@@ -6288,6 +6301,7 @@ export default function App() {
                 openPage(null);
                 setPagesVersion((v) => v + 1);
                 markUserEdited();
+                savePagesNow();
               }}
             />
           ) : null;
@@ -7165,15 +7179,16 @@ export default function App() {
 
       {showPages && (
         <div className="page-list-overlay" onClick={() => setShowPages(false)}>
-          <div className="page-list-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="page-list-modal page-gallery-modal" onClick={(e) => e.stopPropagation()}>
             <div className="page-list-head">
-              <span>页面（HTML 演示）</span>
+              <span>我的页面</span>
               <div className="page-list-actions">
                 <button className="page-btn" onClick={() => {
                   const pg = createPage("新页面", BLANK_PAGE_HTML);
                   pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
                   setPagesVersion((v) => v + 1);
                   markUserEdited();
+                  savePagesNow();
                   openPage(pg.id);
                   setShowPages(false);
                 }}>新建页面</button>
@@ -7183,29 +7198,55 @@ export default function App() {
             <div className="page-list-body" key={pagesVersion}>
               {(() => {
                 const list = pagesRef.current[activeKey] ?? [];
-                if (!list.length) return <div className="page-list-empty">还没有页面。新建一个，或让助手“做一个太阳系演示页”。</div>;
-                return list.map((p) => (
-                  <div key={p.id} className="page-list-item" onClick={() => { openPage(p.id); setShowPages(false); }}>
-                    <span className="page-list-name">{p.title}</span>
-                    <button className="page-list-rename" onClick={(e) => {
-                      e.stopPropagation();
-                      const t = window.prompt("页面标题", p.title);
-                      if (!t || !t.trim()) return;
-                      p.title = t.trim().slice(0, 60);
-                      p.updatedAt = Date.now();
+                return (
+                  <div className="page-gallery">
+                    {list.map((p) => (
+                      <div key={p.id} className="page-card">
+                        <div className="page-card-preview" onClick={() => { openPage(p.id); setShowPages(false); }}>
+                          {String(p.html ?? "").trim()
+                            ? <iframe className="page-card-frame" title={p.title} sandbox="allow-scripts" srcDoc={p.html} tabIndex={-1} />
+                            : <div className="page-card-empty">空页面</div>}
+                        </div>
+                        <div className="page-card-foot">
+                          <span className="page-card-title" title={p.title}>{p.title}</span>
+                          <span className="page-card-time">{new Date(p.updatedAt).toLocaleDateString("zh-CN")}</span>
+                        </div>
+                        <div className="page-card-actions">
+                          <button className="page-card-btn" onClick={() => { openPage(p.id); setShowPages(false); }}>打开</button>
+                          <button className="page-card-btn" onClick={() => {
+                            const t = window.prompt("页面标题", p.title);
+                            if (!t || !t.trim()) return;
+                            p.title = t.trim().slice(0, 60);
+                            p.updatedAt = Date.now();
+                            setPagesVersion((v) => v + 1);
+                            markUserEdited();
+                            savePagesNow();
+                          }}>改名</button>
+                          <button className="page-card-btn danger" onClick={() => {
+                            if (!window.confirm(`删除页面「${p.title}」？`)) return;
+                            pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
+                            if (activePageId === p.id) setActivePageId(null);
+                            setPagesVersion((v) => v + 1);
+                            markUserEdited();
+                            savePagesNow();
+                          }}>删除</button>
+                        </div>
+                      </div>
+                    ))}
+                    <div className="page-card page-card-new" onClick={() => {
+                      const pg = createPage("新页面", BLANK_PAGE_HTML);
+                      pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
                       setPagesVersion((v) => v + 1);
                       markUserEdited();
-                      void persistSession();
-                    }}>改名</button>
-                    <button className="page-list-del" onClick={(e) => {
-                      e.stopPropagation();
-                      pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
-                      if (activePageId === p.id) setActivePageId(null);
-                      setPagesVersion((v) => v + 1);
-                      markUserEdited();
-                    }}>删除</button>
+                      savePagesNow();
+                      openPage(pg.id);
+                      setShowPages(false);
+                    }}>
+                      <div className="page-card-new-inner"><span>＋</span><span>新建页面</span></div>
+                    </div>
+                    {!list.length && <div className="page-gallery-empty">还没有页面。新建一个，或让助手“做一个太阳系演示页”。</div>}
                   </div>
-                ));
+                );
               })()}
             </div>
           </div>

@@ -1361,7 +1361,8 @@ task(resize, { target: "col", range: "all", size: 60 })
 |---|---|---|
 | 页面数据桥 | 页面 postMessage `sheetx:getSelection` / `sheetx:getRange` → 宿主只读返回 | ✅ |
 | 页面上下文 | `get_context` 返回 pages/activePage；`[环境]` 注入“当前页面”；`page-update` 修改页面 | ✅ |
-| 页面持久化 | 创建/更新/删除后立即 `persistSession`（刷新可恢复）；空 html 用模板兜底；页面列表可改名 | ✅ |
+| 页面持久化 | 单独存 IndexedDB（`sheetx-pages`，按文件名）+ 会话快照双保险；创建/更新/删除即写；空 html 模板兜底 | ✅ |
+| 页面画廊 | 顶栏 ▦ 打开“我的页面”：iframe 缩略图卡片、日期、打开/改名/删除、新建卡片 | ✅ |
 | 页面导出 | PageOverlay「导出 HTML」 | ✅ |
 | 图表样式 | `task(chart-update,{id?,title,legend,dataLabels,palette})` | ✅ |
 | 一键目录 | `task(toc-create)` | ✅ |
