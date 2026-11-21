@@ -9,7 +9,7 @@ import { listConversations, getConversation, putConversation, deleteConversation
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
-import { IconArrowsMinimize, IconTrash } from "@tabler/icons-react";
+import { IconArrowsMinimize, IconTrash, IconScreenshot } from "@tabler/icons-react";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -128,6 +128,10 @@ export function AgentSidebar(props: Props) {
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [pendingAsk, setPendingAsk] = useState<{ question: string; options: string[] } | null>(null);
   const [refChips, setRefChips] = useState<string[]>([]);
+  const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [capturing, setCapturing] = useState(false);
+  const [captureRect, setCaptureRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const captureStartRef = useRef<{ x: number; y: number } | null>(null);
   const [ctx, setCtx] = useState<AgentContextInfo | null>(null);
   const [convId, setConvId] = useState("");
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
@@ -302,6 +306,41 @@ export function AgentSidebar(props: Props) {
     return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta });
   }
 
+  async function doCaptureRect(rect: { x: number; y: number; w: number; h: number }) {
+    try {
+      const { default: html2canvas } = await import("html2canvas");
+      const app = (document.querySelector(".app") as HTMLElement | null) ?? document.body;
+      const bounding = app.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const full = await html2canvas(app, {
+        useCORS: true,
+        scale: dpr,
+        logging: false,
+        backgroundColor: "#ffffff",
+        ignoreElements: (el) => (el as HTMLElement)?.classList?.contains?.("capture-overlay"),
+      });
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(rect.w * dpr));
+      c.height = Math.max(1, Math.round(rect.h * dpr));
+      const sx = Math.max(0, (rect.x - bounding.left) * dpr);
+      const sy = Math.max(0, (rect.y - bounding.top) * dpr);
+      c.getContext("2d")?.drawImage(full, sx, sy, c.width, c.height, 0, 0, c.width, c.height);
+      setPendingImages((prev) => [...prev, c.toDataURL("image/png")]);
+      logEvent({ type: "ai.capture", actor: "user", action: "截图", detail: `${c.width}x${c.height}` });
+    } catch (e: any) {
+      setError(`截图失败：${e?.message ?? e}`);
+    }
+  }
+
+  useEffect(() => {
+    if (!capturing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setCapturing(false); setCaptureRect(null); captureStartRef.current = null; }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [capturing]);
+
   async function send() {
     const text = input.trim();
     if (!text || busy) return;
@@ -353,7 +392,13 @@ export function AgentSidebar(props: Props) {
     })();
     const refs = parseRefs(text);
     const refText = refs.length ? `\n\n${refs.join("\n")}` : "";
-    let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: text + refText + env }];
+    const imgs = pendingImages.slice();
+    if (imgs.length) setPendingImages([]);
+    const textContent = text + refText + env;
+    const userContent: any = imgs.length
+      ? [{ type: "text", text: textContent }, ...imgs.map((url): AgentContentPart => ({ type: "image_url", image_url: { url } }))]
+      : textContent;
+    let list: AgentChatMessage[] = [...historyRef.current, { role: "user", content: userContent }];
     historyRef.current = list;
     try {
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
@@ -738,6 +783,16 @@ export function AgentSidebar(props: Props) {
           {refChips.map((c, i) => <span key={i} className="agent-ref-chip">{c}</span>)}
         </div>
       )}
+      {pendingImages.length > 0 && (
+        <div className="agent-attach-chips">
+          {pendingImages.map((src, i) => (
+            <div key={i} className="agent-attach-item">
+              <img src={src} alt="截图" />
+              <button className="agent-attach-del" title="移除" onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="agent-composer">
         <div className="agent-quick">
           {quick.slice(0, 3).map((q) => (
@@ -753,11 +808,23 @@ export function AgentSidebar(props: Props) {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
             }}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const img = items.find((it) => it.type.startsWith("image/"));
+              if (!img) return;
+              e.preventDefault();
+              const file = img.getAsFile();
+              if (!file) return;
+              const reader = new FileReader();
+              reader.onload = () => setPendingImages((prev) => [...prev, String(reader.result)]);
+              reader.readAsDataURL(file);
+            }}
           />
           <div className="agent-input-row">
             <span className="agent-input-hint">⌘J 聚焦 · 焦点跟随当前工作表</span>
             <span className="grow" />
             <>
+              <button className="agent-btn" title="框选截图（拖拽选择区域）" aria-label="框选截图" onClick={() => { setCapturing(true); setCaptureRect(null); captureStartRef.current = null; }}><IconScreenshot size={14} stroke={1.8} /></button>
               <button className="agent-btn" title="插入当前选区引用（#表!区域）" onClick={() => {
                 try {
                   const c = getContext();
@@ -774,6 +841,30 @@ export function AgentSidebar(props: Props) {
         </div>
       </div>
 
+      {capturing && (
+        <div className="capture-overlay"
+          onMouseDown={(e) => { e.preventDefault(); captureStartRef.current = { x: e.clientX, y: e.clientY }; setCaptureRect({ x: e.clientX, y: e.clientY, w: 0, h: 0 }); }}
+          onMouseMove={(e) => {
+            const st = captureStartRef.current;
+            if (!st) return;
+            const x = Math.min(st.x, e.clientX), y = Math.min(st.y, e.clientY);
+            setCaptureRect({ x, y, w: Math.abs(e.clientX - st.x), h: Math.abs(e.clientY - st.y) });
+          }}
+          onMouseUp={(e) => {
+            const st = captureStartRef.current;
+            captureStartRef.current = null;
+            setCapturing(false);
+            setCaptureRect(null);
+            if (!st) return;
+            const x = Math.min(st.x, e.clientX), y = Math.min(st.y, e.clientY);
+            const w = Math.abs(e.clientX - st.x), h = Math.abs(e.clientY - st.y);
+            if (w > 4 && h > 4) void doCaptureRect({ x, y, w, h });
+          }}
+        >
+          {captureRect && <div className="capture-box" style={{ left: captureRect.x, top: captureRect.y, width: captureRect.w, height: captureRect.h }} />}
+          <div className="capture-hint">拖动鼠标框选截图区域 · Esc 取消</div>
+        </div>
+      )}
       <div className="agent-statusbar">
         <button className={"agent-status-mode " + mode} onClick={() => onMode(mode === "ask" ? "approve" : mode === "approve" ? "auto" : "ask")}
           title="权限模式：问答（只读）/ 审批（写前确认）/ 自主（自动执行）">

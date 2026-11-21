@@ -2393,6 +2393,25 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d20 用户框选截图
+    r = evalexpr("""(async () => {
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      document.querySelector('button[aria-label="框选截图"]')?.click();
+      await new Promise(r => setTimeout(r, 250));
+      return { overlay: !!document.querySelector('.capture-overlay'), btn: !!document.querySelector('button[aria-label="框选截图"]') };
+    })()""")
+    check(r.get("overlay"), f"截图框选覆盖层: {r}")
+    send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": 300, "y": 300, "button": "left", "clickCount": 1})
+    send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 700, "y": 560, "button": "left"})
+    send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": 700, "y": 560, "button": "left", "clickCount": 1})
+    time.sleep(2)
+    r = evalexpr("""(()=>({ items: document.querySelectorAll('.agent-attach-item').length }))()""")
+    check(int(r.get("items") or 0) >= 1, f"用户截图进入对话框: {r}")
+    evalexpr("""(()=>{ document.querySelector('.agent-attach-del')?.click(); document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
+
     # 15.7d19 SQL 查询任务
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

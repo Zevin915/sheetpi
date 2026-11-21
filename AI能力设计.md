@@ -1394,5 +1394,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 | 页面写回 | 页面 `postMessage({type:"sheetx:setRange",range,values})`，宿主 confirm 后写入 | 写回成功 |
 | @对象引用 | `@图表标题`、`@页面标题` → `[引用图表]/[引用页面]` | 解析成功 |
 | 技能版本 | 技能保存时保留最近 8 版，技能中心“回滚上一版” | 逻辑验证 |
+| 用户框选截图 | 对话框截图按钮 → 页面内拖拽框选 → html2canvas 裁剪 → 图片附件（vision） | 拖拽生成 PNG |
+| 粘贴图片 | 输入框粘贴剪贴板图片 → 附件 → vision | 同上 |
 
 e2e 311 全绿。

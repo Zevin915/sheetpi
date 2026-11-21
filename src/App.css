@@ -2213,3 +2213,13 @@ body.meta-open .nav-ball { right: 432px; }
 .page-card-new-inner { display: flex; flex-direction: column; align-items: center; gap: 4px; color: var(--text-3); font-size: 11.5px; }
 .page-card-new-inner span:first-child { font-size: 22px; line-height: 1; }
 .page-gallery-empty { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--text-3); font-size: 11.5px; }
+
+/* 框选截图 */
+.capture-overlay { position: fixed; inset: 0; z-index: 9999; cursor: crosshair; background: rgba(15, 23, 42, .18); }
+.capture-box { position: fixed; border: 2px solid #2563eb; background: rgba(37, 99, 235, .08); pointer-events: none; }
+.capture-hint { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(15, 23, 42, .85); color: #fff; font-size: 11px; padding: 5px 12px; border-radius: 999px; pointer-events: none; }
+/* 用户截图附件 */
+.agent-attach-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 12px 0; }
+.agent-attach-item { position: relative; width: 64px; height: 44px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.agent-attach-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.agent-attach-del { position: absolute; right: 1px; top: 1px; width: 15px; height: 15px; border: 0; border-radius: 4px; background: rgba(15, 23, 42, .65); color: #fff; font-size: 10px; line-height: 15px; cursor: pointer; padding: 0; }

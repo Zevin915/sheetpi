@@ -21,6 +21,7 @@
     "@univerjs/themes": "1.4.0",
     "echarts": "6.1.0",
     "exceljs": "^4.4.0",
+    "html2canvas": "^1.4.1",
     "jszip": "3.10.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
