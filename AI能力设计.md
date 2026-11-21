@@ -1360,6 +1360,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 | 能力 | 任务/入口 | 状态 |
 |---|---|---|
 | 页面数据桥 | 页面 postMessage `sheetx:getSelection` / `sheetx:getRange` → 宿主只读返回 | ✅ |
+| 页面上下文 | `get_context` 返回 pages/activePage；`[环境]` 注入“当前页面”；`page-update` 修改页面 | ✅ |
 | 页面导出 | PageOverlay「导出 HTML」 | ✅ |
 | 图表样式 | `task(chart-update,{id?,title,legend,dataLabels,palette})` | ✅ |
 | 一键目录 | `task(toc-create)` | ✅ |

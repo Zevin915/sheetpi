@@ -49,6 +49,7 @@ export const TASKS: TaskDef[] = [
   { id: "animate-create", label: "创建动画", description: "在工作表上创建参数化动画浮层（不写代码）：kind=sine（正弦曲线，params A/omega/speed）、ellipse（椭圆，a/b/rotate）、orbit（天体轨道，bodies:[{r,speed}]）。用于演示函数与天体运行。", params: "kind=sine|ellipse|orbit title? params? col? row? width? height?", examples: ["演示正弦函数", "演示天体运行"], risk: "write" },
   { id: "page-create", label: "创建页面", description: "创建一个 HTML 页面（与表格并列，iframe 沙箱渲染）。html 必须自包含（内联 CSS/JS，不联网），可写 canvas/requestAnimationFrame；适合任意动画、演示、交互报告。", params: "title html", examples: ["做一个太阳系演示页"], risk: "write" },
   { id: "page-list", label: "列出页面", description: "列出当前文档的 HTML 页面（id/title）。", params: "无", examples: ["有哪些页面"], risk: "read" },
+  { id: "page-update", label: "更新页面", description: "修改已有 HTML 页面的标题或内容（html 自包含，不联网）。用户说“改一下这个页面/换种动画”时用它。", params: "id 必填 html? title?", examples: ["把这个页面改成火星轨道"], risk: "write" },
   { id: "page-open", label: "打开页面", description: "打开指定页面（全区域 iframe 显示）。", params: "id 必填", examples: ["打开太阳系页面"], risk: "read" },
   { id: "page-delete", label: "删除页面", description: "按 id 删除页面（不可撤销）。", params: "id 必填", examples: ["删掉演示页"], risk: "danger" },
   { id: "animate-list", label: "列出动画", description: "列出当前工作簿的动画浮层（id/title/kind）。", params: "无", examples: ["现在有哪些动画"], risk: "read" },

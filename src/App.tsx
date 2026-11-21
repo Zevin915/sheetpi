@@ -1854,8 +1854,10 @@ export default function App() {
     const rows = ir ? ir.endRow - ir.startRow + 1 : sheetMeta?.rows ?? 0;
     const cols = ir ? ir.endColumn - ir.startColumn + 1 : sheetMeta?.cols ?? 0;
     const fields = (sheetMeta?.primary?.columns ?? []).filter((c) => c.name).slice(0, 12).map((c) => c.name as string);
-    return { sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields };
-  }, [activeRange]);
+    const pages = pagesRef.current[activeKey] ?? [];
+    const page = activePageId ? pages.find((p) => p.id === activePageId) ?? null : null;
+    return { sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields, pageTitle: page?.title ?? null, pageCount: pages.length };
+  }, [activeRange, activeKey, activePageId, pagesVersion]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -3028,7 +3030,7 @@ export default function App() {
         api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
-        agentRun: (name: string, args: any) => runAgentTool(name, args),
+        agentRun: (name: string, args: any) => runAgentToolRef.current ? runAgentToolRef.current(name, args) : Promise.reject(new Error("工具层未就绪")),
         runTask: (id: string, params: any) => runTaskRef.current ? runTaskRef.current(id, params) : Promise.reject(new Error("任务层未就绪")),
         meta: (force?: boolean) => {
           const m = getMeta(!!force);
@@ -4452,6 +4454,8 @@ export default function App() {
         usedRange: sm?.primary?.range ?? null,
         headerRow: sm?.primary?.headerRow ?? null,
         columns: (sm?.primary?.columns ?? []).filter((c) => c.name).slice(0, 80).map((c) => ({ letter: c.letter, name: c.name, type: c.type })),
+        pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })),
+        activePage: activePageId ? ((pagesRef.current[activeKey] ?? []).find((p) => p.id === activePageId)?.title ?? null) : null,
         note: hasFields
           ? "当前表字段见 columns；rowFields/values.field 可直接用列名或字母，不用先数第几列；需要样本再用 read_range 读小范围。"
           : "当前表没有可识别字段（空表或无表头）。列出 sheets 里有数据的表（fields>0），请用户指定要操作哪一张；不要自动切表，也不要手工建表搬运数据。",
@@ -4804,6 +4808,7 @@ export default function App() {
   }, [showToast]);
 
   const runTaskRef = useRef<((id: string, p: any) => Promise<any>) | null>(null);
+  const runAgentToolRef = useRef<((name: string, args: any) => Promise<any>) | null>(null);
 
   /** 图表任务：直接构建图表模型并加入当前工作簿（不经过 UI 弹窗） */
   const aiCreateChart = (params: any) => {
@@ -4989,6 +4994,18 @@ export default function App() {
         return { id: pg.id, title: pg.title };
       }
       case "page-list": return { pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })) };
+      case "page-update": {
+        const id = String(p.id ?? "");
+        const list = pagesRef.current[activeKey] ?? [];
+        const hit = list.find((x) => x.id === id);
+        if (!hit) throw new Error(`找不到页面「${id}」`);
+        if (p.title) hit.title = String(p.title);
+        if (p.html) hit.html = String(p.html);
+        hit.updatedAt = Date.now();
+        setPagesVersion((v) => v + 1);
+        markUserEdited();
+        return { id: hit.id, title: hit.title, updated: true };
+      }
       case "page-open": {
         const id = String(p.id ?? "");
         const hit = (pagesRef.current[activeKey] ?? []).find((x) => x.id === id);
@@ -5021,6 +5038,7 @@ export default function App() {
   };
 
   runTaskRef.current = runTask;
+  runAgentToolRef.current = runAgentTool;
 
   const onNew = async () => {
     await captureActive();

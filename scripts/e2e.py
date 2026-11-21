@@ -2393,6 +2393,20 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d14 页面上下文：当前页面 + page-update
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const p = await S.runTask('page-create', { title: '上下文页', html: '<!doctype html><html><body style="background:#111"></body></html>' });
+      await S.runTask('page-open', { id: p.id });
+      await new Promise(r => setTimeout(r, 500));
+      const ctx = await S.agentRun('get_context', {});
+      const upd = await S.runTask('page-update', { id: p.id, title: '上下文页2' });
+      const list = await S.runTask('page-list', {});
+      await S.runTask('page-delete', { id: p.id });
+      return { active: ctx.activePage, pages: (ctx.pages || []).length, title: upd.title, has: (list.pages || []).some(x => x.title === '上下文页2') };
+    })()""")
+    check(r.get("active") == "上下文页" and int(r.get("pages") or 0) >= 1 and r.get("title") == "上下文页2" and r.get("has"), f"页面上下文/page-update: {r}")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64

@@ -20,6 +20,8 @@ export interface AgentContextInfo {
   cols: number;
   metaVersion: number;
   fields: string[];
+  pageTitle?: string | null;
+  pageCount?: number;
 }
 
 interface Props {
@@ -339,9 +341,10 @@ export function AgentSidebar(props: Props) {
         const pad = (n: number) => String(n).padStart(2, "0");
         const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
         const perm = mode === "ask" ? "问答（只读，不能修改）" : mode === "approve" ? "审批（写前会确认）" : "自主（自动执行，不可逆操作确认）";
+        const pageText = c.pageTitle ? `；当前页面=${c.pageTitle}（HTML 页面视图，用户正在看这个页面）` : (c.pageCount ? `；页面数=${c.pageCount}` : "");
         const last = lastTaskRef.current;
         const lastText = last ? `；上一步=${last.task}→${last.sheet ?? "?"}${last.range ? " " + last.range : ""}` : "";
-        return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${lastText}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
+        return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}${pageText}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${lastText}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
     const refs = parseRefs(text);
