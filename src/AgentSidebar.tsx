@@ -439,10 +439,11 @@ export function AgentSidebar(props: Props) {
   useEffect(() => {
     if (!voiceMode || !historyReady) return;
     voiceBaselineReadyRef.current = false;
+    // 给历史加载/渲染留足时间：进入语音后 1.5 秒再记基线，之前一律不朗读
     const t = window.setTimeout(() => {
       voiceBaselineRef.current = Math.max(0, ...messages.map((m) => Number(m.id) || 0));
       voiceBaselineReadyRef.current = true;
-    }, 300);
+    }, 1500);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceMode, historyReady]);
