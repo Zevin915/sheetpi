@@ -2422,6 +2422,21 @@ try:
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
 
+    # 15.7d30 录音识别无 Key 提示
+    r = evalexpr("""(async () => {
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const btn = [...document.querySelectorAll('.voice-actions .voice-btn')].find(b => b.textContent.includes('录音识别'));
+      btn?.click();
+      await new Promise(r => setTimeout(r, 800));
+      const need = [...document.querySelectorAll('.voice-need')].map(x => x.textContent).join(' ');
+      const out = { needKey: /API Key|未连接/.test(need) };
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()""")
+    check(r.get("needKey"), f"录音识别无 Key 提示: {r}")
+
     # 15.7d29 实时对话（语音网关）入口
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();

@@ -191,6 +191,7 @@ export function AgentSidebar(props: Props) {
   const voiceBaselineReadyRef = useRef(false);
   const [historyReady, setHistoryReady] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [recBusy, setRecBusy] = useState(false);
   const [realtimeOn, setRealtimeOn] = useState(false);
   const [micInfo, setMicInfo] = useState("");
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
@@ -769,7 +770,14 @@ export function AgentSidebar(props: Props) {
   }, []);
 
   async function startRecording() {
-    if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key 才能录音识别"); return; }
+    if (!apiKey.trim()) {
+      setError("需要先在 设置 → 智能 填 API Key 才能录音识别（录音会发到 DeepSeek 转文字）");
+      setMicInfo("未连接：填 Key 后可用录音识别");
+      return;
+    }
+    setRecBusy(true);
+    setError("");
+    setMicInfo("正在请求麦克风权限…");
     try {
       stopAutoListen();
       stopWake();
@@ -786,9 +794,12 @@ export function AgentSidebar(props: Props) {
       proc.connect(ctx.destination);
       recMediaRef.current = { stream, ctx, proc, chunks };
       setRecording(true);
-      setError("");
+      setMicInfo("录音中：再点一次“停止并识别”");
     } catch (e: any) {
       setError(mediaErrorText(e));
+      setMicInfo("");
+    } finally {
+      setRecBusy(false);
     }
   }
 
@@ -1249,8 +1260,9 @@ export function AgentSidebar(props: Props) {
               实时对话：{realtimeOn ? "开" : "关"}
             </button>
             <button className="voice-btn" onClick={() => void checkMic()}>检测麦克风</button>
-            <button className={"voice-btn" + (recording ? " ok" : "")} onClick={() => (recording ? void stopRecording() : void startRecording())}>
-              {recording ? "停止并识别" : "录音识别"}
+            <button className={"voice-btn" + (recording ? " ok" : "")} disabled={recBusy}
+              onClick={() => (recording ? void stopRecording() : void startRecording())}>
+              {recBusy ? "请求麦克风…" : recording ? "停止并识别" : "录音识别"}
             </button>
             <button className={"voice-btn" + (autoDialog ? " ok" : "")} onClick={() => setAutoDialog((v) => !v)}>
               自动对话：{autoDialog ? "开" : "关"}
