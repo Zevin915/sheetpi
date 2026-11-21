@@ -3952,6 +3952,10 @@ export default function App() {
         if (hit.key !== activeKeyRef.current) await switchDoc(hit.key);
         return { switched: hit.name };
       }
+      if (action === "new") {
+        onNewRef.current?.();
+        return { created: true };
+      }
       if (action === "close") {
         const key = activeKeyRef.current;
         const nm = docsRef.current.find((d) => d.key === key)?.name ?? "";
@@ -4442,6 +4446,10 @@ export default function App() {
       if (action === "new") { onNewRef.current?.(); return { ok: true, action }; }
       if (action === "save") { await cmdFxRef.current.doSave(); return { saved: true }; }
       if (action === "save-as") { await cmdFxRef.current.onSaveAs(); return { ok: true, action }; }
+      if (action === "new") {
+        onNewRef.current?.();
+        return { created: true };
+      }
       if (action === "close") {
         const key = activeKeyRef.current;
         await closeDoc(key);
@@ -5018,6 +5026,7 @@ export default function App() {
     switch (taskId) {
       case "find": return runAgentTool("data_op", { action: "find", sheet: p.sheet, range: p.range, query: p.query });
       case "switch-sheet": return runAgentTool("sheet_op", { action: "activate", name: p.name });
+      case "new-workbook": { onNewRef.current?.(); return { created: true }; }
       case "switch-workbook": return runAgentTool("workbook_op", { action: "switch", name: p.name });
       case "formula-evaluate": return runAgentTool("formula_op", { action: "evaluate", formula: p.formula, sheet: p.sheet });
       case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", purpose: p.purpose });
@@ -7180,6 +7189,11 @@ export default function App() {
           voiceMode={!showAgent && showVoice}
           onSwitchMode={(voice: boolean) => { setShowVoice(voice); setShowAgent(!voice); }}
           onStatus={setVoiceStatus}
+          wakeWord={aiPrefs.wakeWord}
+          voiceName={aiPrefs.voiceName}
+          voiceRate={aiPrefs.voiceRate}
+          voicePitch={aiPrefs.voicePitch}
+          ttsVoice={aiPrefs.ttsVoice}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
           mode={aiPrefs.permissionMode}

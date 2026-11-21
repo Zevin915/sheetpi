@@ -966,10 +966,28 @@ export function AgentSidebar(props: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [capturing]);
 
+  function handleVoiceCommand(text: string): boolean {
+    const t = text.trim().replace(/[。！!.？?，,、；;：:\s]/g, "");
+    if (!t) return false;
+    const noRe = /(取消|拒绝|不要|不用|停止|算了|否|别执行|退回)/;
+    const yesRe = /(确认|确定|执行|同意|可以|好的|好|是的|继续|开始|没问题|干吧)/;
+    if (pending) {
+      if (noRe.test(t)) { void answer(false); return true; }
+      if (yesRe.test(t)) { void answer(true); return true; }
+      return false;
+    }
+    if (pendingAsk) {
+      const opt = pendingAsk.options.find((o) => t === o || t.includes(o));
+      if (opt) { void answerAsk(opt); return true; }
+    }
+    return false;
+  }
+
   async function send(textOverride?: string) {
     const text = (textOverride ?? input).trim();
     if (!text || busy || busyRef.current) return;
     if (!textOverride) setInput("");
+    if (handleVoiceCommand(text)) return;
     const fast = FAST_RULES.find((r) => r.re.test(text));
     if (fast && mode === "ask") {
       add({ id: nextId(), kind: "user", text });
@@ -1319,7 +1337,7 @@ export function AgentSidebar(props: Props) {
             {listening && <span className="voice-listening">聆听中…</span>}
           </div>
           <div className="voice-last">
-            {pending ? "需要你确认一个操作" : pendingAsk ? pendingAsk.question : (lastAssistant?.text || "说点什么，例如“描述统计当前表”")}
+            {pending ? "需要你确认：「确认」或「取消」说一声，也可以点按钮" : pendingAsk ? `${pendingAsk.question}（可以直接说选项）` : (lastAssistant?.text || "说点什么，例如“描述统计当前表”")}
           </div>
           {pending && (
             <div className="voice-confirm">

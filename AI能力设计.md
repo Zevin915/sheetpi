@@ -1397,6 +1397,8 @@ task(resize, { target: "col", range: "all", size: 60 })
 | 用户框选截图 | 对话框截图按钮 → 页面内拖拽框选 → html2canvas 裁剪 → 图片附件（vision） | 拖拽生成 PNG |
 | 粘贴图片 | 输入框粘贴剪贴板图片 → 附件 → vision | 同上 |
 | 上传附件 | 回形针按钮：txt/md/csv/json/tsv/log → 拼进消息；图片 → vision；8MB 上限；其他类型提示 | 附件内容进入消息 |
+| 新建/切换工作簿 | `task(new-workbook)`、`task(switch-workbook,{name})`；UI 有 ＋ / Cmd+N / 标签切换 | e2e |
+| 语音确认 | 说“确认/执行/可以/好”执行，“取消/拒绝/不要/停止”取消；ask_user 选项可直接说 | 逻辑 |
 
 e2e 311 全绿。
 

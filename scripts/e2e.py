@@ -2422,6 +2422,21 @@ try:
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
 
+    # 15.7d31 新建/切换工作簿（AI 任务）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const before = document.querySelectorAll('.doc-tab').length;
+      await S.runTask('new-workbook');
+      await new Promise(r => setTimeout(r, 600));
+      const after = document.querySelectorAll('.doc-tab').length;
+      const docs = S.docs();
+      const firstName = docs[0]?.name;
+      await S.runTask('switch-workbook', { name: firstName });
+      await new Promise(r => setTimeout(r, 600));
+      return { before, after, docs: docs.length, firstName };
+    })()""")
+    check(int(r.get("after") or 0) > int(r.get("before") or 0) and int(r.get("docs") or 0) >= 2, f"新建工作簿: {r}")
+
     # 15.7d30 录音识别无 Key 提示
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();

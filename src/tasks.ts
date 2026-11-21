@@ -19,6 +19,7 @@ export const TASKS: TaskDef[] = [
   // 只读
   { id: "find", label: "查找", description: "在区域中查关键词，返回命中位置。", params: "query 必填；sheet? range?", examples: ["查找“上海”"], risk: "read" },
   { id: "switch-sheet", label: "切换工作表", description: "切换到指定工作表并激活。", params: "name 必填", examples: ["切到汇总表"], risk: "read" },
+  { id: "new-workbook", label: "新建工作簿", description: "新建一个空白工作簿标签（与点“＋”相同）。", params: "无", examples: ["新建一个工作簿"], risk: "write" },
   { id: "switch-workbook", label: "切换工作簿", description: "切换到已打开的工作簿标签。", params: "name 必填", examples: ["切到 test.xlsx"], risk: "read" },
   { id: "formula-evaluate", label: "公式验证", description: "在空白格临时计算公式并返回结果（用完清除），用于核对统计。", params: "formula 必填（以 = 开头）sheet?", examples: ["核对金额合计 =SUM(E2:E100)"], risk: "read" },
   { id: "screenshot", label: "截图检查", description: "截取表格视口或图表，返回图片供检查样式/颜色/遮挡。", params: "target=viewport|chart", examples: ["看下表头颜色"], risk: "read" },
