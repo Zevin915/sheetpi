@@ -1374,3 +1374,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 - 页面数据桥只读（不写回），页面需自行 `parent.postMessage({type:"sheetx:getSelection"})`；宿主回复 `sheetx:selection`。
 - 粘贴 Excel 区域坐标识别未做（剪贴板无标准坐标），当前用 `#表!区域` 文本或「引用选区」。
 - e2e 305 全绿。
+
+## 36. 待做功能
+
+完整清单见《待做功能清单.md》（按表格操作/页面动画/引用技能/图表导出/交互撤销/平台分类，含优先级建议）。
