@@ -24,7 +24,7 @@ import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
-import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard } from "@tabler/icons-react";
+import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -1251,6 +1251,12 @@ export default function App() {
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showSkills, setShowSkills] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
+
+  useEffect(() => {
+    document.body.classList.toggle("voice-open", showVoice);
+    return () => { document.body.classList.remove("voice-open"); };
+  }, [showVoice]);
   const [skills, setSkills] = useState<Skill[]>(() => loadSkills());
   const [showHelp, setShowHelp] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
@@ -6124,7 +6130,7 @@ export default function App() {
         )}
         {has("ai") && (
           <button className={"icon-btn" + (showAgent ? " on" : "")} title="智能助手（⌘J）"
-            aria-label="打开智能侧边栏" onClick={() => { logFeature(showAgent ? "ai.close" : "ai.open"); setShowAgent((v) => !v); setShowMeta(false); }}>
+            aria-label="打开智能侧边栏" onClick={() => { logFeature(showAgent ? "ai.close" : "ai.open"); setShowVoice(false); setShowAgent((v) => !v); setShowMeta(false); }}>
             <IconRobot size={18} stroke={1.7} />
           </button>
         )}
@@ -7164,13 +7170,15 @@ export default function App() {
           }}
         />
       )}
-      {showAgent && (
+      {(showAgent || showVoice) && (
         <AgentSidebar
           apiKey={agentKey}
           prefsSummary={prefsPrompt(aiPrefs)}
           customInstructions={aiPrefs.customInstructions}
           connected={!!agentKey}
-          onOpenSettings={() => { setShowAgent(false); setShowSettings(true); setSettingsTab("ai"); }}
+          voiceMode={!showAgent && showVoice}
+          onSwitchMode={(voice: boolean) => { setShowVoice(voice); setShowAgent(!voice); }}
+          onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
           mode={aiPrefs.permissionMode}
           onMode={(m) => updateAiPrefs({ permissionMode: m })}
@@ -7198,8 +7206,16 @@ export default function App() {
           }}
           getContext={agentContextInfo}
           onUndo={agentUndo}
-          onClose={() => setShowAgent(false)}
+          onClose={() => { setShowAgent(false); setShowVoice(false); }}
         />
+      )}
+
+      {!showVoice && (
+        <button className="siri-orb" title="语音助手" aria-label="打开语音助手"
+          onClick={() => { setShowAgent(false); setShowVoice(true); }}>
+          <span className="siri-orb-ring" />
+          <IconMicrophone size={20} stroke={1.8} />
+        </button>
       )}
 
       {dataQuery && (

@@ -34,6 +34,8 @@ interface Props {
   model: string;
   mode: PermissionMode;
   onMode: (m: PermissionMode) => void;
+  voiceMode?: boolean;
+  onSwitchMode?: (voice: boolean) => void;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -120,7 +122,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
+  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -163,6 +165,90 @@ export function AgentSidebar(props: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const nextId = () => seqRef.current++;
+
+  const voiceSupported = typeof window !== "undefined" && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  const [listening, setListening] = useState(false);
+  const [voiceText, setVoiceText] = useState("");
+  const recRef = useRef<any>(null);
+  const lastSpokenRef = useRef("");
+
+  function beep(kind: "done" | "ask") {
+    try {
+      const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.type = "sine";
+      o.frequency.value = kind === "ask" ? 880 : 660;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
+      o.start();
+      o.stop(ctx.currentTime + 0.2);
+    } catch { /* ignore */ }
+  }
+
+  function speak(text: string) {
+    try {
+      if (!window.speechSynthesis || !text) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text.slice(0, 160));
+      u.lang = "zh-CN";
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    } catch { /* ignore */ }
+  }
+
+  function toggleVoiceListening() {
+    if (!voiceSupported) { setError("当前浏览器不支持语音识别，请用键盘输入"); return; }
+    if (listening) { recRef.current?.stop?.(); return; }
+    try {
+      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const rec = new SR();
+      rec.lang = "zh-CN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.onresult = (e: any) => {
+        let finalText = "";
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) finalText += r[0].transcript;
+          else interim += r[0].transcript;
+        }
+        if (interim) setVoiceText(interim);
+        if (finalText) {
+          setVoiceText("");
+          rec.stop?.();
+          void send(finalText);
+        }
+      };
+      rec.onerror = (e: any) => { setError(`语音识别失败：${e?.error ?? ""}`); setListening(false); };
+      rec.onend = () => setListening(false);
+      recRef.current = rec;
+      rec.start();
+      setListening(true);
+    } catch (e: any) {
+      setError(`语音识别不可用：${e?.message ?? e}`);
+      setListening(false);
+    }
+  }
+
+  useEffect(() => {
+    if (voiceMode && (pending || pendingAsk)) beep("ask");
+  }, [pending, pendingAsk, voiceMode]);
+
+  useEffect(() => {
+    if (!voiceMode) return;
+    const last = [...messages].reverse().find((m) => m.kind === "assistant") as any;
+    if (last?.text && !busy && last.text !== lastSpokenRef.current) {
+      lastSpokenRef.current = last.text;
+      beep("done");
+      speak(last.text);
+    }
+  }, [messages, busy, voiceMode]);
 
   const manualText = useMemo(() => buildAiManual(prefsSummary, customInstructions), [prefsSummary, customInstructions]);
   const usage = useMemo(() => {
@@ -341,9 +427,10 @@ export function AgentSidebar(props: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [capturing]);
 
-  async function send() {
-    const text = input.trim();
+  async function send(textOverride?: string) {
+    const text = (textOverride ?? input).trim();
     if (!text || busy) return;
+    if (!textOverride) setInput("");
     const fast = FAST_RULES.find((r) => r.re.test(text));
     if (fast && mode === "ask") {
       add({ id: nextId(), kind: "user", text });
@@ -659,6 +746,60 @@ export function AgentSidebar(props: Props) {
     { label: "说明结构", text: "说明当前工作表的结构、字段类型和数据质量，不要修改。" },
     { label: "降序排序", text: "把当前选区按第一列降序排序。" },
   ];
+
+  if (voiceMode) {
+    const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant" && m.text.trim()) as any;
+    const dotClass = busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
+    return (
+      <div className="voice-assistant" aria-label="语音助手">
+        <div className="voice-panel">
+          <div className="voice-head">
+            <span className="voice-title">SheetX 语音</span>
+            <div className="voice-head-actions">
+              <button className="voice-icon-btn" title="展开侧栏" onClick={() => onSwitchMode?.(false)}>☰</button>
+              <button className="voice-icon-btn" title="关闭" onClick={onClose}>×</button>
+            </div>
+          </div>
+          <div className="voice-status">
+            <span className={"voice-dot " + dotClass} />
+            <span>{busy ? "工作中" : (pending || pendingAsk) ? "等待确认" : "空闲"}</span>
+            {listening && <span className="voice-listening">聆听中…</span>}
+          </div>
+          <div className="voice-last">
+            {pending ? "需要你确认一个操作" : pendingAsk ? pendingAsk.question : (lastAssistant?.text || "说点什么，例如“描述统计当前表”")}
+          </div>
+          {pending && (
+            <div className="voice-confirm">
+              <button className="voice-btn ok" onClick={() => answer(true)}>执行</button>
+              <button className="voice-btn" onClick={() => answer(false)}>取消</button>
+            </div>
+          )}
+          {pendingAsk && (
+            <div className="voice-ask">
+              {pendingAsk.options.map((o) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{o}</button>)}
+            </div>
+          )}
+          <div className="voice-input-row">
+            <input
+              value={voiceText}
+              placeholder={listening ? "正在听…" : "语音或键盘输入"}
+              onChange={(e) => setVoiceText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  const t = voiceText.trim();
+                  setVoiceText("");
+                  if (t) void send(t);
+                }
+              }}
+            />
+            <button className="voice-mic" title="语音输入" onClick={toggleVoiceListening}>{listening ? "■" : "🎤"}</button>
+          </div>
+          <div className="voice-hint">{voiceSupported ? "绿色空闲 · 红色工作 · 蓝色等待确认" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <aside className="agent-sidebar" aria-label="智能助手">

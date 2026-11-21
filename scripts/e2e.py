@@ -2393,6 +2393,24 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d21 语音助手面板（与侧栏互斥）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      S.agentMock = async () => ({ choices: [{ message: { role: 'assistant', content: '语音回复' } }] });
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const out = { panel: !!document.querySelector('.voice-panel'), sidebar: !!document.querySelector('.agent-sidebar') };
+      document.querySelector('.voice-head-actions .voice-icon-btn')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      out.sidebarAfter = !!document.querySelector('.agent-sidebar');
+      out.panelAfter = !!document.querySelector('.voice-panel');
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()""")
+    check(r.get("panel") and not r.get("sidebar") and r.get("sidebarAfter") and not r.get("panelAfter"), f"语音助手互斥切换: {r}")
+
     # 15.7d20 用户框选截图
     r = evalexpr("""(async () => {
       if (!document.querySelector('.agent-sidebar')) {

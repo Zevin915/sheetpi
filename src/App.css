@@ -2223,3 +2223,43 @@ body.meta-open .nav-ball { right: 432px; }
 .agent-attach-item { position: relative; width: 64px; height: 44px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface-2); }
 .agent-attach-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .agent-attach-del { position: absolute; right: 1px; top: 1px; width: 15px; height: 15px; border: 0; border-radius: 4px; background: rgba(15, 23, 42, .65); color: #fff; font-size: 10px; line-height: 15px; cursor: pointer; padding: 0; }
+
+/* Siri 风格语音助手入口 */
+.siri-orb { position: fixed; right: 22px; bottom: 22px; z-index: 70; width: 54px; height: 54px; border: 0; border-radius: 50%; cursor: pointer;
+  background: radial-gradient(circle at 30% 28%, #7dd3fc 0%, #3b82f6 42%, #6d28d9 100%);
+  color: #fff; display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 8px 26px rgba(59, 130, 246, .45); transition: transform .15s, box-shadow .15s; }
+.siri-orb:hover { transform: scale(1.06); box-shadow: 0 10px 30px rgba(59, 130, 246, .55); }
+.siri-orb-ring { position: absolute; inset: -5px; border-radius: 50%; border: 2px solid rgba(125, 211, 252, .55); animation: siri-pulse 2.4s ease-out infinite; }
+@keyframes siri-pulse { 0% { transform: scale(.9); opacity: .8; } 70% { transform: scale(1.25); opacity: 0; } 100% { opacity: 0; } }
+
+/* 语音面板 */
+.voice-assistant { position: fixed; right: 20px; bottom: 20px; z-index: 80; width: min(380px, calc(100vw - 32px)); }
+.voice-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 50px rgba(15, 23, 42, .28); display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.voice-head { display: flex; align-items: center; justify-content: space-between; }
+.voice-title { font-size: 13px; font-weight: 650; color: var(--text); }
+.voice-head-actions { display: flex; gap: 4px; }
+.voice-icon-btn { border: 0; background: transparent; color: var(--text-3); font-size: 14px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.voice-icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.voice-status { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-2); }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .18); }
+.voice-dot.working { background: #ef4444; box-shadow: 0 0 0 0 rgba(239, 68, 68, .5); animation: voice-blink 1s infinite; }
+.voice-dot.asking { background: #3b82f6; box-shadow: 0 0 0 0 rgba(59, 130, 246, .5); animation: voice-blink 1.4s infinite; }
+@keyframes voice-blink { 0% { box-shadow: 0 0 0 0 currentColor; } 70% { box-shadow: 0 0 0 7px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.voice-listening { margin-left: auto; color: var(--text-3); font-size: 10.5px; }
+.voice-last { min-height: 58px; max-height: 150px; overflow-y: auto; background: var(--surface-2); border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; }
+.voice-confirm, .voice-ask { display: flex; flex-direction: column; gap: 6px; }
+.voice-confirm { flex-direction: row; }
+.voice-btn { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 6px 9px; font-size: 11.5px; color: var(--text-2); cursor: pointer; text-align: left; }
+.voice-btn:hover { border-color: var(--brand); color: var(--brand-strong); }
+.voice-btn.ok { background: var(--brand); border-color: var(--brand); color: #fff; }
+.voice-input-row { display: flex; gap: 6px; }
+.voice-input-row input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 9px; padding: 7px 9px; font-size: 12px; background: var(--surface); color: var(--text); }
+.voice-mic { border: 0; width: 44px; border-radius: 10px; background: var(--brand); color: #fff; font-size: 16px; cursor: pointer; }
+.voice-mic:hover { filter: brightness(1.05); }
+.voice-hint { font-size: 10px; color: var(--text-3); text-align: center; }
+
+/* 语音模式：隐藏方向球，避免遮挡 */
+body.voice-open .nav-dock,
+body.voice-open .nav-ball.big { display: none; }
+.voice-assistant { bottom: 84px; }
