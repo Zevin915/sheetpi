@@ -2263,3 +2263,11 @@ body.meta-open .nav-ball { right: 432px; }
 body.voice-open .nav-dock,
 body.voice-open .nav-ball.big { display: none; }
 .voice-assistant { bottom: 84px; }
+
+/* @ # / 输入补全 */
+.agent-suggest { position: fixed; right: 20px; bottom: 116px; width: 352px; z-index: 60; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 23, 42, .18); padding: 4px; max-height: 240px; overflow-y: auto; }
+.agent-suggest-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; border-radius: 7px; padding: 6px 8px; font-size: 11.5px; color: var(--text-2); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-suggest-item:hover, .agent-suggest-item.on { background: var(--brand-soft); color: var(--brand-strong); }
+.agent-suggest-hint { padding: 4px 8px 2px; font-size: 9.5px; color: var(--text-3); }
+
+.agent-composer { position: relative; }

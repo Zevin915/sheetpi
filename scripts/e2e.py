@@ -2393,6 +2393,27 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d22 @#/ 输入补全
+    r = evalexpr("""(async () => {
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      const type = (v) => { setter.call(ta, v); ta.dispatchEvent(new Event('input', { bubbles: true })); };
+      type('@'); await new Promise(r => setTimeout(r, 250));
+      const at = document.querySelectorAll('.agent-suggest-item').length;
+      type('/'); await new Promise(r => setTimeout(r, 250));
+      const slash = document.querySelectorAll('.agent-suggest-item').length;
+      type('#'); await new Promise(r => setTimeout(r, 250));
+      const hash = document.querySelectorAll('.agent-suggest-item').length;
+      setter.call(ta, ''); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      return { at, slash, hash };
+    })()""")
+    check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
+    evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
+
     # 15.7d21 语音助手面板（与侧栏互斥）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

@@ -130,6 +130,7 @@ export function AgentSidebar(props: Props) {
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [pendingAsk, setPendingAsk] = useState<{ question: string; options: string[] } | null>(null);
   const [refChips, setRefChips] = useState<string[]>([]);
+  const [suggest, setSuggest] = useState<{ kind: "@" | "#" | "/"; start: number; query: string; items: { label: string; insert: string }[]; index: number } | null>(null);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [capturing, setCapturing] = useState(false);
   const [captureRect, setCaptureRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -390,6 +391,58 @@ export function AgentSidebar(props: Props) {
       };
     }
     return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta });
+  }
+
+  function updateSuggest(value: string, pos: number) {
+    const before = value.slice(0, pos);
+    const m = before.match(/([@#/])([^\s@#/]*)$/);
+    if (!m) { setSuggest(null); return; }
+    const kind = m[1] as "@" | "#" | "/";
+    const query = m[2];
+    const start = pos - m[0].length;
+    const S = (window as any).__SHEETX__;
+    const wb = S?.api?.getActiveWorkbook?.();
+    const sheetNames: string[] = (wb?.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
+    const docNames: string[] = (S?.docs?.() ?? []).map((d: any) => String(d.name ?? ""));
+    const chartNames: string[] = (S?.charts?.() ?? []).map((x: any) => String(x.title ?? ""));
+    const pageNames: string[] = (S?.pages?.() ?? []).map((x: any) => String(x.title ?? ""));
+    let items: { label: string; insert: string }[] = [];
+    if (kind === "@") {
+      items = [
+        ...sheetNames.map((n) => ({ label: `工作表 ${n}`, insert: `@${n}` })),
+        ...docNames.map((n) => ({ label: `工作簿 ${n}`, insert: `@${n}` })),
+        ...chartNames.map((n) => ({ label: `图表 ${n}`, insert: `@${n}` })),
+        ...pageNames.map((n) => ({ label: `页面 ${n}`, insert: `@${n}` })),
+      ];
+    } else if (kind === "#") {
+      try {
+        const c = getContext();
+        items = [{ label: `当前选区 ${c.sheetName}!${c.range}`, insert: `#${c.sheetName}!${c.range}` }];
+      } catch { items = []; }
+      items.push(...sheetNames.map((n) => ({ label: `整表 ${n}`, insert: `#${n}` })));
+    } else {
+      items = loadSkills().map((sk) => ({ label: sk.enabled ? `技能 ${sk.name}` : `技能 ${sk.name}（未启用）`, insert: `/${sk.name}` }));
+    }
+    const q = query.toLowerCase();
+    const filtered = items.filter((i) => !q || i.label.toLowerCase().includes(q) || i.insert.toLowerCase().includes(q));
+    if (!filtered.length) { setSuggest(null); return; }
+    setSuggest({ kind, start, query, items: filtered, index: 0 });
+  }
+
+  function applySuggest(item: { label: string; insert: string }) {
+    if (!suggest) return;
+    const el = inputRef.current;
+    const pos = el?.selectionStart ?? input.length;
+    const next = input.slice(0, suggest.start) + item.insert + input.slice(pos);
+    setInput(next);
+    setSuggest(null);
+    requestAnimationFrame(() => {
+      if (el) {
+        const p = suggest.start + item.insert.length;
+        el.focus();
+        el.setSelectionRange(p, p);
+      }
+    });
   }
 
   async function doCaptureRect(rect: { x: number; y: number; w: number; h: number }) {
@@ -919,6 +972,15 @@ export function AgentSidebar(props: Props) {
 
       {error && <div className="agent-error">{error}</div>}
 
+      {suggest && (
+        <div className="agent-suggest">
+          {suggest.items.slice(0, 8).map((it, i) => (
+            <button key={it.insert + i} className={"agent-suggest-item" + (i === suggest.index ? " on" : "")}
+              onMouseDown={(e) => { e.preventDefault(); applySuggest(it); }}>{it.label}</button>
+          ))}
+          <div className="agent-suggest-hint">↑↓ 选择 · Enter 插入 · Esc 关闭</div>
+        </div>
+      )}
       {refChips.length > 0 && (
         <div className="agent-ref-chips">
           {refChips.map((c, i) => <span key={i} className="agent-ref-chip">{c}</span>)}
@@ -944,9 +1006,20 @@ export function AgentSidebar(props: Props) {
           <textarea
             ref={inputRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="告诉智能助手要做什么；Enter 发送，Shift+Enter 换行"
+            onChange={(e) => {
+              setInput(e.target.value);
+              try { setRefChips(parseRefs(e.target.value)); } catch { setRefChips([]); }
+              updateSuggest(e.target.value, e.target.selectionStart ?? e.target.value.length);
+            }}
+            onBlur={() => window.setTimeout(() => setSuggest(null), 120)}
+            placeholder="做什么？/ 引用技能，@ 工作表/工作簿，# 引用区域"
             onKeyDown={(e) => {
+              if (suggest) {
+                if (e.key === "ArrowDown") { e.preventDefault(); setSuggest((s2) => (s2 ? { ...s2, index: Math.min(s2.items.length - 1, s2.index + 1) } : s2)); return; }
+                if (e.key === "ArrowUp") { e.preventDefault(); setSuggest((s2) => (s2 ? { ...s2, index: Math.max(0, s2.index - 1) } : s2)); return; }
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); applySuggest(suggest.items[suggest.index]); return; }
+                if (e.key === "Escape") { e.preventDefault(); setSuggest(null); return; }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
             }}
             onPaste={(e) => {
