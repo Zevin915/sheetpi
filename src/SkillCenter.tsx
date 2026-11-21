@@ -176,6 +176,15 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
             <div className="skill-actions">
               <button className="skill-btn primary" onClick={commit} disabled={!editing.name.trim()}>{draft ? "创建技能" : "保存"}</button>
               <button className="skill-btn" onClick={() => void optimize()} disabled={busy}><IconSparkles size={13} stroke={1.8} /> {busy ? "分析中…" : "AI 建议"}</button>
+              {active && !draft && active.history?.length ? (
+                <button className="skill-btn" onClick={() => {
+                  const prev = active.history![0];
+                  const next = upsertSkill(skills, { id: active.id, name: active.name, summary: prev.summary, body: prev.body });
+                  saveSkills(next);
+                  onChange(next);
+                  setActiveId(active.id);
+                }}>回滚上一版</button>
+              ) : null}
               {active && !draft && <button className="skill-btn danger" onClick={remove}><IconTrash size={13} stroke={1.8} /> 删除</button>}
               <span className="skill-hint">{isNew ? "填写后创建" : active?.enabled ? "已启用：注入系统提示词" : "未启用"}</span>
             </div>

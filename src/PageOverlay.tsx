@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
 import type { PageDoc } from "./pages";
 
-export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelection, getRange }: {
+export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelection, getRange, setRange }: {
   page: PageDoc; pages: PageDoc[]; onSwitch: (id: string | null) => void; onClose: () => void; onDelete: () => void;
-  getSelection?: () => any; getRange?: (a1: string) => any;
+  getSelection?: () => any; getRange?: (a1: string) => any; setRange?: (a1: string, values: any[][]) => any;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
 
@@ -20,6 +20,17 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
         reply({ type: "sheetx:selection", requestId: d.requestId, data: getSelection?.() ?? null });
       } else if (d.type === "sheetx:getRange") {
         reply({ type: "sheetx:range", requestId: d.requestId, data: getRange?.(String(d.range ?? "")) ?? null });
+      } else if (d.type === "sheetx:setRange") {
+        const range = String(d.range ?? "");
+        const values = Array.isArray(d.values) ? d.values : [];
+        if (!range || !values.length) {
+          reply({ type: "sheetx:setRangeResult", requestId: d.requestId, ok: false, reason: "参数为空" });
+        } else if (!window.confirm(`页面请求写入表格 ${range}（${values.length} 行）。允许吗？`)) {
+          reply({ type: "sheetx:setRangeResult", requestId: d.requestId, ok: false, reason: "用户拒绝" });
+        } else {
+          const res = setRange?.(range, values);
+          reply({ type: "sheetx:setRangeResult", requestId: d.requestId, ok: !!res, res });
+        }
       }
     };
     window.addEventListener("message", onMsg);

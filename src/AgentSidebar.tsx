@@ -85,6 +85,8 @@ function parseRefs(text: string): string[] {
   const sheetNames: string[] = (wb?.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
   const active = String(wb?.getActiveSheet?.()?.getSheetName?.() ?? sheetNames[0] ?? "");
   const docNames: string[] = (S?.docs?.() ?? []).map((d: any) => String(d.name ?? ""));
+  const chartTitles: string[] = (S?.charts?.() ?? []).map((x: any) => String(x.title ?? ""));
+  const pageTitles: string[] = (S?.pages?.() ?? []).map((x: any) => String(x.title ?? ""));
   text.replace(/(^|[\s，。])\/([^\s/，。]+)/g, (m, _pre, name) => {
     const sk = skillByName(skills, name);
     if (sk) refs.push(`[引用技能] ${sk.name}${sk.enabled ? "" : "（未启用，仅参考内容）"}`);
@@ -103,7 +105,9 @@ function parseRefs(text: string): string[] {
   text.replace(/@([^\s@，。]+)/g, (m, name) => {
     if (sheetNames.includes(name)) { refs.push(`[引用工作表] ${name}`); return m; }
     const hit = docNames.find((d) => d === name || d.replace(/\.(xlsx|xls|csv)$/i, "") === name);
-    if (hit) refs.push(`[引用工作簿] ${hit}`);
+    if (hit) { refs.push(`[引用工作簿] ${hit}`); return m; }
+    if (chartTitles.includes(name)) { refs.push(`[引用图表] ${name}`); return m; }
+    if (pageTitles.includes(name)) { refs.push(`[引用页面] ${name}`); return m; }
     return m;
   });
   return refs;

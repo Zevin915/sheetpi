@@ -11,6 +11,8 @@ export interface Skill {
   enabled: boolean;
   createdAt: number;
   updatedAt: number;
+  /** 历史版本（最近 8 个），用于回滚 */
+  history?: { summary: string; body: string; updatedAt: number }[];
 }
 
 const KEY = "sheetx.skills.v1";
@@ -53,7 +55,14 @@ export function saveSkills(list: Skill[]): void {
 export function upsertSkill(list: Skill[], patch: Partial<Skill> & { name: string }): Skill[] {
   const now = Date.now();
   if (patch.id) {
-    return list.map((s) => (s.id === patch.id ? { ...s, ...patch, updatedAt: now } : s));
+    return list.map((s) => (s.id === patch.id
+      ? {
+          ...s,
+          ...patch,
+          updatedAt: now,
+          history: [{ summary: s.summary, body: s.body, updatedAt: s.updatedAt }, ...(s.history ?? [])].slice(0, 8),
+        }
+      : s));
   }
   const skill: Skill = {
     id: `sk-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,

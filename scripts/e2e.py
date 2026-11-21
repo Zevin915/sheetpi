@@ -2393,6 +2393,55 @@ try:
     })()""")
     check(r.get("title") == "改后" and r.get("legend") == "bottom" and r.get("cf") == "highRed" and float(r.get("zoom") or 0) == 1.2 and r.get("minimalClass") and r.get("toc"), f"新增能力：图表样式/条件格式/视图/目录 {r}")
 
+    # 15.7d19 SQL 查询任务
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('SQL任务测试', 30, 4);
+      t.getRange(0, 0, 4, 2).setValues([['城市', '金额'], ['上海', 10], ['北京', 20], ['上海', 30]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const res = await S.runTask('sql-query', { sql: 'SELECT 城市, SUM(金额) AS 总金额 FROM data GROUP BY 城市 ORDER BY 总金额 DESC', sheet: 'SQL任务测试' });
+      return { columns: res.columns, first: res.rows?.[0] };
+    })()""")
+    check(r.get("columns") == ["城市", "总金额"] and (r.get("first") or [None])[1] == 40, f"SQL 查询任务: {r}")
+
+    # 15.7d18 页面写回表格（confirm 允许）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const sh = wb.getActiveSheet();
+      window.confirm = () => true;
+      const html = '<!doctype html><html><body><script>setTimeout(function(){parent.postMessage({type:"sheetx:setRange",range:"C3",values:[["Y"]]},"*")},400);<\/script></body></html>';
+      const p = await S.runTask('page-create', { title: '写回测试页', html });
+      await S.runTask('page-open', { id: p.id });
+      await new Promise(r => setTimeout(r, 1200));
+      const v = sh.getRange(2, 2).getDisplayValue();
+      await S.runTask('page-delete', { id: p.id });
+      return { v };
+    })()""")
+    check(str(r.get("v")) == "Y", f"页面写回表格: {r}")
+
+    # 15.7d17 行列/去重/格式刷/分组/网格线
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('操作测试', 60, 12);
+      wb.setActiveSheet(t);
+      t.getRange(0, 0, 5, 1).setValues([['k'],['x'],['y'],['x'],['z']]);
+      t.setActiveRange(t.getRange(0, 0, 5, 1));
+      await new Promise(r => setTimeout(r, 250));
+      const ins = await S.runTask('rows-cols', { action: 'insert-rows', index: 1, count: 1, sheet: '操作测试' });
+      const del = await S.runTask('rows-cols', { action: 'delete-rows', index: 1, count: 1, sheet: '操作测试' });
+      const d = await S.runTask('dedup', { remove: true, sheet: '操作测试', range: 'A1:A5' });
+      const paint = await S.runTask('format-paint', { source: 'A1', target: 'A2:A3', sheet: '操作测试' });
+      const g = await S.runTask('group', { action: 'create', kind: 'row', start: 1, count: 2, sheet: '操作测试' });
+      const gl = await S.runTask('view', { action: 'gridlines', on: false, sheet: '操作测试' });
+      const gl2 = await S.runTask('view', { action: 'gridlines', on: true, sheet: '操作测试' });
+      return { ins: ins.count, del: del.count, removed: d.removed, painted: paint.painted, gid: g.id, grid: gl.gridlines, grid2: gl2.gridlines };
+    })()""")
+    check(r.get("ins") == 1 and r.get("del") == 1 and int(r.get("removed") or 0) >= 1 and r.get("painted") and r.get("gid") and r.get("grid") is False and r.get("grid2") is True, f"行列/去重/格式刷/分组/网格线: {r}")
+
     # 15.7d16 页面画廊
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

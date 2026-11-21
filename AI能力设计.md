@@ -1379,3 +1379,20 @@ task(resize, { target: "col", range: "all", size: 60 })
 ## 36. 待做功能
 
 完整清单见《待做功能清单.md》（按表格操作/页面动画/引用技能/图表导出/交互撤销/平台分类，含优先级建议）。
+
+## 37. 补齐待做能力（2026-11-21）
+
+| 能力 | 任务/入口 | 验证 |
+|---|---|---|
+| 行列插入/删除 | `task(rows-cols,{action:insert-rows|delete-rows|insert-cols|delete-cols,range|index,count})` | 数据移位正确 |
+| 隐藏/显示行列 | `rows-cols` hide-rows/show-rows/hide-cols/show-cols | 调用成功 |
+| 删除重复行 | `task(dedup,{range,remove:true})`（默认只标记） | 6 行 → 4 行 |
+| 格式刷 | `task(format-paint,{source,target})` | 加粗/底色复制成功 |
+| 分组/折叠 | `task(group,{action:create|toggle|remove,kind,range|start,count,id})` | 创建/折叠成功 |
+| 网格线 | `task(view,{action:"gridlines",on})` | 隐藏/显示成功 |
+| SQL 只读查询 | `task(sql-query,{sql})`：表名 data，字段=表头 | 分组汇总正确 |
+| 页面写回 | 页面 `postMessage({type:"sheetx:setRange",range,values})`，宿主 confirm 后写入 | 写回成功 |
+| @对象引用 | `@图表标题`、`@页面标题` → `[引用图表]/[引用页面]` | 解析成功 |
+| 技能版本 | 技能保存时保留最近 8 版，技能中心“回滚上一版” | 逻辑验证 |
+
+e2e 311 全绿。

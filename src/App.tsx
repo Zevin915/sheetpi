@@ -19,6 +19,7 @@ import { createAnim, type AnimSpec } from "./animations";
 import { PageOverlay } from "./PageOverlay";
 import { createPage, BLANK_PAGE_HTML, type PageDoc } from "./pages";
 import { loadPagesForDoc, savePagesForDoc } from "./pageStore";
+import { DataStore } from "./dataStore";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
@@ -3043,6 +3044,8 @@ export default function App() {
         api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
+        charts: () => (chartsRef.current[activeKeyRef.current] ?? []).map((c: any) => ({ title: c.title })),
+        pages: () => (pagesRef.current[activeKeyRef.current] ?? []).map((p: any) => ({ title: p.title })),
         agentRun: (name: string, args: any) => runAgentToolRef.current ? runAgentToolRef.current(name, args) : Promise.reject(new Error("工具层未就绪")),
         runTask: (id: string, params: any) => runTaskRef.current ? runTaskRef.current(id, params) : Promise.reject(new Error("任务层未就绪")),
         meta: (force?: boolean) => {
@@ -3952,6 +3955,25 @@ export default function App() {
     }
     if (name === "range_op") {
       const action = String(args.action ?? "");
+      if (/^(insert|delete|hide|show)-(rows|cols)$/.test(action)) {
+        const sh0 = sheetByName(args.sheet);
+        if (!sh0) throw new Error("工作表不存在");
+        const isRows = action.includes("rows");
+        const rg0 = args.range ? parseA1Range(String(args.range)) : null;
+        const index = Number.isFinite(Number(args.index)) ? Math.max(0, Number(args.index)) : (rg0 ? (isRows ? rg0.row : rg0.col) : NaN);
+        if (!Number.isFinite(index)) throw new Error("需要 range（如 A5:C5 / A1:C10）或 index");
+        const count = Math.max(1, Math.min(2000, Number(args.count ?? (rg0 ? (isRows ? rg0.rows : rg0.cols) : 1))));
+        if (action === "insert-rows") sh0.insertRows?.(index, count);
+        else if (action === "delete-rows") sh0.deleteRows?.(index, count);
+        else if (action === "insert-cols") sh0.insertColumns?.(index, count);
+        else if (action === "delete-cols") sh0.deleteColumns?.(index, count);
+        else if (action === "hide-rows") sh0.hideRows?.(index, count);
+        else if (action === "show-rows") sh0.showRows?.(index, count);
+        else if (action === "hide-cols") sh0.hideColumns?.(index, count);
+        else sh0.showColumns?.(index, count);
+        mark(); invalidateMeta();
+        return { action, index, count };
+      }
       if (action === "write") {
         const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
         const values = Array.isArray(args.values) ? args.values : [];
@@ -3985,6 +4007,35 @@ export default function App() {
       const rows = t.bounds.r2 - t.bounds.r1 + 1;
       const cols = t.bounds.c2 - t.bounds.c1 + 1;
       const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols);
+      if (action === "paint") {
+        const src = args.source ?? args.range;
+        const tgt = args.target;
+        if (!src || !tgt) throw new Error("需要 source 和 target 区域");
+        const srg = parseA1Range(String(src));
+        const trg = parseA1Range(String(tgt));
+        if (!srg || !trg) throw new Error("区域格式应为 A1:C3");
+        const from = t.sheet.getRange(srg.row, srg.col, 1, 1);
+        const cs = from.getCellStyle?.() ?? {};
+        const hAlign = from.getHorizontalAlignment?.();
+        const vAlign = from.getVerticalAlignment?.();
+        const hex = (c: any) => (c?.rgb ? "#" + String(c.rgb).replace(/^#/, "").slice(-6) : null);
+        for (let r = trg.row; r < trg.row + trg.rows; r++) {
+          for (let c = trg.col; c < trg.col + trg.cols; c++) {
+            const cell = t.sheet.getRange(r, c, 1, 1);
+            cell.setFontWeight?.(cs.bold ? "bold" : "normal");
+            cell.setFontStyle?.(cs.italic ? "italic" : "normal");
+            cell.setFontLine?.(cs.underline ? "underline" : "none");
+            if (cs.fontSize) cell.setFontSize?.(cs.fontSize);
+            cell.setFontColor?.(hex(cs.color));
+            cell.setBackgroundColor?.(hex(cs.background));
+            if (hAlign === "left" || hAlign === "center" || hAlign === "right") cell.setHorizontalAlignment?.(hAlign);
+            if (vAlign === "top" || vAlign === "middle" || vAlign === "bottom") cell.setVerticalAlignment?.(vAlign);
+            cell.setWrap?.(!!cs.wrap);
+          }
+        }
+        mark(); invalidateMeta();
+        return { painted: true, source: String(src), target: String(tgt) };
+      }
       if (action === "beautify") {
         t.sheet.setActiveRange?.(t.sheet.getRange(t.bounds.r1, t.bounds.c1, 1, cols));
         cmdFxRef.current.beautifyHeader();
@@ -4083,6 +4134,27 @@ export default function App() {
           const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
           const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
           t.sheet.setActiveRange?.(r);
+        }
+        if (args.remove) {
+          const sh0 = sheetByName(args.sheet);
+          if (!sh0) throw new Error("工作表不存在");
+          const r0 = sh0.getSelection?.()?.getActiveRange?.();
+          if (!r0) throw new Error("请先选中要删除重复行的区域");
+          const ir0 = r0.getRange?.();
+          const vals0 = r0.getValues?.() ?? [];
+          const cols0 = ir0.endColumn - ir0.startColumn + 1;
+          const seen0 = new Map<string, number>();
+          const dupRows: number[] = [];
+          vals0.forEach((row: any[], i: number) => {
+            const key = cols0 === 1
+              ? String(row[0] && typeof row[0] === "object" ? (row[0] as any).v ?? "" : row[0] ?? "")
+              : row.map((c: any) => String(c && typeof c === "object" ? (c as any).v ?? "" : c ?? "")).join("\u0001");
+            if (seen0.has(key)) dupRows.push(i);
+            else seen0.set(key, i);
+          });
+          for (const i of dupRows.sort((a, b) => b - a)) sh0.deleteRows?.(ir0.startRow + i, 1);
+          mark(); invalidateMeta();
+          return { removed: dupRows.length, rows: vals0.length };
         }
         const res = markDuplicates();
         if (!res) throw new Error("标记重复失败：请先选中区域");
@@ -4349,6 +4421,12 @@ export default function App() {
       if (action === "minimal") {
         updateUiPrefs({ minimal: !!args.minimal });
         return { minimal: !!args.minimal };
+      }
+      if (action === "gridlines") {
+        const on = args.on !== false;
+        sh?.setHiddenGridlines?.(!on);
+        mark();
+        return { gridlines: on };
       }
       throw new Error(`暂不支持视图操作：${action}（请用界面操作）`);
     }
@@ -4942,7 +5020,7 @@ export default function App() {
       case "filter-off": return runAgentTool("data_op", { action: "filter-off", sheet: p.sheet });
       case "filter-set": return runAgentTool("data_op", { action: "filter-set", sheet: p.sheet, column: p.column, values: p.values, blank: p.blank });
       case "filter-clear": return runAgentTool("data_op", { action: "filter-clear", sheet: p.sheet });
-      case "dedup": return runAgentTool("data_op", { action: "dedup", sheet: p.sheet, range: p.range });
+      case "dedup": return runAgentTool("data_op", { action: "dedup", sheet: p.sheet, range: p.range, remove: p.remove });
       case "date-extract": return runAgentTool("data_op", { action: "date-extract", sheet: p.sheet, column: p.column, range: p.range, mode: p.mode, position: p.position });
       case "beautify": return runAgentTool("format_op", { action: "beautify", sheet: p.sheet, range: p.range });
       case "freeze": return runAgentTool("view_op", { action: "freeze", sheet: p.sheet, rows: p.rows, cols: p.cols, mode: p.mode });
@@ -4979,6 +5057,57 @@ export default function App() {
         return { applied: action === "highGreen" ? "highGreen" : "highRed" };
       }
       case "view": return runAgentTool("view_op", { ...p });
+      case "rows-cols": return runAgentTool("range_op", { ...p });
+      case "format-paint": return runAgentTool("format_op", { action: "paint", ...p });
+      case "sql-query": {
+        const api3 = getAPI() as any;
+        const wb3 = api3.getActiveWorkbook();
+        const sh3 = p.sheet ? wb3.getSheetByName?.(String(p.sheet)) : wb3.getActiveSheet?.();
+        if (!sh3) throw new Error("工作表不存在");
+        const rg3 = p.range ? parseA1Range(String(p.range)) : (() => {
+          const dr = sh3.getDataRange?.();
+          const ir = dr?.getRange?.();
+          return ir ? { row: ir.startRow, col: ir.startColumn, rows: ir.endRow - ir.startRow + 1, cols: ir.endColumn - ir.startColumn + 1 } : null;
+        })();
+        if (!rg3) throw new Error("当前工作表没有数据区");
+        const vals3 = sh3.getRange(rg3.row, rg3.col, Math.min(rg3.rows, 5000), rg3.cols).getValues?.() ?? [];
+        if (vals3.length < 2) throw new Error("至少需要表头 + 一行数据");
+        const headers3 = vals3[0].map((c: any, i: number) => String(c && typeof c === "object" ? c.v ?? "" : c ?? "").trim() || `列${i + 1}`);
+        const rows3 = vals3.slice(1).map((r: any[]) => r.map((c: any) => (c && typeof c === "object" ? c.v ?? null : c ?? null)));
+        const store = new DataStore();
+        try {
+          await store.start(headers3);
+          for (let i = 0; i < rows3.length; i += 2000) await store.append(rows3.slice(i, i + 2000));
+          await store.finish();
+          const res = await store.query(String(p.sql ?? ""), 0, Math.min(200, Math.max(1, Number(p.limit ?? 50))));
+          return { columns: res.columns, rows: res.rows, hasMore: res.hasMore, totalRows: rows3.length };
+        } finally {
+          void store.close();
+        }
+      }
+      case "group": {
+        const action = String(p.action ?? "create");
+        const list = groupsOf();
+        if (action === "create") {
+          const kind: "row" | "col" = p.kind === "col" ? "col" : "row";
+          const rg = p.range ? parseA1Range(String(p.range)) : null;
+          const start = Number.isFinite(Number(p.start)) ? Math.max(0, Number(p.start)) : (rg ? (kind === "row" ? rg.row : rg.col) : NaN);
+          const count = Math.max(1, Math.min(2000, Number(p.count ?? (rg ? (kind === "row" ? rg.rows : rg.cols) : 1))));
+          if (!Number.isFinite(start)) throw new Error("需要 range 或 start");
+          const id = `g-${Date.now().toString(36)}`;
+          const label = kind === "row" ? `第 ${start + 1}-${start + count} 行` : `第 ${colLetter(start)}-${colLetter(start + count - 1)} 列`;
+          const g = { id, kind, start, count, label, collapsed: false, sheetId: activeSheetId() };
+          saveGroups([...list, g]);
+          return { id, kind, start, count, label };
+        }
+        if (action === "toggle" || action === "remove") {
+          const id = String(p.id ?? "");
+          if (!list.some((x) => x.id === id)) throw new Error(`找不到分组「${id}」`);
+          if (action === "toggle") toggleGroup(id); else removeGroup(id);
+          return { [action]: id };
+        }
+        throw new Error(`未知分组操作：${action}`);
+      }
       case "toc-create": {
         const r = await buildToc();
         if (!r) throw new Error("生成目录失败");
@@ -6284,6 +6413,17 @@ export default function App() {
                     range: `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}`,
                     values: rng.getValues?.() ?? [],
                   };
+                } catch { return null; }
+              }}
+              setRange={(a1, values) => {
+                try {
+                  const rg = parseA1Range(String(a1));
+                  if (!rg || !values.length) return null;
+                  const sh = getAPI().getActiveWorkbook()?.getActiveSheet?.();
+                  if (!sh) return null;
+                  sh.getRange(rg.row, rg.col, values.length, values[0]?.length ?? 0).setValues(values);
+                  markUserEdited();
+                  return { written: values.length };
                 } catch { return null; }
               }}
               getRange={(a1) => {
