@@ -321,3 +321,39 @@ export async function deepseekComplete(opts: {
   const json = await res.json();
   return String(json?.choices?.[0]?.message?.content ?? "").trim();
 }
+
+
+/** DeepSeek 语音合成（/v1/tools/tts，wav 返回）；filter_markdown 自动去 Markdown */
+export async function deepseekTTS(opts: {
+  apiKey: string;
+  text: string;
+  voice?: "stella" | "tide";
+}): Promise<Blob> {
+  const res = await fetch("https://api.deepseek.com/v1/tools/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+    body: JSON.stringify({
+      text: opts.text.slice(0, 1800),
+      voice_id: opts.voice ?? "stella",
+      format: "wav",
+      filter_markdown: true,
+    }),
+  });
+  if (!res.ok) throw new Error(`TTS ${res.status}`);
+  return await res.blob();
+}
+
+
+/** DeepSeek 语音识别（/v1/tools/asr，multipart WAV/Ogg） */
+export async function deepseekASR(opts: { apiKey: string; blob: Blob; filename?: string }): Promise<string> {
+  const fd = new FormData();
+  fd.append("file", opts.blob, opts.filename ?? "speech.wav");
+  const res = await fetch("https://api.deepseek.com/v1/tools/asr", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${opts.apiKey}` },
+    body: fd,
+  });
+  if (!res.ok) throw new Error(`ASR ${res.status}`);
+  const json = await res.json();
+  return String(json?.text ?? "").trim();
+}

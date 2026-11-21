@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { deepseekChatStream, deepseekSummarize, fetchBalance, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
+import { deepseekChatStream, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
@@ -37,6 +37,11 @@ interface Props {
   voiceMode?: boolean;
   onSwitchMode?: (voice: boolean) => void;
   onStatus?: (s: "idle" | "working" | "asking" | "speaking") => void;
+  wakeWord?: string;
+  voiceName?: string;
+  voiceRate?: number;
+  voicePitch?: number;
+  ttsVoice?: "stella" | "tide";
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -123,7 +128,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
+  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, voiceName, voiceRate, voicePitch, ttsVoice, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -178,6 +183,15 @@ export function AgentSidebar(props: Props) {
   const wakeRef = useRef(false);
   const [wakeMode, setWakeMode] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [autoDialog, setAutoDialog] = useState(true);
+  const autoRef = useRef(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceBaselineRef = useRef(0);
+  const [recording, setRecording] = useState(false);
+  const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
+  const busyRef = useRef(false);
+  const speakingRef = useRef(false);
+  busyRef.current = busy;
 
   function beep(kind: "done" | "ask") {
     try {
@@ -197,26 +211,125 @@ export function AgentSidebar(props: Props) {
     } catch { /* ignore */ }
   }
 
-  function speak(text: string) {
+  function cleanForSpeech(text: string): string {
+    return String(text ?? "")
+      .replace(/```[\s\S]*?```/g, " 代码块 ")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/\*([^*]+)\*/g, "$1")
+      .replace(/^#{1,6}\s*/gm, "")
+      .replace(/^\s*[-*]\s+/gm, "")
+      .replace(/^\s*\d+\.\s+/gm, "")
+      .replace(/\|/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "链接")
+      .replace(/[#>*_~|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function resumeAuto() {
+    if (autoRef.current && voiceMode) window.setTimeout(() => startAutoListen(), 350);
+  }
+
+  function fallbackSpeak(text: string) {
     try {
       const synth = window.speechSynthesis;
-      if (!synth || !text) return;
+      if (!synth) { setSpeaking(false); speakingRef.current = false; return; }
       synth.cancel();
-      const u = new SpeechSynthesisUtterance(text.slice(0, 160));
+      const u = new SpeechSynthesisUtterance(text.slice(0, 200));
       u.lang = "zh-CN";
-      u.rate = 1.05;
+      u.rate = voiceRate ?? 1;
+      u.pitch = voicePitch ?? 1;
       const voices = synth.getVoices?.() ?? [];
-      const zh = voices.find((v) => /zh[-_]?CN|Chinese|中文/i.test(`${v.lang} ${v.name}`));
+      const preferred = voiceName ? voices.find((v) => v.name === voiceName) : null;
+      const zh = preferred ?? voices.find((v) => /zh/i.test(v.lang));
       if (zh) u.voice = zh;
-      setSpeaking(true);
-      u.onend = () => setSpeaking(false);
-      u.onerror = () => setSpeaking(false);
+      u.onend = () => { setSpeaking(false); speakingRef.current = false; resumeAuto(); };
+      u.onerror = () => { setSpeaking(false); speakingRef.current = false; };
       synth.speak(u);
-    } catch { setSpeaking(false); }
+    } catch { setSpeaking(false); speakingRef.current = false; }
   }
+
+  async function speak(text: string) {
+    let clean = cleanForSpeech(text);
+    // 只念摘要：取前两句，最多 120 字
+    const parts = clean.split(/(?<=[。！？!?；;])/).filter((x) => x.trim());
+    clean = parts.slice(0, 2).join("");
+    if (clean.length > 120) clean = clean.slice(0, 120) + "。";
+    if (!clean) return;
+    try { recRef.current?.stop?.(); } catch { /* ignore */ }
+    speakingRef.current = true;
+    setSpeaking(true);
+    try { audioRef.current?.pause?.(); } catch { /* ignore */ }
+    if (apiKey.trim()) {
+      try {
+        const blob = await deepseekTTS({ apiKey: apiKey.trim(), text: clean, voice: ttsVoice ?? "stella" });
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        audioRef.current = audio;
+        audio.onended = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); resumeAuto(); };
+        audio.onerror = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); fallbackSpeak(clean); };
+        await audio.play();
+        return;
+      } catch { /* fallback */ }
+    }
+    fallbackSpeak(clean);
+  }
+
+  // 进入语音模式：播报“我在”
+  useEffect(() => {
+    if (!voiceMode) return;
+    const t = window.setTimeout(() => { beep("done"); void speak("我在，请说。"); }, 600);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceMode]);
+
+  function startAutoListen() {
+    if (!voiceSupported) return;
+    try {
+      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const rec = new SR();
+      rec.lang = "zh-CN";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (e: any) => {
+        let finalText = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        }
+        if (finalText.trim()) {
+          try { rec.stop(); } catch { /* ignore */ }
+          void send(finalText.trim());
+        }
+      };
+      rec.onend = () => {
+        if (autoRef.current && !busyRef.current && !speakingRef.current) {
+          try { rec.start(); } catch { /* ignore */ }
+        }
+      };
+      rec.onerror = () => { /* 静默：权限/网络问题由界面提示 */ };
+      recRef.current = rec;
+      autoRef.current = true;
+      rec.start();
+    } catch { /* ignore */ }
+  }
+
+  function stopAutoListen() {
+    autoRef.current = false;
+    try { recRef.current?.stop?.(); } catch { /* ignore */ }
+  }
+
+  useEffect(() => {
+    if (voiceMode && autoDialog) startAutoListen();
+    else stopAutoListen();
+    return () => stopAutoListen();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceMode, autoDialog]);
 
   function startWake() {
     if (!voiceSupported) { setError("当前浏览器不支持语音识别"); return; }
+    stopAutoListen();
     try {
       const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       const rec = new SR();
@@ -228,7 +341,10 @@ export function AgentSidebar(props: Props) {
         for (let i = e.resultIndex; i < e.results.length; i++) {
           if (e.results[i].isFinal) text += e.results[i][0].transcript;
         }
-        const m = text.match(/(?:你好|嗨|hey)\s*(?:sheetx|表x|表格助手)[，,：: ]*\s*(.*)/i);
+        const word = (wakeWord || "你好 SheetX").trim();
+        const esc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const re = new RegExp(`${esc}\\s*[，,：: ]*\\s*(.*)`);
+        const m = text.match(re);
         if (m && m[1].trim()) void send(m[1].trim());
       };
       rec.onend = () => {
@@ -312,10 +428,22 @@ export function AgentSidebar(props: Props) {
     if (voiceMode && (pending || pendingAsk)) beep("ask");
   }, [pending, pendingAsk, voiceMode]);
 
+  // 进入语音模式后 900ms 记录消息基线：只朗读之后新增的回复，历史一律不念
+  useEffect(() => {
+    if (!voiceMode) return;
+    const t = window.setTimeout(() => {
+      voiceBaselineRef.current = Math.max(0, ...messages.map((m) => Number(m.id) || 0));
+    }, 900);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceMode]);
+
   useEffect(() => {
     if (!voiceMode) return;
     const last = [...messages].reverse().find((m) => m.kind === "assistant") as any;
-    if (last?.text && !busy && last.text !== lastSpokenRef.current) {
+    if (!last?.text || busy) return;
+    if ((Number(last.id) || 0) <= voiceBaselineRef.current) return;
+    if (last.text !== lastSpokenRef.current) {
       lastSpokenRef.current = last.text;
       beep("done");
       speak(last.text);
@@ -557,6 +685,77 @@ export function AgentSidebar(props: Props) {
     if (next.length) setPendingFiles((prev) => [...prev, ...next]);
   }
 
+  function encodeWav(samples: Int16Array, sampleRate: number): Blob {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const v = new DataView(buffer);
+    const w = (o: number, str: string) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); w(8, "WAVE");
+    w(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    w(36, "data"); v.setUint32(40, samples.length * 2, true);
+    new Int16Array(buffer, 44).set(samples);
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+
+  async function startRecording() {
+    if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key 才能录音识别"); return; }
+    try {
+      stopAutoListen();
+      stopWake();
+      // 打断当前朗读
+      try { audioRef.current?.pause?.(); } catch { /* ignore */ }
+      try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks: Float32Array[] = [];
+      proc.onaudioprocess = (e) => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      src.connect(proc);
+      proc.connect(ctx.destination);
+      recMediaRef.current = { stream, ctx, proc, chunks };
+      setRecording(true);
+      setError("");
+    } catch (e: any) {
+      setError(`录音失败：${e?.message ?? e}（需要麦克风权限）`);
+    }
+  }
+
+  async function stopRecording() {
+    const m = recMediaRef.current;
+    recMediaRef.current = null;
+    setRecording(false);
+    if (!m) return;
+    try { m.proc.disconnect(); m.stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    const sampleRate = m.ctx.sampleRate;
+    try { await m.ctx.close(); } catch { /* ignore */ }
+    const total = m.chunks.reduce((n, c) => n + c.length, 0);
+    if (!total) { setError("没有录到声音"); return; }
+    const merged = new Float32Array(total);
+    let off = 0;
+    for (const c of m.chunks) { merged.set(c, off); off += c.length; }
+    const targetRate = 16000;
+    const ratio = sampleRate / targetRate;
+    const outLen = Math.max(1, Math.floor(total / ratio));
+    const pcm16 = new Int16Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const si = i * ratio;
+      const i0 = Math.floor(si);
+      const i1 = Math.min(total - 1, i0 + 1);
+      const frac = si - i0;
+      const v = merged[i0] * (1 - frac) + merged[i1] * frac;
+      pcm16[i] = Math.max(-32768, Math.min(32767, Math.round(v * 32767)));
+    }
+    try {
+      const bundle = encodeWav(pcm16, targetRate);
+      const text = await deepseekASR({ apiKey: apiKey.trim(), blob: bundle });
+      if (text) void send(text);
+      else setError("没有识别到内容，请再说一次");
+    } catch (e: any) {
+      setError(`识别失败：${e?.message ?? e}`);
+    }
+  }
+
   async function doCaptureRect(rect: { x: number; y: number; w: number; h: number }) {
     try {
       const { default: html2canvas } = await import("html2canvas");
@@ -676,7 +875,10 @@ export function AgentSidebar(props: Props) {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
           const manual = buildAiManual(prefsSummary, customInstructions);
           const skillText = skillsPrompt(loadSkills());
-          const systemText = skillText ? `${manual}\n\n## 已启用技能\n${skillText}` : manual;
+          const voiceHint = voiceMode
+            ? "\n\n[语音模式] 用户在用语音对话。回答必须简短、口语化，只给结论和关键信息，不超过 80 字；不要 Markdown/表格/代码/列表符号；详细结果留在屏幕上，不要逐条念。"
+            : "";
+          const systemText = (skillText ? `${manual}\n\n## 已启用技能\n${skillText}` : manual) + voiceHint;
           const withManual: AgentChatMessage[] = [{ role: "system", content: systemText }, ...list];
           out = await callModel(withManual, (t) => {
             streamed += t;
@@ -971,8 +1173,14 @@ export function AgentSidebar(props: Props) {
             <button className="voice-mic" title="语音输入" onClick={toggleVoiceListening}>{listening ? "■" : "🎤"}</button>
           </div>
           <div className="voice-actions">
+            <button className={"voice-btn" + (recording ? " ok" : "")} onClick={() => (recording ? void stopRecording() : void startRecording())}>
+              {recording ? "停止并识别" : "录音识别"}
+            </button>
+            <button className={"voice-btn" + (autoDialog ? " ok" : "")} onClick={() => setAutoDialog((v) => !v)}>
+              自动对话：{autoDialog ? "开" : "关"}
+            </button>
             <button className={"voice-btn" + (wakeMode ? " ok" : "")} onClick={() => (wakeMode ? stopWake() : startWake())}>
-              {wakeMode ? "常驻监听：开" : "常驻监听"}
+              {wakeMode ? "唤醒监听：开" : "唤醒监听"}
             </button>
             <span className="voice-wake-hint">{wakeMode ? "说“你好 SheetX，描述统计当前表”" : ""}</span>
           </div>

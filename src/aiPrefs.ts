@@ -41,6 +41,16 @@ export interface AiPrefs {
   compactPercent: number;
   /** 压缩摘要字数上限 */
   summaryMaxChars: number;
+  /** 语音唤醒词（默认“你好 SheetX”） */
+  wakeWord: string;
+  /** 语音声音名称（空=自动选中文自然声音） */
+  voiceName: string;
+  /** 语速 0.5–1.5 */
+  voiceRate: number;
+  /** 音调 0.5–1.5 */
+  voicePitch: number;
+  /** DeepSeek TTS 音色：stella 女声 / tide 男声 */
+  ttsVoice: "stella" | "tide";
   /** 单次任务工具轮数上限 */
   maxToolRounds: number;
   /** 压缩后保留的最近消息条数 */
@@ -68,10 +78,15 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   autoCompact: true,
   compactPercent: 65,
   summaryMaxChars: 3000,
+  wakeWord: "呱呱",
+  voiceName: "",
+  voiceRate: 1,
+  voicePitch: 1,
+  ttsVoice: "stella",
   maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",
-  __v: 4,
+  __v: 5,
 };
 
 export function loadAiPrefs(): AiPrefs {
@@ -89,6 +104,10 @@ export function loadAiPrefs(): AiPrefs {
   if (!stored || Number(stored.__v ?? 0) < 4) {
     // 旧默认 12 偏保守；未被自定义（<=12）时提升到 30
     if (Number(prefs.maxToolRounds) <= 12) prefs.maxToolRounds = 30;
+  }
+  if (!stored || Number(stored.__v ?? 0) < 5) {
+    // 旧默认唤醒词不好发音，改为“呱呱”
+    if (!prefs.wakeWord || prefs.wakeWord === "你好 SheetX") prefs.wakeWord = "呱呱";
   }
   prefs.__v = 4;
   if (!stored || Number(stored.__v ?? 0) < 4) {

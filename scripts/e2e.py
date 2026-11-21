@@ -2422,6 +2422,55 @@ try:
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
 
+    # 15.7d28 录音识别按钮（DeepSeek ASR）
+    r = evalexpr("""(async () => {
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const buttons = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent);
+      const hasRec = buttons.some(x => x.includes('录音识别'));
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { hasRec };
+    })()""")
+    check(r.get("hasRec"), f"录音识别按钮: {r}")
+
+    # 15.7d27 语音模式系统提示（口语化）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; let cap = null;
+      S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: '好' } }] }; };
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const ta = document.querySelector('.voice-input-row input');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(ta, '你好'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      for (let i = 0; i < 30 && !cap; i++) await new Promise(r => setTimeout(r, 100));
+      const sys = String((cap || [])[0]?.content ?? '');
+      delete S.agentMock;
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { voiceHint: sys.includes('[语音模式]') };
+    })()""")
+    check(r.get("voiceHint"), f"语音模式系统提示: {r}")
+
+    # 15.7d26 语音：自动对话/唤醒词/声音设置
+    r = evalexpr("""(async () => {
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const buttons = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent);
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      document.querySelector('button[title="设置"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.settings-tab')].find(b => b.textContent.trim() === '智能')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const labels = [...document.querySelectorAll('.ai-settings .pref-label')].map(x => x.textContent);
+      document.querySelector('.settings-close')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { auto: buttons.some(x => x.includes('自动对话')), wake: buttons.some(x => x.includes('唤醒监听')), hasVoiceSettings: labels.includes('语音声音') && labels.some(x => x.includes('语速')) && labels.includes('语音唤醒词') };
+    })()""")
+    check(r.get("auto") and r.get("wake") and r.get("hasVoiceSettings"), f"语音自动对话/唤醒词/声音设置: {r}")
+
     # 15.7d25 语音/侧栏切换按钮 + orb 互斥
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
@@ -2474,7 +2523,7 @@ try:
       await new Promise(r => setTimeout(r, 450));
       const wake = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent).join("");
       const need = document.querySelector('.voice-need')?.textContent ?? "";
-      const out = { wake: wake.includes("常驻监听"), need: !!need };
+      const out = { wake: wake.includes("唤醒监听"), need: !!need };
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
       return out;

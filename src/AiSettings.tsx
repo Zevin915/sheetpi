@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { prefsPrompt, type AiPrefs } from "./aiPrefs";
 import { AGENT_SYSTEM_PROMPT } from "./agent";
 import { buildAiManual } from "./aiManual";
@@ -15,6 +15,13 @@ interface Props {
 /** 设置 · 智能页签：连接、模型、交互、上下文、系统提示词、隐私 */
 export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForgetKey }: Props) {
   const [showKey, setShowKey] = useState(false);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  useEffect(() => {
+    const load = () => { try { setVoices(window.speechSynthesis?.getVoices?.() ?? []); } catch { /* ignore */ } };
+    load();
+    window.speechSynthesis?.addEventListener?.("voiceschanged", load);
+    return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", load);
+  }, []);
   const fullPrompt = `${AGENT_SYSTEM_PROMPT}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions)}`;
   return (
     <div className="ai-settings">
@@ -76,6 +83,46 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
               title="自定义 4–999" />
           </div>
           <span className="pref-note">单次任务最多调用工具轮数（4–999，可自定义）；默认 30。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">语音唤醒词</span>
+          <input className="input" style={{ maxWidth: 220 }} value={prefs.wakeWord}
+            onChange={(e) => onChange({ wakeWord: e.target.value })}
+            placeholder="呱呱" />
+          <span className="pref-note">唤醒监听时说“{prefs.wakeWord || "呱呱"}，描述统计当前表”。名字可改。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">语音声音</span>
+          <select className="input" style={{ maxWidth: 260 }} value={prefs.voiceName}
+            onChange={(e) => onChange({ voiceName: e.target.value })}>
+            <option value="">自动（中文优先）</option>
+            {voices.filter((v) => /zh|Chinese/i.test(`${v.lang} ${v.name}`)).map((v) => (
+              <option key={v.name} value={v.name}>{v.name}（{v.lang}）</option>
+            ))}
+          </select>
+          <span className="pref-note">声音来自系统/浏览器；没有中文声音时先装系统语音包。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">合成音色（DeepSeek TTS）</span>
+          <div className="seg">
+            {([["stella", "海星（女声）"], ["tide", "暗潮（男声）"]] as const).map(([k, label]) => (
+              <button key={k} className={"seg-btn" + (prefs.ttsVoice === k ? " on" : "")}
+                onClick={() => onChange({ ttsVoice: k })}>{label}</button>
+            ))}
+          </div>
+          <span className="pref-note">有 API Key 时优先用 DeepSeek 语音合成（自动去 Markdown）；失败回退系统语音。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">语速（系统语音）</span>
+          <input type="range" min={0.6} max={1.4} step={0.05} value={prefs.voiceRate}
+            onChange={(e) => onChange({ voiceRate: Number(e.target.value) })} />
+          <span className="pref-note">{prefs.voiceRate.toFixed(2)}</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">音调</span>
+          <input type="range" min={0.7} max={1.3} step={0.05} value={prefs.voicePitch}
+            onChange={(e) => onChange({ voicePitch: Number(e.target.value) })} />
+          <span className="pref-note">{prefs.voicePitch.toFixed(2)}</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">权限模式</span>
