@@ -2213,7 +2213,16 @@ try:
       btn?.click();
       await new Promise(r2 => setTimeout(r2, 350));
       const out = { items: [...document.querySelectorAll('.popover-item')].map(e => e.textContent) };
-      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年（YYYY）· 右侧'))?.click();
+      const clickMenuItem = async (text) => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const item = [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes(text));
+          if (item) { item.click(); return true; }
+          btn?.click();
+          await new Promise(r2 => setTimeout(r2, 400));
+        }
+        return false;
+      };
+      out.first = await clickMenuItem('年（YYYY）· 右侧');
       await new Promise(r2 => setTimeout(r2, 700));
       out.grid = s.getRange(0, 0, 2, 3).getDisplayValues();
       const snapD = await S.getSnapshot();
@@ -2221,14 +2230,9 @@ try:
       out.yearType = typeof shD?.cellData?.[1]?.[1]?.v;
       out.yearValue = shD?.cellData?.[1]?.[1]?.v;
       // 年月追加最后一列
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await new Promise(r2 => setTimeout(r2, 250));
       s.setActiveRange(s.getRange(0, 0, 4, 1));
       await new Promise(r2 => setTimeout(r2, 250));
-      btn?.click(); await new Promise(r2 => setTimeout(r2, 450));
-      const lastItem = [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年月（yyyyMM）· 最后一列'));
-      if (!lastItem) throw new Error('年月菜单项未出现');
-      lastItem.click();
+      out.second = await clickMenuItem('年月（yyyyMM）· 最后一列');
       await new Promise(r2 => setTimeout(r2, 1200));
       out.last = s.getRange(0, 3, 2, 1).getDisplayValues();
       // 非日期提示
@@ -2417,6 +2421,36 @@ try:
     })()""")
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
+
+    # 15.7d24 上传附件
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; let cap = null;
+      S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: '收到附件。' } }] }; };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const btn = !!document.querySelector('button[aria-label="上传附件"]');
+      const input = document.querySelector('.agent-composer input[type=file]');
+      const dt = new DataTransfer();
+      dt.items.add(new File(['hello 附件内容'], 'note.txt', { type: 'text/plain' }));
+      input.files = dt.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 400));
+      const chips = document.querySelectorAll('.agent-file-chip').length;
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '看看附件'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      for (let i = 0; i < 30 && !cap; i++) await new Promise(r => setTimeout(r, 100));
+      const user = String((cap || []).filter(m => m.role === 'user').map(m => m.content).join(''));
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { btn, chips, attach: user.includes('[附件] note.txt') };
+    })()""")
+    check(r.get("btn") and int(r.get("chips") or 0) >= 1 and r.get("attach"), f"上传附件: {r}")
 
     # 15.7d23 语音常驻监听/需要操作提示
     r = evalexpr("""(async () => {

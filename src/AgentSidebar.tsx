@@ -9,7 +9,7 @@ import { listConversations, getConversation, putConversation, deleteConversation
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
-import { IconArrowsMinimize, IconTrash, IconScreenshot } from "@tabler/icons-react";
+import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip } from "@tabler/icons-react";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -132,6 +132,8 @@ export function AgentSidebar(props: Props) {
   const [refChips, setRefChips] = useState<string[]>([]);
   const [suggest, setSuggest] = useState<{ kind: "@" | "#" | "/"; start: number; query: string; items: { label: string; insert: string }[]; index: number } | null>(null);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<{ name: string; size: number; type: string; text?: string; dataUrl?: string }[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [capturing, setCapturing] = useState(false);
   const [captureRect, setCaptureRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const captureStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -489,6 +491,47 @@ export function AgentSidebar(props: Props) {
     });
   }
 
+  function readAsDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(file);
+    });
+  }
+
+  function readAsText(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result));
+      r.onerror = () => reject(r.error);
+      r.readAsText(file);
+    });
+  }
+
+  async function handleFiles(files: FileList | null) {
+    if (!files?.length) return;
+    const next: { name: string; size: number; type: string; text?: string; dataUrl?: string }[] = [];
+    for (const f of Array.from(files)) {
+      if (f.size > 8 * 1024 * 1024) { setError(`${f.name} 超过 8MB，已跳过`); continue; }
+      const isImg = f.type.startsWith("image/");
+      const isText = f.type.startsWith("text/") || /\.(txt|md|csv|tsv|json|log)$/i.test(f.name) || f.type === "application/json";
+      try {
+        if (isImg) {
+          next.push({ name: f.name, size: f.size, type: f.type, dataUrl: await readAsDataUrl(f) });
+        } else if (isText) {
+          const text = (await readAsText(f)).slice(0, 120000);
+          next.push({ name: f.name, size: f.size, type: f.type, text });
+        } else {
+          setError(`暂不支持 ${f.name}（${f.type || "未知类型"}）；可截图或粘贴文本内容`);
+        }
+      } catch (e: any) {
+        setError(`读取 ${f.name} 失败：${e?.message ?? e}`);
+      }
+    }
+    if (next.length) setPendingFiles((prev) => [...prev, ...next]);
+  }
+
   async function doCaptureRect(rect: { x: number; y: number; w: number; h: number }) {
     try {
       const { default: html2canvas } = await import("html2canvas");
@@ -576,9 +619,11 @@ export function AgentSidebar(props: Props) {
     })();
     const refs = parseRefs(text);
     const refText = refs.length ? `\n\n${refs.join("\n")}` : "";
-    const imgs = pendingImages.slice();
-    if (imgs.length) setPendingImages([]);
-    const textContent = text + refText + env;
+    const imgs = [...pendingImages, ...pendingFiles.filter((f) => f.dataUrl).map((f) => f.dataUrl!)];
+    if (pendingImages.length) setPendingImages([]);
+    const fileTexts = pendingFiles.filter((f) => f.text).map((f) => `\n\n[附件] ${f.name}\n${f.text}`);
+    if (pendingFiles.length) setPendingFiles([]);
+    const textContent = text + refText + fileTexts.join("") + env;
     const userContent: any = imgs.length
       ? [{ type: "text", text: textContent }, ...imgs.map((url): AgentContentPart => ({ type: "image_url", image_url: { url } }))]
       : textContent;
@@ -1044,6 +1089,16 @@ export function AgentSidebar(props: Props) {
           {refChips.map((c, i) => <span key={i} className="agent-ref-chip">{c}</span>)}
         </div>
       )}
+      {pendingFiles.length > 0 && (
+        <div className="agent-file-chips">
+          {pendingFiles.map((f, i) => (
+            <span key={i} className="agent-file-chip" title={`${f.name} · ${Math.max(1, Math.round(f.size / 1024))}KB`}>
+              <span>{f.dataUrl ? "🖼" : "📄"} {f.name}</span>
+              <button className="agent-file-del" onClick={() => setPendingFiles((prev) => prev.filter((_, j) => j !== i))}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
       {pendingImages.length > 0 && (
         <div className="agent-attach-chips">
           {pendingImages.map((src, i) => (
@@ -1097,6 +1152,9 @@ export function AgentSidebar(props: Props) {
             <span className="grow" />
             <>
               <button className="agent-btn" title="框选截图（拖拽选择区域）" aria-label="框选截图" onClick={() => { setCapturing(true); setCaptureRect(null); captureStartRef.current = null; }}><IconScreenshot size={14} stroke={1.8} /></button>
+              <button className="agent-btn" title="上传附件（txt/md/csv/json/图片）" aria-label="上传附件" onClick={() => fileInputRef.current?.click()}><IconPaperclip size={14} stroke={1.8} /></button>
+              <input ref={fileInputRef} type="file" multiple hidden
+                onChange={(e) => { void handleFiles(e.target.files); e.target.value = ""; }} />
               <button className="agent-btn" title="插入当前选区引用（#表!区域）" onClick={() => {
                 try {
                   const c = getContext();
