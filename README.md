@@ -200,3 +200,11 @@ src-tauri/.cargo/config.toml  Cargo 国内镜像
 视觉系统见 [DESIGN-SPEC.md](./DESIGN-SPEC.md)；迭代记录见 [进度记录.md](./进度记录.md)。
 
 - 动画与页面方案（评估与路线）：见 `动画与页面方案.md`
+
+## 语音网关（可选）
+
+```bash
+node voice-gateway/server.mjs   # ws://localhost:8787，需 Node 18+
+```
+
+语音面板「实时对话：开」使用；仅做 VAD + DeepSeek ASR，LLM/工具仍走现有助手。

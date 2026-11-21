@@ -2422,6 +2422,18 @@ try:
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
 
+    # 15.7d29 实时对话（语音网关）入口
+    r = evalexpr("""(async () => {
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const buttons = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent);
+      const out = { realtime: buttons.some(x => x.includes('实时对话')) };
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()""")
+    check(r.get("realtime"), f"实时对话入口: {r}")
+
     # 15.7d28 录音识别按钮（DeepSeek ASR）
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();

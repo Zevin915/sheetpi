@@ -3,6 +3,7 @@ import { deepseekChatStream, deepseekSummarize, deepseekTTS, deepseekASR, fetchB
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
+import { VoiceGatewayClient } from "./voiceGateway";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import type { PermissionMode } from "./aiPrefs";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
@@ -188,6 +189,8 @@ export function AgentSidebar(props: Props) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const voiceBaselineRef = useRef(0);
   const [recording, setRecording] = useState(false);
+  const [realtimeOn, setRealtimeOn] = useState(false);
+  const gatewayRef = useRef<VoiceGatewayClient | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
@@ -245,7 +248,7 @@ export function AgentSidebar(props: Props) {
       const preferred = voiceName ? voices.find((v) => v.name === voiceName) : null;
       const zh = preferred ?? voices.find((v) => /zh/i.test(v.lang));
       if (zh) u.voice = zh;
-      u.onend = () => { setSpeaking(false); speakingRef.current = false; resumeAuto(); };
+      u.onend = () => { setSpeaking(false); speakingRef.current = false; gatewayRef.current?.setPaused(false); resumeAuto(); };
       u.onerror = () => { setSpeaking(false); speakingRef.current = false; };
       synth.speak(u);
     } catch { setSpeaking(false); speakingRef.current = false; }
@@ -259,6 +262,7 @@ export function AgentSidebar(props: Props) {
     if (clean.length > 120) clean = clean.slice(0, 120) + "。";
     if (!clean) return;
     try { recRef.current?.stop?.(); } catch { /* ignore */ }
+    gatewayRef.current?.setPaused(true);
     speakingRef.current = true;
     setSpeaking(true);
     try { audioRef.current?.pause?.(); } catch { /* ignore */ }
@@ -268,7 +272,7 @@ export function AgentSidebar(props: Props) {
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
         audioRef.current = audio;
-        audio.onended = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); resumeAuto(); };
+        audio.onended = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); gatewayRef.current?.setPaused(false); resumeAuto(); };
         audio.onerror = () => { setSpeaking(false); speakingRef.current = false; URL.revokeObjectURL(url); fallbackSpeak(clean); };
         await audio.play();
         return;
@@ -696,6 +700,34 @@ export function AgentSidebar(props: Props) {
     new Int16Array(buffer, 44).set(samples);
     return new Blob([buffer], { type: "audio/wav" });
   }
+
+  async function toggleRealtime() {
+    if (realtimeOn) {
+      gatewayRef.current?.stop();
+      gatewayRef.current = null;
+      setRealtimeOn(false);
+      return;
+    }
+    if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key"); return; }
+    try {
+      stopAutoListen();
+      stopWake();
+      const gw = new VoiceGatewayClient(apiKey.trim(), model, {
+        onAsr: (text) => { void send(text); },
+        onError: (msg) => setError(msg),
+      });
+      await gw.start();
+      gatewayRef.current = gw;
+      setRealtimeOn(true);
+      setError("");
+    } catch (e: any) {
+      setError(e?.message ?? String(e));
+    }
+  }
+
+  useEffect(() => {
+    return () => { gatewayRef.current?.stop(); gatewayRef.current = null; };
+  }, []);
 
   async function startRecording() {
     if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key 才能录音识别"); return; }
@@ -1173,6 +1205,9 @@ export function AgentSidebar(props: Props) {
             <button className="voice-mic" title="语音输入" onClick={toggleVoiceListening}>{listening ? "■" : "🎤"}</button>
           </div>
           <div className="voice-actions">
+            <button className={"voice-btn" + (realtimeOn ? " ok" : "")} onClick={() => void toggleRealtime()}>
+              实时对话：{realtimeOn ? "开" : "关"}
+            </button>
             <button className={"voice-btn" + (recording ? " ok" : "")} onClick={() => (recording ? void stopRecording() : void startRecording())}>
               {recording ? "停止并识别" : "录音识别"}
             </button>

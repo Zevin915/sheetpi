@@ -25,7 +25,8 @@
     "jszip": "3.10.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "sql.js": "^1.16.0"
+    "sql.js": "^1.16.0",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

@@ -1450,7 +1450,15 @@ e2e 311 全绿。
 - 唤醒词默认“呱呱”；“我在，请说。”进入播报。
 - 调研与路线见《语音助手方案.md》。
 
-### 38.8 限制
+### 38.8 语音网关（P2 MVP）
+
+- `voice-gateway/server.mjs`：WebSocket + VAD（能量/静音 700ms）+ DeepSeek ASR；
+- 前端 `src/voiceGateway.ts` + 语音面板「实时对话：开」；
+- ASR 文本直接调用现有助手（保留任务制/工具/审批）；TTS 播放时暂停上传；
+- 运行：`node voice-gateway/server.mjs`（ws://localhost:8787）；
+- 未做：流式 TTS 播放、回声消除、WebRTC（LiveKit/Pipecat）。
+
+### 38.9 限制
 
 - 语音识别需联网、麦克风权限；识别质量对列名/数字一般；
 - 系统级截图/唤醒词需 Tauri 或扩展（未做）；
