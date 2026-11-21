@@ -30,11 +30,23 @@ export class VoiceGatewayClient {
   constructor(private apiKey: string, private model: string, private handlers: VoiceGatewayHandlers) {}
 
   async start(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("当前浏览器不支持麦克风（需要 Chrome/Edge，且页面为 localhost 或 HTTPS）");
+    }
+    // 先确认麦克风可用，避免“网关已连、但没声音”
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e: any) {
+      throw e; // 交给上层格式化（设备不存在/权限拒绝/被占用）
+    }
+    this.stream = stream;
     const ws = new WebSocket("ws://localhost:8787");
     this.ws = ws;
     await new Promise<void>((resolve, reject) => {
-      ws.onopen = () => resolve();
-      ws.onerror = () => reject(new Error("无法连接语音网关：请先运行 node voice-gateway/server.mjs"));
+      const timer = window.setTimeout(() => reject(new Error("连接语音网关超时：请先在终端运行 node voice-gateway/server.mjs")), 4000);
+      ws.onopen = () => { window.clearTimeout(timer); resolve(); };
+      ws.onerror = () => { window.clearTimeout(timer); reject(new Error("无法连接语音网关：请先在终端运行 node voice-gateway/server.mjs")); };
     });
     ws.onmessage = (e) => {
       try {
@@ -45,8 +57,6 @@ export class VoiceGatewayClient {
       } catch { /* ignore */ }
     };
     ws.send(JSON.stringify({ type: "config", apiKey: this.apiKey, model: this.model }));
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    this.stream = stream;
     const ctx = new AudioContext();
     this.ctx = ctx;
     const src = ctx.createMediaStreamSource(stream);

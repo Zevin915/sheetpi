@@ -192,6 +192,7 @@ export function AgentSidebar(props: Props) {
   const [historyReady, setHistoryReady] = useState(false);
   const [recording, setRecording] = useState(false);
   const [realtimeOn, setRealtimeOn] = useState(false);
+  const [micInfo, setMicInfo] = useState("");
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
   const busyRef = useRef(false);
@@ -719,6 +720,25 @@ export function AgentSidebar(props: Props) {
     return new Blob([buffer], { type: "audio/wav" });
   }
 
+  async function checkMic() {
+    try {
+      const secure = window.isSecureContext;
+      const hasMedia = !!navigator.mediaDevices?.getUserMedia;
+      if (!hasMedia) {
+        setMicInfo(`${secure ? "" : "当前页面不是安全上下文（需 http://localhost 或 HTTPS）；"}浏览器不支持麦克风 API（getUserMedia）`);
+        return;
+      }
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const inputs = devices.filter((d) => d.kind === "audioinput");
+      const head = `${secure ? "安全上下文" : "非安全上下文（需 localhost/HTTPS）"} · 设备检测：`;
+      setMicInfo(head + (inputs.length
+        ? `${inputs.length} 个输入设备：${inputs.map((d) => d.label || "未命名（未授权时无名称）").join("、")}`
+        : "没有 audioinput（系统有麦克风但浏览器未授权时也会为空；请允许站点麦克风后重启浏览器）"));
+    } catch (e: any) {
+      setMicInfo(`检测失败：${e?.message ?? e}`);
+    }
+  }
+
   async function toggleRealtime() {
     if (realtimeOn) {
       gatewayRef.current?.stop();
@@ -1206,6 +1226,7 @@ export function AgentSidebar(props: Props) {
             </div>
           )}
           {needUser && <div className="voice-need">{needUser}</div>}
+          {micInfo && <div className="voice-need">{micInfo}</div>}
           <div className="voice-input-row">
             <input
               value={voiceText}
@@ -1226,6 +1247,7 @@ export function AgentSidebar(props: Props) {
             <button className={"voice-btn" + (realtimeOn ? " ok" : "")} onClick={() => void toggleRealtime()}>
               实时对话：{realtimeOn ? "开" : "关"}
             </button>
+            <button className="voice-btn" onClick={() => void checkMic()}>检测麦克风</button>
             <button className={"voice-btn" + (recording ? " ok" : "")} onClick={() => (recording ? void stopRecording() : void startRecording())}>
               {recording ? "停止并识别" : "录音识别"}
             </button>
@@ -1237,7 +1259,7 @@ export function AgentSidebar(props: Props) {
             </button>
             <span className="voice-wake-hint">{wakeMode ? "说“你好 SheetX，描述统计当前表”" : ""}</span>
           </div>
-          <div className="voice-hint">{voiceSupported ? "绿色空闲 · 红色工作 · 蓝色等待确认" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
+          <div className="voice-hint">{voiceSupported ? "实时对话需麦克风 + 网关（node voice-gateway/server.mjs）" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
         </div>
       </div>
     );
