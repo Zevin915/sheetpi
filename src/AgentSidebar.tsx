@@ -188,6 +188,8 @@ export function AgentSidebar(props: Props) {
   const autoRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const voiceBaselineRef = useRef(0);
+  const voiceBaselineReadyRef = useRef(false);
+  const [historyReady, setHistoryReady] = useState(false);
   const [recording, setRecording] = useState(false);
   const [realtimeOn, setRealtimeOn] = useState(false);
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
@@ -432,18 +434,20 @@ export function AgentSidebar(props: Props) {
     if (voiceMode && (pending || pendingAsk)) beep("ask");
   }, [pending, pendingAsk, voiceMode]);
 
-  // 进入语音模式后 900ms 记录消息基线：只朗读之后新增的回复，历史一律不念
+  // 进入语音模式且历史加载完成后记录基线：只朗读之后新增的回复，历史一律不念
   useEffect(() => {
-    if (!voiceMode) return;
+    if (!voiceMode || !historyReady) return;
+    voiceBaselineReadyRef.current = false;
     const t = window.setTimeout(() => {
       voiceBaselineRef.current = Math.max(0, ...messages.map((m) => Number(m.id) || 0));
-    }, 900);
+      voiceBaselineReadyRef.current = true;
+    }, 300);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voiceMode]);
+  }, [voiceMode, historyReady]);
 
   useEffect(() => {
-    if (!voiceMode) return;
+    if (!voiceMode || !historyReady || !voiceBaselineReadyRef.current) return;
     const last = [...messages].reverse().find((m) => m.kind === "assistant") as any;
     if (!last?.text || busy) return;
     if ((Number(last.id) || 0) <= voiceBaselineRef.current) return;
@@ -496,6 +500,7 @@ export function AgentSidebar(props: Props) {
           createdRef.current = Date.now();
         }
       } catch { /* ignore */ }
+      if (alive) setHistoryReady(true);
     })();
     return () => { alive = false; };
   }, []);
@@ -689,6 +694,19 @@ export function AgentSidebar(props: Props) {
     if (next.length) setPendingFiles((prev) => [...prev, ...next]);
   }
 
+  function mediaErrorText(e: any): string {
+    const name = String(e?.name ?? "");
+    const msg = String(e?.message ?? e ?? "");
+    if (name === "NotFoundError" || /Requested device not found|no device|device not found/i.test(msg)) {
+      return "未检测到麦克风：请连接麦克风，并到 系统设置 → 隐私与安全性 → 麦克风 允许浏览器使用；也可以直接用键盘输入";
+    }
+    if (name === "NotAllowedError" || /permission|denied/i.test(msg)) {
+      return "麦克风权限被拒绝：请在浏览器地址栏的站点设置里允许麦克风（系统设置 → 隐私 → 麦克风 也要允许浏览器）";
+    }
+    if (name === "NotReadableError") return "麦克风被占用：请关闭其他录音/会议应用后重试";
+    return `录音失败：${msg}`;
+  }
+
   function encodeWav(samples: Int16Array, sampleRate: number): Blob {
     const buffer = new ArrayBuffer(44 + samples.length * 2);
     const v = new DataView(buffer);
@@ -721,7 +739,7 @@ export function AgentSidebar(props: Props) {
       setRealtimeOn(true);
       setError("");
     } catch (e: any) {
-      setError(e?.message ?? String(e));
+      setError(mediaErrorText(e));
     }
   }
 
@@ -749,7 +767,7 @@ export function AgentSidebar(props: Props) {
       setRecording(true);
       setError("");
     } catch (e: any) {
-      setError(`录音失败：${e?.message ?? e}（需要麦克风权限）`);
+      setError(mediaErrorText(e));
     }
   }
 
