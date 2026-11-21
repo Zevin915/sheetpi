@@ -2221,10 +2221,14 @@ try:
       out.yearType = typeof shD?.cellData?.[1]?.[1]?.v;
       out.yearValue = shD?.cellData?.[1]?.[1]?.v;
       // 年月追加最后一列
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(r2 => setTimeout(r2, 250));
       s.setActiveRange(s.getRange(0, 0, 4, 1));
-      await new Promise(r2 => setTimeout(r2, 200));
-      btn?.click(); await new Promise(r2 => setTimeout(r2, 300));
-      [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年月（yyyyMM）· 最后一列'))?.click();
+      await new Promise(r2 => setTimeout(r2, 250));
+      btn?.click(); await new Promise(r2 => setTimeout(r2, 450));
+      const lastItem = [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('年月（yyyyMM）· 最后一列'));
+      if (!lastItem) throw new Error('年月菜单项未出现');
+      lastItem.click();
       await new Promise(r2 => setTimeout(r2, 1200));
       out.last = s.getRange(0, 3, 2, 1).getDisplayValues();
       // 非日期提示
@@ -2413,6 +2417,19 @@ try:
     })()""")
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
+
+    # 15.7d23 语音常驻监听/需要操作提示
+    r = evalexpr("""(async () => {
+      document.querySelector('button[aria-label="打开语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 450));
+      const wake = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent).join("");
+      const need = document.querySelector('.voice-need')?.textContent ?? "";
+      const out = { wake: wake.includes("常驻监听"), need: !!need };
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()""")
+    check(r.get("wake") and r.get("need"), f"语音常驻监听/需要操作提示: {r}")
 
     # 15.7d21 语音助手面板（与侧栏互斥）
     r = evalexpr("""(async () => {

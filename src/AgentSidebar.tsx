@@ -172,6 +172,8 @@ export function AgentSidebar(props: Props) {
   const [voiceText, setVoiceText] = useState("");
   const recRef = useRef<any>(null);
   const lastSpokenRef = useRef("");
+  const wakeRef = useRef(false);
+  const [wakeMode, setWakeMode] = useState(false);
 
   function beep(kind: "done" | "ask") {
     try {
@@ -201,6 +203,48 @@ export function AgentSidebar(props: Props) {
       window.speechSynthesis.speak(u);
     } catch { /* ignore */ }
   }
+
+  function startWake() {
+    if (!voiceSupported) { setError("当前浏览器不支持语音识别"); return; }
+    try {
+      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const rec = new SR();
+      rec.lang = "zh-CN";
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.onresult = (e: any) => {
+        let text = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          if (e.results[i].isFinal) text += e.results[i][0].transcript;
+        }
+        const m = text.match(/(?:你好|嗨|hey)\s*(?:sheetx|表x|表格助手)[，,：: ]*\s*(.*)/i);
+        if (m && m[1].trim()) void send(m[1].trim());
+      };
+      rec.onend = () => {
+        if (!wakeRef.current) return;
+        try { rec.start(); } catch { /* ignore */ }
+      };
+      rec.onerror = () => { /* 常驻模式忽略错误 */ };
+      recRef.current = rec;
+      wakeRef.current = true;
+      rec.start();
+      setWakeMode(true);
+      setError("");
+    } catch (e: any) {
+      setError(`常驻监听不可用：${e?.message ?? e}`);
+      setWakeMode(false);
+    }
+  }
+
+  function stopWake() {
+    wakeRef.current = false;
+    try { recRef.current?.stop?.(); } catch { /* ignore */ }
+    setWakeMode(false);
+  }
+
+  useEffect(() => {
+    return () => { wakeRef.current = false; try { recRef.current?.stop?.(); } catch { /* ignore */ } };
+  }, []);
 
   function toggleVoiceListening() {
     if (!voiceSupported) { setError("当前浏览器不支持语音识别，请用键盘输入"); return; }
@@ -803,6 +847,13 @@ export function AgentSidebar(props: Props) {
   if (voiceMode) {
     const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant" && m.text.trim()) as any;
     const dotClass = busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
+    const needUser = !connected
+      ? "需要先在 设置 → 智能 填 API Key"
+      : (pending || pendingAsk)
+        ? "需要你确认：点“执行/取消”或选择一项"
+        : mode === "ask"
+          ? "当前是问答模式，修改类操作会被拒绝；可切到审批/自主"
+          : error;
     return (
       <div className="voice-assistant" aria-label="语音助手">
         <div className="voice-panel">
@@ -832,6 +883,7 @@ export function AgentSidebar(props: Props) {
               {pendingAsk.options.map((o) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{o}</button>)}
             </div>
           )}
+          {needUser && <div className="voice-need">{needUser}</div>}
           <div className="voice-input-row">
             <input
               value={voiceText}
@@ -847,6 +899,12 @@ export function AgentSidebar(props: Props) {
               }}
             />
             <button className="voice-mic" title="语音输入" onClick={toggleVoiceListening}>{listening ? "■" : "🎤"}</button>
+          </div>
+          <div className="voice-actions">
+            <button className={"voice-btn" + (wakeMode ? " ok" : "")} onClick={() => (wakeMode ? stopWake() : startWake())}>
+              {wakeMode ? "常驻监听：开" : "常驻监听"}
+            </button>
+            <span className="voice-wake-hint">{wakeMode ? "说“你好 SheetX，描述统计当前表”" : ""}</span>
           </div>
           <div className="voice-hint">{voiceSupported ? "绿色空闲 · 红色工作 · 蓝色等待确认" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
         </div>
