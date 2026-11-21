@@ -211,7 +211,7 @@ export function AgentSidebar(props: Props) {
   const wakeRef = useRef(false);
   const [wakeMode, setWakeMode] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [autoDialog, setAutoDialog] = useState(true);
+  const [autoDialog, setAutoDialog] = useState(false);
   const autoRef = useRef(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const voiceBaselineRef = useRef(0);
@@ -378,11 +378,20 @@ export function AgentSidebar(props: Props) {
         }
       };
       rec.onend = () => {
-        if (autoRef.current && !busyRef.current && !speakingRef.current) {
-          try { rec.start(); } catch { /* ignore */ }
+        if (!autoRef.current) return;
+        // 退避重启，避免权限/设备异常时无限启停（系统麦克风图标会闪烁）
+        window.setTimeout(() => {
+          if (!autoRef.current || busyRef.current || speakingRef.current) return;
+          try { rec.start(); } catch { autoRef.current = false; }
+        }, 600);
+      };
+      rec.onerror = (e: any) => {
+        const err = String(e?.error ?? "");
+        if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture" || err === "network") {
+          autoRef.current = false;
+          setError(`语音识别不可用（${err}），自动对话已停止`);
         }
       };
-      rec.onerror = () => { /* 静默：权限/网络问题由界面提示 */ };
       recRef.current = rec;
       autoRef.current = true;
       rec.start();
@@ -401,6 +410,20 @@ export function AgentSidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceMode, autoDialog]);
 
+  // 关闭语音面板时停止所有音频输入（避免后台反复启停麦克风）
+  useEffect(() => {
+    if (voiceMode) return;
+    stopAutoListen();
+    stopWake();
+    stopRecordingSilently();
+    if (gatewayRef.current) {
+      gatewayRef.current.stop();
+      gatewayRef.current = null;
+      setRealtimeOn(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceMode]);
+
   function startWake() {
     if (!voiceSupported) { setError("当前浏览器不支持语音识别"); return; }
     stopOtherVoiceModes("wake");
@@ -415,7 +438,7 @@ export function AgentSidebar(props: Props) {
         for (let i = e.resultIndex; i < e.results.length; i++) {
           if (e.results[i].isFinal) text += e.results[i][0].transcript;
         }
-        const word = (wakeWord || "你好 SheetX").trim();
+        const word = (wakeWord || "呱呱").trim();
         const esc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const re = new RegExp(`${esc}\\s*[，,：: ]*\\s*(.*)`);
         const m = text.match(re);
@@ -423,9 +446,19 @@ export function AgentSidebar(props: Props) {
       };
       rec.onend = () => {
         if (!wakeRef.current) return;
-        try { rec.start(); } catch { /* ignore */ }
+        window.setTimeout(() => {
+          if (!wakeRef.current) return;
+          try { rec.start(); } catch { wakeRef.current = false; setWakeMode(false); }
+        }, 800);
       };
-      rec.onerror = () => { /* 常驻模式忽略错误 */ };
+      rec.onerror = (e: any) => {
+        const err = String(e?.error ?? "");
+        if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture" || err === "network") {
+          wakeRef.current = false;
+          setWakeMode(false);
+          setError(`唤醒监听不可用（${err}），已停止`);
+        }
+      };
       recRef.current = rec;
       wakeRef.current = true;
       rec.start();
@@ -832,11 +865,16 @@ export function AgentSidebar(props: Props) {
 
   useEffect(() => {
     return () => {
+      stopAutoListen();
+      wakeRef.current = false;
+      try { recRef.current?.stop?.(); } catch { /* ignore */ }
+      stopRecordingSilently();
       gatewayRef.current?.stop();
       gatewayRef.current = null;
       try { audioRef.current?.pause?.(); } catch { /* ignore */ }
       try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function stopRecordingSilently() {
