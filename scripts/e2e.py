@@ -2422,6 +2422,22 @@ try:
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
 
+    # 15.7d25 语音/侧栏切换按钮 + orb 互斥
+    r = evalexpr("""(async () => {
+      document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const out = { sidebar: !!document.querySelector('.agent-sidebar'), orb: !!document.querySelector('.siri-orb'), voiceBtn: !!document.querySelector('button[aria-label="切换到语音助手"]') };
+      document.querySelector('button[aria-label="切换到语音助手"]')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      out.panel = !!document.querySelector('.voice-panel');
+      out.sidebarAfter = !!document.querySelector('.agent-sidebar');
+      document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      out.orbAfter = !!document.querySelector('.siri-orb');
+      return out;
+    })()""")
+    check(r.get("sidebar") and not r.get("orb") and r.get("voiceBtn") and r.get("panel") and not r.get("sidebarAfter") and r.get("orbAfter"), f"语音/侧栏切换与 orb 互斥: {r}")
+
     # 15.7d24 上传附件
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__; let cap = null;

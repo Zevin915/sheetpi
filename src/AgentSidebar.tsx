@@ -36,6 +36,7 @@ interface Props {
   onMode: (m: PermissionMode) => void;
   voiceMode?: boolean;
   onSwitchMode?: (voice: boolean) => void;
+  onStatus?: (s: "idle" | "working" | "asking" | "speaking") => void;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -122,7 +123,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
+  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -176,6 +177,7 @@ export function AgentSidebar(props: Props) {
   const lastSpokenRef = useRef("");
   const wakeRef = useRef(false);
   const [wakeMode, setWakeMode] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
 
   function beep(kind: "done" | "ask") {
     try {
@@ -197,13 +199,20 @@ export function AgentSidebar(props: Props) {
 
   function speak(text: string) {
     try {
-      if (!window.speechSynthesis || !text) return;
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      if (!synth || !text) return;
+      synth.cancel();
       const u = new SpeechSynthesisUtterance(text.slice(0, 160));
       u.lang = "zh-CN";
       u.rate = 1.05;
-      window.speechSynthesis.speak(u);
-    } catch { /* ignore */ }
+      const voices = synth.getVoices?.() ?? [];
+      const zh = voices.find((v) => /zh[-_]?CN|Chinese|中文/i.test(`${v.lang} ${v.name}`));
+      if (zh) u.voice = zh;
+      setSpeaking(true);
+      u.onend = () => setSpeaking(false);
+      u.onerror = () => setSpeaking(false);
+      synth.speak(u);
+    } catch { setSpeaking(false); }
   }
 
   function startWake() {
@@ -249,6 +258,7 @@ export function AgentSidebar(props: Props) {
   }, []);
 
   function toggleVoiceListening() {
+    try { window.speechSynthesis?.resume?.(); } catch { /* ignore */ }
     if (!voiceSupported) { setError("当前浏览器不支持语音识别，请用键盘输入"); return; }
     if (listening) { recRef.current?.stop?.(); return; }
     try {
@@ -282,6 +292,21 @@ export function AgentSidebar(props: Props) {
       setListening(false);
     }
   }
+
+  useEffect(() => {
+    const st = speaking ? "speaking" : busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
+    onStatus?.(st);
+  }, [speaking, busy, pending, pendingAsk, onStatus]);
+
+  // 浏览器要求用户手势后解锁语音合成
+  useEffect(() => {
+    const unlock = () => {
+      try { window.speechSynthesis?.resume?.(); } catch { /* ignore */ }
+      window.removeEventListener("pointerdown", unlock);
+    };
+    window.addEventListener("pointerdown", unlock);
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, []);
 
   useEffect(() => {
     if (voiceMode && (pending || pendingAsk)) beep("ask");
@@ -891,7 +916,7 @@ export function AgentSidebar(props: Props) {
 
   if (voiceMode) {
     const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant" && m.text.trim()) as any;
-    const dotClass = busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
+    const dotClass = speaking ? "speaking" : busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
     const needUser = !connected
       ? "需要先在 设置 → 智能 填 API Key"
       : (pending || pendingAsk)
@@ -911,7 +936,7 @@ export function AgentSidebar(props: Props) {
           </div>
           <div className="voice-status">
             <span className={"voice-dot " + dotClass} />
-            <span>{busy ? "工作中" : (pending || pendingAsk) ? "等待确认" : "空闲"}</span>
+            <span>{speaking ? "说话中" : busy ? "工作中" : (pending || pendingAsk) ? "等待确认" : "空闲"}</span>
             {listening && <span className="voice-listening">聆听中…</span>}
           </div>
           <div className="voice-last">
@@ -968,6 +993,7 @@ export function AgentSidebar(props: Props) {
           </button>
         </div>
         <div className="agent-head-actions">
+          <button className="agent-icon-btn" title="切换到语音助手" aria-label="切换到语音助手" onClick={() => onSwitchMode?.(true)}>🎤</button>
           <button className="agent-icon-btn" title="历史对话" onClick={() => setHistoryOpen((v) => !v)}>☰</button>
           <button className="agent-icon-btn" title="新对话" onClick={() => void newConversation()}>⊕</button>
           <button className="agent-icon-btn" title="关闭" onClick={onClose}>×</button>

@@ -1252,6 +1252,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showSkills, setShowSkills] = useState(false);
   const [showVoice, setShowVoice] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<"idle" | "working" | "asking" | "speaking">("idle");
 
   useEffect(() => {
     document.body.classList.toggle("voice-open", showVoice);
@@ -7178,6 +7179,7 @@ export default function App() {
           connected={!!agentKey}
           voiceMode={!showAgent && showVoice}
           onSwitchMode={(voice: boolean) => { setShowVoice(voice); setShowAgent(!voice); }}
+          onStatus={setVoiceStatus}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
           mode={aiPrefs.permissionMode}
@@ -7210,8 +7212,8 @@ export default function App() {
         />
       )}
 
-      {!showVoice && (
-        <button className="siri-orb" title="语音助手" aria-label="打开语音助手"
+      {!showVoice && !showAgent && (
+        <button className={"siri-orb " + voiceStatus} title="语音助手" aria-label="打开语音助手"
           onClick={() => { setShowAgent(false); setShowVoice(true); }}>
           <span className="siri-orb-ring" />
           <IconMicrophone size={20} stroke={1.8} />
