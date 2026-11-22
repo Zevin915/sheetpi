@@ -1023,17 +1023,29 @@ export function AgentSidebar(props: Props) {
       return false;
     }
     if (pendingAsk) {
-      const opt = pendingAsk.options.find((o) => t === o || t.includes(o));
-      if (opt) { void answerAsk(opt); return true; }
+      const opts = pendingAsk.options;
+      const cn: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+      const m = t.match(/^(?:第)?(10|[1-9]|一|二|三|四|五|六|七|八|九|十)(?:个|项|条|号)?$/);
+      if (m) {
+        const n = cn[m[1]] ?? Number(m[1]);
+        if (n >= 1 && n <= opts.length) { void answerAsk(opts[n - 1]); return true; }
+      }
+      const hit = opts.find((o) => t === o || t.includes(o) || o.includes(t));
+      if (hit) { void answerAsk(hit); return true; }
+      const zt = t.replace(/\s+/g, "");
+      const hit2 = opts.find((o) => o.replace(/\s+/g, "").includes(zt));
+      if (hit2) { void answerAsk(hit2); return true; }
     }
     return false;
   }
 
   async function send(textOverride?: string) {
     const text = (textOverride ?? input).trim();
-    if (!text || busy || busyRef.current) return;
-    if (!textOverride) setInput("");
+    if (!text) return;
+    // 等待确认/选项时 busy 仍为 true，必须先处理“确认/取消/序号/选项名”
     if (handleVoiceCommand(text)) return;
+    if (busy || busyRef.current) return;
+    if (!textOverride) setInput("");
     const fast = FAST_RULES.find((r) => r.re.test(text));
     if (fast && mode === "ask") {
       add({ id: nextId(), kind: "user", text });
@@ -1396,7 +1408,7 @@ export function AgentSidebar(props: Props) {
           )}
           {pendingAsk && (
             <div className="voice-ask">
-              {pendingAsk.options.map((o) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{o}</button>)}
+              {pendingAsk.options.map((o, i) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{i + 1}. {o}</button>)}
             </div>
           )}
           <div className="voice-input-row">
@@ -1549,8 +1561,8 @@ export function AgentSidebar(props: Props) {
           <div className="agent-confirm">
             <div className="agent-confirm-head">{pendingAsk.question}</div>
             <div className="agent-ask-options">
-              {pendingAsk.options.map((o) => (
-                <button key={o} className="agent-btn" onClick={() => answerAsk(o)}>{o}</button>
+              {pendingAsk.options.map((o, i) => (
+                <button key={o} className="agent-btn" onClick={() => answerAsk(o)}>{i + 1}. {o}</button>
               ))}
             </div>
           </div>

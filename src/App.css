@@ -2322,3 +2322,10 @@ body.voice-open .nav-ball.big { display: none; }
 
 /* 语音提示轮播：单行，自动上下切换，无滚动条 */
 
+
+/* 侧栏 ask_user 选项 */
+.agent-ask { margin-bottom: 6px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 9px; padding: 7px 8px; }
+.agent-ask-q { font-size: 11.5px; color: var(--text-2); margin-bottom: 5px; }
+.agent-ask-opts { display: flex; flex-direction: column; gap: 4px; }
+.agent-ask-opt { text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: 7px; padding: 5px 8px; font-size: 11px; color: var(--text-2); cursor: pointer; }
+.agent-ask-opt:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }

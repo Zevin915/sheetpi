@@ -2422,6 +2422,69 @@ try:
     check(int(r.get("at") or 0) >= 1 and int(r.get("slash") or 0) >= 1 and int(r.get("hash") or 0) >= 2, f"@#/ 输入补全: {r}")
     evalexpr("""(()=>{ document.querySelector('.agent-head-actions .agent-icon-btn[title=\"关闭\"]')?.click(); return true; })()""")
 
+    # 15.7d33 语音序号选择 ask 选项（busy 时也要处理）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      let n = 0;
+      S.agentMock = async () => {
+        n++;
+        if (n === 1) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'a2', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ question: '选哪个表？', options: ['工作表1', 'Sheet1'] }) } }] } }] };
+        return { choices: [{ message: { role: 'assistant', content: '已选择' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '选一个表'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      for (let i = 0; i < 30; i++) { if (document.querySelector('.agent-ask-options button')) break; await new Promise(r => setTimeout(r, 100)); }
+      const hadPanel = !!document.querySelector('.agent-ask-options button');
+      setter.call(ta, '1'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      // busy 时没有“发送”按钮（变成停止），用 Enter 发送
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 700));
+      const resolved = !document.querySelector('.agent-ask-options button');
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { hadPanel, resolved };
+    })()""")
+    check(r.get("hadPanel") and r.get("resolved"), f"语音序号选择: {r}")
+
+    # 15.7d32 ask_user 选项序号（侧栏）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      let n = 0;
+      S.agentMock = async () => {
+        n++;
+        if (n === 1) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'a1', type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ question: '选哪个表？', options: ['工作表1', 'Sheet1'] }) } }] } }] };
+        return { choices: [{ message: { role: 'assistant', content: '已选择' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '选一个表'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      for (let i = 0; i < 30; i++) { if (document.querySelector('.agent-ask-options button')) break; await new Promise(r => setTimeout(r, 100)); }
+      const opts = [...document.querySelectorAll('.agent-ask-options button')].map(b => b.textContent);
+      document.querySelector('.agent-ask-options button')?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const resolved = !document.querySelector('.agent-ask-options button');
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { opts, resolved };
+    })()""")
+    check(len(r.get("opts") or []) >= 2 and str((r.get("opts") or [""])[0]).startswith("1.") and r.get("resolved"), f"ask_user 选项序号: {r}")
+
     # 15.7d31 新建/切换工作簿（AI 任务）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
