@@ -103,6 +103,16 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <span className="pref-note">声音来自系统/浏览器；没有中文声音时先装系统语音包。</span>
         </div>
         <div className="pref-row">
+          <span className="pref-label">语音识别敏感度</span>
+          <div className="seg">
+            {([["high", "高"], ["standard", "标准"], ["low", "低"]] as const).map(([k, label]) => (
+              <button key={k} className={"seg-btn" + (prefs.voiceSensitivity === k ? " on" : "")}
+                onClick={() => onChange({ voiceSensitivity: k })}>{label}</button>
+            ))}
+          </div>
+          <span className="pref-note">高=轻声也收；低=过滤远处/环境声。对录音识别与实时网关生效，浏览器实时识别由系统处理。</span>
+        </div>
+        <div className="pref-row">
           <span className="pref-label">合成音色（DeepSeek TTS）</span>
           <div className="seg">
             {([["stella", "海星（女声）"], ["tide", "暗潮（男声）"]] as const).map(([k, label]) => (

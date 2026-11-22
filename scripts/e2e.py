@@ -2597,7 +2597,7 @@ try:
       const labels = [...document.querySelectorAll('.ai-settings .pref-label')].map(x => x.textContent);
       document.querySelector('.settings-close')?.click();
       await new Promise(r => setTimeout(r, 200));
-      return { auto: buttons.includes('自动对话'), wake: buttons.includes('唤醒监听'), hasVoiceSettings: labels.includes('语音声音') && labels.some(x => x.includes('语速')) && labels.includes('语音唤醒词') };
+      return { auto: buttons.includes('自动对话'), wake: buttons.includes('唤醒监听'), hasVoiceSettings: labels.includes('语音声音') && labels.some(x => x.includes('语速')) && labels.includes('语音唤醒词') && labels.includes('语音识别敏感度') };
     })()""")
     check(r.get("auto") and r.get("wake") and r.get("hasVoiceSettings"), f"语音自动对话/唤醒词/声音设置: {r}")
 

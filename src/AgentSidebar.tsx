@@ -46,6 +46,7 @@ interface Props {
   voiceRate?: number;
   voicePitch?: number;
   ttsVoice?: "stella" | "tide";
+  voiceSensitivity?: "high" | "standard" | "low";
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -159,7 +160,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, voiceName, voiceRate, voicePitch, ttsVoice, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
+  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged } = props;
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -234,6 +235,7 @@ export function AgentSidebar(props: Props) {
   ].filter(Boolean))).slice(0, 3);
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
+  const recPeakRef = useRef(0);
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
 
@@ -861,7 +863,7 @@ export function AgentSidebar(props: Props) {
     if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key"); return; }
     try {
       stopOtherVoiceModes("realtime");
-      const gw = new VoiceGatewayClient(apiKey.trim(), model, {
+      const gw = new VoiceGatewayClient(apiKey.trim(), model, voiceSensitivity ?? "standard", {
         onAsr: (text) => { void send(text); },
         onError: (msg) => setError(msg),
       });
@@ -931,7 +933,17 @@ export function AgentSidebar(props: Props) {
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       const chunks: Float32Array[] = [];
-      proc.onaudioprocess = (e) => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+      recPeakRef.current = 0;
+      proc.onaudioprocess = (e) => {
+        const data = e.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(data));
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = Math.abs(data[i]);
+          if (v > peak) peak = v;
+        }
+        if (peak > recPeakRef.current) recPeakRef.current = peak;
+      };
       src.connect(proc);
       proc.connect(ctx.destination);
       recMediaRef.current = { stream, ctx, proc, chunks };
@@ -955,6 +967,11 @@ export function AgentSidebar(props: Props) {
     try { await m.ctx.close(); } catch { /* ignore */ }
     const total = m.chunks.reduce((n, c) => n + c.length, 0);
     if (!total) { setError("没有录到声音"); return; }
+    const minPeak = voiceSensitivity === "high" ? 0.02 : voiceSensitivity === "low" ? 0.12 : 0.05;
+    if (recPeakRef.current < minPeak) {
+      setError("声音太小或没有检测到人声：可以靠近麦克风，或到 设置 → 智能 把语音识别敏感度调到“高”");
+      return;
+    }
     const merged = new Float32Array(total);
     let off = 0;
     for (const c of m.chunks) { merged.set(c, off); off += c.length; }

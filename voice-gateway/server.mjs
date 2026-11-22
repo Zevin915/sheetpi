@@ -56,6 +56,7 @@ wss.on("connection", (client) => {
   let speechMs = 0;
   let silenceMs = 0;
   let busy = false;
+  let vadEnergy = VAD_ENERGY;
 
   const send = (obj) => { try { client.send(JSON.stringify(obj)); } catch {} };
 
@@ -83,7 +84,9 @@ wss.on("connection", (client) => {
       if (msg.type === "config") {
         apiKey = String(msg.apiKey ?? "");
         model = String(msg.model ?? model);
-        send({ type: "ready" });
+        const sens = String(msg.sensitivity ?? "standard");
+        vadEnergy = sens === "high" ? 300 : sens === "low" ? 900 : 500;
+        send({ type: "ready", vad: vadEnergy });
       } else if (msg.type === "reset") {
         history = [];
         send({ type: "reset" });
@@ -101,7 +104,7 @@ wss.on("connection", (client) => {
     for (let i = 0; i < samples; i++) energy += Math.abs(buf.readInt16LE(i * 2));
     energy /= samples;
     const ms = (samples / 16000) * 1000;
-    if (energy > VAD_ENERGY) {
+    if (energy > vadEnergy) {
       speechMs += ms;
       silenceMs = 0;
       pcmChunks.push(buf);

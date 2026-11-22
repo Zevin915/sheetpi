@@ -51,6 +51,8 @@ export interface AiPrefs {
   voicePitch: number;
   /** DeepSeek TTS 音色：stella 女声 / tide 男声 */
   ttsVoice: "stella" | "tide";
+  /** 语音识别敏感度：high 轻声也收 / standard 标准 / low 过滤远处与环境声 */
+  voiceSensitivity: "high" | "standard" | "low";
   /** 单次任务工具轮数上限 */
   maxToolRounds: number;
   /** 压缩后保留的最近消息条数 */
@@ -83,6 +85,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   voiceRate: 1,
   voicePitch: 1,
   ttsVoice: "stella",
+  voiceSensitivity: "standard",
   maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",

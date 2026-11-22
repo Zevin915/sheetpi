@@ -27,7 +27,12 @@ export class VoiceGatewayClient {
   private proc: ScriptProcessorNode | null = null;
   private paused = false;
 
-  constructor(private apiKey: string, private model: string, private handlers: VoiceGatewayHandlers) {}
+  constructor(
+    private apiKey: string,
+    private model: string,
+    private sensitivity: "high" | "standard" | "low",
+    private handlers: VoiceGatewayHandlers,
+  ) {}
 
   async start(): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -56,7 +61,7 @@ export class VoiceGatewayClient {
         else if (m.type === "ready") this.handlers.onReady?.();
       } catch { /* ignore */ }
     };
-    ws.send(JSON.stringify({ type: "config", apiKey: this.apiKey, model: this.model }));
+    ws.send(JSON.stringify({ type: "config", apiKey: this.apiKey, model: this.model, sensitivity: this.sensitivity }));
     const ctx = new AudioContext();
     this.ctx = ctx;
     const src = ctx.createMediaStreamSource(stream);

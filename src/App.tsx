@@ -7202,6 +7202,7 @@ export default function App() {
           voiceRate={aiPrefs.voiceRate}
           voicePitch={aiPrefs.voicePitch}
           ttsVoice={aiPrefs.ttsVoice}
+          voiceSensitivity={aiPrefs.voiceSensitivity}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiPrefs.model}
           mode={aiPrefs.permissionMode}
