@@ -2485,6 +2485,31 @@ try:
     })()""")
     check(len(r.get("opts") or []) >= 2 and str((r.get("opts") or [""])[0]).startswith("1.") and r.get("resolved"), f"ask_user 选项序号: {r}")
 
+    # 15.7d34 环境注入当前工作簿（切换后跟着变）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__; let cap = null;
+      S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: '好' } }] }; };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      await S.runTask('new-workbook');
+      await new Promise(r => setTimeout(r, 700));
+      const newName = S.docs()[S.docs().length - 1]?.name ?? '';
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '当前是什么'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 100));
+      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      for (let i = 0; i < 30 && !cap; i++) await new Promise(r => setTimeout(r, 100));
+      const content = String((cap || []).map(m => m.content).join(' '));
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { newName, hasNew: content.includes(newName), hasWb: content.includes('工作簿=') };
+    })()""")
+    check(r.get("hasWb") and r.get("hasNew"), f"环境注入当前工作簿: {r}")
+
     # 15.7d31 新建/切换工作簿（AI 任务）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

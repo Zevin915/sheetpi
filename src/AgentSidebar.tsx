@@ -15,6 +15,9 @@ import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicro
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
 export interface AgentContextInfo {
+  workbookName: string;
+  sheetCount: number;
+  sheetNames: string[];
   sheetName: string;
   range: string;
   rows: number;
@@ -1090,7 +1093,8 @@ export function AgentSidebar(props: Props) {
         const pageText = c.pageTitle ? `；当前页面=${c.pageTitle}（HTML 页面视图，用户正在看这个页面）` : (c.pageCount ? `；页面数=${c.pageCount}` : "");
         const last = lastTaskRef.current;
         const lastText = last ? `；上一步=${last.task}→${last.sheet ?? "?"}${last.range ? " " + last.range : ""}` : "";
-        return `\n\n[环境] 时间=${stamp}；权限=${perm}；焦点工作表=${c.sheetName}${pageText}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${lastText}${pref}；提醒：先 get_context；只读元数据；写操作确认；失败修正一次。`;
+        const wbText = `工作簿=${c.workbookName}（${c.sheetCount}张表${c.sheetNames.length ? "：" + c.sheetNames.slice(0, 8).join("、") + (c.sheetCount > 8 ? " 等" : "") : ""}）`;
+        return `\n\n[环境] 时间=${stamp}；权限=${perm}；${wbText}；焦点工作表=${c.sheetName}${pageText}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${lastText}${pref}；提醒：当前工作簿/表以本环境与 get_context 为准，历史里其他工作簿的内容不要当成当前；先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
     const refs = parseRefs(text);

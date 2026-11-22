@@ -1865,7 +1865,15 @@ export default function App() {
     const fields = (sheetMeta?.primary?.columns ?? []).filter((c) => c.name).slice(0, 12).map((c) => c.name as string);
     const pages = pagesRef.current[activeKey] ?? [];
     const page = activePageId ? pages.find((p) => p.id === activePageId) ?? null : null;
-    return { sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields, pageTitle: page?.title ?? null, pageCount: pages.length };
+    const docName = docsRef.current.find((d) => d.key === activeKey)?.name ?? "—";
+    const sheetNames = (meta?.sheets ?? []).map((x) => x.name);
+    return {
+      workbookName: docName,
+      sheetCount: sheetNames.length,
+      sheetNames,
+      sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields,
+      pageTitle: page?.title ?? null, pageCount: pages.length,
+    };
   }, [activeRange, activeKey, activePageId, pagesVersion]);
 
   useEffect(() => {
