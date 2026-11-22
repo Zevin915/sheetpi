@@ -2441,7 +2441,7 @@ try:
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 500));
-      const btn = [...document.querySelectorAll('.voice-actions .voice-btn')].find(b => b.textContent.includes('录音识别'));
+      const btn = [...document.querySelectorAll('.voice-tools .voice-tool')].find(b => b.getAttribute('aria-label') === '录音识别');
       btn?.click();
       await new Promise(r => setTimeout(r, 800));
       const need = [...document.querySelectorAll('.voice-need')].map(x => x.textContent).join(' ');
@@ -2456,8 +2456,8 @@ try:
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 500));
-      const buttons = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent);
-      const out = { realtime: buttons.some(x => x.includes('实时对话')) };
+      const buttons = [...document.querySelectorAll('.voice-tools .voice-tool')].map(b => b.getAttribute('aria-label'));
+      const out = { realtime: buttons.includes('实时对话') };
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
       return out;
@@ -2468,8 +2468,8 @@ try:
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 500));
-      const buttons = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent);
-      const hasRec = buttons.some(x => x.includes('录音识别'));
+      const buttons = [...document.querySelectorAll('.voice-tools .voice-tool')].map(b => b.getAttribute('aria-label'));
+      const hasRec = buttons.includes('录音识别');
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
       return { hasRec };
@@ -2499,7 +2499,7 @@ try:
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 500));
-      const buttons = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent);
+      const buttons = [...document.querySelectorAll('.voice-tools .voice-tool')].map(b => b.getAttribute('aria-label'));
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
       document.querySelector('button[title="设置"]')?.click();
@@ -2509,7 +2509,7 @@ try:
       const labels = [...document.querySelectorAll('.ai-settings .pref-label')].map(x => x.textContent);
       document.querySelector('.settings-close')?.click();
       await new Promise(r => setTimeout(r, 200));
-      return { auto: buttons.some(x => x.includes('自动对话')), wake: buttons.some(x => x.includes('唤醒监听')), hasVoiceSettings: labels.includes('语音声音') && labels.some(x => x.includes('语速')) && labels.includes('语音唤醒词') };
+      return { auto: buttons.includes('自动对话'), wake: buttons.includes('唤醒监听'), hasVoiceSettings: labels.includes('语音声音') && labels.some(x => x.includes('语速')) && labels.includes('语音唤醒词') };
     })()""")
     check(r.get("auto") and r.get("wake") and r.get("hasVoiceSettings"), f"语音自动对话/唤醒词/声音设置: {r}")
 
@@ -2563,7 +2563,7 @@ try:
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 450));
-      const wake = [...document.querySelectorAll('.voice-actions .voice-btn')].map(b => b.textContent).join("");
+      const wake = [...document.querySelectorAll('.voice-tools .voice-tool')].map(b => b.getAttribute('aria-label')).join(" ");
       const need = document.querySelector('.voice-need')?.textContent ?? "";
       const out = { wake: wake.includes("唤醒监听"), need: !!need };
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();

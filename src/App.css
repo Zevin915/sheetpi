@@ -2294,3 +2294,15 @@ body.voice-open .nav-ball.big { display: none; }
   50% { transform: scale(1.1); box-shadow: 0 12px 36px rgba(6, 182, 212, .75); }
 }
 .voice-dot.speaking { background: #06b6d4; box-shadow: 0 0 0 0 rgba(6, 182, 212, .5); animation: voice-blink .5s infinite; }
+
+/* 语音面板工具条：图标 + 短标签，单行不换行 */
+.voice-tools { display: flex; gap: 5px; }
+.voice-tool { flex: 1 1 0; min-width: 0; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 9px; padding: 6px 2px; font-size: 10px; cursor: pointer; }
+.voice-tool:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.voice-tool.on { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.voice-tool:disabled { opacity: .55; cursor: default; }
+.voice-mic { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); }
+.voice-mic:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+.voice-mic.on { border-color: #ef4444; color: #ef4444; background: #fef2f2; }
+.voice-wake-hint { font-size: 10px; color: var(--text-3); text-align: center; }

@@ -10,7 +10,7 @@ import { listConversations, getConversation, putConversation, deleteConversation
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
-import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip } from "@tabler/icons-react";
+import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar } from "@tabler/icons-react";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -1404,25 +1404,29 @@ export function AgentSidebar(props: Props) {
                 }
               }}
             />
-            <button className="voice-mic" title="语音输入" onClick={toggleVoiceListening}>{listening ? "■" : "🎤"}</button>
-          </div>
-          <div className="voice-actions">
-            <button className={"voice-btn" + (realtimeOn ? " ok" : "")} onClick={() => void toggleRealtime()}>
-              实时对话：{realtimeOn ? "开" : "关"}
+            <button className={"voice-mic" + (listening ? " on" : "")} title={listening ? "停止聆听" : "语音输入"} aria-label="语音输入" onClick={toggleVoiceListening}>
+              <IconMicrophone size={16} />
             </button>
-            <button className="voice-btn" onClick={() => void checkMic()}>检测麦克风</button>
-            <button className={"voice-btn" + (recording ? " ok" : "")} disabled={recBusy}
+          </div>
+          <div className="voice-tools">
+            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label="实时对话" title="实时对话（需麦克风 + 网关）" onClick={() => void toggleRealtime()}>
+              <IconWaveSine size={14} /><span>实时</span>
+            </button>
+            <button className="voice-tool" aria-label="检测麦克风" title="检测麦克风" onClick={() => void checkMic()}>
+              <IconMicrophone2 size={14} /><span>检测</span>
+            </button>
+            <button className={"voice-tool" + (recording ? " on" : "")} aria-label="录音识别" title="录音识别（DeepSeek ASR）" disabled={recBusy}
               onClick={() => (recording ? void stopRecording() : void startRecording())}>
-              {recBusy ? "请求麦克风…" : recording ? "停止并识别" : "录音识别"}
+              <IconMicrophone size={14} /><span>{recBusy ? "请求" : recording ? "停止" : "录音"}</span>
             </button>
-            <button className={"voice-btn" + (autoDialog ? " ok" : "")} onClick={() => setAutoDialog((v) => !v)}>
-              自动对话：{autoDialog ? "开" : "关"}
+            <button className={"voice-tool" + (autoDialog ? " on" : "")} aria-label="自动对话" title="自动对话（持续聆听）" onClick={() => setAutoDialog((v) => !v)}>
+              <IconRepeat size={14} /><span>自动</span>
             </button>
-            <button className={"voice-btn" + (wakeMode ? " ok" : "")} onClick={() => (wakeMode ? stopWake() : startWake())}>
-              {wakeMode ? "唤醒监听：开" : "唤醒监听"}
+            <button className={"voice-tool" + (wakeMode ? " on" : "")} aria-label="唤醒监听" title="唤醒监听（说“呱呱”）" onClick={() => (wakeMode ? stopWake() : startWake())}>
+              <IconEar size={14} /><span>唤醒</span>
             </button>
-            <span className="voice-wake-hint">{wakeMode ? "说“你好 SheetX，描述统计当前表”" : ""}</span>
           </div>
+          {wakeMode && <div className="voice-wake-hint">说“{wakeWord || "呱呱"}，描述统计当前表”</div>}
           <div className="voice-hint">{voiceSupported ? "实时对话需麦克风 + 网关（node voice-gateway/server.mjs）" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
         </div>
       </div>
