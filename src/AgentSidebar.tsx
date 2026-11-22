@@ -222,21 +222,13 @@ export function AgentSidebar(props: Props) {
   const [recBusy, setRecBusy] = useState(false);
   const [realtimeOn, setRealtimeOn] = useState(false);
   const [micInfo, setMicInfo] = useState("");
-  const [tipIndex, setTipIndex] = useState(0);
-  const voiceTips = [
+  const voiceTips = Array.from(new Set([
     error,
     !connected ? "未连接：设置 → 智能 填 API Key" : "",
     mode === "ask" ? "问答模式：修改会被拒绝" : "",
     micInfo,
     wakeMode ? `说“${wakeWord || "呱呱"}，描述统计当前表”` : "",
-  ].filter(Boolean);
-  const tipKey = voiceTips.join("\u0001");
-  useEffect(() => { setTipIndex(0); }, [tipKey]);
-  useEffect(() => {
-    if (voiceTips.length <= 1) return;
-    const t = window.setInterval(() => setTipIndex((i) => (i + 1) % voiceTips.length), 3000);
-    return () => window.clearInterval(t);
-  }, [tipKey, voiceTips.length]);
+  ].filter(Boolean))).slice(0, 3);
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
   const busyRef = useRef(false);
@@ -920,7 +912,7 @@ export function AgentSidebar(props: Props) {
   async function startRecording() {
     if (!apiKey.trim()) {
       setError("需要先在 设置 → 智能 填 API Key 才能录音识别（录音会发到 DeepSeek 转文字）");
-      setMicInfo("未连接：填 Key 后可用录音识别");
+
       return;
     }
     setRecBusy(true);
@@ -1384,8 +1376,17 @@ export function AgentSidebar(props: Props) {
             <span>{speaking ? "说话中" : busy ? "工作中" : (pending || pendingAsk) ? "等待确认" : "空闲"}</span>
             {listening && <span className="voice-listening">聆听中…</span>}
           </div>
-          <div className="voice-last">
-            {pending ? "需要你确认：「确认」或「取消」说一声，也可以点按钮" : pendingAsk ? `${pendingAsk.question}（可以直接说选项）` : (lastAssistant?.text || "说点什么，例如“描述统计当前表”")}
+          <div className="voice-shared">
+            <div className="voice-last">
+              {pending ? "需要你确认：「确认」或「取消」说一声，也可以点按钮" : pendingAsk ? `${pendingAsk.question}（可以直接说选项）` : (lastAssistant?.text || "说点什么，例如“描述统计当前表”")}
+            </div>
+            {voiceTips.length > 0 && (
+              <div className="voice-tips">
+                {voiceTips.map((t, i) => (
+                  <div key={i} className={"voice-tip" + (i === 0 && error ? " warn" : "")}>{t}</div>
+                ))}
+              </div>
+            )}
           </div>
           {pending && (
             <div className="voice-confirm">
@@ -1398,12 +1399,6 @@ export function AgentSidebar(props: Props) {
               {pendingAsk.options.map((o) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{o}</button>)}
             </div>
           )}
-          <div className={"voice-tip" + ((voiceTips[tipIndex % Math.max(1, voiceTips.length)] || "").startsWith("语音识别") || error ? " warn" : "")}
-            title={voiceTips[tipIndex % Math.max(1, voiceTips.length)] ?? ""}>
-            {voiceTips.length > 0 && (
-              <span key={tipIndex} className="voice-tip-line">{voiceTips[tipIndex % voiceTips.length]}</span>
-            )}
-          </div>
           <div className="voice-input-row">
             <input
               value={voiceText}
