@@ -1388,8 +1388,11 @@ export function AgentSidebar(props: Props) {
               {pendingAsk.options.map((o) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{o}</button>)}
             </div>
           )}
-          {needUser && <div className="voice-need">{needUser}</div>}
-          {micInfo && <div className="voice-need">{micInfo}</div>}
+          <div className="voice-tipzone">
+            {needUser && <div className="voice-need">{needUser}</div>}
+            {micInfo && <div className="voice-need">{micInfo}</div>}
+            {wakeMode && <div className="voice-wake-hint">说“{wakeWord || "呱呱"}，描述统计当前表”</div>}
+          </div>
           <div className="voice-input-row">
             <input
               value={voiceText}
@@ -1426,7 +1429,6 @@ export function AgentSidebar(props: Props) {
               <IconEar size={14} /><span>唤醒</span>
             </button>
           </div>
-          {wakeMode && <div className="voice-wake-hint">说“{wakeWord || "呱呱"}，描述统计当前表”</div>}
           <div className="voice-hint">{voiceSupported ? "实时对话需麦克风 + 网关（node voice-gateway/server.mjs）" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
         </div>
       </div>

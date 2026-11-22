@@ -2306,3 +2306,8 @@ body.voice-open .nav-ball.big { display: none; }
 .voice-mic:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
 .voice-mic.on { border-color: #ef4444; color: #ef4444; background: #fef2f2; }
 .voice-wake-hint { font-size: 10px; color: var(--text-3); text-align: center; }
+
+/* 语音面板防跳动：回复区与提示区固定高度 */
+.voice-last { height: 92px; min-height: 92px; max-height: 92px; }
+.voice-tipzone { min-height: 40px; max-height: 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.voice-tipzone:empty { visibility: hidden; }
