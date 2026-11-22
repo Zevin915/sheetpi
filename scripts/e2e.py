@@ -2444,7 +2444,7 @@ try:
       const btn = [...document.querySelectorAll('.voice-tools .voice-tool')].find(b => b.getAttribute('aria-label') === '录音识别');
       btn?.click();
       await new Promise(r => setTimeout(r, 800));
-      const need = [...document.querySelectorAll('.voice-need')].map(x => x.textContent).join(' ');
+      const need = document.querySelector('.voice-tip')?.textContent ?? "";
       const out = { needKey: /API Key|未连接/.test(need) };
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
@@ -2564,8 +2564,8 @@ try:
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 450));
       const wake = [...document.querySelectorAll('.voice-tools .voice-tool')].map(b => b.getAttribute('aria-label')).join(" ");
-      const need = document.querySelector('.voice-need')?.textContent ?? "";
-      const out = { wake: wake.includes("唤醒监听"), need: !!need };
+      const need = document.querySelector('.voice-tip')?.textContent ?? "";
+      const out = { wake: wake.includes("唤醒监听"), need: !!need.trim() };
       document.querySelector('.voice-head-actions .voice-icon-btn:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
       return out;

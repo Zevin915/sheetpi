@@ -217,10 +217,26 @@ export function AgentSidebar(props: Props) {
   const voiceBaselineRef = useRef(0);
   const voiceBaselineReadyRef = useRef(false);
   const [historyReady, setHistoryReady] = useState(false);
+
   const [recording, setRecording] = useState(false);
   const [recBusy, setRecBusy] = useState(false);
   const [realtimeOn, setRealtimeOn] = useState(false);
   const [micInfo, setMicInfo] = useState("");
+  const [tipIndex, setTipIndex] = useState(0);
+  const voiceTips = [
+    error,
+    !connected ? "未连接：设置 → 智能 填 API Key" : "",
+    mode === "ask" ? "问答模式：修改会被拒绝" : "",
+    micInfo,
+    wakeMode ? `说“${wakeWord || "呱呱"}，描述统计当前表”` : "",
+  ].filter(Boolean);
+  const tipKey = voiceTips.join("\u0001");
+  useEffect(() => { setTipIndex(0); }, [tipKey]);
+  useEffect(() => {
+    if (voiceTips.length <= 1) return;
+    const t = window.setInterval(() => setTipIndex((i) => (i + 1) % voiceTips.length), 3000);
+    return () => window.clearInterval(t);
+  }, [tipKey, voiceTips.length]);
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
   const busyRef = useRef(false);
@@ -831,10 +847,10 @@ export function AgentSidebar(props: Props) {
       }
       const devices = await navigator.mediaDevices.enumerateDevices();
       const inputs = devices.filter((d) => d.kind === "audioinput");
-      const head = `${secure ? "安全上下文" : "非安全上下文（需 localhost/HTTPS）"} · 设备检测：`;
+      const head = `${secure ? "安全上下文" : "非安全上下文（需 localhost/HTTPS）"} · `;
       setMicInfo(head + (inputs.length
-        ? `${inputs.length} 个输入设备：${inputs.map((d) => d.label || "未命名（未授权时无名称）").join("、")}`
-        : "没有 audioinput（系统有麦克风但浏览器未授权时也会为空；请允许站点麦克风后重启浏览器）"));
+        ? `检测到 ${inputs.length} 个输入设备${inputs[0]?.label ? `：${inputs[0].label.slice(0, 16)}` : ""}`
+        : "没有检测到输入设备（允许站点麦克风后重启浏览器）"));
     } catch (e: any) {
       setMicInfo(`检测失败：${e?.message ?? e}`);
     }
@@ -1352,13 +1368,7 @@ export function AgentSidebar(props: Props) {
   if (voiceMode) {
     const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant" && m.text.trim()) as any;
     const dotClass = speaking ? "speaking" : busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
-    const needUser = !connected
-      ? "需要先在 设置 → 智能 填 API Key"
-      : (pending || pendingAsk)
-        ? "需要你确认：点“执行/取消”或选择一项"
-        : mode === "ask"
-          ? "当前是问答模式，修改类操作会被拒绝；可切到审批/自主"
-          : error;
+
     return (
       <div className="voice-assistant" aria-label="语音助手">
         <div className="voice-panel">
@@ -1388,10 +1398,11 @@ export function AgentSidebar(props: Props) {
               {pendingAsk.options.map((o) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{o}</button>)}
             </div>
           )}
-          <div className="voice-tipzone">
-            {needUser && <div className="voice-need">{needUser}</div>}
-            {micInfo && <div className="voice-need">{micInfo}</div>}
-            {wakeMode && <div className="voice-wake-hint">说“{wakeWord || "呱呱"}，描述统计当前表”</div>}
+          <div className={"voice-tip" + ((voiceTips[tipIndex % Math.max(1, voiceTips.length)] || "").startsWith("语音识别") || error ? " warn" : "")}
+            title={voiceTips[tipIndex % Math.max(1, voiceTips.length)] ?? ""}>
+            {voiceTips.length > 0 && (
+              <span key={tipIndex} className="voice-tip-line">{voiceTips[tipIndex % voiceTips.length]}</span>
+            )}
           </div>
           <div className="voice-input-row">
             <input

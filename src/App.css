@@ -2311,3 +2311,11 @@ body.voice-open .nav-ball.big { display: none; }
 .voice-last { height: 92px; min-height: 92px; max-height: 92px; }
 .voice-tipzone { min-height: 40px; max-height: 40px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .voice-tipzone:empty { visibility: hidden; }
+
+/* 语音提示：单行省略，不滚动 */
+.voice-tip { height: 32px; line-height: 16px; overflow: hidden; font-size: 10.5px; color: var(--text-3); }
+.voice-tip.warn { color: #92400e; }
+
+/* 语音提示轮播：单行，自动上下切换，无滚动条 */
+.voice-tip-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; word-break: break-word; animation: voice-tip-in .35s ease; }
+@keyframes voice-tip-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
