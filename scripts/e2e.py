@@ -2510,6 +2510,26 @@ try:
     })()""")
     check(r.get("hasWb") and r.get("hasNew"), f"环境注入当前工作簿: {r}")
 
+    # 15.7d35 表格区域粘贴截图 → 图片页面
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const before = S.pages().length;
+      const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+      const x = c.getContext('2d'); x.fillStyle = '#e11d48'; x.fillRect(0, 0, 40, 30);
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      const dt = new DataTransfer(); dt.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
+      document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 900));
+      const after = S.pages().length;
+      const overlay = !!document.querySelector('.page-overlay');
+      const list = (await S.runTask('page-list')).pages || [];
+      const created = list.find(p => String(p.title || '').startsWith('截图 '));
+      if (created) { await S.runTask('page-delete', { id: created.id }); }
+      await new Promise(r => setTimeout(r, 300));
+      return { before, after, overlay };
+    })()""")
+    check(int(r.get("after") or 0) > int(r.get("before") or 0) and r.get("overlay"), f"粘贴截图生成页面: {r}")
+
     # 15.7d31 新建/切换工作簿（AI 任务）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

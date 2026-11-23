@@ -2495,6 +2495,38 @@ export default function App() {
   };
 
   /** 打开页面：自动极简 + 打开智能侧栏；返回表格时恢复之前的极简状态 */
+  // 在表格区域粘贴截图：Univer 精简版不支持单元格内嵌图片，保存为“图片页面”并打开
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (t && t.closest?.(".agent-sidebar")) return;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const img = items.find((it) => it.type.startsWith("image/"));
+      const file = img?.getAsFile?.();
+      if (!file) return;
+      e.preventDefault();
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result);
+        const title = `截图 ${new Date().toLocaleString("zh-CN", { hour12: false })}`;
+        const html = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#0f172a}body{display:flex;align-items:center;justify-content:center}img{max-width:96vw;max-height:96vh;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,.45)}</style></head><body><img src="${dataUrl}" alt="截图"></body></html>`;
+        const pg = createPage(title, html);
+        pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
+        setPagesVersion((v) => v + 1);
+        markUserEdited();
+        savePagesNow();
+        setActivePageId(pg.id);
+        showToast("截图已保存为页面（表格暂不支持内嵌图片，可在此查看/导出）");
+        logEvent({ type: "page.create", actor: "user", action: "粘贴截图", detail: title });
+      };
+      reader.readAsDataURL(file);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeKey]);
+
   const openPage = (id: string | null) => {
     if (id) {
       if (prevMinimalRef.current === null) prevMinimalRef.current = uiPrefs.minimal;
