@@ -2521,6 +2521,23 @@ try:
     })()""")
     check(r.get("target") == "viewport" and r.get("hasImage") and r.get("note"), f"无图表截图回退: {r}")
 
+    # 15.7d38 页面截图（canvas 页面）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const html = '<!doctype html><html><body style="margin:0"><canvas id="c" width="240" height="140"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#334155";x.fillRect(0,0,240,140);<\/script></body></html>';
+      const pg = await S.runTask('page-create', { title: '画布测试', html });
+      await S.runTask('page-open', { id: pg.id });
+      await new Promise(r => setTimeout(r, 900));
+      const res = await S.agentRun('capture_page', {});
+      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle };
+      await S.runTask('page-delete', { id: pg.id });
+      await new Promise(r => setTimeout(r, 300));
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return out;
+    })()""")
+    check(str(r.get("prefix") or "").startswith("data:image/") and r.get("title") == "画布测试", f"页面截图: {r}")
+
     # 15.7d36 助手读取页面图片（vision）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;

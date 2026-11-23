@@ -4497,6 +4497,45 @@ export default function App() {
       }
       throw new Error(`暂不支持文件操作：${action}（打开/最近需文件选择器，请用界面）`);
     }
+    if (name === "capture_page") {
+      const iframe = document.querySelector(".page-overlay iframe") as HTMLIFrameElement | null;
+      if (!iframe?.contentWindow) throw new Error("当前没有打开的页面");
+      const raw = await new Promise<string>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          window.removeEventListener("message", onMsg);
+          reject(new Error("页面截图超时（页面可能没有响应）"));
+        }, 3000);
+        const onMsg = (e: MessageEvent) => {
+          const d: any = e.data || {};
+          if (d.type !== "sheetx:capture-result") return;
+          window.clearTimeout(timer);
+          window.removeEventListener("message", onMsg);
+          if (!d.ok || !d.image) reject(new Error(d.error || "页面没有可截取的内容"));
+          else resolve(String(d.image));
+        };
+        window.addEventListener("message", onMsg);
+        iframe.contentWindow?.postMessage({ type: "sheetx:capture" }, "*");
+      });
+      const image = await new Promise<string>((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => {
+          const maxW = 1280;
+          const scale = Math.min(1, maxW / Math.max(1, im.width));
+          const w = Math.max(1, Math.round(im.width * scale));
+          const h = Math.max(1, Math.round(im.height * scale));
+          const off = document.createElement("canvas");
+          off.width = w;
+          off.height = h;
+          off.getContext("2d")?.drawImage(im, 0, 0, w, h);
+          resolve(off.toDataURL("image/jpeg", 0.8));
+        };
+        im.onerror = () => reject(new Error("页面截图解码失败"));
+        im.src = raw;
+      });
+      const list = pagesRef.current[activeKey] ?? [];
+      const page = activePageId ? list.find((p) => p.id === activePageId) : null;
+      return { image, pageTitle: page?.title ?? null, note: "页面截图已附加" };
+    }
     if (name === "read_page_image") {
       const list = pagesRef.current[activeKey] ?? [];
       const page = activePageId ? list.find((p) => p.id === activePageId) : null;

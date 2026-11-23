@@ -2,6 +2,14 @@ import { useEffect, useRef } from "react";
 import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
 import type { PageDoc } from "./pages";
 
+/** 给页面注入截图桥：宿主 postMessage(sheetx:capture) → 页面回传第一张 canvas/img */
+function withCaptureBridge(html: string): string {
+  const inject = `<script>(function(){window.addEventListener('message',function(e){var d=e.data||{};if(d.type!=='sheetx:capture')return;try{var cs=[].slice.call(document.querySelectorAll('canvas'));var ims=[].slice.call(document.querySelectorAll('img'));var t=cs[0]||ims[0];if(!t){if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:false,error:'页面里没有 canvas 或图片'},'*');return;}var data=t.tagName==='CANVAS'?t.toDataURL('image/png'):t.src;if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:true,image:data},'*');}catch(err){if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:false,error:String((err&&err.message)||err)},'*');}});})();<\/script>`;
+  const raw = String(html || "");
+  if (raw.includes("</head>")) return raw.replace("</head>", inject + "</head>");
+  return inject + raw;
+}
+
 export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelection, getRange, setRange }: {
   page: PageDoc; pages: PageDoc[]; onSwitch: (id: string | null) => void; onClose: () => void; onDelete: () => void;
   getSelection?: () => any; getRange?: (a1: string) => any; setRange?: (a1: string, values: any[][]) => any;
@@ -69,7 +77,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           className="page-frame"
           title={page.title}
           sandbox="allow-scripts"
-          srcDoc={page.html}
+          srcDoc={withCaptureBridge(page.html)}
         />
       ) : (
         <div className="page-empty">页面内容为空。让助手生成一个页面，或在上方“导出 HTML”里替换内容。</div>
