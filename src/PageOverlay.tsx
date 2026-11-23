@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react";
 import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
+import html2canvasSource from "html2canvas/dist/html2canvas.min.js?raw";
 import type { PageDoc } from "./pages";
 
 /** 给页面注入截图桥：宿主 postMessage(sheetx:capture) → 页面回传第一张 canvas/img */
 function withCaptureBridge(html: string): string {
-  const inject = `<script>(function(){window.addEventListener('message',function(e){var d=e.data||{};if(d.type!=='sheetx:capture')return;try{var cs=[].slice.call(document.querySelectorAll('canvas'));var ims=[].slice.call(document.querySelectorAll('img'));var t=cs[0]||ims[0];if(!t){if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:false,error:'页面里没有 canvas 或图片'},'*');return;}var data=t.tagName==='CANVAS'?t.toDataURL('image/png'):t.src;if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:true,image:data},'*');}catch(err){if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:false,error:String((err&&err.message)||err)},'*');}});})();<\/script>`;
+  const bridge = `<script>(function(){window.addEventListener('message',function(e){var d=e.data||{};if(d.type!=='sheetx:capture')return;function done(ok,image,error,note){if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:ok,image:image,error:error,note:note||''},'*');}function fallback(err){try{var cs=[].slice.call(document.querySelectorAll('canvas'));var ims=[].slice.call(document.querySelectorAll('img'));var t=cs[0]||ims[0];if(!t)return done(false,null,(err&&err.message)||'页面里没有可截取的内容',(err&&err.message)||'');var data=t.tagName==='CANVAS'?t.toDataURL('image/png'):t.src;done(true,data,null,(err&&err.message)||'');}catch(e2){done(false,null,String((e2&&e2.message)||e2),'');}}try{if(window.html2canvas){var bg=getComputedStyle(document.body).backgroundColor;if(!bg||bg==='rgba(0, 0, 0, 0)')bg='#ffffff';window.html2canvas(document.body,{backgroundColor:bg,scale:1,useCORS:true,logging:false}).then(function(c){done(true,c.toDataURL('image/png'));}).catch(function(err){fallback(err);});}else{fallback(new Error('html2canvas 未加载'));}}catch(err){fallback(err);}});})();<\/script>`;
+  const inject = `<script>${html2canvasSource}</script>` + bridge;
   const raw = String(html || "");
   if (raw.includes("</head>")) return raw.replace("</head>", inject + "</head>");
   return inject + raw;
@@ -62,7 +64,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
     const timer = window.setTimeout(() => {
       window.removeEventListener("message", onMsg);
       window.alert("页面截图超时（页面没有响应）");
-    }, 4000);
+    }, 10000);
     const onMsg = (e: MessageEvent) => {
       const d: any = e.data || {};
       if (d.type !== "sheetx:capture-result") return;
@@ -100,7 +102,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           ref={frameRef}
           className="page-frame"
           title={page.title}
-          sandbox="allow-scripts"
+          sandbox="allow-scripts allow-same-origin"
           srcDoc={withCaptureBridge(page.html)}
         />
       ) : (

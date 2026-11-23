@@ -2542,14 +2542,17 @@ try:
       await S.runTask('page-open', { id: pg.id });
       await new Promise(r => setTimeout(r, 900));
       const res = await S.agentRun('capture_page', {});
-      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle, pngBtn: String(document.querySelector('.page-actions')?.textContent || '').includes('导出 PNG') };
+      const img = new Image();
+      img.src = String(res.image || '');
+      try { await img.decode(); } catch { /* ignore */ }
+      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle, pngBtn: String(document.querySelector('.page-actions')?.textContent || '').includes('导出 PNG'), w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
       await S.runTask('page-delete', { id: pg.id });
       await new Promise(r => setTimeout(r, 300));
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
       await new Promise(r => setTimeout(r, 200));
       return out;
     })()""")
-    check(str(r.get("prefix") or "").startswith("data:image/") and r.get("title") == "画布测试" and r.get("pngBtn"), f"页面截图: {r}")
+    check(str(r.get("prefix") or "").startswith("data:image/") and r.get("title") == "画布测试" and r.get("pngBtn") and int(r.get("w") or 0) > 300, f"页面截图: {r}")
 
     # 15.7d36 助手读取页面图片（vision）
     r = evalexpr("""(async () => {
@@ -2561,7 +2564,10 @@ try:
       await S.runTask('page-open', { id: pg.id });
       await new Promise(r => setTimeout(r, 600));
       const res = await S.agentRun('read_page_image', {});
-      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle, pngBtn: String(document.querySelector('.page-actions')?.textContent || '').includes('导出 PNG') };
+      const img = new Image();
+      img.src = String(res.image || '');
+      try { await img.decode(); } catch { /* ignore */ }
+      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle, pngBtn: String(document.querySelector('.page-actions')?.textContent || '').includes('导出 PNG'), w: img.naturalWidth || img.width, h: img.naturalHeight || img.height };
       await S.runTask('page-delete', { id: pg.id });
       await new Promise(r => setTimeout(r, 300));
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();

@@ -4500,18 +4500,19 @@ export default function App() {
     if (name === "capture_page") {
       const iframe = document.querySelector(".page-overlay iframe") as HTMLIFrameElement | null;
       if (!iframe?.contentWindow) throw new Error("当前没有打开的页面");
+      let captureNote = "";
       const raw = await new Promise<string>((resolve, reject) => {
         const timer = window.setTimeout(() => {
           window.removeEventListener("message", onMsg);
           reject(new Error("页面截图超时（页面可能没有响应）"));
-        }, 3000);
+        }, 10000);
         const onMsg = (e: MessageEvent) => {
           const d: any = e.data || {};
           if (d.type !== "sheetx:capture-result") return;
           window.clearTimeout(timer);
           window.removeEventListener("message", onMsg);
           if (!d.ok || !d.image) reject(new Error(d.error || "页面没有可截取的内容"));
-          else resolve(String(d.image));
+          else { captureNote = String(d.note || ""); resolve(String(d.image)); }
         };
         window.addEventListener("message", onMsg);
         iframe.contentWindow?.postMessage({ type: "sheetx:capture" }, "*");
@@ -4534,7 +4535,7 @@ export default function App() {
       });
       const list = pagesRef.current[activeKey] ?? [];
       const page = activePageId ? list.find((p) => p.id === activePageId) : null;
-      return { image, pageTitle: page?.title ?? null, note: "页面截图已附加" };
+      return { image, pageTitle: page?.title ?? null, note: captureNote || "页面截图已附加" };
     }
     if (name === "read_page_image") {
       const list = pagesRef.current[activeKey] ?? [];
