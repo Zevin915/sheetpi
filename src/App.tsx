@@ -4497,6 +4497,31 @@ export default function App() {
       }
       throw new Error(`暂不支持文件操作：${action}（打开/最近需文件选择器，请用界面）`);
     }
+    if (name === "read_page_image") {
+      const list = pagesRef.current[activeKey] ?? [];
+      const page = activePageId ? list.find((p) => p.id === activePageId) : null;
+      if (!page) throw new Error("当前没有打开的页面；先打开截图页面");
+      const m = page.html.match(/<img[^>]+src="(data:image\/[^"]+)"/i);
+      if (!m) throw new Error("页面里没有图片");
+      const src = m[1];
+      const image = await new Promise<string>((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => {
+          const maxW = 1280;
+          const scale = Math.min(1, maxW / Math.max(1, im.width));
+          const w = Math.max(1, Math.round(im.width * scale));
+          const h = Math.max(1, Math.round(im.height * scale));
+          const off = document.createElement("canvas");
+          off.width = w;
+          off.height = h;
+          off.getContext("2d")?.drawImage(im, 0, 0, w, h);
+          resolve(off.toDataURL("image/jpeg", 0.8));
+        };
+        im.onerror = () => reject(new Error("图片解码失败"));
+        im.src = src;
+      });
+      return { image, pageTitle: page.title, purpose: String(args.purpose ?? "").slice(0, 200) };
+    }
     if (name === "screenshot") {
       const target = String(args.target ?? "viewport");
       const pick = (list: HTMLCanvasElement[]) => list.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;

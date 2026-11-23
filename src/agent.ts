@@ -80,6 +80,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     type: "function",
     function: {
+      name: "read_page_image",
+      description: "读取当前打开页面中的图片（截图页面），把图片附加到对话中，用于看图分析或按图操作。",
+      parameters: { type: "object", properties: { purpose: { type: "string" } }, required: [] },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "screenshot",
       description: "截取当前表格视口或图表，返回图片供你检查样式、颜色、对齐、遮挡。target=viewport|chart。",
       parameters: {
@@ -98,6 +106,7 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格助手。你只能选
 规则：
 1. 先调 get_context/describe_sheet 看元数据（工作表、字段、选区）；字段直接传列名或字母，不需要读原始数据。
 1b. 当前工作簿/工作表以每轮 [环境] 与 get_context 为准；历史对话里其他工作簿的表名/数据不要当成当前工作簿。
+1c. 当前页面是截图/图片页面、用户说“看这个图/按图操作”时，先调 read_page_image 获取图片再分析。
 2. 任务目录覆盖的需求，必须用 task（describe/summary/filter/sort/format/freeze/...）；由宿主组装已有函数执行，不要用公式逐项算。
 3. 信息不足或有歧义时，用 ask_user 给 2–4 个选项，不要猜。
 4. 当前表没有字段时，列出 sheets 里有数据的表请用户指定，不要自动切表。

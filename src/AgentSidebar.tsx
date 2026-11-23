@@ -682,7 +682,7 @@ export function AgentSidebar(props: Props) {
   }
 
   function isWriteCall(name: string, args: any): boolean {
-    if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet") return false;
+    if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet" || name === "read_page_image") return false;
     if (name === "task") return taskRisk(String(args?.task ?? "")) !== "read";
     if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
