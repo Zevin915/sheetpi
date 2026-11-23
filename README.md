@@ -2,7 +2,7 @@
 
 基于 [Univer 开源版](https://github.com/dream-num/univer) 的本地表格预览与编辑工具（桌面 Web 版）。无协同、无账号、纯本地。
 
-> 定位（2026-11-19 更新）：桌面 Web 优先；桌面版（Tauri）与 AI 助手列为未来项。
+> 定位（2026-11-23 更新）：桌面 Web 优先；AI 助手/语音/页面已实现；桌面版（Tauri）待打包。
 
 ## 运行
 
@@ -14,7 +14,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，最近完整全量 294 项全绿（含智能侧栏 9 项）
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端，最近完整全量 332 项全绿（含智能侧栏/语音/页面/图表）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环（21 项）
 (cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口（5 项，另有 ignored 基准）
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
@@ -56,7 +56,7 @@ pnpm tauri build
 
 ## 下一步计划
 
-见 [下一步计划.md](下一步计划.md)。路线中的重点（Phase 0 已完成初版）：
+见 [待做功能清单.md](待做功能清单.md)（当前权威）；历史规划见 [下一步计划.md](下一步计划.md)（已标注过时）。路线中的重点（Phase 0 已完成初版）：
 
 - 百万行/多工作簿压测与稳定性基线（已初测）（已完成初测，见 scripts/perf/README.md）
 - 帮助中心（? 按钮）、带索引的功能文档、帮助模式（已完成 v1）
@@ -137,7 +137,7 @@ pnpm tauri build
 - CSV 只支持单表写回；多表时请另存为 xlsx
 - 深色主题通过 Univer `darkBlueTheme` 同步画布；四季主题画布保持默认
 - 格式刷已补数字格式/换行/四边一致边框；混合边框不复制
-- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetX 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手、桌面版列为未来项
+- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetX 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手/语音/页面已实现（见 AI能力设计.md），桌面版（Tauri 打包）待接
 - 会话恢复最多 5 个标签，超出部分会提示不会保存；清除站点数据会丢失恢复记录
 - 标签切换用快照重载，撤销栈不跨文档保留
 
@@ -151,6 +151,11 @@ src/
   numeric.ts    文本转数值纯函数
   text2num.ts   选区批量转换
   charts.ts     图表 drawing/chart XML 解析与保存回填
+  AgentSidebar.tsx 智能侧栏（对话/语音两种形态、任务调用、确认、引用、附件、截图）
+  tasks.ts      任务注册表（模型只选任务；App.tsx runTask 分发）
+  agent.ts      DeepSeek 工具定义（8 个）、system prompt、流式对话、TTS/ASR
+  pages.ts / pageStore.ts / PageOverlay.tsx  HTML 页面文档、IndexedDB 持久化、页面浮层（导出/截图桥）
+  voiceGateway.ts 语音网关客户端（WebSocket + VAD ASR）
   ChartOverlay.tsx 图表 ECharts 叠加层
   chartView.ts  图表模型 → ECharts option
   chartWrite.ts 新建图表 → chart/drawing OOXML

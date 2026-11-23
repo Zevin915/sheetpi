@@ -83,7 +83,7 @@
 | 模块 | 现状 |
 |---|---|
 | `AgentPanel.tsx` | 760px 弹窗；API Key + 模型选择；消息列表；`window.confirm` 确认；8 轮工具循环；sessionStorage 缓存 |
-| `agent.ts` | 12 个工具（context/read/select/summary/write/clear/format/sort/create/switch/delete/save）；简单 system prompt |
+| `agent.ts` | 12 个工具（context/read/select/summary/write/clear/format/sort/create/switch/delete/save）——历史版本；现为 8 个工具，见 §9.2/§26 |
 | `App.tsx runAgentTool` | 工具实现，复用 buildSummary/sortSelection/doSave；部分工具绕过 UI 状态 |
 | 帮助中心 | 42 条注册表，含 AI 条目；支持帮助模式 |
 | DeepSeek 调研 | 已有能力矩阵、缓存、安全、工具设计 |
@@ -489,7 +489,9 @@ interface PreviewModel {
 4. **工具结果瘦身**：大数组不返回，只返回范围/行数/前 10 行 + `truncated`。
 5. **危险工具明确标注**，宿主二次校验，不信任模型参数。
 
-### 9.2 工具清单（P0 12 个，历史设计；现状见 §26 任务层，模型只暴露 6 个工具）
+### 9.2 工具清单（P0 12 个，历史设计；现状见 §26 任务层）
+
+> 现状模型只暴露 8 个工具：`get_context`、`describe_sheet`、`task`、`ask_user`、`skill_op`、`capture_page`、`read_page_image`、`screenshot`。下表是早期 12 个原子工具设计，仅作历史参考。
 
 | 工具 | 作用 | 关键参数 |
 |---|---|---|
@@ -1327,7 +1329,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 - 打开页面时：自动进入极简模式 + 打开智能侧栏；返回表格时恢复原极简状态。
 - 页面顶部 tab：`表格 | 页面标题…`，点击切换；删除页面自动回到表格。
 - 保存：随文档快照 `__pages`（保存/刷新恢复）；导出 xlsx 不含页面。
-- 安全：iframe `sandbox="allow-scripts"`（不开 same-origin），srcDoc 渲染。
+- 安全：iframe `sandbox="allow-scripts allow-same-origin"`（整页 html2canvas 截图需要；页面仅限本地 AI 生成，见 §38.8 限制），srcDoc 渲染。
 - 验证：太阳系演示页正常动画；e2e 304 全绿。
 
 ### 33.5 P0 实现（2026-11-20）
@@ -1359,11 +1361,11 @@ task(resize, { target: "col", range: "all", size: 60 })
 
 | 能力 | 任务/入口 | 状态 |
 |---|---|---|
-| 页面数据桥 | 页面 postMessage `sheetx:getSelection` / `sheetx:getRange` → 宿主只读返回 | ✅ |
+| 页面数据桥 | 页面 postMessage `sheetx:getSelection` / `sheetx:getRange` → 宿主只读返回；`sheetx:setRange` → 宿主确认后写回 | ✅ |
 | 页面上下文 | `get_context` 返回 pages/activePage；`[环境]` 注入“当前页面”；`page-update` 修改页面 | ✅ |
 | 页面持久化 | 单独存 IndexedDB（`sheetx-pages`，按文件名）+ 会话快照双保险；创建/更新/删除即写；空 html 模板兜底 | ✅ |
 | 页面画廊 | 顶栏 ▦ 打开“我的页面”：iframe 缩略图卡片、日期、打开/改名/删除、新建卡片 | ✅ |
-| 页面导出 | PageOverlay「导出 HTML」 | ✅ |
+| 页面导出 | PageOverlay「导出 HTML」+「导出 PNG」（整页 html2canvas） | ✅ |
 | 图表样式 | `task(chart-update,{id?,title,legend,dataLabels,palette})` | ✅ |
 | 一键目录 | `task(toc-create)` | ✅ |
 | 条件格式 | `task(conditional-format,{action:highRed|highGreen|clear,range})` | ✅ |
@@ -1374,7 +1376,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 说明：
 - 页面数据桥只读（不写回），页面需自行 `parent.postMessage({type:"sheetx:getSelection"})`；宿主回复 `sheetx:selection`。
 - 粘贴 Excel 区域坐标识别未做（剪贴板无标准坐标），当前用 `#表!区域` 文本或「引用选区」。
-- e2e 305 全绿。
+- e2e 305 全绿（当时基线；后续见 §37/§38 与进度记录）。
 
 ## 36. 待做功能
 
@@ -1404,7 +1406,7 @@ task(resize, { target: "col", range: "all", size: 60 })
 | 页面导出 PNG | 页面工具栏「导出 PNG」：注入 html2canvas 截整页 → 下载；iframe 需 allow-same-origin | e2e |
 | 语音确认 | 说“确认/执行/可以/好”执行，“取消/拒绝/不要/停止”取消；ask_user 选项可直接说 | 逻辑 |
 
-e2e 311 全绿。
+e2e 311 全绿（当时基线；后续语音/页面能力见 §38，当前 e2e 332）。
 
 ## 38. 语音助手（2026-11-21）
 
@@ -1445,7 +1447,7 @@ e2e 311 全绿。
 
 ### 38.6 常驻监听与人工分工
 
-- “常驻监听”开关：连续识别，匹配唤醒词“你好 SheetX/嗨 SheetX/hey sheetx”，唤醒词后的句子直接发送；
+- “唤醒监听”开关：连续识别，匹配唤醒词（默认“呱呱”，设置 → 智能 可改），唤醒词后的句子直接发送；
 - 需要人工操作时，语音面板显示黄色提示（未连接 Key / 问答模式 / 等待确认 / 错误），并告诉用户下一步；
 - 语音审批仍以按钮为主（避免误识别自动执行）。
 
@@ -1469,6 +1471,13 @@ e2e 311 全绿。
 
 - 语音识别需联网、麦克风权限；识别质量对列名/数字一般；
 - 系统级截图/唤醒词需 Tauri 或扩展（未做）；
-- 语音审批仍以按钮为主（说“执行”不会自动确认，避免误判）。
+- 语音确认/拒绝：等待确认时可直接说“确认/执行/可以/好”或“取消/拒绝/不要/停止”；ask_user 选项可直接说序号（1/第一个）或选项名（见 §38.10）。
 
-e2e 314 全绿（含语音面板互斥切换）。
+### 38.10 语音确认与选项
+
+- 等待确认时，语音面板提示“需要你确认：「确认」或「取消」说一声”；
+- 说“确认/执行/确定/可以/好/继续”执行，“取消/拒绝/不要/停止/算了”取消；
+- ask_user 选项可直接说序号（1/第一个/第三项）或选项名（“工作表1”）；
+- 等待确认时 busy=true，发送锁会让位给确认处理（2026-11-22 修复）。
+
+e2e 314 全绿（当时基线；当前 e2e 332）。
