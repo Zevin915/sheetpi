@@ -89,7 +89,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "screenshot",
-      description: "截取当前表格视口或图表，返回图片供你检查样式、颜色、对齐、遮挡。target=viewport|chart。",
+      description: "截取当前表格视口或图表，返回图片供你检查样式、颜色、对齐、遮挡。target=viewport|chart；chart 没有图表时自动回退表格视口。",
       parameters: {
         type: "object",
         properties: {

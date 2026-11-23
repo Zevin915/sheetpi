@@ -4525,14 +4525,29 @@ export default function App() {
     if (name === "screenshot") {
       const target = String(args.target ?? "viewport");
       const pick = (list: HTMLCanvasElement[]) => list.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
-      let canvas: HTMLCanvasElement | null = null;
-      if (target === "chart") {
-        canvas = pick(Array.from(document.querySelectorAll(".chart-overlay canvas")) as HTMLCanvasElement[]);
-      } else {
+      const chartCanvas = () => pick(Array.from(document.querySelectorAll(".chart-overlay canvas")) as HTMLCanvasElement[]);
+      const viewportCanvas = () => {
         const container = document.getElementById("univer-container");
-        canvas = container ? pick(Array.from(container.querySelectorAll("canvas")) as HTMLCanvasElement[]) : null;
+        return container ? pick(Array.from(container.querySelectorAll("canvas")) as HTMLCanvasElement[]) : null;
+      };
+      let canvas: HTMLCanvasElement | null = null;
+      let actual = target;
+      let note = "";
+      if (target === "chart") {
+        canvas = chartCanvas();
+        if (!canvas) {
+          await new Promise((r) => setTimeout(r, 600));
+          canvas = chartCanvas();
+        }
+        if (!canvas) {
+          canvas = viewportCanvas();
+          actual = "viewport";
+          note = "当前没有图表，已改截表格视口；需要看图表请先创建。";
+        }
+      } else {
+        canvas = viewportCanvas();
       }
-      if (!canvas) throw new Error(target === "chart" ? "当前没有图表可截图" : "没有可截图的表格画布");
+      if (!canvas) throw new Error("没有可截图的内容");
       const maxW = 1280;
       const scale = Math.min(1, maxW / Math.max(1, canvas.width));
       const w = Math.max(1, Math.round(canvas.width * scale));
@@ -4543,7 +4558,7 @@ export default function App() {
       if (!g) throw new Error("无法创建截图画布");
       g.drawImage(canvas, 0, 0, w, h);
       const image = off.toDataURL("image/jpeg", 0.72);
-      return { image, width: w, height: h, target, purpose: String(args.purpose ?? "").slice(0, 200) };
+      return { image, width: w, height: h, target: actual, ...(note ? { note } : {}), purpose: String(args.purpose ?? "").slice(0, 200) };
     }
     if (name === "formula_op") {
       const action = String(args.action ?? "");

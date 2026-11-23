@@ -2510,6 +2510,17 @@ try:
     })()""")
     check(r.get("hasWb") and r.get("hasNew"), f"环境注入当前工作簿: {r}")
 
+    # 15.7d37 无图表时 screenshot 回退视口
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      // 确保当前没有图表
+      for (const c of (S.charts?.() ?? [])) { try { await S.runTask('chart-delete', { id: c.id }); } catch {} }
+      await new Promise(r => setTimeout(r, 300));
+      const res = await S.agentRun('screenshot', { target: 'chart', purpose: '检查图表' });
+      return { target: res.target, hasImage: String(res.image || '').startsWith('data:image/'), note: res.note || '' };
+    })()""")
+    check(r.get("target") == "viewport" and r.get("hasImage") and r.get("note"), f"无图表截图回退: {r}")
+
     # 15.7d36 助手读取页面图片（vision）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
