@@ -1400,6 +1400,8 @@ task(resize, { target: "col", range: "all", size: 60 })
 | 新建/切换工作簿 | `task(new-workbook)`、`task(switch-workbook,{name})`；UI 有 ＋ / Cmd+N / 标签切换 | e2e |
 | 读页面图片 | `read_page_image`：当前图片页面 → 压缩 JPEG → vision；用于看图/按图操作 | e2e |
 | 截页面 | `capture_page`：iframe 截图桥回传第一张 canvas/img（图表页面）→ vision | e2e |
+| 图表增强 | `chart-create` 支持 smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette，kind 扩到 area/doughnut/heatmap/bubble | e2e |
+| 页面导出 PNG | 页面工具栏「导出 PNG」（截图桥 → 下载图片） | e2e |
 | 语音确认 | 说“确认/执行/可以/好”执行，“取消/拒绝/不要/停止”取消；ask_user 选项可直接说 | 逻辑 |
 
 e2e 311 全绿。

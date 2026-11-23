@@ -2510,6 +2510,19 @@ try:
     })()""")
     check(r.get("hasWb") and r.get("hasNew"), f"环境注入当前工作簿: {r}")
 
+    # 15.7d39 图表增强参数（平滑/虚线/双轴/标签）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETX__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('图表增强测试', 40, 4);
+      t.getRange(0, 0, 4, 2).setValues([['月份', '值'], ['M1', 1], ['M2', 2], ['M3', 3]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const res = await S.runTask('chart-create', { range: 'A1:B4', kind: 'line', smooth: true, dashed: true, dataLabels: true, title: '平滑虚线' });
+      return { id: res.id, kind: res.kind, count: S.charts().length };
+    })()""")
+    check(bool(r.get("id")) and r.get("kind") == "line" and int(r.get("count") or 0) >= 1, f"图表增强参数: {r}")
+
     # 15.7d37 无图表时 screenshot 回退视口
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
@@ -2529,14 +2542,14 @@ try:
       await S.runTask('page-open', { id: pg.id });
       await new Promise(r => setTimeout(r, 900));
       const res = await S.agentRun('capture_page', {});
-      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle };
+      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle, pngBtn: String(document.querySelector('.page-actions')?.textContent || '').includes('导出 PNG') };
       await S.runTask('page-delete', { id: pg.id });
       await new Promise(r => setTimeout(r, 300));
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
       await new Promise(r => setTimeout(r, 200));
       return out;
     })()""")
-    check(str(r.get("prefix") or "").startswith("data:image/") and r.get("title") == "画布测试", f"页面截图: {r}")
+    check(str(r.get("prefix") or "").startswith("data:image/") and r.get("title") == "画布测试" and r.get("pngBtn"), f"页面截图: {r}")
 
     # 15.7d36 助手读取页面图片（vision）
     r = evalexpr("""(async () => {
@@ -2548,7 +2561,7 @@ try:
       await S.runTask('page-open', { id: pg.id });
       await new Promise(r => setTimeout(r, 600));
       const res = await S.agentRun('read_page_image', {});
-      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle };
+      const out = { prefix: String(res.image || '').slice(0, 22), title: res.pageTitle, pngBtn: String(document.querySelector('.page-actions')?.textContent || '').includes('导出 PNG') };
       await S.runTask('page-delete', { id: pg.id });
       await new Promise(r => setTimeout(r, 300));
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();

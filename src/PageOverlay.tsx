@@ -56,6 +56,29 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
     window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 
+  function exportPng() {
+    const win = frameRef.current?.contentWindow;
+    if (!win) return;
+    const timer = window.setTimeout(() => {
+      window.removeEventListener("message", onMsg);
+      window.alert("页面截图超时（页面没有响应）");
+    }, 4000);
+    const onMsg = (e: MessageEvent) => {
+      const d: any = e.data || {};
+      if (d.type !== "sheetx:capture-result") return;
+      window.clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      if (!d.ok || !d.image) { window.alert(d.error || "页面里没有可导出的 canvas 或图片"); return; }
+      const a = document.createElement("a");
+      a.href = String(d.image);
+      a.download = `${page.title || "页面"}.png`;
+      a.click();
+    };
+    window.addEventListener("message", onMsg);
+    win.postMessage({ type: "sheetx:capture" }, "*");
+  }
+
+
   return (
     <div className="page-overlay">
       <div className="page-head">
@@ -67,6 +90,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
         </div>
         <div className="page-actions">
           <button className="page-btn" onClick={exportHtml}><IconDownload size={13} stroke={1.8} /> 导出 HTML</button>
+          <button className="page-btn" onClick={exportPng}><IconDownload size={13} stroke={1.8} /> 导出 PNG</button>
           <button className="page-btn" onClick={onClose}><IconArrowLeft size={13} stroke={1.8} /> 返回表格</button>
           <button className="page-btn danger" onClick={onDelete}><IconTrash size={13} stroke={1.8} /> 删除</button>
         </div>

@@ -282,8 +282,10 @@ export function chartOption(model: ChartModel, dark = false): any {
     type: s.type === "line" ? "line" : "bar",
     data: s.values.map((v) => (v === null || v === undefined || v === "" ? null : Number(v))),
     stack: s.stack && s.type !== "line" ? "total" : undefined,
-    areaStyle: model.kind === "area" ? { opacity: 0.25 } : undefined,
-    smooth: false, symbol: "circle", symbolSize: 5, barMaxWidth: 42,
+    areaStyle: model.kind === "area" || s.area ? { opacity: 0.25 } : undefined,
+    smooth: !!s.smooth,
+    lineStyle: s.dashed ? { type: "dashed" } : undefined,
+    symbol: "circle", symbolSize: 5, barMaxWidth: 42,
     yAxisIndex: (s.axis === "secondary" || (!hasExplicitAxis && secondary && s.type === "line")) ? 1 : 0,
     label: (() => {
       const cfg = seriesLabelConfig(s);

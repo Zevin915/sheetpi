@@ -5051,20 +5051,34 @@ export default function App() {
         })();
     if (!rg) throw new Error("需要 range，例如 A1:C10；或让工作表有数据区");
     if (rg.rows < 2 || rg.cols < 2) throw new Error("图表区域至少 2 行 2 列（第一行表头、第一列分类）");
-    const kind = ["bar", "line", "pie", "scatter", "combo"].includes(String(params.kind)) ? String(params.kind) : "bar";
+    const kind = ["bar", "line", "area", "pie", "doughnut", "scatter", "combo", "heatmap", "bubble"].includes(String(params.kind)) ? String(params.kind) : "bar";
+    const grouping = params.stack ? "stacked" : (kind === "line" && params.grouping === "clustered" ? "standard" : (params.grouping ?? "clustered"));
     const model = buildChartModel(sheet, {
       kind: kind as any,
-      grouping: kind === "line" && params.grouping === "clustered" ? "standard" : (params.grouping ?? "clustered"),
+      grouping,
       horizontal: kind === "bar" ? !!params.horizontal : false,
       title: String(params.title || "图表"),
       range: rg,
       categoryCol: Number(params.categoryCol ?? 0),
       valueCols: Array.isArray(params.valueCols) && params.valueCols.length ? params.valueCols.map((x: any) => Number(x)) : [1],
       aggregate: params.aggregate ?? "sum",
-      secondaryAxis: false,
+      secondaryAxis: !!params.secondaryAxis,
     } as any);
     if (!model) throw new Error("没有可用的数值系列（第一列作分类，其余作数值）");
-    model.style = { palette: "office", legend: "right", dataLabels: false, subtitle: params.subtitle ? String(params.subtitle) : undefined };
+    model.style = {
+      palette: String(params.palette || "office"),
+      legend: (params.legend as any) ?? "right",
+      dataLabels: !!params.dataLabels,
+      subtitle: params.subtitle ? String(params.subtitle) : undefined,
+    };
+    if (params.smooth || params.dashed || params.area) {
+      for (const s of model.series) {
+        if (params.smooth) s.smooth = true;
+        if (params.dashed) s.dashed = true;
+        if (params.area) s.area = true;
+      }
+    }
+    if (params.secondaryAxis) model.secondaryAxis = true;
     model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
     model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
     model.anchor = { col: Math.max(0, rg.col + rg.cols + 1), row: rg.row, width: 720, height: 420 };

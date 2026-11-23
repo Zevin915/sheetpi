@@ -45,7 +45,7 @@ export const TASKS: TaskDef[] = [
   { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },
   { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
 
-  { id: "chart-create", label: "创建图表", description: "按区域创建图表（柱状/折线/饼图/散点/组合），第一列分类、其余列数值。分析后画图用这个，一次生成。", params: "range 必填 kind=bar|line|pie|scatter|combo title? sheet? categoryCol? valueCols[] aggregate? horizontal?", examples: ["按区域画柱状图", "给月度趋势画折线图"], risk: "write" },
+  { id: "chart-create", label: "创建图表", description: "按选区创建图表：kind=bar|line|area|pie|doughnut|scatter|combo|heatmap|bubble；可加 smooth 平滑、dashed 虚线、area 面积、stack 堆叠、secondaryAxis 双轴、dataLabels 数据标签、legend 图例位置、palette 配色。", params: "range 必填；kind；title/subtitle；categoryCol；valueCols；aggregate；smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette", examples: ["用 A/B 列画平滑虚线预测图（双轴）"], risk: "write" },
   { id: "scroll-to", label: "滚动到区域", description: "把表格视野滚动到指定区域/单元格（不改数据），让用户直接看到结果。", params: "range 必填（如 A1:H20）sheet?", examples: ["带我看 A1:H20", "定位到总计行"], risk: "read" },
   { id: "animate-create", label: "创建动画", description: "在工作表上创建参数化动画浮层（不写代码）：kind=sine（正弦曲线，params A/omega/speed）、ellipse（椭圆，a/b/rotate）、orbit（天体轨道，bodies:[{r,speed}]）。用于演示函数与天体运行。", params: "kind=sine|ellipse|orbit title? params? col? row? width? height?", examples: ["演示正弦函数", "演示天体运行"], risk: "write" },
   { id: "page-create", label: "创建页面", description: "创建一个 HTML 页面（与表格并列，iframe 沙箱渲染）。html 必须自包含（内联 CSS/JS，不联网），可写 canvas/requestAnimationFrame；适合任意动画、演示、交互报告。", params: "title html", examples: ["做一个太阳系演示页"], risk: "write" },

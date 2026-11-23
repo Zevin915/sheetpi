@@ -11,6 +11,9 @@ export interface ChartSeriesModel {
   stack?: string;
   horizontal?: boolean;
   axis?: "primary" | "secondary";
+  smooth?: boolean;
+  dashed?: boolean;
+  area?: boolean;
   refs?: { name?: string; cat?: string; val?: string };
 }
 export type ChartValueFormat = "raw" | "wan" | "yi" | "percent";
