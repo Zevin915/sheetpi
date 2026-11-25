@@ -1,0 +1,54 @@
+import type { Dispatch, SetStateAction } from "react";
+
+export type SizeDialogCtx = {
+  applySizeDialog: () => Promise<void>;
+  setSizeDlg: Dispatch<SetStateAction<{ target: "row" | "col"; value: number; range: string; } | null>>;
+  sizeDialogFor: (target?: "row" | "col" | undefined) => { target: "row" | "col"; value: number; range: string; } | null;
+  sizeDlg: { target: "row" | "col"; value: number; range: string };
+};
+
+export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
+  const { applySizeDialog, setSizeDlg, sizeDialogFor, sizeDlg } = ctx;
+  return (
+        <div className="modal-mask" onClick={() => setSizeDlg(null)}>
+          <div className="modal daily-size-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="dq-head">
+              <div>
+                <div className="dq-title">行高 / 列宽</div>
+                <div className="dq-sub">对选中的{sizeDlg.target === "row" ? "行" : "列"}批量设置 · 单位：像素</div>
+              </div>
+              <button className="settings-close" title="关闭" onClick={() => setSizeDlg(null)}>×</button>
+            </div>
+            <div className="daily-size-body">
+              <div className="daily-size-tabs" role="tablist">
+                <button type="button" className={"daily-size-tab" + (sizeDlg.target === "row" ? " on" : "")}
+                  onClick={() => setSizeDlg(sizeDialogFor("row") ?? sizeDlg)}>行高</button>
+                <button type="button" className={"daily-size-tab" + (sizeDlg.target === "col" ? " on" : "")}
+                  onClick={() => setSizeDlg(sizeDialogFor("col") ?? sizeDlg)}>列宽</button>
+              </div>
+              <label className="daily-size-row">
+                <span>{sizeDlg.target === "row" ? `行高（${sizeDlg.range}）` : `列宽（${sizeDlg.range}）`}</span>
+                <input type="number" className="input daily-size-input" autoFocus
+                  min={sizeDlg.target === "row" ? 10 : 20} max={sizeDlg.target === "row" ? 400 : 800}
+                  value={sizeDlg.value}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setSizeDlg((p) => (p ? { ...p, value: Number.isFinite(n) ? n : 0 } : p));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); void applySizeDialog(); }
+                    if (e.key === "Escape") setSizeDlg(null);
+                  }}
+                />
+                <span className="daily-size-unit">像素</span>
+              </label>
+              <div className="daily-size-note">范围：{sizeDlg.target === "row" ? "行高 10–400" : "列宽 20–800"}；确定后对选中的每一{sizeDlg.target === "row" ? "行" : "列"}生效，⌘Z 可撤销。</div>
+            </div>
+            <div className="formula-fix-foot">
+              <button onClick={() => setSizeDlg(null)}>取消</button>
+              <button className="primary" onClick={() => void applySizeDialog()}>确定</button>
+            </div>
+          </div>
+        </div>
+  );
+}
