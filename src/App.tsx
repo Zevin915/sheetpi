@@ -8,6 +8,7 @@ import {
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
   cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE, numberFormatToDisplay,
+  sheetToCsv, exportCsvFile, autoSumTargets,
 } from "./files";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
@@ -558,8 +559,8 @@ function ColOutlineOverlay({ groups, onToggle }: {
   );
 }
 
-/** 底部状态栏求和（注入 Univer footer，自动 元/万元/亿元） */
-function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
+/** 底部状态栏求和（注入 Univer footer，自动 元/万元/亿元）；onAutoSum 传入时旁边带一个「求和」写入按钮 */
+function FooterSum({ info, onAutoSum }: { info: { sum: number; count: number } | null; onAutoSum?: () => void }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [hostKind, setHostKind] = useState<"stat" | "zoom">("stat");
   useEffect(() => {
@@ -621,9 +622,16 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
   const scaled = abs >= 1e8 ? info.sum / 1e8 : abs >= 1e4 ? info.sum / 1e4 : info.sum;
   const text = `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
   const pill = (
-    <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
-      Σ {text}
-    </div>
+    <>
+      <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
+        Σ {text}
+      </div>
+      {onAutoSum && (
+        <button className="footer-sum-btn" title="自动求和：在选区下方（放不下时右侧）写入 =SUM 公式" onClick={onAutoSum}>
+          求和
+        </button>
+      )}
+    </>
   );
   if (!host) return null;
   return createPortal(pill, host);
@@ -867,6 +875,15 @@ const ICONS: Record<string, ReactElement> = {
   ),
   hand: (
     <svg viewBox="0 0 24 24"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10" /><path d="M11 10V4.5a1.5 1.5 0 0 1 3 0V10" /><path d="M14 10V6a1.5 1.5 0 0 1 3 0v6" /><path d="M17 9.5a1.5 1.5 0 0 1 3 0v4.2c0 4-2.6 6.8-6.7 6.8-2.2 0-3.7-.8-5-2.4l-3.8-4.6a1.7 1.7 0 0 1 2.5-2.3L9 13" /><path d="M8 13V9.5a1.5 1.5 0 0 1 3 0V12" /></svg>
+  ),
+  undo: (
+    <svg viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4" /><path d="M20 20v-7a4 4 0 0 0-4-4H4" /></svg>
+  ),
+  redo: (
+    <svg viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4" /><path d="M4 20v-7a4 4 0 0 1 4-4h12" /></svg>
+  ),
+  rowcolsize: (
+    <svg viewBox="0 0 24 24"><line x1="4" y1="4" x2="20" y2="4" /><line x1="4" y1="20" x2="20" y2="20" /><line x1="12" y1="8" x2="12" y2="16" /><polyline points="9.5 10.5 12 8 14.5 10.5" /><polyline points="9.5 13.5 12 16 14.5 13.5" /></svg>
   ),
 };
 
@@ -1524,6 +1541,10 @@ export default function App() {
   const [searchPos, setSearchPos] = useState(-1);
   const [searchActive, setSearchActive] = useState(false);
   const [sumInfo, setSumInfo] = useState<{ sum: number; count: number } | null>(null);
+  /* 撤销/重做按钮状态（跟随引擎 UndoRedoService 的状态流，见下方订阅） */
+  const [undoRedoCount, setUndoRedoCount] = useState({ undos: 0, redos: 0 });
+  /* 行高 / 列宽对话框（target: 作用于选中的行还是列；value 单位像素；range: 交给 resize 任务的区间文本） */
+  const [sizeDlg, setSizeDlg] = useState<null | { target: "row" | "col"; value: number; range: string }>(null);
   const editBufferRef = useRef("");
   const [painterOn, setPainterOn] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -3813,6 +3834,21 @@ export default function App() {
       import("./sort").then((m) => { (window as any).__SHEETX__.sortSelection = m.sortSelection; });
       import("./summary").then((m) => { (window as any).__SHEETX__.buildSummary = m.buildSummary; });
     }
+
+    // daily 功能调试钩子（自动化探针用；独立对象，不动现有 __SHEETX__）
+    if (import.meta.env.DEV) {
+      (window as any).__SHEETX_DAILY__ = {
+        /** 当前工作簿的撤销/重做步数（引擎 UndoRedoService，与工具栏按钮同源） */
+        undoRedoStatus: () => {
+          try {
+            const api2 = getAPI() as any;
+            const svc = api2?._injector?.get?.(IUndoRedoService);
+            const unitId = api2.getActiveWorkbook()?.getId?.() ?? "";
+            return svc?.getUndoRedoStatus?.(unitId) ?? null;
+          } catch { return null; }
+        },
+      };
+    }
   }, [refreshRecents, addDoc]);
 
   /* 自动保存：活动标签有可写文件 → 写回；否则本地快照备份 */
@@ -4140,6 +4176,31 @@ export default function App() {
     return () => clearInterval(t);
   }, [activeRange, activeKey]);
 
+  /* 撤销/重做按钮：订阅引擎 UndoRedoService.undoRedoStatus$（push/pop/切换焦点都会推新值），
+     不轮询；Univer 初始化前拿不到服务，600ms 重试直到订阅成功。 */
+  useEffect(() => {
+    let stopped = false;
+    let timer = 0;
+    let sub: { unsubscribe: () => void } | null = null;
+    const trySub = () => {
+      if (stopped || sub) return;
+      try {
+        const svc = (getAPI() as any)?._injector?.get?.(IUndoRedoService);
+        if (svc?.undoRedoStatus$?.subscribe) {
+          sub = svc.undoRedoStatus$.subscribe((s: any) => {
+            const undos = Math.max(0, Number(s?.undos ?? 0));
+            const redos = Math.max(0, Number(s?.redos ?? 0));
+            setUndoRedoCount((prev) => (prev.undos === undos && prev.redos === redos ? prev : { undos, redos }));
+          });
+          return;
+        }
+      } catch { /* Univer 尚未初始化 */ }
+      timer = window.setTimeout(trySub, 600);
+    };
+    trySub();
+    return () => { stopped = true; window.clearTimeout(timer); sub?.unsubscribe?.(); };
+  }, []);
+
   /* 滚动停止后强制重绘，清掉 Univer 画布残留的横线/竖线 */
   useEffect(() => {
     let timer = 0;
@@ -4338,6 +4399,96 @@ export default function App() {
       showToast("另存为失败：" + (e?.message ?? e));
     } finally {
       saveLocksRef.current.delete(key);
+    }
+  };
+
+  /* 导出 CSV：先 getSnapshot 把当前内容收进快照（编辑中的也一样），再按当前工作表摘取导出 */
+  const onExportCsv = async () => {
+    logEvent({ type: "file.exportCsv", actor: "user", action: "导出 CSV" });
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const sheetName = String(sheet?.getSheetName?.() ?? "");
+      const snap = await getSnapshot();
+      if (!snap) { showToast("导出失败：无法读取当前工作簿"); return; }
+      const sheetCount = snapshotSheetCount(snap);
+      const csv = sheetToCsv(snap, sheetName || undefined);
+      const base = (docsRef.current.find((d) => d.key === activeKeyRef.current)?.name ?? "工作表").replace(/\.(csv|xlsx)$/i, "");
+      const suggested = sheetCount > 1 ? `${base}-${sheetName || "当前表"}.csv` : `${base}.csv`;
+      const r = await exportCsvFile(csv, suggested);
+      if (!r) return; // 用户取消
+      const done = r.kind === "saved" ? `已导出 ${r.name}` : `已下载 ${r.name}（去下载列表找）`;
+      showToast(sheetCount > 1 ? `多表工作簿只导出了当前表「${sheetName}」·${done}` : done);
+    } catch (e: any) {
+      showToast("导出 CSV 失败：" + (e?.message ?? e));
+    }
+  };
+
+  /* 底栏 Σ：把选区求和写成 =SUM 公式（位置推断见 files.autoSumTargets），一步撤销 */
+  const autoSumFromSelection = useCallback(() => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const ir = activeRange()?.getRange?.();
+      if (!sheet || !ir) { showToast("先选中要求和的区域"); return; }
+      const occupied = (row: number, col: number) => {
+        try {
+          const v = sheet.getRange(row, col)?.getValue?.();
+          return v !== null && v !== undefined && v !== "";
+        } catch { return true; }
+      };
+      const targets = autoSumTargets(ir, occupied);
+      if (!targets || !targets.length) { showToast("选区周围没有空位放求和公式，未写入"); return; }
+      runUndoGrouped(() => {
+        for (const t of targets) sheet.getRange(t.row, t.col)?.setFormula?.(t.formula);
+      });
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      showToast(targets.length > 1 ? `已写入 ${targets.length} 个求和公式（⌘Z 可撤销）` : "已写入求和公式（⌘Z 可撤销）");
+    } catch (e: any) {
+      showToast("自动求和失败：" + (e?.message ?? e));
+    }
+  }, [activeRange, showToast]);
+
+  /* ---------- 行高 / 列宽对话框（走 resize 任务的同一条实现，见 runTask 的 "resize"） ---------- */
+
+  /** 从当前选区推断行/列模式、区间文本和当前尺寸。
+   *  target 省略时按选区形态自动判断：整列选中 → 列模式，其余 → 行模式；对话框里切 行/列 时传入显式值。 */
+  const sizeDialogFor = useCallback((target?: "row" | "col"): { target: "row" | "col"; value: number; range: string } | null => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const ir = activeRange()?.getRange?.();
+      if (!sheet || !ir) return null;
+      const maxRows = Number(sheet.getMaxRows?.() ?? 0);
+      const maxCols = Number(sheet.getMaxColumns?.() ?? 0);
+      // 整行选中（列向铺满）→ 行模式；整列选中（行向铺满）→ 列模式；普通区域默认行模式，对话框里可切
+      const fullRows = ir.startColumn === 0 && ir.endColumn >= maxCols - 1;
+      const fullCols = ir.startRow === 0 && ir.endRow >= maxRows - 1;
+      const mode: "row" | "col" = target ?? (fullCols && !fullRows ? "col" : "row");
+      const t = mode === "row"
+        ? { value: Math.round(Number(sheet.getRowHeight?.(ir.startRow) ?? 24)), range: `${ir.startRow + 1}:${ir.endRow + 1}` }
+        : { value: Math.round(Number(sheet.getColumnWidth?.(ir.startColumn) ?? 88)), range: `${colLetter(ir.startColumn)}:${colLetter(ir.endColumn)}` };
+      return { target: mode, value: t.value, range: t.range };
+    } catch { return null; }
+  }, [activeRange]);
+
+  const openSizeDialog = useCallback(() => {
+    const dlg = sizeDialogFor();
+    if (!dlg) { showToast("先选中要调整的行或列"); return; }
+    setSizeDlg(dlg);
+  }, [sizeDialogFor, showToast]);
+
+  const applySizeDialog = async () => {
+    if (!sizeDlg) return;
+    const { target, value, range } = sizeDlg;
+    if (!Number.isFinite(value) || value <= 0) { showToast("请输入正数（像素）"); return; }
+    const min = target === "row" ? 10 : 20;
+    const max = target === "row" ? 400 : 800;
+    const clamped = Math.max(min, Math.min(max, Math.round(value)));
+    try {
+      if (!runTaskRef.current) { showToast("应用尚未就绪，请稍后再试"); return; }
+      await runTaskRef.current("resize", { target, range, size: clamped });
+      showToast(`${target === "row" ? "行高" : "列宽"}已设为 ${clamped} 像素（${range}）`);
+      setSizeDlg(null);
+    } catch (e: any) {
+      showToast("设置失败：" + (e?.message ?? e));
     }
   };
 
@@ -7384,6 +7535,17 @@ export default function App() {
         {has("open") && <button className="icon-btn" title="打开 xlsx / csv（⌘O）" onClick={onOpen}><Icon name="open" /></button>}
         {has("save") && <button className="icon-btn" title="保存（⌘S）" onClick={() => doSave()}><Icon name="save" /></button>}
         {has("saveAs") && <button className="icon-btn" title="另存为" onClick={onSaveAs}><Icon name="saveAs" /></button>}
+        {has("saveAs") && (
+          <button className="icon-btn txt-btn" title="导出 CSV（当前工作表）" aria-label="导出 CSV" onClick={() => void onExportCsv()}>
+            <span className="txt-icon">CSV</span>
+          </button>
+        )}
+        <button className="icon-btn daily-undo" title="撤销（⌘Z）" aria-label="撤销"
+          disabled={undoRedoCount.undos <= 0}
+          onClick={() => { try { void getAPI().undo(); } catch { /* 引擎未就绪 */ } }}><Icon name="undo" /></button>
+        <button className="icon-btn daily-redo" title="重做（⌘⇧Z）" aria-label="重做"
+          disabled={undoRedoCount.redos <= 0}
+          onClick={() => { try { void getAPI().redo(); } catch { /* 引擎未就绪 */ } }}><Icon name="redo" /></button>
         {has("recents") && (
           <button className="icon-btn" title="最近打开"
             onMouseEnter={(e) => openPop("recents", e.currentTarget)}
@@ -7500,6 +7662,7 @@ export default function App() {
             onMouseEnter={(e) => openPop("group", e.currentTarget)}
             onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
         )}
+        <button className="fb-btn daily-size-btn" title="行高 / 列宽：批量设置选中的行或列" onClick={openSizeDialog}><Icon name="rowcolsize" /></button>
         {has("sheets") && (
           <button className="fb-btn" title="管理工作表：批量隐藏 / 取消隐藏 / 删除"
             onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
@@ -7663,7 +7826,7 @@ export default function App() {
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
           onToggle={toggleGroup}
         />
-        <FooterSum info={sumInfo} />
+        <FooterSum info={sumInfo} onAutoSum={autoSumFromSelection} />
         {!uiPrefs.minimal && (
           <DirectionBall
             showEdge={has("edgeNav")}
@@ -8490,6 +8653,49 @@ export default function App() {
           getChunk={dataQuery.getChunk} onClose={() => setDataQuery(null)}
           sourceSheetName={dataQuery.sourceSheetName} sheets={dataQuery.sheets}
           getSheetPreview={dataQuery.getSheetPreview} onInsert={dataQuery.onInsert} />
+      )}
+
+      {sizeDlg && (
+        <div className="modal-mask" onClick={() => setSizeDlg(null)}>
+          <div className="modal daily-size-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="dq-head">
+              <div>
+                <div className="dq-title">行高 / 列宽</div>
+                <div className="dq-sub">对选中的{sizeDlg.target === "row" ? "行" : "列"}批量设置 · 单位：像素</div>
+              </div>
+              <button className="settings-close" title="关闭" onClick={() => setSizeDlg(null)}>×</button>
+            </div>
+            <div className="daily-size-body">
+              <div className="daily-size-tabs" role="tablist">
+                <button type="button" className={"daily-size-tab" + (sizeDlg.target === "row" ? " on" : "")}
+                  onClick={() => setSizeDlg(sizeDialogFor("row") ?? sizeDlg)}>行高</button>
+                <button type="button" className={"daily-size-tab" + (sizeDlg.target === "col" ? " on" : "")}
+                  onClick={() => setSizeDlg(sizeDialogFor("col") ?? sizeDlg)}>列宽</button>
+              </div>
+              <label className="daily-size-row">
+                <span>{sizeDlg.target === "row" ? `行高（${sizeDlg.range}）` : `列宽（${sizeDlg.range}）`}</span>
+                <input type="number" className="input daily-size-input" autoFocus
+                  min={sizeDlg.target === "row" ? 10 : 20} max={sizeDlg.target === "row" ? 400 : 800}
+                  value={sizeDlg.value}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setSizeDlg((p) => (p ? { ...p, value: Number.isFinite(n) ? n : 0 } : p));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); void applySizeDialog(); }
+                    if (e.key === "Escape") setSizeDlg(null);
+                  }}
+                />
+                <span className="daily-size-unit">像素</span>
+              </label>
+              <div className="daily-size-note">范围：{sizeDlg.target === "row" ? "行高 10–400" : "列宽 20–800"}；确定后对选中的每一{sizeDlg.target === "row" ? "行" : "列"}生效，⌘Z 可撤销。</div>
+            </div>
+            <div className="formula-fix-foot">
+              <button onClick={() => setSizeDlg(null)}>取消</button>
+              <button className="primary" onClick={() => void applySizeDialog()}>确定</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {formulaConfirm && (

@@ -594,6 +594,134 @@ export async function saveAsDownload(filename: string, snapshot: any) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+/* ---------- 导出 CSV（当前工作表，2026-11 daily 功能） ---------- */
+
+/** 按工作表导出 CSV：从快照里只取指定表（按名称，省略时取第一张），其余表不动也不丢。
+ *  显示值 / 引号换行转义 / UTF-8 BOM 全部复用 snapshotToCsv（传入单表视图绕开它的多表拒绝）。
+ *  找不到该表或工作簿没有表时抛错。 */
+export function sheetToCsv(snapshot: any, sheetName?: string): string {
+  const sheets = snapshotSheets(snapshot);
+  if (!sheets.length) throw new Error("工作簿里没有工作表");
+  const hit = sheetName ? sheets.find((sd: any) => String(sd?.name ?? "") === sheetName) : sheets[0];
+  if (!hit) throw new Error(`工作表不存在：${sheetName}`);
+  return snapshotToCsv({ ...snapshot, sheetOrder: [hit.id], sheets: [hit] });
+}
+
+/** 导出一份 CSV 文件：Tauri 走对话框 + plugin-fs（与写回同一条路径：临时文件 + rename），
+ *  浏览器优先 File System Access，不支持时确认后下载。用户取消返回 null。 */
+export async function exportCsvFile(csvText: string, suggestedName = "工作表.csv"): Promise<SaveAsResult> {
+  const bytes = new TextEncoder().encode(csvText);
+  if (isTauri) {
+    const dialog = await tauriMod("plugin-dialog");
+    const path: string | null = await dialog.save({
+      defaultPath: suggestedName,
+      filters: [{ name: "CSV 文件", extensions: ["csv"] }],
+    });
+    if (!path) return null;
+    const name = path.split("/").pop() || suggestedName;
+    const fs = await tauriMod("plugin-fs");
+    // 与 writeFileRef 相同的非原子覆盖：先写临时文件，再 rename，写坏时保留原文件
+    const tmp = `${path}.sheetx.tmp`;
+    try {
+      await fs.writeFile(tmp, bytes);
+      await fs.rename(tmp, path);
+    } catch (e) {
+      try { await fs.remove?.(tmp); } catch { /* ignore */ }
+      throw e;
+    }
+    return { kind: "saved", name, ref: { name, path } };
+  }
+  if (typeof (window as any).showSaveFilePicker === "function") {
+    try {
+      const handle = await (window as any).showSaveFilePicker({
+        suggestedName,
+        types: [{ description: "CSV 文件", accept: { "text/csv": [".csv"] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      return { kind: "saved", name: handle.name, ref: { name: handle.name, handle } };
+    } catch (e: any) {
+      if (e?.name === "AbortError") return null; // 用户取消，不算失败
+      console.warn("showSaveFilePicker 调用失败，降级为下载", e);
+    }
+  }
+  const ok = typeof window.confirm === "function" &&
+    window.confirm(`当前环境（浏览器）不支持选择保存位置。\n点「确定」下载 ${suggestedName} 到本地下载文件夹；\n取消则不做任何操作。`);
+  if (!ok) return null;
+  const blob = new Blob([bytes], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = suggestedName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return { kind: "downloaded", name: suggestedName };
+}
+
+/* ---------- Σ 自动求和的目标推断（纯函数；放在 files.ts 是因为 Node 测试只能引轻量模块） ---------- */
+
+export interface AutoSumTarget { row: number; col: number; formula: string }
+
+/** 底栏 Σ 按钮的写入位置推断。
+ *  规则（与 Excel 的自动求和对齐）：
+ *  · 默认放选区下方——每个列一个 =SUM(该列选区)；
+ *  · 单行选区放右侧——一个 =SUM(整行选区)；
+ *  · 多行选区下方第一排全部被占用时，改放右侧——每行一个 =SUM(该行选区)；
+ *  · 目标格已有内容时沿同方向再往后找（最多 5 格），仍找不到该目标就整体放弃返回 null（调用方提示，绝不覆盖）。 */
+export function autoSumTargets(
+  ir: { startRow: number; endRow: number; startColumn: number; endColumn: number },
+  isOccupied: (row: number, col: number) => boolean,
+): AutoSumTarget[] | null {
+  const cl = (n: number) => { let s = ""; n += 1; while (n > 0) { s = String.fromCharCode(65 + ((n - 1) % 26)) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const a1 = (row: number, col: number) => `${cl(col)}${row + 1}`;
+  const MAX_TRY = 5;
+  const singleRow = ir.endRow === ir.startRow;
+  const colFormula = (c: number) => `=SUM(${a1(ir.startRow, c)}:${a1(ir.endRow, c)})`;
+  const rowFormula = (r: number) => `=SUM(${a1(r, ir.startColumn)}:${a1(r, ir.endColumn)})`;
+  const tryRight = (): AutoSumTarget[] | null => {
+    const out: AutoSumTarget[] = [];
+    if (!singleRow && ir.startColumn === ir.endColumn) {
+      // 单列选区右侧兜底：只在最后一行右侧放一个整列区域的合计，而不是每行一个碎公式
+      for (let k = 1; k <= MAX_TRY; k++) {
+        const c = ir.endColumn + k;
+        if (!isOccupied(ir.endRow, c)) { out.push({ row: ir.endRow, col: c, formula: colFormula(ir.startColumn) }); return out; }
+      }
+      return null;
+    }
+    for (let r = ir.startRow; r <= ir.endRow; r++) {
+      let placed = false;
+      for (let k = 1; k <= MAX_TRY; k++) {
+        const c = ir.endColumn + k;
+        if (!isOccupied(r, c)) { out.push({ row: r, col: c, formula: rowFormula(r) }); placed = true; break; }
+      }
+      if (!placed) return null;
+    }
+    return out;
+  };
+  const tryBelow = (): AutoSumTarget[] | null => {
+    const out: AutoSumTarget[] = [];
+    for (let c = ir.startColumn; c <= ir.endColumn; c++) {
+      let placed = false;
+      for (let k = 1; k <= MAX_TRY; k++) {
+        const r = ir.endRow + k;
+        if (!isOccupied(r, c)) { out.push({ row: r, col: c, formula: colFormula(c) }); placed = true; break; }
+      }
+      if (!placed) return null;
+    }
+    return out;
+  };
+  const singleCell = singleRow && ir.startColumn === ir.endColumn;
+  if (singleCell) return tryBelow() ?? tryRight();
+  if (singleRow) return tryRight() ?? tryBelow();
+  // 多行选区：紧邻下方有一格被占用就按 Excel 习惯整体改放右侧（每行一个）；
+  // 下方全空才走下方（每列一个）。绝不覆盖已有内容。
+  let belowBlocked = false;
+  for (let c = ir.startColumn; c <= ir.endColumn; c++) {
+    if (isOccupied(ir.endRow + 1, c)) { belowBlocked = true; break; }
+  }
+  return belowBlocked ? tryRight() : tryBelow();
+}
+
 function snapshotSheets(snapshot: any): any[] {
   return Array.isArray(snapshot?.sheets) ? snapshot.sheets : Object.values(snapshot?.sheets ?? {});
 }
