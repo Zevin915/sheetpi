@@ -486,9 +486,11 @@ export function AgentSidebar(props: Props) {
       };
       rec.onend = () => {
         if (!autoRef.current) return;
-        // 退避重启，避免权限/设备异常时无限启停（系统麦克风图标会闪烁）
+        // 退避重启，避免权限/设备异常时无限启停（系统麦克风图标会闪烁）。
+        // 重启前确认自己还是当前实例：播报前 speak() 会停掉它从而触发 onend，播报很短时这个
+        // 延时重启会晚于新实例的创建，旧实例复活后新旧两个监听器同时活着、同一句话重复发送
         window.setTimeout(() => {
-          if (!autoRef.current || busyRef.current || speakingRef.current) return;
+          if (!autoRef.current || recRef.current !== rec || busyRef.current || speakingRef.current) return;
           try { rec.start(); } catch { autoRef.current = false; }
         }, 600);
       };

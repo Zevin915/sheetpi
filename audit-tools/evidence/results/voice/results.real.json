@@ -16,7 +16,7 @@
   "realWavPlayback": {
    "playResolved": true,
    "t0": 0,
-   "t1": 0.702936,
+   "t1": 0.700827,
    "timeAdvanced": true,
    "ended": true,
    "duration": 1
@@ -40,19 +40,5 @@
    "newInstanceLive": true,
    "restarted": true
   }
- },
- "V14_tts_asr_loop": {
-  "tts": {
-   "bytes": 86444,
-   "ms": 1166,
-   "sampleRate": 24000,
-   "channels": 1,
-   "bits": 16,
-   "durationS": 1.8,
-   "pcm16kSeconds": 1.8,
-   "wavSaved": "/Users/hz/project/xlsx/sheetx-wt-voice/audit-tools/evidence/results/voice/v14-tts.wav",
-   "pcmSaved": "/Users/hz/project/xlsx/sheetx-wt-voice/audit-tools/evidence/results/voice/v14-loopback.pcm"
-  },
-  "next": "用 voice-gateway/test-server.mjs loopback 模式把 PCM 发给本机网关（识别 1 次）"
  }
 }

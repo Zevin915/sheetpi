@@ -999,9 +999,13 @@ def _():
     out.finalSent = sent.length >= 1;
     out.sentText = sent[0] ?? null;
     await sleep(2500);   // 等回复播报结束后的 resumeAuto/退避窗口过去
-    out.srInstancesDuringAuto = VC.srInstances.length - sr0;   // O4 修复后应恒为 1（不再叠实例）
+    // 每条回复播报结束会“先停掉旧实例、再建一个新实例”（startAutoListen 的做法），所以这一轮里实例数会增长；
+    // 真正要检查的是没有泄漏：除最新的那个外，建过的实例都停过；任何时刻最多只有一个在监听
+    const createdDuringAuto = VC.srInstances.slice(sr0);
+    out.srInstancesDuringAuto = createdDuringAuto.length;
+    out.replacedInstancesStopped = createdDuringAuto.slice(0, -1).every((r) => r.stopCount >= 1 || r.abortCount >= 1);
+    out.liveListeners = createdDuringAuto.filter((r) => r.running).length;
     const recNow = latestSR();
-    out.sameInstanceStill = recNow?.__id === rec?.__id;
     toolBtn("自动对话")?.click(); await sleep(400);
     out.autoOff = !(toolBtn("自动对话")?.classList.contains("on") ?? true);
     const recAfter = latestSR();
