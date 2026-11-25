@@ -7,9 +7,14 @@ import {
   openFile, openRecent, writeFileRef, saveAsNew, openDroppedFilesAll, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
-  cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE, numberFormatToDisplay,
+  cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE,
   sheetToCsv, exportCsvFile, autoSumTargets,
 } from "./files";
+import {
+  compileQuery, matchCell, computeReplacement, cellValueText, cellDisplayText,
+  loadSearchOptions, saveSearchOptions, SEARCH_HIT_LIMIT,
+  type SearchOptions, type ReplacementPlan,
+} from "./search";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { shiftFormula } from "./formula";
@@ -1194,36 +1199,6 @@ function parseDateCell(v: any): Date | null {
   return null;
 }
 
-function cellText(v: any): string {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
-  if (typeof v === "object") {
-    if (typeof (v as any).text === "string") return (v as any).text;
-    try { return JSON.stringify(v); } catch { return ""; }
-  }
-  return String(v);
-}
-
-/** 单元格按数字格式显示的文本（查找时用来同时匹配 12.50%、2024-01-01、1,234,567.50 这类显示值）；
- *  不是数字、没有格式或格式不受支持时返回空串，调用方只按原始值匹配。 */
-function cellDisplayText(cell: any, styles: any): string {
-  if (!cell || typeof cell !== "object") return "";
-  const v = (cell as any).v;
-  if (typeof v !== "number" || !isFinite(v)) return "";
-  const s = (cell as any).s;
-  let st: any = null;
-  if (s && typeof s === "object") st = s;
-  else if (typeof s === "string") {
-    if (Array.isArray(styles)) {
-      const m = /^default(\d+)$/.exec(s);
-      st = m ? styles[Number(m[1])] ?? null : null;
-    } else st = styles?.[s] ?? null;
-  } else if (typeof s === "number") st = Array.isArray(styles) ? styles[s] ?? null : null;
-  const p = st?.n?.pattern ?? st?.numberFormat?.pattern;
-  if (typeof p !== "string" || !p) return "";
-  try { return numberFormatToDisplay(v, p) ?? ""; } catch { return ""; }
-}
-
 /** 多列重复值判定时拼接各列的分隔符：用不可见的控制字符，避免 "ab"+"c" 与 "a"+"bc" 撞成同一个键 */
 const DUP_KEY_SEP = "\u0001";
 
@@ -1537,6 +1512,12 @@ export default function App() {
   const [searchQ, setSearchQ] = useState("");
   const [searchScope, setSearchScope] = useState<"sheet" | "book" | "all">("book");
   const [searchFormula, setSearchFormula] = useState(false);
+  const [searchReplace, setSearchReplace] = useState("");
+  const [searchOpts, setSearchOpts] = useState<SearchOptions>(() => loadSearchOptions());
+  /** 「全部替换」跨文档时的撤销联动入口：Univer 的撤销只覆盖活动工作簿，其余文档的快照改动
+   *  要在下一次撤销（univer.command.undo）时由这里联动恢复（见 armReplaceUndo）。
+   *  restore 返回实际恢复的文档份数。 */
+  const replaceUndoRef = useRef<{ restore: () => Promise<number> } | null>(null);
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const [searchPos, setSearchPos] = useState(-1);
   const [searchActive, setSearchActive] = useState(false);
@@ -1860,9 +1841,11 @@ export default function App() {
   };
 
   const collectSearchHits = async (): Promise<SearchHit[]> => {
-    const q = searchQ.trim().toLowerCase();
+    const q = searchQ.trim();
     if (!q) return [];
     await captureActive();
+    const cq = compileQuery(q, searchOpts);
+    if (!cq.ok) return [];
     const docs = docsRef.current;
     const targetDocs = searchScope === "all" ? docs : docs.filter((d) => d.key === activeKeyRef.current);
     const activeSheetId = (() => {
@@ -1884,19 +1867,17 @@ export default function App() {
           for (const ck of Object.keys(row)) {
             const cell = row[ck];
             if (!cell) continue;
-            const val = cellText(cell.v);
+            // 匹配逻辑统一走 search.ts（查找和替换共用，默认行为与旧版一致）
+            if (!matchCell(cell, cq, styles, { includeFormula: searchFormula, displayTextOf: cellDisplayText }).hit) continue;
+            const val = cellValueText(cell.v);
             const f = typeof cell.f === "string" ? cell.f : "";
-            let hit = val.toLowerCase().includes(q) || (searchFormula && f.toLowerCase().includes(q));
-            // 原始值没命中时再按数字格式的显示值匹配（百分比、日期、千分位）
-            if (!hit) hit = cellDisplayText(cell, styles).toLowerCase().includes(q);
-            if (!hit) continue;
             const rowNum = Number(rk), colNum = Number(ck);
             out.push({
               docKey: d.key, docName: d.name, sheetId: sid, sheetName: sd.name ?? "",
               row: rowNum, col: colNum, addr: `${colLetter(colNum)}${rowNum + 1}`,
               value: val || f, formula: f || undefined,
             });
-            if (out.length >= 2000) return out;
+            if (out.length >= SEARCH_HIT_LIMIT) return out;
           }
         }
       }
@@ -1993,6 +1974,303 @@ export default function App() {
     void jumpToHit(searchResults[next]);
   };
 
+  /* ---------- 查找替换 ---------- */
+
+  /** 读活动工作簿里一个位置的活单元格（替换前读取、替换后写回都用它；不是只改快照） */
+  const readLiveCell = (sheetId: string, row: number, col: number): any => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sh = wb?.getSheetBySheetId?.(sheetId);
+      if (!sh) return null;
+      return sh.getRange(row, col)?.getCellData?.() ?? null;
+    } catch { return null; }
+  };
+
+  /** 快照里的单元格（后台文档的替换目标） */
+  const snapshotCellOf = (snap: any, sheetId: string, row: number, col: number): any => {
+    const sheetArr: any[] = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
+    const sd = sheetArr.find((x: any) => x?.id === sheetId);
+    return sd?.cellData?.[row]?.[col] ?? null;
+  };
+
+  const snapshotCellWrite = (snap: any, sheetId: string, row: number, col: number, cell: any) => {
+    const sheetArr: any[] = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
+    const sd = sheetArr.find((x: any) => x?.id === sheetId);
+    if (!sd) return;
+    const cellData = sd.cellData ?? (sd.cellData = {});
+    const rowObj = cellData[row] ?? (cellData[row] = {});
+    if (cell === null) delete rowObj[col];
+    else rowObj[col] = cell;
+  };
+
+  /** 把替换结果写进快照单元格：公式写回 f（丢掉缓存结果值，加载时重算），普通值写回 v；样式/数字格式（s）不动 */
+  const applySnapshotReplacement = (snap: any, hit: SearchHit, next: ReplacementPlan) => {
+    const prev = snapshotCellOf(snap, hit.sheetId, hit.row, hit.col);
+    if (!prev) return;
+    const cell: any = { ...prev };
+    if (next.formula !== undefined) {
+      cell.f = next.formula;
+      delete cell.v;
+    } else {
+      cell.v = next.value;
+    }
+    snapshotCellWrite(snap, hit.sheetId, hit.row, hit.col, cell);
+  };
+
+  /** 把一个活单元格替换掉（写回类型：数值→仍是合法数字时写数字；公式命中→写公式文本；其余写文本）。
+   *  返回是否成功。调用方负责撤销分组与标脏。 */
+  const writeLiveReplacement = (sheetId: string, row: number, col: number, next: ReplacementPlan): boolean => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sh = wb?.getSheetBySheetId?.(sheetId);
+      const r = sh?.getRange(row, col);
+      if (!r) return false;
+      if (next.formula !== undefined) r.setValueForCell({ f: next.formula });
+      else r.setValueForCell(next.value);
+      return true;
+    } catch { return false; }
+  };
+
+  /** fresh（重新收集的命中列表）里被替换单元格之后的第一处下标；没有则回到第一处，列表空返回 -1 */
+  const nextHitIndex = (fresh: SearchHit[], replaced: SearchHit): number => {
+    if (!fresh.length) return -1;
+    const docs = docsRef.current;
+    const orderKey = (h: SearchHit): number[] => {
+      const di = Math.max(0, docs.findIndex((d) => d.key === h.docKey));
+      const snap: any = docs[di]?.snapshot ?? {};
+      const sheetArr: any[] = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
+      const sheetOrder: string[] = snap.sheetOrder ?? sheetArr.map((s: any) => s.id);
+      return [di, Math.max(0, sheetOrder.indexOf(h.sheetId)), h.row, h.col];
+    };
+    const base = orderKey(replaced);
+    for (let i = 0; i < fresh.length; i++) {
+      const k = orderKey(fresh[i]);
+      if (k[0] !== base[0] || k[1] !== base[1]) { if (k[0] > base[0] || (k[0] === base[0] && k[1] > base[1])) return i; continue; }
+      if (k[2] > base[2] || (k[2] === base[2] && k[3] > base[3])) return i;
+    }
+    return 0;
+  };
+
+  /** 替换后的轻量定位：不展开隐藏行列/分组（完整的 jumpToHit 会调 showRows 等命令，
+   *  即使无所改动也会在撤销栈顶压入无关条目，破坏「替换后 ⌘Z 一次恢复」）。
+   *  目标真被隐藏时提示手动取消隐藏。 */
+  const jumpToHitLight = async (hit: SearchHit) => {
+    setShowSearch(false);
+    let targetKey = hit.docKey;
+    if (!docsRef.current.some((d) => d.key === targetKey) && hit.docName) {
+      const byName = docsRef.current.find((d) => d.name === hit.docName);
+      if (byName) targetKey = byName.key;
+    }
+    if (targetKey !== activeKeyRef.current) await switchDoc(targetKey);
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      const sh = wb?.getSheetBySheetId?.(hit.sheetId);
+      if (!sh) { showToast("找不到目标工作表"); return; }
+      if (Number(sh.getHiddenState?.() ?? 0) > 0) {
+        showToast("目标所在工作表被隐藏，取消隐藏后可见");
+        return;
+      }
+      await wb.setActiveSheet(sh);
+      await new Promise((r) => setTimeout(r, 120));
+      const rng = sh.getRange(hit.row, hit.col);
+      sh.setActiveRange(rng);
+      await new Promise((r) => setTimeout(r, 150));
+      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
+      setSearchActive(true);
+      setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
+    } catch { showToast("跳转失败"); }
+  };
+
+  /** 替换当前定位的这一处，然后跳到下一处 */
+  const replaceOne = async () => {
+    let hits = searchResults;
+    let pos = searchPos;
+    if (!hits.length) {
+      hits = await collectSearchHits();
+      pos = hits.length ? 0 : -1;
+      setSearchResults(hits);
+      setSearchPos(pos);
+      if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
+    }
+    if (pos < 0 || pos >= hits.length) pos = 0;
+    const hit = hits[pos];
+    // 单个替换写的是活单元格；目标在别的文档时先切过去
+    if (hit.docKey !== activeKeyRef.current) await switchDoc(hit.docKey);
+    const cq = compileQuery(searchQ.trim(), searchOpts);
+    const cell = readLiveCell(hit.sheetId, hit.row, hit.col);
+    const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
+    if (!next) {
+      showToast("这一处无法替换：命中来自公式结果或数字格式的显示值，单元格原文里没有关键词");
+      return;
+    }
+    runUndoGrouped(() => { writeLiveReplacement(hit.sheetId, hit.row, hit.col, next); });
+    markUserEdited();
+    logEvent({ type: "search.replace", actor: "user", action: "替换 1 处", detail: searchQ.trim() });
+    showToast("已替换 1 处");
+    // 重新收集命中，跳到被替换位置之后的下一处（没有就回到第一处）
+    const fresh = await collectSearchHits();
+    setSearchResults(fresh);
+    const nextIdx = nextHitIndex(fresh, hit);
+    setSearchPos(nextIdx);
+    if (nextIdx >= 0) void jumpToHitLight(fresh[nextIdx]);
+  };
+
+  /** 「全部替换」跨文档时的撤销联动：Univer 的撤销只覆盖活动工作簿，其余文档的快照改动
+   *  在下一次撤销（univer.command.undo，⌘Z 或 api.undo 都会走它）时一并恢复。
+   *  联动只在「替换后一直停在替换时的那份文档、期间没有别的文档修改」时提供：
+   *  · 切换过工作簿（activeKeyRef 与 armKey 不同）→ 解除联动，撤销时既不恢复也不提示；
+   *  · 期间出现新的文档修改 → 同样解除（那时撤销栈顶已不是这次替换）。
+   *  注意撤销本身会先执行一批恢复用的 mutation，要用 beforeCommandExecuted 标记“撤销进行中”，
+   *  否则联动会被自己这次撤销的 mutation 提前解除。
+   *  返回是否成功挂上联动（拿不到 _commandService 时返回 false，确认框要如实改说法）。 */
+  const armReplaceUndo = (restore: () => Promise<number>, armKey: string): boolean => {
+    try {
+      const cmdService = (getAPI() as any)?._commandService;
+      if (!cmdService?.onCommandExecuted) return false;
+      let undoing = false;
+      const disposeAll = () => {
+        try { disp.dispose(); } catch { /* ignore */ }
+        try { beforeDisp?.dispose(); } catch { /* ignore */ }
+      };
+      const beforeDisp = cmdService.beforeCommandExecuted?.((info: any) => {
+        if (String(info?.id ?? "") === "univer.command.undo") undoing = true;
+      });
+      const disp = cmdService.onCommandExecuted((info: any) => {
+        const id = String(info?.id ?? "");
+        if (id === "univer.command.undo") {
+          undoing = false;
+          const entry = replaceUndoRef.current;
+          replaceUndoRef.current = null;
+          disposeAll();
+          if (entry && activeKeyRef.current === armKey) {
+            // 逐份恢复，一份失败不中断；确实恢复了至少一份才提示
+            void (async () => {
+              let restored = 0;
+              try { restored = (await entry.restore()) ?? 0; } catch { restored = 0; }
+              if (restored > 0) showToast("已撤销全部替换（含其他工作簿）");
+            })();
+          }
+          return;
+        }
+        if (!replaceUndoRef.current) { disposeAll(); return; }
+        // 切换过工作簿：解除联动、不再恢复（切文档必然伴随命令事件；这一检查要在 loading 豁免之前）
+        if (activeKeyRef.current !== armKey) { replaceUndoRef.current = null; disposeAll(); return; }
+        // 与上方标脏监听同一口径：富文本编辑同步、公式重算通知不算对文档的修改
+        if (id === "doc.mutation.rich-text-editing" || id.startsWith("formula.mutation.set-formula-calculation-")) return;
+        if (info?.type === 2 /* MUTATION */ && !loadingRef.current && !undoing) {
+          replaceUndoRef.current = null;
+          disposeAll();
+        }
+      });
+      replaceUndoRef.current = { restore };
+      return true;
+    } catch { return false; }
+  };
+
+  /** 全部替换：按当前查找范围。活动文档写活单元格（一个撤销分组，⌘Z 一次撤销）；
+   *  后台文档改快照并标脏。跨文档时撤销联动只在「替换后一直停在替换时的文档、期间没有其他修改」
+   *  时提供（见 armReplaceUndo），确认框里按实际情况写明撤销能力；命中达到上限时如实提示。 */
+  const replaceAllHits = async () => {
+    const scopeLabel = searchScope === "all" ? "所有工作簿" : searchScope === "book" ? "当前工作簿" : "当前工作表";
+    const hits = await collectSearchHits();
+    if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
+    const capped = hits.length >= SEARCH_HIT_LIMIT;
+    const cq = compileQuery(searchQ.trim(), searchOpts);
+    if (!cq.ok) { showToast("请先输入查找关键词"); return; }
+    const armKey = activeKeyRef.current;
+    const activePlans: { hit: SearchHit; next: ReplacementPlan }[] = [];
+    type SnapEntry = { snap: any; edits: { hit: SearchHit; next: ReplacementPlan }[]; wasDirty: boolean };
+    const snapEntries = new Map<string, SnapEntry>();
+    let skipped = 0;
+    for (const hit of hits) {
+      if (hit.docKey === armKey) {
+        const cell = readLiveCell(hit.sheetId, hit.row, hit.col);
+        const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
+        if (next) activePlans.push({ hit, next }); else skipped++;
+        continue;
+      }
+      const doc = docsRef.current.find((d) => d.key === hit.docKey);
+      if (!doc) { skipped++; continue; }
+      let entry = snapEntries.get(hit.docKey);
+      if (!entry) {
+        let snap: any = doc.snapshot ?? null;
+        if (!snap) { try { snap = await loadCachedSnapshot(hit.docKey); } catch { snap = null; } }
+        if (!snap) { skipped++; continue; }
+        entry = { snap, edits: [], wasDirty: !!doc.dirty };
+        snapEntries.set(hit.docKey, entry);
+      }
+      const cell = snapshotCellOf(entry.snap, hit.sheetId, hit.row, hit.col);
+      const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
+      if (next) entry.edits.push({ hit, next });
+      else skipped++;
+    }
+    const total = activePlans.length + [...snapEntries.values()].reduce((a, e) => a + e.edits.length, 0);
+    if (!total) {
+      showToast("没有可自动替换的命中：命中都在公式结果或显示值里，单元格原文没有关键词");
+      return;
+    }
+    const skippedNote = skipped > 0 ? `\n另有 ${skipped} 处命中来自公式结果或数字格式的显示值，无法自动改写，将跳过。` : "";
+    const capNote = capped ? `命中已达 ${SEARCH_HIT_LIMIT} 条上限，可能还有没替换到的，可以再执行一次。` : "";
+    // 撤销能力按实际情况说明：跨文档联动依赖 _commandService，且只在停留原文档期间提供
+    const crossDoc = snapEntries.size > 0;
+    const cmdServiceOk = !!((getAPI() as any)?._commandService?.onCommandExecuted);
+    const undoNote = !crossDoc
+      ? "完成后可 ⌘Z 一次整体撤销。"
+      : cmdServiceOk
+        ? "替换后停在本工作簿、且期间没有其他修改时，⌘Z 可一次撤销全部（含其他工作簿）；切换工作簿后撤销不再联动。"
+        : "注意：撤销仅对当前工作簿生效，其他工作簿的替换无法用 ⌘Z 撤销。";
+    const target = searchReplace === "" ? "空（删除内容）" : searchReplace;
+    if (!window.confirm(`全部替换：在「${scopeLabel}」里把 ${total} 处「${searchQ.trim()}」替换为「${target}」。${skippedNote}\n${capNote}${undoNote}是否继续？`)) return;
+    // 1) 活动文档：写活单元格，整段一个撤销分组
+    runUndoGrouped(() => {
+      for (const p of activePlans) writeLiveReplacement(p.hit.sheetId, p.hit.row, p.hit.col, p.next);
+    });
+    if (activePlans.length) markUserEdited();
+    // 2) 后台文档：直接改快照并标脏；记录原文，撤销时联动逐份恢复
+    const restores: (() => Promise<boolean>)[] = [];
+    for (const [key, entry] of snapEntries) {
+      const doc = docsRef.current.find((d) => d.key === key);
+      if (!doc) continue;
+      const backups: { sheetId: string; row: number; col: number; cell: any }[] = [];
+      for (const e of entry.edits) {
+        const cell = snapshotCellOf(entry.snap, e.hit.sheetId, e.hit.row, e.hit.col);
+        backups.push({ sheetId: e.hit.sheetId, row: e.hit.row, col: e.hit.col, cell: cell ? { ...cell } : null });
+        applySnapshotReplacement(entry.snap, e.hit, e.next);
+      }
+      patchDoc(key, { snapshot: entry.snap, dirty: true, evicted: false });
+      restores.push(async () => {
+        const cur = docsRef.current.find((d) => d.key === key);
+        if (!cur) return false;
+        // 已切到该文档：活引擎里的状态不强行回写（此时撤销由 Univer 自己处理不了快照外的改动）
+        if (cur.key === activeKeyRef.current) return false;
+        const snap = cur.snapshot ?? entry.snap;
+        let restoredAny = false;
+        for (const b of backups) {
+          if (b.cell === null || snapshotCellOf(snap, b.sheetId, b.row, b.col) === null) continue;
+          snapshotCellWrite(snap, b.sheetId, b.row, b.col, b.cell);
+          restoredAny = true;
+        }
+        patchDoc(key, { snapshot: snap, dirty: entry.wasDirty });
+        return restoredAny;
+      });
+    }
+    if (restores.length) {
+      armReplaceUndo(async () => {
+        let restored = 0;
+        for (const f of restores) {
+          try { if (await f()) restored++; } catch { /* 单份失败不中断其余文档的恢复 */ }
+        }
+        return restored;
+      }, armKey);
+    }
+    logEvent({ type: "search.replaceAll", actor: "user", action: `替换 ${total} 处`, detail: `${scopeLabel} ${searchQ.trim()}` });
+    showToast(capped ? `已替换 ${total} 处（命中已达 ${SEARCH_HIT_LIMIT} 条上限，可能还有没替换到的，可以再执行一次）` : `已替换 ${total} 处`);
+    // 刷新命中列表（被替换的单元格一般不再命中）
+    const fresh = await collectSearchHits();
+    setSearchResults(fresh);
+    setSearchPos(fresh.length ? 0 : -1);
+  };
+
   const cancelSearch = () => {
     setSearchActive(false);
     setSearchResults([]);
@@ -2082,6 +2360,13 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [showSettings, showSummary, showSearch]);
+
+  /* 查找选项持久化（sheetx.search.opts.v1，刷新后保持）；选项变了旧结果不再可靠，清空 */
+  useEffect(() => {
+    saveSearchOptions(searchOpts);
+    setSearchResults([]);
+    setSearchPos(-1);
+  }, [searchOpts]);
 
   const searchLinkJump = () => {
     try {
@@ -8085,11 +8370,21 @@ export default function App() {
         <div className="modal-mask" onClick={() => setShowSearch(false)}>
           <div className="modal search-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">查找</div>
-            <div className="modal-hint">按单元格内容或公式查找；「下一个」逐条定位，「查找全部」列出结果，可生成带跳转链接的结果表。</div>
+            <div className="modal-hint">按单元格内容或公式查找；「下一个」逐条定位，「查找全部」列出结果，可生成带跳转链接的结果表。替换写回单元格原文，公式结果、显示值命中的会跳过。</div>
             <input className="search-input" autoFocus placeholder="输入关键词后回车查找下一个"
               value={searchQ}
               onChange={(e) => { setSearchQ(e.target.value); setSearchResults([]); setSearchPos(-1); }}
               onKeyDown={(e) => { if (e.key === "Enter") void nextSearch(); }} />
+            <div className="search-replace-row">
+              <input className="search-input" placeholder="替换为（留空则删除命中内容）"
+                value={searchReplace}
+                onChange={(e) => setSearchReplace(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void replaceOne(); }} />
+              <button onClick={() => void replaceOne()} disabled={!searchResults.length}
+                title={searchResults.length ? "替换当前定位的这一处，然后跳到下一处" : "没有可替换的命中：先输入关键词并查找"}>替换</button>
+              <button onClick={() => void replaceAllHits()} disabled={!searchResults.length}
+                title={searchResults.length ? "按当前查找范围一次替换全部命中，可 ⌘Z 一次整体撤销" : "没有可替换的命中：先输入关键词并查找"}>全部替换</button>
+            </div>
             <div className="search-opts">
               <select value={searchScope} onChange={(e) => { setSearchScope(e.target.value as any); setSearchResults([]); setSearchPos(-1); }}>
                 <option value="sheet">当前工作表</option>
@@ -8100,6 +8395,23 @@ export default function App() {
                 <input type="checkbox" checked={searchFormula}
                   onChange={(e) => { setSearchFormula(e.target.checked); setSearchResults([]); setSearchPos(-1); }} />
                 同时搜索公式文本
+              </label>
+            </div>
+            <div className="search-opts search-opts-more">
+              <label className="pref-check" title="默认忽略大小写">
+                <input type="checkbox" checked={searchOpts.caseSensitive}
+                  onChange={(e) => setSearchOpts((p) => ({ ...p, caseSensitive: e.target.checked }))} />
+                区分大小写
+              </label>
+              <label className="pref-check" title="单元格完整内容等于关键词才算命中（默认包含即命中）">
+                <input type="checkbox" checked={searchOpts.wholeCell}
+                  onChange={(e) => setSearchOpts((p) => ({ ...p, wholeCell: e.target.checked }))} />
+                整个单元格匹配
+              </label>
+              <label className="pref-check" title="* 代表任意多个字符，? 代表单个字符；关闭时 * ? 按普通字符处理">
+                <input type="checkbox" checked={searchOpts.wildcard}
+                  onChange={(e) => setSearchOpts((p) => ({ ...p, wildcard: e.target.checked }))} />
+                通配符 * ?
               </label>
             </div>
             <div className="search-actions">
