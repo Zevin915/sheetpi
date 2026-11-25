@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { initUniver, getAPI } from "./univer";
 import { IUndoRedoService } from "@univerjs/presets";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
@@ -32,12 +31,11 @@ import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues } from "./charts";
-import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
+import { IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
-import { ChartPreview } from "./ChartPreview";
 import { DataQueryModal, type InsertOptions } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
 import { NativeSummaryModal } from "./NativeSummaryModal";
@@ -45,15 +43,14 @@ import { AgentSidebar, type AgentContextInfo } from "./AgentSidebar";
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
-import { logEvent, logFeature, setLogEnabled, pruneLogs, downloadLogs, clearAllLogs, getRingCount, getRecentLogs } from "./logger";
-import { AiSettings } from "./AiSettings";
+import { logEvent, logFeature, setLogEnabled, pruneLogs, getRecentLogs } from "./logger";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
   registerCommand, executeCommand, resolveTarget, resolveColumnIndex, targetA1, targetCells, getAudit,
   type CommandCtx,
 } from "./commands";
-import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, helpButton, helpVisual, type HelpEntry } from "./help";
-import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
+import { HELP_ENTRIES, helpById, helpForElement, helpButton, type HelpEntry } from "./help";
+import { buildSummary, summaryFields, type Agg, type SummaryResult } from "./summary";
 import { LIMITS } from "./limits";
 import { CompanionLayer, probeTarget, companionLayout, type CompanionHost } from "./CompanionLayer";
 import { cellAtPoint, type CompanionAction } from "./companion";
@@ -61,10 +58,8 @@ import { Icon } from "./ui/icons";
 import { RowOutlineOverlay, ColOutlineOverlay } from "./ui/OutlineOverlays";
 import { FooterSum } from "./ui/FooterSum";
 import { DirectionBall } from "./ui/DirectionBall";
-import { HelpVisual } from "./ui/HelpVisual";
-import { ChartTypeGlyph, LegendPosGlyph } from "./ui/ChartTypeGlyph";
 import {
-  type HoverSpeed, ICON_SIZES, THEMES, HOVER_SPEEDS,
+  ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
 import {
@@ -72,128 +67,22 @@ import {
   validateSheetName, requireColor, expandWholeRange,
   runUndoGrouped, dropImportedChartRaw, rangeText, colLetter,
   blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS,
-  FEATURE_GROUPS, type FeatureKey, ALL_ON, loadFeatures,
+  type FeatureKey, ALL_ON, loadFeatures,
   type SearchHit, parseDateCell, DUP_KEY_SEP, snapshotFingerprint,
   type Doc, isLargeDoc, docKeyFor,
 } from "./appHelpers";
+import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
+import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
+import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
+import { SummaryModal, type SummaryModalCtx } from "./modals/SummaryModal";
+import { SearchModal, type SearchModalCtx } from "./modals/SearchModal";
+import { PagesPanel, type PagesPanelCtx } from "./modals/PagesPanel";
+import { HelpCenter, type HelpCenterCtx } from "./modals/HelpCenter";
+import { SizeDialog, type SizeDialogCtx } from "./modals/SizeDialog";
+import { FormulaConfirmModal, type FormulaConfirmModalCtx } from "./modals/FormulaConfirmModal";
+import { FieldMenu, type FieldMenuCtx } from "./popovers/FieldMenu";
+import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/SheetsManagerPopover";
 import "./App.css";
-
-/** 通用弹层：固定定位 + Portal，避免被 overflow 容器裁切 */
-const HOVER_DELAYS: Record<HoverSpeed, number> = { slow: 1200, normal: 760, fast: 320 };
-let hoverCloseDelay = HOVER_DELAYS.normal;
-
-function Popover({ anchor, onClose, width = 260, children, align = "left", hoverClose = true, anchorLeaveClose = true, closeOutside = false }: {
-  anchor: HTMLElement | null; onClose: () => void; width?: number; children: ReactNode; align?: "left" | "right";
-  hoverClose?: boolean; anchorLeaveClose?: boolean; closeOutside?: boolean;
-}) {
-  const [pos, setPos] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
-  const menuRef = useRef<HTMLDivElement>(null);
-  const leaveTimer = useRef<number | undefined>(undefined);
-  const onCloseRef = useRef(onClose);
-  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCloseRef.current(); };
-    const onScroll = (e: Event) => {
-      // 弹层内部列表滚动不关闭弹层，只有外部页面滚动才关闭
-      const t = e.target as Node | null;
-      if (menuRef.current && t && menuRef.current.contains(t)) return;
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
-      window.clearTimeout(leaveTimer.current);
-    };
-  }, []);
-  useEffect(() => {
-    if (!anchor) return;
-    const r = anchor.getBoundingClientRect();
-    const left = align === "right"
-      ? Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))
-      : Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
-    setPos({ top: r.bottom + 6, left });
-    const onDocDown = (e: MouseEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest(".popover") || anchor.contains(t)) return;
-      onCloseRef.current();
-    };
-    const onAnchorLeave = () => {
-      // 给鼠标留出从字段移动到浮层的时间，避免还没点就消失
-      window.clearTimeout(leaveTimer.current);
-      leaveTimer.current = window.setTimeout(() => onCloseRef.current(), hoverCloseDelay);
-    };
-    const t = window.setTimeout(() => document.addEventListener("mousedown", onDocDown), 0);
-    if (hoverClose && anchorLeaveClose) anchor.addEventListener("mouseleave", onAnchorLeave);
-    return () => {
-      window.clearTimeout(t);
-      document.removeEventListener("mousedown", onDocDown);
-      if (hoverClose && anchorLeaveClose) anchor.removeEventListener("mouseleave", onAnchorLeave);
-    };
-  }, [anchor, width, align, hoverClose, anchorLeaveClose]);
-
-  useEffect(() => {
-    if (!closeOutside || !anchor) return;
-    let timer = 0;
-    const onMove = (e: PointerEvent) => {
-      const t = e.target as Node | null;
-      const inside = !!t && (menuRef.current?.contains(t) || anchor.contains(t));
-      window.clearTimeout(timer);
-      if (!inside) timer = window.setTimeout(() => onCloseRef.current(), 520);
-    };
-    document.addEventListener("pointermove", onMove);
-    return () => {
-      document.removeEventListener("pointermove", onMove);
-      window.clearTimeout(timer);
-    };
-  }, [closeOutside, anchor]);
-
-  // 渲染后、绘制前测量并翻转；同时限制高度，底部锚点菜单不能溢出视口
-  useLayoutEffect(() => {
-    if (!anchor || !menuRef.current) return;
-    const el = menuRef.current;
-    let raf = 0;
-    const place = () => {
-      if (!menuRef.current) return;
-      const r = anchor.getBoundingClientRect();
-      const spaceBelow = Math.max(0, window.innerHeight - (r.bottom + 6) - 8);
-      const spaceAbove = Math.max(0, r.top - 8);
-      const maxH = Math.max(120, Math.max(spaceBelow, spaceAbove));
-      el.style.maxHeight = `${maxH}px`;
-      // offsetHeight 会强制一次布局；首帧内容未就绪时下一帧重试
-      const contentH = el.scrollHeight || el.offsetHeight;
-      if (!contentH) { raf = requestAnimationFrame(place); return; }
-      const h = Math.min(contentH, maxH);
-      const top = (h <= spaceBelow || spaceBelow >= spaceAbove)
-        ? r.bottom + 6
-        : Math.max(8, r.top - h - 6);
-      setPos((p) => (p.top === top ? p : { ...p, top }));
-    };
-    place();
-    raf = requestAnimationFrame(place);
-    return () => cancelAnimationFrame(raf);
-  }, [anchor, width, align, children]);
-  return createPortal(
-    <div
-      ref={menuRef}
-      className="popover"
-      onWheel={(e) => e.stopPropagation()}
-      style={{ top: pos.top, left: pos.left, width }}
-      onMouseEnter={() => window.clearTimeout(leaveTimer.current)}
-      onMouseLeave={() => {
-        if (!hoverClose) return;
-        window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = window.setTimeout(() => onCloseRef.current(), Math.round(hoverCloseDelay / 2));
-      }}
-    >
-      {children}
-    </div>,
-    document.body,
-  );
-}
 
 export default function App() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -3433,7 +3322,7 @@ export default function App() {
     document.documentElement.dataset.theme = uiPrefs.theme;
   }, [uiPrefs.iconSize, uiPrefs.theme]);
 
-  useEffect(() => { hoverCloseDelay = HOVER_DELAYS[uiPrefs.hoverSpeed]; }, [uiPrefs.hoverSpeed]);
+  useEffect(() => { setHoverCloseDelay(HOVER_DELAYS[uiPrefs.hoverSpeed]); }, [uiPrefs.hoverSpeed]);
 
   /* 深色主题同步 Univer 画布；其他主题保持默认画布 */
   useEffect(() => {
@@ -5535,6 +5424,18 @@ export default function App() {
     switchDoc,
     updateUiPrefs,
   };
+
+  /* 各弹窗 / 面板的依赖：每次渲染重建，等价于原来的闭包捕获 */
+  const chartModalCtx: ChartModalCtx = { chartAggregate, chartAxis2Decimals, chartAxis2Format, chartAxisDecimals, chartAxisFormat, chartAxisX, chartAxisY, chartAxisY2, chartBarDataLabels, chartBarLabelDecimals, chartBarLabelFormat, chartBarLabelPos, chartCategoryCol, chartComboSwap, chartDataLabelPos, chartDataLabels, chartFields, chartGrouping, chartHorizontal, chartKind, chartLabelDecimals, chartLabelFormat, chartLegend, chartLegendBorder, chartLineDataLabels, chartLineLabelDecimals, chartLineLabelFormat, chartLineLabelPos, chartLinkFormat, chartPalette, chartPreviewModel, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartShowAxisTitles, chartShowAxisX, chartShowAxisXTitle, chartShowAxisY, chartShowAxisY2, chartShowAxisY2Title, chartShowAxisYTitle, chartSubtitle, chartTab, chartTitle, chartValueCols, editingChartId, expandChartRange, insertChart, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setEditingChartId, setShowChart, showToast, toggleComboAxes };
+  const settingsModalCtx: SettingsModalCtx = { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs };
+  const summaryModalCtx: SummaryModalCtx = { fieldMenu, moveField, onBuildSummary, setFieldMenu, setShowSummary, setSumCfg, sumCfg, summaryColEstimate, summaryFieldsState: summaryFieldsState!, summaryFieldTypes, summaryHeaderLooksData, typeOverrides };
+  const searchModalCtx: SearchModalCtx = { jumpToHit, makeSearchSheet, nextSearch, replaceAllHits, replaceOne, runSearch, searchFormula, searchOpts, searchPos, searchQ, searchReplace, searchResults, searchScope, setSearchFormula, setSearchOpts, setSearchPos, setSearchQ, setSearchReplace, setSearchResults, setSearchScope, setShowSearch };
+  const pagesPanelCtx: PagesPanelCtx = { activeKey, activePageId, markPagesEdited, openPage, pagesRef, pagesVersion, savePagesNow, setActivePageId, setPagesVersion, setShowPages };
+  const fieldMenuCtx: FieldMenuCtx = { fieldMenu: fieldMenu!, setFieldMenu, setSumCfg, setTypeOverrides, sumCfg, summaryFieldsState, summaryFieldTypes, typeOverrides };
+  const helpCenterCtx: HelpCenterCtx = { helpFiltered, helpQuery, helpSelected, setHelpEntryId, setHelpMode, setHelpQuery, setShowHelp };
+  const sizeDialogCtx: SizeDialogCtx = { applySizeDialog, setSizeDlg, sizeDialogFor, sizeDlg: sizeDlg! };
+  const formulaConfirmModalCtx: FormulaConfirmModalCtx = { formulaConfirm: formulaConfirm!, formulaWriteValues, setFormulaConfirm, setFormulaWriteValues, showToast };
+  const sheetsManagerPopoverCtx: SheetsManagerPopoverCtx = { closePop, pop: pop!, setSheetSel, setSheetTick, sheetMgr, sheetSel, sheetTick };
   return (
     <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
@@ -5950,202 +5851,9 @@ export default function App() {
         </div>
       )}
 
-      {showSummary && summaryFieldsState && (
-        <div className="modal-mask" onClick={() => setShowSummary(false)}>
-          <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">生成汇总表</div>
-            <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
-            {summaryHeaderLooksData && (
-              <div className="summary-count-warning">
-                <strong>第一行看起来不是表头</strong>（大多是数字/日期）。现在会把这一行数据当成字段名；如果选错了，请取消后从表头行开始重新选择。
-              </div>
-            )}
-            {summaryColEstimate > 20 && (
-              <div className={"summary-count-warning" + (summaryColEstimate > 50 ? " danger" : "")}>
-                <strong>预计输出 {summaryColEstimate > 50 ? "超过 50" : summaryColEstimate} 列</strong>，列数较多，可能选错了列字段（例如把唯一编号、随机序列当成了分类字段）。
-                {summaryColEstimate > 50 ? " 超过 50 列会中止生成，请减少列字段。" : " 请确认是否继续。"}
-              </div>
-            )}
-            <div className="pivot-preview">
-              <div className="pv-corner">透视布局</div>
-              <div className="pv-cell pv-col">
-                <span className="pv-label">列</span>
-                <div className="assign-tags">
-                  {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择</span>}
-                  {sumCfg.colFields.map((i, idx) => (
-                    <span key={i} className="assign-tag">
-                      {summaryFieldsState[i] || `第${i + 1}列`}
-                      <button className="tag-move" title="上移" onClick={() => moveField("col", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("col", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
-                        onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>×</button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="pv-cell pv-row">
-                <span className="pv-label">行</span>
-                <div className="assign-tags">
-                  {sumCfg.rowFields.length === 0 && <span className="assign-empty">未选择</span>}
-                  {sumCfg.rowFields.map((i, idx) => (
-                    <span key={i} className="assign-tag">
-                      {summaryFieldsState[i] || `第${i + 1}列`}
-                      <button className="tag-move" title="上移" onClick={() => moveField("row", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("row", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
-                        onClick={() => setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i) }))}>×</button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="pv-cell pv-value">
-                <span className="pv-label">值</span>
-                <div className="assign-tags">
-                  {sumCfg.values.length === 0 && <span className="assign-empty">未选择</span>}
-                  {sumCfg.values.map((v, idx) => (
-                    <span key={v.field} className="assign-tag value-tag">
-                      {summaryFieldsState[v.field] || `第${v.field + 1}列`}
-                      <span className="tag-agg">{AGG_LABEL[v.agg]}</span>
-                      <button className="tag-move" title="上移" onClick={() => moveField("value", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("value", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
-                        onClick={() => setSumCfg((p) => ({ ...p, values: p.values.filter((x) => x.field !== v.field) }))}>×</button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
+      {showSummary && summaryFieldsState && <SummaryModal ctx={summaryModalCtx} />}
 
-            <div className="field-cloud">
-              <div className="field-cloud-title">字段（点击选择角色）</div>
-              <div className="field-cloud-chips"
-                onPointerMove={(e) => {
-                  const el = (e.target as HTMLElement)?.closest?.(".field-chip-btn") as HTMLElement | null;
-                  const idx = Number(el?.dataset.fieldIndex);
-                  if (!el || !Number.isInteger(idx)) return;
-                  if (fieldMenu?.index !== idx) setFieldMenu({ anchor: el, index: idx });
-                }}>
-                {summaryFieldsState.map((h, i) => {
-                  const isNum = typeOverrides[i] ?? !!summaryFieldTypes[i];
-                  const v = sumCfg.values.find((x) => x.field === i);
-                  const badges = [
-                    sumCfg.rowFields.includes(i) ? "行" : "",
-                    sumCfg.colFields.includes(i) ? "列" : "",
-                    v ? `值·${AGG_LABEL[v.agg]}` : "",
-                  ].filter(Boolean);
-                  return (
-                    <button key={i} data-field-index={i}
-                      className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
-                      title={h || `第${i + 1}列`}
-                      onMouseEnter={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}
-                      onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
-                      {h || `第${i + 1}列`}
-                      {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="field-cloud-hint">
-                <span className="type-dot txt" /> 文本型（默认计数）　<span className="type-dot num" /> 数值型（默认求和）
-              </div>
-            </div>
-            <div className="modal-row">
-              <label>金额单位</label>
-              <select className="unit-select" value={sumCfg.unit} onChange={(e) => setSumCfg((p) => ({ ...p, unit: e.target.value as "yuan" | "wan" | "yi" }))}>
-                <option value="yuan">元</option>
-                <option value="wan">万元</option>
-                <option value="yi">亿元</option>
-              </select>
-              <span className="inline-label">小数位</span>
-              <select className="decimal-select" value={sumCfg.decimals} onChange={(e) => setSumCfg((p) => ({ ...p, decimals: Number(e.target.value) }))}>
-                {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </div>
-            {sumCfg.values.length > 1 && (
-              <div className="modal-row split-row">
-                <label>多值</label>
-                <label className="pref-check split-check">
-                  <input type="checkbox" checked={sumCfg.split}
-                    onChange={(e) => setSumCfg((p) => ({ ...p, split: e.target.checked }))} />
-                  <span>拆分为多个汇总表（每个值字段一张）</span>
-                </label>
-              </div>
-            )}
-            <div className="modal-actions">
-              <button onClick={() => setShowSummary(false)}>取消</button>
-              <button className="primary" onClick={onBuildSummary}>生成</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {fieldMenu && (
-        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={230} anchorLeaveClose={false} closeOutside>
-          <div className="field-menu-head">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
-
-          <div className="field-menu-section">
-            <div className="field-menu-label">角色</div>
-            <div className="field-menu-grid">
-              <button className={"field-menu-btn" + (sumCfg.rowFields.includes(fieldMenu.index) ? " on" : "")}
-                onClick={() => {
-                  const i = fieldMenu.index;
-                  setSumCfg((p) => ({ ...p, rowFields: p.rowFields.includes(i) ? p.rowFields.filter((x) => x !== i) : [...p.rowFields, i].sort((a, b) => a - b) }));
-                  setFieldMenu(null);
-                }}>行字段</button>
-              <button className={"field-menu-btn" + (sumCfg.colFields.includes(fieldMenu.index) ? " on" : "")}
-                onClick={() => {
-                  const i = fieldMenu.index;
-                  setSumCfg((p) => ({ ...p, colFields: p.colFields.includes(i) ? p.colFields.filter((x) => x !== i) : [...p.colFields, i].sort((a, b) => a - b) }));
-                  setFieldMenu(null);
-                }}>列字段</button>
-            </div>
-          </div>
-
-          <div className="field-menu-section">
-            <div className="field-menu-label">作为值</div>
-            <div className="field-menu-grid">
-              {(Object.keys(AGG_LABEL) as Agg[]).map((a) => {
-                const active = sumCfg.values.find((x) => x.field === fieldMenu.index)?.agg === a;
-                return (
-                  <button key={a} className={"field-menu-btn" + (active ? " on" : "")}
-                    onClick={() => {
-                      const i = fieldMenu.index;
-                      setSumCfg((p) => ({ ...p, values: [...p.values.filter((x) => x.field !== i), { field: i, agg: a }] }));
-                      setFieldMenu(null);
-                    }}>{AGG_LABEL[a]}</button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="field-menu-section">
-            <div className="field-menu-label">字段类型</div>
-            <div className="field-menu-grid cols2">
-              <button className={"field-menu-btn" + ((typeOverrides[fieldMenu.index] ?? summaryFieldTypes[fieldMenu.index]) === true ? " on" : "")}
-                onClick={() => {
-                  setTypeOverrides((o) => ({ ...o, [fieldMenu.index]: true }));
-                  setFieldMenu(null);
-                }}>视为数值</button>
-              <button className={"field-menu-btn" + ((typeOverrides[fieldMenu.index] ?? summaryFieldTypes[fieldMenu.index]) === false ? " on" : "")}
-                onClick={() => {
-                  setTypeOverrides((o) => ({ ...o, [fieldMenu.index]: false }));
-                  setFieldMenu(null);
-                }}>视为文本</button>
-              <button className={"field-menu-btn" + (typeOverrides[fieldMenu.index] === undefined ? " on" : "")}
-                onClick={() => {
-                  setTypeOverrides((o) => { const n = { ...o }; delete n[fieldMenu.index]; return n; });
-                  setFieldMenu(null);
-                }}>恢复自动识别</button>
-              <button className="field-menu-btn danger"
-                onClick={() => {
-                  const i = fieldMenu.index;
-                  setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i), colFields: p.colFields.filter((x) => x !== i), values: p.values.filter((x) => x.field !== i) }));
-                  setFieldMenu(null);
-                }}>清除该字段</button>
-            </div>
-          </div>
-        </Popover>
-      )}
+      {fieldMenu && <FieldMenu ctx={fieldMenuCtx} />}
 
       {searchActive && !showSearch && (
         <div className="search-nav">
@@ -6157,465 +5865,9 @@ export default function App() {
         </div>
       )}
 
-      {showSearch && (
-        <div className="modal-mask" onClick={() => setShowSearch(false)}>
-          <div className="modal search-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">查找</div>
-            <div className="modal-hint">按单元格内容或公式查找；「下一个」逐条定位，「查找全部」列出结果，可生成带跳转链接的结果表。替换写回单元格原文，公式结果、显示值命中的会跳过。</div>
-            <input className="search-input" autoFocus placeholder="输入关键词后回车查找下一个"
-              value={searchQ}
-              onChange={(e) => { setSearchQ(e.target.value); setSearchResults([]); setSearchPos(-1); }}
-              onKeyDown={(e) => { if (e.key === "Enter") void nextSearch(); }} />
-            <div className="search-replace-row">
-              <input className="search-input" placeholder="替换为（留空则删除命中内容）"
-                value={searchReplace}
-                onChange={(e) => setSearchReplace(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void replaceOne(); }} />
-              <button onClick={() => void replaceOne()} disabled={!searchResults.length}
-                title={searchResults.length ? "替换当前定位的这一处，然后跳到下一处" : "没有可替换的命中：先输入关键词并查找"}>替换</button>
-              <button onClick={() => void replaceAllHits()} disabled={!searchResults.length}
-                title={searchResults.length ? "按当前查找范围一次替换全部命中，可 ⌘Z 一次整体撤销" : "没有可替换的命中：先输入关键词并查找"}>全部替换</button>
-            </div>
-            <div className="search-opts">
-              <select value={searchScope} onChange={(e) => { setSearchScope(e.target.value as any); setSearchResults([]); setSearchPos(-1); }}>
-                <option value="sheet">当前工作表</option>
-                <option value="book">当前工作簿</option>
-                <option value="all">所有工作簿</option>
-              </select>
-              <label className="pref-check">
-                <input type="checkbox" checked={searchFormula}
-                  onChange={(e) => { setSearchFormula(e.target.checked); setSearchResults([]); setSearchPos(-1); }} />
-                同时搜索公式文本
-              </label>
-            </div>
-            <div className="search-opts search-opts-more">
-              <label className="pref-check" title="默认忽略大小写">
-                <input type="checkbox" checked={searchOpts.caseSensitive}
-                  onChange={(e) => setSearchOpts((p) => ({ ...p, caseSensitive: e.target.checked }))} />
-                区分大小写
-              </label>
-              <label className="pref-check" title="单元格完整内容等于关键词才算命中（默认包含即命中）">
-                <input type="checkbox" checked={searchOpts.wholeCell}
-                  onChange={(e) => setSearchOpts((p) => ({ ...p, wholeCell: e.target.checked }))} />
-                整个单元格匹配
-              </label>
-              <label className="pref-check" title="* 代表任意多个字符，? 代表单个字符；关闭时 * ? 按普通字符处理">
-                <input type="checkbox" checked={searchOpts.wildcard}
-                  onChange={(e) => setSearchOpts((p) => ({ ...p, wildcard: e.target.checked }))} />
-                通配符 * ?
-              </label>
-            </div>
-            <div className="search-actions">
-              <button onClick={() => void nextSearch()}>下一个</button>
-              <button onClick={() => void runSearch(true)}>查找全部</button>
-              <button className="primary" onClick={() => void makeSearchSheet()} disabled={!searchResults.length}>生成结果表</button>
-            </div>
-            <div className="search-meta">
-              {searchResults.length ? `共 ${searchResults.length} 条结果` : "尚未查找"}
-            </div>
-            {searchResults.length > 0 && (
-              <div className="search-list">
-                {searchResults.slice(0, 100).map((h, i) => (
-                  <button key={`${h.docKey}-${h.sheetId}-${h.row}-${h.col}`}
-                    className={"search-item" + (i === searchPos ? " on" : "")}
-                    onClick={() => { setSearchPos(i); void jumpToHit(h); }}>
-                    <span className="si-loc">{h.docName} / {h.sheetName}!{h.addr}</span>
-                    <span className="si-val">{h.value}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="modal-actions">
-              <button onClick={() => setShowSearch(false)}>关闭</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showSearch && <SearchModal ctx={searchModalCtx} />}
 
-      {showChart && (
-        <div className="modal-mask" onClick={() => { setShowChart(false); setEditingChartId(null); }}>
-          <div className="modal chart-modal chart-modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">{editingChartId ? "编辑图表" : "插入图表"}</div>
-            <div className="modal-hint">先确认数据范围，再手动选择分类轴（单选）和数值系列（可多选）；右侧实时预览。首行文本自动作为系列名。</div>
-            <div className="chart-config-layout">
-              <div className="chart-config-left">
-                <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
-                  onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
-                <input className="input chart-title-input chart-subtitle-input" value={chartSubtitle}
-                  onChange={(e) => setChartSubtitle(e.target.value)} placeholder="副标题（可选，默认空白）" />
-
-                <div className="chart-kind-grid compact">
-                  {([
-                    ["bar", "柱状图", false],
-                    ["line", "折线图", false],
-                    ["pie", "饼图", false],
-                    ["doughnut", "圆环图", false],
-                    ["area", "面积图", false],
-                    ["heatmap", "热力图", false],
-                    ["bubble", "气泡图", false],
-                    ["combo", "组合图", false],
-                  ] as const).map(([k, label, h]) => (
-                    <button key={label}
-                      className={"chart-kind-btn" + (chartKind === k ? " on" : "")}
-                      title={label} aria-label={label}
-                      onClick={() => {
-                        setChartKind(k);
-                        if (k !== "bar") setChartHorizontal(false);
-                        if (k === "combo") {
-                          if (chartValueCols.length > 2) {
-                            setChartValueCols(chartValueCols.slice(0, 2));
-                            showToast("组合图最多选择 2 个数值系列，已保留前两个");
-                          }
-                          setChartComboSwap(false);
-                        }
-                        setChartGrouping(k === "line" ? "standard" : "clustered");
-                      }}><ChartTypeGlyph kind={k} horizontal={h} /></button>
-                  ))}
-                </div>
-                <div className="chart-option-row chart-grouping-row">
-                  {chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo" ? (
-                    <>
-                      <span className="chart-option-label">排列方式：</span>
-                      {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比"]] as const).map(([g, label]) => (
-                        <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
-                          onClick={() => setChartGrouping(g)}>{label}</button>
-                      ))}
-                      {chartKind === "bar" && (
-                        <label className="chart-check inline">
-                          <input type="checkbox" checked={chartHorizontal} onChange={(e) => setChartHorizontal(e.target.checked)} />
-                          横向
-                        </label>
-                      )}
-                    </>
-                  ) : <span className="chart-field-hint">圆环图 / 热力图 / 气泡图无分组排列</span>}
-                </div>
-
-                <div className="chart-tabs">
-                  {([["data", "数据"], ["labels", "标签"], ["axes", "坐标轴"], ["legend", "图例"]] as const).map(([k, label]) => (
-                    <button key={k} role="tab" aria-selected={chartTab === k}
-                      className={"chart-tab" + (chartTab === k ? " on" : "")} onClick={() => setChartTab(k)}>{label}</button>
-                  ))}
-                </div>
-
-                <div className="chart-scroll-body">
-                {chartTab === "data" && (
-                  <div className="chart-tab-panel">
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">数据范围</div>
-                      <div className="chart-range-row">
-                        <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
-                        <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
-                        <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
-                      </div>
-                      <div className="chart-option-row">
-                        <label className="chart-check inline">
-                          <input type="checkbox" checked={chartAggregate} disabled={chartCategoryCol == null}
-                            onChange={(e) => setChartAggregate(e.target.checked)} />
-                          重复分类聚合
-                        </label>
-                        <label className="chart-check inline">
-                          <input type="checkbox" checked={chartSeparateSheet} onChange={(e) => setChartSeparateSheet(e.target.checked)} />
-                          放入单独 Sheet
-                        </label>
-                      </div>
-                    </div>
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">分类轴（单选）</div>
-                      <div className="chart-field-chips">
-                        {chartFields.length === 0 && <span className="assign-empty">先读取数据范围</span>}
-                        {chartFields.map((f, i) => (
-                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : " txt") + (chartCategoryCol === i ? " on" : "")}
-                            title={f.name}
-                            onClick={() => { setChartCategoryCol(i); setChartValueCols((p) => p.filter((x) => x !== i)); }}>
-                            {f.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">数值系列（可多选）</div>
-                      <div className="chart-field-chips">
-                        {chartFields.map((f, i) => (
-                          <button key={i} className={"chart-field-chip" + (f.numeric ? " num" : " txt") + (chartValueCols.includes(i) ? " on" : "")}
-                            title={f.name}
-                            onClick={() => {
-                              if (chartKind === "combo" && !chartValueCols.includes(i) && chartValueCols.length >= 2) {
-                                showToast("组合图最多选择 2 个数值系列");
-                                return;
-                              }
-                              if (!chartFields[i]?.numeric) setChartAggregate(true);
-                              setChartValueCols(chartValueCols.includes(i)
-                                ? chartValueCols.filter((x) => x !== i)
-                                : [...chartValueCols, i].sort((a, b) => a - b));
-                            }}>
-                            {f.name}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="chart-field-hint">虚线框为数值字段；圆环图只取第一个系列。</div>
-                      {chartKind === "bubble" && <div className="chart-field-hint">气泡图：第一个数值字段作 Y 轴，第二个数值字段作气泡大小。</div>}
-                      <div className="chart-field-type-legend">
-                        <span className="type-dot txt" /> 文本型（默认计数）
-                        <span className="type-dot num" /> 数值型（默认求和）
-                      </div>
-                    </div>
-                    {chartKind === "combo" && (
-                      <div className="chart-option-card">
-                        <div className="chart-card-title">组合图主次轴</div>
-                        {chartValueCols.length < 2 ? (
-                          <span className="assign-empty">请选择 2 个数值系列：主轴柱状，次轴折线</span>
-                        ) : (
-                          <div className="chart-combo-summary">
-                            <div className="chart-combo-lines">
-                              <span className="chart-combo-label">主轴：</span>
-                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
-                              <span className="chart-combo-label">次轴：</span>
-                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
-                            </div>
-                            <button className="chart-swap-btn" title="切换主次轴" aria-label="切换主次轴"
-                              onClick={toggleComboAxes}>
-                              <IconArrowsUpDown size={16} />
-                            </button>
-                          </div>
-                        )}
-                        <div className="chart-field-hint">组合图最多 2 个数值系列；主轴固定柱状，次轴固定折线。</div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {chartTab === "labels" && (
-                  <div className="chart-tab-panel">
-                    {chartKind === "combo" ? (
-                      <>
-                        <div className="chart-option-card">
-                          <div className="chart-card-title">柱状系列标签</div>
-                          <label className="chart-check">
-                            <input type="checkbox" checked={chartBarDataLabels} onChange={(e) => setChartBarDataLabels(e.target.checked)} />
-                            显示柱状数据标签
-                          </label>
-                          <div className="chart-compact-row">
-                            <span className="chart-option-label">位置</span>
-                            {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
-                              <button key={k} className={"seg-btn" + (chartBarLabelPos === k ? " on" : "")} onClick={() => setChartBarLabelPos(k)}>{label}</button>
-                            ))}
-                          </div>
-                          <div className="chart-compact-row">
-                            <span className="chart-option-label">格式</span>
-                            <select className="unit-select" value={chartBarLabelFormat} onChange={(e) => setChartBarLabelFormat(e.target.value as ChartValueFormat)}>
-                              <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                            </select>
-                            <span className="chart-option-label">小数</span>
-                            <input className="input chart-num-input" type="number" min={0} max={4} value={chartBarLabelDecimals}
-                              onChange={(e) => setChartBarLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                          </div>
-                        </div>
-                        <div className="chart-option-card">
-                          <div className="chart-card-title">折线系列标签</div>
-                          <label className="chart-check">
-                            <input type="checkbox" checked={chartLineDataLabels} onChange={(e) => setChartLineDataLabels(e.target.checked)} />
-                            显示折线数据标签
-                          </label>
-                          <div className="chart-compact-row">
-                            <span className="chart-option-label">位置</span>
-                            {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
-                              <button key={k} className={"seg-btn" + (chartLineLabelPos === k ? " on" : "")} onClick={() => setChartLineLabelPos(k)}>{label}</button>
-                            ))}
-                          </div>
-                          <div className="chart-compact-row">
-                            <span className="chart-option-label">格式</span>
-                            <select className="unit-select" value={chartLineLabelFormat} onChange={(e) => setChartLineLabelFormat(e.target.value as ChartValueFormat)}>
-                              <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                            </select>
-                            <span className="chart-option-label">小数</span>
-                            <input className="input chart-num-input" type="number" min={0} max={4} value={chartLineLabelDecimals}
-                              onChange={(e) => setChartLineLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                          </div>
-                        </div>
-                        <div className="chart-field-hint" style={{ marginTop: 0 }}>组合图的柱状与折线标签分别生效。</div>
-                      </>
-                    ) : (
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">数据标签</div>
-                    <label className="chart-check">
-                      <input type="checkbox" checked={chartDataLabels} onChange={(e) => setChartDataLabels(e.target.checked)} />
-                      显示数据标签
-                    </label>
-                    <div className="chart-compact-row">
-                      <span className="chart-option-label">位置</span>
-                      {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
-                        <button key={k} className={"seg-btn" + (chartDataLabelPos === k ? " on" : "")} onClick={() => setChartDataLabelPos(k)}>{label}</button>
-                      ))}
-                    </div>
-                    <div className="chart-compact-row">
-                      <span className="chart-option-label">格式</span>
-                      <select className="unit-select" value={chartLabelFormat} onChange={(e) => setChartLabelFormat(e.target.value as ChartValueFormat)}>
-                        <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                      </select>
-                      <span className="chart-option-label">小数</span>
-                      <input className="input chart-num-input" type="number" min={0} max={4} value={chartLabelDecimals}
-                        onChange={(e) => setChartLabelDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                    </div>
-                    </div>
-                    )}
-                    {chartPreviewModel?.series?.length > 0 && (
-                      <div className="chart-option-card">
-                        <div className="chart-card-title">图例标签</div>
-                        {chartPreviewModel.series.map((s: any, i: number) => (
-                          <div className="chart-labeled-row" key={i}>
-                            <span title={s.name || `系列${i + 1}`}>{s.name || `系列${i + 1}`}</span>
-                            <input className="input" value={chartSeriesLabels[i] ?? s.name ?? ""}
-                              placeholder={s.name ?? `系列${i + 1}`}
-                              onChange={(e) => setChartSeriesLabels((prev) => {
-                                const next = [...prev];
-                                next[i] = e.target.value;
-                                return next;
-                              })} />
-                          </div>
-                        ))}
-                        <div className="chart-field-hint">修改后图例和悬停提示同步显示。</div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {chartTab === "axes" && (
-                  <div className="chart-tab-panel">
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">轴标题</div>
-                      <label className="chart-check">
-                        <input type="checkbox" checked={chartShowAxisTitles} onChange={(e) => setChartShowAxisTitles(e.target.checked)} />
-                        显示轴标题
-                      </label>
-                    <div className="chart-labeled-row">
-                      <span>横轴标题</span>
-                      <input className="input" value={chartAxisX} onChange={(e) => setChartAxisX(e.target.value)} placeholder="可选" />
-                      <label className="chart-axis-title-check" title="显示横轴标题">
-                        <input type="checkbox" checked={chartShowAxisXTitle} onChange={(e) => setChartShowAxisXTitle(e.target.checked)} />
-                      </label>
-                    </div>
-                    <div className="chart-labeled-row">
-                      <span>纵轴（左）标题</span>
-                      <input className="input" value={chartAxisY} onChange={(e) => setChartAxisY(e.target.value)} placeholder="可选" />
-                      <label className="chart-axis-title-check" title="显示纵轴（左）标题">
-                        <input type="checkbox" checked={chartShowAxisYTitle} onChange={(e) => setChartShowAxisYTitle(e.target.checked)} />
-                      </label>
-                    </div>
-                    {chartKind === "combo" && (
-                      <div className="chart-labeled-row">
-                        <span>纵轴（右）标题</span>
-                        <input className="input" value={chartAxisY2} onChange={(e) => setChartAxisY2(e.target.value)} placeholder="可选，次坐标轴" />
-                        <label className="chart-axis-title-check" title="显示纵轴（右）标题">
-                          <input type="checkbox" checked={chartShowAxisY2Title} onChange={(e) => setChartShowAxisY2Title(e.target.checked)} />
-                        </label>
-                      </div>
-                    )}
-                    </div>
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">刻度与数值</div>
-                    <label className="chart-check">
-                      <input type="checkbox" checked={chartLinkFormat} onChange={(e) => setChartLinkFormat(e.target.checked)} />
-                      刻度单位与标签单位一致
-                    </label>
-                    <div className="chart-format-row">
-                      <span>纵轴</span>
-                      <select className="unit-select" disabled={chartLinkFormat}
-                        value={chartLinkFormat ? (chartKind === "combo" ? chartBarLabelFormat : chartLabelFormat) : chartAxisFormat}
-                        onChange={(e) => setChartAxisFormat(e.target.value as ChartValueFormat)}>
-                        <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                      </select>
-                      <span className="chart-format-unit">小数</span>
-                      <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxisDecimals}
-                        onChange={(e) => setChartAxisDecimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                    </div>
-                    {chartKind === "combo" && (
-                      <div className="chart-field-hint" style={{ marginTop: 0 }}>主轴/次轴在「数据 → 组合图主次轴」中切换。</div>
-                    )}
-                    {chartKind === "combo" && chartValueCols.length > 1 && (
-                      <div className="chart-format-row">
-                        <span>右轴</span>
-                        <select className="unit-select" disabled={chartLinkFormat}
-                          value={chartLinkFormat ? (chartKind === "combo" ? chartLineLabelFormat : chartLabelFormat) : chartAxis2Format}
-                          onChange={(e) => setChartAxis2Format(e.target.value as ChartValueFormat)}>
-                          <option value="raw">原值</option><option value="wan">万</option><option value="yi">亿</option><option value="percent">百分比</option>
-                        </select>
-                        <span className="chart-format-unit">小数</span>
-                        <input className="input chart-num-input" type="number" min={0} max={4} value={chartAxis2Decimals}
-                          onChange={(e) => setChartAxis2Decimals(Math.max(0, Math.min(4, Number(e.target.value) || 0)))} />
-                      </div>
-                    )}
-                    <div className="chart-compact-row chart-scale-row">
-                      <span className="chart-option-label">显示刻度</span>
-                      <label className="chart-check inline">
-                        <input type="checkbox" checked={chartShowAxisX} onChange={(e) => setChartShowAxisX(e.target.checked)} />
-                        横轴
-                      </label>
-                      <label className="chart-check inline">
-                        <input type="checkbox" checked={chartShowAxisY} onChange={(e) => setChartShowAxisY(e.target.checked)} />
-                        纵轴
-                      </label>
-                      {chartKind === "combo" && chartValueCols.length > 1 && (
-                        <label className="chart-check inline">
-                          <input type="checkbox" checked={chartShowAxisY2} onChange={(e) => setChartShowAxisY2(e.target.checked)} />
-                          右轴
-                        </label>
-                      )}
-                    </div>
-                    <div className="chart-field-hint">轴标题居中，坐标轴默认加粗。{chartLinkFormat ? " 刻度单位跟随标签单位。" : ""}</div>
-                    </div>
-                  </div>
-                )}
-
-                {chartTab === "legend" && (
-                  <div className="chart-tab-panel">
-                    {chartKind === "heatmap" && <div className="chart-field-hint" style={{ marginTop: 0 }}>热力图用底部色阶表示数值，图例位置不适用。</div>}
-                    {chartKind === "bubble" && <div className="chart-field-hint" style={{ marginTop: 0 }}>气泡图为单系列，图例自动隐藏。</div>}
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">图例位置</div>
-                    <div className="legend-pos-grid">
-                      {([["top", "上（图表外）"], ["bottom", "下（图表外）"], ["right", "右（图表外）"], ["leftTop", "左上（图表内）"], ["rightTop", "右上（图表内）"], ["none", "不显示"]] as const).map(([k, label]) => (
-                        <button key={k} className={"legend-pos-btn" + (chartLegend === k ? " on" : "")}
-                          title={label} aria-label={label} onClick={() => setChartLegend(k)}>
-                          <LegendPosGlyph pos={k} />
-                        </button>
-                      ))}
-                    </div>
-                    <div className="chart-field-hint">上/下/右在图表外；左上/右上在图表内。</div>
-                    <label className="chart-check">
-                      <input type="checkbox" checked={chartLegendBorder} onChange={(e) => setChartLegendBorder(e.target.checked)} />
-                      显示图例边框
-                    </label>
-                    </div>
-                    <div className="chart-option-card">
-                      <div className="chart-card-title">配色</div>
-                      <div className="chart-palette-grid">
-                        {Object.entries(CHART_PALETTES).map(([k, colors]) => (
-                          <button key={k} className={"chart-palette-item" + (chartPalette === k ? " on" : "")}
-                            onClick={() => setChartPalette(k as any)}>
-                            <span className="chart-palette-swatch" style={{ background: `linear-gradient(90deg, ${colors[0]} 0 34%, ${colors[1] ?? colors[0]} 34% 67%, ${colors[2] ?? colors[0]} 67%)` }} />
-                            <span>{({ office: "办公", warm: "暖色", cool: "冷色", mono: "黑白" } as any)[k]}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-                </div>
-              </div>
-              <div className="chart-config-right">
-                <div className="field-cloud-title">实时预览</div>
-                <ChartPreview model={chartPreviewModel} />
-                <div className="chart-field-hint">保存时写入 Excel 原生图表；导入图表也可按此修改。</div>
-              </div>
-            </div>
-            <div className="modal-actions">
-              <button onClick={() => { setShowChart(false); setEditingChartId(null); }}>取消</button>
-              <button className="primary" onClick={insertChart}>{editingChartId ? "保存图表" : "插入图表"}</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showChart && <ChartModal ctx={chartModalCtx} />}
 
       {helpMode && (
         <div className="help-mode-bar">
@@ -6782,232 +6034,13 @@ export default function App() {
           getSheetPreview={dataQuery.getSheetPreview} onInsert={dataQuery.onInsert} />
       )}
 
-      {sizeDlg && (
-        <div className="modal-mask" onClick={() => setSizeDlg(null)}>
-          <div className="modal daily-size-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="dq-head">
-              <div>
-                <div className="dq-title">行高 / 列宽</div>
-                <div className="dq-sub">对选中的{sizeDlg.target === "row" ? "行" : "列"}批量设置 · 单位：像素</div>
-              </div>
-              <button className="settings-close" title="关闭" onClick={() => setSizeDlg(null)}>×</button>
-            </div>
-            <div className="daily-size-body">
-              <div className="daily-size-tabs" role="tablist">
-                <button type="button" className={"daily-size-tab" + (sizeDlg.target === "row" ? " on" : "")}
-                  onClick={() => setSizeDlg(sizeDialogFor("row") ?? sizeDlg)}>行高</button>
-                <button type="button" className={"daily-size-tab" + (sizeDlg.target === "col" ? " on" : "")}
-                  onClick={() => setSizeDlg(sizeDialogFor("col") ?? sizeDlg)}>列宽</button>
-              </div>
-              <label className="daily-size-row">
-                <span>{sizeDlg.target === "row" ? `行高（${sizeDlg.range}）` : `列宽（${sizeDlg.range}）`}</span>
-                <input type="number" className="input daily-size-input" autoFocus
-                  min={sizeDlg.target === "row" ? 10 : 20} max={sizeDlg.target === "row" ? 400 : 800}
-                  value={sizeDlg.value}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    setSizeDlg((p) => (p ? { ...p, value: Number.isFinite(n) ? n : 0 } : p));
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") { e.preventDefault(); void applySizeDialog(); }
-                    if (e.key === "Escape") setSizeDlg(null);
-                  }}
-                />
-                <span className="daily-size-unit">像素</span>
-              </label>
-              <div className="daily-size-note">范围：{sizeDlg.target === "row" ? "行高 10–400" : "列宽 20–800"}；确定后对选中的每一{sizeDlg.target === "row" ? "行" : "列"}生效，⌘Z 可撤销。</div>
-            </div>
-            <div className="formula-fix-foot">
-              <button onClick={() => setSizeDlg(null)}>取消</button>
-              <button className="primary" onClick={() => void applySizeDialog()}>确定</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {sizeDlg && <SizeDialog ctx={sizeDialogCtx} />}
 
-      {formulaConfirm && (
-        <div className="modal-mask" onClick={() => setFormulaConfirm(null)}>
-          <div className="modal formula-fix-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="dq-head">
-              <div>
-                <div className="dq-title">公式修正确认</div>
-                <div className="dq-sub">检测到可自动修正的格式问题，确认后才会写入单元格。</div>
-              </div>
-              <button className="settings-close" title="关闭" onClick={() => setFormulaConfirm(null)}>×</button>
-            </div>
-            <div className="formula-fix-body">
-              <div className="formula-fix-label">原公式</div>
-              <pre className="formula-fix-code old">{formulaConfirm.original}</pre>
-              <div className="formula-fix-label">修正后</div>
-              <pre className="formula-fix-code new">{formulaConfirm.corrected}</pre>
-              {!!formulaConfirm.warnings.length && (
-                <ul className="formula-fix-warnings">{formulaConfirm.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-              )}
-              <label className="formula-fix-keep">
-                <input type="checkbox" checked={!formulaWriteValues} onChange={(e) => setFormulaWriteValues(!e.target.checked)} />
-                保留公式（取消勾选则只写入计算结果值）
-              </label>
-              <div className="formula-fix-note">说明：PIVOT/WHERE 的第 6 个参数是“数值化”，不是“保留公式”。是否保留公式由这里控制。</div>
-            </div>
-            <div className="formula-fix-foot">
-              <button onClick={() => setFormulaConfirm(null)}>取消</button>
-              <button onClick={() => {
-                const original = formulaConfirm.original;
-                formulaConfirm.apply(original, formulaWriteValues);
-                setFormulaConfirm(null);
-              }}>仍用原公式</button>
-              <button className="primary" onClick={() => {
-                const corrected = formulaConfirm.corrected;
-                formulaConfirm.apply(corrected, formulaWriteValues);
-                setFormulaConfirm(null);
-                showToast("已应用修正公式");
-              }}>使用修正公式</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {formulaConfirm && <FormulaConfirmModal ctx={formulaConfirmModalCtx} />}
 
-      {showHelp && (
-        <div className="modal-mask" onClick={() => setShowHelp(false)}>
-          <div className="modal help-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="help-head">
-              <div>
-                <div className="help-title"><span className="help-title-icon"><Icon name="hand" /></span>帮助中心</div>
-                <div className="help-sub">按索引浏览，或搜索功能名/关键词</div>
-              </div>
-              <button className="settings-close" title="关闭" onClick={() => setShowHelp(false)}>×</button>
-            </div>
-            <div className="help-search">
-              <input className="input" autoFocus value={helpQuery}
-                onChange={(e) => { setHelpQuery(e.target.value); }}
-                placeholder="搜索：汇总、图表、保存、快捷键…" />
-              <span>{helpFiltered.length} 条</span>
-            </div>
-            <div className="help-body">
-              <nav className="help-nav">
-                {HELP_CATEGORIES.map((cat) => {
-                  const items = helpFiltered.filter((e) => e.category === cat);
-                  if (!items.length) return null;
-                  return (
-                    <div className="help-nav-group" key={cat}>
-                      <div className="help-nav-title">{cat}</div>
-                      {items.map((e) => {
-                        const b = helpButton(e.id);
-                        return (
-                          <button key={e.id} className={"help-nav-item" + (helpSelected.id === e.id ? " on" : "")}
-                            onClick={() => setHelpEntryId(e.id)}>
-                            <span className="help-nav-icon">{b?.text ? <b>{b.text}</b> : b?.icon ? <Icon name={b.icon} /> : <i />}</span>
-                            <span className="help-nav-label">{e.title}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  );
-                })}
-                {!helpFiltered.length && <div className="help-empty">没有匹配的帮助条目</div>}
-              </nav>
-              <article className="help-content">
-                <div className="help-content-cat">{helpSelected.category}</div>
-                <h2>{helpSelected.title}</h2>
-                {(() => { const b = helpButton(helpSelected.id); return b ? (
-                  <div className="help-button-preview">
-                    <span className="help-button-icon">{b.text ? <b className="help-button-text">{b.text}</b> : b.icon ? <Icon name={b.icon} /> : "?"}</span>
-                    <span className="help-button-label">{b.label}</span>
-                    <span className="help-button-tag">功能区按钮</span>
-                  </div>
-                ) : null; })()}
-                {helpVisual(helpSelected.id) && <HelpVisual kind={helpVisual(helpSelected.id)!} />}
-                <p className="help-content-summary">{helpSelected.summary}</p>
-                <p>{helpSelected.detail}</p>
-                {helpSelected.example && <div className="help-example"><b>示例</b><br />{helpSelected.example}</div>}
-                {helpSelected.shortcut && <div className="help-meta">快捷键：{helpSelected.shortcut}</div>}
-                {helpSelected.docs && <div className="help-meta">相关文档：{helpSelected.docs}</div>}
-                {helpSelected.keywords?.length ? <div className="help-meta">关键词：{helpSelected.keywords.join(" / ")}</div> : null}
-              </article>
-            </div>
-            <div className="help-actions">
-              <button onClick={() => { setShowHelp(false); setHelpMode(true); }}>进入帮助模式</button>
-              <button className="primary" onClick={() => setShowHelp(false)}>关闭</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showHelp && <HelpCenter ctx={helpCenterCtx} />}
 
-      {showPages && (
-        <div className="page-list-overlay" onClick={() => setShowPages(false)}>
-          <div className="page-list-modal page-gallery-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="page-list-head">
-              <span>我的页面</span>
-              <div className="page-list-actions">
-                <button className="page-btn" onClick={() => {
-                  const pg = createPage("新页面", BLANK_PAGE_HTML);
-                  pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
-                  setPagesVersion((v) => v + 1);
-                  markPagesEdited();
-                  savePagesNow();
-                  openPage(pg.id);
-                  setShowPages(false);
-                }}>新建页面</button>
-                <button className="page-btn" onClick={() => setShowPages(false)}>关闭</button>
-              </div>
-            </div>
-            <div className="page-list-body" key={pagesVersion}>
-              {(() => {
-                const list = pagesRef.current[activeKey] ?? [];
-                return (
-                  <div className="page-gallery">
-                    {list.map((p) => (
-                      <div key={p.id} className="page-card">
-                        <div className="page-card-preview" onClick={() => { openPage(p.id); setShowPages(false); }}>
-                          {String(p.html ?? "").trim()
-                            ? <iframe className="page-card-frame" title={p.title} sandbox="allow-scripts" srcDoc={p.html} tabIndex={-1} />
-                            : <div className="page-card-empty">空页面</div>}
-                        </div>
-                        <div className="page-card-foot">
-                          <span className="page-card-title" title={p.title}>{p.title}</span>
-                          <span className="page-card-time">{new Date(p.updatedAt).toLocaleDateString("zh-CN")}</span>
-                        </div>
-                        <div className="page-card-actions">
-                          <button className="page-card-btn" onClick={() => { openPage(p.id); setShowPages(false); }}>打开</button>
-                          <button className="page-card-btn" onClick={() => {
-                            const t = window.prompt("页面标题", p.title);
-                            if (!t || !t.trim()) return;
-                            p.title = t.trim().slice(0, 60);
-                            p.updatedAt = Date.now();
-                            setPagesVersion((v) => v + 1);
-                            markPagesEdited();
-                            savePagesNow();
-                          }}>改名</button>
-                          <button className="page-card-btn danger" onClick={() => {
-                            if (!window.confirm(`删除页面「${p.title}」？`)) return;
-                            pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
-                            if (activePageId === p.id) setActivePageId(null);
-                            setPagesVersion((v) => v + 1);
-                            markPagesEdited();
-                            savePagesNow();
-                          }}>删除</button>
-                        </div>
-                      </div>
-                    ))}
-                    <div className="page-card page-card-new" onClick={() => {
-                      const pg = createPage("新页面", BLANK_PAGE_HTML);
-                      pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
-                      setPagesVersion((v) => v + 1);
-                      markPagesEdited();
-                      savePagesNow();
-                      openPage(pg.id);
-                      setShowPages(false);
-                    }}>
-                      <div className="page-card-new-inner"><span>＋</span><span>新建页面</span></div>
-                    </div>
-                    {!list.length && <div className="page-gallery-empty">还没有页面。新建一个，或让助手“做一个太阳系演示页”。</div>}
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
-        </div>
-      )}
+      {showPages && <PagesPanel ctx={pagesPanelCtx} />}
       {showSkills && (
         <SkillCenter
           skills={skills}
@@ -7017,168 +6050,7 @@ export default function App() {
           onClose={() => setShowSkills(false)}
         />
       )}
-      {showSettings && (
-        <div className="modal-mask" onClick={() => setShowSettings(false)}>
-          <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="settings-head">
-              <span>设置</span>
-              <button className="settings-close" title="关闭" onClick={() => setShowSettings(false)}>×</button>
-            </div>
-            <div className="settings-body">
-              <nav className="settings-nav">
-                {([
-                  ["features", "功能显示"],
-                  ["appearance", "外观"],
-                  ["general", "通用"],
-                  ["ai", "智能"],
-                  ["shortcuts", "快捷键"],
-                ] as const).map(([k, label]) => (
-                  <button key={k} className={"settings-tab" + (settingsTab === k ? " on" : "")}
-                    onClick={() => setSettingsTab(k)}>{label}</button>
-                ))}
-              </nav>
-              <div className="settings-pane">
-                {settingsTab === "features" && (
-                  <>
-                    <div className="pane-hint">勾选的功能会显示在第二行工具栏；选择保存在本机。</div>
-                    {FEATURE_GROUPS.map((g) => (
-                      <div className="settings-group" key={g.title}>
-                        <div className="settings-group-title">{g.title}</div>
-                        <div className="settings-grid">
-                          {g.items.map((f) => (
-                            <label key={f.key} className="settings-item">
-                              <input type="checkbox" checked={has(f.key)} onChange={() => toggleFeature(f.key)} />
-                              <span>{f.label}</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-
-                {settingsTab === "appearance" && (
-                  <>
-                    <div className="pane-hint">调整界面密度与配色，立即生效。</div>
-                    <div className="pref-row">
-                      <span className="pref-label">图标大小</span>
-                      <div className="seg">
-                        {ICON_SIZES.map((x) => (
-                          <button key={x.key}
-                            className={"seg-btn" + (uiPrefs.iconSize === x.key ? " on" : "")}
-                            onClick={() => updateUiPrefs({ iconSize: x.key })}>{x.label}</button>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="pref-row">
-                      <span className="pref-label">风格</span>
-                      <div className="seg">
-                        {THEMES.map((t) => (
-                          <button key={t.key}
-                            className={"seg-btn theme-opt" + (uiPrefs.theme === t.key ? " on" : "")}
-                            onClick={() => updateUiPrefs({ theme: t.key })}>
-                            <span className="theme-swatch" style={{ background: t.color }} />{t.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {settingsTab === "ai" && (
-                  <AiSettings
-                    prefs={aiPrefs}
-                    onChange={updateAiPrefs}
-                    apiKey={agentKey}
-                    onApiKey={setAgentKey}
-                    hasKey={!!agentKey}
-                    onForgetKey={forgetAgentKey}
-                  />
-                )}
-
-                {settingsTab === "general" && (
-                  <>
-                    <div className="pane-hint">默认行为、自动保存和启动选项。</div>
-                    <div className="pref-row">
-                      <label className="pref-check">
-                        <input type="checkbox" checked={autoSave} onChange={(e) => updateAutoSave(e.target.checked)} />
-                        自动保存（有写回权限时定时保存）
-                      </label>
-                      <span className="pref-note">无写回权限时只保存本地恢复点，不触发下载。</span>
-                    </div>
-                    <div className="pref-row">
-                      <label className="pref-check">
-                        <input type="checkbox" checked={uiPrefs.minimal} onChange={(e) => updateUiPrefs({ minimal: e.target.checked })} />
-                        极简模式（隐藏工具栏和公式栏）
-                      </label>
-                      <span className="pref-note">适合只看表格/演示；顶栏按钮也可以快速切换。</span>
-                    </div>
-                    <div className="pref-row">
-                      <label className="pref-check">
-                        <input type="checkbox" checked={uiPrefs.hideNavWhenAgent} onChange={(e) => updateUiPrefs({ hideNavWhenAgent: e.target.checked })} />
-                        打开右侧面板时自动隐藏方向舵
-                      </label>
-                      <span className="pref-note">默认开启；关闭后方向舵会停在面板左侧，不遮挡内容。</span>
-                    </div>
-                    <div className="pref-row">
-                      <label className="pref-check">
-                        <input type="checkbox" checked={uiPrefs.logEnabled} onChange={(e) => updateUiPrefs({ logEnabled: e.target.checked })} />
-                        记录使用日志（启动/关闭/功能/AI/错误）
-                      </label>
-                      <span className="pref-note">只记录操作类型、区域与耗时，不记录单元格内容、输入原文或 API Key；本机保留 7 天。</span>
-                    </div>
-                    <div className="pref-row">
-                      <span className="pref-label">日志</span>
-                      <button className="btn" onClick={() => { void downloadLogs().then((n) => showToast(`已导出 ${n} 条日志`)); }}>导出 JSON</button>
-                      <button className="btn" onClick={() => { void clearAllLogs().then(() => showToast("日志已清空")); }}>清空</button>
-                      <span className="pref-note">{getRingCount()} 条（本次会话）</span>
-                    </div>
-                    <div className="pref-row">
-                      <label className="pref-check">
-                        <input type="checkbox" checked={uiPrefs.defaultOpen} disabled={!isTauri}
-                          onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
-                        设为 xlsx / csv 默认打开方式（桌面版）
-                      </label>
-                      <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
-                    </div>
-                    <div className="pref-row">
-                      <span className="pref-label">鼠标移开后菜单收起</span>
-                      <div className="seg">
-                        {HOVER_SPEEDS.map((x) => (
-                          <button key={x.key}
-                            className={"seg-btn" + (uiPrefs.hoverSpeed === x.key ? " on" : "")}
-                            onClick={() => updateUiPrefs({ hoverSpeed: x.key })}>{x.label}</button>
-                        ))}
-                      </div>
-                      <span className="pref-note">悬停即显示；鼠标移开后保留多久再收起，慢更不容易误关。</span>
-                    </div>
-                  </>
-                )}
-
-                {settingsTab === "shortcuts" && (
-                  <>
-                    <div className="pane-hint">常用操作快捷键。</div>
-                    <div className="shortcut-grid">
-                      <span><kbd>⌘S</kbd> 保存</span>
-                      <span><kbd>⌘O</kbd> 打开</span>
-                      <span><kbd>⌘C / ⌘V</kbd> 复制 / 粘贴</span>
-                      <span><kbd>⌘X</kbd> 剪切</span>
-                      <span><kbd>⌘Enter</kbd> 填满选区</span>
-                      <span><kbd>⌘D</kbd> 向下填充</span>
-                      <span><kbd>Enter</kbd>（多选时输入后）填满选区</span>
-                      <span><kbd>Esc</kbd> 取消格式刷</span>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="settings-foot">
-              <button onClick={resetAllSettings}>恢复全部默认</button>
-              <button className="primary" onClick={() => setShowSettings(false)}>完成</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {showSettings && <SettingsModal ctx={settingsModalCtx} />}
 
       {pop && pop.kind === "recents" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={320}>
@@ -7279,48 +6151,7 @@ export default function App() {
         </Popover>
       )}
 
-      {pop && pop.kind === "sheets" && (() => {
-        const mgr = sheetMgr();
-        void sheetTick;
-        return (
-          <Popover anchor={pop.anchor} onClose={closePop} width={300} hoverClose={false}>
-            <div className="popover-title">工作表</div>
-            <div className="sheet-mgr-list">
-              {mgr.all.map((s: any) => {
-                const id = mgr.idOf(s);
-                const hidden = mgr.hiddenOf(s);
-                const active = id === mgr.activeId;
-                return (
-                  <div className={"sheet-mgr-row" + (active ? " active" : "")} key={id}>
-                    <input type="checkbox" checked={sheetSel.includes(id)}
-                      onChange={() => setSheetSel((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])} />
-                    <button className="sheet-mgr-name" title={hidden ? "点击取消隐藏并切换" : "切换到该工作表"}
-                      onClick={async () => {
-                        if (hidden) await (getAPI() as any).executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: mgr.wb.getId(), subUnitId: id, hidden: 0 });
-                        await mgr.wb.setActiveSheet(s);
-                        setSheetTick((v) => v + 1);
-                      }}>{mgr.nameOf(s)}</button>
-                    {hidden && <span className="sheet-mgr-tag">隐藏</span>}
-                    {active && !hidden && <span className="sheet-mgr-tag active-tag">当前</span>}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="sheet-mgr-actions">
-              <button onClick={() => mgr.run("hide")}>隐藏选中</button>
-              <button onClick={() => mgr.run("unhide")}>取消隐藏</button>
-              <button className="danger" onClick={() => mgr.run("delete")}>删除选中</button>
-            </div>
-            <div className="sheet-mgr-actions">
-              <button title="给勾选的工作表改名" onClick={() => mgr.run("rename")}>重命名</button>
-              <button title="复制勾选的工作表（含数据、样式、公式；图表/图片/页面留在原表）" onClick={() => mgr.run("copy")}>复制</button>
-              <button title="让勾选的工作表往前一位" onClick={() => mgr.run("up")}>上移</button>
-              <button title="让勾选的工作表往后一位" onClick={() => mgr.run("down")}>下移</button>
-            </div>
-            <div className="sheet-mgr-hint">隐藏/删除支持多选；重命名、复制、上移、下移只针对勾选的单个表，至少保留一个可见工作表。在底部的工作表标签上右键，还有改颜色、保护等更多操作。</div>
-          </Popover>
-        );
-      })()}
+      {pop && pop.kind === "sheets" && <SheetsManagerPopover ctx={sheetsManagerPopoverCtx} />}
 
       {pop && pop.kind === "clear" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={180}>
