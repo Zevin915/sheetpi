@@ -478,6 +478,36 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
   return { title, kind: forcedKind, horizontal: types.some((t) => t.horizontal), grouping, series, range, sourceSheetName, secondaryAxis, aggregateFunc: forcedAggregateFunc, style: Object.keys(style).length ? style : undefined };
 }
 
+/** 选区里的原始单元格值（公式给计算结果，布尔给 true/false）。
+ *  带数字格式的单元格，getValues() 给的是显示文本（"12.5%"、"2024-01-01"、"2:24"），
+ *  百分比 / 日期 / 时长格式的列会被当成非数值，做图时整列取不到数。原始数值要用 getCellDatas()。 */
+export function rangeRawValues(sel: any): any[][] {
+  const datas: any[][] = sel?.getCellDatas?.() ?? sel?.getValues?.() ?? [];
+  return datas.map((row) => (row ?? []).map((v: any) => (v && typeof v === "object" ? v.v : v)));
+}
+
+/** 这一列里第一个带数字格式的数据单元格的格式；没有就返回 undefined */
+export function columnNumberFormat(sheet: any, r0: number, c0: number, dataStartRow: number, rows: number, c: number): string | undefined {
+  for (let r = dataStartRow; r < rows; r++) {
+    try {
+      const st = sheet?.getRange?.(r0 + r, c0 + c, 1, 1)?.getCellStyle?.() ?? {};
+      const fmt = st.numberFormat?.pattern ?? st.n?.pattern;
+      if (fmt) return String(fmt);
+    } catch { /* ignore */ }
+  }
+  return undefined;
+}
+
+/** 日期 / 年月 / 日期时间格式（yyyy-mm-dd、yyyy"年"m"月"、m/d/yyyy hh:mm 这类）。
+ *  这种列的原始值是一串四万多的序列号，当数值系列画出来没有意义，所以默认不自动选进数值系列，
+ *  而是当成分类（横轴是日期、纵轴是金额，是最常见的图）；手动指定它时照常取值。 */
+export function isDateNumberFormat(pattern: string | undefined): boolean {
+  if (!pattern) return false;
+  // 去掉 [$-804]、[Red]、[>=100] 这类修饰 / 条件段和引号里的文字；[h]、[m]、[s] 是累计时长，要留着
+  const plain = String(pattern).split(";")[0].replace(/\[(?![hms]\])[^\]]*\]/gi, "").replace(/"[^"]*"/g, "");
+  return /[yd]/i.test(plain) || (/m/i.test(plain) && !/h/i.test(plain));
+}
+
 function num(v: any): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v === "string" && v.trim() !== "") {
@@ -528,7 +558,7 @@ export function buildChartModel(
     : sheet?.getSelection?.()?.getActiveRange?.();
   if (!sel) return null;
   const r0 = sel.getRow(), c0 = sel.getColumn();
-  const values = sel.getValues?.() ?? [];
+  const values = rangeRawValues(sel);
   const display = sel.getDisplayValues?.() ?? values;
   const rows = values.length, cols = values[0]?.length ?? 0;
   if (rows < 1 || cols < 1) return null;
@@ -547,11 +577,13 @@ export function buildChartModel(
 
   const numericCols = Array.from({ length: cols }, (_, c) =>
     Array.from({ length: dataRows }, (_, r) => values[r + dataStartRow]?.[c]).some((v) => num(v) !== null));
-  const autoCat = numericCols.findIndex((n) => !n);
+  // 自动选列时，日期格式的列不算数值列（能取到数值，但画出来是序列号）；手动指定的数值列不受影响
+  const autoNumericCols = numericCols.map((n, c) => n && !isDateNumberFormat(columnNumberFormat(sheet, r0, c0, dataStartRow, rows, c)));
+  const autoCat = autoNumericCols.findIndex((n) => !n);
   const catRel = opts.categoryCol !== undefined ? opts.categoryCol : (autoCat >= 0 ? autoCat : null);
   const manualVals = opts.valueCols !== undefined;
   let valRels = opts.valueCols?.filter((c) => c >= 0 && c < cols && c !== catRel) ?? [];
-  if (!valRels.length && !manualVals) valRels = numericCols.map((n, c) => n && c !== catRel ? c : -1).filter((c) => c >= 0);
+  if (!valRels.length && !manualVals) valRels = autoNumericCols.map((n, c) => n && c !== catRel ? c : -1).filter((c) => c >= 0);
   if (!valRels.length && !manualVals) valRels = Array.from({ length: cols }, (_, c) => c).filter((c) => c !== catRel);
   if (!valRels.length) return null;
 
@@ -562,16 +594,7 @@ export function buildChartModel(
   }
   const rawCols: any[][] = valRels.map((c) => Array.from({ length: dataRows }, (_, r) => values[r + dataStartRow]?.[c]));
   // 数值列的单元格数字格式（用于图表预览识别百分比/千分位，而不是一律按原始值显示）
-  const readNumFmt = (c: number): string | undefined => {
-    for (let r = dataStartRow; r < rows; r++) {
-      try {
-        const st = sheet?.getRange?.(r0 + r, c0 + c, 1, 1)?.getCellStyle?.() ?? {};
-        const fmt = st.numberFormat?.pattern ?? st.n?.pattern;
-        if (fmt) return String(fmt);
-      } catch { /* ignore */ }
-    }
-    return undefined;
-  };
+  const readNumFmt = (c: number) => columnNumberFormat(sheet, r0, c0, dataStartRow, rows, c);
   const series: ChartSeriesModel[] = valRels.map((c, i) => {
     const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
     const vals = rawCols[i].map((v) => num(v));

@@ -4,6 +4,7 @@ import JSZip from "jszip";
 import { readFileSync } from "fs";
 import { applyTint, detectPivotTables, extractPivotParts, xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 import { buildChartXml } from "../src/chartWrite";
+import { buildChartModel, isDateNumberFormat, rangeRawValues } from "../src/charts";
 import { csvCellToNumber, csvToSnapshot, snapshotToCsv } from "../src/files";
 import { shiftFormula } from "../src/formula";
 
@@ -507,6 +508,67 @@ async function testUnsupportedCharts() {
   assert(!supported.__unsupportedCharts || supported.__unsupportedCharts.length === 0, "全是支持类型的文件没有未支持清单");
 }
 
+type FakeCell = { v: any; t?: number; fmt?: string; display?: string };
+/** 假的 Univer 工作表，模仿真实接口的两个特点：
+ *  带数字格式的单元格 getValues() 返回的是显示文本（"62.0%"、"2024-01-01"），getCellDatas() 才返回原始数值。 */
+function fakeSheet(rows: FakeCell[][]) {
+  const at = (r: number, c: number) => rows[r]?.[c] ?? null;
+  const box = (r0: number, c0: number, nRows: number, nCols: number) => {
+    const pick = (r: number, c: number) => at(r0 + r, c0 + c);
+    return {
+      getRow: () => r0, getColumn: () => c0,
+      getValues: () => Array.from({ length: nRows }, (_, r) => Array.from({ length: nCols }, (_, c) => { const x = pick(r, c); return x ? (x.display ?? x.v) : null; })),
+      getDisplayValues: () => Array.from({ length: nRows }, (_, r) => Array.from({ length: nCols }, (_, c) => { const x = pick(r, c); return x ? (x.display ?? String(x.v)) : null; })),
+      getCellDatas: () => Array.from({ length: nRows }, (_, r) => Array.from({ length: nCols }, (_, c) => { const x = pick(r, c); return x ? { v: x.v, t: x.t ?? 2 } : null; })),
+      // 真实接口是先取单元格所在的 1×1 区域，再不带参数地读它的样式
+      getCellStyle: () => ({ n: { pattern: pick(0, 0)?.fmt } }),
+    };
+  };
+  const sheet: any = { getSheetId: () => "s1", getSheetName: () => "Sheet1", getRange: box };
+  return sheet;
+}
+
+/** 视觉走查时发现：百分比 / 日期 / 时长格式的列做图是空图（取到的数值全是 null） */
+function testChartRawValues() {
+  const T = (v: string): FakeCell => ({ v, t: 1 });
+  const sheet = fakeSheet([
+    [T("名称"), T("完成率"), T("日期"), T("时长"), T("文本数字"), T("备注")],
+    [T("华东"), { v: 0.62, fmt: "0.0%", display: "62.0%" }, { v: 45293, fmt: "yyyy-mm-dd", display: "2024-01-02" }, { v: 0.1, fmt: "[h]:mm", display: "2:24" }, { v: "1,200", t: 1 }, T("甲")],
+    [T("华南"), { v: 0.31, fmt: "0.0%", display: "31.0%" }, { v: 45294, fmt: "yyyy-mm-dd", display: "2024-01-03" }, { v: 0.25, fmt: "[h]:mm", display: "6:00" }, { v: "2,400", t: 1 }, T("乙")],
+  ]);
+  const opt = { kind: "bar" as const, grouping: "grouped" as const, horizontal: false, range: { row: 0, col: 0, rows: 3, cols: 6 } };
+  const pct = buildChartModel(sheet, { ...opt, categoryCol: 0, valueCols: [1] });
+  assert(!!pct && pct.series[0].values.join() === "0.62,0.31" && pct.range.headerRow === true && pct.series[0].name === "完成率", "百分比格式的列做图：取到原始数值 0.62 / 0.31（之前全是 null，画出空图）");
+  assert(pct?.series[0].numberFormat === "0.0%", "百分比格式的列做图：带上单元格的数字格式");
+  const date = buildChartModel(sheet, { ...opt, categoryCol: 0, valueCols: [2] });
+  assert(!!date && date.series[0].values.join() === "45293,45294", "日期格式的列做图：取到日期序列号");
+  const dur = buildChartModel(sheet, { ...opt, categoryCol: 0, valueCols: [3] });
+  assert(!!dur && dur.series[0].values.join() === "0.1,0.25", "时长格式的列做图：取到原始数值");
+  const txtNum = buildChartModel(sheet, { ...opt, categoryCol: 0, valueCols: [4] });
+  assert(!!txtNum && txtNum.series[0].values.join() === "1200,2400", "对照：存成文本的千分位数字（\"1,200\"）仍然能取到数值");
+  // 表头行和系列名仍然来自第一行的显示文本
+  const named = fakeSheet([[T("名称"), T("完成率")], [T("华东"), { v: 0.62, fmt: "0.0%", display: "62.0%" }]]);
+  const m2 = buildChartModel(named, { ...opt, range: { row: 0, col: 0, rows: 2, cols: 2 }, categoryCol: 0, valueCols: [1] });
+  assert(!!m2 && m2.range.headerRow === true && m2.series[0].name === "完成率" && m2.series[0].categories.join() === "华东", "系列名（数值列的表头）和分类仍取显示文本，表头行识别不变");
+  // 自动选数值列时，百分比列也算数值列
+  const auto = buildChartModel(sheet, { ...opt });
+  assert(!!auto && auto.series.length === 3 && auto.series.some((s: any) => s.numberFormat === "0.0%") && auto.series.some((s: any) => s.numberFormat === "[h]:mm") && !auto.series.some((s: any) => s.numberFormat === "yyyy-mm-dd"), `不指定数值列时自动选百分比、时长、千分位列，但不自动选日期列（画出来是序列号）；实际选了 ${auto?.series.length} 列：${auto?.series.map((x: any) => x.name).join("、")}`);
+  assert(!!date && date.series[0].numberFormat === "yyyy-mm-dd" && !!dur && dur.series[0].numberFormat === "[h]:mm", "日期、时长列也带上单元格的数字格式");
+  // 只有两列（日期、销售额）时：日期当分类（横轴），销售额当数值——最常见的图，不能因为日期能取到数值就把它也选成数值系列
+  const dated = fakeSheet([[T("日期"), T("销售额")], [{ v: 45293, fmt: "yyyy-mm-dd", display: "2024-01-02" }, { v: 1000, fmt: "#,##0" }], [{ v: 45294, fmt: "yyyy-mm-dd", display: "2024-01-03" }, { v: 2000, fmt: "#,##0" }]]);
+  const autoDate = buildChartModel(dated, { ...opt, range: { row: 0, col: 0, rows: 3, cols: 2 } });
+  assert(!!autoDate && autoDate.series.length === 1 && autoDate.series[0].name === "销售额" && autoDate.series[0].values.join() === "1000,2000" && autoDate.range.categoriesCol === 0, `两列（日期、销售额）自动选列：日期当分类、销售额当数值（实际系列：${autoDate?.series.map((x: any) => x.name).join("、")}）`);
+  assert(isDateNumberFormat("yyyy-mm-dd") && isDateNumberFormat('yyyy"年"m"月"d"日"') && isDateNumberFormat("m/d/yyyy hh:mm") && isDateNumberFormat("yyyy-mm") && isDateNumberFormat("[$-804]yyyy/m/d"), "日期格式的识别：常见的日期、年月、日期时间格式都算");
+  assert(!isDateNumberFormat("[h]:mm") && !isDateNumberFormat("[mm]:ss") && !isDateNumberFormat("h:mm") && !isDateNumberFormat("0.0%") && !isDateNumberFormat("#,##0.00") && !isDateNumberFormat("General") && !isDateNumberFormat(undefined), "日期格式的识别：累计时长（[h]:mm、[mm]:ss）、时间、百分比、千分位、常规格式都不算");
+  assert(isDateNumberFormat("[Red]yyyy-mm-dd") && isDateNumberFormat('yyyy"年"m"月"'), "日期格式的识别：带颜色、地区修饰的日期格式也算");
+  // 对照：整列是文本的列取不到数值
+  const textCol = buildChartModel(sheet, { ...opt, categoryCol: 0, valueCols: [5] });
+  assert(!!textCol && textCol.series[0].values.every((v: any) => v === null), "对照：文本列仍然没有数值");
+  // 没getCellDatas 的旧接口：退回 getValues
+  const legacy: any = { getRange: () => ({ getRow: () => 0, getColumn: () => 0, getValues: () => [[1], [2]] }) };
+  assert(rangeRawValues(legacy.getRange()).join() === "1,2", "没有 getCellDatas 时退回 getValues");
+}
+
 async function main() {
   await testCsv();
   await testDateAndFormula();
@@ -527,6 +589,7 @@ async function main() {
   await testChartNumberFormatExport();
   await testMultiTocHyperlinks();
   await testSmallFileStats();
+  testChartRawValues();
   await testUnsupportedCharts();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);

@@ -24,7 +24,7 @@ import { DataStore } from "./dataStore";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
-import { buildChartModel } from "./charts";
+import { buildChartModel, columnNumberFormat, isDateNumberFormat, rangeRawValues } from "./charts";
 import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
@@ -6401,7 +6401,8 @@ export default function App() {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sheet = (sourceName ? wb?.getSheetByName?.(sourceName) : null) ?? wb?.getActiveSheet?.();
       const rng = sheet.getRange(rg.row, rg.col, rg.rows, rg.cols);
-      const values = rng.getValues?.() ?? [];
+      // 用原始数值判断字段类型：带百分比 / 日期 / 时长格式的列也是数值列（显示文本判断不了）
+      const values = rangeRawValues(rng);
       const display = rng.getDisplayValues?.() ?? values;
       const rows = values.length, cols = values[0]?.length ?? 0;
       const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
@@ -6409,11 +6410,13 @@ export default function App() {
       const dataStart = headerRow ? 1 : 0;
       const fields: ChartField[] = Array.from({ length: cols }, (_, c) => {
         const name = headerRow ? String(display[0]?.[c] ?? `第${colLetter(rg.col + c)}列`) : `第${colLetter(rg.col + c)}列`;
-        const numeric = Array.from({ length: rows - dataStart }, (_, r) => values[r + dataStart]?.[c]).some((v) => {
+        const hasNumbers = Array.from({ length: rows - dataStart }, (_, r) => values[r + dataStart]?.[c]).some((v) => {
           if (typeof v === "number") return Number.isFinite(v);
           if (typeof v === "string" && v.trim() !== "") return Number.isFinite(Number(v.replace(/,/g, "")));
           return false;
         });
+        // 日期格式的列能取到数值，但默认不当数值系列（画出来是序列号），和建图时的自动选列保持一致
+        const numeric = hasNumbers && !isDateNumberFormat(columnNumberFormat(sheet, rg.row, rg.col, dataStart, rows, c));
         return { name, numeric };
       });
       const cat = fields.findIndex((f) => !f.numeric);
