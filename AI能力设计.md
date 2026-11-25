@@ -796,7 +796,7 @@ const FAST = [
 | e2e（`scripts/e2e.py`） | 侧栏开关、上下文胶囊、选项卡选择、计划执行、确认模式、撤销、chip、面板 |
 | Mock provider | 固定返回 tool_call/文本，覆盖循环、错误、中止；不消耗真实 token |
 | 真实 API 冒烟 | 手动，1 条简单指令；检查流式/错误码 |
-| 回归 | 2026-11-25 验收口径（见 §39）：静音端到端 325、`test-regressions.ts` 107、Markdown 渲染 47、智能助手 127、文件读写与汇总 112、Rust 33、验收脚本 82，全部通过 |
+| 回归 | 2026-11-25 验收口径（见 §39）：静音端到端 325、`test-regressions.ts` 121、Markdown 渲染 47、智能助手 127、文件读写与汇总 112、Rust 33、验收脚本 83，全部通过 |
 
 Mock 协议：`window.__SHEETX__.agentMock = (messages, tools) => Response`，e2e 注入。
 
@@ -1533,6 +1533,6 @@ e2e 314 全绿（当时基线；2026-11-25 验收口径见 §39）。
 | 语音网关（5.4） | 只监听本机回环 127.0.0.1；校验来源（本机 dev server / Tauri 壳）；可选令牌（`--token` / `SHEETX_VOICE_TOKEN`），不会自动签发 | `voice-gateway/server.mjs` |
 | 语音确认判定（5.1，未运行） | 判定改为纯函数 `classifyVoiceConfirm`：否定/犹豫词优先判取消，整句明确确认词才执行；语音界面未运行验证 | `src/agent.ts` |
 
-测试现状（2026-11-25 验收，报告 §13.2）：类型检查通过；验收脚本 82 项通过、未通过 0（另有明确暂缓 4 条：排序撤销、图表随数据更新、云端识别、自动对话）；静音端到端（去掉 8 个语音用例的副本）325 项通过、0 失败；`scripts/test-regressions.ts` 107 项；新增 `test-regress-markdown.tsx` 47 项、`test-regress-assistant.ts` 127 项、`test-regress-files-summary.ts` 112 项；Rust `cargo test` 33 项。真实模型复测（deepseek-flash）：12 个场景 56 次请求 0 次崩溃，另抽查 4 个场景 23 次请求 0 次崩溃。
+测试现状（2026-11-25 下午，视觉走查之后，报告 §13.2、§14.4）：类型检查通过；验收脚本 83 项通过、未通过 0（另有明确暂缓 4 条：排序撤销、图表随数据更新、云端识别、自动对话；83 项里含文字对比度检查）；静音端到端（去掉 8 个语音用例的副本）325 项通过、0 失败；`scripts/test-regressions.ts` 121 项；新增 `test-regress-markdown.tsx` 47 项、`test-regress-assistant.ts` 127 项、`test-regress-files-summary.ts` 112 项；Rust `cargo test` 33 项。真实模型复测（deepseek-flash）：12 个场景 56 次请求 0 次崩溃，另抽查 4 个场景 23 次请求 0 次崩溃。
 
 本文此前各节出现的 e2e 数字（294/297/298/302/303/304/305/311/314）都是当时的基线，文内已注明“当时基线”；现行口径以本节为准。

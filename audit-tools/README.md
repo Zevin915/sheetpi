@@ -80,12 +80,14 @@ audit-tools/
 │   ├── probe_crash_replay.py  把一次真实会话的工具调用原样重放（带崩溃监视）
 │   ├── run_real_model_watched.py  真实模型场景的带监视运行器（网络事件 + 心跳 + 崩溃事件 + CPU 采样）
 │   ├── probe_fix_qa.py        修复轮验收：QA 复核发现的问题（会话恢复点、页面找回、连续建图不重叠）
+│   ├── visual_audit.py        视觉走查：6 个主题逐个界面量文字对比度、查布局问题、截图
 │   └── verify_fixes.py        修复验收：一条命令跑完全部检查，逐条判定
 ├── fixtures/
 │   └── identity-roundtrip.xlsx  “页面找回”探针用的样例（公式、日期、富文本、超链接、三张工作表）
 ├── node/                      Node 侧检查（直接 import 项目的 src/，不走浏览器）
 │   ├── mk-input.ts            生成探针输入 input.xlsx / input.b64
 │   ├── mk-identity-fixture.ts 生成 fixtures/identity-roundtrip.xlsx
+│   ├── pick_colors.py         按 WCAG 公式算对比度，给各主题挑达标的文字色
 │   ├── date.ts                日期时区偏移
 │   ├── formula.ts             公式平移改坏表名 / CSV 导出原始值 / 数值边界
 │   ├── sharedq1.ts            导入共享公式时表名被改坏
@@ -206,9 +208,36 @@ audit-tools/
 .venv/bin/python3 audit-tools/probes/verify_fixes.py --list        # 只列出有哪些检查
 ```
 
-它跑五类检查：Node 侧纯逻辑检查（`node/verify_fixes.ts`）、项目自带的 Node 测试（`scripts/test-convert.ts`、`scripts/test-regressions.ts`，以及修复轮新增的 `scripts/test-regress-markdown.tsx`、`test-regress-assistant.ts`、`test-regress-files-summary.ts`）、导出文件的 OOXML 架构校验、浏览器探针（预期值写在脚本的 `PROBES` 里）、界面走查截图（工具栏溢出和深色主题对比度）。结果同时保存在 `.work/out/verify/last_run.json`。有一条未通过时退出码是 1。
+它跑六类检查：Node 侧纯逻辑检查（`node/verify_fixes.ts`）、项目自带的 Node 测试（`scripts/test-convert.ts`、`scripts/test-regressions.ts`，以及修复轮新增的 `scripts/test-regress-markdown.tsx`、`test-regress-assistant.ts`、`test-regress-files-summary.ts`）、导出文件的 OOXML 架构校验、浏览器探针（预期值写在脚本的 `PROBES` 里）、界面走查截图（工具栏溢出和深色主题画布的对比度）、文字对比度（浅色、深色主题的全部界面，见下面“视觉走查”）。结果同时保存在 `.work/out/verify/last_run.json`。有一条未通过时退出码是 1。
 
 验收通过只说明这些检查项过了；真实模型下的表现要另跑“真实模型与流式”里的场景，语音和桌面端的运行行为需要对应的环境。
+
+### 视觉走查（2026-11-25 新增）
+
+用户反馈“有些浅灰色的字看不清”，于是写了 `probes/visual_audit.py`：切换 6 个主题，把主要界面（主界面各条栏、智能侧栏的几种状态、设置的各个页签、帮助中心、结构面板、图表弹窗和汇总表弹窗、页面浮层、右键菜单、工具栏和格式栏上每个按钮打开的弹层）逐个打开，量每个界面里可见文字的对比度，找布局问题（被截断的文字、超出窗口的元素、小于 24×24 的点击目标、互相重叠的按钮），并截图。全程静音，不打开语音面板。
+
+```bash
+.venv/bin/python3 audit-tools/probes/visual_audit.py                      # 全部主题，约 7 分钟；浅色和深色带截图
+.venv/bin/python3 audit-tools/probes/visual_audit.py --themes light dark  # 只跑这些主题
+.venv/bin/python3 audit-tools/probes/visual_audit.py --no-shots           # 不截图，只量
+VA_OUT=audit-tools/.work/out/visual_audit_after .venv/bin/python3 audit-tools/probes/visual_audit.py   # 改完再量一遍
+python3 audit-tools/node/pick_colors.py                                   # 各主题文字色的现状和达标的替代色
+```
+
+判定标准是通用的可读性标准：正文 4.5:1，大字（不小于 24px，或不小于 19px 且加粗）3:1。禁用状态的按钮不算（它们本来就半透明）。正常状态下只要有一处不达标，退出码就是 1；`verify_fixes.py` 的“视觉”一项用的就是这个判定（只跑浅色和深色）。
+
+| | 界面状态 | 可见文字 | 正常状态不达标 |
+|---|---|---|---|
+| 修改前（2026-11-25 上午） | 228 | 6773 | 1833 |
+| 修改后 | 228 | 6779 | 0 |
+
+修改前的 1833 处主要是：第三级文字色 `#9aa1ab` 在白底上只有 2.6:1（六个主题都类似，约占四分之三）；四季主题主按钮上的白字只有 3.3–4.2；“未保存”的小圆点是 8px 的橙色，只有 1.9；结构面板未命名的行被整体调到 55% 不透明度（1.6:1）；深色主题下占位文字和输入框不搭。对应的修改在 `src/App.css`，说明见 `DESIGN-SPEC.md` 的 v2.7。
+
+这次没有动的（要动布局或字号，留给你定）：侧栏和结构面板里大量 9–10px 的小字；点击目标偏小的按钮（标签的关闭按钮、侧栏底栏的状态项等，走查报告里有清单）；图表向导和汇总表向导在“选区上方有一行合并的大标题”时会把真正的表头行当成数据。
+
+走查时顺带发现并修掉的问题：百分比、日期、时长格式的列做图是空图（表格引擎对带数字格式的单元格，`getValues()` 返回的是显示文本）。建图和向导的字段类型判断改用 `getCellDatas()` 取原始数值，回归测试在 `scripts/test-regressions.ts` 的 `testChartRawValues`。改完之后要补一条规则：日期格式的列默认不自动选为数值系列（它的原始值是一串四万多的序列号，当分类更常见），否则向导的默认图表会比修改前还差——这一点是复看截图时发现的。手动选日期列照常能画。
+
+局限：背景色是按 CSS 算出来的，渐变底、图片底只能近似；画布里的单元格文字（深色主题的画布对比度由 2.22 那一项用截图取样）和页面 iframe 里的内容不在范围内；“超出窗口”会把可滚动区域里的元素也报出来，要人工看。
 
 ### 修复轮里新发现的问题（修1–修11）
 
@@ -333,13 +362,15 @@ SHEETX_TEST_MODEL=deepseek-flash
 
 修复轮（2026-11-24）的证据，对应报告 §13：
 
-- `evidence/logs/fix_round/gate_final.log`：提交前在最终代码上跑的全量质量门（类型检查、Node 套件、验收脚本、静音 e2e、cargo、生产构建对照；2026-11-25 11:30–11:40）。修复期间一共跑过 7 次，这是最后一次
+- `evidence/logs/fix_round/gate_final.log`：最近一次全量质量门（类型检查、Node 套件、验收脚本、静音 e2e、cargo、生产构建对照；2026-11-25 13:43–13:55，视觉走查之后的代码）
 - `evidence/logs/fix_round/verify_fixes_final.txt`、`e2e_muted_final.txt`、`compare_refs_final.txt`：其中三步的完整输出
 - `evidence/results/verify_fixes_*`：没有单独保存，验收脚本每次运行都会重写 `.work/out/verify/last_run.json`
 - `evidence/results/probe_fix_qa.json`：修4–修11 的探针输出
 - `evidence/results/real_model_after_fix/`：修完第一轮后的真实模型复测（12 个场景）
 - `evidence/results/real_model_final/`：最终代码上的真实模型抽查（4 个场景），附一页说明
 - `evidence/qa/round1/`、`evidence/qa/round2-5/`：QA 五轮写的复现脚本和输出日志。这些脚本按当初的临时路径写死，原样保存只是为了可追溯，要重跑请先改路径
+- 证据目录下的 `.log` 文件靠 `audit-tools/.gitignore` 里的例外（`!evidence/**/*.log`）进版本库：仓库根目录的 `.gitignore` 忽略了全部 `*.log`，不加例外的话这些证据会被悄悄漏掉
+- `evidence/results/visual_audit/`：视觉走查修改前后的完整数据和汇总表；`evidence/screenshots/visual_before/`、`visual_after/`：修改前后的截图（文件名相同可以对照）
 
 ## 注意事项
 
