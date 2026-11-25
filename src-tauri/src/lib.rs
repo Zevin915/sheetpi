@@ -1,13 +1,92 @@
 mod native;
 mod sparse;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use tauri::{Emitter, Manager, State};
+
+/// 关闭窗口前的握手状态。前端用 `sheetx_close_guard(true)` 注册“关闭前检查”，
+/// 之后窗口关闭 / 应用退出（Cmd+Q、菜单退出）都会被拦下来、改发 `sheetx://close-requested` 事件给前端；
+/// 前端处理完（保存/放弃）再调用 `sheetx_confirm_close`：关窗口就 destroy，退出应用就 exit。
+///
+/// 状态机：
+///   armed=false                → 什么都不拦（旧行为）
+///   armed=true, allowed=false  → 拦下 CloseRequested / ExitRequested，发出事件
+///   armed=true, allowed=true   → 这次放行（前端确认后）
+/// 每次拦下请求都会记下“这次是关窗口还是退出”（exit_pending），确认时据此选择动作；
+/// 注销（armed=false）会清掉 allowed 和 exit_pending。
+#[derive(Default)]
+struct CloseGuard {
+    armed: Mutex<bool>,
+    allowed: AtomicBool,
+    /// 被拦下的这次请求是应用退出（而不是关窗口）
+    exit_pending: AtomicBool,
+}
+
+/// 前端确认后要做的动作
+#[derive(Debug, PartialEq, Eq)]
+enum CloseAction {
+    DestroyWindow,
+    ExitApp,
+}
+
+impl CloseGuard {
+    fn is_armed(&self) -> bool { *self.armed.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    fn set_armed(&self, armed: bool) {
+        *self.armed.lock().unwrap_or_else(|e| e.into_inner()) = armed;
+        if !armed {
+            self.allowed.store(false, Ordering::SeqCst);
+            self.exit_pending.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// 前端已确认：这一次放行。
+    fn allow(&self) { self.allowed.store(true, Ordering::SeqCst); }
+
+    fn is_allowed(&self) -> bool { self.allowed.load(Ordering::SeqCst) }
+
+    /// 记下这次拦下的是关窗口 / 退出应用。后到的请求覆盖先到的（用户先点了关窗口又按 Cmd+Q 等）。
+    fn mark_request(&self, action: CloseAction) {
+        self.exit_pending.store(action == CloseAction::ExitApp, Ordering::SeqCst);
+    }
+
+    /// 前端确认后该做什么：这次是退出请求就退出应用，否则销毁窗口。
+    fn action(&self) -> CloseAction {
+        if self.exit_pending.load(Ordering::SeqCst) { CloseAction::ExitApp } else { CloseAction::DestroyWindow }
+    }
+}
+
+/// 关闭/退出请求要不要先交给前端处理：注册了关闭前检查、且这次还没被前端放行。
+fn should_block_close(armed: bool, allowed: bool) -> bool { armed && !allowed }
+
+/// 把关闭前检查交给前端（事件名与前端约定，见汇报）。
+const CLOSE_EVENT: &str = "sheetx://close-requested";
+
+/// 注册/注销关闭前检查（前端有未保存内容要处理时传 true）。
+#[tauri::command]
+fn sheetx_close_guard(armed: bool, guard: State<'_, CloseGuard>) { guard.set_armed(armed); }
+
+/// 前端处理完关闭前的事情（保存或明确放弃）：现在真正关窗或退出应用。
+/// 关窗口用 destroy 而不是 close：绕过这次拦截，避免又收到一次 CloseRequested；
+/// 退出应用用 app.exit(0)：会再走一次 ExitRequested，但此时 allowed 已置位，不会再被拦。
+#[tauri::command]
+fn sheetx_confirm_close(app: tauri::AppHandle, window: tauri::Window, guard: State<'_, CloseGuard>) -> Result<(), String> {
+    guard.allow();
+    match guard.action() {
+        CloseAction::ExitApp => { app.exit(0); Ok(()) }
+        CloseAction::DestroyWindow => window.destroy().map_err(|e| e.to_string()),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(native::NativeCache::default())
         .manage(sparse::SparseCache::default())
+        .manage(CloseGuard::default())
         .invoke_handler(tauri::generate_handler![
             native::native_xlsx_info,
             native::native_xlsx_query,
@@ -16,22 +95,124 @@ pub fn run() {
             native::native_summary,
             sparse::sparse_open,
             sparse::sparse_range,
-            sparse::sparse_save
+            sparse::sparse_save,
+            sheetx_close_guard,
+            sheetx_confirm_close
         ])
+        .setup(|_app| {
+            // 上次异常退出留下的稀疏解压目录：后台清理，不拖慢启动
+            std::thread::spawn(sparse::cleanup_stale);
+            Ok(())
+        })
         .on_window_event(|window, event| {
-            // 关闭窗口前给前端机会完成最后一次自动保存（前端同步 XHR 风格的写文件在 beforeunload 里不可靠，
-            // 这里用 WebviewEvent::Destroyed 之前的 CloseRequested 挂起：前端 preventClose 后自行保存再 destroy）
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                // Tauri 2 的 Window 不再直接提供 eval；取关联 Webview
-                if let Some(webview) = window.webviews().first() {
-                    let _ = webview.eval("window.__sheetxOnClose?.()");
+                let guard = window.state::<CloseGuard>();
+                if should_block_close(guard.is_armed(), guard.is_allowed()) {
+                    // 这次是关窗口（不是退出应用）：前端确认后要 destroy
+                    guard.mark_request(CloseAction::DestroyWindow);
+                    api.prevent_close();
+                    let _ = window.emit(CLOSE_EVENT, ());
                 }
-                // 前端若标记了未保存且启用了自动保存，会异步写盘后调 destroy；这里不阻止关闭，
-                // 仅给 100ms 内的同步保存机会（写文件是 Tauri IPC，异步的，故主要依赖前端 15s 自动保存 + 崩溃备份兜底）
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                let _ = api; // 不调用 api.prevent_close()
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+    // 正常退出：丢掉稀疏缓存，各书的 Drop 会删掉自己的解压目录
+    //（macOS 上事件循环结束后直接退出进程，托管状态不会被析构，所以要在这里显式清）
+    app.run(|app_handle, event| match event {
+        // Cmd+Q / 菜单退出 / 最后一个窗口关闭后的自动退出：和关窗口走同一套握手
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            let guard = app_handle.state::<CloseGuard>();
+            if should_block_close(guard.is_armed(), guard.is_allowed()) {
+                guard.mark_request(CloseAction::ExitApp);
+                api.prevent_exit();
+                if let Some(webview) = app_handle.get_webview_window("main") {
+                    let _ = webview.emit(CLOSE_EVENT, ());
+                }
+            }
+        }
+        tauri::RunEvent::Exit => sparse::release_all(app_handle),
+        _ => {}
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_is_only_blocked_after_the_frontend_registers() {
+        // 没有前端介入：直接关；前端确认过：放行
+        assert!(!should_block_close(false, false));
+        assert!(!should_block_close(false, true));
+        assert!(!should_block_close(true, true));
+        assert!(should_block_close(true, false));
+
+        let g = CloseGuard::default();
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()), "默认不拦");
+        g.set_armed(true);
+        assert!(should_block_close(g.is_armed(), g.is_allowed()), "注册后拦一次");
+        g.allow();
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()), "确认后放行");
+        // 注销再注册：旧的放行标记不能带到下一次
+        g.set_armed(false);
+        assert!(!g.is_allowed());
+        g.set_armed(true);
+        assert!(should_block_close(g.is_armed(), g.is_allowed()));
+    }
+
+    #[test]
+    fn window_close_and_app_exit_share_one_handshake() {
+        let g = CloseGuard::default();
+        // 没注册：两种请求都直接放行，动作不重要
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()));
+        g.mark_request(CloseAction::ExitApp);
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()));
+
+        // 注册后：关窗口 → 拦下，确认后销毁窗口
+        g.set_armed(true);
+        g.mark_request(CloseAction::DestroyWindow);
+        assert!(should_block_close(g.is_armed(), g.is_allowed()));
+        assert_eq!(g.action(), CloseAction::DestroyWindow);
+        g.allow();
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()), "确认后不再拦");
+        // 关窗口后应用自动退出会再发一次 ExitRequested：已经放行过，不能再拦
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()), "后续 ExitRequested 要放行");
+
+        // 用户取消了退出（前端什么都没做）：注销再注册就是新一轮，退出请求重新拦下
+        g.set_armed(false);
+        g.set_armed(true);
+        g.mark_request(CloseAction::ExitApp);
+        assert!(should_block_close(g.is_armed(), g.is_allowed()));
+        assert_eq!(g.action(), CloseAction::ExitApp);
+        g.allow();
+        // app.exit(0) 触发的第二次 ExitRequested：allowed 已置位，直接放行
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()));
+
+        // 先按 Cmd+Q 又改点关窗口：以后到的请求为准
+        g.set_armed(false);
+        g.set_armed(true);
+        g.mark_request(CloseAction::ExitApp);
+        g.mark_request(CloseAction::DestroyWindow);
+        assert_eq!(g.action(), CloseAction::DestroyWindow, "后到的关窗口请求覆盖退出意图");
+        // 注销：清掉放行标记和挂起的退出意图，并且不再拦
+        g.allow();
+        g.set_armed(false);
+        assert!(!g.is_allowed());
+        assert_eq!(g.action(), CloseAction::DestroyWindow, "注销后挂起的退出意图要清掉");
+        assert!(!should_block_close(g.is_armed(), g.is_allowed()));
+    }
+
+    #[test]
+    fn re_registering_during_handling_keeps_the_pending_intent() {
+        // 前端处理事件时可能又会调 sheetx_close_guard(true)：不能把“退出”意图冲成“关窗口”
+        let g = CloseGuard::default();
+        g.set_armed(true);
+        g.mark_request(CloseAction::ExitApp);
+        g.set_armed(true);
+        assert_eq!(g.action(), CloseAction::ExitApp);
+        // 但显式注销会清掉
+        g.set_armed(false);
+        assert_eq!(g.action(), CloseAction::DestroyWindow);
+    }
 }

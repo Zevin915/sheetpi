@@ -640,15 +640,16 @@ body { background: var(--bg); }
 }
 .titlebar .doc-tabs { flex: 1 1 auto; }
 .actionbar {
-  display: flex; align-items: center; gap: 2px;
+  display: flex; align-items: center; gap: 0;
   padding: 5px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  flex: none; flex-wrap: nowrap;
-  overflow-x: auto; overflow-y: hidden;
-  scrollbar-width: none;
+  /* 空间不够时换行而不是横向滚动：滚动条被隐藏时右侧按钮会被裁掉且无从发现 */
+  flex: none; flex-wrap: wrap; row-gap: 2px;
+  overflow: visible;
 }
-.actionbar::-webkit-scrollbar { display: none; }
+/* 工具栏内的分隔线间距略收紧：1280 宽度下全部按钮能排在一行（960 时自动换行） */
+.actionbar .sep, .actionbar .fb-sep { margin: 0 4px; }
 
 .formulabar {
   display: flex; align-items: flex-start; gap: 8px;
@@ -1899,6 +1900,27 @@ body { background: var(--bg); }
 .agent-undo { margin-top: 5px; border: 1px solid #b9e6cd; background: #f3fcf7; color: #0b6b3a; border-radius: 6px; padding: 2px 8px; font-size: 10.5px; cursor: pointer; }
 .agent-undo:hover { background: #eafaf1; }
 
+/* 深色主题：侧栏里写死的浅色底（焦点条渐变、提示卡、确认框、状态 chip）改成对应的暗色，
+   否则深色下是一块块白底，还会把“焦点”行的文字盖住 */
+:root[data-theme="dark"] .agent-ctx { background: linear-gradient(180deg, var(--surface-2), var(--surface)); color: var(--text-2); }
+:root[data-theme="dark"] .agent-model-chip { background: rgba(91, 140, 255, .18); color: #a9c1ff; }
+:root[data-theme="dark"] .agent-msg.user { background: rgba(91, 140, 255, .14); border-color: rgba(91, 140, 255, .30); }
+:root[data-theme="dark"] .agent-msg.tool { background: rgba(245, 158, 11, .10); border-color: rgba(245, 158, 11, .28); }
+:root[data-theme="dark"] .agent-msg.tool-error { background: rgba(229, 72, 77, .12); border-color: rgba(229, 72, 77, .32); }
+:root[data-theme="dark"] .agent-tool-name { color: #f5c06b; }
+:root[data-theme="dark"] .agent-confirm { background: rgba(245, 158, 11, .08); border-color: rgba(245, 158, 11, .35); }
+:root[data-theme="dark"] .agent-confirm-args { background: var(--surface-2); }
+:root[data-theme="dark"] .agent-error { background: rgba(229, 72, 77, .14); color: #ffb4b6; }
+:root[data-theme="dark"] .agent-undo { background: rgba(34, 197, 94, .12); border-color: rgba(34, 197, 94, .35); color: #86e2a7; }
+:root[data-theme="dark"] .agent-undo:hover { background: rgba(34, 197, 94, .18); }
+:root[data-theme="dark"] .agent-empty-connect { background: rgba(229, 72, 77, .12); border-color: rgba(229, 72, 77, .32); color: #ffb4b6; }
+:root[data-theme="dark"] .agent-connect-btn { background: transparent; border-color: rgba(229, 72, 77, .45); color: #ffb4b6; }
+:root[data-theme="dark"] .agent-connect-btn:hover { background: rgba(229, 72, 77, .16); border-color: rgba(229, 72, 77, .60); }
+:root[data-theme="dark"] .agent-forget:hover { background: rgba(229, 72, 77, .16); border-color: rgba(229, 72, 77, .40); color: #ffb4b6; }
+:root[data-theme="dark"] .agent-status-mode.approve { background: rgba(245, 158, 11, .16); border-color: rgba(245, 158, 11, .40); color: #f7c873; }
+:root[data-theme="dark"] .agent-status-mode.auto { background: rgba(34, 197, 94, .14); border-color: rgba(34, 197, 94, .40); color: #86e2a7; }
+:root[data-theme="dark"] .ai-conn.on { background: rgba(34, 197, 94, .14); color: #86e2a7; }
+
 /* 侧栏打开时，把右侧浮动导航与方向舵让到侧栏左侧（它们 portal 到 body） */
 body.agent-open .edge-nav { right: 400px; }
 body.agent-open .nav-dock { right: 404px; }
@@ -2224,13 +2246,13 @@ body.meta-open .nav-ball { right: 432px; }
 .agent-attach-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .agent-attach-del { position: absolute; right: 1px; top: 1px; width: 15px; height: 15px; border: 0; border-radius: 4px; background: rgba(15, 23, 42, .65); color: #fff; font-size: 10px; line-height: 15px; cursor: pointer; padding: 0; }
 
-/* Siri 风格语音助手入口 */
-.siri-orb { position: fixed; right: 22px; bottom: 176px; z-index: 70; width: 54px; height: 54px; border: 0; border-radius: 50%; cursor: pointer;
-  background: radial-gradient(circle at 30% 28%, #7dd3fc 0%, #3b82f6 42%, #6d28d9 100%);
-  color: #fff; display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 8px 26px rgba(59, 130, 246, .45); transition: transform .15s, box-shadow .15s; }
-.siri-orb:hover { transform: scale(1.06); box-shadow: 0 10px 30px rgba(59, 130, 246, .55); }
-.siri-orb-ring { position: absolute; inset: -5px; border-radius: 50%; border: 2px solid rgba(125, 211, 252, .55); animation: siri-pulse 2.4s ease-out infinite; }
+/* Siri 风格语音助手入口：低调的描边小球（状态色只落在描边和图标上，不再用高饱和大色块，避免压过表格内容） */
+.siri-orb { position: fixed; right: 22px; bottom: 176px; z-index: 70; width: 40px; height: 40px; border: 1.5px solid var(--border); border-radius: 50%; cursor: pointer;
+  background: var(--surface);
+  color: var(--text-2); display: flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow-s); opacity: .88; transition: transform .15s, box-shadow .15s, opacity .15s, border-color .15s, color .15s; }
+.siri-orb:hover { transform: scale(1.06); box-shadow: var(--shadow-m); opacity: 1; }
+.siri-orb-ring { display: none; }
 @keyframes siri-pulse { 0% { transform: scale(.9); opacity: .8; } 70% { transform: scale(1.25); opacity: 0; } 100% { opacity: 0; } }
 
 /* 语音面板 */
@@ -2284,15 +2306,11 @@ body.voice-open .nav-ball.big { display: none; }
 .agent-file-del { border: 0; background: transparent; color: var(--text-3); cursor: pointer; font-size: 11px; padding: 0 2px; }
 .agent-file-del:hover { color: #b42318; }
 
-/* Siri 图标状态颜色：绿空闲 / 红工作 / 蓝等待 / 青说话中（闪烁） */
-.siri-orb.idle { background: radial-gradient(circle at 30% 28%, #86efac 0%, #22c55e 45%, #15803d 100%); box-shadow: 0 8px 26px rgba(34, 197, 94, .42); }
-.siri-orb.working { background: radial-gradient(circle at 30% 28%, #fca5a5 0%, #ef4444 45%, #991b1b 100%); box-shadow: 0 8px 26px rgba(239, 68, 68, .45); }
-.siri-orb.asking { background: radial-gradient(circle at 30% 28%, #93c5fd 0%, #3b82f6 45%, #1e40af 100%); box-shadow: 0 8px 26px rgba(59, 130, 246, .45); }
-.siri-orb.speaking { background: radial-gradient(circle at 30% 28%, #a5f3fc 0%, #06b6d4 45%, #0e7490 100%); animation: siri-speak .6s ease-in-out infinite; }
-@keyframes siri-speak {
-  0%, 100% { transform: scale(1); box-shadow: 0 8px 26px rgba(6, 182, 212, .45); }
-  50% { transform: scale(1.1); box-shadow: 0 12px 36px rgba(6, 182, 212, .75); }
-}
+/* Siri 图标状态颜色：绿空闲 / 红工作 / 蓝等待 / 青说话中（只改描边与图标颜色） */
+.siri-orb.idle { border-color: rgba(34, 197, 94, .55); color: #16a34a; }
+.siri-orb.working { border-color: rgba(239, 68, 68, .55); color: #dc2626; }
+.siri-orb.asking { border-color: rgba(59, 130, 246, .55); color: #2563eb; }
+.siri-orb.speaking { border-color: rgba(6, 182, 212, .60); color: #0891b2; }
 .voice-dot.speaking { background: #06b6d4; box-shadow: 0 0 0 0 rgba(6, 182, 212, .5); animation: voice-blink .5s infinite; }
 
 /* 语音面板工具条：图标 + 短标签，单行不换行 */

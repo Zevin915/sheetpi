@@ -84,6 +84,7 @@ export function Markdown({ text }: { text: string }) {
 
   while (i < lines.length) {
     const line = lines[i];
+    const start = i;
 
     // 代码块
     if (line.trim().startsWith("```")) {
@@ -175,7 +176,10 @@ export function Markdown({ text }: { text: string }) {
     while (i < lines.length) {
       const l = lines[i];
       if (!l.trim()) break;
-      if (l.trim().startsWith("```") || l.trim().startsWith("|") || /^(#{1,4})\s+/.test(l) || /^\s*[-*]\s+/.test(l) || /^\s*\d+\.\s+/.test(l) || /^\s*---+\s*$/.test(l)) break;
+      const special = l.trim().startsWith("```") || l.trim().startsWith("|") || /^(#{1,4})\s+/.test(l) || /^\s*[-*]\s+/.test(l) || /^\s*\d+\.\s+/.test(l) || /^\s*---+\s*$/.test(l);
+      // 一行都没读到时不能跳出：以 | 开头、下一行却不是分隔行的行会落到这里（流式输出时表头先到、分隔行还没到
+      // 就是这个状态）。原地跳出会让外层循环反复拿到同一行、每转一圈加一个空段落，直到页面进程被结束。
+      if (special && para.length) break;
       para.push(l);
       i++;
     }
@@ -186,6 +190,12 @@ export function Markdown({ text }: { text: string }) {
         ))}
       </p>,
     );
+
+    // 兜底：每一轮都必须前进，任何分支漏了前进也不能让外层循环原地打转
+    if (i === start) {
+      nodes.push(<p key={`k${key++}`}>{renderInline(line, `x${key}`)}</p>);
+      i++;
+    }
   }
 
   return <div className="md">{nodes}</div>;

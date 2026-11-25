@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { initUniver, getAPI } from "./univer";
+import { IUndoRedoService } from "@univerjs/presets";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
-  openFile, openRecent, writeFileRef, saveAsNew, openDroppedFiles, canWriteBack,
+  openFile, openRecent, writeFileRef, saveAsNew, openDroppedFilesAll, canWriteBack,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
-  cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot,
+  cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE, numberFormatToDisplay,
 } from "./files";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
@@ -16,9 +17,9 @@ import { evaluateCustomFormula } from "./customFormulas";
 import { ChartOverlay } from "./ChartOverlay";
 import { AnimationOverlay } from "./AnimationOverlay";
 import { createAnim, type AnimSpec } from "./animations";
-import { PageOverlay } from "./PageOverlay";
+import { PageOverlay, capturePageToPng } from "./PageOverlay";
 import { createPage, BLANK_PAGE_HTML, type PageDoc } from "./pages";
-import { loadPagesForDoc, savePagesForDoc } from "./pageStore";
+import { loadPagesForDoc, savePagesForDoc, loadPagesForIdentity, deletePagesByIdentity } from "./pageStore";
 import { DataStore } from "./dataStore";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
@@ -26,6 +27,7 @@ import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
+import { IRenderManagerService } from "@univerjs/engine-render";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { ChartPreview } from "./ChartPreview";
@@ -83,6 +85,180 @@ function parseA1Range(text: string): { row: number; col: number; rows: number; c
 }
 
 type ChartField = { name: string; numeric: boolean };
+
+const SHEET_NAME_MAX = 31;
+
+/** 工作表名校验：空名、超长、非法字符、重名都给中文提示（AI 与命令层共用） */
+function validateSheetName(name: any, existing: string[], self?: string): string {
+  const nm = String(name ?? "").trim();
+  if (!nm) throw new Error("工作表名不能为空");
+  if (nm.length > SHEET_NAME_MAX) throw new Error(`工作表名「${nm}」超过 ${SHEET_NAME_MAX} 个字符（当前 ${nm.length} 个）`);
+  const bad = Array.from(new Set(nm.match(/[\[\]:*?/\\]/g) ?? []));
+  if (bad.length) throw new Error(`工作表名不能包含这些字符：${bad.join(" ")}（Excel 不允许 [ ] : * ? / \\）`);
+  const norm = nm.toLowerCase();
+  const dup = existing.find((x) => String(x).toLowerCase() === norm && String(x) !== String(self ?? ""));
+  if (dup) throw new Error(`工作表「${dup}」已存在`);
+  return nm;
+}
+
+/** 常见中英文颜色名 → #RRGGBB（键去掉空格、下划线、末尾的“色”） */
+const COLOR_NAMES: Record<string, string> = {
+  red: "#FF0000", 红: "#FF0000", 大红: "#FF0000", darkred: "#C00000", 深红: "#C00000",
+  orange: "#FFA500", 橙: "#FFA500", 橘: "#FFA500", 橘黄: "#FFA500",
+  yellow: "#FFFF00", 黄: "#FFFF00", lightyellow: "#FFF2CC", 浅黄: "#FFF2CC", 淡黄: "#FFF2CC",
+  green: "#00B050", 绿: "#00B050", lightgreen: "#E2EFDA", 浅绿: "#E2EFDA", 淡绿: "#E2EFDA", darkgreen: "#1E7145", 深绿: "#1E7145",
+  blue: "#0070C0", 蓝: "#0070C0", lightblue: "#DDEBF7", 浅蓝: "#DDEBF7", 淡蓝: "#DDEBF7", darkblue: "#1F4E79", 深蓝: "#1F4E79",
+  cyan: "#00B0F0", 青: "#00B0F0", teal: "#008080", 蓝绿: "#008080",
+  purple: "#7030A0", 紫: "#7030A0", violet: "#7030A0", 深紫: "#5B2C6F",
+  pink: "#FFC0CB", 粉: "#FFC0CB", 粉红: "#FFC0CB", rose: "#FFC0CB",
+  brown: "#A52A2A", 棕: "#A52A2A", 褐: "#A52A2A",
+  gray: "#808080", grey: "#808080", 灰: "#808080", lightgray: "#D9D9D9", lightgrey: "#D9D9D9", 浅灰: "#D9D9D9", darkgray: "#595959", darkgrey: "#595959", 深灰: "#595959",
+  black: "#000000", 黑: "#000000", white: "#FFFFFF", 白: "#FFFFFF",
+  gold: "#FFD700", 金: "#FFD700", silver: "#C0C0C0", 银: "#C0C0C0",
+};
+
+/** 颜色归一化：#RGB / #RRGGBB / #AARRGGBB / 常见颜色名 → #RRGGBB 或 #AARRGGBB；无法识别返回 null */
+function normalizeColor(value: any): string | null {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const hex = raw.replace(/^#/, "");
+  if (/^[0-9A-Fa-f]{3}$/.test(hex)) return "#" + hex.split("").map((c) => c + c).join("").toUpperCase();
+  if (/^[0-9A-Fa-f]{6}$/.test(hex)) return "#" + hex.toUpperCase();
+  if (/^[0-9A-Fa-f]{8}$/.test(hex)) return "#" + hex.toUpperCase();
+  const key = raw.toLowerCase().replace(/[\s_\-]+/g, "").replace(/色$/, "");
+  return COLOR_NAMES[key] ?? null;
+}
+
+function requireColor(value: any, label: string): string {
+  const c = normalizeColor(value);
+  if (!c) throw new Error(`${label === "bg" ? "背景色" : "字体颜色"}「${String(value ?? "")}」无法识别：请用 #RRGGBB、#RGB、#AARRGGBB 或常见颜色名（红/蓝/浅蓝/绿/黄/橙/灰/黑/白 等）`);
+  return c;
+}
+
+/** 整列/整行写法（C:C、A:B、3:5）→ 已用区域内的 A1 区域；其它写法原样返回 */
+function expandWholeRange(text: string, sheet: any): string {
+  const raw = String(text ?? "").replace(/\$/g, "").replace(/\s+/g, "").trim();
+  if (!raw) return raw;
+  const used = (() => {
+    try {
+      const r = sheet?.getDataRange?.()?.getRange?.();
+      if (!r) return null;
+      return { r1: Number(r.startRow ?? 0), c1: Number(r.startColumn ?? 0), r2: Number(r.endRow ?? 0), c2: Number(r.endColumn ?? 0) };
+    } catch { return null; }
+  })();
+  const maxRow = Math.max(0, Number(sheet?.getMaxRows?.() ?? 0) - 1);
+  const maxCol = Math.max(0, Number(sheet?.getMaxColumns?.() ?? 0) - 1);
+  const r1 = used ? Math.max(0, used.r1) : 0;
+  const r2 = used ? Math.max(r1, used.r2) : Math.min(maxRow || 999, 999);
+  const c1 = used ? Math.max(0, used.c1) : 0;
+  const c2 = used ? Math.max(c1, used.c2) : Math.min(maxCol || 25, 25);
+  const colSpan = raw.match(/^([A-Z]+):([A-Z]+)$/i);
+  if (colSpan) {
+    const span = parseColSpan(raw);
+    if (!span) return raw;
+    return `${colLetter(span[0])}${r1 + 1}:${colLetter(span[1])}${r2 + 1}`;
+  }
+  const rowSpan = parseRowSpan(raw);
+  if (rowSpan) return `${colLetter(c1)}${rowSpan[0] + 1}:${colLetter(c2)}${rowSpan[1] + 1}`;
+  return raw;
+}
+
+/** 公式里第一个单元格引用（优先带表名的）所在单元格是否带非 General 的数字格式（日期/百分比/千分位等） */
+function formulaRefHasFormat(formulaText: string, currentSheet: any, wb: any): boolean {
+  try {
+    const text = String(formulaText ?? "").replace(/"(?:[^"]|"")*"/g, '""');
+    const colOf = (letters: string) => [...letters.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    let sheet: any = currentSheet;
+    let row = -1, col = -1;
+    // 1) 带表名的引用：'销售数据'!B2 / Sheet1!$B$2（表名里的单引号写成 ''）
+    const qualified = text.match(/(?:'((?:[^']|'')+)'|([A-Za-z0-9_.\u4e00-\u9fa5]+))!\$?([A-Za-z]{1,3})\$?(\d+)/);
+    if (qualified) {
+      const name = String(qualified[1] ?? qualified[2] ?? "").replace(/''/g, "'").trim();
+      const c = colOf(qualified[3]);
+      const sheets: any[] = wb?.getSheets?.() ?? [];
+      const target = (c >= 0 && c <= 16383)
+        ? (wb?.getSheetByName?.(name)
+          ?? sheets.find((s: any) => String(s.getSheetName?.() ?? "") === name)
+          ?? sheets.find((s: any) => String(s.getSheetName?.() ?? "").toLowerCase() === name.toLowerCase()))
+        : null;
+      if (target) { sheet = target; col = c; row = Number(qualified[4]) - 1; }
+    }
+    // 2) 没有可用的带表名引用时：取不带表名的第一个引用（跳过函数名/字符串字面量）
+    if (row < 0 || col < 0) {
+      const re = /\$?([A-Za-z]{1,3})\$?(\d+)(?![A-Za-z0-9_(!])/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text))) {
+        const c = colOf(m[1]);
+        if (c < 0 || c > 16383) continue;
+        col = c; row = Number(m[2]) - 1;
+        break;
+      }
+    }
+    if (!sheet || row < 0 || col < 0) return false;
+    const st = sheet.getRange?.(row, col, 1, 1)?.getCellStyle?.() ?? {};
+    const fmt = st.numberFormat?.pattern ?? st.n?.pattern ?? null;
+    if (!fmt) return false;
+    const f = String(fmt).trim();
+    return !!f && !/^general$/i.test(f);
+  } catch { return false; }
+}
+
+/** 把一段连续的下发操作合并成一步撤销（Univer 撤销分组）；不支持时照常执行 */
+function beginSheetxUndoGroup(): { dispose: () => void } {
+  try {
+    const unitId = String(((getAPI() as any)?.getActiveWorkbook?.()?.getId?.()) ?? "");
+    const svc = (getAPI() as any)?._injector?.get?.(IUndoRedoService);
+    if (unitId && svc?.beginUndoRedoGroup) {
+      return svc.beginUndoRedoGroup(unitId, `sheetx-op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, "append");
+    }
+  } catch { /* ignore */ }
+  return { dispose: () => { /* noop */ } };
+}
+
+function runUndoGrouped<T>(fn: () => T): T {
+  const token = beginSheetxUndoGroup();
+  try {
+    return fn();
+  } finally {
+    try { token.dispose(); } catch { /* ignore */ }
+  }
+}
+
+async function runUndoGroupedAsync<T>(fn: () => Promise<T>): Promise<T> {
+  const token = beginSheetxUndoGroup();
+  try {
+    return await fn();
+  } finally {
+    try { token.dispose(); } catch { /* ignore */ }
+  }
+}
+
+/** 从导入图表的原始 drawing 里删掉一个图表（chart 部件 + 锚点 + 关系），保存时才不会又写回去 */
+function dropImportedChartRaw(raws: any[], rawPath: string): any[] {
+  if (!rawPath) return raws;
+  const normTarget = (t: string) => (t.startsWith("/") ? t.slice(1) : t.startsWith("xl/") ? t : t.startsWith("../") ? `xl/${t.slice(3)}` : `xl/${t}`);
+  return raws.map((raw) => {
+    const charts = Array.isArray(raw?.charts) ? raw.charts : [];
+    if (!charts.some((c: any) => c.path === rawPath)) return raw;
+    const relsXml = String(raw.drawingRelsXml ?? "");
+    const hit = (relsXml.match(/<Relationship\b[^>]*\/?>/g) ?? []).find((tag) => {
+      if (!/\/chart"/.test(tag)) return false;
+      return normTarget(tag.match(/\bTarget="([^"]+)"/)?.[1] ?? "") === rawPath;
+    });
+    const rid = hit?.match(/\bId="([^"]+)"/)?.[1] ?? "";
+    let drawingXml = String(raw.drawingXml ?? "");
+    if (rid) {
+      for (const anchor of ["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"]) {
+        const re = new RegExp(`<(?:xdr:)?${anchor}\\b[\\s\\S]*?<\\/(?:xdr:)?${anchor}>`, "g");
+        drawingXml = drawingXml.replace(re, (block) => (new RegExp(`<(?:c:)?chart\\b[^>]*r:id="${rid}"`).test(block) ? "" : block));
+      }
+    }
+    const drawingRelsXml = rid
+      ? relsXml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${rid}"[^>]*\\/>`), "")
+      : relsXml;
+    return { ...raw, drawingXml, drawingRelsXml, charts: charts.filter((c: any) => c.path !== rawPath) };
+  });
+}
 
 function rangeText(r: any): string {
   return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
@@ -405,7 +581,8 @@ function FooterSum({ info }: { info: { sum: number; count: number } | null }) {
       const retry = () => { if (!locate()) timer = window.setTimeout(retry, 500); };
       retry();
     }
-    const keep = window.setInterval(() => { if (!host || !host.isConnected) locate(); }, 800);
+    // 原生统计区会随选区出现/消失（首次 locate 时还没有），要持续重新定位，否则会一直挂在缩放区、原生“求和”也不会被隐藏
+    const keep = window.setInterval(() => { locate(); }, 800);
     return () => { window.clearTimeout(timer); window.clearInterval(keep); };
   }, [host]);
 
@@ -801,6 +978,19 @@ function ChartTypeGlyph({ kind }: { kind: string; horizontal: boolean }) {
       <circle cx="54" cy="14" r="2.2" fill="#4472C4" />
     </svg>
   );
+  if (kind === "pie") return (
+    <svg viewBox="0 0 64 40">
+      <circle cx="32" cy="20" r="14" fill="#E5E7EB" />
+      <path d="M32 20 L32 6 A14 14 0 0 1 44.1 27.9 Z" fill="#4472C4" />
+      <path d="M32 20 L44.1 27.9 A14 14 0 0 1 19.9 27.9 Z" fill="#ED7D31" />
+    </svg>
+  );
+  if (kind === "area") return (
+    <svg viewBox="0 0 64 40">{axis}
+      <path d="M11 26 L22 18 L33 22 L44 10 L54 14 L54 34 L11 34 Z" fill="#4472C4" opacity=".28" />
+      <polyline points="11,26 22,18 33,22 44,10 54,14" fill="none" stroke="#4472C4" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
   if (kind === "doughnut") return (
     <svg viewBox="0 0 64 40">
       <circle cx="32" cy="20" r="13" fill="none" stroke="#E5E7EB" strokeWidth="7" />
@@ -995,6 +1185,59 @@ function cellText(v: any): string {
   return String(v);
 }
 
+/** 单元格按数字格式显示的文本（查找时用来同时匹配 12.50%、2024-01-01、1,234,567.50 这类显示值）；
+ *  不是数字、没有格式或格式不受支持时返回空串，调用方只按原始值匹配。 */
+function cellDisplayText(cell: any, styles: any): string {
+  if (!cell || typeof cell !== "object") return "";
+  const v = (cell as any).v;
+  if (typeof v !== "number" || !isFinite(v)) return "";
+  const s = (cell as any).s;
+  let st: any = null;
+  if (s && typeof s === "object") st = s;
+  else if (typeof s === "string") {
+    if (Array.isArray(styles)) {
+      const m = /^default(\d+)$/.exec(s);
+      st = m ? styles[Number(m[1])] ?? null : null;
+    } else st = styles?.[s] ?? null;
+  } else if (typeof s === "number") st = Array.isArray(styles) ? styles[s] ?? null : null;
+  const p = st?.n?.pattern ?? st?.numberFormat?.pattern;
+  if (typeof p !== "string" || !p) return "";
+  try { return numberFormatToDisplay(v, p) ?? ""; } catch { return ""; }
+}
+
+/** 多列重复值判定时拼接各列的分隔符：用不可见的控制字符，避免 "ab"+"c" 与 "a"+"bc" 撞成同一个键 */
+const DUP_KEY_SEP = "\u0001";
+
+/** 文件内容指纹：文件名/大小相同但内容不同的两个文件要区分开。
+ *  只按“非空单元格的值”做稳定采样（忽略行列数、样式、__stats 等 xlsx 往返会变化的字段），
+ *  这样“在 SheetX 里保存后重新打开”仍能认出是同一份文件。 */
+function snapshotFingerprint(snap: any): string {
+  let h = 0x811c9dc5;
+  const push = (s: string) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } };
+  const sheets = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
+  push(`s${sheets.length};`);
+  let budget = 3000;
+  for (const sd of sheets as any[]) {
+    push(`n:${sd?.name ?? ""};`);
+    const cd = sd?.cellData ?? {};
+    const rows = Object.keys(cd).map(Number).sort((a, b) => a - b);
+    for (const r of rows) {
+      const row = cd[r] ?? {};
+      const cols = Object.keys(row).map(Number).sort((a, b) => a - b);
+      for (const c of cols) {
+        const cell = row[c];
+        const v = cell && typeof cell === "object" ? cell.v : cell;
+        if (v === null || v === undefined || v === "") continue;
+        push(`${r},${c}=${typeof v}:${String(v)};`);
+        if (--budget <= 0) break;
+      }
+      if (budget <= 0) break;
+    }
+    if (budget <= 0) break;
+  }
+  return (h >>> 0).toString(36);
+}
+
 interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed; hideNavWhenAgent: boolean; logEnabled: boolean }
 const HOVER_SPEEDS: { key: HoverSpeed; label: string }[] = [
   { key: "slow", label: "慢" },
@@ -1059,8 +1302,13 @@ export default function App() {
   const loadingRef = useRef(false); // 加载/切换文档期间的初始化 mutation 不算用户编辑
   const userEditRef = useRef(false); // 加载窗口内是否发生了真实用户输入
   const guardTimerRef = useRef<number | undefined>(undefined);
+  /** 只改了“页面”的标签：页面已单独存进 IndexedDB（pageStore），关闭标签不需要再弹“未保存”确认 */
+  const pagesOnlyDirtyRef = useRef<Set<string>>(new Set());
+  /** 标记当前文档有未保存的修改。
+   *  加载窗口内的真实用户输入靠 userEditRef 保住 dirty（见 markLoading），
+   *  加载窗口外的调用（建图表/动画、改图表等）也必须置脏，否则切标签时会沿用旧快照而丢掉这些改动。 */
   const markUserEdited = () => {
-    if (!loadingRef.current) return;
+    pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
     userEditRef.current = true;
     dirtyRef.current = true;
     setDirty(true);
@@ -1068,6 +1316,17 @@ export default function App() {
     const key = activeKeyRef.current;
     docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
     setDocs(docsRef.current);
+  };
+  /** 页面改动：照样置脏（会话/备份会带上页面），但页面已经单独落盘，关闭标签时不必因此弹确认。
+   *  如果文档本来就有别的未保存修改，仍按普通修改处理。
+   *  “本来就有”指的是页面之外的修改：连续建第二张页面、或建完再改名时，文档只是因为上一次页面改动才带脏，
+   *  这时仍然算“只改了页面”，否则关闭标签会多弹一次确认。 */
+  const markPagesEdited = () => {
+    const key = activeKeyRef.current;
+    const wasDirty = dirtyRef.current || !!docsRef.current.find((d) => d.key === key)?.dirty;
+    const hadOtherEdits = wasDirty && !pagesOnlyDirtyRef.current.has(key);
+    markUserEdited();
+    if (!hadOtherEdits) pagesOnlyDirtyRef.current.add(key);
   };
   /** 进入加载态：加载引发的 mutation 会不断续期，静默 600ms 后自动结束。
    *  reset=true 表示开始一次新加载；加载窗口内的真实键盘/粘贴输入不能被清 dirty。 */
@@ -1098,8 +1357,12 @@ export default function App() {
   const nameRef = useRef(firstName);
   const autoSaveRef = useRef(true);
   const saveLocksRef = useRef<Set<string>>(new Set());
+  /** 写回时发现文件被外部改过、用户还没决定是否覆盖的文档：暂停它的自动保存，避免每 15 秒静默重试失败 */
+  const saveBlockedRef = useRef<Set<string>>(new Set());
   const sessionWarnedRef = useRef(false);
   const sessionSizeWarnedRef = useRef(false);
+  /** 恢复点写入失败（配额、内容无法序列化等）只提示一次 */
+  const sessionSaveFailWarnedRef = useRef(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1169,6 +1432,15 @@ export default function App() {
   const [activeKey, setActiveKey] = useState(firstDoc.key);
   const [status, setStatus] = useState("就绪");
   const [dirty, setDirty] = useState(false);
+  /* 标签多到溢出时，把当前激活的标签滚进标签栏可视区（切换/新建标签后都会触发） */
+  useEffect(() => {
+    const bar = document.querySelector(".doc-tabs") as HTMLElement | null;
+    const tab = bar?.querySelector(".doc-tab.active") as HTMLElement | null;
+    if (!bar || !tab) return;
+    const br = bar.getBoundingClientRect(), tr = tab.getBoundingClientRect();
+    if (tr.right > br.right) bar.scrollLeft += tr.right - br.right + 8;
+    else if (tr.left < br.left) bar.scrollLeft -= br.left - tr.left + 8;
+  }, [activeKey, docs.length]);
   const [autoSave, setAutoSave] = useState(() => {
     try { const v = localStorage.getItem("sheetx.autosave"); return v === null ? canWriteBack : v === "1"; }
     catch { return canWriteBack; }
@@ -1225,8 +1497,11 @@ export default function App() {
   const [groupVersion, setGroupVersion] = useState(0);
   const [sheetSel, setSheetSel] = useState<string[]>([]);
   const [sheetTick, setSheetTick] = useState(0);
-  const tocRef = useRef<Record<string, { sheetId: string; rows: Record<number, string> }>>({});
-  const searchLinkRef = useRef<Record<string, { sheetId: string; rows: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> }>>({});
+  // 目录 / 查找结果表按“表自己的 sheetId”记录，每个文档可以有多张，互不覆盖
+  type TocLink = { sheetId: string; rows: Record<number, string> };
+  type SearchLinkRow = { docKey: string; docName: string; sheetId: string; row: number; col: number };
+  const tocRef = useRef<Record<string, Record<string, TocLink>>>({});
+  const searchLinkRef = useRef<Record<string, Record<string, { sheetId: string; rows: Record<number, SearchLinkRow> }>>>({});
   const searchRestoreRef = useRef<Record<string, { groups: Record<string, boolean>; sheets: Record<string, number> }>>({});
   const chartsRef = useRef<Record<string, any[]>>({});
   const animationsRef = useRef<Record<string, AnimSpec[]>>({});
@@ -1341,6 +1616,7 @@ export default function App() {
     hAlign: "general", vAlign: "bottom", wrap: false,
   });
   const [summaryFieldsState, setSummaryFieldsState] = useState<string[] | null>(null);
+  const [summaryHeaderLooksData, setSummaryHeaderLooksData] = useState(false);
   const [summaryFieldTypes, setSummaryFieldTypes] = useState<boolean[]>([]);
   const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   const [typeOverrides, setTypeOverrides] = useState<Record<number, boolean>>({});
@@ -1399,10 +1675,13 @@ export default function App() {
       const startCol = rng.getColumn();
       const rawOf = (cell: any) => (cell && typeof cell === "object" ? cell.v : cell);
       const raws = values.map((row) => rawOf(row[0]));
+      const showns: any[][] = rng.getDisplayValues?.() ?? [];
       const parsed = raws.map(parseDateCell);
       const hasHeader = parsed[0] === null && String(raws[0] ?? "").trim() !== "" && parsed.slice(1).some(Boolean);
       const dataStart = hasHeader ? 1 : 0;
       let dateCount = 0;
+      // 普通数字（没有日期格式的金额/序号）也会被解析成日期：45000 → 2023 年。这类值占多数时拒绝执行。
+      let plainNumbers = 0;
       for (let i = dataStart; i < raws.length; i++) {
         const raw = raws[i];
         const empty = raw === null || raw === undefined || String(raw).trim() === "";
@@ -1411,9 +1690,18 @@ export default function App() {
           showToast(`第 ${startRow + i + 1} 行不是有效日期`);
           return null;
         }
+        if (typeof raw === "number") {
+          const shown = String(showns[i]?.[0] ?? "").trim();
+          // 日期格式的显示值带 - / 年 月 日；纯数字显示（45000、-45000）说明单元格只是普通数值
+          if (!/[年月日]|\d[-/]\d/.test(shown)) plainNumbers++;
+        }
         dateCount++;
       }
       if (!dateCount) { showToast("所选列不是有效日期"); return null; }
+      if (plainNumbers >= dateCount && plainNumbers > 0) {
+        showToast(`这一列大多是普通数字（如金额），不是日期（${plainNumbers}/${dateCount} 个没有日期格式）；请先设置日期格式或只选日期列`);
+        return null;
+      }
       // 插入/定位目标列
       let targetCol: number;
       if (pos === "right") {
@@ -1506,7 +1794,9 @@ export default function App() {
       } catch { /* ignore */ }
       const map: Record<number, string> = {};
       sheets.forEach((s: any, i: number) => { map[i + 1] = s.getSheetId(); });
-      tocRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
+      const docTocs = tocRef.current[activeKeyRef.current] ?? {};
+      docTocs[String(target.getSheetId())] = { sheetId: target.getSheetId(), rows: map };
+      tocRef.current[activeKeyRef.current] = docTocs;
       try {
         await api.executeCommand("sheet.command.set-worksheet-order", {
           unitId: wb.getId(), subUnitId: target.getSheetId(), order: 0,
@@ -1527,8 +1817,8 @@ export default function App() {
       const wb = api.getActiveWorkbook();
       const sheet = wb?.getActiveSheet?.();
       if (!sheet || !String(sheet.getSheetName?.() ?? "").startsWith("目录")) return;
-      const toc = tocRef.current[activeKeyRef.current];
-      if (!toc || toc.sheetId !== sheet.getSheetId()) return;
+      const toc = tocRef.current[activeKeyRef.current]?.[String(sheet.getSheetId?.() ?? "")];
+      if (!toc) return;
       const sel = sheet.getSelection?.();
       const range = sel?.getActiveRange?.();
       if (!range) return;
@@ -1561,6 +1851,7 @@ export default function App() {
         const sd = sheetArr.find((x: any) => x.id === sid);
         if (!sd) continue;
         const cellData = sd.cellData ?? {};
+        const styles = snap.styles ?? sd.styles ?? {};
         for (const rk of Object.keys(cellData)) {
           const row = cellData[rk] ?? {};
           for (const ck of Object.keys(row)) {
@@ -1568,7 +1859,9 @@ export default function App() {
             if (!cell) continue;
             const val = cellText(cell.v);
             const f = typeof cell.f === "string" ? cell.f : "";
-            const hit = val.toLowerCase().includes(q) || (searchFormula && f.toLowerCase().includes(q));
+            let hit = val.toLowerCase().includes(q) || (searchFormula && f.toLowerCase().includes(q));
+            // 原始值没命中时再按数字格式的显示值匹配（百分比、日期、千分位）
+            if (!hit) hit = cellDisplayText(cell, styles).toLowerCase().includes(q);
             if (!hit) continue;
             const rowNum = Number(rk), colNum = Number(ck);
             out.push({
@@ -1721,7 +2014,9 @@ export default function App() {
     if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
     const map: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> = {};
     shown.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, docName: h.docName, sheetId: h.sheetId, row: h.row, col: h.col }; });
-    searchLinkRef.current[activeKeyRef.current] = { sheetId: target.getSheetId(), rows: map };
+    const docLinks = searchLinkRef.current[activeKeyRef.current] ?? {};
+    docLinks[String(target.getSheetId())] = { sheetId: target.getSheetId(), rows: map };
+    searchLinkRef.current[activeKeyRef.current] = docLinks;
     try {
       const head = target.getRange(0, 0, 1, 5);
       head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
@@ -1766,8 +2061,8 @@ export default function App() {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sheet = wb?.getActiveSheet?.();
       if (!sheet || !String(sheet.getSheetName?.() ?? "").startsWith("查找")) return;
-      const link = searchLinkRef.current[activeKeyRef.current];
-      if (!link || link.sheetId !== sheet.getSheetId()) return;
+      const link = searchLinkRef.current[activeKeyRef.current]?.[String(sheet.getSheetId?.() ?? "")];
+      if (!link) return;
       const rng = sheet.getSelection?.()?.getActiveRange?.();
       if (!rng || rng.getColumn() !== 4) return;
       const hit = link.rows[rng.getRow()];
@@ -1913,9 +2208,19 @@ export default function App() {
       const ir = r.getRange?.();
       const rows = ir ? (ir.endRow - ir.startRow + 1) : 1;
       const cols = ir ? (ir.endColumn - ir.startColumn + 1) : 1;
-      // 大选区不轮询整块样式/公式；只更新名称框，避免 20k 选区下每 1.2s 重渲染卡死
+      // 大选区不轮询整块样式/公式；只更新名称框和左上角单元格的内容，
+      // 避免 20k 选区下每 1.2s 重渲染卡死（公式栏要显示活动单元格，不能留着上一个单元格的旧内容）
       if (rows * cols > 500) {
-        try { if (ir) setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`); } catch { /* ignore */ }
+        try {
+          if (ir) {
+            setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`);
+            if (!formulaFocus) {
+              const sh = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
+              const cell = sh?.getRange?.(ir.startRow, ir.startColumn);
+              setFormulaText(cell?.getFormula?.() || String(cell?.getDisplayValue?.() ?? ""));
+            }
+          }
+        } catch { /* ignore */ }
         return;
       }
       const st = r.getCellStyle?.();
@@ -2129,6 +2434,8 @@ export default function App() {
     return { r, nums };
   };
 
+  /** 色阶涂过的单元格：docKey → "sheetId|row:col" → 当时实际写入的底色；清除时只清这些，保留手工底色 */
+  const colorScaleMarkRef = useRef<Map<string, Map<string, string>>>(new Map());
   const colorScale = (dir: "highRed" | "highGreen") => {
     closePop();
     const info = selectionNumeric();
@@ -2141,6 +2448,11 @@ export default function App() {
     const api = getAPI() as any;
     const sheet = api.getActiveWorkbook().getActiveSheet();
     const ir = r.getRange();
+    const key = activeKeyRef.current;
+    const sid = String(sheet.getSheetId?.() ?? "");
+    const marks = colorScaleMarkRef.current.get(key) ?? new Map<string, string>();
+    // 同一张表重新上色时，先清掉这张表旧的记录
+    for (const mk of [...marks.keys()]) { if (mk.startsWith(`${sid}|`)) marks.delete(mk); }
     nums.forEach((row: (number | null)[], ri: number) => {
       row.forEach((v: number | null, ci: number) => {
         if (typeof v !== "number") return;
@@ -2155,9 +2467,14 @@ export default function App() {
           const k = (t - 0.5) / 0.5;
           color = `rgb(255,${Math.round(200 - 130 * k)},${Math.round(50 + 20 * k)})`;
         }
-        sheet.getRange(ir.startRow + ri, ir.startColumn + ci).setBackgroundColor(color);
+        const cell = sheet.getRange(ir.startRow + ri, ir.startColumn + ci);
+        cell.setBackgroundColor(color);
+        // 记录引擎实际存下来的颜色值，清除时用它区分“色阶上的色”和用户手工填的色
+        const actual = String(cell.getBackground?.() ?? color);
+        marks.set(`${sid}|${ir.startRow + ri}:${ir.startColumn + ci}`, actual);
       });
     });
+    colorScaleMarkRef.current.set(key, marks);
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
     showToast(dir === "highRed" ? "已应用：越大越红" : "已应用：越小越红");
   };
@@ -2166,9 +2483,35 @@ export default function App() {
     closePop();
     const r = activeRange();
     if (!r) return;
-    r.setBackgroundColor(null);
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast("已清除色阶底色");
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    if (!sheet) return;
+    const key = activeKeyRef.current;
+    const sid = String(sheet.getSheetId?.() ?? "");
+    const ir = r.getRange?.() ?? null;
+    const marks = colorScaleMarkRef.current.get(key);
+    let cleared = 0;
+    if (marks) {
+      for (const [mk, color] of [...marks.entries()]) {
+        if (!mk.startsWith(`${sid}|`)) continue;
+        const m = /^(\d+):(\d+)$/.exec(mk.slice(sid.length + 1));
+        if (!m) continue;
+        const row = Number(m[1]), col = Number(m[2]);
+        if (ir && (row < ir.startRow || row > ir.endRow || col < ir.startColumn || col > ir.endColumn)) continue;
+        const cell = sheet.getRange(row, col);
+        // 只清还是色阶那个颜色的格子；手工改过颜色的保留
+        if (String(cell.getBackground?.() ?? "") !== color) { marks.delete(mk); continue; }
+        cell.setBackgroundColor(null);
+        marks.delete(mk);
+        cleared++;
+      }
+    }
+    if (cleared) {
+      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      showToast(`已清除 ${cleared} 个色阶底色（手工填的底色保留）`);
+    } else {
+      showToast("选区里没有色阶底色");
+    }
   };
 
   const markDuplicates = (): { duplicates: number } | null => {
@@ -2197,10 +2540,12 @@ export default function App() {
         }
       });
     } else {
-      // 多列：整行相同视为重复
+      // 多列：整行相同视为重复；整行都是空值的行不参与判重
       const seen = new Map<string, number[]>();
       vals.forEach((row: any[], i: number) => {
-        const key = row.map((c) => String(c && typeof c === "object" ? (c.v ?? "") : (c ?? ""))).join("");
+        const cells = row.map((c) => String(c && typeof c === "object" ? (c.v ?? "") : (c ?? "")));
+        if (cells.every((v) => v.trim() === "")) return;
+        const key = cells.join(DUP_KEY_SEP);
         (seen.get(key) ?? seen.set(key, []).get(key)!).push(i);
       });
       seen.forEach((idx) => {
@@ -2324,6 +2669,7 @@ export default function App() {
   const saveGroups = (list: Group[]) => {
     groupsRef.current[activeKeyRef.current] = list;
     setGroupVersion((v) => v + 1);
+    pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
     dirtyRef.current = true; setDirty(true); setStatus("未保存");
   };
   const applyGroupVisibility = (g: Group, collapsed: boolean) => {
@@ -2390,10 +2736,66 @@ export default function App() {
   const expandAllGroups = () => {
     closePop();
     try {
-      groupsOf().forEach((g) => { if (g.collapsed) { applyGroupVisibility(g, false); g.collapsed = false; } });
+      // 按钮写的是“展开当前表分组”，只展开当前活动工作表上的分组
+      groupsForActiveSheet().forEach((g) => { if (g.collapsed) { applyGroupVisibility(g, false); g.collapsed = false; } });
       saveGroups([...groupsOf()]);
-      showToast("已展开所有分组");
+      showToast("已展开当前工作表的分组");
     } catch (e: any) { showToast("展开失败：" + (e?.message ?? e)); }
+  };
+  /** 分组的范围显示文本（插入/删除行后跟着更新） */
+  const groupRangeLabel = (g: Group, start: number, count: number) =>
+    g.kind === "row" ? `第 ${start + 1}-${start + count} 行` : `${colLetter(start)}-${colLetter(start + count - 1)} 列`;
+  /** 插入/删除行列后，把同一张工作表上的分组范围跟着平移/收缩；整组被删掉时移除该分组 */
+  const shiftGroupsForMutation = (commandInfo: any) => {
+    const id = String(commandInfo?.id ?? "");
+    const kind: "row" | "col" | null =
+      /mutation\.(insert-row|remove-rows)$/.test(id) ? "row" :
+      /mutation\.(insert-col|remove-col)$/.test(id) ? "col" : null;
+    if (!kind) return;
+    const params = commandInfo?.params ?? {};
+    const range = params.range;
+    if (!range) return;
+    const start = Number(kind === "row" ? range.startRow : range.startColumn);
+    const end = Number(kind === "row" ? range.endRow : range.endColumn);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return;
+    const count = end - start + 1;
+    const deleting = /remove/.test(id);
+    const sid = String(params.subUnitId ?? "");
+    const key = activeKeyRef.current;
+    const list = groupsRef.current[key];
+    if (!list?.length) return;
+    let changed = false;
+    const next: Group[] = [];
+    for (const g of list) {
+      if (g.kind !== kind || (g.sheetId && sid && g.sheetId !== sid)) { next.push(g); continue; }
+      const gStart = g.start, gEnd = g.start + g.count;
+      if (!deleting) {
+        if (start <= gStart) {
+          changed = true;
+          next.push({ ...g, start: gStart + count, label: groupRangeLabel(g, gStart + count, g.count) });
+        } else if (start < gEnd) {
+          changed = true;
+          next.push({ ...g, count: g.count + count, label: groupRangeLabel(g, gStart, g.count + count) });
+        } else next.push(g);
+        continue;
+      }
+      if (start + count <= gStart) {
+        changed = true;
+        next.push({ ...g, start: gStart - count, label: groupRangeLabel(g, gStart - count, g.count) });
+      } else if (start >= gEnd) {
+        next.push(g);
+      } else {
+        // 删除区间和分组有重叠：缩掉重叠部分；整组落在删除区里就不要了
+        const removed = Math.min(gEnd, start + count) - Math.max(gStart, start);
+        const newStart = gStart < start ? gStart : start;
+        const newCount = g.count - removed;
+        changed = true;
+        if (newCount > 0) next.push({ ...g, start: newStart, count: newCount, label: groupRangeLabel(g, newStart, newCount) });
+      }
+    }
+    if (!changed) return;
+    groupsRef.current[key] = next;
+    setGroupVersion((v) => v + 1);
   };
 
   /** 预设色板 */
@@ -2458,11 +2860,20 @@ export default function App() {
         showToast("无法直接生成结果值，已保留公式");
       }
       if (fillAll && ir) {
-        const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
-          Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => text === "" ? null : text));
-        if (text.startsWith("=")) r.setFormulas?.(values); else r.setValues(values);
-      } else if (text.startsWith("=")) r.setFormula(text);
-      else r.setValue(text === "" ? null : text);
+        const isFormula = text.startsWith("=");
+        const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, (_, ri) =>
+          Array.from({ length: ir.endColumn - ir.startColumn + 1 }, (_, ci) => {
+            if (text === "") return null;
+            // 多选填充时按目标位置平移相对引用（与 Excel 的 Ctrl+Enter 一致）
+            return isFormula ? shiftFormula(text, ri, ci) : text;
+          }));
+        if (isFormula) r.setFormulas?.(values); else r.setValues(values);
+      } else if (text.startsWith("=")) {
+        // 只写活动单元格（选区左上角）；多选区的整块填充走 fillAll 分支
+        r.setValueForCell ? r.setValueForCell({ f: text }) : r.setFormula(text);
+      } else {
+        r.setValueForCell ? r.setValueForCell(text === "" ? null : text) : r.setValue(text === "" ? null : text);
+      }
       setFormulaText(text);
     } catch (e: any) {
       showToast("写入失败：" + (e?.message ?? e));
@@ -2488,9 +2899,70 @@ export default function App() {
     apply(raw, false);
   };
 
+  /* ---------- 页面归属：标签 key + 文件身份两层查找 ---------- */
+  /** 标签当前对应的文件身份（保存后内容变了要清旧身份、记新身份） */
+  const pagesIdentityRef = useRef<Map<string, string>>(new Map());
+  const docIdentityRef = useRef<Map<string, string>>(new Map());
+
+  /** 句柄打开的文件从 File 上取大小/时间（拖入/input 路径在打开时已带 stamp） */
+  const ensureFileStamp = async (ref: FileRef | null | undefined): Promise<{ mtime: number; size: number } | null> => {
+    if (!ref) return null;
+    if (ref.stamp) return ref.stamp;
+    try {
+      if (ref.handle) {
+        const f = await ref.handle.getFile();
+        ref.stamp = { mtime: f.lastModified, size: f.size };
+        return ref.stamp;
+      }
+    } catch { /* 读不到身份就不认领 */ }
+    return null;
+  };
+  const identityOfSnapshot = (ref: FileRef | null | undefined, snap: any): string | null => {
+    // 必须有真实身份戳（文件大小）：读不到就不认领，关闭时照常提示，不能把“没有身份”当成能找回
+    if (!ref?.stamp || !snap) return null;
+    const size = Number(ref.stamp.size ?? 0);
+    return `file:${JSON.stringify([ref.name, size, snapshotFingerprint(snap)])}`;
+  };
+  /** 文档的文件身份：句柄/拖入/input 打开的标签 key 每次都变，靠它找回页面；没有 ref 的内存文档返回 null。
+   *  快照被 LRU 释放后 snapshot 为空，这时用之前算好缓存的身份（关闭标签时还要靠它判断“重开能不能找回”） */
+  const identityForDoc = async (doc: Doc | undefined | null): Promise<string | null> => {
+    if (!doc?.ref) return null;
+    const cached = docIdentityRef.current.get(doc.key);
+    if (cached) return cached;
+    if (!doc.snapshot) return null;
+    await ensureFileStamp(doc.ref);
+    const id = identityOfSnapshot(doc.ref, doc.snapshot);
+    if (id) docIdentityRef.current.set(doc.key, id);
+    return id;
+  };
+  /** 页面落盘：按 key 写，同时按文件身份建索引；返回是否真的写成功 */
+  const persistPages = async (key: string, pages: PageDoc[]): Promise<boolean> => {
+    const doc = docsRef.current.find((d) => d.key === key);
+    const identity = await identityForDoc(doc);
+    const ok = await savePagesForDoc(key, pages, identity);
+    if (ok && identity) pagesIdentityRef.current.set(key, identity);
+    return ok;
+  };
+  /** 文件在 SheetX 里保存后大小/内容变了：把页面索引换到新身份上，并清掉旧身份 */
+  const indexPagesForSavedFile = async (key: string, snap: any, oldIdentity: string | null) => {
+    try {
+      const doc = docsRef.current.find((d) => d.key === key);
+      if (!doc?.ref || !snap) return;
+      await ensureFileStamp(doc.ref);
+      const identity = identityOfSnapshot(doc.ref, snap);
+      if (!identity) return;
+      const prev = oldIdentity ?? pagesIdentityRef.current.get(key) ?? null;
+      if (prev && prev !== identity) await deletePagesByIdentity(prev);
+      docIdentityRef.current.set(key, identity);
+      pagesIdentityRef.current.set(key, identity);
+      await savePagesForDoc(key, pagesRef.current[key] ?? [], identity);
+    } catch { /* ignore */ }
+  };
+
   const savePagesNow = () => {
-    const name = docsRef.current.find((d) => d.key === activeKey)?.name ?? "";
-    if (name) void savePagesForDoc(name, pagesRef.current[activeKey] ?? []);
+    // 按标签 key + 文件身份归属：同名的新文档不会看到旧文档的页面，重开同一个文件又能找回
+    const key = activeKeyRef.current;
+    if (key) void persistPages(key, pagesRef.current[key] ?? []);
     void persistSession();
   };
 
@@ -2514,7 +2986,7 @@ export default function App() {
         const pg = createPage(title, html);
         pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
         setPagesVersion((v) => v + 1);
-        markUserEdited();
+        markPagesEdited();
         savePagesNow();
         setActivePageId(pg.id);
         showToast("截图已保存为页面（表格暂不支持内嵌图片，可在此查看/导出）");
@@ -2557,8 +3029,13 @@ export default function App() {
       // 把应用内的分组写进快照，保存时由转换层写入 Excel outline
       snap.__groups = groupsRef.current[key] ?? [];
       // 目录 / 查找结果表的跳转映射也随会话快照保存，刷新后可继续点击
-      snap.__toc = tocRef.current[key] ?? null;
-      snap.__searchLinks = searchLinkRef.current[key] ?? null;
+      // __tocs / __searchLinksAll 保存全部表（多张互不覆盖）；__toc / __searchLinks 保留最新一张，兼容导出层
+      const tocs = tocRef.current[key] ?? {};
+      const links = searchLinkRef.current[key] ?? {};
+      snap.__tocs = Object.keys(tocs).length ? tocs : null;
+      snap.__toc = Object.values(tocs).pop() ?? null;
+      snap.__searchLinksAll = Object.keys(links).length ? links : null;
+      snap.__searchLinks = Object.values(links).pop() ?? null;
       snap.__charts = chartsRef.current[key] ?? [];
       snap.__animations = animationsRef.current[key] ?? [];
       snap.__pages = pagesRef.current[key] ?? [];
@@ -2574,6 +3051,7 @@ export default function App() {
     const key = activeKeyRef.current;
     const dirty = dirtyRef.current;
     const prev = docsRef.current.find((d) => d.key === key);
+    if (!prev?.sparse) captureScrollPos(key);
     // 稀疏文档只有视口窗口；离开前把当前窗口的编辑收进 journal
     if (prev?.sparse) {
       const ctx = sparseRef.current[key];
@@ -2591,6 +3069,86 @@ export default function App() {
     return snap;
   };
 
+  /** 每个标签上次离开时的滚动位置（像素，含所在工作表名）；切回来时恢复，未修改的文档也一样 */
+  const scrollPosRef = useRef<Map<string, { sheet: string; x: number; y: number }>>(new Map());
+  const captureScrollPos = (key: string) => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
+      const p = getViewportScroll(getAPI() as any);
+      if (!sheet || !p) return;
+      scrollPosRef.current.set(key, { sheet: String(sheet.getSheetName?.() ?? ""), x: p.x, y: p.y });
+    } catch { /* ignore */ }
+  };
+  const restoreScrollPos = (key: string) => {
+    const p = scrollPosRef.current.get(key);
+    if (!p || (!p.x && !p.y)) return;
+    const tryScroll = () => {
+      try {
+        const api = getAPI() as any;
+        const wb = api.getActiveWorkbook?.();
+        const sheet = wb?.getActiveSheet?.();
+        if (!sheet || String(sheet.getSheetName?.() ?? "") !== p.sheet) return; // 活动工作表变了就不强求原位
+        const rm = api._injector?.get?.(IRenderManagerService);
+        const render = rm?.getRenderUnitById?.(wb.getId?.());
+        const vp = render?.scene?.getViewport?.("viewMain");
+        if (!vp?.scrollToViewportPos) return;
+        vp.scrollToViewportPos({ viewportScrollX: p.x, viewportScrollY: p.y });
+        forceUniverRepaint(api);
+      } catch { /* ignore */ }
+    };
+    // 等内核完成建表/布局、滚动条可用之后再恢复
+    window.requestAnimationFrame(() => window.setTimeout(tryScroll, 60));
+  };
+
+  /** 深色主题下画布里“没有设置字色”的单元格用的文字颜色（验收脚本按截图取样，对比度约 8:1） */
+  const DARK_CANVAS_TEXT = "#E6E8EB";
+  const themeRef = useRef(uiPrefs.theme);
+  themeRef.current = uiPrefs.theme;
+  /** 正在写“主题默认字色”时置位：内核会发 MUTATION，但这不算用户的文档修改 */
+  const themeStyleApplyingRef = useRef(false);
+  /** 每张表进入深色前的默认样式（按 unitId → sheetId 记录），切回浅色时还原 */
+  const canvasTextOriginalsRef = useRef<Map<string, Map<string, any>>>(new Map());
+
+  const isDarkCanvasText = (style: any) =>
+    !!style && typeof style === "object" && String(style?.cl?.rgb ?? "").toUpperCase() === DARK_CANVAS_TEXT;
+
+  /** 把当前工作簿每张表的默认字色切到深色/浅色。
+   *  默认样式是单元格样式组合的基底：只影响没设字色的单元格，用户显式设的字色/底色仍然优先。
+   *  用 Facade 的 setDefaultStyle（只执行 mutation，不进撤销栈），期间抑制“未保存”标记。 */
+  const applyCanvasTextTone = (dark: boolean) => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook?.();
+      const sheets = wb?.getSheets?.() ?? [];
+      const unitId = String(wb?.getId?.() ?? "");
+      if (!unitId || !sheets.length) return;
+      const originals = canvasTextOriginalsRef.current.get(unitId) ?? new Map<string, any>();
+      canvasTextOriginalsRef.current.set(unitId, originals);
+      themeStyleApplyingRef.current = true;
+      try {
+        for (const s of sheets) {
+          const sid = String(s.getSheetId?.() ?? "");
+          let cur = s.getDefaultStyle?.();
+          if (dark) {
+            // 第二次进入深色（例如刷新恢复来的快照已经是深色字）时不把深色字当成“原样”
+            if (isDarkCanvasText(cur)) {
+              if (!originals.has(sid)) originals.set(sid, null);
+              continue;
+            }
+            if (!originals.has(sid)) originals.set(sid, cur ?? null);
+            const base = cur && typeof cur === "object" ? cur : {};
+            s.setDefaultStyle({ ...base, cl: { rgb: DARK_CANVAS_TEXT } });
+          } else if (isDarkCanvasText(cur)) {
+            const orig = originals.get(sid);
+            s.setDefaultStyle(orig && typeof orig === "object" ? orig : null);
+            originals.delete(sid);
+          }
+        }
+      } finally {
+        themeStyleApplyingRef.current = false;
+      }
+    } catch { /* Univer 尚未初始化或接口变化：保持原样 */ }
+  };
+
   /** 把某个标签的快照装载进 Univer */
   const applyDoc = (doc: Doc) => {
     const api = getAPI() as any;
@@ -2605,17 +3163,36 @@ export default function App() {
     chartsRef.current[doc.key] = doc.snapshot?.__charts ?? [];
     animationsRef.current[doc.key] = doc.snapshot?.__animations ?? [];
     pagesRef.current[doc.key] = doc.snapshot?.__pages ?? [];
-    void loadPagesForDoc(doc.name).then((pages) => {
-      if (!(pagesRef.current[doc.key]?.length) && pages.length) {
+    void (async () => {
+      const identity = await identityForDoc(doc);
+      let pages = await loadPagesForDoc(doc.key);
+      // 标签 key 会变的文件（句柄/拖入打开，或桌面端另存为后路径变了）：按文件身份找回同一个文件的页面。
+      // 内容完全相同的副本会看到同样的页面；认领之后各按自己的 key 保存，互不影响。
+      if (!pages.length && identity) pages = await loadPagesForIdentity(identity);
+      if (!pages.length) return;
+      if (!(pagesRef.current[doc.key]?.length)) {
         pagesRef.current[doc.key] = pages;
         setPagesVersion((v) => v + 1);
       }
-    });
+      if (identity) pagesIdentityRef.current.set(doc.key, identity);
+      // 认领到新 key：本次会话按 key 也能找到，同时保持身份索引最新
+      await savePagesForDoc(doc.key, pagesRef.current[doc.key] ?? pages, identity);
+    })();
     chartRawRef.current[doc.key] = doc.snapshot?.__chartRaw ?? [];
     imagesRef.current[doc.key] = doc.snapshot?.__images ?? [];
     chartSheetsRef.current[doc.key] = doc.snapshot?.__chartsheets ?? [];
     if (doc.snapshot?.__chartsheets?.length) {
       window.setTimeout(() => showToast(`检测到 ${doc.snapshot.__chartsheets.length} 个图表工作表；应用内暂不显示，保存会保留`), 900);
+    }
+    // 散点/雷达等暂不支持解析的图表：导入时给提示，而不是悄悄不显示（清单由 convert/charts 解析时给出）
+    const unsupportedCharts = (doc.snapshot?.__unsupportedCharts ?? []) as { sheetName?: string; type?: string }[];
+    if (unsupportedCharts.length) {
+      const typeLabel: Record<string, string> = {
+        scatterChart: "散点图", radarChart: "雷达图", bubbleChart: "气泡图", surfaceChart: "曲面图",
+        stockChart: "股价图", ofPieChart: "复合饼图", bar3DChart: "三维柱形图", pie3DChart: "三维饼图", line3DChart: "三维折线图",
+      };
+      const types = [...new Set(unsupportedCharts.map((u) => typeLabel[String(u?.type ?? "")] ?? String(u?.type ?? "")))].filter(Boolean).join("、");
+      window.setTimeout(() => showToast(`检测到 ${unsupportedCharts.length} 个暂不支持的图表${types ? `（${types}）` : ""}；应用内不显示，保存时会保留原图表`), 1400);
     }
     const piv = doc.snapshot?.__pivots;
     const pcount = Number(doc.pivotCount ?? piv?.count ?? 0);
@@ -2633,18 +3210,32 @@ export default function App() {
       delete sparseRef.current[doc.key];
     }
     setChartVersion((v) => v + 1);
-    if (doc.snapshot?.__toc) tocRef.current[doc.key] = doc.snapshot.__toc;
-    if (doc.snapshot?.__searchLinks) {
-      const links = doc.snapshot.__searchLinks;
-      Object.values(links.rows ?? {}).forEach((h: any) => {
-        if (!h.docKey) h.docKey = doc.key;
-        if (!h.docName) h.docName = doc.name;
-      });
-      searchLinkRef.current[doc.key] = links;
+    {
+      // __tocs / __searchLinksAll 是新格式（多张表）；旧会话里只有单张的 __toc / __searchLinks，按表 id 包一层
+      const snap: any = doc.snapshot;
+      const tocs: Record<string, TocLink> = snap?.__tocs && typeof snap.__tocs === "object"
+        ? snap.__tocs
+        : (snap?.__toc?.sheetId ? { [String(snap.__toc.sheetId)]: snap.__toc } : {});
+      if (Object.keys(tocs).length) tocRef.current[doc.key] = tocs;
+      const linksAll = snap?.__searchLinksAll && typeof snap.__searchLinksAll === "object"
+        ? snap.__searchLinksAll
+        : (snap?.__searchLinks?.sheetId ? { [String(snap.__searchLinks.sheetId)]: snap.__searchLinks } : {});
+      if (Object.keys(linksAll).length) {
+        for (const link of Object.values(linksAll) as { sheetId: string; rows: Record<number, SearchLinkRow> }[]) {
+          Object.values(link.rows ?? {}).forEach((h: any) => {
+            if (!h.docKey) h.docKey = doc.key;
+            if (!h.docName) h.docName = doc.name;
+          });
+        }
+        searchLinkRef.current[doc.key] = linksAll;
+      }
     }
     setGroupVersion((v) => v + 1);
     markLoading(true);
     api.createWorkbook(normalized);
+    // 深色主题下新建/导入/恢复的文档也要用浅色字（浅色主题下会清掉快照里残留的深色默认字）
+    applyCanvasTextTone(themeRef.current === "dark");
+    restoreScrollPos(doc.key);
     invalidateMeta();
     agentUndoRef.current = null;
     activeKeyRef.current = doc.key;
@@ -2703,9 +3294,33 @@ export default function App() {
     const idx = list.findIndex((d) => d.key === key);
     if (idx < 0) return;
     const isActive = key === activeKeyRef.current;
-    // 空白工作簿即使被初始化 mutation 标脏，也不应该弹“未保存”确认
-    const blankActive = isActive && !snapshotHasContent(list[idx]?.snapshot);
-    if (isActive && dirtyRef.current && !blankActive && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
+    // 是否提示只看这个文档有没有未保存的修改：活动标签看实时状态，后台标签看文档自己的标记。
+    // 不再用“快照是不是空白”来豁免——首个标签的快照和表格引擎里的对象不是同一个，会把真实修改也免掉。
+    const docDirty = (isActive && dirtyRef.current) || !!list[idx]?.dirty;
+    // 只是页面改动时，只有“已成功落盘 + 重开时能找回”才跳过确认：
+    // 句柄/拖入打开的文件 key 每次都会变，必须有文件身份才能真正找回；读不到身份就照常提示，避免静默丢页面。
+    let skipConfirm = !docDirty;
+    if (docDirty && pagesOnlyDirtyRef.current.has(key)) {
+      const docRef = list[idx]?.ref ?? null;
+      if (!docRef) {
+        // 内存文档没有可重开的物理文件；页面保存在会话快照里，保持原有“不提示”行为（3.7/Q13 依赖）
+        skipConfirm = true;
+      } else {
+        // 后台标签（例如刷新恢复后还没被打开过）的页面只在自己的快照里；快照被内存回收了就先取回来。
+        // 拿不到页面列表时不要写：写一个空列表会把已经存好的页面盖掉。这时页面在上次改动时已经落盘，直接认为已保存。
+        if (!pagesRef.current[key] && !list[idx]?.snapshot) await ensureDocLoaded(key);
+        const doc = docsRef.current.find((d) => d.key === key) ?? list[idx];
+        const pages = pagesRef.current[key] ?? doc?.snapshot?.__pages ?? null;
+        const ok = pages ? await persistPages(key, pages) : true;
+        const identity = ok ? await identityForDoc(doc) : null;
+        skipConfirm = ok && (!!docRef.path || !!identity);
+      }
+    }
+    if (!skipConfirm && !window.confirm("该文件有未保存的修改，关闭并放弃？")) return;
+    pagesOnlyDirtyRef.current.delete(key);
+    docIdentityRef.current.delete(key);
+    pagesIdentityRef.current.delete(key);
+    saveBlockedRef.current.delete(key); // 关闭后重新打开同一文件时恢复自动保存
     logEvent({ type: "file.close", actor: "user", action: "关闭工作簿", doc: list[idx]?.name });
     const nextList = list.filter((d) => d.key !== key);
     void dropCachedSnapshot(key);
@@ -2916,12 +3531,31 @@ export default function App() {
     applyDoc(doc);
   };
 
+  /** 写回时发现文件被别的程序改过：暂停该文档的自动保存，醒目提示一次，并询问是否覆盖。
+   *  返回 "written" 表示用户确认后已强制写入（调用方继续把它当成保存成功）；"cancelled" 表示不覆盖。 */
+  const resolveFileChanged = async (key: string, ref: FileRef, snap: any, err: any): Promise<"written" | "cancelled"> => {
+    saveBlockedRef.current.add(key);
+    const reason = err?.message ?? "文件已被其它程序修改。";
+    showToast(`保存已取消：${reason}`);
+    if (!window.confirm(`${reason}\n\n是否仍用 SheetX 里的内容覆盖文件？`)) {
+      setStatus("未保存");
+      return "cancelled";
+    }
+    await writeFileRef(ref, snap, { force: true });
+    saveBlockedRef.current.delete(key);
+    return "written";
+  };
+
   const doSave = useCallback(async (silent = false) => {
     logEvent({ type: "file.save", actor: "system", action: silent ? "自动保存" : "保存" });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc) return;
+    const oldIdentity = docIdentityRef.current.get(key) ?? null;
     if (doc.sparse) { await saveSparseDoc(doc, silent); return; }
+    // 文件被外部改过且用户还没决定：先停掉自动保存；手动保存允许再试一次
+    if (silent && saveBlockedRef.current.has(key)) return;
+    if (!silent) saveBlockedRef.current.delete(key);
     if (saveLocksRef.current.has(key)) return; // 同一文档不并发写
     saveLocksRef.current.add(key);
     try {
@@ -2945,10 +3579,16 @@ export default function App() {
         return;
       }
       if (ref && (ref.path || ref.handle)) {
-        await writeFileRef(ref, snapForSave);
+        try {
+          await writeFileRef(ref, snapForSave);
+        } catch (e: any) {
+          if (e?.code !== FILE_CHANGED_CODE) throw e;
+          if (await resolveFileChanged(key, ref, snapForSave, e) === "cancelled") return;
+        }
         patchDoc(key, preservePivot
           ? { snapshot: snapForSave, dirty: false }
           : { snapshot: snap, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+        void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
           if (!preservePivot) setPivotNotice(null);
           dirtyRef.current = false; setDirty(false);
@@ -2962,6 +3602,7 @@ export default function App() {
           patchDoc(key, preservePivot
             ? { name: r.name, ref: r.ref, dirty: false, snapshot: snapForSave }
             : { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+          void indexPagesForSavedFile(key, snap, oldIdentity);
           if (key === activeKeyRef.current) {
             if (!preservePivot) setPivotNotice(null);
             nameRef.current = r.name;
@@ -2990,34 +3631,52 @@ export default function App() {
     try {
       if (!sessionReadyRef.current) return;
       if (!docsRef.current.length) return;
-      // 任一标签是大文档时不写全量会话恢复，避免每次 docs 变化触发 28MB 序列化
-      if (docsRef.current.some((d) => d.sparse || isLargeDoc(d))) return;
-      const activeSnap = await getSnapshot();
       const activeKey = activeKeyRef.current;
+      const activeDoc = docsRef.current.find((d) => d.key === activeKey);
+      // 大文档 / 稀疏文档本身不写进会话恢复点（快照太大），但不再因此丢掉其它标签的会话；
+      // 它们也不会被 LRU 释放，直接跳过即可，同时避免为它重建整本快照。
+      const activeSnap = activeDoc && !activeDoc.sparse && !isLargeDoc(activeDoc) ? await getSnapshot() : null;
       const list: SessionDoc[] = [];
       for (let i = 0; i < docsRef.current.length; i++) {
         const d = docsRef.current[i];
         let raw = d.key === activeKey && activeSnap ? activeSnap : d.snapshot;
-        // 前 5 个标签会被会话恢复；被 LRU 释放的快照从缓存取回
-        if (!raw && d.evicted && i < 5) raw = await loadCachedSnapshot(d.key);
+        // 被 LRU 释放的快照从缓存取回；上限与会话恢复保留的标签数一致
+        if (!raw && d.evicted && i < SESSION_MAX_DOCS) raw = await loadCachedSnapshot(d.key);
         const pcount = d.pivotCount ?? d.snapshot?.__pivots?.count ?? 0;
         const snap = raw && (pcount || d.pivotRaw)
           ? { ...raw, ...(pcount ? { __pivots: d.snapshot?.__pivots ?? { count: pcount, sheets: d.pivotSheets ?? [] } } : {}), ...(d.pivotRaw ? { __pivotRaw: d.pivotRaw } : {}) }
           : raw;
-        list.push({ name: d.name, ref: d.ref, snapshot: snap, dirty: d.key === activeKey ? dirtyRef.current : d.dirty });
+        // 大文档/稀疏文档也交给 saveSession 规划：它只跳过放不下的那一个，并通过 skippedKeys 告诉我们
+        const docDirty = d.key === activeKey ? dirtyRef.current : d.dirty;
+        // 只改了页面这件事也记进恢复点：刷新后 pagesOnlyDirtyRef 是空的，不记的话关闭标签会多弹一次确认
+        list.push({ name: d.name, ref: d.ref, snapshot: snap, dirty: docDirty, key: d.key, pagesOnly: !!docDirty && pagesOnlyDirtyRef.current.has(d.key) });
       }
       const activeName = docsRef.current.find((d) => d.key === activeKey)?.name;
       // 快照过大时跳过（避免拖慢 IndexedDB）
       try {
         const saved = await saveSession(list, activeName);
+        const skippedKeys = Array.isArray(saved.skippedKeys) ? saved.skippedKeys : [];
         if (saved.skipped && !sessionSizeWarnedRef.current) {
           sessionSizeWarnedRef.current = true;
-          showToast("工作簿快照过大，刷新恢复点本次未保存；请先另存为 xlsx");
+          showToast(`当前标签快照过大，刷新恢复点这次没有保存它${saved.saved > 0 ? `；其余 ${saved.saved} 个已保存` : ""}。请先另存为 xlsx`);
+        } else if (skippedKeys.length) {
+          if (!sessionSizeWarnedRef.current) {
+            sessionSizeWarnedRef.current = true;
+            const names = skippedKeys.map((k) => docsRef.current.find((d) => d.key === k)?.name).filter(Boolean) as string[];
+            const label = names.length ? `（${names.slice(0, 3).join("、")}${names.length > 3 ? " 等" : ""}）` : "";
+            showToast(`有 ${skippedKeys.length} 个标签${label}快照过大，刷新恢复点这次没有保存，其余 ${saved.saved} 个标签已保存`);
+          }
         } else if (saved.total > saved.saved && !sessionWarnedRef.current) {
           sessionWarnedRef.current = true;
           showToast(`会话最多恢复 ${saved.saved} 个标签，其余 ${saved.total - saved.saved} 个不会保存`);
         }
-      } catch { /* ignore */ }
+      } catch {
+        // 恢复点没写进去：上一次的恢复点还在，但刷新后恢复的不是现在的标签，要让人知道
+        if (!sessionSaveFailWarnedRef.current) {
+          sessionSaveFailWarnedRef.current = true;
+          showToast("刷新恢复点保存失败，刷新或关闭后可能无法恢复当前打开的标签；请先另存为 xlsx");
+        }
+      }
     } catch { /* ignore */ }
   }, [getSnapshot, showToast]);
 
@@ -3043,16 +3702,21 @@ export default function App() {
       if (!sess?.docs?.length) return;
       const restored: Doc[] = sess.docs
         .filter((x) => x?.snapshot)
-        .map((x) => ({
-          key: docKeyFor(x.ref),
-          name: x.name,
-          ref: x.ref ?? null,
-          snapshot: x.snapshot,
-          dirty: !!x.dirty,
-          pivotCount: Number(x.snapshot?.__pivots?.count ?? 0),
-          pivotSheets: x.snapshot?.__pivots?.sheets ?? [],
-          pivotRaw: x.snapshot?.__pivotRaw,
-        }));
+        .map((x) => {
+          const key = docKeyFor(x.ref);
+          // 上次刷新前只改了页面：页面已经单独落盘，恢复后仍然算“只改了页面”
+          if (x.dirty && x.pagesOnly) pagesOnlyDirtyRef.current.add(key);
+          return {
+            key,
+            name: x.name,
+            ref: x.ref ?? null,
+            snapshot: x.snapshot,
+            dirty: !!x.dirty,
+            pivotCount: Number(x.snapshot?.__pivots?.count ?? 0),
+            pivotSheets: x.snapshot?.__pivots?.sheets ?? [],
+            pivotRaw: x.snapshot?.__pivotRaw,
+          };
+        });
       if (!restored.length) return;
       syncDocs(restored);
       const target = restored.find((d) => d.name === sess.activeName) ?? restored[0];
@@ -3070,17 +3734,31 @@ export default function App() {
     const cmdService = (api as any)._commandService;
     if (cmdService?.onCommandExecuted) {
       cmdService.onCommandExecuted((commandInfo: any) => {
+        // 主题切换时给每张表写的默认字色不是用户的文档修改
+        if (themeStyleApplyingRef.current) return;
+        // 下面两种变更不是对文档内容的修改：
+        //  · doc.mutation.rich-text-editing 是单元格编辑器同步内容，点选单元格、切换工作表都会触发；
+        //  · formula.mutation.set-formula-calculation-* 是重算通知，可能晚于真正的修改单独出现。
+        // 真正的修改（设值、改样式、插删行列、改列宽、隐藏工作表等）各有自己的 sheet.mutation.*，不受影响。
+        const commandId = String(commandInfo?.id ?? "");
+        if (commandId === "doc.mutation.rich-text-editing" || commandId.startsWith("formula.mutation.set-formula-calculation-")) return;
+        if (themeStyleApplyingRef.current) return;
         if (commandInfo?.type === 2 /* MUTATION */ && loadingRef.current) {
           if (userEditRef.current) markUserEdited();
           markLoading();
           return;
         }
         if (commandInfo?.type === 2 /* MUTATION */) {
+          pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
           dirtyRef.current = true; setDirty(true);
           setStatus("未保存");
           const key = activeKeyRef.current;
           docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
           setDocs(docsRef.current);
+          // 插入/删除行列后，分组范围跟着平移/收缩
+          shiftGroupsForMutation(commandInfo);
+          // 深色主题下新增的工作表也要有浅色默认字
+          if (themeRef.current === "dark") applyCanvasTextTone(true);
         }
       });
     }
@@ -3088,10 +3766,10 @@ export default function App() {
     // dev-only 调试钩子（自动化集成测试用）
     if (import.meta.env.DEV) {
       (window as any).__SHEETX__ = {
-        api, getSnapshot, textToNumbers, saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
+        api, getSnapshot, textToNumbers: () => runUndoGrouped(() => textToNumbers()), saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
-        charts: () => (chartsRef.current[activeKeyRef.current] ?? []).map((c: any) => ({ title: c.title })),
+        charts: () => (chartsRef.current[activeKeyRef.current] ?? []).map((c: any) => ({ id: c.id, title: c.title })),
         pages: () => (pagesRef.current[activeKeyRef.current] ?? []).map((p: any) => ({ title: p.title })),
         agentRun: (name: string, args: any) => runAgentToolRef.current ? runAgentToolRef.current(name, args) : Promise.reject(new Error("工具层未就绪")),
         runTask: (id: string, params: any) => runTaskRef.current ? runTaskRef.current(id, params) : Promise.reject(new Error("任务层未就绪")),
@@ -3135,6 +3813,51 @@ export default function App() {
     }, 15000);
     return () => clearInterval(t);
   }, [doSave, getSnapshot]);
+
+  /* 桌面端：关闭窗口 / 退出应用前处理未保存内容（Rust 侧拦截后发 sheetx://close-requested） */
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const [{ listen }, { invoke }] = await Promise.all([
+          import("@tauri-apps/api/event"),
+          import("@tauri-apps/api/core"),
+        ]);
+        unlisten = await listen("sheetx://close-requested", async () => {
+          // 先把表格引擎里的当前内容存回文档快照，避免只留在内存里
+          await captureActive();
+          const dirtyDocs = docsRef.current.filter((d) => !!d.dirty);
+          if (dirtyDocs.length) {
+            const save = window.confirm(
+              `有 ${dirtyDocs.length} 个文件有未保存的修改。\n\n点「确定」先保存再关闭；点「取消」选择是否直接放弃。`
+            );
+            if (save) {
+              for (const d of dirtyDocs) {
+                if (d.key !== activeKeyRef.current) {
+                  const fresh = await ensureDocLoaded(d.key);
+                  if (!fresh) return; // 快照取不回来：保持窗口打开，避免丢数据
+                  applyDoc(fresh);
+                }
+                await doSave(false);
+                if (docsRef.current.find((x) => x.key === d.key)?.dirty) return; // 保存取消/失败：不关窗
+              }
+            } else if (!window.confirm(`不保存直接关闭？${dirtyDocs.length} 个文件里未保存的修改将丢失。`)) {
+              return; // 用户取消：窗口保持打开
+            }
+          }
+          // 已保存或用户确认放弃：让 Rust 真正销毁窗口 / 退出应用（窗口会在命令执行中销毁，吞掉错误）
+          await invoke("sheetx_confirm_close").catch(() => {});
+        });
+        if (disposed) { unlisten?.(); return; }
+        // 监听成功后才注册关闭前检查；注册失败时保持旧行为
+        await invoke("sheetx_close_guard", { armed: true });
+      } catch { /* 非桌面环境或接口不可用时保持旧行为 */ }
+    })();
+    return () => { disposed = true; unlisten?.(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* 剪贴板兜底：Univer 在 iframe/无权限环境下 navigator.clipboard 不可用，
      这里用 copy/cut/paste 事件里的 clipboardData 直接读写（用户手势内一定可用） */
@@ -3274,8 +3997,9 @@ export default function App() {
               raw = editBufferRef.current;
             }
           } catch { /* ignore */ }
-          const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, () =>
-            Array.from({ length: ir.endColumn - ir.startColumn + 1 }, () => raw));
+          const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, (_, ri) =>
+            Array.from({ length: ir.endColumn - ir.startColumn + 1 }, (_, ci) =>
+              typeof raw === "string" && raw.startsWith("=") ? shiftFormula(raw, ri, ci) : raw));
           if (typeof raw === "string" && raw.startsWith("=")) {
             r.setFormulas?.(values);
           } else {
@@ -3321,14 +4045,16 @@ export default function App() {
           const width = ir.endColumn - ir.startColumn + 1;
           const topVals = sheet.getRange(ir.startRow, ir.startColumn, 1, width).getValues()[0];
           const topFormulas = sheet.getRange(ir.startRow, ir.startColumn, 1, width).getFormulas?.()[0] ?? [];
-          for (let i = 1; i <= ir.endRow - ir.startRow; i++) {
-            for (let ci = 0; ci < width; ci++) {
-              const target = sheet.getRange(ir.startRow + i, ir.startColumn + ci);
-              const f = topFormulas[ci];
-              if (typeof f === "string" && f.startsWith("=")) target.setFormula(shiftFormula(f, i, 0));
-              else target.setValue(topVals[ci] ?? null);
+          runUndoGrouped(() => {
+            for (let i = 1; i <= ir.endRow - ir.startRow; i++) {
+              for (let ci = 0; ci < width; ci++) {
+                const target = sheet.getRange(ir.startRow + i, ir.startColumn + ci);
+                const f = topFormulas[ci];
+                if (typeof f === "string" && f.startsWith("=")) target.setFormula(shiftFormula(f, i, 0));
+                else target.setValue(topVals[ci] ?? null);
+              }
             }
-          }
+          });
           dirtyRef.current = true; setDirty(true); setStatus("未保存");
           showToast("已向下填充（公式按相对引用平移）");
         } catch { /* ignore */ }
@@ -3353,6 +4079,7 @@ export default function App() {
     try {
       const api = getAPI() as any;
       api.setTheme?.(uiPrefs.theme === "dark" ? darkBlueTheme : defaultTheme);
+      applyCanvasTextTone(uiPrefs.theme === "dark");
     } catch { /* Univer 尚未初始化 */ }
   }, [uiPrefs.theme]);
 
@@ -3437,11 +4164,25 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); doSave(); }
       if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); onOpenRef.current?.(); }
       if ((e.metaKey || e.ctrlKey) && (e.key === "n" || e.key === "N")) { e.preventDefault(); onNewRef.current?.(); }
+      if ((e.metaKey || e.ctrlKey) && (e.key === "f" || e.key === "F")) {
+        // 拦掉浏览器自带的查找，打开应用内查找
+        e.preventDefault();
+        setSearchActive(false);
+        setShowSearch(true);
+      }
+      if ((e.metaKey || e.ctrlKey) && (e.key === "j" || e.key === "J")) {
+        // 打开智能侧栏（不进入语音模式）
+        e.preventDefault();
+        setShowVoice(false);
+        logFeature(showAgent ? "ai.close" : "ai.open");
+        setShowAgent((v) => !v);
+        setShowMeta(false);
+      }
       if (e.key === "Escape" && painterOn) { setPainterOn(false); painterRef.current = null; showToast("已取消格式刷"); }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [doSave, painterOn]);
+  }, [doSave, painterOn, showAgent]);
 
   useEffect(() => {
     document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · 简表 SheetX`;
@@ -3491,12 +4232,23 @@ export default function App() {
       if (!files?.length) return;
       await beginOpening("正在读取拖入的文件…");
       try {
-        const r = await openDroppedFiles(files);
-        if (!r) { showToast("只支持 .xlsx / .csv 文件"); return; }
-        await addDoc(r.snapshot, r.name, r.ref);
-        await addRecent(r.name, r.ref);
+        const list = await openDroppedFilesAll(files);
+        if (!list.length) { showToast("只支持 .xlsx / .csv 文件"); return; }
+        let opened = 0;
+        for (const r of list) {
+          if (r.error) { showToast(`打开失败：${r.name}：${r.error}`); continue; }
+          // 拖入的文件没有路径/句柄：用 File 的大小和修改时间给页面归属一个身份，重开同一文件才能找回页面
+          if (!r.ref.stamp) {
+            const f = Array.from(files).find((x) => x.name === r.name);
+            if (f) r.ref.stamp = { mtime: f.lastModified, size: f.size };
+          }
+          await addDoc(r.snapshot, r.name, r.ref);
+          await addRecent(r.name, r.ref);
+          opened += 1;
+        }
         refreshRecents();
-        showToast(`已打开 ${r.name}（首次保存需选择位置）`);
+        if (list.length === 1 && opened === 1) showToast(`已打开 ${list[0].name}（首次保存需选择位置）`);
+        else if (opened > 0) showToast(`已打开 ${opened} 个文件（首次保存需选择位置）`);
       } catch (e: any) {
         showToast("打开失败：" + (e?.message ?? e));
       } finally {
@@ -3533,6 +4285,7 @@ export default function App() {
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc || saveLocksRef.current.has(key)) return;
     if (doc.sparse) { showToast("稀疏模式暂不支持另存为，请用 ⌘S 写回原文件"); return; }
+    const oldIdentity = docIdentityRef.current.get(key) ?? null;
     saveLocksRef.current.add(key);
     try {
       const snap = await getSnapshot();
@@ -3546,6 +4299,8 @@ export default function App() {
         patchDoc(key, preservePivot
           ? { name: r.name, ref: r.ref, dirty: false, snapshot: snapForSave }
           : { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+        // 文件换成了另一个：页面要跟着走到新文件的身份上，否则以后打开另存为的文件找不到页面
+        void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
           if (!preservePivot) setPivotNotice(null);
           nameRef.current = r.name;
@@ -3656,12 +4411,16 @@ export default function App() {
         style: { type: "object", description: "bold/italic/underline/fontSize/color/bg/align/valign/wrap" },
       },
       preview: (p, c) => {
-        const t = resolveTarget(p, c);
+        const wbPv = c.getAPI()?.getActiveWorkbook?.();
+        const shPv = p.sheet ? wbPv?.getSheetByName?.(String(p.sheet)) : wbPv?.getActiveSheet?.();
+        const t = resolveTarget({ ...p, range: p.range ? expandWholeRange(String(p.range), shPv) : p.range }, c);
         const names = Object.keys(p.style ?? {}).join("、");
         return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: `设置 ${targetA1(t)}：${names}`, affectedCells: targetCells(t) };
       },
       run: (p) => {
-        const t = resolveTarget(p, ctx());
+        const wbFmt = ctx().getAPI()?.getActiveWorkbook?.();
+        const shFmt = p.sheet ? wbFmt?.getSheetByName?.(String(p.sheet)) : wbFmt?.getActiveSheet?.();
+        const t = resolveTarget({ ...p, range: p.range ? expandWholeRange(String(p.range), shFmt) : p.range }, ctx());
         const rows = t.bounds.r2 - t.bounds.r1 + 1;
         const cols = t.bounds.c2 - t.bounds.c1 + 1;
         const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols);
@@ -3670,8 +4429,8 @@ export default function App() {
         if (typeof s.italic === "boolean") r.setFontStyle?.(s.italic ? "italic" : "normal");
         if (typeof s.underline === "boolean") r.setFontLine?.(s.underline ? "underline" : "none");
         if (s.fontSize) r.setFontSize?.(Number(s.fontSize));
-        if (s.color) r.setFontColor?.(String(s.color));
-        if (s.bg) r.setBackgroundColor?.(String(s.bg));
+        if (s.color) r.setFontColor?.(requireColor(s.color, "color"));
+        if (s.bg) r.setBackgroundColor?.(requireColor(s.bg, "bg"));
         if (s.align) r.setHorizontalAlignment?.(String(s.align));
         if (s.valign) r.setVerticalAlignment?.(String(s.valign));
         if (typeof s.wrap === "boolean") r.setWrap?.(s.wrap);
@@ -3743,7 +4502,7 @@ export default function App() {
     registerCommand({
       id: "data.text2num", title: "文本转数值", category: "data", risk: "write",
       run: () => {
-        const { changed } = cmdFxRef.current.textToNumbers();
+        const { changed } = runUndoGrouped(() => cmdFxRef.current.textToNumbers());
         if (changed > 0) { ctx().markDirty(); metaCtx(); }
         return { ok: changed > 0, message: changed > 0 ? `已转换 ${changed} 个文本为数值` : "没有可转换的文本数字" };
       },
@@ -3774,9 +4533,7 @@ export default function App() {
       run: (p) => {
         const wb = ctx().getAPI().getActiveWorkbook?.();
         if (!wb) throw new Error("没有打开的工作簿");
-        const name = String(p.name ?? "").trim();
-        if (!name) throw new Error("工作表名不能为空");
-        if (wb.getSheetByName?.(name)) throw new Error(`工作表「${name}」已存在`);
+        const name = validateSheetName(p.name, (wb.getSheets?.() ?? []).map((s: any) => String(s.getSheetName?.() ?? "")));
         const sh = wb.create(name, Math.max(20, Number(p.rows ?? 200)), Math.max(2, Number(p.cols ?? 26)));
         wb.setActiveSheet?.(sh);
         ctx().markDirty(); metaCtx();
@@ -3866,8 +4623,17 @@ export default function App() {
     if (!wb) throw new Error("没有打开的工作簿");
     const sheetByName = (n?: string) => n ? wb.getSheetByName?.(n) : wb.getActiveSheet?.();
     const raw = (c: any) => c && typeof c === "object" ? (c.v ?? null) : (c ?? null);
-    const mark = () => { dirtyRef.current = true; setDirty(true); setStatus("未保存"); };
+    const mark = () => { pagesOnlyDirtyRef.current.delete(activeKeyRef.current); dirtyRef.current = true; setDirty(true); setStatus("未保存"); };
     const cctx = () => cmdCtxRef.current as CommandCtx;
+    // 整列/整行写法（C:C、A:B、3:5）先展开到已用区域内，再交给区域解析
+    if (args && typeof args === "object") {
+      const targetSheet = sheetByName(args.sheet);
+      if (targetSheet) {
+        if (typeof args.range === "string") args = { ...args, range: expandWholeRange(args.range, targetSheet) };
+        if (typeof args.source === "string") args = { ...args, source: expandWholeRange(args.source, targetSheet) };
+        if (typeof args.target === "string") args = { ...args, target: expandWholeRange(args.target, targetSheet) };
+      }
+    }
     // 旧工具名 → 新域工具（保持兼容，模型只看到新工具）
     const a1Of = (a: any) => {
       const r0 = Number(a.startRow ?? 0), c0 = Number(a.startCol ?? 0);
@@ -3928,10 +4694,9 @@ export default function App() {
     }
     if (name === "sheet_op") {
       const action = String(args.action ?? "");
+      const sheetNames = () => (wb.getSheets?.() ?? []).map((s: any) => String(s.getSheetName?.() ?? ""));
       if (action === "create") {
-        const nm = String(args.name ?? "").trim();
-        if (!nm) throw new Error("需要工作表名");
-        if (wb.getSheetByName?.(nm)) throw new Error(`工作表「${nm}」已存在`);
+        const nm = validateSheetName(args.name, sheetNames());
         const sh = wb.create(nm, Math.max(20, Number(args.rows ?? 200)), Math.max(2, Number(args.cols ?? 26)));
         wb.setActiveSheet?.(sh); mark(); invalidateMeta();
         return { created: nm };
@@ -3947,11 +4712,10 @@ export default function App() {
       }
       if (action === "rename") {
         const from = String(args.from ?? "").trim();
-        const to = String(args.to ?? "").trim();
-        if (!from || !to) throw new Error("需要 from 和 to");
+        if (!from) throw new Error("需要 from 和 to");
         const sh = wb.getSheetByName?.(from);
         if (!sh) throw new Error(`找不到工作表「${from}」`);
-        if (wb.getSheetByName?.(to)) throw new Error(`工作表「${to}」已存在`);
+        const to = validateSheetName(args.to, sheetNames(), from);
         try { (sh as any).setSheetName?.(to); } catch { /* ignore */ }
         if (!wb.getSheetByName?.(to)) { try { (sh as any).setName?.(to); } catch { /* ignore */ } }
         if (!wb.getSheetByName?.(to)) throw new Error("当前版本不支持重命名工作表");
@@ -4023,7 +4787,9 @@ export default function App() {
         else if (action === "hide-cols") sh0.hideColumns?.(index, count);
         else sh0.showColumns?.(index, count);
         mark(); invalidateMeta();
-        return { action, index, count };
+        // 删行/删列是单条命令，一步撤销；把它标出来，工具消息上才有撤销按钮
+        const undoable = action === "delete-rows" || action === "delete-cols";
+        return { action, index, count, ...(undoable ? { undoable: true } : {}) };
       }
       if (action === "write") {
         const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
@@ -4070,22 +4836,24 @@ export default function App() {
         const hAlign = from.getHorizontalAlignment?.();
         const vAlign = from.getVerticalAlignment?.();
         const hex = (c: any) => (c?.rgb ? "#" + String(c.rgb).replace(/^#/, "").slice(-6) : null);
-        for (let r = trg.row; r < trg.row + trg.rows; r++) {
-          for (let c = trg.col; c < trg.col + trg.cols; c++) {
-            const cell = t.sheet.getRange(r, c, 1, 1);
-            cell.setFontWeight?.(cs.bold ? "bold" : "normal");
-            cell.setFontStyle?.(cs.italic ? "italic" : "normal");
-            cell.setFontLine?.(cs.underline ? "underline" : "none");
-            if (cs.fontSize) cell.setFontSize?.(cs.fontSize);
-            cell.setFontColor?.(hex(cs.color));
-            cell.setBackgroundColor?.(hex(cs.background));
-            if (hAlign === "left" || hAlign === "center" || hAlign === "right") cell.setHorizontalAlignment?.(hAlign);
-            if (vAlign === "top" || vAlign === "middle" || vAlign === "bottom") cell.setVerticalAlignment?.(vAlign);
-            cell.setWrap?.(!!cs.wrap);
+        runUndoGrouped(() => {
+          for (let r = trg.row; r < trg.row + trg.rows; r++) {
+            for (let c = trg.col; c < trg.col + trg.cols; c++) {
+              const cell = t.sheet.getRange(r, c, 1, 1);
+              cell.setFontWeight?.(cs.bold ? "bold" : "normal");
+              cell.setFontStyle?.(cs.italic ? "italic" : "normal");
+              cell.setFontLine?.(cs.underline ? "underline" : "none");
+              if (cs.fontSize) cell.setFontSize?.(cs.fontSize);
+              cell.setFontColor?.(hex(cs.color));
+              cell.setBackgroundColor?.(hex(cs.background));
+              if (hAlign === "left" || hAlign === "center" || hAlign === "right") cell.setHorizontalAlignment?.(hAlign);
+              if (vAlign === "top" || vAlign === "middle" || vAlign === "bottom") cell.setVerticalAlignment?.(vAlign);
+              cell.setWrap?.(!!cs.wrap);
+            }
           }
-        }
+        });
         mark(); invalidateMeta();
-        return { painted: true, source: String(src), target: String(tgt) };
+        return { painted: true, source: String(src), target: String(tgt), undoable: true };
       }
       if (action === "beautify") {
         t.sheet.setActiveRange?.(t.sheet.getRange(t.bounds.r1, t.bounds.c1, 1, cols));
@@ -4117,8 +4885,9 @@ export default function App() {
         if (typeof st.italic === "boolean") r.setFontStyle?.(st.italic ? "italic" : "normal");
         if (typeof st.underline === "boolean") r.setFontLine?.(st.underline ? "underline" : "none");
         if (st.fontSize) r.setFontSize?.(Number(st.fontSize));
-        if (st.color) r.setFontColor?.(String(st.color));
-        if (st.bg) r.setBackgroundColor?.(String(st.bg));
+        // 颜色先归一化：模型常给 "red"、"light blue" 这类名字，直接写会得到非法色值
+        if (st.color) r.setFontColor?.(requireColor(st.color, "color"));
+        if (st.bg) r.setBackgroundColor?.(requireColor(st.bg, "bg"));
         if (st.align) r.setHorizontalAlignment?.(String(st.align));
         if (st.valign) r.setVerticalAlignment?.(String(st.valign));
         if (typeof st.wrap === "boolean") r.setWrap?.(st.wrap);
@@ -4203,11 +4972,17 @@ export default function App() {
             if (seen0.has(key)) dupRows.push(i);
             else seen0.set(key, i);
           });
-          for (const i of dupRows.sort((a, b) => b - a)) sh0.deleteRows?.(ir0.startRow + i, 1);
+          // 多个重复行合并成一个撤销步：否则删 2 行要按 2 次 ⌘Z，中途还是半删状态
+          // （上千行时不合并：合并本身要让撤销栈反复搬数组，反而拖慢删除）
+          const delRows = () => {
+            for (const i of dupRows.sort((a, b) => b - a)) sh0.deleteRows?.(ir0.startRow + i, 1);
+          };
+          if (dupRows.length <= 1000) runUndoGrouped(delRows);
+          else delRows();
           mark(); invalidateMeta();
-          return { removed: dupRows.length, rows: vals0.length };
+          return { removed: dupRows.length, rows: vals0.length, undoable: dupRows.length > 0 && dupRows.length <= 1000 };
         }
-        const res = markDuplicates();
+        const res = runUndoGrouped(markDuplicates);
         if (!res) throw new Error("标记重复失败：请先选中区域");
         mark(); invalidateMeta();
         return res;
@@ -4245,14 +5020,18 @@ export default function App() {
         const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
         const rows = Math.min(t.bounds.r2 - t.bounds.r1 + 1, 200);
         const cols = Math.min(t.bounds.c2 - t.bounds.c1 + 1, 100);
-        const vals = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).getValues?.() ?? [];
+        const area = t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols);
+        const vals = area.getValues?.() ?? [];
+        const shown = area.getDisplayValues?.() ?? [];
         const hits: any[] = [];
         for (let ri = 0; ri < vals.length; ri++) {
           for (let ci = 0; ci < (vals[ri]?.length ?? 0); ci++) {
             const cell = vals[ri][ci];
             const v = cell && typeof cell === "object" ? (cell as any).v : cell;
             if (v === null || v === undefined || String(v).trim() === "") continue;
-            if (String(v).includes(q)) {
+            const disp = shown[ri]?.[ci];
+            // 原始值与显示值都匹配（12.50%、2024-01-01、1,234,567.50）
+            if (String(v).includes(q) || (disp !== undefined && disp !== null && String(disp).includes(q))) {
               hits.push({ cell: `${colLetter(t.bounds.c1 + ci)}${t.bounds.r1 + ri + 1}`, value: String(v).slice(0, 60) });
               if (hits.length >= 50) break;
             }
@@ -4272,7 +5051,7 @@ export default function App() {
         return { sheet: res.sheetName, columns: res.columns, range: res.range };
       }
       if (action === "text2num") {
-        const { changed } = cmdFxRef.current.textToNumbers();
+        const { changed } = runUndoGrouped(() => cmdFxRef.current.textToNumbers());
         if (changed > 0) { mark(); invalidateMeta(); }
         return { changed, message: changed > 0 ? `已转换 ${changed} 个` : "没有可转换的文本数字" };
       }
@@ -4500,23 +5279,9 @@ export default function App() {
     if (name === "capture_page") {
       const iframe = document.querySelector(".page-overlay iframe") as HTMLIFrameElement | null;
       if (!iframe?.contentWindow) throw new Error("当前没有打开的页面");
-      let captureNote = "";
-      const raw = await new Promise<string>((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-          window.removeEventListener("message", onMsg);
-          reject(new Error("页面截图超时（页面可能没有响应）"));
-        }, 10000);
-        const onMsg = (e: MessageEvent) => {
-          const d: any = e.data || {};
-          if (d.type !== "sheetx:capture-result") return;
-          window.clearTimeout(timer);
-          window.removeEventListener("message", onMsg);
-          if (!d.ok || !d.image) reject(new Error(d.error || "页面没有可截取的内容"));
-          else { captureNote = String(d.note || ""); resolve(String(d.image)); }
-        };
-        window.addEventListener("message", onMsg);
-        iframe.contentWindow?.postMessage({ type: "sheetx:capture" }, "*");
-      });
+      // 页面在沙箱里不能自己截图：PageOverlay 先让页面把 DOM 序列化，再在宿主里用禁用脚本的隐藏同源 iframe 截图，
+      // 并且只接受来源为这个页面 iframe 的消息回复。
+      const raw = await capturePageToPng(iframe);
       const image = await new Promise<string>((resolve, reject) => {
         const im = new Image();
         im.onload = () => {
@@ -4535,7 +5300,7 @@ export default function App() {
       });
       const list = pagesRef.current[activeKey] ?? [];
       const page = activePageId ? list.find((p) => p.id === activePageId) : null;
-      return { image, pageTitle: page?.title ?? null, note: captureNote || "页面截图已附加" };
+      return { image, pageTitle: page?.title ?? null };
     }
     if (name === "read_page_image") {
       const list = pagesRef.current[activeKey] ?? [];
@@ -4564,41 +5329,67 @@ export default function App() {
     }
     if (name === "screenshot") {
       const target = String(args.target ?? "viewport");
-      const pick = (list: HTMLCanvasElement[]) => list.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
-      const chartCanvas = () => pick(Array.from(document.querySelectorAll(".chart-overlay canvas")) as HTMLCanvasElement[]);
-      const viewportCanvas = () => {
-        const container = document.getElementById("univer-container");
-        return container ? pick(Array.from(container.querySelectorAll("canvas")) as HTMLCanvasElement[]) : null;
+      const container = document.getElementById("univer-container");
+      if (!container) throw new Error("没有可截图的内容");
+      const visible = (r: DOMRect) => r.width > 2 && r.height > 2;
+      // Univer 把网格、文字、选区分层画在多张透明画布上；必须按叠放顺序合成到白底，
+      // 只取面积最大的一张再直接导出 JPEG 会得到一张几乎全黑的图（透明变黑）。
+      const layersOf = (root: ParentNode) => Array.from(root.querySelectorAll("canvas"))
+        .map((cv) => ({ cv: cv as HTMLCanvasElement, r: cv.getBoundingClientRect() }))
+        .filter((x) => visible(x.r));
+      const chartBoxes = () => Array.from(document.querySelectorAll(".chart-layer .chart-box"))
+        .filter((el) => visible(el.getBoundingClientRect())) as HTMLElement[];
+      const compose = (region: { left: number; top: number; width: number; height: number }, boxes: HTMLElement[]) => {
+        const scale = Math.max(0.5, Math.min(2, window.devicePixelRatio || 1, 1280 / Math.max(1, region.width)));
+        const w = Math.max(1, Math.round(region.width * scale));
+        const h = Math.max(1, Math.round(region.height * scale));
+        const off = document.createElement("canvas");
+        off.width = w; off.height = h;
+        const g = off.getContext("2d");
+        if (!g) throw new Error("无法创建截图画布");
+        g.fillStyle = "#ffffff";
+        g.fillRect(0, 0, w, h);
+        g.setTransform(scale, 0, 0, scale, -region.left * scale, -region.top * scale);
+        for (const { cv, r } of layersOf(container)) g.drawImage(cv, r.left, r.top, r.width, r.height);
+        const dark = document.documentElement.dataset.theme === "dark";
+        for (const box of boxes) {
+          const br = box.getBoundingClientRect();
+          g.fillStyle = dark ? "#1f2329" : "#ffffff";
+          g.fillRect(br.left, br.top, br.width, br.height);
+        }
+        for (const box of boxes) {
+          for (const { cv, r } of layersOf(box)) g.drawImage(cv, r.left, r.top, r.width, r.height);
+        }
+        return off;
       };
-      let canvas: HTMLCanvasElement | null = null;
       let actual = target;
       let note = "";
+      let boxes = chartBoxes();
       if (target === "chart") {
-        canvas = chartCanvas();
-        if (!canvas) {
+        if (!boxes.length) {
           await new Promise((r) => setTimeout(r, 600));
-          canvas = chartCanvas();
+          boxes = chartBoxes();
         }
-        if (!canvas) {
-          canvas = viewportCanvas();
+        if (!boxes.length) {
           actual = "viewport";
           note = "当前没有图表，已改截表格视口；需要看图表请先创建。";
         }
-      } else {
-        canvas = viewportCanvas();
       }
-      if (!canvas) throw new Error("没有可截图的内容");
-      const maxW = 1280;
-      const scale = Math.min(1, maxW / Math.max(1, canvas.width));
-      const w = Math.max(1, Math.round(canvas.width * scale));
-      const h = Math.max(1, Math.round(canvas.height * scale));
-      const off = document.createElement("canvas");
-      off.width = w; off.height = h;
-      const g = off.getContext("2d");
-      if (!g) throw new Error("无法创建截图画布");
-      g.drawImage(canvas, 0, 0, w, h);
+      const cr = container.getBoundingClientRect();
+      let region = { left: cr.left, top: cr.top, width: Math.max(1, cr.width), height: Math.max(1, cr.height) };
+      if (actual === "chart") {
+        const rects = boxes.map((b) => b.getBoundingClientRect());
+        const left = Math.min(...rects.map((r) => r.left)) - 12;
+        const top = Math.min(...rects.map((r) => r.top)) - 12;
+        const right = Math.max(...rects.map((r) => r.right)) + 12;
+        const bottom = Math.max(...rects.map((r) => r.bottom)) + 12;
+        // 图表框 + 它下方的表格区域（图表在画布上单独一层，只截图表会丢掉上下文）
+        region = { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+        note = note || "已截取图表（含表格背景）";
+      }
+      const off = compose(region, actual === "chart" ? boxes : chartBoxes());
       const image = off.toDataURL("image/jpeg", 0.72);
-      return { image, width: w, height: h, target: actual, ...(note ? { note } : {}), purpose: String(args.purpose ?? "").slice(0, 200) };
+      return { image, width: off.width, height: off.height, target: actual, ...(note ? { note } : {}), purpose: String(args.purpose ?? "").slice(0, 200) };
     }
     if (name === "formula_op") {
       const action = String(args.action ?? "");
@@ -4612,33 +5403,62 @@ export default function App() {
         const formula = String(args.formula ?? "").trim();
         if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
         const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
-        const lastRow = Number(sh.getLastRow?.() ?? 0);
-        let r = Math.max(0, lastRow + 2);
-        let c = 0;
-        for (let i = 0; i < 20; i++) {
-          const v = sh.getRange(r, c, 1, 1).getValue?.();
-          if (v === null || v === undefined || String(v).trim() === "") break;
-          c += 1;
-        }
-        const cell = sh.getRange(r, c, 1, 1);
-        const wasDirty = dirtyRef.current;
-        try {
-          cell.setFormula(formula);
-          let value: any = null;
-          let display: any = null;
-          for (let i = 0; i < 20; i++) {
-            await new Promise((res) => setTimeout(res, 60));
-            const raw = cell.getValue?.();
-            const disp = cell.getDisplayValue?.();
-            const text = disp === null || disp === undefined ? "" : String(disp).trim();
-            if (text !== "" && text !== "#VALUE!" && text !== "#NAME?") { value = raw; display = disp; break; }
-            if (text.startsWith("#")) { value = text; display = text; break; }
+        const unitId = String(wb.getId?.() ?? "");
+        const sheetId = String(sh.getSheetId?.() ?? "");
+        const used = (() => { try { return sh.getDataRange?.()?.getRange?.() ?? null; } catch { return null; } })();
+        // 临时位置放在已用区域右下方；不能落在公式可能引用的整列/整行里（原来的 A 列数据下方会被 A:A 引用到自己）
+        const maxRow = Math.max(0, Number(sh.getMaxRows?.() ?? 0) - 1);
+        const maxCol = Math.max(0, Number(sh.getMaxColumns?.() ?? 0) - 1);
+        const row = Math.min(maxRow, Math.max(0, Number(used?.endRow ?? 0) + 5));
+        const col = Math.min(maxCol, Math.max(0, Number(used?.endColumn ?? 0) + 5));
+        // 临时格求值（写在撤销分组里，读完立刻清掉）：用于取“写进单元格后看到的显示值”
+        const scratchEval = async () => {
+          const cell = sh.getRange(row, col, 1, 1);
+          const wasDirty = dirtyRef.current;
+          try {
+            return await runUndoGroupedAsync(async () => {
+              try {
+                cell.setFormula(formula);
+                let value: any = null;
+                let display: any = null;
+                for (let i = 0; i < 20; i++) {
+                  await new Promise((res) => setTimeout(res, 60));
+                  const raw = cell.getValue?.();
+                  const disp = cell.getDisplayValue?.();
+                  const text = disp === null || disp === undefined ? "" : String(disp).trim();
+                  if (text !== "" && text !== "#VALUE!" && text !== "#NAME?") { value = raw; display = disp; break; }
+                  if (text.startsWith("#")) { value = text; display = text; break; }
+                }
+                return { formula, cell: `${colLetter(col)}${row + 1}`, value, display };
+              } finally {
+                // 清理必须和写入同在一个撤销分组里，否则会多出一步撤销
+                try { cell.setValues([[null]]); } catch { /* ignore */ }
+              }
+            });
+          } finally {
+            if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus("就绪"); }
           }
-          return { formula, cell: `${colLetter(c)}${r + 1}`, value, display };
-        } finally {
-          try { cell.setValues([[null]]); } catch { /* ignore */ }
-          if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus("就绪"); }
+        };
+        // 首选不落单元格的批量求值：不写临时格，也就不占撤销步
+        const engine = (getAPI() as any).getFormula?.();
+        if (engine?.executeFormulas && unitId && sheetId) {
+          try {
+            const res = await engine.executeFormulas({ [unitId]: { [sheetId]: { [row]: { [col]: [formula] } } } }, 15000);
+            const item = res?.[unitId]?.[sheetId]?.[row]?.[col]?.[0];
+            const value = item ? (item.value ?? null) : null;
+            // 引用了带日期/百分比/千分位等格式的单元格时，单元格里的显示值和原始数字不同：
+            // 用临时格取一次显示值（引擎的数值仍然作为 value 返回）
+            if (typeof value === "number" && formulaRefHasFormat(formula, sh, wb)) {
+              try {
+                const scr = await scratchEval();
+                return { formula, cell: null, value, display: scr.display };
+              } catch { /* 取显示值失败就退回数字 */ }
+            }
+            return { formula, cell: null, value, display: value };
+          } catch { /* 求值引擎不可用时退回临时格 */ }
         }
+        const scr = await scratchEval();
+        return { formula, cell: scr.cell, value: scr.value, display: scr.display };
       }
       if (action === "write") {
         const formula = String(args.formula ?? "").trim();
@@ -4646,12 +5466,14 @@ export default function App() {
         const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
         const rows = t.bounds.r2 - t.bounds.r1 + 1;
         const cols = t.bounds.c2 - t.bounds.c1 + 1;
+        // 往多格区域写同一条公式时按位置逐格平移相对引用（与 Excel 拖拽填充一致）
         const vals = Array.isArray(args.values) && args.values.length
           ? args.values
-          : Array.from({ length: rows }, () => Array(cols).fill(formula));
+          : Array.from({ length: rows }, (_, ri) =>
+              Array.from({ length: cols }, (_, ci) => shiftFormula(formula, ri, ci)));
         t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setFormulas?.(vals);
         mark(); invalidateMeta();
-        return { written: rows * cols, formula };
+        return { written: rows * cols, formula, range: targetA1(t) };
       }
       throw new Error(`暂不支持公式操作：${action}`);
     }
@@ -4711,10 +5533,36 @@ export default function App() {
     }
     if (name === "read_range") {
       const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
-      const rows = Math.max(1, Math.min(5000, Number(args.rows ?? 1)));
-      const cols = Math.max(1, Math.min(500, Number(args.cols ?? 1)));
-      const vals = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).getValues?.() ?? [];
-      return { values: vals.map((r: any[]) => r.map(raw)), formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)) };
+      let startRow = Math.max(0, Number(args.startRow ?? 0));
+      let startCol = Math.max(0, Number(args.startCol ?? 0));
+      let rows = Math.max(1, Math.min(5000, Number(args.rows ?? 1)));
+      let cols = Math.max(1, Math.min(500, Number(args.cols ?? 1)));
+      let note: string | undefined;
+      // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）
+      if (!aiPrefs.allowWholeSheet) {
+        const sel = sh.getSelection?.()?.getActiveRangeList?.()?.getRanges?.() ?? [];
+        const active = sel.length ? sel[0] : sh.getSelection?.()?.getActiveRange?.();
+        const ir = active?.getRange?.();
+        if (ir) {
+          const r1 = Number(ir.startRow), c1 = Number(ir.startColumn), r2 = Number(ir.endRow), c2 = Number(ir.endColumn);
+          const il = Math.max(startRow, r1), it = Math.max(startCol, c1);
+          const irr = Math.min(startRow + rows - 1, r2), ic = Math.min(startCol + cols - 1, c2);
+          const selText = irr >= il && ic >= it ? `${colLetter(il)}${il + 1}:${colLetter(ic)}${irr + 1}` : `${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}`;
+          if (il > irr || it > ic) {
+            throw new Error(`设置「允许读取整表」已关闭，只能读取当前选区 ${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}；要读其它区域请先选中它，或在 设置→智能 里打开该开关`);
+          }
+          const changed = il !== startRow || it !== startCol || irr !== startRow + rows - 1 || ic !== startCol + cols - 1;
+          startRow = il; startCol = it; rows = irr - il + 1; cols = ic - it + 1;
+          if (changed) note = `设置「允许读取整表」已关闭，读取范围限制在当前选区 ${selText}`;
+        }
+      }
+      const vals = sh.getRange(startRow, startCol, rows, cols).getValues?.() ?? [];
+      return {
+        values: vals.map((r: any[]) => r.map(raw)),
+        formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)),
+        range: `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`,
+        ...(note ? { clamped: true, note } : {}),
+      };
     }
     if (name === "list_formulas") {
       const q = String(args.query ?? "").trim().toUpperCase();
@@ -4786,11 +5634,10 @@ export default function App() {
     }
     if (name === "rename_sheet") {
       const from = String(args.from ?? "").trim();
-      const to = String(args.to ?? "").trim();
-      if (!from || !to) throw new Error("需要 from 和 to");
+      if (!from) throw new Error("需要 from 和 to");
       const sh = wb.getSheetByName?.(from);
       if (!sh) throw new Error(`找不到工作表「${from}」，现有：${(wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()).join("、")}`);
-      if (wb.getSheetByName?.(to)) throw new Error(`工作表「${to}」已存在`);
+      const to = validateSheetName(args.to, (wb.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? "")), from);
       try { (sh as any).setSheetName?.(to); } catch { /* ignore */ }
       if (!wb.getSheetByName?.(to)) {
         try { (sh as any).setName?.(to); } catch { /* ignore */ }
@@ -5036,6 +5883,53 @@ export default function App() {
   const runTaskRef = useRef<((id: string, p: any) => Promise<any>) | null>(null);
   const runAgentToolRef = useRef<((name: string, args: any) => Promise<any>) | null>(null);
 
+  /** 新图表的锚点：先放数据区右侧；和同一张表上已有图表（含用户拖过的位置）相交时，
+   *  优先往下排，下方放不下再整体往右。避免连续建图时后一张盖住前一张。 */
+  const placeChartAnchor = (sheet: any, base: { col: number; row: number }, width: number, height: number) => {
+    const sid = String(sheet?.getSheetId?.() ?? "");
+    const spanRows = (startRow: number, h: number) => {
+      let rows = 1, acc = 0;
+      while (acc < h && rows < 500) {
+        try { acc += Number(sheet.getRowHeight(startRow + rows - 1) ?? 24); } catch { acc += 24; }
+        rows++;
+      }
+      return Math.max(1, rows - 1);
+    };
+    const spanCols = (startCol: number, w: number) => {
+      let cols = 1, acc = 0;
+      while (acc < w && cols < 200) {
+        try { acc += Number(sheet.getColumnWidth(startCol + cols - 1) ?? 88); } catch { acc += 88; }
+        cols++;
+      }
+      return Math.max(1, cols - 1);
+    };
+    const rects = (chartsRef.current[activeKeyRef.current] ?? [])
+      .filter((c: any) => !c?.sheetId || c.sheetId === sid)
+      .map((c: any) => {
+        const a = c?.anchor;
+        if (!a || !Number.isFinite(Number(a.col)) || !Number.isFinite(Number(a.row))) return null;
+        const c0 = Math.max(0, Number(a.col)), r0 = Math.max(0, Number(a.row));
+        const w = Math.max(120, Number(a.width ?? 420)), h = Math.max(80, Number(a.height ?? 260));
+        return { c0, r0, c1: c0 + spanCols(c0, w) - 1, r1: r0 + spanRows(r0, h) - 1 };
+      })
+      .filter(Boolean) as { c0: number; r0: number; c1: number; r1: number }[];
+    const hitOf = (c0: number, r0: number, c1: number, r1: number) =>
+      rects.find((r) => c0 <= r.c1 && r.c0 <= c1 && r0 <= r.r1 && r.r0 <= r1) ?? null;
+    let col = Math.max(0, base.col), row = Math.max(0, base.row);
+    const maxBottom = Math.max(row + 400, Number(sheet?.getLastRow?.() ?? 0) + 50);
+    for (let i = 0; i < 200; i++) {
+      const c1 = col + spanCols(col, width) - 1;
+      const r1 = row + spanRows(row, height) - 1;
+      const hit = hitOf(col, row, c1, r1);
+      if (!hit) return { col, row, width, height };
+      const below = hit.r1 + 1;
+      if (below + spanRows(below, height) - 1 <= maxBottom) { row = Math.max(row, below); continue; }
+      col = Math.max(col, hit.c1 + 1); // 下方放不下：往右挪
+      row = Math.max(0, base.row);
+    }
+    return { col, row, width, height };
+  };
+
   /** 图表任务：直接构建图表模型并加入当前工作簿（不经过 UI 弹窗） */
   const aiCreateChart = (params: any) => {
     const wb = (getAPI() as any).getActiveWorkbook();
@@ -5043,7 +5937,7 @@ export default function App() {
     const sheet = params.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
     if (!sheet) throw new Error(`找不到工作表「${params.sheet ?? ""}」`);
     const rg = params.range
-      ? parseA1Range(String(params.range))
+      ? parseA1Range(expandWholeRange(String(params.range), sheet))
       : (() => {
           const dr = sheet.getDataRange?.();
           const ir = dr?.getRange?.();
@@ -5052,20 +5946,82 @@ export default function App() {
         })();
     if (!rg) throw new Error("需要 range，例如 A1:C10；或让工作表有数据区");
     if (rg.rows < 2 || rg.cols < 2) throw new Error("图表区域至少 2 行 2 列（第一行表头、第一列分类）");
-    const kind = ["bar", "line", "area", "pie", "doughnut", "scatter", "combo", "heatmap", "bubble"].includes(String(params.kind)) ? String(params.kind) : "bar";
+    const requestedKind = ["bar", "line", "area", "pie", "doughnut", "scatter", "combo", "heatmap", "bubble"].includes(String(params.kind)) ? String(params.kind) : "bar";
+    // 散点图用气泡样式绘制（chartView 里 scatter 会落到柱状图分支）
+    const kind = requestedKind === "scatter" ? "bubble" : requestedKind;
     const grouping = params.stack ? "stacked" : (kind === "line" && params.grouping === "clustered" ? "standard" : (params.grouping ?? "clustered"));
+    // 列引用统一解析：列名、列字母、1 基序号、0 基序号都接受（相对图表区域的第一列）
+    const table = sheet.getRange(rg.row, rg.col, rg.rows, rg.cols).getValues?.() ?? [];
+    const headerCells = table[0] ?? [];
+    const dataCells = table.slice(1);
+    const cellRaw = (v: any) => (v && typeof v === "object" ? v.v : v);
+    const colTitle = (rel: number) => String(cellRaw(headerCells[rel]) ?? "").trim();
+    const colLetters = Array.from({ length: rg.cols }, (_, i) => colLetter(rg.col + i));
+    const colHasNumber = (rel: number) => dataCells.some((row: any[]) => {
+      const v = cellRaw(row?.[rel]);
+      if (typeof v === "number") return Number.isFinite(v);
+      return typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v.replace(/,/g, "")));
+    });
+    const colCandidates = (ref: any): number[] => {
+      if (typeof ref === "number" && Number.isFinite(ref)) {
+        const n = Math.round(ref);
+        // 0 基相对（原有约定）→ 1 基相对 → 0 基绝对列号 → 1 基绝对列号
+        return [n, n - 1, n - rg.col, n - rg.col - 1];
+      }
+      const text = String(ref ?? "").trim();
+      if (!text) return [];
+      const out: number[] = [];
+      const letters = text.match(/^([A-Za-z]{1,3})列?$/);
+      if (letters) {
+        const span = parseColSpan(letters[1]);
+        if (span) out.push(span[0] - rg.col);
+      }
+      const low = text.toLowerCase();
+      for (let i = 0; i < rg.cols; i++) if (colTitle(i).toLowerCase() === low) out.push(i);
+      return out;
+    };
+    const availableCols = () => Array.from({ length: rg.cols }, (_, i) => `${colLetters[i]}${colTitle(i) ? `（${colTitle(i)}）` : ""}`).join("、");
+    const resolveRel = (ref: any, preferNumeric: boolean): number | null => {
+      const inRange = [...new Set(colCandidates(ref))].filter((n) => n >= 0 && n < rg.cols);
+      if (!inRange.length) return null;
+      if (preferNumeric) {
+        const numeric = inRange.find((n) => colHasNumber(n));
+        if (numeric !== undefined) return numeric;
+      }
+      return inRange[0];
+    };
+    const catRaw = params.categoryCol;
+    let categoryCol: number | undefined;
+    if (catRaw !== undefined && catRaw !== null && String(catRaw).trim() !== "") {
+      const rel = resolveRel(catRaw, false);
+      if (rel === null) throw new Error(`无法识别分类列「${catRaw}」：可用列名、列字母或序号；当前区域有 ${availableCols()}`);
+      categoryCol = rel;
+    }
+    const rawVals = params.valueCols === undefined || params.valueCols === null || params.valueCols === ""
+      ? []
+      : (Array.isArray(params.valueCols) ? params.valueCols : [params.valueCols]);
+    let valueCols: number[] | undefined;
+    if (rawVals.length) {
+      const rels = rawVals.map((x: any) => {
+        const rel = resolveRel(x, true);
+        if (rel === null) throw new Error(`无法识别数值列「${x}」：可用列名、列字母或序号；当前区域有 ${availableCols()}`);
+        return rel;
+      }).filter((rel: number) => rel !== categoryCol);
+      if (!rels.length) throw new Error(`指定的数值列就是分类列（${categoryCol !== undefined ? colLetters[categoryCol] : "?"}）：请另选一列，或省略 valueCols 自动选数值列`);
+      valueCols = rels;
+    }
     const model = buildChartModel(sheet, {
       kind: kind as any,
       grouping,
       horizontal: kind === "bar" ? !!params.horizontal : false,
       title: String(params.title || "图表"),
       range: rg,
-      categoryCol: Number(params.categoryCol ?? 0),
-      valueCols: Array.isArray(params.valueCols) && params.valueCols.length ? params.valueCols.map((x: any) => Number(x)) : [1],
+      categoryCol,
+      valueCols,
       aggregate: params.aggregate ?? "sum",
       secondaryAxis: !!params.secondaryAxis,
     } as any);
-    if (!model) throw new Error("没有可用的数值系列（第一列作分类，其余作数值）");
+    if (!model) throw new Error(`没有可用的数值系列：当前区域有 ${availableCols()}；可以指定 valueCols（列名/列字母/序号），或省略让它自动选数值列`);
     model.style = {
       palette: String(params.palette || "office"),
       legend: (params.legend as any) ?? "right",
@@ -5082,14 +6038,15 @@ export default function App() {
     if (params.secondaryAxis) model.secondaryAxis = true;
     model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
     model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
-    model.anchor = { col: Math.max(0, rg.col + rg.cols + 1), row: rg.row, width: 720, height: 420 };
+    model.anchor = placeChartAnchor(sheet, { col: Math.max(0, rg.col + rg.cols + 1), row: rg.row }, 720, 420);
     chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
     setChartVersion((v) => v + 1);
     markUserEdited();
     return {
       id: model.id,
       title: model.title,
-      kind: model.kind,
+      kind: requestedKind,
+      ...(requestedKind === "scatter" ? { note: "散点图按气泡图样式绘制（点大小随数值大小）" } : {}),
       sheet: model.sheetName,
       range: `${colLetter(rg.col)}${rg.row + 1}:${colLetter(rg.col + rg.cols - 1)}${rg.row + rg.rows}`,
       anchor: `${colLetter(model.anchor.col)}${model.anchor.row + 1}`,
@@ -5106,8 +6063,8 @@ export default function App() {
     let row = Number(params.row ?? NaN);
     let col = Number(params.col ?? NaN);
     if (params.range) {
-      const rg = parseA1Range(String(params.range));
-      if (!rg) throw new Error("range 格式应为 A1:H20");
+      const rg = parseA1Range(expandWholeRange(String(params.range), sh));
+      if (!rg) throw new Error("range 格式应为 A1:H20（也支持整列 C:C / 整行 3:5）");
       row = rg.row; col = rg.col;
       try { sh.setActiveRange?.(sh.getRange(rg.row, rg.col, rg.rows, rg.cols)); } catch { /* ignore */ }
     }
@@ -5147,7 +6104,11 @@ export default function App() {
 
   const aiDeleteChart = (id: string) => {
     const list = chartsRef.current[activeKey] ?? [];
-    if (!list.some((c: any) => c.id === id)) throw new Error(`找不到图表「${id}」`);
+    const doomed = list.find((c: any) => c.id === id);
+    if (!doomed) throw new Error(`找不到图表「${id}」`);
+    if (doomed.source === "imported" && doomed.rawPath) {
+      chartRawRef.current[activeKey] = dropImportedChartRaw(chartRawRef.current[activeKey] ?? [], String(doomed.rawPath));
+    }
     chartsRef.current[activeKey] = list.filter((c: any) => c.id !== id);
     setChartVersion((v) => v + 1);
     markUserEdited();
@@ -5203,8 +6164,10 @@ export default function App() {
           }
         }
         if (action === "clear") { clearColorScale(); return { cleared: true }; }
-        colorScale(action === "highGreen" ? "highGreen" : "highRed");
-        return { applied: action === "highGreen" ? "highGreen" : "highRed" };
+        // 只有选区里确实有数值时才会真的改格子；没有就不报 undoable，免得撤销按钮撤掉用户上一步
+        const hasNums = !!(selectionNumeric()?.nums ?? []).some((row: any[]) => (row ?? []).some((v) => typeof v === "number"));
+        runUndoGrouped(() => colorScale(action === "highGreen" ? "highGreen" : "highRed"));
+        return { applied: action === "highGreen" ? "highGreen" : "highRed", ...(hasNums ? { undoable: true } : {}) };
       }
       case "view": return runAgentTool("view_op", { ...p });
       case "rows-cols": return runAgentTool("range_op", { ...p });
@@ -5214,13 +6177,25 @@ export default function App() {
         const wb3 = api3.getActiveWorkbook();
         const sh3 = p.sheet ? wb3.getSheetByName?.(String(p.sheet)) : wb3.getActiveSheet?.();
         if (!sh3) throw new Error("工作表不存在");
-        const rg3 = p.range ? parseA1Range(String(p.range)) : (() => {
+        let rg3 = p.range ? parseA1Range(String(p.range)) : (() => {
           const dr = sh3.getDataRange?.();
           const ir = dr?.getRange?.();
           return ir ? { row: ir.startRow, col: ir.startColumn, rows: ir.endRow - ir.startRow + 1, cols: ir.endColumn - ir.startColumn + 1 } : null;
         })();
         if (!rg3) throw new Error("当前工作表没有数据区");
-        const vals3 = sh3.getRange(rg3.row, rg3.col, Math.min(rg3.rows, 5000), rg3.cols).getValues?.() ?? [];
+        // 读整个已用区域（分块，避免一次卡住主线程）；确实有上限时明确告诉模型
+        const SQL_ROW_CAP = 100000;
+        const SQL_CELL_CAP = 2000000;
+        const totalDataRows = Math.max(0, rg3.rows - 1);
+        const capRows = Math.max(2, Math.min(SQL_ROW_CAP + 1, Math.floor(SQL_CELL_CAP / Math.max(1, rg3.cols))));
+        const wanted = Math.min(rg3.rows, capRows);
+        const vals3: any[][] = [];
+        for (let off = 0; off < wanted; off += 2000) {
+          const n = Math.min(2000, wanted - off);
+          const chunk = sh3.getRange(rg3.row + off, rg3.col, n, rg3.cols).getValues?.() ?? [];
+          vals3.push(...chunk);
+          if (off + 2000 < wanted) await new Promise((r) => setTimeout(r, 0));
+        }
         if (vals3.length < 2) throw new Error("至少需要表头 + 一行数据");
         const headers3 = vals3[0].map((c: any, i: number) => String(c && typeof c === "object" ? c.v ?? "" : c ?? "").trim() || `列${i + 1}`);
         const rows3 = vals3.slice(1).map((r: any[]) => r.map((c: any) => (c && typeof c === "object" ? c.v ?? null : c ?? null)));
@@ -5230,7 +6205,13 @@ export default function App() {
           for (let i = 0; i < rows3.length; i += 2000) await store.append(rows3.slice(i, i + 2000));
           await store.finish();
           const res = await store.query(String(p.sql ?? ""), 0, Math.min(200, Math.max(1, Number(p.limit ?? 50))));
-          return { columns: res.columns, rows: res.rows, hasMore: res.hasMore, totalRows: rows3.length };
+          const truncated = totalDataRows > rows3.length;
+          return {
+            columns: res.columns, rows: res.rows, hasMore: res.hasMore, totalRows: rows3.length,
+            ...(truncated
+              ? { truncated: true, rowsAvailable: totalDataRows, note: `表里共 ${totalDataRows} 行数据，本次只载入前 ${rows3.length} 行（上限 ${SQL_ROW_CAP} 行 / ${SQL_CELL_CAP} 格）；统计结果不含其余 ${totalDataRows - rows3.length} 行` }
+              : {}),
+          };
         } finally {
           void store.close();
         }
@@ -5282,7 +6263,7 @@ export default function App() {
         const pg = createPage(String(p.title ?? "页面"), String(p.html ?? "").trim() || BLANK_PAGE_HTML);
         pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
         setPagesVersion((v) => v + 1);
-        markUserEdited();
+        markPagesEdited();
         savePagesNow();
         return { id: pg.id, title: pg.title };
       }
@@ -5296,7 +6277,7 @@ export default function App() {
         if (p.html) hit.html = String(p.html);
         hit.updatedAt = Date.now();
         setPagesVersion((v) => v + 1);
-        markUserEdited();
+        markPagesEdited();
         savePagesNow();
         return { id: hit.id, title: hit.title, updated: true };
       }
@@ -5314,7 +6295,7 @@ export default function App() {
         pagesRef.current[activeKey] = list.filter((x) => x.id !== id);
         if (activePageId === id) openPage(null);
         setPagesVersion((v) => v + 1);
-        markUserEdited();
+        markPagesEdited();
         savePagesNow();
         return { deleted: id };
       }
@@ -5346,7 +6327,7 @@ export default function App() {
   onNewRef.current = onNew;
 
   const onText2Num = () => {
-    const { changed } = textToNumbers();
+    const { changed } = runUndoGrouped(() => textToNumbers());
     if (changed > 0) { dirtyRef.current = true; setDirty(true); setStatus("未保存"); showToast(`已转换 ${changed} 个文本为数值`); }
     else showToast("选中区域没有可转换的文本数字");
   };
@@ -5530,6 +6511,11 @@ export default function App() {
       if (!model) { showToast("请至少选择一个数值系列"); return; }
       model.series = model.series.map((s, i) => chartSeriesLabels[i]?.trim() ? { ...s, name: chartSeriesLabels[i].trim() } : s);
       model.style = chartStyle();
+      // 新建（非编辑、非单独 Sheet）：避让同一张表上已有的图表；编辑时保留用户拖动的位置
+      if (!editingChartId && !chartSeparateSheet) {
+        const base = model.anchor ?? { col: rg.col + rg.cols + 1, row: rg.row, width: 480, height: 300 };
+        model.anchor = placeChartAnchor(sheet, { col: Number(base.col), row: Number(base.row) }, Number(base.width ?? 480), Number(base.height ?? 300));
+      }
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
         const old = list.find((c) => c.id === editingChartId);
@@ -5832,6 +6818,7 @@ export default function App() {
     setSummaryFieldsState(info.headers);
     setSummarySourceData([]);
     let typeFlags: boolean[] = [];
+    let firstRowLooksLikeData = false;
     try {
       const api = getAPI() as any;
       const sheet = api.getActiveWorkbook().getActiveSheet();
@@ -5839,6 +6826,19 @@ export default function App() {
       const range = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       const values = range?.getValues?.();
       if (Array.isArray(values)) setSummarySourceData(values);
+      // 第一行不像表头时（大多是数字/日期）提示用户，避免把数据行当字段名
+      if (Array.isArray(values) && values.length > 1) {
+        const rawOf = (c: any) => (c && typeof c === "object" ? c.v : c);
+        const first = (values[0] ?? []).map(rawOf).filter((v: any) => v !== null && v !== undefined && String(v).trim() !== "");
+        if (first.length) {
+          const numericLike = first.filter((v: any) => {
+            if (typeof v === "number") return true;
+            const t = String(v).trim();
+            return !!t && !isNaN(Number(t.replace(/[,%¥$€£\s]/g, "")));
+          }).length;
+          firstRowLooksLikeData = numericLike >= Math.max(1, Math.ceil(first.length / 2));
+        }
+      }
       if (Array.isArray(values) && values.length > 1) {
         const body = values.slice(1);
         const isNumericCell = (v: any): boolean => {
@@ -5874,6 +6874,7 @@ export default function App() {
       }
     } catch { /* ignore */ }
     setSummaryFieldTypes(typeFlags);
+    setSummaryHeaderLooksData(firstRowLooksLikeData);
     setTypeOverrides({});
     setSumCfg((prev) => ({
       ...prev,
@@ -6242,7 +7243,7 @@ export default function App() {
           {docs.map((d) => (
             <div key={d.key} className={"doc-tab" + (d.key === activeKey ? " active" : "")} title={d.name}>
               <button className="doc-tab-name" onClick={() => switchDoc(d.key)}>
-                {d.key === activeKey && d.dirty && <span className="doc-dot">●</span>}
+                {(d.key === activeKey ? dirty : d.dirty) && <span className="doc-dot">●</span>}
                 <span className="doc-name">{d.name}</span>
               </button>
               <button className="doc-close" title="关闭" onClick={(e) => { e.stopPropagation(); closeDoc(d.key); }}>×</button>
@@ -6467,11 +7468,8 @@ export default function App() {
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !(e.metaKey || e.ctrlKey)) {
               e.preventDefault();
-              const r0 = activeRange();
-              const ir0 = r0?.getRange?.();
-              const area0 = ir0 ? (ir0.endRow - ir0.startRow + 1) * (ir0.endColumn - ir0.startColumn + 1) : 1;
-              commitFormula(area0 > 1);
-              if (area0 > 1) showToast("正在填充整个选区");
+              // 回车只提交到活动单元格（选区左上角），并让内核移动选区；填满整个选区只留给 ⌘Enter
+              commitFormula(false);
               (e.target as HTMLTextAreaElement).blur(); return;
             }
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -6533,6 +7531,10 @@ export default function App() {
           markUserEdited();
         }} onDelete={(id) => {
           if (!window.confirm("确定删除这个图表吗？此操作不可撤销。")) return;
+          const doomed = (chartsRef.current[activeKey] ?? []).find((c: any) => c.id === id);
+          if (doomed?.source === "imported" && doomed.rawPath) {
+            chartRawRef.current[activeKey] = dropImportedChartRaw(chartRawRef.current[activeKey] ?? [], String(doomed.rawPath));
+          }
           chartsRef.current[activeKey] = (chartsRef.current[activeKey] ?? []).filter((c) => c.id !== id);
           setChartVersion((v) => v + 1);
           markUserEdited();
@@ -6590,7 +7592,7 @@ export default function App() {
                 pagesRef.current[activeKey] = list.filter((p) => p.id !== page.id);
                 openPage(null);
                 setPagesVersion((v) => v + 1);
-                markUserEdited();
+                markPagesEdited();
                 savePagesNow();
               }}
             />
@@ -6630,6 +7632,11 @@ export default function App() {
           <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-title">生成汇总表</div>
             <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
+            {summaryHeaderLooksData && (
+              <div className="summary-count-warning">
+                <strong>第一行看起来不是表头</strong>（大多是数字/日期）。现在会把这一行数据当成字段名；如果选错了，请取消后从表头行开始重新选择。
+              </div>
+            )}
             {summaryColEstimate > 20 && (
               <div className={"summary-count-warning" + (summaryColEstimate > 50 ? " danger" : "")}>
                 <strong>预计输出 {summaryColEstimate > 50 ? "超过 50" : summaryColEstimate} 列</strong>，列数较多，可能选错了列字段（例如把唯一编号、随机序列当成了分类字段）。
@@ -6891,7 +7898,9 @@ export default function App() {
                   {([
                     ["bar", "柱状图", false],
                     ["line", "折线图", false],
+                    ["pie", "饼图", false],
                     ["doughnut", "圆环图", false],
+                    ["area", "面积图", false],
                     ["heatmap", "热力图", false],
                     ["bubble", "气泡图", false],
                     ["combo", "组合图", false],
@@ -7338,22 +8347,65 @@ export default function App() {
           summaryMaxChars={aiPrefs.summaryMaxChars}
           maxToolRounds={aiPrefs.maxToolRounds}
           compactKeep={aiPrefs.compactKeep}
+          // 引用/补全用的名字目录：直接读应用状态，生产包（没有 __SHEETX__ 调试钩子）也能用
+          catalog={{
+            sheets: (() => {
+              try {
+                return ((getAPI() as any).getActiveWorkbook?.()?.getSheets?.() ?? []).map((s: any) => String(s.getSheetName?.() ?? "")).filter(Boolean);
+              } catch { return []; }
+            })(),
+            workbooks: (docsRef.current ?? []).map((d) => String(d.name ?? "")).filter(Boolean),
+            charts: (chartsRef.current[activeKey] ?? []).map((c: any) => String(c.title ?? "")).filter(Boolean),
+            pages: (pagesRef.current[activeKey] ?? []).map((p: any) => String(p.title ?? "")).filter(Boolean),
+          }}
+          showToolCalls={aiPrefs.showToolCalls}
+          keepHistory={aiPrefs.keepHistory}
+          allowWholeSheet={aiPrefs.allowWholeSheet}
           runTool={runAgentTool}
           runTask={runTask}
           locateTool={(name: string, args: any) => {
-            const box = ["format_range", "write_range", "clear_range", "sort_range"].includes(name)
-              && Number.isFinite(Number(args?.startRow)) && Number.isFinite(Number(args?.startCol));
-            if (box) {
+            const isTask = name === "task";
+            const task = isTask ? String(args?.task ?? "") : name;
+            const p = isTask ? (args?.params ?? {}) : (args ?? {});
+            // 旧工具名（历史调用）：直接按行列选中
+            const legacyBox = !isTask && ["format_range", "write_range", "clear_range", "sort_range"].includes(name)
+              && Number.isFinite(Number(p?.startRow)) && Number.isFinite(Number(p?.startCol));
+            if (legacyBox) {
               void runAgentTool("select_range", {
-                sheet: args.sheet,
-                startRow: Number(args.startRow),
-                startCol: Number(args.startCol),
-                rows: Math.max(1, Number(args.rows ?? 1)),
-                cols: Math.max(1, Number(args.cols ?? 1)),
+                sheet: p.sheet,
+                startRow: Number(p.startRow),
+                startCol: Number(p.startCol),
+                rows: Math.max(1, Number(p.rows ?? 1)),
+                cols: Math.max(1, Number(p.cols ?? 1)),
               });
               return;
             }
-            if (name === "switch_sheet" || name === "delete_sheet") void runAgentTool("switch_sheet", { name: args.name });
+            if (!isTask && (name === "switch_sheet" || name === "delete_sheet")) {
+              void runAgentTool("switch_sheet", { name: p.name });
+              return;
+            }
+            // 现在模型发的都是 task：用任务的参数（以及名称类任务的表名）去选中并滚动
+            const sheetName = typeof p.sheet === "string" && p.sheet.trim()
+              ? p.sheet.trim()
+              : (["switch-sheet", "new-sheet", "delete-sheet"].includes(task) ? String(p.name ?? "").trim()
+                : task === "rename-sheet" ? String(p.from ?? p.to ?? "").trim() : "");
+            let range = typeof p.range === "string" ? p.range.trim() : "";
+            if (!range && Number.isFinite(Number(p.startRow)) && Number.isFinite(Number(p.startCol))) {
+              const r0 = Number(p.startRow), c0 = Number(p.startCol);
+              const nRows = Math.max(1, Number(p.rows ?? 1)), nCols = Math.max(1, Number(p.cols ?? 1));
+              range = `${colLetter(c0)}${r0 + 1}:${colLetter(c0 + nCols - 1)}${r0 + nRows}`;
+            }
+            const target: any = {};
+            if (sheetName) target.sheet = sheetName;
+            if (range) target.range = range;
+            else if (/-(rows|cols)$/.test(task) && Number.isFinite(Number(p.index))) {
+              target.row = Math.max(0, Number(p.index));
+              target.col = 0;
+            }
+            if (!target.sheet && !target.range && !Number.isFinite(target.row)) return;
+            void runTask("scroll-to", target)
+              .then((r: any) => showToast(`已定位到「${r?.sheet ?? (sheetName || "当前表")}」${r?.visible ? " " + r.visible : ""}`))
+              .catch((e: any) => showToast(`定位失败：${e?.message ?? e}`));
           }}
           getContext={agentContextInfo}
           onUndo={agentUndo}
@@ -7494,7 +8546,7 @@ export default function App() {
                   const pg = createPage("新页面", BLANK_PAGE_HTML);
                   pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
                   setPagesVersion((v) => v + 1);
-                  markUserEdited();
+                  markPagesEdited();
                   savePagesNow();
                   openPage(pg.id);
                   setShowPages(false);
@@ -7526,7 +8578,7 @@ export default function App() {
                             p.title = t.trim().slice(0, 60);
                             p.updatedAt = Date.now();
                             setPagesVersion((v) => v + 1);
-                            markUserEdited();
+                            markPagesEdited();
                             savePagesNow();
                           }}>改名</button>
                           <button className="page-card-btn danger" onClick={() => {
@@ -7534,7 +8586,7 @@ export default function App() {
                             pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
                             if (activePageId === p.id) setActivePageId(null);
                             setPagesVersion((v) => v + 1);
-                            markUserEdited();
+                            markPagesEdited();
                             savePagesNow();
                           }}>删除</button>
                         </div>
@@ -7544,7 +8596,7 @@ export default function App() {
                       const pg = createPage("新页面", BLANK_PAGE_HTML);
                       pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
                       setPagesVersion((v) => v + 1);
-                      markUserEdited();
+                      markPagesEdited();
                       savePagesNow();
                       openPage(pg.id);
                       setShowPages(false);
@@ -7897,8 +8949,8 @@ export default function App() {
       {pop && pop.kind === "dataTools" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={230}>
           <div className="popover-title">数据工具</div>
-          <button className="popover-item" onClick={() => colorScale("highRed")}>条件格式：越大越红</button>
-          <button className="popover-item" onClick={() => colorScale("highGreen")}>条件格式：越小越红</button>
+          <button className="popover-item" onClick={() => runUndoGrouped(() => colorScale("highRed"))}>条件格式：越大越红</button>
+          <button className="popover-item" onClick={() => runUndoGrouped(() => colorScale("highGreen"))}>条件格式：越小越红</button>
           <button className="popover-item" onClick={clearColorScale}>清除条件格式底色</button>
           <button className="popover-item" onClick={markDuplicates}>标记重复值</button>
           <button className="popover-item" onClick={describeSelection}>数据描述统计</button>

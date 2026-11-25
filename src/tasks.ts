@@ -31,7 +31,7 @@ export const TASKS: TaskDef[] = [
   { id: "filter-off", label: "取消筛选", description: "取消当前工作表的筛选。", params: "sheet?", examples: ["取消筛选"], risk: "write" },
   { id: "filter-set", label: "设置筛选条件", description: "只保留某列的指定值（可含空白）。", params: "column values[] blank? sheet?", examples: ["城市只看上海和北京"], risk: "write" },
   { id: "filter-clear", label: "清除筛选条件", description: "保留筛选但清除所有列条件。", params: "sheet?", examples: ["清除筛选条件"], risk: "write" },
-  { id: "dedup", label: "标记/删除重复", description: "默认标记重复（单列按值、多列按整行）；remove:true 时删除重复行（保留第一份）。", params: "sheet? range? remove?", examples: ["标记重复值"], risk: "write" },
+  { id: "dedup", label: "标记/删除重复", description: "默认标记重复（单列按值、多列按整行）；remove:true 时删除重复行（保留第一份）。删除会丢数据，需确认。", params: "sheet? range? remove?", examples: ["标记重复值"], risk: "write" },
   { id: "date-extract", label: "日期提取", description: "从日期列提取年或年月，写到右侧或最后一列。", params: "mode=year|ym position=right|end column? range? sheet?", examples: ["提取年份"], risk: "write" },
   { id: "beautify", label: "美化表头", description: "表头深色白字加粗 + 冻结首行；再执行一次可还原。", params: "sheet? range?", examples: ["美化表头"], risk: "write" },
   { id: "freeze", label: "冻结行列", description: "冻结前 N 行/前 N 列；mode=none 取消。", params: "rows? cols? mode? sheet?", examples: ["冻结第一列和第三行"], risk: "write" },
@@ -59,7 +59,7 @@ export const TASKS: TaskDef[] = [
   { id: "sql-query", label: "SQL 查询", description: "对当前表数据执行只读 SQL（表名 data，字段=表头），返回前 N 行。适合分组统计/筛选/多表汇总。", params: "sql 必填 sheet? range? limit?", examples: ["SELECT 城市, SUM(金额) AS 总金额 FROM data GROUP BY 城市"], risk: "read" },
   { id: "group", label: "分组", description: "创建/折叠/删除行或列分组：action=create|toggle|remove；kind=row|col；range 或 start/count；toggle/remove 传 id。", params: "action kind? range? start? count? id?", examples: ["把第 2-10 行分组"], risk: "write" },
   { id: "format-paint", label: "格式刷", description: "把 source 单元格的格式复制到 target 区域（字体/字号/颜色/背景/对齐/换行）。", params: "source target sheet?", examples: ["把 A1 的格式刷到 A2:C10"], risk: "write" },
-  { id: "rows-cols", label: "行列操作", description: "插入/删除/隐藏/显示行或列：action=insert-rows|delete-rows|insert-cols|delete-cols|hide-rows|show-rows|hide-cols|show-cols；range 或 index+count。", params: "action range? index? count? sheet?", examples: ["在第 5 行插入 2 行", "隐藏 C:F 列"], risk: "write" },
+  { id: "rows-cols", label: "行列操作", description: "插入/删除/隐藏/显示行或列：action=insert-rows|delete-rows|insert-cols|delete-cols|hide-rows|show-rows|hide-cols|show-cols；range 或 index+count。删除行/列会丢数据，需确认。", params: "action range? index? count? sheet?", examples: ["在第 5 行插入 2 行", "隐藏 C:F 列"], risk: "write" },
   { id: "view", label: "视图设置", description: "缩放/主题/极简/网格线：action=zoom（ratio 0.4–2.5）、theme（light|dark）、minimal（true|false）、gridlines（on:true|false）。", params: "action=zoom|theme|minimal|gridlines ratio? theme? minimal? on?", examples: ["放大到 150%"], risk: "write" },
   { id: "conditional-format", label: "条件格式", description: "给数值区域上色阶：action=highRed（越大越红）、highGreen（越小越红）、clear（清除底色）。", params: "action=highRed|highGreen|clear range? sheet?", examples: ["金额列越大越红"], risk: "write" },
   { id: "toc-create", label: "生成目录", description: "生成“目录”工作表：列出所有工作表、数据行列、可见状态，点击“打开”跳转；目录放在最前。", params: "无", examples: ["生成工作表目录"], risk: "write" },
@@ -75,11 +75,62 @@ export function taskById(id: string): TaskDef | null {
   return TASKS.find((t) => t.id === id) ?? null;
 }
 
-export function taskRisk(id: string): TaskRisk {
-  return taskById(id)?.risk ?? "write";
+/** 风险等级按“会不会丢数据”判定：同一个任务在不同参数下风险可以不同（自主模式下 danger 仍要确认）。 */
+export function taskRisk(id: string, params?: any): TaskRisk {
+  const def = taskById(id);
+  if (!def) return "write";
+  if (id === "dedup" && (params?.remove === true || params?.remove === "true")) return "danger";
+  if (id === "rows-cols") {
+    const action = String(params?.action ?? "");
+    if (action === "delete-rows" || action === "delete-cols") return "danger";
+  }
+  return def.risk;
+}
+
+/** 任务目录里展示的风险：标出“参数变化后升级为 danger”的情况 */
+function catalogRisk(t: TaskDef): string {
+  if (t.id === "dedup") return "write；remove=true 时 danger";
+  if (t.id === "rows-cols") return "write；delete-rows/delete-cols 时 danger";
+  return t.risk;
+}
+
+/** 解析 A1 区域（可带工作表名前缀）的行数；没有区域或无法解析时返回 null */
+function rangeRowCount(range: any): number | null {
+  const text = String(range ?? "").trim().split("!").pop() ?? "";
+  if (!text) return null;
+  const m = text.match(/^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/);
+  if (!m) return null;
+  return Math.abs(Number(m[4] ?? m[2]) - Number(m[2])) + 1;
+}
+
+/**
+ * 该任务执行完是否支持“一步撤销”（确认框据此提示“执行后可撤销”）。
+ * 条件与执行层（src/App.tsx）返回 undoable 的地方保持一致；事先无法判断的不承诺。
+ */
+export function taskUndoable(id: string, params?: any): boolean {
+  if (id === "rows-cols") {
+    const action = String(params?.action ?? "");
+    return action === "delete-rows" || action === "delete-cols";
+  }
+  if (id === "format-paint") return true;
+  if (id === "dedup") {
+    // 执行层只给 1000 行以内的删除做一步还原；不给区域时由选区决定，不承诺
+    if (params?.remove !== true && params?.remove !== "true") return false;
+    const h = rangeRowCount(params?.range);
+    return h !== null && h <= 1000;
+  }
+  if (id !== "format-style") return false;
+  const range = String(params?.range ?? "").trim().split("!").pop() ?? "";
+  if (!range) return false; // 不给区域时由选区决定，无法确认是否 ≤2000 格
+  const m = range.match(/^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/);
+  if (!m) return false;
+  const colNum = (s: string) => { let n = 0; for (const ch of s.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n; };
+  const w = Math.abs(colNum(m[3] ?? m[1]) - colNum(m[1])) + 1;
+  const h = Math.abs(Number(m[4] ?? m[2]) - Number(m[2])) + 1;
+  return w * h <= 2000;
 }
 
 /** 生成任务目录文本（手册/错误提示共用） */
 export function taskCatalog(): string {
-  return TASKS.map((t) => `- ${t.id}（${t.label}·${t.risk}）：${t.description} 参数：${t.params} 例：${t.examples[0]}`).join("\n");
+  return TASKS.map((t) => `- ${t.id}（${t.label}·${catalogRisk(t)}）：${t.description} 参数：${t.params} 例：${t.examples[0]}`).join("\n");
 }

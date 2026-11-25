@@ -1,6 +1,8 @@
 // 轻量汇总表（M4）：选区 → 拖字段 → 公式矩阵写入新 sheet
 // 条件用 SUMPRODUCT + ISTEXT/EXACT / ISNUMBER 精确匹配，避免 SUMIFS 的通配符、
 // 比较运算符和数值/文本强制转换导致的分组错误。
+// 分组和条件都用单元格的原始值；带数字格式的数值（如日期列）只在表里显示成显示文本。
+// 值列里的文本按 0 处理：数值范围只作为 SUMPRODUCT 的独立参数，不直接参与乘法。
 import { getAPI } from "./univer";
 
 export type Agg = "sum" | "count" | "avg" | "max" | "min";
@@ -28,6 +30,9 @@ export interface SummaryResult {
   colKeys: number;
 }
 
+/** 一组分组键：combo 是各字段的原始值（用于条件），labels 是写进汇总表的显示标签 */
+interface KeyCombo { combo: any[]; labels: any[] }
+
 export const AGG_LABEL: Record<Agg, string> = {
   sum: "求和", count: "计数", avg: "平均", max: "最大", min: "最小",
 };
@@ -51,8 +56,22 @@ function keyOf(v: any): string {
   if (v === null || v === undefined || v === "") return "s:";
   return typeof v === "number" ? `n:${v}` : `s:${String(v)}`;
 }
-function displayKey(v: any): any {
-  return v === null || v === undefined || v === "" ? "(空白)" : v;
+/** 选区的原始单元格数据。FRange.getValues() 对带数字格式的单元格返回的是显示文本
+ *  （日期列拿到 "2024-01-01"，拿它当条件永远匹配不上数值）；取不到原始数据时退回 getValues()。 */
+function rawGrid(range: any): any[][] {
+  try {
+    const grid = range.getCellDataGrid?.();
+    if (Array.isArray(grid)) return grid;
+  } catch { /* ignore */ }
+  return range.getValues();
+}
+/** 选区的显示文本；取不到时返回 null（调用方退回原始值） */
+function displayGrid(range: any): string[][] | null {
+  try {
+    const grid = range.getDisplayValues?.();
+    if (Array.isArray(grid)) return grid;
+  } catch { /* ignore */ }
+  return null;
 }
 function lit(v: any): string {
   if (typeof v === "number") return String(v);
@@ -127,30 +146,59 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   if (!range) range = sel?.getActiveRange?.() ?? null;
   if (!range) throw new Error("请先选中数据区域（含表头行）");
 
-  const rawValues: any[][] = range.getValues();
+  const rawValues: any[][] = rawGrid(range);
   if (!Array.isArray(rawValues) || rawValues.length < 2) throw new Error("选区不足两行（需表头 + 数据）");
-  const headers = rawValues[0].map(rawVal);
+  const display = displayGrid(range);
+  const headers = display?.[0] ?? rawValues[0].map(rawVal);
   // 不再过滤空行：空分组保留为 (空白)，否则总计会静默少算
   const data = rawValues.slice(1);
   if (!data.length) throw new Error("数据行为空");
 
-  const uniqCombos = (fields: number[]): any[][] => {
+  const r0 = range.getRow(), c0 = range.getColumn();
+  /** 分组标签：带数字格式的数值用显示文本（日期列写 2024-01-01，而不是序列号 45292），其余保持原值 */
+  const labelOf = (cell: any, disp: string | undefined, row: number, col: number): any => {
+    const v = rawVal(cell);
+    if (v === null || v === undefined || v === "") return "(空白)";
+    if (typeof v === "number" && disp && disp !== String(v) && cell?.s != null) {
+      let pattern: any;
+      try { pattern = sheet.getRange(row, col).getCellStyleData?.("cell")?.n?.pattern; } catch { /* ignore */ }
+      if (pattern) return disp;
+    }
+    return v;
+  };
+  const uniqCombos = (fields: number[]): KeyCombo[] => {
     const seen = new Set<string>();
-    const out: any[][] = [];
-    for (const row of data) {
+    const out: KeyCombo[] = [];
+    data.forEach((row, r) => {
       const combo = fields.map((f) => rawVal(row[f]));
       const key = combo.map(keyOf).join("\u0001");
-      if (!seen.has(key)) { seen.add(key); out.push(combo); }
-    }
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push({ combo, labels: fields.map((f) => labelOf(row[f], display?.[r + 1]?.[f], r0 + 1 + r, c0 + f)) });
+      }
+    });
     return out;
   };
   const rowKeys = uniqCombos(rowFields);
   const colKeys = colFields.length ? uniqCombos(colFields) : [];
   if (rowKeys.length > MAX_ROWS) throw new Error(`行字段唯一值过多（${rowKeys.length}），不适合做汇总表`);
   if (colKeys.length > MAX_COLS) throw new Error(`列字段类别过多（${colKeys.length} > ${MAX_COLS}），请减少分组列或先筛选`);
+  // 同一个显示标签可能对应不同的原始值（如带时间的日期只显示到天、数值日期和文本日期显示相同）：
+  // 整组标签重复时给标签补上原始值，否则两组在表里看起来是同一组
+  for (const keys of [rowKeys, colKeys]) {
+    const labelKey = (k: KeyCombo) => k.labels.join("\u0001");
+    const counts = new Map<string, number>();
+    for (const k of keys) counts.set(labelKey(k), (counts.get(labelKey(k)) ?? 0) + 1);
+    for (const k of keys) {
+      if ((counts.get(labelKey(k)) ?? 0) < 2) continue;
+      k.labels = k.labels.map((lab, f) => {
+        const raw = k.combo[f];
+        return typeof lab === "string" && raw !== null && raw !== undefined && raw !== "" && lab !== raw ? `${lab} (${raw})` : lab;
+      });
+    }
+  }
 
   const src = quoteSheet(sheet.getSheetName());
-  const r0 = range.getRow(), c0 = range.getColumn();
   const dataFirst = r0 + 2, dataLast = r0 + rawValues.length;
   const colAbs = (idx: number) => `${src}!$${colLetter(c0 + idx)}$${dataFirst}:$${colLetter(c0 + idx)}$${dataLast}`;
   const rowRanges = rowFields.map(colAbs);
@@ -158,8 +206,8 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   const div = unit === "wan" ? 1e4 : unit === "yi" ? 1e8 : 1;
   const R = rowFields.length;
 
-  const rowCond = (i: number) => rowFields.map((_, f) => condFor(rowKeys[i][f], rowRanges[f])).join("*") || "1";
-  const colCond = (j: number) => colFields.map((_, f) => condFor(colKeys[j][f], colRanges[f])).join("*") || "1";
+  const rowCond = (i: number) => rowFields.map((_, f) => condFor(rowKeys[i].combo[f], rowRanges[f])).join("*") || "1";
+  const colCond = (j: number) => colFields.map((_, f) => condFor(colKeys[j].combo[f], colRanges[f])).join("*") || "1";
   const allCond = (i: number, j: number | null) => [rowCond(i), j != null ? colCond(j) : ""].filter(Boolean).join("*") || "1";
 
   const numRange = (field: number) => colAbs(field);
@@ -169,19 +217,22 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     // 无值字段的行计数：没有条件数组时 SUMPRODUCT(1) 只会得到 1
     return cond === "1" ? `ROWS(${numRange(0)})` : `SUMPRODUCT(${cond})`;
   };
+  // 值列里可能有文本（如“-”）：文本参与乘法会得到 #VALUE!。
+  // 数值范围只作为 SUMPRODUCT 的独立参数出现（非数值按 0 计），不直接做乘法；
+  // MAX/MIN 必须做运算，先用 IF 把非数值换成 0。
   const sumExpr = (spec: ValueSpec, cond: string) => {
     const vr = numRange(spec.field);
-    return `SUMPRODUCT(${cond}*${isNum(vr)}*${vr})`;
+    return `SUMPRODUCT(${cond}*${isNum(vr)},${vr})`;
   };
   const avgExpr = (spec: ValueSpec, cond: string) => {
     const vr = numRange(spec.field);
-    return `SUMPRODUCT(${cond}*${isNum(vr)}*${vr})/SUMPRODUCT(${cond}*${isNum(vr)})`;
+    return `SUMPRODUCT(${cond}*${isNum(vr)},${vr})/SUMPRODUCT(${cond}*${isNum(vr)})`;
   };
   const maxMinExpr = (spec: ValueSpec, cond: string, max: boolean) => {
     const vr = numRange(spec.field);
     const c = `${cond}*${isNum(vr)}`;
     // 非匹配项填 ±1E99，保证负数/空值也能被 MAX/MIN 正确忽略
-    return `SUMPRODUCT(${max ? "MAX" : "MIN"}((${c})*${vr}+(1-(${c}))*${max ? `-${BIG}` : BIG}))`;
+    return `SUMPRODUCT(${max ? "MAX" : "MIN"}((${c})*IF(${isNum(vr)},${vr},0)+(1-(${c}))*${max ? `-${BIG}` : BIG}))`;
   };
   const wrapMaxMin = (spec: ValueSpec, cond: string, max: boolean): string => {
     const vr = numRange(spec.field);
@@ -221,14 +272,14 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     let c = R;
     if (hasCol) {
       for (let j = 0; j < colKeys.length; j++) {
-        const ck = colKeys[j].map(displayKey).join(" / ");
+        const ck = colKeys[j].labels.join(" / ");
         for (const spec of specs) grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldLabel(spec)}` : ck;
       }
       if (totalCol) grid[0][c++] = "总计";
     } else {
       for (const spec of specs) grid[0][c++] = fieldLabel(spec);
     }
-    rowKeys.forEach((combo, i) => combo.forEach((v, f) => { grid[i + 1][f] = displayKey(v); }));
+    rowKeys.forEach((k, i) => k.labels.forEach((v, f) => { grid[i + 1][f] = v; }));
     grid[height - 1][0] = "总计";
 
     target.getRange(0, 0, height, width).setValues(grid);

@@ -21,14 +21,39 @@ const DEFAULT_THEME = [
   "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47",
   "0563C1", "954F72",
 ];
-function applyTint(hex: string, tint: number): string {
-  const t = Math.max(-1, Math.min(1, tint || 0));
-  const ch = (i: number) => {
-    const c = parseInt(hex.slice(i, i + 2), 16);
-    const v = t < 0 ? c * (1 + t) : c * (1 - t) + 255 * t;
-    return Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+/** OOXML 的 tint/shade：调整 HSL 亮度（L' = L×(1−tint)+tint；tint 为负时 L' = L×(1+tint)），
+ * 不是逐通道线性插值——后者在 0.4–0.6 区间和 Excel 的显示差别明显。
+ * 例：ED7D31 + tint 0.4 → #F4B183（Excel 的“橙色，着色 2，淡色 40%”）。 */
+export function applyTint(hex: string, tint: number): string {
+  const t = Math.max(-1, Math.min(1, Number(tint) || 0));
+  const c = hex.replace(/^#/, "").slice(0, 6);
+  if (!/^[0-9A-Fa-f]{6}$/.test(c)) return `#${c.toUpperCase()}`;
+  const n = parseInt(c, 16);
+  const r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l0 = (max + min) / 2;
+  let h = 0, s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l0 > 0.5 ? d / (2 - max - min) : d / (max + min);
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h /= 6;
+  }
+  const l = t < 0 ? l0 * (1 + t) : l0 * (1 - t) + t;
+  const hue2rgb = (p: number, q: number, tt: number) => {
+    let x = tt;
+    if (x < 0) x += 1;
+    if (x > 1) x -= 1;
+    if (x < 1 / 6) return p + (q - p) * 6 * x;
+    if (x < 1 / 2) return q;
+    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
+    return p;
   };
-  return `#${ch(0)}${ch(2)}${ch(4)}`.toUpperCase();
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const rgb = s === 0 ? [l, l, l] : [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
+  const to = (x: number) => Math.max(0, Math.min(255, Math.round(x * 255))).toString(16).padStart(2, "0");
+  return `#${to(rgb[0])}${to(rgb[1])}${to(rgb[2])}`.toUpperCase();
 }
 function colorToRgb(c: any, theme: string[]): string | undefined {
   if (!c) return undefined;
@@ -58,24 +83,33 @@ async function readThemePalette(buffer: ArrayBuffer): Promise<string[]> {
   }
 }
 
-/** Univer/CSS 颜色（#RRGGBB）→ Excel ARGB */
+/** Univer/CSS 颜色（#RRGGBB）→ Excel ARGB。不是合法的 6/8 位十六进制色值时返回 undefined，
+ *  由调用方丢掉该颜色（写 rgb="FFred" 这类值会让 styles.xml 架构校验失败，Excel 也打不开）。 */
+let invalidColorWarned = false;
 function rgbToArgb(rgb?: string): string | undefined {
   if (!rgb) return undefined;
-  const c = rgb.replace(/^#/, "");
-  return c.length === 8 ? c : "FF" + c;
+  const c = String(rgb).trim().replace(/^#/, "");
+  if (!/^(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/.test(c)) {
+    if (!invalidColorWarned) {
+      invalidColorWarned = true;
+      console.warn(`[SheetX] 忽略不合法的颜色值：${rgb}（支持 #RRGGBB / #AARRGGBB）`);
+    }
+    return undefined;
+  }
+  return c.length === 8 ? c.toUpperCase() : "FF" + c.toUpperCase();
 }
 
 function excelDateToSerial(d: Date): number {
-  // 保留小数天：带时间的日期不能 round 到整天，否则 12:00 后会跨日、时间全丢
-  const utc = Date.UTC(
-    d.getFullYear(), d.getMonth(), d.getDate(),
-    d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds(),
-  );
-  return utc / 86400000 + 25569;
+  // 与 exceljs 4.4.0 的 dateToExcel 一致：按纪元毫秒数换算，与时区无关。
+  // 不能用 getFullYear()/getHours() 等本地时间取值再拼回去：exceljs 给的 Date 按 UTC 构造，
+  // 两个方向不对称，在东八区会把每个日期整体后移 8 小时。
+  // 保留小数天：带时间的日期不能 round 到整天，否则时间全丢。
+  return 25569 + d.getTime() / 86400000;
 }
 
 function serialToDate(serial: number): Date {
-  return new Date((serial - 25569) * 86400000);
+  // 与 exceljs 的 excelToDate 一致（取整到毫秒）；与 excelDateToSerial 互逆
+  return new Date(Math.round((serial - 25569) * 86400000));
 }
 
 function indexToLetter(n: number): string {
@@ -110,6 +144,18 @@ function base64ToBytes(b64: string): Uint8Array {
 function quoteSheetName(name: string): string {
   return `'${name.replace(/'/g, "''")}'`;
 }
+
+/** Excel 工作表名限制（失败时给出明确的中文原因，而不是 exceljs 的英文报错或静默截断）：
+ *  不能为空、不能含 \ / ? * [ ] :、最长 31 个字符。 */
+function assertWorksheetName(name: string) {
+  if (/[\\/:*?[\]]/.test(name)) {
+    throw new Error(`工作表名「${name}」不能包含下列字符：\\ / : * ? [ ]，请修改名称后再保存`);
+  }
+  const len = [...name].length;
+  if (len > 31) {
+    throw new Error(`工作表名「${name}」有 ${len} 个字符，超过 Excel 的 31 个字符上限，请缩短名称后再保存`);
+  }
+}
 function parseLinkLocation(loc: string): { sheet: string; row: number; col: number } | null {
   const m = loc.replace(/^#/, "").trim().match(/^'?(.+?)'?!\$?([A-Z]+)\$?(\d+)$/);
   if (!m) return null;
@@ -139,9 +185,15 @@ function parseSheetPaths(wbXml: string, relsXml: string): Map<string, string> {
 
 /** 在生成的 xlsx 里写入 Excel 原生内部超链接（location 而非外链） */
 async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  const toc = snapshot.__toc;
-  const search = snapshot.__searchLinks;
-  if (!toc && !search) return buffer;
+  // 新格式：__tocs / __searchLinksAll 按工作表 id 存全部目录表/查找结果表；
+  // 旧格式 __toc / __searchLinks 只存最新一张，作为兼容回退（两者都在时以新格式为准，避免重复写）。
+  const tocList: any[] = snapshot.__tocs && typeof snapshot.__tocs === "object" && Object.keys(snapshot.__tocs).length
+    ? Object.values(snapshot.__tocs)
+    : (snapshot.__toc ? [snapshot.__toc] : []);
+  const searchList: any[] = snapshot.__searchLinksAll && typeof snapshot.__searchLinksAll === "object" && Object.keys(snapshot.__searchLinksAll).length
+    ? Object.values(snapshot.__searchLinksAll)
+    : (snapshot.__searchLinks ? [snapshot.__searchLinks] : []);
+  if (!tocList.length && !searchList.length) return buffer;
   const zip = await JSZip.loadAsync(buffer);
   const wbXml = await zip.file("xl/workbook.xml")?.async("string");
   const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
@@ -156,7 +208,8 @@ async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promis
     arr.push(xml);
     linksBySheet.set(sheetName, arr);
   };
-  if (toc?.sheetId) {
+  for (const toc of tocList) {
+    if (!toc?.sheetId) continue;
     const tocName = nameById.get(toc.sheetId);
     for (const [rowKey, targetId] of Object.entries(toc.rows ?? {})) {
       const targetName = nameById.get(String(targetId));
@@ -165,7 +218,8 @@ async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promis
       push(tocName, `<hyperlink ref="${ref}" location="${xmlEscape(`${quoteSheetName(targetName)}!A1`)}"/>`);
     }
   }
-  if (search?.sheetId) {
+  for (const search of searchList) {
+    if (!search?.sheetId) continue;
     const searchName = nameById.get(search.sheetId);
     for (const [rowKey, hit] of Object.entries(search.rows ?? {})) {
       const h: any = hit;
@@ -381,6 +435,93 @@ function parseRangeString(r: string) {
   };
 }
 
+type Rect = { r0: number; r1: number; c0: number; c1: number }; // 0 基、闭区间
+const rectKey = (g: Rect) => (g.r0 === g.r1 && g.c0 === g.c1
+  ? `${indexToLetter(g.c0)}${g.r0 + 1}`
+  : `${indexToLetter(g.c0)}${g.r0 + 1}:${indexToLetter(g.c1)}${g.r1 + 1}`);
+
+/** 解析 sqref（"B2:B4 D5"，1 基）里的每一段，回调成 0 基矩形 */
+function parseSqref(sqref: string, fn: (g: Rect) => void) {
+  for (const part of sqref.split(/\s+/)) {
+    const m = part.match(/^\$?([A-Za-z]+)\$?(\d+)(?::\$?([A-Za-z]+)\$?(\d+))?$/);
+    if (!m) continue;
+    const c1 = m[3] ? colLetterToIndex(m[3]) : colLetterToIndex(m[1]);
+    const r1 = m[4] ? Number(m[4]) : Number(m[2]);
+    const c0 = colLetterToIndex(m[1]), r0 = Number(m[2]);
+    fn({ r0: Math.min(r0, r1) - 1, r1: Math.max(r0, r1) - 1, c0: Math.min(c0, c1), c1: Math.max(c0, c1) });
+  }
+}
+
+/** 把一组 A1 地址合并成尽量少的矩形范围（还原 Excel 的 sqref 写法；整列校验不必逐格记录） */
+function compactAddresses(addresses: string[]): string {
+  const EXCEL_COLS = 16384; // 地址编码成 (row - 1) * 16384 + col（均为 0 基），排序后即行优先
+  const keys: number[] = [];
+  for (const a of addresses) {
+    const m = /^([A-Za-z]+)(\d+)$/.exec(a);
+    if (m) keys.push((Number(m[2]) - 1) * EXCEL_COLS + colLetterToIndex(m[1]));
+  }
+  keys.sort((x, y) => x - y);
+  const rects: Rect[] = [];
+  // open：每个列区间当前打开（最后一行紧邻）的矩形，用于把上下相邻的同列段并成一块
+  const open = new Map<string, Rect>();
+  for (let i = 0; i < keys.length;) {
+    const r = Math.floor(keys[i] / EXCEL_COLS);
+    while (i < keys.length && Math.floor(keys[i] / EXCEL_COLS) === r) {
+      const c0 = keys[i] % EXCEL_COLS;
+      let c1 = c0;
+      while (i + 1 < keys.length && keys[i + 1] === keys[i] + 1 && Math.floor(keys[i + 1] / EXCEL_COLS) === r) {
+        i++;
+        c1 = keys[i] % EXCEL_COLS;
+      }
+      i++;
+      const k = `${c0}:${c1}`;
+      const prev = open.get(k);
+      if (prev && prev.r1 === r - 1) prev.r1 = r;
+      else { const g = { r0: r, r1: r, c0, c1 }; rects.push(g); open.set(k, g); }
+    }
+  }
+  return rects.map(rectKey).join(" ");
+}
+
+/** 从矩形里挖掉一格，返回剩余部分（最多 4 块） */
+function cutRect(g: Rect, r: number, c: number): Rect[] {
+  const out: Rect[] = [];
+  if (r > g.r0) out.push({ r0: g.r0, r1: r - 1, c0: g.c0, c1: g.c1 });
+  if (r < g.r1) out.push({ r0: r + 1, r1: g.r1, c0: g.c0, c1: g.c1 });
+  if (c > g.c0) out.push({ r0: r, r1: r, c0: g.c0, c1: c - 1 });
+  if (c < g.c1) out.push({ r0: r, r1: r, c0: c + 1, c1: g.c1 });
+  return out;
+}
+
+/** 两条数据校验规则的内容是否相同（与键的顺序无关） */
+function sameDataValidation(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => k in b && JSON.stringify(a[k]) === JSON.stringify(b[k]));
+}
+
+/** 工作表级的数据校验（规则 + 范围）。
+ *  exceljs 只为 XML 里有 <c> 的地址建立单元格对象，纯空白格（比如下拉列表留待填写的格子）eachCell 遍历不到，
+ *  只按单元格取 dv 会把它们丢掉。这里把整张表的校验按规则合并成范围存进 sheet 级字段，导出时回写。 */
+function collectDataValidations(ws: Worksheet): any[] | undefined {
+  const model = (ws as any).dataValidations?.model as Record<string, any> | undefined;
+  if (!model) return undefined;
+  const groups = new Map<any, string[]>(); // 同一条 <dataValidation> 展开出的地址共用一个规则对象
+  for (const [address, rule] of Object.entries(model)) {
+    if (!rule || !rule.type) continue;
+    const addrs = groups.get(rule);
+    if (addrs) addrs.push(address);
+    else groups.set(rule, [address]);
+  }
+  const out: any[] = [];
+  for (const [rule, addrs] of groups) {
+    const sqref = compactAddresses(addrs);
+    if (sqref) out.push({ ...rule, sqref });
+  }
+  return out.length ? out : undefined;
+}
+
 // exceljs 边框样式 -> Univer BorderStyleTypes（枚举值）
 const BORDER_MAP: Record<string, number> = {
   thin: 1, hair: 2, dotted: 3, dashed: 4, dashDot: 5, dashDotDot: 6,
@@ -398,12 +539,21 @@ const V_ALIGN: Record<string, number> = { top: 1, middle: 2, bottom: 3 };
 /* ---------- xlsx -> Univer 快照 ---------- */
 
 export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
+  // 加密的 xlsx 是 OLE 复合文档（不是 zip），exceljs 会报 "Can't find end of central directory"。
+  // 这里先按文件头识别，给出和 files.ts 打开路径一致的中文提示。
+  const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+  const head = new Uint8Array(buffer, 0, Math.min(8, buffer.byteLength));
+  if (head.length === 8 && OLE_MAGIC.every((x, i) => head[i] === x)) throw new Error("这个文件受密码保护，SheetX 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。");
   const wb = new ExcelJS.Workbook();
   const safe = await stripChartDrawings(buffer);
   await wb.xlsx.load(safe.buffer);
   const theme = await readThemePalette(buffer);
 
+  // 导入后每张表至少给到 1000×26 的空白网格（3.4），但 __stats 必须按“实际已用范围”统计，
+  // 否则 20 张 4 行的小表会被当成 52 万格的大文件，自动保存/备份/会话恢复被关掉。
+  const usedSize: { rows: number; cols: number }[] = [];
   const sheets: any[] = wb.worksheets.map((ws, i) => {
+    usedSize[i] = { rows: ws.rowCount, cols: ws.columnCount };
     const data: any = worksheetToData(ws, i, theme);
     const st = (ws as any).state;
     data.hidden = st === "veryHidden" ? 2 : st === "hidden" ? 1 : 0;
@@ -493,15 +643,17 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     });
   } catch { /* ignore */ }
 
-  // 大文件提示用：只读 sheet 尺寸元数据，不扫描 cellData（百万行扫描会拖死转换）
+  // 大文件提示用：只读 sheet 尺寸元数据，不扫描 cellData（百万行扫描会拖死转换）。
+  // 用转换时记下的实际已用范围（加 1000×26 下限之前的值），空白网格不算已用单元格。
   let statCells = 0, statRows = 0, statCols = 0;
-  for (const sd of sheets as any[]) {
-    const rows = Number(sd.rowCount ?? 0);
-    const cols = Math.max(1, Number(sd.columnCount ?? 0));
+  sheets.forEach((sd: any, i: number) => {
+    const used = usedSize[i];
+    const rows = Math.max(0, Number(used ? used.rows : sd.rowCount ?? 0));
+    const cols = Math.max(1, Number(used ? used.cols : sd.columnCount ?? 0));
     statCells += rows * cols;
     statRows = Math.max(statRows, rows);
     statCols = Math.max(statCols, cols);
-  }
+  });
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   const result: any = {
     id: uid,
@@ -520,6 +672,8 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       const parsed = await parseXlsxCharts(buffer, sheets);
       result.__charts = parsed.models;
       result.__chartRaw = parsed.drawings;
+      // 散点/雷达等应用内不渲染的图表：保存时原样保留，界面层据这个清单提示用户
+      if (parsed.unsupported?.length) result.__unsupportedCharts = parsed.unsupported;
       for (const im of parsed.images) {
         result.__images.push({ ...im, __rawChart: true });
       }
@@ -543,7 +697,12 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   // 从 Excel 内部超链接还原「目录 / 查找结果」的跳转映射
   const idByName = new Map<string, string>(sheets.map((sd: any) => [sd.name, sd.id]));
   const linkMap = await readHyperlinks(buffer);
+  // 逐张表重建：新格式 __tocs / __searchLinksAll（多张互不覆盖），旧字段 __toc / __searchLinks 取最新一张兼容界面
+  const tocs: Record<string, any> = {};
+  const searchLinks: Record<string, any> = {};
   for (const [sheetName, links] of linkMap) {
+    const sheetId = idByName.get(sheetName);
+    if (!sheetId) continue;
     if (/^目录(_\d+)?$/.test(sheetName)) {
       const rows: Record<number, string> = {};
       for (const [ref, loc] of links) {
@@ -552,7 +711,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
         const target = parseLinkLocation(loc);
         if (target && idByName.has(target.sheet)) rows[Number(m[1]) - 1] = idByName.get(target.sheet)!;
       }
-      if (Object.keys(rows).length) result.__toc = { sheetId: idByName.get(sheetName), rows };
+      if (Object.keys(rows).length) tocs[sheetId] = { sheetId, rows };
     } else if (/^查找(_\d+)?$/.test(sheetName)) {
       const rows: Record<number, any> = {};
       for (const [ref, loc] of links) {
@@ -564,8 +723,18 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
         if (!sid) continue;
         rows[Number(m[1]) - 1] = { docKey: "", docName: "", sheetId: sid, row: target.row, col: target.col };
       }
-      if (Object.keys(rows).length) result.__searchLinks = { sheetId: idByName.get(sheetName), rows };
+      if (Object.keys(rows).length) searchLinks[sheetId] = { sheetId, rows };
     }
+  }
+  const tocList = Object.values(tocs);
+  if (tocList.length) {
+    result.__tocs = tocs;
+    result.__toc = tocList[tocList.length - 1];
+  }
+  const linkList = Object.values(searchLinks);
+  if (linkList.length) {
+    result.__searchLinksAll = searchLinks;
+    result.__searchLinks = linkList[linkList.length - 1];
   }
   return result;
 }
@@ -732,6 +901,9 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     if (Array.isArray(cf) && cf.length) conditionalFormattings = JSON.parse(JSON.stringify(cf));
   } catch { /* ignore */ }
 
+  // 整表的数据校验（含空白格上的），与单元格自带的 dv 并存：导出时单元格的优先，其余按范围回写
+  const dataValidations = collectDataValidations(ws);
+
   return {
     id: "sheet" + (idx + 1),
     name: ws.name,
@@ -744,8 +916,11 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     autoFilter,
     protection,
     conditionalFormattings,
-    rowCount: ws.rowCount + 20,
-    columnCount: ws.columnCount + 5,
+    dataValidations,
+    // 小文件至少给到新建空白工作簿的初始区域（1000 行 × 26 列），否则导入后右边/下面只剩大片空白；
+    // 大文件仍按实际内容 + 余量，不受影响。
+    rowCount: Math.max(ws.rowCount + 20, 1000),
+    columnCount: Math.max(ws.columnCount + 5, 26),
   } as unknown as any;
 }
 
@@ -898,7 +1073,9 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   for (const sd of sheets) if (!ordered.includes(sd)) ordered.push(sd);
   for (const sd of ordered) {
     const sheetId = sd.id;
-    const ws = wb.addWorksheet(sd.name || "Sheet1");
+    const sheetName = sd.name || "Sheet1";
+    assertWorksheetName(sheetName);
+    const ws = wb.addWorksheet(sheetName);
     // Excel 要求至少一个可见工作表；隐藏态写入 state
     (ws as any).state = sd.hidden === 2 ? "veryHidden" : sd.hidden === 1 && anyVisible ? "hidden" : "visible";
     writeSheet(ws, sd, snapshot.styles ?? {});
@@ -966,6 +1143,37 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
 function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
   const cellData = sd.cellData ?? {};
 
+  // 数据校验：sheet 级的范围（含空白格）先登记为范围，exceljs 写出时原样保留。
+  // 单元格自带的 dv 若已被同规则的范围覆盖就不再写，避免 sqref 重叠（Excel 把重叠的数据校验当作损坏）。
+  // 范围 key 必须是规范的「左上:右下」，exceljs 写出时据此回查，否则会抛错。
+  const dvModel: Record<string, any> = (ws as any).dataValidations?.model ?? {};
+  const dvRanges: { rect: Rect; rule: any }[] = [];
+  for (const dv of Array.isArray(sd.dataValidations) ? sd.dataValidations : []) {
+    if (!dv?.type || typeof dv.sqref !== "string") continue;
+    const { sqref, ...rule } = dv;
+    parseSqref(sqref, (rect) => {
+      dvRanges.push({ rect, rule });
+      dvModel[rectKey(rect)] ??= rule;
+    });
+  }
+  const dvCovered = (row: number, col: number, dv: any) => {
+    const r = row - 1, c = col - 1;
+    return dvRanges.some(({ rect, rule }) => sameDataValidation(rule, dv) && r >= rect.r0 && r <= rect.r1 && c >= rect.c0 && c <= rect.c1);
+  };
+  // 单元格自带的规则与所在范围的不同：把那个范围切掉这一格再登记，给单元格自己的规则让位
+  const dvCut = (row: number, col: number) => {
+    const r = row - 1, c = col - 1;
+    const hit = dvRanges.findIndex(({ rect }) => r >= rect.r0 && r <= rect.r1 && c >= rect.c0 && c <= rect.c1);
+    if (hit < 0) return;
+    const { rect, rule } = dvRanges[hit];
+    delete dvModel[rectKey(rect)];
+    dvRanges.splice(hit, 1);
+    for (const piece of cutRect(rect, r, c)) {
+      dvRanges.push({ rect: piece, rule });
+      dvModel[rectKey(piece)] ??= rule;
+    }
+  };
+
   for (const r of Object.keys(cellData)) {
     for (const c of Object.keys(cellData[r])) {
       const cell = cellData[r][c];
@@ -996,7 +1204,12 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
       }
       if (typeof cell.note === "string" && cell.note) ec.note = cell.note;
       if (cell.dv && cell.dv.type) {
-        try { (ec as any).dataValidation = cell.dv; } catch { /* ignore */ }
+        try {
+          if (!dvCovered(row, col, cell.dv)) {
+            dvCut(row, col);
+            (ec as any).dataValidation = cell.dv;
+          }
+        } catch { /* ignore */ }
       }
 
       const st = getStyle(cell.s, styles);
@@ -1066,13 +1279,13 @@ function applyExcelStyle(ec: ExcelJS.Cell, st: any) {
   if (st.st?.s) font.strike = true;
   if (st.fs) font.size = st.fs;
   if (st.ff) font.name = st.ff;
-  const fontColor = st.cl?.rgb ?? st.font?.color?.rgb;
-  if (fontColor) font.color = { argb: rgbToArgb(fontColor) };
+  const fontColor = rgbToArgb(st.cl?.rgb ?? st.font?.color?.rgb);
+  if (fontColor) font.color = { argb: fontColor };
   if (Object.keys(font).length) ec.font = font;
 
-  const bg = st.bg?.rgb ?? st.background?.rgb;
+  const bg = rgbToArgb(st.bg?.rgb ?? st.background?.rgb);
   if (bg) {
-    ec.fill = { type: "pattern", pattern: "solid", fgColor: { argb: rgbToArgb(bg) } } as any;
+    ec.fill = { type: "pattern", pattern: "solid", fgColor: { argb: bg } } as any;
   }
 
   const align: any = {};
@@ -1093,9 +1306,10 @@ function applyExcelStyle(ec: ExcelJS.Cell, st: any) {
       const styleName = styleNum != null
         ? (BORDER_MAP_REV[styleNum] ?? "thin")
         : (String(bs.style).length > 2 ? "thin" : (BORDER_MAP_REV[Number(bs.style)] ?? "thin"));
+      const bc = rgbToArgb(bs.cl?.rgb ?? bs.color?.rgb);
       border[side] = {
         style: styleName,
-        color: { argb: rgbToArgb(bs.cl?.rgb ?? bs.color?.rgb) || "FF000000" },
+        ...(bc ? { color: { argb: bc } } : {}),
       };
     }
   }

@@ -7,11 +7,54 @@ import type { ChartModel, ChartValueFormat } from "./charts";
 echarts.use([BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent, CanvasRenderer]);
 
 const PALETTE = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#264478", "#9E480E"];
-function formatAxisValue(v: any, format: ChartValueFormat = "raw", decimals = 2): string {
+function addThousands(s: string): string {
+  const [int, dec] = s.split(".");
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return dec === undefined ? grouped : `${grouped}.${dec}`;
+}
+/** 按单元格的数字格式显示：百分比（0.125 → 12.50%）、千分位（1234567 → 1,234,568）、自定义单位。
+ *  识别不了（常规、日期、文本等）返回 null，由调用方回退到图表自己的格式选项。 */
+function formatByPattern(v: any, pattern: string | undefined): string | null {
+  if (!pattern) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  const section = String(pattern).split(";")[0] ?? "";
+  // 去掉 [Red]、[$¥-804]、[>=100] 这类修饰/条件段和引号里的单位，剩下的才是真正的数字格式
+  const plain = section.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, "");
+  if (/[ymdhs]/i.test(plain) || plain.includes("@") || /general/i.test(plain)) return null;
+  const pct = plain.includes("%");
+  const value = pct ? n * 100 : n;
+  const decimals = Math.min(4, section.match(/\.([0#]+)/)?.[1]?.length ?? 0);
+  let s = value.toFixed(decimals);
+  if (/#,##0|,#+/.test(section)) s = addThousands(s);
+  if (pct) return s + "%";
+  // 自定义单位：格式里的引号文字按数值前后的位置保留（如 0"元"、"¥"#,##0）
+  const digitAt = section.search(/[0#]/);
+  const unitOf = (part: string) => [...part.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join("");
+  if (digitAt >= 0) {
+    const before = unitOf(section.slice(0, digitAt));
+    const after = unitOf(section.slice(digitAt));
+    if (before || after) return before + s + after;
+  }
+  return /[0#]/.test(section) ? s : null;
+}
+function formatLabelValue(v: any, format: ChartValueFormat = "raw", decimals = 2, pattern?: string): string {
+  if (format === "raw") {
+    const s = formatByPattern(v, pattern);
+    if (s != null) return s;
+  }
+  return formatValue(v, format, decimals);
+}
+function formatAxisValue(v: any, format: ChartValueFormat = "raw", decimals = 2, pattern?: string): string {
   let n = Number(v);
   if (!Number.isFinite(n)) return "";
+  if (format === "raw") {
+    const s = formatByPattern(v, pattern);
+    if (s != null) return s;
+  }
   if (format === "wan") n /= 10000;
   else if (format === "yi") n /= 100000000;
+  else if (format === "percent") n *= 100;
   // 刻度是整数时不显示 .00，即使设置了小数位
   return formatValue(v, format, Number.isInteger(n) ? 0 : decimals);
 }
@@ -28,6 +71,7 @@ function formatValue(v: any, format: ChartValueFormat = "raw", decimals = 0): st
   if (!Number.isFinite(n)) return "";
   if (format === "wan") n /= 10000;
   else if (format === "yi") n /= 100000000;
+  else if (format === "percent") n *= 100; // 百分比格式存的是 0.125，显示应是 12.5%
   const d = Math.max(0, Math.min(4, Number(decimals) || 0));
   let s = n.toFixed(d);
   if (format === "wan") s += "万";
@@ -98,7 +142,10 @@ export function chartOption(model: ChartModel, dark = false): any {
   const axis2Format = style.linkLabelAxisFormat
     ? (model.kind === "combo" ? labelLineFormat : (style.dataLabelFormat ?? "raw"))
     : (style.axis2Format ?? style.axisFormat ?? "raw");
-  const axisFormatter = (v: any) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2);
+  // 源单元格的数字格式（百分比/千分位）：只在用户没有显式选单位时作为默认显示方式
+  const primaryPattern = model.series.find((s) => (s.axis ?? "primary") === "primary")?.numberFormat;
+  const secondaryPattern = model.series.find((s) => s.axis === "secondary")?.numberFormat ?? primaryPattern;
+  const axisFormatter = (v: any) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2, primaryPattern);
   // 组合图按柱状/折线分别取标签配置；其他图沿用全局设置
   const seriesLabelConfig = (s: any) => {
     const isLine = s.type === "line";
@@ -132,7 +179,7 @@ export function chartOption(model: ChartModel, dark = false): any {
         label: style.dataLabels ? {
           show: true, fontSize: 10,
           position: style.dataLabelPosition === "center" ? "inside" : "outside",
-          formatter: (p: any) => `${p.name}\n${formatValue(p.value, style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 2)}`,
+          formatter: (p: any) => `${p.name}\n${formatLabelValue(p.value, style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 2, s?.numberFormat)}`,
         } : { show: false },
         labelLine: { show: style.dataLabels && style.dataLabelPosition !== "center" },
       }],
@@ -264,7 +311,7 @@ export function chartOption(model: ChartModel, dark = false): any {
         label: style.dataLabels ? {
           show: true, fontSize: 9, color: textColor,
           position: style.dataLabelPosition === "center" ? "inside" : "top",
-          formatter: (p: any) => formatValue(p.value?.[1], style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 2),
+          formatter: (p: any) => formatLabelValue(p.value?.[1], style.dataLabelFormat ?? "raw", style.dataLabelDecimals ?? 2, ySeries.numberFormat),
         } : { show: false },
         emphasis: { scale: 1.1 },
       }],
@@ -292,13 +339,13 @@ export function chartOption(model: ChartModel, dark = false): any {
       return cfg.show ? {
         show: true, fontSize: 9,
         position: cfg.pos === "center" ? "inside" : "top",
-        formatter: (p: any) => formatValue(p.value, cfg.fmt, cfg.decimals),
+        formatter: (p: any) => formatLabelValue(p.value, cfg.fmt, cfg.decimals, s.numberFormat),
       } : undefined;
     })(),
     emphasis: { focus: "series" },
   }));
   const allNums = seriesData.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
-  const numStr = allNums.length ? Math.max(...allNums.map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2).length)) : 4;
+  const numStr = allNums.length ? Math.max(...allNums.map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2, primaryPattern).length)) : 4;
   const catStr = Math.max(1, ...cats.map((c) => String(c ?? "").length));
   const numPx = Math.min(180, numStr * 6.4 + 12);
   const catPx = Math.min(190, catStr * 6.2 + 12);
@@ -358,7 +405,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   const secondaryAxis = secondary ? {
     ...valueAxis, name: showY2Title ? style.axisY2 || undefined : undefined, nameRotate: 90, position: "right", nameGap: 8, splitLine: { show: false },
     axisLabel: { ...valueAxis.axisLabel, show: style.showAxisY2Values !== false,
-      formatter: (v: any) => formatAxisValue(v, axis2Format, style.axis2Decimals ?? style.axisDecimals ?? 2) },
+      formatter: (v: any) => formatAxisValue(v, axis2Format, style.axis2Decimals ?? style.axisDecimals ?? 2, secondaryPattern) },
   } : null;
   return {
     ...base,

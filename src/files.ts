@@ -3,11 +3,16 @@
 import { snapshotToXlsx, xlsxToSnapshot } from "./convert";
 import { LIMITS } from "./limits";
 
+/** 文件身份戳：修改时间（毫秒）+ 字节数，用来发现"打开之后文件被别的程序改过" */
+export interface FileStamp { mtime: number; size: number }
+
 /** 文件引用：桌面存路径，浏览器存句柄 */
 export interface FileRef {
   name: string;
   path?: string;                    // Tauri 后端
   handle?: FileSystemFileHandle;    // FSA 后端
+  /** 打开/上次保存时记录的身份戳；写回前用它判断文件是否被别的程序改过 */
+  stamp?: FileStamp;
 }
 
 export interface LargeFileInfo { cells: number; rows: number; cols: number; sheets: { name: string; rows: number; cols: number }[]; }
@@ -17,6 +22,8 @@ export interface OpenedFile {
   ref: FileRef;
   snapshot: any;
   large?: LargeFileInfo;
+  /** 打开失败的原因（一次拖入多个文件时，坏文件跳过，其余照常打开） */
+  error?: string;
 }
 
 /** 该引用是否指向 CSV（写回时必须走 CSV 序列化，绝不能写 xlsx 二进制） */
@@ -134,10 +141,78 @@ export async function dropCachedSnapshot(key: string): Promise<void> {
 
 /* ---------- 会话恢复（刷新后自动恢复打开的标签） ---------- */
 
-export interface SessionDoc { name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; }
+export interface SessionDoc {
+  name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; key?: string;
+  /** 带脏只是因为改了页面（页面已单独落盘）：刷新恢复后关闭这个标签不必弹“未保存”确认 */
+  pagesOnly?: boolean;
+}
+
+/** 会话恢复最多保留的标签数（够覆盖日常使用；不设成无限是为了 IndexedDB 写入可控） */
+export const SESSION_MAX_DOCS = 50;
+
+export interface SessionPlan<T> {
+  /** 要写进会话恢复点的标签（保持原有标签顺序） */
+  kept: T[];
+  /** 因为快照太大、放不进预算而没保存的文档 key（数量上限导致的跳过不算） */
+  skippedKeys: string[];
+  /** 连当前标签自己都放不进预算（上层据此提示“快照过大”） */
+  skippedActive: boolean;
+}
+
+/** 规划会话恢复点：永不为个别大标签整批放弃。
+ *  加入顺序：当前标签 → 有未保存修改的标签（recentKeys 给出时按最近使用顺序，否则按标签顺序）→ 其余按标签顺序。
+ *  任何一步放不下（超过 maxCells 预算或超过 max 个）就只跳过那一个，继续处理下一个，
+ *  所以一个 55 万格的大文档不会连累其它小标签（报告 2.25 的“其它小标签一起不受保护”）。 */
+export function planSessionDocs<T extends { name: string; key?: string; dirty?: boolean }>(
+  docs: T[],
+  activeName?: string,
+  opts: { max?: number; maxCells?: number; cells?: (doc: T) => number; recentKeys?: string[] } = {},
+): SessionPlan<T> {
+  const max = opts.max ?? SESSION_MAX_DOCS;
+  const maxCells = opts.maxCells ?? Infinity;
+  const cells = opts.cells ?? (() => 0);
+  const keep = new Set<number>();
+  let total = 0;
+
+  const activeIdx = activeName === undefined ? -1 : docs.findIndex((d) => d.name === activeName);
+  const order: number[] = [];
+  const seen = new Set<number>();
+  const push = (i: number) => { if (i >= 0 && !seen.has(i)) { seen.add(i); order.push(i); } };
+  push(activeIdx); // 当前标签先放：它自己放不下也只跳过它，其余照常
+  const rank = new Map<string, number>();
+  (opts.recentKeys ?? []).forEach((k, i) => { if (!rank.has(k)) rank.set(k, i); });
+  const dirtyIdx = docs.map((_, i) => i).filter((i) => docs[i].dirty && i !== activeIdx);
+  dirtyIdx.sort((a, b) => (rank.get(docs[a].key ?? "") ?? Infinity) - (rank.get(docs[b].key ?? "") ?? Infinity) || a - b);
+  for (const i of dirtyIdx) push(i);
+  for (let i = 0; i < docs.length; i++) push(i);
+
+  const skippedIdx: number[] = [];
+  for (const i of order) {
+    if (keep.size >= max) break; // 数量到上限：后面的不再放（与“太大”区分，不进 skippedKeys）
+    const n = cells(docs[i]);
+    if (total + n > maxCells) { skippedIdx.push(i); continue; }
+    keep.add(i);
+    total += n;
+  }
+  return {
+    kept: docs.filter((_, i) => keep.has(i)),
+    skippedKeys: skippedIdx.map((i) => docs[i].key).filter((k): k is string => !!k),
+    skippedActive: activeIdx >= 0 && !keep.has(activeIdx),
+  };
+}
+
+/** 只关心“保留哪些标签”时的简便包装 */
+export function pickSessionDocs<T extends { name: string; key?: string; dirty?: boolean }>(
+  docs: T[],
+  activeName?: string,
+  opts: { max?: number; maxCells?: number; cells?: (doc: T) => number; recentKeys?: string[] } = {},
+): T[] {
+  return planSessionDocs(docs, activeName, opts).kept;
+}
 
 function snapshotCellCount(snap: any): number {
-  // 转换时写入的统计优先；没有统计时按 sheet 尺寸估算，避免对百万行做 8M 次键扫描
+  // 只认转换层写的 __stats.cells（行数 × 列数）；没有统计时才数实际有值的单元格。
+  // 不能按行列面积累加：空白网格会让小文件被误判成大文件。
   const stats = snap?.__stats;
   if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells);
   const sheets = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
@@ -153,17 +228,26 @@ function snapshotCellCount(snap: any): number {
   return n;
 }
 
-export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<{ saved: number; total: number; skipped?: boolean }> {
+/** 保存会话恢复点。预算内尽量多写：个别大标签只跳过它自己，不再整批放弃。
+ *  skipped 只在“连当前标签都放不下”时为 true（保持旧字段语义）；skippedKeys 列出因太大没保存的 key。 */
+export async function saveSession(docs: SessionDoc[], activeName?: string): Promise<{ saved: number; total: number; skipped?: boolean; skippedKeys?: string[] }> {
   const db = await idb();
-  const kept = docs.slice(0, 5);
+  const count = (d: SessionDoc) => snapshotCellCount(d?.snapshot);
+  const plan = planSessionDocs(docs, activeName, { max: SESSION_MAX_DOCS, maxCells: LIMITS.sessionSkipCells, cells: count });
   try {
-    // 超大快照不写 IndexedDB，避免刷新恢复点拖慢/卡死；由上层提示一次
-    const cells = kept.reduce((n, d) => n + snapshotCellCount(d.snapshot), 0);
-    if (cells > LIMITS.sessionSkipCells) return { saved: 0, total: docs.length, skipped: true };
+    // 一个都放不下（当前标签自己就超预算）：保留上一次的恢复点，由上层提示
+    if (!plan.kept.length) {
+      return { saved: 0, total: docs.length, skipped: plan.skippedActive || undefined, skippedKeys: plan.skippedKeys.length ? plan.skippedKeys : undefined };
+    }
     const tx = db.transaction("session", "readwrite");
-    tx.objectStore("session").put({ docs: kept, activeName, ts: Date.now() }, "open");
+    tx.objectStore("session").put({ docs: plan.kept, activeName, ts: Date.now() }, "open");
     await txDone(tx);
-    return { saved: kept.length, total: docs.length };
+    return {
+      saved: plan.kept.length,
+      total: docs.length,
+      skipped: plan.skippedActive || undefined,
+      skippedKeys: plan.skippedKeys.length ? plan.skippedKeys : undefined,
+    };
   } finally { db.close(); }
 }
 
@@ -223,8 +307,27 @@ function warnWebLarge(file: File): boolean {
   return window.confirm(`文件约 ${(file.size / 1024 / 1024).toFixed(1)}MB，Web 端会全量载入 Univer，可能占用大量内存。\n\n建议使用桌面版稀疏窗口，或先拆分文件。仍要用普通模式打开吗？`);
 }
 
+/** OLE 复合文档的文件头：加密的 xlsx（以及旧版 .xls/.doc）都是这个容器 */
+const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+
+export function isOleCompound(buf: ArrayBuffer | Uint8Array | null | undefined): boolean {
+  if (!buf) return false;
+  const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (b.length < OLE_MAGIC.length) return false;
+  return OLE_MAGIC.every((x, i) => b[i] === x);
+}
+
+export const ENCRYPTED_FILE_MESSAGE =
+  "这个文件受密码保护，SheetX 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。";
+
+/** 打开前的检查：把 OLE 容器直接交给 xlsx 解析只会得到 “Can't find end of central directory” 这类英文报错 */
+export function assertReadableWorkbook(buf: ArrayBuffer | Uint8Array): void {
+  if (isOleCompound(buf)) throw new Error(ENCRYPTED_FILE_MESSAGE);
+}
+
 async function parseBuffer(name: string, buf: ArrayBuffer) {
   if (/\.csv$/i.test(name)) return csvToSnapshot(name, buf);
+  assertReadableWorkbook(buf);
   return xlsxToSnapshot(buf);
 }
 
@@ -236,8 +339,12 @@ function readFileRef(ref: FileRef): Promise<OpenedFile> {
 
 async function readTauriPath(path: string): Promise<OpenedFile> {
   const fs = await tauriMod("plugin-fs");
-  const data: Uint8Array = await fs.readFile(path);
   const name = path.split("/").pop() || path;
+  const ref: FileRef = { name, path };
+  // 先 stat 再读内容：读的过程中文件被改，下次保存会按“被改过”提示，方向是保守的
+  const stamp = await readFileStamp(ref);
+  if (stamp) ref.stamp = stamp;
+  const data: Uint8Array = await fs.readFile(path);
   const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
   // 大文件先做原生尺寸预检：避免 ExcelJS/Univer 把整本 8M 格灌进内存后再卡死
   // 复现用：VITE_FORCE_FULL=1 时绕过大文件预检，强制全量加载。
@@ -249,20 +356,22 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
       const cells = info.sheets.reduce((n, s) => n + s.rows * s.cols, 0);
       if (cells >= LIMITS.tauriNormalMaxCells) {
         return {
-          name, ref: { name, path }, snapshot: null,
+          name, ref, snapshot: null,
           large: { cells, rows: Math.max(...info.sheets.map((s) => s.rows), 0), cols: Math.max(...info.sheets.map((s) => s.cols), 0), sheets: info.sheets },
         };
       }
     } catch { /* 预检失败则走普通加载 */ }
   }
-  return { name, ref: { name, path }, snapshot: await parseBuffer(name, buf) };
+  return { name, ref, snapshot: await parseBuffer(name, buf) };
 }
 
 async function readFsaHandle(handle: FileSystemFileHandle): Promise<OpenedFile> {
   const file = await handle.getFile();
   if (!warnWebLarge(file)) throw new DOMException("用户取消打开", "AbortError");
   const buf = await file.arrayBuffer();
-  return { name: file.name, ref: { name: file.name, handle }, snapshot: await parseBuffer(file.name, buf) };
+  // getFile() 的 size/lastModified 与读到内容出自同一时刻，直接拿来做身份戳
+  const ref: FileRef = { name: file.name, handle, stamp: { mtime: file.lastModified, size: file.size } };
+  return { name: file.name, ref, snapshot: await parseBuffer(file.name, buf) };
 }
 
 /* ---------- 打开 ---------- */
@@ -327,6 +436,24 @@ export async function openDroppedFiles(files: FileList | File[]): Promise<Opened
   return { name: file.name, ref: { name: file.name }, snapshot: await parseBuffer(file.name, buf) };
 }
 
+/** 一次拖入多个文件时用这个：逐个打开，坏文件不拖累其余文件（失败的带 error 字段返回，snapshot 为 null）。
+ *  openDroppedFiles 的行为保持不变（只开第一个），老调用方不受影响。 */
+export async function openDroppedFilesAll(files: FileList | File[]): Promise<OpenedFile[]> {
+  const picked = Array.from(files ?? []).filter((f) => /\.(xlsx|csv)$/i.test(f.name));
+  const out: OpenedFile[] = [];
+  for (const file of picked) {
+    if (!warnWebLarge(file)) continue;
+    const ref: FileRef = { name: file.name };
+    try {
+      const buf = await file.arrayBuffer();
+      out.push({ name: file.name, ref, snapshot: await parseBuffer(file.name, buf) });
+    } catch (e: any) {
+      out.push({ name: file.name, ref, snapshot: null, error: String(e?.message ?? e) });
+    }
+  }
+  return out;
+}
+
 function pickInputFile(): Promise<File | null> {
   return new Promise((res) => {
     const input = document.createElement("input");
@@ -341,9 +468,48 @@ function pickInputFile(): Promise<File | null> {
 
 /* ---------- 保存 ---------- */
 
+/** 写回前发现文件被别的程序改过时的提示（App 会把它显示在「保存失败：…」后面） */
+export const FILE_CHANGED_MESSAGE =
+  "文件已被其它程序修改。为避免覆盖对方的改动，本次保存已取消；请重新打开文件，或用「另存为」保存成新文件。";
+/** 冲突错误的 code：上层可以用 e?.code === FILE_CHANGED_CODE 区分，决定是否询问「覆盖」 */
+export const FILE_CHANGED_CODE = "FILE_CHANGED";
+
+/** 两枚身份戳是否不同。任一侧为空（记录不到）时返回 false：无法判断就不阻止保存。 */
+export function stampChanged(prev: FileStamp | null | undefined, next: FileStamp | null | undefined): boolean {
+  if (!prev || !next) return false;
+  return prev.size !== next.size || prev.mtime !== next.mtime;
+}
+
+/** 文件当前的身份戳；句柄失效 / 文件不存在 / 没有路径时返回 null */
+export async function readFileStamp(ref: FileRef): Promise<FileStamp | null> {
+  try {
+    if (ref.handle) {
+      const file = await ref.handle.getFile();
+      return { mtime: file.lastModified, size: file.size };
+    }
+    if (ref.path) {
+      const fs = await tauriMod("plugin-fs");
+      const st = await fs.stat(ref.path);
+      return { mtime: Number(st?.mtime) || 0, size: Number(st?.size) || 0 };
+    }
+  } catch { /* 记录不到就跳过冲突检测 */ }
+  return null;
+}
+
 /** 写回已关联的文件；没有 ref（input/拖拽兜底打开的）返回 false 让上层走另存为。
- *  CSV 必须写回真正的 CSV 文本；写 xlsx 二进制到 .csv 会直接毁掉原文件。 */
-export async function writeFileRef(ref: FileRef, snapshot: any): Promise<boolean> {
+ *  CSV 必须写回真正的 CSV 文本；写 xlsx 二进制到 .csv 会直接毁掉原文件。
+ *  写入前比对身份戳：文件在打开/上次保存之后被别的程序改过时不覆盖，抛 FILE_CHANGED_MESSAGE；
+ *  options.force 用于用户确认覆盖后重试。 */
+export async function writeFileRef(ref: FileRef, snapshot: any, options: { force?: boolean } = {}): Promise<boolean> {
+  if (!ref.path && !ref.handle) return false;
+  if (!options.force) {
+    const current = await readFileStamp(ref);
+    if (stampChanged(ref.stamp, current)) {
+      const err: any = new Error(FILE_CHANGED_MESSAGE);
+      err.code = FILE_CHANGED_CODE;
+      throw err;
+    }
+  }
   const csv = isCsvRef(ref);
   const bytes = csv
     ? new TextEncoder().encode(snapshotToCsv(snapshot))
@@ -359,15 +525,15 @@ export async function writeFileRef(ref: FileRef, snapshot: any): Promise<boolean
       try { await fs.remove?.(tmp); } catch { /* ignore */ }
       throw e;
     }
-    return true;
-  }
-  if (ref.handle) {
+  } else if (ref.handle) {
     const writable = await ref.handle.createWritable();
     await writable.write(bytes);
     await writable.close();
-    return true;
   }
-  return false;
+  // 记下这次写出的文件状态，下一次保存以它为基准
+  const after = await readFileStamp(ref);
+  if (after) ref.stamp = after;
+  return true;
 }
 
 export type SaveAsResult =
@@ -400,7 +566,10 @@ export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx")
       const writable = await handle.createWritable();
       await writable.write(bytes);
       await writable.close();
-      return { kind: "saved", name: handle.name, ref: { name: handle.name, handle } };
+      const ref: FileRef = { name: handle.name, handle };
+      const stamp = await readFileStamp(ref);
+      if (stamp) ref.stamp = stamp;
+      return { kind: "saved", name: handle.name, ref };
     } catch (e: any) {
       if (e?.name === "AbortError") return null; // 用户取消，不算失败
       console.warn("showSaveFilePicker 调用失败，降级为下载", e);
@@ -429,7 +598,199 @@ function snapshotSheets(snapshot: any): any[] {
   return Array.isArray(snapshot?.sheets) ? snapshot.sheets : Object.values(snapshot?.sheets ?? {});
 }
 
-/** 单表快照 → CSV 文本。CSV 无法承载多表/样式/公式；多表直接拒绝，避免静默丢数据。 */
+/* ---------- 数字格式 → 显示文本（CSV 写回用） ---------- */
+
+const MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAY_FULL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** 按分号拆分格式段（正数;负数;零;文本），引号和转义里的分号不算分隔符 */
+function splitFormatSections(pattern: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '"') {
+      const j = pattern.indexOf('"', i + 1);
+      cur += pattern.slice(i, j < 0 ? pattern.length : j + 1);
+      i = j < 0 ? pattern.length : j;
+    } else if (ch === "\\" && i + 1 < pattern.length) {
+      cur += pattern.slice(i, i + 2);
+      i++;
+    } else if (ch === ";") {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** 去掉 [Red] / [<=100] / [$¥-804] 这类修饰；货币符号单独取出来 */
+function stripFormatDecorations(section: string): { body: string; currency: string } {
+  let currency = "";
+  const body = section.replace(/\[([^\]]*)\]/g, (_all, inner: string) => {
+    if (inner.startsWith("$")) {
+      const sym = inner.slice(1).replace(/\\/g, "");
+      const cut = sym.search(/-[0-9A-Fa-f]{1,8}$/);
+      currency = cut >= 0 ? sym.slice(0, cut) : sym;
+      return "";
+    }
+    // [h] / [mm] / [ss] 是“累计时间”，当普通时/分/秒处理（跨 24 小时不精确，可接受）
+    if (/^[hms]+$/i.test(inner)) return inner.slice(0, 2);
+    return "";
+  });
+  return { body, currency };
+}
+
+/** 取格式里的字面量：引号内文字、转义字符；`_x`（占位空白）和 `*x`（填充）跳过 */
+function formatLiteral(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length;) {
+    const ch = s[i];
+    if (ch === '"') {
+      const j = s.indexOf('"', i + 1);
+      out += s.slice(i + 1, j < 0 ? s.length : j);
+      i = j < 0 ? s.length : j + 1;
+    } else if (ch === "\\" && i + 1 < s.length) { out += s[i + 1]; i += 2; }
+    else if ((ch === "_" || ch === "*") && i + 1 < s.length) { i += 2; }
+    else { out += ch; i++; }
+  }
+  return out;
+}
+
+/** 日期/时间格式：只要出现 y/d/h/s 且没有数值骨架就按日期解释（单独的 m 是月份） */
+function isDateFormat(body: string): boolean {
+  const bare = body.replace(/"[^"]*"/g, "").replace(/\\./g, "").replace(/_.|\*./g, "");
+  if (/[0#?]/.test(bare)) return false;
+  return /[ydhs]/i.test(bare);
+}
+
+function serialParts(serial: number) {
+  // 序列号是“无时区”的日期时间，必须按 UTC 取分量（45292 = 2024-01-01 00:00:00）
+  const d = new Date(Math.round((serial - 25569) * 86400000));
+  return {
+    y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(), wd: d.getUTCDay(),
+    h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds(), ms: d.getUTCMilliseconds(),
+  };
+}
+
+function formatDateValue(serial: number, body: string): string {
+  const p = serialParts(serial);
+  const ampm = /AM\/PM|A\/P/i.test(body);
+  let out = "";
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  /** m/mm 紧邻冒号时是分钟（hh:mm、mm:ss、h:mm AM/PM），否则是月份（yyyy-mm-dd、mm/dd/yyyy） */
+  const isMinute = (at: number, len: number) => body[at - 1] === ":" || body[at + len] === ":";
+  for (let i = 0; i < body.length;) {
+    const ch = body[i];
+    if (ch === '"') {
+      const j = body.indexOf('"', i + 1);
+      out += body.slice(i + 1, j < 0 ? body.length : j);
+      i = j < 0 ? body.length : j + 1;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < body.length) { out += body[i + 1]; i += 2; continue; }
+    if ((ch === "_" || ch === "*") && i + 1 < body.length) { i += 2; continue; }
+    const rest = body.slice(i);
+    let m: RegExpExecArray | null;
+    if ((m = /^(AM\/PM|A\/P)/i.exec(rest))) {
+      const short = m[0].length === 3;
+      out += p.h < 12 ? (short ? "A" : "AM") : (short ? "P" : "PM");
+      i += m[0].length;
+    } else if ((m = /^yyyy/i.exec(rest))) { out += String(p.y).padStart(4, "0"); i += 4; }
+    else if ((m = /^yy/i.exec(rest))) { out += pad2(p.y % 100); i += 2; }
+    else if ((m = /^mmmm/i.exec(rest))) { out += MONTH_FULL[p.mo - 1] ?? ""; i += 4; }
+    else if ((m = /^mmm/i.exec(rest))) { out += MONTH_ABBR[p.mo - 1] ?? ""; i += 3; }
+    else if ((m = /^mm/i.exec(rest))) { out += pad2(isMinute(i, 2) ? p.mi : p.mo); i += 2; }
+    else if ((m = /^m/i.exec(rest))) { out += String(isMinute(i, 1) ? p.mi : p.mo); i += 1; }
+    else if ((m = /^dddd/i.exec(rest))) { out += WEEKDAY_FULL[p.wd] ?? ""; i += 4; }
+    else if ((m = /^ddd/i.exec(rest))) { out += WEEKDAY_ABBR[p.wd] ?? ""; i += 3; }
+    else if ((m = /^dd/i.exec(rest))) { out += pad2(p.d); i += 2; }
+    else if ((m = /^d/i.exec(rest))) { out += String(p.d); i += 1; }
+    else if ((m = /^hh/i.exec(rest))) { out += pad2(ampm ? (p.h % 12 || 12) : p.h); i += 2; }
+    else if ((m = /^h/i.exec(rest))) { out += String(ampm ? (p.h % 12 || 12) : p.h); i += 1; }
+    else if ((m = /^ss/i.exec(rest))) { out += pad2(p.s); i += 2; }
+    else if ((m = /^s/i.exec(rest))) { out += String(p.s); i += 1; }
+    else if ((m = /^0+/.exec(rest))) { out += String(p.ms).padStart(3, "0").slice(0, m[0].length); i += m[0].length; }
+    else if (ch === "@") { i++; }
+    else { out += ch; i++; }
+  }
+  return out;
+}
+
+function formatNumericValue(value: number, body: string, currency: string): string | null {
+  const start = body.search(/[0#?]/);
+  if (start < 0) return null;
+  let end = start;
+  while (end < body.length && /[0#?,.Ee+]/.test(body[end])) end++;
+  const skeleton = body.slice(start, end);
+  if (/[Ee]/.test(skeleton)) return null; // 科学计数（0.00E+00）：不支持，保留原始值
+  const percent = /%/.test(body);
+  const prefix = formatLiteral(body.slice(0, start));
+  const suffix = formatLiteral(body.slice(end));
+  const dot = skeleton.indexOf(".");
+  const intPart = dot < 0 ? skeleton : skeleton.slice(0, dot);
+  const fracPart = dot < 0 ? "" : skeleton.slice(dot + 1);
+  const grouping = intPart.includes(",");
+  const maxFrac = Math.min(10, fracPart.replace(/[^0#?]/g, "").length);
+  const minFrac = fracPart.replace(/[^0]/g, "").length;
+  const n = percent ? value * 100 : value;
+  let s = n.toFixed(maxFrac);
+  if (maxFrac > minFrac) {
+    const [ip, fp = ""] = s.split(".");
+    let f = fp.replace(/0+$/, "");
+    while (f.length < minFrac) f += "0";
+    s = f ? `${ip}.${f}` : ip;
+  }
+  if (grouping) {
+    const [ip, fp] = s.split(".");
+    const neg = ip.startsWith("-");
+    const digits = neg ? ip.slice(1) : ip;
+    s = `${neg ? "-" : ""}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fp !== undefined ? "." + fp : ""}`;
+  }
+  const pre = currency && !prefix.includes(currency) ? currency + prefix : prefix;
+  return pre + s + suffix;
+}
+
+/** Excel 数字格式代码 → 显示文本；格式不支持或不需要转换（General/文本）时返回 null，调用方写原始值。 */
+export function numberFormatToDisplay(value: number, pattern: string): string | null {
+  if (typeof value !== "number" || !isFinite(value)) return null;
+  const raw = String(pattern ?? "").trim();
+  if (!raw || /^general$/i.test(raw) || /^@+$/.test(raw)) return null;
+  const sections = splitFormatSections(raw);
+  let body: string, n = value;
+  if (value > 0 || sections.length === 1) body = sections[0];
+  else if (value < 0) { body = sections[1] ?? sections[0]; n = Math.abs(value); }
+  else body = sections[2] ?? sections[0];
+  const { body: clean, currency } = stripFormatDecorations(body);
+  const text = isDateFormat(clean) ? formatDateValue(n, clean) : formatNumericValue(n, clean, currency);
+  return text === null || text === "" ? null : text;
+}
+
+/** 单元格样式里的数字格式。快照的 styles 是 Record<id, style>（转换）或数组（Univer 默认），s 也可能内联对象 */
+function styleOf(s: any, styles: any): any {
+  if (s === undefined || s === null) return null;
+  if (typeof s === "string") {
+    if (styles && !Array.isArray(styles)) return styles[s] ?? null;
+    const m = s.match(/^default(\d+)$/);
+    if (m && Array.isArray(styles)) return styles[Number(m[1])] ?? null;
+    return null;
+  }
+  if (typeof s === "number") return Array.isArray(styles) ? styles[s] ?? null : null;
+  return s;
+}
+
+function cellNumberFormat(cell: any, styles: any): string | null {
+  const st = styleOf(cell?.s, styles);
+  const p = st?.n?.pattern ?? st?.numberFormat?.pattern;
+  return typeof p === "string" && p ? p : null;
+}
+
+/** 单表快照 → CSV 文本。CSV 无法承载多表/样式/公式；多表直接拒绝，避免静默丢数据。
+ *  数值按单元格的数字格式写成显示值（日期 2024-01-01、百分比 12.50%、千分位 1,234,567.89），
+ *  与 Excel 自己导出 CSV 的行为一致；快照里没有格式信息时退回原始值。 */
 export function snapshotToCsv(snapshot: any): string {
   const sheets = snapshotSheets(snapshot);
   if (sheets.length !== 1) {
@@ -437,6 +798,7 @@ export function snapshotToCsv(snapshot: any): string {
   }
   const sd: any = sheets[0] ?? {};
   const cellData: any = sd.cellData ?? {};
+  const styles: any = snapshot?.styles ?? sd.styles ?? {};
   let maxRow = -1, maxCol = -1;
   for (const rk of Object.keys(cellData)) {
     const row = Number(rk);
@@ -455,6 +817,12 @@ export function snapshotToCsv(snapshot: any): string {
       const raw = cell && typeof cell === "object" ? cell.v : cell;
       if (raw === null || raw === undefined) { cols.push(""); continue; }
       if (typeof raw === "boolean") { cols.push(raw ? "TRUE" : "FALSE"); continue; }
+      if (typeof raw === "number") {
+        const pattern = cell && typeof cell === "object" ? cellNumberFormat(cell, styles) : null;
+        const shown = pattern ? numberFormatToDisplay(raw, pattern) : null;
+        cols.push(esc(shown ?? String(raw)));
+        continue;
+      }
       cols.push(esc(String(raw)));
     }
     rows.push(cols.join(","));
@@ -500,6 +868,19 @@ function decodeCsv(buf: ArrayBuffer): string {
   }
 }
 
+/** 工作表名规范化：Excel/Univer 不允许 [ ] : * ? / \，不能以 ' 开头/结尾，最长 31 字符。
+ *  CSV 文件名直接当表名会让「另存为」在导出时抛错（2024[终版]销售数据.csv）。
+ *  清洗后的名字保证能通过 src/convert.ts 导出时的表名校验（字符集 + 31 字符上限 + 非空）。 */
+export function safeSheetName(raw: string): string {
+  let s = String(raw ?? "").replace(/\.(csv|xlsx)$/i, "");
+  s = s.replace(/[[\]:*?\/\\]/g, "_").replace(/^'+|'+$/g, "").trim();
+  if (!s) s = "Sheet1";
+  // 31 是字符数（中文同样算 1 个字符），用 Array.from 按码点截断，避免截坏代理对；
+  // 截断后可能落在空格上，再 trim 一次并兜底，保证非空且首尾不是空白
+  const cut = Array.from(s).slice(0, 31).join("").trim();
+  return cut || "Sheet1";
+}
+
 export function csvToSnapshot(name: string, buf: ArrayBuffer): any {
   const text = decodeCsv(buf).replace(/^\uFEFF/, "");
   const rows = parseCSV(text);
@@ -515,7 +896,7 @@ export function csvToSnapshot(name: string, buf: ArrayBuffer): any {
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   return {
     id: uid, name: uid, sheetOrder: ["csv"],
-    sheets: [{ id: "csv", name: name.replace(/\.csv$/i, ""), cellData, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } }],
+    sheets: [{ id: "csv", name: safeSheetName(name), cellData, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } }],
     styles: {},
   };
 }

@@ -11,6 +11,7 @@ export interface AgentToolDef {
   };
 }
 
+/** 旧原子工具名（已不暴露给模型）。它们一旦出现在工具调用里，按危险操作对待，并会被执行层拒绝。 */
 export const AGENT_DESTRUCTIVE = new Set(["write_range", "clear_range", "format_range", "sort_range", "create_summary", "delete_sheet", "save"]);
 
 export const AGENT_TOOLS: AgentToolDef[] = [
@@ -109,6 +110,31 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     },
   },
 ];
+
+/** 模型可见的工具名白名单（AGENT_TOOLS 里定义过的；task 也在其中） */
+export const AGENT_TOOL_NAMES = new Set(AGENT_TOOLS.map((t) => t.function.name));
+
+/** 执行层校验：只有 AGENT_TOOLS 声明过的工具名才允许执行 */
+export function isAgentToolName(name: string): boolean {
+  return AGENT_TOOL_NAMES.has(String(name ?? ""));
+}
+
+export type VoiceConfirmVerdict = "confirm" | "cancel" | "unclear";
+
+/**
+ * 语音确认判定（纯函数，便于测试）：
+ * - 带否定/犹豫（不确定、不可以、不好、好像不对、再想想、不好说…）一律取消；
+ * - 只有整句是明确确认词才算确认；
+ * - 其余无法判断，交给用户再说一次。
+ */
+export function classifyVoiceConfirm(text: string): VoiceConfirmVerdict {
+  const t = String(text ?? "").trim().replace(/[。！!.？?，,、；;：:\s]/g, "");
+  if (!t) return "unclear";
+  const negative = /(不确定|不清楚|不好说|好像不对|不太对|不对劲|不太好|不对|不可以|不行|不好|不要|不用|别|取消|拒绝|停止|算了|再想想|等等|否|退回)/;
+  if (negative.test(t)) return "cancel";
+  const affirmative = /^(确认|确定|执行|同意|可以|好的|好|是的|是|继续|开始|没问题|干吧|就这么办|行)(执行)?(吧|呀|啊|了|哦)?$/;
+  return affirmative.test(t) ? "confirm" : "unclear";
+}
 
 export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格助手。你只能选择**任务**（task）或**提问**（ask_user），不能自己拼底层工具。
 规则：

@@ -1,15 +1,151 @@
 import { useEffect, useRef } from "react";
 import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
-import html2canvasSource from "html2canvas/dist/html2canvas.min.js?raw";
 import type { PageDoc } from "./pages";
 
-/** 给页面注入截图桥：宿主 postMessage(sheetx:capture) → 页面回传第一张 canvas/img */
+/**
+ * 页面截图桥（页面内）：
+ * 页面运行在 sandbox="allow-scripts"（不透明源）里，html2canvas 在页面内无法工作——它要先在页面里
+ * 再建一个子 iframe 来排版克隆的文档，而沙箱的子孙框架按规范必须继承不透明源，页面永远读不到。
+ * 所以页面不做截图：把当前 DOM 序列化后发给宿主，由宿主在隐藏的、禁用脚本的同源 iframe 里截图。
+ * 序列化规则：去掉 script/iframe/object/embed/noscript；canvas 换成 data:image 的 img；blob: 图片尽量转 data:。
+ */
+const CAPTURE_BRIDGE = `<script>(function(){
+window.addEventListener('message',function(e){var d=e.data||{};if(!d||d.type!=='sheetx:capture')return;
+var to=e.source;
+function reply(p){try{if(to)to.postMessage(p,'*');}catch(_){}}
+function fail(err){reply({type:'sheetx:capture-dom',ok:false,error:String((err&&err.message)||err||'页面导出失败')});}
+function readAsDataUrl(blob){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result||''));};r.onerror=function(){rej(r.error||new Error('读取失败'));};r.readAsDataURL(blob);});}
+function isTransparent(c){return !c||c==='transparent'||c==='rgba(0, 0, 0, 0)';}
+try{
+var clone=document.documentElement.cloneNode(true);
+var drop=clone.querySelectorAll('script,iframe,object,embed,noscript');
+for(var i=0;i<drop.length;i++){if(drop[i].parentNode)drop[i].parentNode.removeChild(drop[i]);}
+var srcs=document.querySelectorAll('canvas'),dsts=clone.querySelectorAll('canvas');
+for(var j=0;j<srcs.length;j++){
+  var cv=srcs[j],old=dsts[j];
+  try{
+    var url=cv.toDataURL('image/png');
+    if(!url)continue;
+    var img=document.createElement('img');
+    for(var a=0;a<cv.attributes.length;a++)img.setAttribute(cv.attributes[a].name,cv.attributes[a].value);
+    img.width=cv.width||cv.clientWidth||0;
+    img.height=cv.height||cv.clientHeight||0;
+    img.src=url;
+    if(old&&old.parentNode)old.parentNode.replaceChild(img,old);
+  }catch(_){/* 画布被污染：保留原节点 */}
+}
+var imgs=clone.querySelectorAll('img'),jobs=[];
+for(var k=0;k<imgs.length;k++){(function(im){
+  var s=String(im.getAttribute('src')||'');
+  if(!/^blob:/i.test(s))return;
+  jobs.push(fetch(s).then(function(r){return r.blob();}).then(readAsDataUrl).then(function(u){
+    if(u)im.setAttribute('src',u);
+  }).catch(function(){}));
+})(imgs[k]);}
+Promise.all(jobs).then(function(){
+  var de=document.documentElement,body=document.body||de;
+  var w=Math.max(de.scrollWidth||0,de.clientWidth||0,body.scrollWidth||0,body.clientWidth||0,window.innerWidth||0);
+  var h=Math.max(de.scrollHeight||0,de.clientHeight||0,body.scrollHeight||0,body.clientHeight||0,window.innerHeight||0);
+  var bg='';
+  try{bg=getComputedStyle(body).backgroundColor||'';}catch(_){}
+  if(isTransparent(bg)){try{bg=getComputedStyle(de).backgroundColor||'';}catch(_){}}
+  if(isTransparent(bg))bg='#ffffff';
+  reply({type:'sheetx:capture-dom',ok:true,html:'<!doctype html>'+clone.outerHTML,width:Math.max(1,Math.round(w)),height:Math.max(1,Math.round(h)),background:bg});
+});
+}catch(err){fail(err);}
+});})();<\/script>`;
+
 function withCaptureBridge(html: string): string {
-  const bridge = `<script>(function(){window.addEventListener('message',function(e){var d=e.data||{};if(d.type!=='sheetx:capture')return;function done(ok,image,error,note){if(e.source)e.source.postMessage({type:'sheetx:capture-result',ok:ok,image:image,error:error,note:note||''},'*');}function fallback(err){try{var cs=[].slice.call(document.querySelectorAll('canvas'));var ims=[].slice.call(document.querySelectorAll('img'));var t=cs[0]||ims[0];if(!t)return done(false,null,(err&&err.message)||'页面里没有可截取的内容',(err&&err.message)||'');var data=t.tagName==='CANVAS'?t.toDataURL('image/png'):t.src;done(true,data,null,(err&&err.message)||'');}catch(e2){done(false,null,String((e2&&e2.message)||e2),'');}}try{if(window.html2canvas){var bg=getComputedStyle(document.body).backgroundColor;if(!bg||bg==='rgba(0, 0, 0, 0)')bg='#ffffff';window.html2canvas(document.body,{backgroundColor:bg,scale:1,useCORS:true,logging:false}).then(function(c){done(true,c.toDataURL('image/png'));}).catch(function(err){fallback(err);});}else{fallback(new Error('html2canvas 未加载'));}}catch(err){fallback(err);}});})();<\/script>`;
-  const inject = `<script>${html2canvasSource}</script>` + bridge;
   const raw = String(html || "");
-  if (raw.includes("</head>")) return raw.replace("</head>", inject + "</head>");
-  return inject + raw;
+  if (raw.includes("</head>")) return raw.replace("</head>", CAPTURE_BRIDGE + "</head>");
+  return CAPTURE_BRIDGE + raw;
+}
+
+/** 在宿主里把页面截图成 PNG dataURL：向页面要 DOM，再在禁用脚本的隐藏同源 iframe 里用 html2canvas 排版截图。
+ *  只接受来源为这个页面 iframe 的回复；整个过程 10 秒超时，隐藏 iframe 无论成败都会移除。 */
+export async function capturePageToPng(frame: HTMLIFrameElement): Promise<string> {
+  const win = frame.contentWindow;
+  if (!win) throw new Error("当前没有打开的页面");
+  const cleanups: Array<() => void> = [];
+  let holder: HTMLIFrameElement | null = null;
+  let timer: number | null = null;
+  const cleanup = () => {
+    if (timer) window.clearTimeout(timer);
+    timer = null;
+    for (const fn of cleanups.splice(0)) { try { fn(); } catch { /* ignore */ } }
+    try { holder?.remove(); } catch { /* ignore */ }
+    holder = null;
+  };
+
+  const run = async (): Promise<string> => {
+    const dom = await new Promise<any>((resolve, reject) => {
+      const onMsg = (e: MessageEvent) => {
+        if (e.source !== win) return;
+        const d: any = e.data || {};
+        if (d.type !== "sheetx:capture-dom") return;
+        if (!d.ok || typeof d.html !== "string" || !d.html) reject(new Error(String(d.error || "页面导出失败")));
+        else resolve(d);
+      };
+      const off = () => window.removeEventListener("message", onMsg);
+      cleanups.push(off);
+      window.addEventListener("message", onMsg);
+      try { win.postMessage({ type: "sheetx:capture" }, "*"); } catch (e: any) { off(); reject(e); }
+    });
+
+    const rect = frame.getBoundingClientRect();
+    const width = Math.max(1, Math.ceil(Math.max(Number(dom.width) || 0, rect.width || 0)));
+    const height = Math.max(1, Math.ceil(Math.max(Number(dom.height) || 0, rect.height || 0)));
+    const box = document.createElement("iframe");
+    // 关键安全点：不启用脚本。即使页面 HTML 不可信，这里也只读取布局并截图。
+    box.setAttribute("sandbox", "allow-same-origin");
+    box.setAttribute("aria-hidden", "true");
+    box.tabIndex = -1;
+    box.style.cssText = `position:fixed;left:-10000px;top:0;width:${width}px;height:${height}px;border:0;visibility:hidden;pointer-events:none;`;
+    box.srcdoc = String(dom.html);
+    holder = box;
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const done = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        box.onload = null;
+        box.onerror = null;
+        err ? reject(err) : resolve();
+      };
+      box.onload = () => done();
+      box.onerror = () => done(new Error("页面内容加载失败"));
+      cleanups.push(() => done(new Error("页面截图已取消")));
+      (document.body || document.documentElement).appendChild(box);
+    });
+
+    // 等两帧让布局稳定（字体/图片的异步载入由 html2canvas 自己等待）
+    await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    const doc = box.contentDocument;
+    if (!doc?.body) throw new Error("页面内容为空");
+    try { await (doc as any).fonts?.ready; } catch { /* ignore */ }
+    const { default: html2canvas } = await import("html2canvas");
+    const canvas = await html2canvas(doc.body, {
+      backgroundColor: String(dom.background || "#ffffff"),
+      useCORS: true,
+      scale: 1,
+      logging: false,
+      width,
+      height,
+      windowWidth: width,
+      windowHeight: height,
+    });
+    return canvas.toDataURL("image/png");
+  };
+
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error("页面截图超时（10 秒）")), 10000);
+  });
+  try {
+    return await Promise.race([run(), timeout]);
+  } finally {
+    cleanup();
+  }
 }
 
 export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelection, getRange, setRange }: {
@@ -18,9 +154,11 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
 
-  // 页面（iframe sandbox）通过 postMessage 请求表格数据，只读
+  // 页面（iframe sandbox）通过 postMessage 请求表格数据，只读；只接受当前页面 iframe 的消息
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
+      const frameWin = frameRef.current?.contentWindow;
+      if (!frameWin || e.source !== frameWin) return;
       const d = e.data;
       if (!d || typeof d !== "object") return;
       const reply = (payload: any) => {
@@ -58,26 +196,18 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
     window.setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 
-  function exportPng() {
-    const win = frameRef.current?.contentWindow;
-    if (!win) return;
-    const timer = window.setTimeout(() => {
-      window.removeEventListener("message", onMsg);
-      window.alert("页面截图超时（页面没有响应）");
-    }, 10000);
-    const onMsg = (e: MessageEvent) => {
-      const d: any = e.data || {};
-      if (d.type !== "sheetx:capture-result") return;
-      window.clearTimeout(timer);
-      window.removeEventListener("message", onMsg);
-      if (!d.ok || !d.image) { window.alert(d.error || "页面里没有可导出的 canvas 或图片"); return; }
+  async function exportPng() {
+    const frame = frameRef.current;
+    if (!frame) return;
+    try {
+      const image = await capturePageToPng(frame);
       const a = document.createElement("a");
-      a.href = String(d.image);
+      a.href = image;
       a.download = `${page.title || "页面"}.png`;
       a.click();
-    };
-    window.addEventListener("message", onMsg);
-    win.postMessage({ type: "sheetx:capture" }, "*");
+    } catch (e: any) {
+      window.alert(e?.message || "页面截图失败");
+    }
   }
 
 
@@ -92,7 +222,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
         </div>
         <div className="page-actions">
           <button className="page-btn" onClick={exportHtml}><IconDownload size={13} stroke={1.8} /> 导出 HTML</button>
-          <button className="page-btn" onClick={exportPng}><IconDownload size={13} stroke={1.8} /> 导出 PNG</button>
+          <button className="page-btn" onClick={() => void exportPng()}><IconDownload size={13} stroke={1.8} /> 导出 PNG</button>
           <button className="page-btn" onClick={onClose}><IconArrowLeft size={13} stroke={1.8} /> 返回表格</button>
           <button className="page-btn danger" onClick={onDelete}><IconTrash size={13} stroke={1.8} /> 删除</button>
         </div>
@@ -102,7 +232,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           ref={frameRef}
           className="page-frame"
           title={page.title}
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           srcDoc={withCaptureBridge(page.html)}
         />
       ) : (

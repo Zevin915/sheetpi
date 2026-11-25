@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """侧边栏 + 元数据面板截图验证。"""
-import base64, json, socket, subprocess, tempfile, time, urllib.request
+import base64, json, os, shutil, socket, subprocess, tempfile, time, urllib.request
 from websocket import create_connection
 
 URL = "http://localhost:5188/"
@@ -78,3 +78,10 @@ try:
     shot("prototype/sidebar-live.png")
 finally:
     chrome.terminate()
+    try:
+        chrome.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        chrome.kill(); chrome.wait()
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+        shutil.rmtree(profile, ignore_errors=True)

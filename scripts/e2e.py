@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CDP 驱动的浏览器集成测试：加载 xlsx -> 校验快照 -> 设置选区 -> 文本转数值 -> 校验结果"""
-import json, os, subprocess, time, urllib.request, sys, socket, tempfile
+import json, os, shutil, subprocess, time, urllib.request, sys, socket, tempfile
 from websocket import create_connection
 
 URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
@@ -1387,7 +1387,20 @@ try:
     send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     time.sleep(0.8)
     r = evalexpr("[1,2,3].map(r=>window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
-    check(r == ["888", "888", "888"], f"回车填充整个选区: {r}")
+    # 1.5 修复后：普通回车只提交活动单元格（选区左上角），不再把整段文本填满选区
+    check(r[0] == "888" and r[1] != "888" and r[2] != "888", f"回车只提交活动单元格（不再填满选区）: {r}")
+    # 填满整个选区改用 ⌘Enter
+    evalexpr("(()=>{const s=window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(1,0,3,1)); return true;})()")
+    time.sleep(0.4)
+    for _ in range(3):
+        send("Input.dispatchKeyEvent", {"type": "keyDown", "text": "8", "unmodifiedText": "8", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+        send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
+    time.sleep(0.4)
+    send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "modifiers": 4, "windowsVirtualKeyCode": 13})
+    send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "modifiers": 4, "windowsVirtualKeyCode": 13})
+    time.sleep(0.8)
+    r2 = evalexpr("[1,2,3].map(r=>window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
+    check(r2 == ["888", "888", "888"], f"⌘Enter 填满整个选区: {r2}")
 
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__; const out = {};
@@ -2332,8 +2345,10 @@ try:
       status: document.querySelector('.status')?.textContent ?? '',
     }))()""")
     before_names = (before or {}).get("names", []) if isinstance(before, dict) else (before or [])
-    check(isinstance(after, dict) and len(after.get("tabs") or []) == len(before_names), f"刷新恢复标签数: {len(before_names)} -> {len(after.get('tabs') or [])}")
-    check(isinstance(after, dict) and set(before_names) <= set(after.get("tabs") or []), f"刷新恢复标签名: {after.get('tabs')}")
+    # 会话恢复现在会尽量保存所有标签（个别放不下的大快照只跳过它自己），这里 3 个标签都应回来。
+    after_tabs = (after or {}).get("tabs") or []
+    check(isinstance(after, dict) and len(after_tabs) == len(before_names), f"刷新恢复标签数: {len(before_names)} → {len(after_tabs)}: {after_tabs}")
+    check(isinstance(after, dict) and set(before_names) <= set(after_tabs), f"刷新恢复标签名: {after_tabs}")
     check(isinstance(after, dict) and bool(after.get("count")), "刷新后工作簿可继续编辑")
 
 
@@ -2372,7 +2387,7 @@ try:
     # 15.7d12 HTML 页面（iframe sandbox）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
-      const html = '<!doctype html><html><body style="margin:0;background:#0b1220"><canvas id="c"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");function f(){c.width=innerWidth;c.height=innerHeight;x.fillStyle="#0b1220";x.fillRect(0,0,c.width,c.height);x.fillStyle="#fbbf24";x.beginPath();x.arc(c.width/2,c.height/2,10,0,7);x.fill();requestAnimationFrame(f)}f();<\/script></body></html>';
+      const html = '<!doctype html><html><body style="margin:0;background:#0b1220"><canvas id="c"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");function f(){c.width=innerWidth;c.height=innerHeight;x.fillStyle="#0b1220";x.fillRect(0,0,c.width,c.height);x.fillStyle="#fbbf24";x.beginPath();x.arc(c.width/2,c.height/2,10,0,7);x.fill();requestAnimationFrame(f)}f();<\\/script></body></html>';
       const p = await S.runTask('page-create', { title: '页面测试', html });
       const list = await S.runTask('page-list', {});
       const open = await S.runTask('page-open', { id: p.id });
@@ -2537,7 +2552,7 @@ try:
     # 15.7d38 页面截图（canvas 页面）
     r = evalexpr("""(async () => {
       const S = window.__SHEETX__;
-      const html = '<!doctype html><html><body style="margin:0"><canvas id="c" width="240" height="140"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#334155";x.fillRect(0,0,240,140);<\/script></body></html>';
+      const html = '<!doctype html><html><body style="margin:0"><canvas id="c" width="240" height="140"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#334155";x.fillRect(0,0,240,140);<\\/script></body></html>';
       const pg = await S.runTask('page-create', { title: '画布测试', html });
       await S.runTask('page-open', { id: pg.id });
       await new Promise(r => setTimeout(r, 900));
@@ -2552,6 +2567,8 @@ try:
       await new Promise(r => setTimeout(r, 200));
       return out;
     })()""")
+    # 页面仍在 sandbox="allow-scripts" 里（1.6 的安全修复）；截图由宿主在禁用脚本的隐藏同源 iframe 里完成，
+    # 返回的应该是整页（约等于页面 iframe 的宽高），而不是页面里那张 240×140 的 canvas。
     check(str(r.get("prefix") or "").startswith("data:image/") and r.get("title") == "画布测试" and r.get("pngBtn") and int(r.get("w") or 0) > 300, f"页面截图: {r}")
 
     # 15.7d36 助手读取页面图片（vision）
@@ -2802,7 +2819,7 @@ try:
       const wb = S.api.getActiveWorkbook();
       const sh = wb.getActiveSheet();
       window.confirm = () => true;
-      const html = '<!doctype html><html><body><script>setTimeout(function(){parent.postMessage({type:"sheetx:setRange",range:"C3",values:[["Y"]]},"*")},400);<\/script></body></html>';
+      const html = '<!doctype html><html><body><script>setTimeout(function(){parent.postMessage({type:"sheetx:setRange",range:"C3",values:[["Y"]]},"*")},400);<\\/script></body></html>';
       const p = await S.runTask('page-create', { title: '写回测试页', html });
       await S.runTask('page-open', { id: p.id });
       await new Promise(r => setTimeout(r, 1200));
@@ -2888,3 +2905,10 @@ try:
     sys.exit(1 if fail else 0)
 finally:
     chrome.terminate()
+    try:
+        chrome.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        chrome.kill(); chrome.wait()
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+        shutil.rmtree(profile, ignore_errors=True)

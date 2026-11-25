@@ -84,17 +84,8 @@ pub fn native_xlsx_info(path: String) -> Result<NativeInfo, String> {
     Ok(NativeInfo { path, sheets, elapsed_ms: t.elapsed().as_millis() })
 }
 
-/// 原生读取 xlsx 某表 -> DuckDB 内存表 -> 只读 SQL 分页。
-/// 表名固定 data，列名 c0..cN；所有列按 VARCHAR 写入，SQL 里可 CAST。
-#[tauri::command]
-pub fn native_xlsx_query(
-    path: String,
-    sheet: String,
-    sql: String,
-    page: u32,
-    page_size: u32,
-) -> Result<NativeQuery, String> {
-    let t = Instant::now();
+/// 只读查询的白名单检查：去掉结尾分号后，只放行单条 SELECT / WITH / EXPLAIN。
+fn check_readonly_sql(sql: &str) -> Result<String, String> {
     let raw = sql.trim().trim_end_matches(';').trim();
     let lowered = raw.to_ascii_lowercase();
     if raw.contains(';') {
@@ -103,10 +94,41 @@ pub fn native_xlsx_query(
     if !(lowered.starts_with("select") || lowered.starts_with("with") || lowered.starts_with("explain")) {
         return Err("只允许只读查询（SELECT / WITH / EXPLAIN）".into());
     }
-    let mut wb = open_workbook_auto(&path).map_err(|e| format!("打开 xlsx 失败：{e}"))?;
-    let range = wb
-        .worksheet_range(&sheet)
-        .map_err(|e| format!("读取工作表 {sheet} 失败：{e}"))?;
+    Ok(raw.to_string())
+}
+
+/// 原生读取 xlsx 某表 -> DuckDB 内存表 -> 只读 SQL 分页。
+/// 表名固定 data，列名 c0..cN；所有列按 VARCHAR 写入，SQL 里可 CAST。
+///
+/// 解析结果走 `NativeCache`（按“路径 + 修改时间 + 大小”失效）；解析和 DuckDB 建表都是阻塞活，
+/// 放到后台线程执行，查询期间界面线程不被占住。
+#[tauri::command]
+pub async fn native_xlsx_query(
+    app: tauri::AppHandle,
+    path: String,
+    sheet: String,
+    sql: String,
+    page: u32,
+    page_size: u32,
+) -> Result<NativeQuery, String> {
+    let raw = check_readonly_sql(&sql)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // 只在查缓存时短暂持锁（Range 用 Arc 共享，克隆很便宜），查询本身不挡翻页
+        let range = {
+            let cache = app.state::<NativeCache>();
+            let mut guard = cache.0.lock().map_err(|_| "原生缓存锁失败")?;
+            let book = ensure_book(&mut guard, &path)?;
+            book.ranges.get(&sheet).cloned().ok_or_else(|| format!("读取工作表 {sheet} 失败：工作表不存在"))?
+        };
+        query_on_range(&range, &raw, page, page_size)
+    })
+    .await
+    .map_err(|e| format!("查询线程异常：{e}"))?
+}
+
+/// 在一张已解析的工作表上执行一次只读查询（同步；上面的命令把它放到后台线程里跑）。
+fn query_on_range(range: &Range<Data>, raw: &str, page: u32, page_size: u32) -> Result<NativeQuery, String> {
+    let t = Instant::now();
     let width = range.width();
     if width == 0 {
         return Err("工作表为空".into());
@@ -167,14 +189,8 @@ mod tests {
         assert!(info.sheets[0].rows >= 20_000);
         assert!(info.sheets[0].cols >= 8);
 
-        let q = native_xlsx_query(
-            path.to_string_lossy().to_string(),
-            "大数据".into(),
-            "SELECT COUNT(*) AS n, SUM(CAST(c2 AS DOUBLE)) AS total FROM data".into(),
-            0,
-            10,
-        )
-        .expect("native query");
+        let q = query_cached(&path.to_string_lossy(), "大数据", "SELECT COUNT(*) AS n, SUM(CAST(c2 AS DOUBLE)) AS total FROM data", 0, 10)
+            .expect("native query");
         assert_eq!(q.columns.len(), 2);
         assert_eq!(q.rows.len(), 1);
         assert_eq!(q.rows[0][0].as_deref(), Some("20000"));
@@ -182,12 +198,79 @@ mod tests {
         assert!(!q.has_more);
     }
 
+    /// 走和命令一样的路径：校验 SQL -> 缓存取书 -> 查询。
+    fn query_cached(path: &str, sheet: &str, sql: &str, page: u32, page_size: u32) -> Result<NativeQuery, String> {
+        let raw = check_readonly_sql(sql)?;
+        let mut cache = HashMap::new();
+        let book = ensure_book(&mut cache, path)?;
+        let range = book.ranges.get(sheet).ok_or("工作表不存在")?.clone();
+        query_on_range(&range, &raw, page, page_size)
+    }
+
     #[test]
     fn native_rejects_writes_and_multi_statements() {
-        let path = fixture();
-        let path = path.to_string_lossy().to_string();
-        assert!(native_xlsx_query(path.clone(), "大数据".into(), "UPDATE data SET c0='x'".into(), 0, 10).is_err());
-        assert!(native_xlsx_query(path, "大数据".into(), "SELECT 1; DROP TABLE data".into(), 0, 10).is_err());
+        assert!(check_readonly_sql("UPDATE data SET c0='x'").is_err());
+        assert!(check_readonly_sql("SELECT 1; DROP TABLE data").is_err());
+        assert!(check_readonly_sql("  select 1  ").is_ok());
+    }
+
+    #[test]
+    fn native_query_reuses_parse_cache_until_file_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "sheetx-native-cache-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.xlsx");
+        std::fs::copy(fixture(), &path).unwrap();
+        let p = path.to_string_lossy().to_string();
+        let mut cache = HashMap::new();
+
+        let gen1 = {
+            let book = ensure_book(&mut cache, &p).expect("第一次解析");
+            let q = query_on_range(&book.ranges["大数据"], "SELECT COUNT(*) AS n FROM data", 0, 5).expect("query");
+            assert_eq!(q.rows[0][0].as_deref(), Some("20000"));
+            book.generation
+        };
+        let gen2 = {
+            let book = ensure_book(&mut cache, &p).expect("第二次");
+            query_on_range(&book.ranges["大数据"], "SELECT COUNT(*) AS n FROM data", 0, 5).expect("query");
+            book.generation
+        };
+        assert_eq!(gen1, gen2, "文件没变时不应重新解析");
+        assert_eq!(stamp_of(&p).unwrap().len, std::fs::metadata(&path).unwrap().len());
+
+        // 换一个大小不同的文件（多一个 zip 条目）：缓存必须失效并重新解析
+        let len_before = stamp_of(&p).unwrap().len;
+        let other = dir.join("other.xlsx");
+        add_dummy_entry(&path, &other);
+        std::fs::copy(&other, &path).unwrap();
+        assert!(stamp_of(&p).unwrap().len > len_before, "文件大小确实变了");
+        let gen3 = {
+            let book = ensure_book(&mut cache, &p).expect("文件变化后重新解析");
+            query_on_range(&book.ranges["大数据"], "SELECT COUNT(*) AS n FROM data", 0, 5).expect("query");
+            book.generation
+        };
+        assert_ne!(gen3, gen1, "文件大小/修改时间变化后必须重新解析");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 复制一份 xlsx，额外塞一个 4KB 的小文件进去（大小必然不同，仍是合法的 xlsx）。
+    fn add_dummy_entry(src: &std::path::Path, dst: &std::path::Path) {
+        let mut zin = zip::ZipArchive::new(std::fs::File::open(src).unwrap()).unwrap();
+        let mut zout = zip::ZipWriter::new(std::fs::File::create(dst).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zin.len() {
+            let mut entry = zin.by_index(i).unwrap();
+            let name = entry.name().unwrap().to_string();
+            zout.start_file(name, opts).unwrap();
+            std::io::copy(&mut entry, &mut zout).unwrap();
+        }
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zout.start_file("sheetx-cache-test.txt", stored).unwrap();
+        std::io::Write::write_all(&mut zout, &vec![b'x'; 4096]).unwrap();
+        zout.finish().unwrap();
     }
 
     #[test]
@@ -207,13 +290,13 @@ mod tests {
         let p = path.to_string_lossy().to_string();
         let book = load_book(&p).expect("native open");
         let first = book.info.sheets.first().expect("sheet");
-        let range = book.ranges.get(&first.name).expect("range");
+        let range = book.ranges.get(&first.name).expect("range").as_ref();
         let t_page = Instant::now();
         let (rows, has_more) = page_from_range(range, 0, 200);
         eprintln!("native open: info={:?} first_page_ms={} rows={} has_more={}", book.info, t_page.elapsed().as_millis(), rows.len(), has_more);
         let info = native_xlsx_info(p.clone()).expect("native info");
         eprintln!("native info: {:?}", info);
-        let q = native_xlsx_query(p, "数据".into(), "SELECT COUNT(*) AS n FROM data".into(), 0, 10)
+        let q = query_cached(&p, "数据", "SELECT COUNT(*) AS n FROM data", 0, 10)
             .expect("native query");
         eprintln!("native query: {:?}", q);
         assert_eq!(q.rows[0][0].as_deref(), Some("1000000"));
@@ -221,13 +304,31 @@ mod tests {
 }
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 use calamine::Range;
-use tauri::State;
+use tauri::{Manager, State};
+
+/// 缓存的有效性凭据：路径之外再看“修改时间 + 大小”，文件被外部改动后重新解析。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileStamp { pub len: u64, pub modified: Option<SystemTime> }
+
+fn stamp_of(path: &str) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp { len: meta.len(), modified: meta.modified().ok() })
+}
+
+/// 每次解析都领一个号；测试靠它判断缓存有没有被复用。
+static BOOK_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 pub struct CachedBook {
     pub info: NativeInfo,
-    pub ranges: HashMap<String, Range<Data>>,
+    pub stamp: Option<FileStamp>,
+    /// 解析代数：测试用它判断这次查询有没有复用缓存（生产代码不读）
+    #[allow(dead_code)]
+    pub generation: u64,
+    pub ranges: HashMap<String, std::sync::Arc<Range<Data>>>,
 }
 
 #[derive(Default)]
@@ -262,12 +363,26 @@ fn load_book(path: &str) -> Result<CachedBook, String> {
             rows: range.height() as u64,
             cols: range.width() as u64,
         });
-        ranges.insert(name, range);
+        ranges.insert(name, Arc::new(range));
     }
     Ok(CachedBook {
         info: NativeInfo { path: path.to_string(), sheets, elapsed_ms: t.elapsed().as_millis() },
+        stamp: stamp_of(path),
+        generation: BOOK_GENERATION.fetch_add(1, Ordering::Relaxed),
         ranges,
     })
+}
+
+/// 取缓存：命中就用，文件被改动（或第一次打开）时重新解析。
+/// 文件取不到元信息（被删/无权限）时按过期处理，让 load_book 给出明确的错误。
+fn ensure_book<'a>(cache: &'a mut HashMap<String, CachedBook>, path: &str) -> Result<&'a CachedBook, String> {
+    let stamp = stamp_of(path);
+    let fresh = cache.get(path).is_some_and(|book| stamp.is_some() && book.stamp == stamp);
+    if !fresh { cache.remove(path); }
+    if !cache.contains_key(path) {
+        cache.insert(path.to_string(), load_book(path)?);
+    }
+    cache.get(path).ok_or_else(|| "原生缓存缺失".to_string())
 }
 
 fn page_from_range(range: &Range<Data>, offset: usize, limit: usize) -> (Vec<Vec<Option<String>>>, bool) {
@@ -289,10 +404,7 @@ fn page_from_range(range: &Range<Data>, offset: usize, limit: usize) -> (Vec<Vec
 #[tauri::command]
 pub fn native_open(path: String, state: State<'_, NativeCache>) -> Result<NativeOpen, String> {
     let mut guard = state.0.lock().map_err(|_| "原生缓存锁失败")?;
-    if !guard.contains_key(&path) {
-        guard.insert(path.clone(), load_book(&path)?);
-    }
-    let book = guard.get(&path).ok_or("原生缓存缺失")?;
+    let book = ensure_book(&mut guard, &path)?;
     let first = book.info.sheets.first().ok_or("工作簿没有工作表")?;
     let range = book.ranges.get(&first.name).ok_or("工作表缓存缺失")?;
     let headers = range.rows().next()
@@ -302,15 +414,12 @@ pub fn native_open(path: String, state: State<'_, NativeCache>) -> Result<Native
     Ok(NativeOpen { info: book.info.clone(), headers, rows, has_more })
 }
 
-/// 分页读取：不重新解析 xlsx，只访问已缓存的 Range。
+/// 分页读取：文件没变时不重新解析 xlsx，只访问已缓存的 Range。
 #[tauri::command]
 pub fn native_page(path: String, sheet: String, offset: usize, limit: usize, state: State<'_, NativeCache>) -> Result<NativePage, String> {
     let mut guard = state.0.lock().map_err(|_| "原生缓存锁失败")?;
-    if !guard.contains_key(&path) {
-        guard.insert(path.clone(), load_book(&path)?);
-    }
-    let book = guard.get(&path).ok_or("原生缓存缺失")?;
-    let range = book.ranges.get(&sheet).ok_or("工作表不存在")?;
+    let book = ensure_book(&mut guard, &path)?;
+    let range = book.ranges.get(&sheet).ok_or("工作表不存在")?.as_ref();
     let (rows, has_more) = page_from_range(range, offset, limit.min(1000));
     Ok(NativePage { rows, has_more })
 }

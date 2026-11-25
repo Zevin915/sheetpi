@@ -2,7 +2,8 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { readFileSync } from "fs";
-import { detectPivotTables, extractPivotParts, xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { applyTint, detectPivotTables, extractPivotParts, xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { buildChartXml } from "../src/chartWrite";
 import { csvCellToNumber, csvToSnapshot, snapshotToCsv } from "../src/files";
 import { shiftFormula } from "../src/formula";
 
@@ -61,23 +62,46 @@ async function testCsv() {
 }
 
 async function testDateAndFormula() {
+  // 按真实 Excel 的存储方式写：数值序列号 + 数字格式。
+  // 不能用 new Date(2024, 0, 1, 13, 30)（本地时间）构造：那样“写入方向”和“导入方向”的时区偏差正好抵消，
+  // 测不出“导入后整体后移 8 小时”。时区固定为东八区，保证在任意时区的机器上都能复现该问题。
+  process.env.TZ = "Asia/Shanghai";
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("D");
-  ws.getCell("A1").value = new Date(2024, 0, 1, 13, 30, 0);
-  ws.getCell("A1").numFmt = "yyyy-mm-dd hh:mm";
+  const dates: [string, number, string][] = [
+    ["A1", 45292, "yyyy-mm-dd"], // 2024-01-01 纯日期
+    ["A2", 45292.5625, "yyyy-mm-dd hh:mm"], // 2024-01-01 13:30
+    ["A3", 45292.875, "yyyy-mm-dd hh:mm"], // 2024-01-01 21:00（后移 8 小时会跨到次日）
+  ];
+  for (const [addr, serial, fmt] of dates) { const c = ws.getCell(addr); c.value = serial; c.numFmt = fmt; }
   const buf = ab(await wb.xlsx.writeBuffer());
   const snap: any = await xlsxToSnapshot(buf);
-  assert(Math.abs(snap.sheets[0].cellData[0][0].v - 45292.5625) < 1e-9, "日期保留 13:30 小数天");
+  const cd = snap.sheets[0].cellData;
+  assert(cd[0][0].v === 45292, "纯日期导入不偏移（45292）");
+  assert(cd[1][0].v === 45292.5625, "日期时间导入保留 13:30 小数天（45292.5625，不被后移 8 小时）");
+  assert(cd[2][0].v === 45292.875, "21:00 的日期时间导入不跨日（45292.875）");
 
   const out = await snapshotToXlsx(snap);
   const wb2 = new ExcelJS.Workbook();
   await wb2.xlsx.load(out as any);
-  const v = wb2.getWorksheet("D")!.getCell("A1").value as Date;
+  const ws2 = wb2.getWorksheet("D")!;
+  const serialOf = (v: any) => (v instanceof Date ? 25569 + v.getTime() / 86400000 : v);
+  assert(serialOf(ws2.getCell("A1").value) === 45292, "纯日期导出不偏移（仍为 45292）");
+  const v = ws2.getCell("A2").value as Date;
   assert(v instanceof Date && v.getUTCHours() === 13 && v.getUTCMinutes() === 30, "日期时间导出不丢时分");
+  assert(serialOf(v) === 45292.5625 && serialOf(ws2.getCell("A3").value) === 45292.875, "日期时间导出序列号与原始一致");
 
   assert(shiftFormula("=B2*10", 1, 0) === "=B3*10", "公式行平移");
   assert(shiftFormula("=SUM(A1:B2)+$C$3+Sheet1!D4", 2, 1) === "=SUM(B3:C4)+$C$3+Sheet1!E6", "公式区域/绝对引用/表名平移");
   assert(shiftFormula('=CONCAT("A1",A1)', 1, 0) === '=CONCAT("A1",A2)', "公式字符串内引用不平移");
+  // 表名长得像单元格引用（Excel 写 Q1 / v1 这类简单表名时不加引号）：表名不动，只平移 "!" 之后的引用
+  assert(shiftFormula("=Q1!B2*10", 1, 0) === "=Q1!B3*10", "表名 Q1 不被当成引用平移");
+  assert(shiftFormula("=SUM(Q1!A1:A5)+Q1!B1", 2, 0) === "=SUM(Q1!A3:A7)+Q1!B3", "带表名前缀的区域引用");
+  assert(shiftFormula("=v1!A1+v2!A1", 1, 0) === "=v1!A2+v2!A2", "表名 v1/v2 保持原样");
+  assert(shiftFormula("='My Sheet'!A1:B2", 1, 1) === "='My Sheet'!B2:C3", "带引号含空格的表名");
+  assert(shiftFormula("=Q1!A1:B2", 1, 1) === "=Q1!B2:C3", "未加引号表名 + 区域行列同时平移");
+  assert(shiftFormula("=FY1!$B$2+Q1!B$2", 1, 0) === "=FY1!$B$2+Q1!B$2", "带表名前缀的绝对引用不动");
+  assert(shiftFormula("=Q1!A1+Sheet1!A1", -1, 0) === "=Q1!#REF!+Sheet1!#REF!", "引用出界写 #REF!，表名保留");
 }
 
 async function testSharedFormula() {
@@ -97,6 +121,21 @@ async function testSharedFormula() {
   });
   const snap: any = await xlsxToSnapshot(patched);
   assert(snap.sheets[0].cellData[1][2].f === "=A2+B2", "共享公式从属格相对平移");
+
+  // 表名长得像单元格引用（Q1）：只是打开文件，从属格的公式就不能被改坏
+  const wbq = new ExcelJS.Workbook();
+  wbq.addWorksheet("Q1");
+  const sq = wbq.addWorksheet("汇总");
+  sq.getCell("A1").value = { formula: "Q1!A1*10", result: 10 };
+  sq.getCell("A2").value = { formula: "Q1!A2*10", result: 20 };
+  const patchedQ = await zipReplace(ab(await wbq.xlsx.writeBuffer()), "xl/worksheets/sheet2.xml", (xml) => {
+    let x = xml.replace(/<c r="A1"[^>]*>([\s\S]*?)<\/c>/, (m, inner) =>
+      `<c r="A1">${inner.replace(/<f[^>]*>[\s\S]*?<\/f>/, '<f t="shared" ref="A1:A2" si="0">Q1!A1*10</f>')}</c>`);
+    return x.replace(/<c r="A2"[^>]*>([\s\S]*?)<\/c>/, (m, inner) =>
+      `<c r="A2">${inner.replace(/<f[^>]*>[\s\S]*?<\/f>/, '<f t="shared" si="0"/>')}</c>`);
+  });
+  const sdq: any = (await xlsxToSnapshot(patchedQ)).sheets.find((s: any) => s.name === "汇总");
+  assert([0, 1].map((r) => sdq.cellData?.[r]?.[0]?.f).join(" ") === "=Q1!A1*10 =Q1!A2*10", "共享公式：表名像单元格引用（Q1）时不被改坏");
 }
 
 async function testExternalLink() {
@@ -300,6 +339,11 @@ async function testThemeAndOutline() {
   const snap: any = await xlsxToSnapshot(themed);
   const cell = snap.sheets[0].cellData[0][0];
   assert(!!cell.s && !!snap.styles[cell.s]?.bg?.rgb && !!snap.styles[cell.s]?.cl?.rgb, "theme+tint 颜色导入");
+  // OOXML 的 tint 调整的是 HSL 亮度，不是逐通道线性插值；数值取 Excel 主题色的标准色板
+  assert(applyTint("ED7D31", 0.4) === "#F4B183", "tint 0.4：ED7D31 → #F4B183（橙，淡色 40%）");
+  assert(applyTint("4472C4", 0.4) === "#8FAADC", "tint 0.4：4472C4 → #8FAADC（蓝，淡色 40%）");
+  assert(applyTint("4472C4", -0.5) === "#203864", "tint -0.5：4472C4 → #203864（蓝，深色 50%）");
+  assert(applyTint("4472C4", 0) === "#4472C4", "tint 0 保持原色");
 
   const wb2 = new ExcelJS.Workbook();
   const gs = wb2.addWorksheet("G");
@@ -357,6 +401,112 @@ async function testPivotPassthrough() {
   assert((await oz.file("xl/worksheets/_rels/sheet1.xml.rels")!.async("string")).includes("/pivotTable"), "pivot 工作表关系保存回填");
 }
 
+async function testChartNumberFormatExport() {
+  // 预览按单元格格式显示百分比/千分位，导出的 chart XML 也要用同一个 numFmt
+  const model: any = {
+    id: "nf", sheetId: "sheet1", sheetName: "数据", title: "格式", kind: "bar", horizontal: false, grouping: "clustered",
+    series: [
+      { name: "占比", categories: ["1月", "2月"], values: [0.125, 0.25], type: "bar", numberFormat: "0.00%" },
+      { name: "金额", categories: ["1月", "2月"], values: [1234567, 2000], type: "bar", numberFormat: "#,##0.00" },
+    ],
+    anchor: { col: 5, row: 6 }, source: "created",
+    style: { dataLabels: true, dataLabelPosition: "top", dataLabelDecimals: 2 },
+    range: { startRow: 0, startCol: 0, endRow: 2, endCol: 2, headerRow: true, headerCol: true, dataStartRow: 1, dataStartCol: 1, categoriesCol: 0, valueCols: [1, 2] },
+  };
+  const xml = buildChartXml(model);
+  assert(xml.includes('<c:numFmt formatCode="0.00%" sourceLinked="0"/>'), "图表导出：百分比系列的标签 numFmt");
+  assert(xml.includes('<c:numFmt formatCode="#,##0.00" sourceLinked="0"/>'), "图表导出：千分位系列的标签 numFmt");
+  const valAx = xml.match(/<c:valAx>[\s\S]*?<\/c:valAx>/)?.[0] ?? "";
+  assert(valAx.includes('<c:numFmt formatCode="0.00%" sourceLinked="0"/>'), "图表导出：数值轴沿用百分比格式");
+}
+
+async function testMultiTocHyperlinks() {
+  // 多张目录表 / 查找结果表：导出时每张都要写各自的内部超链接（新字段 __tocs / __searchLinksAll）
+  const cell = (v: any) => ({ v });
+  const snap: any = {
+    id: "w", name: "多目录.xlsx", styles: {},
+    sheetOrder: ["s1", "s2", "toc1", "toc2", "sea1", "sea2"],
+    sheets: [
+      { id: "s1", name: "数据一", rowCount: 10, columnCount: 5, cellData: { 0: { 0: cell("a") } } },
+      { id: "s2", name: "数据二", rowCount: 10, columnCount: 5, cellData: { 0: { 0: cell("b") } } },
+      { id: "toc1", name: "目录", rowCount: 10, columnCount: 5, cellData: { 0: { 2: cell("打开") }, 1: { 2: cell("数据一") } } },
+      { id: "toc2", name: "目录_2", rowCount: 10, columnCount: 5, cellData: { 0: { 2: cell("打开") }, 1: { 2: cell("数据二") } } },
+      { id: "sea1", name: "查找", rowCount: 10, columnCount: 6, cellData: { 0: { 4: cell("打开") }, 1: { 4: cell("数据一") } } },
+      { id: "sea2", name: "查找_2", rowCount: 10, columnCount: 6, cellData: { 0: { 4: cell("打开") }, 1: { 4: cell("数据二") } } },
+    ],
+    __tocs: {
+      toc1: { sheetId: "toc1", rows: { 1: "s1" } },
+      toc2: { sheetId: "toc2", rows: { 1: "s2" } },
+    },
+    __toc: { sheetId: "toc2", rows: { 1: "s2" } },
+    __searchLinksAll: {
+      sea1: { sheetId: "sea1", rows: { 1: { docKey: "k", docName: "多目录.xlsx", sheetId: "s1", row: 2, col: 1 } } },
+      sea2: { sheetId: "sea2", rows: { 1: { docKey: "k", docName: "多目录.xlsx", sheetId: "s2", row: 3, col: 2 } } },
+    },
+    __searchLinks: { sheetId: "sea2", rows: { 1: { docKey: "k", docName: "多目录.xlsx", sheetId: "s2", row: 3, col: 2 } } },
+  };
+  const sheetXmls = async (buf: ArrayBuffer) => {
+    const zip = await JSZip.loadAsync(buf);
+    const parts = Object.keys(zip.files).filter((n) => /^xl\/worksheets\/sheet[^/]+\.xml$/.test(n));
+    return Promise.all(parts.map((p) => zip.file(p)!.async("string")));
+  };
+  const xmls = await sheetXmls(await snapshotToXlsx(snap));
+  const withLinks = xmls.filter((x) => x.includes("<hyperlinks>"));
+  const total = withLinks.reduce((n, x) => n + (x.match(/<hyperlink /g) ?? []).length, 0);
+  assert(withLinks.length === 4 && total === 4, `多目录导出：4 张目录/查找表各写 1 个超链接（表 ${withLinks.length}，链接 ${total}）`);
+  assert(withLinks.some((x) => x.includes(`ref="C2"`) && x.includes("location=\"'数据一'!A1\"")), "第一张目录表指向数据一!A1");
+  assert(withLinks.some((x) => x.includes(`ref="C2"`) && x.includes("location=\"'数据二'!A1\"")), "第二张目录表指向数据二!A1");
+  assert(withLinks.some((x) => x.includes(`ref="E2"`) && x.includes("location=\"'数据一'!B3\"")), "第一张查找表指向具体单元格");
+  assert(withLinks.some((x) => x.includes(`ref="E2"`) && x.includes("location=\"'数据二'!C4\"")), "第二张查找表指向具体单元格");
+
+  // 旧字段兼容：没有新字段时行为不变（只写最新一张）
+  const old: any = JSON.parse(JSON.stringify(snap));
+  delete old.__tocs;
+  delete old.__searchLinksAll;
+  const oldLinks = (await sheetXmls(await snapshotToXlsx(old))).filter((x) => x.includes("<hyperlinks>"));
+  assert(oldLinks.length === 2 && oldLinks.every((x) => x.includes("'数据二'!")), "旧字段兼容：仍只给最新一张表写超链接");
+
+  // 导出 → 重新导入：两张目录表、两张查找表都要还原成 __tocs / __searchLinksAll
+  const back: any = await xlsxToSnapshot(await snapshotToXlsx(snap));
+  const sheetIdOf = (name: string) => (back.sheets as any[]).find((s) => s.name === name)?.id;
+  const nameOfId = new Map<string, string>((back.sheets as any[]).map((s: any) => [s.id, s.name]));
+  const tocsBack: any = back.__tocs ?? {};
+  assert(Object.keys(tocsBack).length === 2, `重新导入后 __tocs 有 2 张表（实际 ${Object.keys(tocsBack).length}）`);
+  const tocBack1 = tocsBack[sheetIdOf("目录")], tocBack2 = tocsBack[sheetIdOf("目录_2")];
+  assert(!!tocBack1 && nameOfId.get(tocBack1.rows[1]) === "数据一", "重新导入后第一张目录表指向数据一");
+  assert(!!tocBack2 && nameOfId.get(tocBack2.rows[1]) === "数据二", "重新导入后第二张目录表指向数据二");
+  assert(back.__toc?.sheetId === sheetIdOf("目录_2") && Object.keys(tocsBack).length === 2, "重新导入后旧字段 __toc 保留最新一张");
+  const linksBack: any = back.__searchLinksAll ?? {};
+  assert(Object.keys(linksBack).length === 2, `重新导入后 __searchLinksAll 有 2 张表（实际 ${Object.keys(linksBack).length}）`);
+  const seaBack1 = linksBack[sheetIdOf("查找")], seaBack2 = linksBack[sheetIdOf("查找_2")];
+  assert(!!seaBack1 && nameOfId.get(seaBack1.rows[1].sheetId) === "数据一" && seaBack1.rows[1].row === 2 && seaBack1.rows[1].col === 1, "重新导入后第一张查找表目标单元格正确");
+  assert(!!seaBack2 && nameOfId.get(seaBack2.rows[1].sheetId) === "数据二" && seaBack2.rows[1].row === 3 && seaBack2.rows[1].col === 2, "重新导入后第二张查找表目标单元格正确");
+}
+
+async function testSmallFileStats() {
+  // 3.4 给了 1000×26 的空白网格，但 __stats 必须反映实际内容，否则多表小文件被误判成大文档
+  const wb = new ExcelJS.Workbook();
+  for (let i = 0; i < 20; i++) {
+    const ws = wb.addWorksheet("S" + (i + 1));
+    for (let r = 1; r <= 4; r++) { ws.getCell(r, 1).value = "x"; ws.getCell(r, 2).value = r; }
+  }
+  const snap: any = await xlsxToSnapshot(ab(await wb.xlsx.writeBuffer()));
+  const sheets = Object.values(snap.sheets) as any[];
+  assert(sheets.length === 20 && sheets.every((s) => s.rowCount >= 1000 && s.columnCount >= 26), "多表小文件每张表仍有 1000×26 网格");
+  assert(snap.__stats?.cells === 160, `多表小文件 __stats.cells 按实际内容统计（${snap.__stats?.cells}）`);
+  assert(snap.__stats?.rows === 4 && snap.__stats?.cols === 2, `__stats 行列也是实际内容规模（${snap.__stats?.rows}×${snap.__stats?.cols}）`);
+}
+
+async function testUnsupportedCharts() {
+  // 应用内不渲染散点/雷达等图表：导入快照要带上清单，供界面提示“保存会保留”
+  const scatter: any = await xlsxToSnapshot(ab(new Uint8Array(readFileSync("scripts/fixtures/scatter-chart.xlsx"))));
+  const list = scatter.__unsupportedCharts;
+  assert(Array.isArray(list) && list.some((x: any) => x.type === "scatterChart" && x.sheetName === "散点数据"),
+    `导入散点图时列出未支持的图表类型（${JSON.stringify(list)}）`);
+  const supported: any = await xlsxToSnapshot(ab(new Uint8Array(readFileSync("scripts/fixtures/charts.xlsx"))));
+  assert(!supported.__unsupportedCharts || supported.__unsupportedCharts.length === 0, "全是支持类型的文件没有未支持清单");
+}
+
 async function main() {
   await testCsv();
   await testDateAndFormula();
@@ -374,6 +524,10 @@ async function main() {
   await testThemeAndOutline();
   await testPivotDetection();
   await testPivotPassthrough();
+  await testChartNumberFormatExport();
+  await testMultiTocHyperlinks();
+  await testSmallFileStats();
+  await testUnsupportedCharts();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);
 }

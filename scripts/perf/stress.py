@@ -5,7 +5,7 @@
   python3 scripts/perf/make-large-xlsx.py --rows 100000 --cols 8
   .venv/bin/python3 scripts/perf/stress.py --rows 100000 --cols 8 --docs 3
 """
-import argparse, json, os, socket, subprocess, tempfile, time, urllib.request
+import argparse, json, os, shutil, socket, subprocess, tempfile, time, urllib.request
 from websocket import create_connection
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -86,6 +86,9 @@ def main():
         chrome.terminate()
         try: chrome.wait(timeout=5)
         except Exception: chrome.kill()
+        # 只删本次自己建的浏览器配置目录；调试时 SHEETX_KEEP_PROFILE=1 保留
+        if not os.environ.get("SHEETX_KEEP_PROFILE"):
+            shutil.rmtree(profile, ignore_errors=True)
 
 if __name__ == "__main__":
     main()

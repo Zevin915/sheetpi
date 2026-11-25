@@ -123,7 +123,8 @@ function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onM
       title={chart.title || "图表"} onClick={moving ? commitMove : undefined}>
       <div ref={ref} className="chart-box-inner" />
       <button className="chart-edit" title="编辑图表" onClick={(e) => { e.stopPropagation(); onEdit(chart); }}>✎</button>
-      {chart.source === "created" && <button className="chart-del" title="删除图表" onClick={(e) => { e.stopPropagation(); onDelete(chart.id); }}>×</button>}
+      {/* 导入的图表也要能在应用内删除（之前只有应用内新建的图表有删除按钮） */}
+      <button className="chart-del" title="删除图表" onClick={(e) => { e.stopPropagation(); onDelete(chart.id); }}>×</button>
       <button className={"chart-move" + (moving ? " on" : "")} title={moving ? "点击放下图表" : "移动图表"}
         onClick={(e) => { if (moving) { e.stopPropagation(); commitMove(); } else beginMove(e); }}>
         <IconArrowsMove size={13} stroke={2} />

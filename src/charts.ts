@@ -15,6 +15,8 @@ export interface ChartSeriesModel {
   dashed?: boolean;
   area?: boolean;
   refs?: { name?: string; cat?: string; val?: string };
+  /** 源单元格的数字格式（如 "0.00%"、"#,##0.00"）：预览据此显示百分比/千分位 */
+  numberFormat?: string;
 }
 export type ChartValueFormat = "raw" | "wan" | "yi" | "percent";
 export type ChartAggregateFunc = "sum" | "count" | "avg" | "min" | "max";
@@ -111,6 +113,8 @@ export interface ChartParseResult {
   models: ChartModel[];
   drawings: ChartDrawingRaw[];
   images: ChartImageRaw[];
+  /** 应用内不支持渲染、但保存时会原样保留的图表类型（供界面层提示用户） */
+  unsupported?: { sheetName: string; type: string }[];
 }
 
 const MONTHS = new Set(["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"]);
@@ -202,6 +206,17 @@ function resolveRef(ref: string | undefined, sheetName: string, data: Map<string
   }
   return out;
 }
+/** 应用内只渲染 bar/line/pie/doughnut/area；其余（散点、雷达、气泡、3D 等）在 plotArea 里是独立 tag。
+ *  这里按 chart XML 里的 xxxChart 元素把不支持的类型名原样列出来（如 scatterChart、radarChart）。 */
+const SUPPORTED_CHART_TAGS = new Set(["barChart", "lineChart", "pieChart", "doughnutChart", "areaChart"]);
+function unsupportedChartTypes(xml: string): string[] {
+  const out: string[] = [];
+  for (const m of xml.matchAll(/<(?:c:)?([A-Za-z0-9]+Chart)\b/g)) {
+    if (!SUPPORTED_CHART_TAGS.has(m[1]) && !out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
 /** 读 xlsx 的所有图表 drawing/chart 原始部件，返回模型 + 保存所需的原始 XML */
 export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promise<ChartParseResult> {
   const zip = await JSZip.loadAsync(buffer);
@@ -225,6 +240,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
   const models: ChartModel[] = [];
   const drawings: ChartDrawingRaw[] = [];
   const images: ChartImageRaw[] = [];
+  const unsupported: { sheetName: string; type: string }[] = [];
 
   for (const sp of sheetPaths) {
     const sd = byName.get(sp.name);
@@ -261,6 +277,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
       if (!xml) continue;
       const relsPath = path.replace(/^xl\/charts\//, "xl/charts/_rels/").replace(/\.xml$/, ".xml.rels");
       chartParts.push({ path, xml, relsPath, relsXml: await zip.file(relsPath)?.async("string") });
+      for (const type of unsupportedChartTypes(xml)) unsupported.push({ sheetName: sp.name, type });
     }
     const raw: ChartDrawingRaw = { sheetId: sd.id, sheetName: sp.name, drawingPath, drawingXml, drawingRelsPath, drawingRelsXml, charts: chartParts, media };
     drawings.push(raw);
@@ -333,7 +350,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
       }
     }
   }
-  return { models, drawings, images };
+  return { models, drawings, images, ...(unsupported.length ? { unsupported } : {}) };
 }
 
 function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): Omit<ChartModel, "id" | "sheetId" | "sheetName" | "anchor"> | null {
@@ -516,7 +533,14 @@ export function buildChartModel(
   const rows = values.length, cols = values[0]?.length ?? 0;
   if (rows < 1 || cols < 1) return null;
   const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
-  const headerRow = rows > 1 && values[0].some((v: any) => v !== null && v !== "") && values[0].every(isText);
+  // 表头判断不能只看“第一行全是文本”：选区取到的可能是带格式的显示值（如 "120,000.00"），
+  // 数据行也会被当成文本，于是 5 行数据只画出 4 根柱子。改成看数值列：
+  // 先用第 2 行起的值判断哪些列是数值列，再看第一行在这些列上是不是数字——不是数字才算表头。
+  const numericBelow = Array.from({ length: cols }, (_, c) =>
+    rows > 1 && Array.from({ length: rows - 1 }, (_, r) => values[r + 1]?.[c]).some((v) => num(v) !== null));
+  const firstRowHasText = values[0]?.some((v: any) => isText(v)) && values[0].some((v: any) => v !== null && v !== undefined && v !== "");
+  const headerRow = rows > 1 && firstRowHasText &&
+    values[0].every((v: any, c: number) => !numericBelow[c] || num(v) === null);
   const dataStartRow = headerRow ? 1 : 0;
   const dataRows = rows - dataStartRow;
   if (dataRows < 1) return null;
@@ -537,6 +561,17 @@ export function buildChartModel(
     categories.push(catRel !== null ? (display[r]?.[catRel] ?? values[r]?.[catRel] ?? r + 1) : r + 1);
   }
   const rawCols: any[][] = valRels.map((c) => Array.from({ length: dataRows }, (_, r) => values[r + dataStartRow]?.[c]));
+  // 数值列的单元格数字格式（用于图表预览识别百分比/千分位，而不是一律按原始值显示）
+  const readNumFmt = (c: number): string | undefined => {
+    for (let r = dataStartRow; r < rows; r++) {
+      try {
+        const st = sheet?.getRange?.(r0 + r, c0 + c, 1, 1)?.getCellStyle?.() ?? {};
+        const fmt = st.numberFormat?.pattern ?? st.n?.pattern;
+        if (fmt) return String(fmt);
+      } catch { /* ignore */ }
+    }
+    return undefined;
+  };
   const series: ChartSeriesModel[] = valRels.map((c, i) => {
     const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
     const vals = rawCols[i].map((v) => num(v));
@@ -551,6 +586,7 @@ export function buildChartModel(
       stack: opts.grouping === "stacked" || opts.grouping === "percentStacked" ? "total" : undefined,
       horizontal: opts.horizontal,
       axis: secondary ? "secondary" as const : "primary" as const,
+      numberFormat: readNumFmt(c),
     };
   });
   if (opts.aggregate === true && catRel !== null) {
@@ -609,14 +645,26 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
     const target = rid ? relMap.get(rid) : undefined;
     if (name && target) sheetPath.set(unesc(name), target);
   }
-  const sheetNameById = new Map<string, string>((snapshot?.sheetOrder ?? []).map((id: string) => {
+  // 图表归属按工作表 id 解析当前名字：应用内改名只改 sheet.name，__chartRaw / __charts 里还是旧名字，
+  // 直接按名字找会把该表的图表整组丢掉。sheetId 在改名后不变。
+  const sheetNameById = new Map<string, string>();
+  for (const id of snapshot?.sheetOrder ?? []) {
     const sd = snapshot?.sheets?.[id] ?? (Array.isArray(snapshot?.sheets) ? snapshot.sheets.find((x: any) => x.id === id) : null);
-    return [id, sd?.name ?? ""];
-  }));
-  for (const c of created) {
-    if (!c.sheetName) c.sheetName = sheetNameById.get(c.sheetId) ?? "";
+    if (id && sd?.name) sheetNameById.set(id, sd.name);
   }
-  const names = new Set<string>([...raws.map((r) => r.sheetName), ...created.map((c) => c.sheetName)]);
+  for (const sd of Array.isArray(snapshot?.sheets) ? snapshot.sheets : Object.values(snapshot?.sheets ?? {})) {
+    if (sd?.id && sd?.name) sheetNameById.set(sd.id, sd.name);
+  }
+  const nameOf = (sheetId: string | undefined, fallback: string) => (sheetId && sheetNameById.get(sheetId)) || fallback;
+  const nameOfRaw = (r: ChartDrawingRaw) => nameOf(r.sheetId, r.sheetName);
+  const nameOfCreated = (c: ChartModel) => nameOf(c.sheetId, c.sheetName);
+  const names = new Set<string>([...raws.map(nameOfRaw), ...created.map(nameOfCreated)]);
+  // 改名后 chart XML 里的引用（'旧表名'!$B$2）也要一起换，否则图表指向不存在的工作表
+  const renameRefs = (xml: string, from?: string, to?: string) => {
+    if (!from || !to || from === to) return xml;
+    const quoted = (n: string) => `'${n.replace(/'/g, "''")}'`;
+    return xml.split(quoted(from) + "!").join(quoted(to) + "!");
+  };
   let drawingNo = 1;
   while (zip.file(`xl/drawings/drawing${drawingNo}.xml`)) drawingNo++;
   let chartNo = 1;
@@ -630,8 +678,8 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
     if (!sp) continue;
     let sx = await zip.file(sp)?.async("string");
     if (!sx || /<drawing\b/.test(sx)) continue; // ExcelJS 输出已有图片 drawing：首期不合并
-    const raw = raws.find((r) => r.sheetName === sheetName);
-    const made = created.filter((c) => c.sheetName === sheetName);
+    const raw = raws.find((r) => nameOfRaw(r) === sheetName);
+    const made = created.filter((c) => nameOfCreated(c) === sheetName);
     if (!raw && !made.length) continue;
 
     const drawingPath = `xl/drawings/drawing${drawingNo++}.xml`;
@@ -650,7 +698,7 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
         drawRels = drawRels.replace(new RegExp(`Target="${c.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), `Target="/${path}"`);
       }
       const editedModel = (snapshot?.__charts ?? []).find((m: any) => m.rawPath === c.path && m.edited);
-      zip.file(path, editedModel ? buildChartXml(editedModel) : c.xml);
+      zip.file(path, renameRefs(editedModel ? buildChartXml(editedModel) : c.xml, raw?.sheetName, sheetName));
       if (c.relsPath && c.relsXml) zip.file(c.relsPath, c.relsXml);
       partPaths.push(path);
     }
@@ -669,7 +717,7 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
     for (const model of made) {
       let path: string;
       do { path = `xl/charts/chart${chartNo++}.xml`; } while (zip.file(path));
-      zip.file(path, buildChartXml(model));
+      zip.file(path, renameRefs(buildChartXml(model), model.sourceSheetName || model.sheetName, sheetName));
       partPaths.push(path);
       let n = 1; while (usedRels.has(`rId${n}`)) n++;
       const rid = `rId${n}`; usedRels.add(rid);

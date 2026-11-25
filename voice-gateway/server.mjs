@@ -1,18 +1,51 @@
 /**
  * SheetX 语音网关（P2）：WebSocket 实时语音管线。
- * 前端发送 16k/16bit 单声道 PCM → 能量 VAD 分段 → DeepSeek ASR → DeepSeek LLM → DeepSeek TTS（流式 PCM）→ 回传。
+ * 前端发送 16k/16bit 单声道 PCM → 能量 VAD 分段 → DeepSeek ASR → 文本回传。
  *
- * 运行：node voice-gateway/server.mjs   （默认 ws://localhost:8787）
+ * 运行：node voice-gateway/server.mjs                 （默认 ws://127.0.0.1:8787）
+ *      node voice-gateway/server.mjs --token <令牌>    （启用令牌校验，见下）
  * 依赖：ws；Node 18+（fetch/FormData）。
+ *
+ * 安全：只监听本机回环地址；浏览器来源必须是本机 dev server 或 Tauri 壳；
+ * 设置了令牌（--token 或环境变量 SHEETX_VOICE_TOKEN）时，连接必须带 ?token=<令牌>，
+ * 否则握手阶段直接 401。令牌通过参数或环境变量传进来，不会写进任何文件。
  */
 import { WebSocketServer } from "ws";
 import WebSocket from "ws";
 
 const PORT = Number(process.env.PORT || 8787);
+// 只监听本机：原来的 0.0.0.0 会让局域网里的任何设备都能连上并借走 API Key
+const HOST = process.env.HOST || "127.0.0.1";
+const tokenArg = process.argv.indexOf("--token");
+const TOKEN = process.env.SHEETX_VOICE_TOKEN || (tokenArg > 0 ? String(process.argv[tokenArg + 1] ?? "") : "");
+// 允许的来源：本机 dev server / 预览、Tauri 壳的自定义协议；没有 Origin 的是非浏览器客户端
+const ALLOWED_ORIGINS = [
+  /^https?:\/\/localhost(:\d+)?$/i,
+  /^https?:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^https?:\/\/\[::1\](:\d+)?$/,
+  /^https?:\/\/tauri\.localhost(:\d+)?$/i,
+  /^tauri:\/\/localhost$/i,
+];
 const TTS_SAMPLE_RATE = 24000;
 const VAD_ENERGY = 500;
 const MIN_SPEECH_MS = 200;
 const SILENCE_MS = 700;
+
+function allowedOrigin(origin) {
+  if (!origin) return true; // 脚本 / 桌面壳直接连（不带 Origin）
+  return ALLOWED_ORIGINS.some((re) => re.test(origin));
+}
+
+function tokenFromUrl(url) {
+  try { return new URL(url, "ws://127.0.0.1").searchParams.get("token") ?? ""; } catch { return ""; }
+}
+
+/** 握手校验：来源不合法 403，令牌不对 401。返回 [ok, code, message]。 */
+function verifyRequest(req) {
+  if (!allowedOrigin(req.headers.origin)) return [false, 403, "Forbidden origin"];
+  if (TOKEN && tokenFromUrl(req.url) !== TOKEN) return [false, 401, "Unauthorized"];
+  return [true];
+}
 
 function pcmToWav(pcm, sampleRate) {
   const header = Buffer.alloc(44);
@@ -45,8 +78,15 @@ async function asr(apiKey, wav) {
   return String(json?.text ?? "").trim();
 }
 
-const wss = new WebSocketServer({ port: PORT });
-console.log(`[voice-gateway] ws://localhost:${PORT}`);
+const wss = new WebSocketServer({
+  host: HOST,
+  port: PORT,
+  verifyClient: (info, done) => {
+    const [ok, code, message] = verifyRequest(info.req);
+    done(ok, code, message);
+  },
+});
+console.log(`[voice-gateway] ws://${HOST}:${PORT}${TOKEN ? "（令牌校验已启用）" : ""}`);
 
 wss.on("connection", (client) => {
   let apiKey = "";

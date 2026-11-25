@@ -1,5 +1,6 @@
 // 公式相对引用平移：共享公式展开、排序搬行时复用。
 // 只处理 A1 引用；跳过字符串与单引号工作表名，保留 $ 绝对引用。
+// 带表名前缀的引用（Q1!B2、'My Sheet'!A1、Q1!A1:B2）只平移引用部分，表名保持不变。
 
 const REF = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)/;
 const WORD = /[A-Za-z0-9_.]/;
@@ -62,8 +63,10 @@ export function shiftFormula(formula: string, dr: number, dc: number): string {
       if (m) {
         const end = i + m[0].length;
         const next = formula[end] ?? "";
-        // LOG10(...) 这类函数名不是单元格引用；A1( 则不是合法引用
-        if (next !== "(" && !WORD.test(next)) {
+        // LOG10(...) 这类函数名不是单元格引用；A1( 则不是合法引用。
+        // Q1!A1、v1!B2 里的 Q1 / v1 是未加引号的工作表名（Excel 写简单表名不加引号），
+        // 长得像单元格引用，但后面紧跟 "!"：它是表名，不能平移；只平移 "!" 之后的引用。
+        if (next !== "(" && next !== "!" && !WORD.test(next)) {
           const absCol = m[1] === "$";
           const absRow = m[3] === "$";
           const col = colToNum(m[2]) + (absCol ? 0 : dc);

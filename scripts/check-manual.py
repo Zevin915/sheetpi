@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """验证 AI 手册与偏好注入：mock 捕获 messages，检查 system 前缀与环境块。"""
-import json, socket, subprocess, tempfile, time, urllib.request
+import json, os, shutil, socket, subprocess, tempfile, time, urllib.request
 from websocket import create_connection
 
 URL = "http://localhost:5188/"
@@ -66,3 +66,10 @@ try:
     })()"""))
 finally:
     chrome.terminate()
+    try:
+        chrome.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        chrome.kill(); chrome.wait()
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+        shutil.rmtree(profile, ignore_errors=True)

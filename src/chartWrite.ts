@@ -56,18 +56,45 @@ function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): strin
   const valXml = agg
     ? `<c:val>${litNum(s.values)}</c:val>`
     : `<c:val><c:numRef><c:f>${esc(valRefText)}</c:f>${cacheNum(s.values)}</c:numRef></c:val>`;
-  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}` + catXml + valXml +
-    `<c:marker><c:symbol val="circle"/></c:marker></c:ser>`;
+  // 只有折线系列允许 <c:marker>（柱/饼/面积系列没有这个元素），且必须排在 cat/val 之前：
+  // CT_LineSer 的顺序是 tx, spPr, marker, dPt, dLbls, ..., cat, val, smooth。
+  const lineSeries = s.type === "line" && model.kind !== "area";
+  const marker = lineSeries ? '<c:marker><c:symbol val="circle"/></c:marker>' : "";
+  // 不开平滑时显式写 smooth=0，否则 WPS/Excel 按默认把折线画成平滑曲线，和预览不一致
+  const smooth = lineSeries ? `<c:smooth val="${s.smooth ? 1 : 0}"/>` : "";
+  // 该系列的单元格是百分比/千分位格式时，系列级 dLbls 用同一格式（覆盖图表级 numFmt），
+  // 这样导出后 Excel/WPS 里也显示 12.50% 而不是 0.13。
+  const chartFmt = numFmtCode(model.style?.dataLabelDecimals ?? 2);
+  const seriesFmt = s.numberFormat ? patternFormatCode(s.numberFormat, model.style?.dataLabelDecimals ?? 2) : "";
+  const labelPos = model.style?.dataLabelPosition === "center" ? "ctr" : "t";
+  const seriesLabels = model.style?.dataLabels && seriesFmt && seriesFmt !== chartFmt
+    ? `<c:dLbls>${labelSwitches(seriesFmt, labelPos)}</c:dLbls>` : "";
+  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}${marker}${seriesLabels}` + catXml + valXml + smooth + `</c:ser>`;
 }
 
 function numFmtCode(decimals = 0): string {
   const d = Math.max(0, Math.min(4, Number(decimals) || 0));
   return d > 0 ? `0.${"0".repeat(d)}` : "General";
 }
-function dataLabelsXml(model: ChartModel): string {
+/** 单元格数字格式 → chart numFmt 的 formatCode（保留百分比/千分位/单位，识别不了回退到小数位设置） */
+function patternFormatCode(pattern: string | undefined, decimals = 0): string {
+  const fallback = numFmtCode(decimals);
+  if (!pattern) return fallback;
+  const section = String(pattern).split(";")[0] ?? "";
+  const plain = section.replace(/\[[^\]]*\]/g, "");
+  if (/[ymdhs]/i.test(plain.replace(/"[^"]*"/g, "")) || plain.includes("@") || !/[0#]/.test(plain)) return fallback;
+  return plain;
+}
+function labelSwitches(formatCode: string, pos: string): string {
+  // 省略的开关会被办公软件当成“开启”（WPS 会显示成“系列名, 分类, 数值”，饼图还多一个占比），
+  // 所以这里只开 showVal，其余显式写 0。
+  return `<c:numFmt formatCode="${esc(formatCode)}" sourceLinked="0"/><c:dLblPos val="${pos}"/>` +
+    `<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>`;
+}
+function dataLabelsXml(model: ChartModel, formatCode?: string): string {
   if (!model.style?.dataLabels) return "";
   const pos = model.style.dataLabelPosition === "center" ? "ctr" : "t";
-  return `<c:dLbls><c:numFmt formatCode="${numFmtCode(model.style.dataLabelDecimals ?? 2)}" sourceLinked="0"/><c:dLblPos val="${pos}"/><c:showVal val="1"/></c:dLbls>`;
+  return `<c:dLbls>${labelSwitches(formatCode ?? numFmtCode(model.style.dataLabelDecimals ?? 2), pos)}</c:dLbls>`;
 }
 function axisTitle(text: string | undefined): string {
   return text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr b="1"/><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx></c:title>` : "";
@@ -85,9 +112,17 @@ function axesXml(model: ChartModel): string {
   const horizontal = model.horizontal;
   const axisNums = model.series.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
   const axisDecimals = axisNums.length && axisNums.every((v) => Number.isInteger(v)) ? 0 : (model.style?.axisDecimals ?? 2);
-  const numFmt = numFmtCode(axisDecimals);
-  const fmt = numFmt !== "General" ? `<c:numFmt formatCode="${numFmt}" sourceLinked="0"/>` : "";
-  const numFmt2 = numFmtCode(axisNums.length && axisNums.every((v) => Number.isInteger(v)) ? 0 : (model.style?.axis2Decimals ?? model.style?.axisDecimals ?? 2));
+  const primarySeries = model.series.find((s) => (s.axis ?? "primary") === "primary");
+  const secondarySeries = model.series.find((s) => s.axis === "secondary");
+  // 数值轴沿用数值列的单元格格式（百分比/千分位）；用户显式选了单位（万/亿/百分比）时以用户选择为准
+  const numFmt = (model.style?.axisFormat ?? "raw") === "raw"
+    ? patternFormatCode(primarySeries?.numberFormat, axisDecimals)
+    : numFmtCode(axisDecimals);
+  const fmt = numFmt !== "General" ? `<c:numFmt formatCode="${esc(numFmt)}" sourceLinked="0"/>` : "";
+  const axis2Decimals = axisNums.length && axisNums.every((v) => Number.isInteger(v)) ? 0 : (model.style?.axis2Decimals ?? model.style?.axisDecimals ?? 2);
+  const numFmt2 = (model.style?.axis2Format ?? model.style?.axisFormat ?? "raw") === "raw"
+    ? patternFormatCode(secondarySeries?.numberFormat ?? primarySeries?.numberFormat, axis2Decimals)
+    : numFmtCode(axis2Decimals);
   const showTitles = model.style?.showAxisTitles !== false;
   const showXTitle = showTitles && model.style?.showAxisXTitle !== false;
   const showYTitle = showTitles && model.style?.showAxisYTitle !== false;
@@ -103,12 +138,16 @@ function axesXml(model: ChartModel): string {
   const hideY2 = model.style?.showAxisY2Values === false ? '<c:tickLblPos val="none"/>' : "";
   const catTicks = horizontal ? hideY : hideX;
   const valTicks = horizontal ? hideX : hideY;
-  const primary = `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="100"/>${catTicks}${catTitleXml}${axisTextProps()}</c:catAx>` +
-    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/><c:crossAx val="10"/>${valTicks}${fmt}${valTitleXml}${axisTextProps()}</c:valAx>`;
+  // 元素顺序必须按 EG_AxShared：axId, scaling, delete, axPos, (gridlines), title, numFmt,
+  // majorTickMark, minorTickMark, tickLblPos, spPr, txPr, crossAx, crosses。顺序错了 Excel 会认为图表损坏。
+  const primary = `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/>${catTitleXml}${catTicks}${axisTextProps()}<c:crossAx val="100"/><c:crosses val="autoZero"/></c:catAx>` +
+    `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "b" : "l"}"/>${valTitleXml}${fmt}${valTicks}${axisTextProps()}<c:crossAx val="10"/><c:crosses val="autoZero"/></c:valAx>`;
   if (model.kind === "combo" && model.secondaryAxis) {
+    // 次分类轴隐藏（delete 必须在 axPos 之前），crosses=max 让次数值轴落到右侧；
+    // 次数值轴同样 crosses=max，否则会和主轴挤在左侧。
     return primary +
-      `<c:catAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/><c:delete val="1"/><c:crossAx val="200"/>${axisTextProps()}</c:catAx>` +
-      `<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="r"/><c:crossAx val="20"/>${hideY2}${numFmt2 !== "General" ? `<c:numFmt formatCode="${numFmt2}" sourceLinked="0"/>` : ""}${showY2Title ? axisTitle(model.style?.axisY2) : ""}${axisTextProps()}</c:valAx>`;
+      `<c:catAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="${horizontal ? "l" : "b"}"/><c:crossAx val="200"/><c:crosses val="max"/></c:catAx>` +
+      `<c:valAx><c:axId val="200"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="r"/>${showY2Title ? axisTitle(model.style?.axisY2) : ""}${numFmt2 !== "General" ? `<c:numFmt formatCode="${esc(numFmt2)}" sourceLinked="0"/>` : ""}${hideY2}${axisTextProps()}<c:crossAx val="20"/><c:crosses val="max"/></c:valAx>`;
   }
   return primary;
 }
@@ -125,14 +164,14 @@ function plotXml(model: ChartModel): string {
   if (model.kind === "area") {
     out += `<c:areaChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:axId val="10"/><c:axId val="100"/></c:areaChart>`;
   } else if (model.kind === "line") {
-    out += `<c:lineChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
+    out += `<c:lineChart><c:grouping val="${grouping === "percentStacked" ? "percentStacked" : grouping === "stacked" ? "stacked" : "standard"}"/>${model.series.map((s, i) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:smooth val="0"/><c:axId val="10"/><c:axId val="100"/></c:lineChart>`;
   } else if (bars.length) {
     out += `<c:barChart><c:barDir val="${model.horizontal ? "bar" : "col"}"/><c:grouping val="${grouping === "standard" ? "clustered" : grouping}"/><c:varyColors val="0"/>${bars.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:gapWidth val="150"/><c:axId val="10"/><c:axId val="100"/></c:barChart>`;
   }
   if (lines.length && model.kind === "combo") {
     const ax1 = model.secondaryAxis ? "20" : "10";
     const ax2 = model.secondaryAxis ? "200" : "100";
-    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:axId val="${ax1}"/><c:axId val="${ax2}"/></c:lineChart>`;
+    out += `<c:lineChart><c:grouping val="standard"/>${lines.map(({ s, i }) => seriesXml(model, s, i)).join("")}${dataLabelsXml(model)}<c:marker val="1"/><c:smooth val="0"/><c:axId val="${ax1}"/><c:axId val="${ax2}"/></c:lineChart>`;
   }
   return out + axesXml(model);
 }

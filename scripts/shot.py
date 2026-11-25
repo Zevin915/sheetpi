@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """给原型页面截图：chrome headless + CDP。"""
-import base64, json, os, socket, subprocess, sys, tempfile, time, urllib.request
+import base64, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 from websocket import create_connection
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "file:///Users/hz/project/xlsx/sheetx/prototype/ai-sidebar.html"
@@ -54,3 +54,10 @@ try:
     print("saved", OUT, os.path.getsize(OUT))
 finally:
     chrome.terminate()
+    try:
+        chrome.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        chrome.kill(); chrome.wait()
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+        shutil.rmtree(profile, ignore_errors=True)

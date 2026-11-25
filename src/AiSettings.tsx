@@ -22,7 +22,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
     window.speechSynthesis?.addEventListener?.("voiceschanged", load);
     return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", load);
   }, []);
-  const fullPrompt = `${AGENT_SYSTEM_PROMPT}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions)}`;
+  const fullPrompt = `${AGENT_SYSTEM_PROMPT}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions, prefs.maxToolRounds)}`;
   return (
     <div className="ai-settings">
       <div className="pane-hint">智能助手的连接、模型、回答习惯和上下文范围。修改即时生效。</div>
@@ -149,7 +149,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             <input type="checkbox" checked={prefs.showToolCalls} onChange={(e) => onChange({ showToolCalls: e.target.checked })} />
             显示工具调用过程
           </label>
-          <span className="pref-note">关闭后只显示结果与确认卡，界面更干净。</span>
+          <span className="pref-note">关闭后工具过程折叠成一行，只显示结果与确认卡。</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">回答风格</span>
@@ -188,7 +188,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             <input type="checkbox" checked={prefs.allowWholeSheet} onChange={(e) => onChange({ allowWholeSheet: e.target.checked })} />
             允许读取整表
           </label>
-          <span className="pref-note">默认关闭；大表仍受单次 5000 格上限约束，避免一次传输过多数据。</span>
+          <span className="pref-note">默认关闭；关闭时助手只读元数据/选区，不主动读整表。大表仍受单次 5000 格上限约束。</span>
         </div>
         <div className="pref-row">
           <label className="pref-check">
@@ -250,7 +250,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <pre>{fullPrompt}</pre>
         </details>
         <div className="pref-note">
-          手册一次性装入全部能力（工具、元数据/字典、{528} 个公式、功能索引、设置项），约 6–7k tokens，占 1M 上下文不到 1%；内容稳定可命中前缀缓存。
+          手册一次性装入全部能力（工具、元数据/字典、{528} 个公式、功能索引、设置项），约 1 万 tokens（按字符数估算），占 1M 上下文的 1% 左右；内容稳定可命中前缀缓存。
         </div>
         <div className="pref-note" style={{ marginTop: 6 }}>
           元数据：<code>src/meta.ts</code>（get_context/read_range 读取）；接口文档：<code>src/commands.ts</code>（手册自动生成）；
@@ -263,12 +263,12 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <label className="pref-check">
             <input type="checkbox" checked={prefs.keepHistory} onChange={(e) => onChange({ keepHistory: e.target.checked })} />
-            关闭侧栏后保留对话（仅本标签页）
+            关闭侧栏后保留对话（保存在本机）
           </label>
-          <span className="pref-note">只存摘要与引用，不存单元格内容；刷新页面即清空。</span>
+          <span className="pref-note">对话连同工具返回的单元格内容一起保存在本机的 IndexedDB（不上传服务器）；关闭此项后不保存、也不恢复上次对话。</span>
         </div>
         <div className="pane-hint" style={{ marginTop: 6 }}>
-          数据流向：只把当前选区/结构摘要按需发送到 DeepSeek；Key 不写日志、不进对话历史。连接状态显示在本机，不代表 DeepSeek 账号身份。
+          数据流向：只把当前选区/结构摘要，以及工具按需读取到的单元格内容发送到 DeepSeek；Key 不写日志、不进对话历史。连接状态显示在本机，不代表 DeepSeek 账号身份。
         </div>
       </div>
     </div>
