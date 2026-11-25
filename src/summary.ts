@@ -4,6 +4,7 @@
 // 分组和条件都用单元格的原始值；带数字格式的数值（如日期列）只在表里显示成显示文本。
 // 值列里的文本按 0 处理：数值范围只作为 SUMPRODUCT 的独立参数，不直接参与乘法。
 import { getAPI } from "./univer";
+import { detectTitleRow } from "./charts";
 
 export type Agg = "sum" | "count" | "avg" | "max" | "min";
 
@@ -101,11 +102,13 @@ export function summaryFields(): { headers: string[]; startRow: number } | null 
   if (!range) return null;
   const values = range.getValues();
   if (!Array.isArray(values) || values.length < 2) return null;
-  const headers = values[0].map((c: any) => {
+  // 选区上方可能是合并大标题行（判定和图表向导同一套）：字段名取真正的表头行
+  const title = detectTitleRow(values);
+  const headers = values[title.titleRow ? 1 : 0].map((c: any) => {
     const v = rawVal(c);
     return v === null || v === undefined || v === "" ? "" : String(v);
   });
-  return { headers, startRow: range.getRow() };
+  return { headers, startRow: range.getRow() + (title.titleRow ? 1 : 0) };
 }
 
 /** 唯一 sheet 名：汇总表 / 汇总表_1 / 汇总表_2 …，绝不覆盖已有表 */
@@ -148,10 +151,12 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
 
   const rawValues: any[][] = rawGrid(range);
   if (!Array.isArray(rawValues) || rawValues.length < 2) throw new Error("选区不足两行（需表头 + 数据）");
+  // 选区上方可能是合并大标题行（判定和图表向导同一套）：表头、分组和公式范围都从真正的表头行起
+  const titleSkip = detectTitleRow(rawValues).titleRow ? 1 : 0;
   const display = displayGrid(range);
-  const headers = display?.[0] ?? rawValues[0].map(rawVal);
+  const headers = titleSkip ? (display?.[1] ?? rawValues[1].map(rawVal)) : (display?.[0] ?? rawValues[0].map(rawVal));
   // 不再过滤空行：空分组保留为 (空白)，否则总计会静默少算
-  const data = rawValues.slice(1);
+  const data = rawValues.slice(1 + titleSkip);
   if (!data.length) throw new Error("数据行为空");
 
   const r0 = range.getRow(), c0 = range.getColumn();
@@ -174,7 +179,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
       const key = combo.map(keyOf).join("\u0001");
       if (!seen.has(key)) {
         seen.add(key);
-        out.push({ combo, labels: fields.map((f) => labelOf(row[f], display?.[r + 1]?.[f], r0 + 1 + r, c0 + f)) });
+        out.push({ combo, labels: fields.map((f) => labelOf(row[f], display?.[r + 1 + titleSkip]?.[f], r0 + 1 + titleSkip + r, c0 + f)) });
       }
     });
     return out;
@@ -199,7 +204,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   }
 
   const src = quoteSheet(sheet.getSheetName());
-  const dataFirst = r0 + 2, dataLast = r0 + rawValues.length;
+  const dataFirst = r0 + 2 + titleSkip, dataLast = r0 + rawValues.length;
   const colAbs = (idx: number) => `${src}!$${colLetter(c0 + idx)}$${dataFirst}:$${colLetter(c0 + idx)}$${dataLast}`;
   const rowRanges = rowFields.map(colAbs);
   const colRanges = colFields.map(colAbs);
