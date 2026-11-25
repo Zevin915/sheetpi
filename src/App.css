@@ -1217,6 +1217,11 @@ body { background: var(--bg); }
 .sheet-mgr-actions button.danger { color: var(--danger-text); }
 .sheet-mgr-actions button.danger:hover { border-color: var(--danger); background: rgba(229,72,77,.08); }
 .sheet-mgr-hint { font-size: 11px; color: var(--text-3); margin-top: 6px; line-height: 1.4; }
+/* 工作表管理弹层：第二行操作（重命名/复制/上移/下移），复用 .sheet-mgr-actions，去掉行间分隔线 */
+.sheet-mgr-actions + .sheet-mgr-actions { border-top: none; padding-top: 0; margin-top: 6px; }
+/* 角标文字对比度补到 ≥4.5:1（text-3 在 surface-3 上浅色 4.44 / 品牌色原底色不足），只作用于本面板 */
+.sheet-mgr-row .sheet-mgr-tag { color: var(--text-2); }
+.sheet-mgr-row .sheet-mgr-tag.active-tag { background: var(--brand-soft); }
 
 /* 弹层内部滚动不穿透到表格 */
 .popover { overscroll-behavior: contain; }
