@@ -172,6 +172,40 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
       </div>
 
       <div className="settings-group">
+        <div className="settings-group-title">AI 伴随</div>
+        <div className="pref-row">
+          <span className="pref-label">触发时机</span>
+          <div className="seg">
+            {([["off", "关"], ["instant", "立即"], ["2s", "停留 2 秒"], ["5s", "停留 5 秒"]] as const).map(([k, label]) => (
+              <button key={k} className={"seg-btn" + (prefs.companion.trigger === k ? " on" : "")}
+                onClick={() => onChange({ ...prefs, companion: { ...prefs.companion, trigger: k } })}>{label}</button>
+            ))}
+          </div>
+          <span className="pref-note">鼠标停着不动时，在旁边给一排可点的建议。点了才会调用 AI，只是停留不产生费用。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">对哪些对象生效</span>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, max-content)", justifyContent: "start", gap: "8px 32px" }}>
+            {([["chart", "图表"], ["image", "图片"], ["page", "页面"], ["range", "数据区域"], ["header", "表头"], ["button", "功能按钮"]] as const).map(([k, label]) => (
+              <label key={k} className="pref-check">
+                <input type="checkbox" checked={prefs.companion.objects[k]}
+                  onChange={(e) => onChange({ ...prefs, companion: { ...prefs.companion, objects: { ...prefs.companion.objects, [k]: e.target.checked } } })} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={prefs.companion.tellAi}
+              onChange={(e) => onChange({ ...prefs, companion: { ...prefs.companion, tellAi: e.target.checked } })} />
+            把停留位置告诉 AI
+          </label>
+          <span className="pref-note">打开后，你发消息时 AI 会知道鼠标最近停在哪里，“这个图表怎么改”就能对上号。关掉后浮条照常出现，只是不告诉 AI。</span>
+        </div>
+      </div>
+
+      <div className="settings-group">
         <div className="settings-group-title">上下文</div>
         <div className="pref-row">
           <span className="pref-label">默认操作域</span>

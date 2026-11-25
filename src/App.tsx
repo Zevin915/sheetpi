@@ -49,6 +49,8 @@ import {
 import { HELP_ENTRIES, HELP_CATEGORIES, helpById, helpForElement, helpButton, helpVisual, type HelpEntry } from "./help";
 import { buildSummary, summaryFields, AGG_LABEL, type Agg, type SummaryResult } from "./summary";
 import { LIMITS } from "./limits";
+import { CompanionLayer, probeTarget, companionLayout, type CompanionHost } from "./CompanionLayer";
+import { cellAtPoint, type CompanionAction } from "./companion";
 import "./App.css";
 
 function blankName(existing: string[] = []) {
@@ -1547,6 +1549,10 @@ export default function App() {
       return next;
     });
   }, []);
+  // AI 伴随：浮条点了建议后替用户投递到侧栏的动作（按 seq 去重）
+  const [companionAction, setCompanionAction] = useState<CompanionAction | null>(null);
+  const companionCtlRef = useRef<CompanionHost["ctl"]>({});
+  const companionHostRef = useRef<CompanionHost | null>(null);
   const [opening, setOpening] = useState<{ title: string } | null>(null);
   const [helpEntryId, setHelpEntryId] = useState("intro");
   const [helpQuery, setHelpQuery] = useState("");
@@ -2162,14 +2168,17 @@ export default function App() {
     const page = activePageId ? pages.find((p) => p.id === activePageId) ?? null : null;
     const docName = docsRef.current.find((d) => d.key === activeKey)?.name ?? "—";
     const sheetNames = (meta?.sheets ?? []).map((x) => x.name);
+    // AI 伴随的“鼠标最近停留”：tellAi 开且有停留记录时带进环境上下文
+    const focus = aiPrefs.companion.tellAi ? companionCtlRef.current.focusText?.() ?? null : null;
     return {
       workbookName: docName,
       sheetCount: sheetNames.length,
       sheetNames,
       sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields,
       pageTitle: page?.title ?? null, pageCount: pages.length,
+      focus,
     };
-  }, [activeRange, activeKey, activePageId, pagesVersion]);
+  }, [activeRange, activeKey, activePageId, pagesVersion, aiPrefs.companion.tellAi]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -3786,6 +3795,19 @@ export default function App() {
         audit: () => getAudit(),
         switchDoc,
         closeDoc,
+        // AI 伴随调试：探针用（只识别不显示 / 命中校准 / 冷却状态）
+        companion: {
+          state: () => companionCtlRef.current.state?.() ?? null,
+          focus: () => companionCtlRef.current.focusText?.() ?? null,
+          cellAt: (x: number, y: number) => {
+            const layout = companionLayout(getAPI() as any);
+            return layout ? cellAtPoint(layout, x, y) : null;
+          },
+          probe: (x: number, y: number) =>
+            companionHostRef.current ? probeTarget(companionHostRef.current, x, y) : Promise.resolve(null),
+          cooldown: () => companionCtlRef.current.cooldownKeys?.() ?? [],
+          reset: () => companionCtlRef.current.reset?.(),
+        },
       };
       import("./convert").then((m) => { (window as any).__SHEETX__.xlsxToSnapshot = m.xlsxToSnapshot; });
       import("./sort").then((m) => { (window as any).__SHEETX__.sortSelection = m.sortSelection; });
@@ -5504,6 +5526,8 @@ export default function App() {
         columns: (sm?.primary?.columns ?? []).filter((c) => c.name).slice(0, 80).map((c) => ({ letter: c.letter, name: c.name, type: c.type })),
         pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })),
         activePage: activePageId ? ((pagesRef.current[activeKey] ?? []).find((p) => p.id === activePageId)?.title ?? null) : null,
+        // 鼠标最近停留（同环境块里的描述，不含给模型的提示句）；tellAi 关或没有停留记录时为 null
+        focus: aiPrefs.companion.tellAi ? companionCtlRef.current.focusText?.() ?? null : null,
         note: hasFields
           ? "当前表字段见 columns；rowFields/values.field 可直接用列名或字母，不用先数第几列；需要样本再用 read_range 读小范围。"
           : "当前表没有可识别字段（空表或无表头）。列出 sheets 里有数据的表（fields>0），请用户指定要操作哪一张；不要自动切表，也不要手工建表搬运数据。",
@@ -7227,6 +7251,39 @@ export default function App() {
     } catch { /* ignore */ }
   }
 
+  /* ---------- AI 伴随（鼠标停留浮条）宿主：引用稳定，内容每次渲染更新 ---------- */
+  companionHostRef.current = {
+    prefs: aiPrefs.companion,
+    blocked: () => {
+      // 帮助模式 / 各类弹窗与下拉 / AI 正在工作或等待确认时不出浮条
+      const why = (r: string) => { (window as any).__companionBlockedWhy = r; return true; };
+      if (helpMode || showHelp || showSettings || showSkills || showSummary || dataQuery || showVoice) return why(`state:${helpMode},${showHelp},${showSettings},${showSkills},${showSummary},${dataQuery},${showVoice}`);
+      if (voiceStatus !== "idle") return why(`voice:${voiceStatus}`);
+      if (typeof document === "undefined") return why("nodoc");
+      // .modal-mask 一查即中；Univer 的 .univer-popup 常驻 DOM（闲置时定位在 -9997），
+      // 只有真的出现在视口内且有尺寸才算“菜单/下拉打开”（右键菜单也是它）
+      if (document.querySelector(".modal-mask, .popover, .capture-overlay, .skill-overlay, .page-list-overlay, .help-float")) return why("mask");
+      for (const el of document.querySelectorAll(".univer-popup")) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && r.left < window.innerWidth && r.right > 0 && r.top < window.innerHeight && r.bottom > 0) return why("popup");
+      }
+      (window as any).__companionBlockedWhy = "no";
+      return false;
+    },
+    docKey: () => activeKey,
+    charts: () => (chartsRef.current[activeKey] ?? []).map((c: any) => ({ id: String(c.id ?? ""), title: String(c.title ?? "") })),
+    pages: () => pagesRef.current[activeKey] ?? [],
+    activePageId: () => activePageId,
+    meta: (force?: boolean) => getMeta(force),
+    dispatch: (action: CompanionAction) => {
+      // 侧栏只有 showAgent || showVoice 时才挂载：先把它打开再投递动作
+      setShowVoice(false);
+      setShowAgent(true);
+      setCompanionAction(action);
+    },
+    ctl: companionCtlRef.current,
+  };
+
   return (
     <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
@@ -8411,10 +8468,14 @@ export default function App() {
               .catch((e: any) => showToast(`定位失败：${e?.message ?? e}`));
           }}
           getContext={agentContextInfo}
+          companionAction={companionAction}
           onUndo={agentUndo}
           onClose={() => { setShowAgent(false); setShowVoice(false); }}
         />
       )}
+
+      {/* AI 伴随浮条：独立浮动层，不改动现有布局；pageOpen 控制页面 iframe 的 300ms 轮询只在页面打开时存在 */}
+      <CompanionLayer host={companionHostRef.current!} pageOpen={activePageId != null} />
 
       {!showVoice && !showAgent && (
         <button className={"siri-orb " + voiceStatus} title="语音助手" aria-label="打开语音助手"

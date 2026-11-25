@@ -217,7 +217,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
         <div className="page-tabs">
           <button className="page-tab" onClick={() => onSwitch(null)}>表格</button>
           {pages.map((p) => (
-            <button key={p.id} className={"page-tab" + (p.id === page.id ? " on" : "")} onClick={() => onSwitch(p.id)}>{p.title}</button>
+            <button key={p.id} className={"page-tab" + (p.id === page.id ? " on" : "")} data-page-id={p.id} onClick={() => onSwitch(p.id)}>{p.title}</button>
           ))}
         </div>
         <div className="page-actions">

@@ -1,0 +1,249 @@
+{
+ "09_设置_关与立即与5秒": {
+  "off": {
+   "strip": null
+  },
+  "instant": {
+   "strip": {
+    "kind": "range",
+    "expanded": false,
+    "chips": [
+     "总结这块数据",
+     "生成图表",
+     "查找异常",
+     "加入对话"
+    ],
+    "muteText": "不再提示",
+    "closeLabel": "关闭",
+    "fontSize": 12,
+    "rect": {
+     "x": 192,
+     "y": 269,
+     "w": 387,
+     "h": 35
+    },
+    "helpTitle": null,
+    "helpText": null
+   }
+  },
+  "5s": {
+   "at4s": null,
+   "at5_6s": {
+    "kind": "range",
+    "expanded": false,
+    "chips": [
+     "总结这块数据",
+     "生成图表",
+     "查找异常",
+     "加入对话"
+    ],
+    "muteText": "不再提示",
+    "closeLabel": "关闭",
+    "fontSize": 12,
+    "rect": {
+     "x": 192,
+     "y": 269,
+     "w": 387,
+     "h": 35
+    },
+    "helpTitle": null,
+    "helpText": null
+   }
+  },
+  "pass": true
+ },
+ "10_tellAi开关": {
+  "stripShownWithTellAiOff": true,
+  "envHasFocusWhenOff": false,
+  "envHasFocusWhenOn": true,
+  "pass": true
+ },
+ "11_冷却与静音": {
+  "shown": true,
+  "cooldownKeysAfterShow": [
+   "range:Sheet1!A1:D30"
+  ],
+  "reShownWithinCooldown": null,
+  "headerStrip": true,
+  "headerAfterMute": null,
+  "cooldownKeysFinal": [
+   "range:Sheet1!A1:D30",
+   "header:Sheet1!A1:D1"
+  ],
+  "pass": true
+ },
+ "12_抑制": {
+  "modalOpen": true,
+  "stripWithModal": null,
+  "helpModeOn": true,
+  "stripWithHelpMode": null,
+  "ctxMenuOpen": true,
+  "stripWithCtxMenu": null,
+  "busy": 1,
+  "stripWhileBusy": null,
+  "pass": true
+ },
+ "13_页面": {
+  "tabStrip": {
+   "kind": "page",
+   "expanded": false,
+   "chips": [
+    "总结这个页面",
+    "修改页面",
+    "加入对话"
+   ],
+   "muteText": "不再提示",
+   "closeLabel": "关闭",
+   "fontSize": 12,
+   "rect": {
+    "x": 96,
+    "y": 124,
+    "w": 320,
+    "h": 35
+   },
+   "helpTitle": null,
+   "helpText": null
+  },
+  "stripJustAfterEnter": {
+   "kind": "page",
+   "expanded": false,
+   "chips": [
+    "总结这个页面",
+    "修改页面",
+    "加入对话"
+   ],
+   "muteText": "不再提示",
+   "closeLabel": "关闭",
+   "fontSize": 12,
+   "rect": {
+    "x": 1002,
+    "y": 145,
+    "w": 320,
+    "h": 35
+   },
+   "helpTitle": null,
+   "helpText": null
+  },
+  "bodyStrip": {
+   "kind": "page",
+   "expanded": false,
+   "chips": [
+    "总结这个页面",
+    "修改页面",
+    "加入对话"
+   ],
+   "muteText": "不再提示",
+   "closeLabel": "关闭",
+   "fontSize": 12,
+   "rect": {
+    "x": 1002,
+    "y": 145,
+    "w": 320,
+    "h": 35
+   },
+   "helpTitle": null,
+   "helpText": null
+  },
+  "bodyDebug": {
+   "strip": {
+    "kind": "page",
+    "expanded": false,
+    "chips": [
+     "总结这个页面",
+     "修改页面",
+     "加入对话"
+    ],
+    "muteText": "不再提示",
+    "closeLabel": "关闭",
+    "fontSize": 12,
+    "rect": {
+     "x": 1002,
+     "y": 145,
+     "w": 320,
+     "h": 35
+    },
+    "helpTitle": null,
+    "helpText": null
+   },
+   "headBottom": 124,
+   "headRight": 1048,
+   "iframeHover": false,
+   "cooldown": [
+    "page:page-mwvxk6fp-e6aw"
+   ],
+   "dbg": []
+  },
+  "pass": true
+ },
+ "14_对比度与主题": {
+  "rows": [
+   {
+    "theme": "默认",
+    "bg": "rgb(241, 242, 244)",
+    "chip": 15.098979587092265,
+    "mute": 7.0121786358826546,
+    "close": 7.0121786358826546
+   },
+   {
+    "theme": "spring",
+    "bg": "rgb(231, 243, 232)",
+    "chip": 13.090835008720573,
+    "mute": 7.219648567345808,
+    "close": 7.219648567345808
+   },
+   {
+    "theme": "summer",
+    "bg": "rgb(226, 242, 245)",
+    "chip": 12.037794330856766,
+    "mute": 7.252680943217348,
+    "close": 7.252680943217348
+   },
+   {
+    "theme": "autumn",
+    "bg": "rgb(244, 232, 212)",
+    "chip": 12.583737403866262,
+    "mute": 7.184771916017725,
+    "close": 7.184771916017725
+   },
+   {
+    "theme": "winter",
+    "bg": "rgb(231, 239, 250)",
+    "chip": 13.0561685672767,
+    "mute": 7.215112989980205,
+    "close": 7.215112989980205
+   },
+   {
+    "theme": "dark",
+    "bg": "rgb(39, 43, 49)",
+    "chip": 11.810917361468148,
+    "mute": 8.721335739030637,
+    "close": 8.721335739030637
+   }
+  ],
+  "pass": true,
+  "badThemes": []
+ },
+ "15_Esc与轮询与排除类名": {
+  "shown": true,
+  "afterEsc": null,
+  "noPageTimeout300": {
+   "count300": 10
+  },
+  "pageOpenTimeout300": {
+   "count300": 13
+  },
+  "excludeSelectors": {
+   ".agent-sidebar": true,
+   ".doc-tabs": true,
+   ".siri-orb": false,
+   ".settings-close": false,
+   ".companion-strip": false,
+   "univerScrollbarLike": [
+    "univer-box-border"
+   ],
+   "sheetBarLike": []
+  },
+  "pollDelta300": 3,
+  "pass": true
+ }
+}

@@ -2365,3 +2365,81 @@ body.voice-open .nav-ball.big { display: none; }
 .agent-ask-opts { display: flex; flex-direction: column; gap: 4px; }
 .agent-ask-opt { text-align: left; border: 1px solid var(--border); background: var(--surface); border-radius: 7px; padding: 5px 8px; font-size: 11px; color: var(--text-2); cursor: pointer; }
 .agent-ask-opt:hover { border-color: var(--brand); color: var(--brand-strong); background: var(--brand-soft); }
+
+/* ================= AI 伴随浮条（独立浮动层，不进任何布局） ================= */
+.companion-strip {
+  position: fixed;
+  z-index: 1400; /* 弹窗 .modal-mask 是 1500，浮条在它下面 */
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  max-width: min(560px, calc(100vw - 16px));
+  padding: 3px 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-m);
+  font-size: 12px;
+  color: var(--text-1);
+  user-select: none;
+  animation: companion-in 120ms ease-out;
+}
+@keyframes companion-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+/* 建议、不再提示、关闭横着排一行；展开后的帮助正文另起一块 */
+.companion-row { display: inline-flex; align-items: center; gap: 1px; }
+.companion-chip {
+  border: none;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 12px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease;
+}
+.companion-chip:hover { background: var(--surface-3); }
+.companion-mute {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.companion-mute:hover { background: var(--surface-3); color: var(--text-1); }
+.companion-close {
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  flex: none;
+}
+.companion-close:hover { background: var(--surface-3); color: var(--text-1); }
+/* button 类“介绍这个功能”就地展开帮助文字（不发消息、不调模型） */
+.companion-strip.companion-expanded {
+  max-width: min(400px, calc(100vw - 16px));
+  border-radius: var(--radius-m);
+  padding: 9px 11px;
+}
+.companion-row .companion-close { margin-left: 2px; }
+.companion-help-title { font-weight: 600; font-size: 12.5px; color: var(--text-1); }
+.companion-help-summary { margin: 0; font-size: 12px; color: var(--text-1); }
+.companion-help-detail { margin: 0; font-size: 12px; color: var(--text-2); }
+.companion-help-actions { display: flex; gap: 2px; margin-top: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .companion-strip { animation: none; }
+  .companion-chip { transition: none; }
+}

@@ -119,6 +119,7 @@ function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onM
 
   return (
     <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "")}
+      data-chart-id={chart.id}
       style={{ left, top, width, height, transform: drag ? `translate3d(${drag.x}px,${drag.y}px,0)` : undefined }}
       title={chart.title || "图表"} onClick={moving ? commitMove : undefined}>
       <div ref={ref} className="chart-box-inner" />

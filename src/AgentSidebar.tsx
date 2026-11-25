@@ -6,6 +6,7 @@ import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance
 import { VoiceGatewayClient } from "./voiceGateway";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import { loadAiPrefs, type PermissionMode } from "./aiPrefs";
+import type { CompanionAction } from "./companion";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
@@ -34,6 +35,8 @@ export interface AgentContextInfo {
   fields: string[];
   pageTitle?: string | null;
   pageCount?: number;
+  /** AI 伴随：鼠标最近停留的对象描述（tellAi 开且有过停留时才有） */
+  focus?: string | null;
 }
 
 interface Props {
@@ -74,6 +77,8 @@ interface Props {
   keepHistory?: boolean;
   /** 允许读取整表；关闭时在环境说明里写明限制 */
   allowWholeSheet?: boolean;
+  /** AI 伴随浮条投递的动作（send=替用户发一条话 / insert=把引用塞进输入框）；按 seq 去重 */
+  companionAction?: CompanionAction | null;
 }
 
 type UIMessage =
@@ -290,6 +295,28 @@ export function AgentSidebar(props: Props) {
   const recPeakRef = useRef(0);
   const busyRef = useRef(false);
   const speakingRef = useRef(false);
+
+  /* AI 伴随浮条投递：send=替用户发一条带引用的话（走现有流程）；insert=把引用塞进输入框不发消息。按 seq 去重 */
+  const lastCompanionSeqRef = useRef(0);
+  useEffect(() => {
+    const a = props.companionAction;
+    if (!a || a.seq === lastCompanionSeqRef.current) return;
+    lastCompanionSeqRef.current = a.seq;
+    if (a.type === "send") {
+      if (busyRef.current || speakingRef.current) {
+        setError("上一条还在处理，这条没有发出去；等当前任务完成后再试一次。");
+        return;
+      }
+      void send(a.text, a.images);
+    } else if (a.type === "insert") {
+      const next = a.text ? (input ? input + " " : "") + a.text : input;
+      if (a.text) setInput(next);
+      if (a.images?.length) setPendingImages((prev) => [...prev, ...a.images!]);
+      try { setRefChips(parseRefs(next, catalog, ctx?.sheetName)); } catch { setRefChips([]); }
+      inputRef.current?.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.companionAction]);
 
   function beep(kind: "done" | "ask") {
     try {
@@ -1131,7 +1158,7 @@ export function AgentSidebar(props: Props) {
     return false;
   }
 
-  async function send(textOverride?: string) {
+  async function send(textOverride?: string, imagesOverride?: string[]) {
     const text = (textOverride ?? input).trim();
     if (!text) return;
     // 等待确认/选项时 busy 仍为 true，必须先处理“确认/取消/序号/选项名”
@@ -1184,13 +1211,15 @@ export function AgentSidebar(props: Props) {
         const last = lastTaskRef.current;
         const lastText = last ? `；上一步=${last.task}→${last.sheet ?? "?"}${last.range ? " " + last.range : ""}` : "";
         const wbText = `工作簿=${c.workbookName}（${c.sheetCount}张表${c.sheetNames.length ? "：" + c.sheetNames.slice(0, 8).join("、") + (c.sheetCount > 8 ? " 等" : "") : ""}）`;
-        return `\n\n[环境] 时间=${stamp}；权限=${perm}；${wbText}；焦点工作表=${c.sheetName}${pageText}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${whole}${lastText}${pref}；提醒：当前工作簿/表以本环境与 get_context 为准，历史里其他工作簿的内容不要当成当前；先 get_context；只读元数据；写操作确认；失败修正一次。`;
+        const focus = c.focus ? `；鼠标最近停留=${c.focus}` : "";
+        return `\n\n[环境] 时间=${stamp}；权限=${perm}；${wbText}；焦点工作表=${c.sheetName}${pageText}；选区=${c.range}；${c.rows}行×${c.cols}列${fields}；metaVersion=${c.metaVersion}${focus}${whole}${lastText}${pref}；提醒：当前工作簿/表以本环境与 get_context 为准，历史里其他工作簿的内容不要当成当前；先 get_context；只读元数据；写操作确认；失败修正一次。`;
       } catch { return ""; }
     })();
     const activeSheetName = (() => { try { return getContext().sheetName; } catch { return ctx?.sheetName; } })();
     const refs = parseRefs(text, catalog, activeSheetName);
     const refText = refs.length ? `\n\n${refs.join("\n")}` : "";
-    const imgs = [...pendingImages, ...pendingFiles.filter((f) => f.dataUrl).map((f) => f.dataUrl!)];
+    // 伴随浮条/截图等调用方直接把图片传进来：闭包里的 pendingImages 可能还没更新，不能依赖它
+    const imgs = [...pendingImages, ...(imagesOverride ?? []), ...pendingFiles.filter((f) => f.dataUrl).map((f) => f.dataUrl!)];
     if (pendingImages.length) setPendingImages([]);
     const fileTexts = pendingFiles.filter((f) => f.text).map((f) => `\n\n[附件] ${f.name}\n${f.text}`);
     if (pendingFiles.length) setPendingFiles([]);

@@ -59,7 +59,28 @@ export interface AiPrefs {
   compactKeep: number;
   /** 用户追加指令，拼进系统提示词（≤500 字） */
   customInstructions: string;
+  /** AI 伴随：鼠标停着不动时，在对象旁给一排可点的建议 */
+  companion: CompanionPrefs;
 }
+
+/** AI 伴随的触发时机：关 / 立即 / 停留 2 秒 / 停留 5 秒 */
+export type CompanionTrigger = "off" | "instant" | "2s" | "5s";
+/** AI 伴随能识别的对象 */
+export type CompanionKind = "chart" | "image" | "page" | "range" | "header" | "button";
+export interface CompanionPrefs {
+  trigger: CompanionTrigger;
+  /** 对哪些对象生效 */
+  objects: Record<CompanionKind, boolean>;
+  /** 把停留位置写进 AI 的环境上下文（关了浮条照常出现，只是不告诉 AI） */
+  tellAi: boolean;
+}
+
+/** 默认：停留 2 秒、全部对象、告诉 AI */
+export const DEFAULT_COMPANION: CompanionPrefs = {
+  trigger: "2s",
+  objects: { chart: true, image: true, page: true, range: true, header: true, button: true },
+  tellAi: true,
+};
 
 const LS_KEY = "sheetx.ai.prefs.v1";
 
@@ -89,6 +110,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",
+  companion: DEFAULT_COMPANION,
   __v: 5,
 };
 
@@ -99,6 +121,23 @@ export function loadAiPrefs(): AiPrefs {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) { stored = JSON.parse(raw); prefs = { ...prefs, ...stored }; }
   } catch { /* ignore */ }
+  // AI 伴随是后加的字段：旧存档里没有，或者只有一部分，都按默认值补齐
+  const storedCompanion: any = prefs.companion || {};
+  const storedObjects: any = storedCompanion.objects || {};
+  const isTrigger = (v: unknown): v is CompanionTrigger => v === "off" || v === "instant" || v === "2s" || v === "5s";
+  prefs.companion = {
+    // 非法的触发时机、非布尔的开关一律回到默认，不让坏存档的值流进界面
+    trigger: isTrigger(storedCompanion.trigger) ? storedCompanion.trigger : DEFAULT_COMPANION.trigger,
+    objects: {
+      chart: typeof storedObjects.chart === "boolean" ? storedObjects.chart : DEFAULT_COMPANION.objects.chart,
+      image: typeof storedObjects.image === "boolean" ? storedObjects.image : DEFAULT_COMPANION.objects.image,
+      page: typeof storedObjects.page === "boolean" ? storedObjects.page : DEFAULT_COMPANION.objects.page,
+      range: typeof storedObjects.range === "boolean" ? storedObjects.range : DEFAULT_COMPANION.objects.range,
+      header: typeof storedObjects.header === "boolean" ? storedObjects.header : DEFAULT_COMPANION.objects.header,
+      button: typeof storedObjects.button === "boolean" ? storedObjects.button : DEFAULT_COMPANION.objects.button,
+    },
+    tellAi: typeof storedCompanion.tellAi === "boolean" ? storedCompanion.tellAi : DEFAULT_COMPANION.tellAi,
+  };
   // 旧版本迁移：过去默认“每次确认”导致每个工具都弹，改为“仅危险”
   if (!stored || Number(stored.__v ?? 0) < 3) {
     // 旧版：confirm→审批，danger/silent→自主

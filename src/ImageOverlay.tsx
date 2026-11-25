@@ -101,6 +101,7 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
           const ext = (im.extension || "png").replace("jpeg", "jpg");
           return (
             <img key={`${im.sheetId}-${i}-${version}`} className="sheet-image" alt=""
+              data-image-key={`${im.sheetId}-${i}`}
               src={`data:image/${ext};base64,${im.base64}`}
               style={{ left: l.left, top: l.top, width: l.width, height: l.height }} />
           );
