@@ -9,28 +9,29 @@ import {
   cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE,
   sheetToCsv, exportCsvFile, autoSumTargets,
 } from "./files";
-import {
-  compileQuery, matchCell, computeReplacement, cellValueText, cellDisplayText,
-  loadSearchOptions, saveSearchOptions, SEARCH_HIT_LIMIT,
-  type SearchOptions, type ReplacementPlan,
-} from "./search";
+import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
+import { aiCreateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
+import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
+import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith, jumpToHitLightWith, jumpToHitWith, makeSearchSheetWith, nextHitIndexWith, readLiveCellWith, replaceAllHitsWith, replaceOneWith, runSearchWith, searchLinkJumpWith, snapshotCellOfWith, snapshotCellWriteWith, writeLiveReplacementWith, nextSearchWith, type SearchFeatureCtx } from "./features/searchFeature";
+import { agentContextInfoWith, applyCanvasTextToneWith, applyFormulaTextWith, applyPainterWith, beautifyHeaderWith, buildTocWith, clearColorScaleWith, colorScaleWith, describeSelectionWith, extractDateColumnWith, markDuplicatesWith, refreshFmtWith, savePagesNowWith, sheetMgrWith, shiftGroupsForMutationWith, updateUiPrefsWith, type OpsCtx } from "./features/ops";
+import { buildCmdCtx } from "./features/cmdCtx";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { shiftFormula } from "./formula";
 import { normalizeFormulaWithIssues } from "./formulaNormalize";
-import { evaluateCustomFormula } from "./customFormulas";
+
 import { ChartOverlay } from "./ChartOverlay";
 import { AnimationOverlay } from "./AnimationOverlay";
-import { createAnim, type AnimSpec } from "./animations";
+import { type AnimSpec } from "./animations";
 import { PageOverlay } from "./PageOverlay";
-import { createPage, BLANK_PAGE_HTML, type PageDoc } from "./pages";
+import { createPage, type PageDoc } from "./pages";
 import { loadPagesForDoc, savePagesForDoc, loadPagesForIdentity, deletePagesByIdentity } from "./pageStore";
-import { DataStore } from "./dataStore";
+
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
-import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues } from "./charts";
+import { buildChartModel } from "./charts";
 import { IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
@@ -50,7 +51,7 @@ import {
   type CommandCtx,
 } from "./commands";
 import { HELP_ENTRIES, helpById, helpForElement, helpButton, type HelpEntry } from "./help";
-import { buildSummary, summaryFields, type Agg, type SummaryResult } from "./summary";
+import { buildSummary, summaryFields, type Agg } from "./summary";
 import { LIMITS } from "./limits";
 import { CompanionLayer, probeTarget, companionLayout, type CompanionHost } from "./CompanionLayer";
 import { cellAtPoint, type CompanionAction } from "./companion";
@@ -62,15 +63,7 @@ import {
   ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
-import {
-  blankName, parseColSpan, parseA1Range, type ChartField,
-  validateSheetName, requireColor, expandWholeRange,
-  runUndoGrouped, dropImportedChartRaw, rangeText, colLetter,
-  blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS,
-  type FeatureKey, ALL_ON, loadFeatures,
-  type SearchHit, parseDateCell, DUP_KEY_SEP, snapshotFingerprint,
-  type Doc, isLargeDoc, docKeyFor,
-} from "./appHelpers";
+import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor } from "./appHelpers";
 import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
@@ -247,88 +240,7 @@ export default function App() {
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => { setPop(null); setSheetSel([]); };
 
-  const sheetMgr = () => {
-    const api = getAPI() as any;
-    const wb = api.getActiveWorkbook();
-    const all: any[] = wb?.getSheets?.() ?? [];
-    const activeId = wb?.getActiveSheet?.()?.getSheetId?.();
-    const hiddenOf = (s: any) => Number(s?.getHiddenState?.() ?? 0) > 0;
-    const idOf = (s: any) => s?.getSheetId?.() ?? "";
-    const nameOf = (s: any) => s?.getSheetName?.() ?? "";
-    const run = async (action: "hide" | "unhide" | "delete" | "rename" | "copy" | "up" | "down") => {
-      const sel = all.filter((s) => sheetSel.includes(idOf(s)));
-      if (!sel.length) return showToast("请先勾选工作表");
-      // 重命名 / 复制 / 上移 / 下移 只针对单个选中的表
-      const single = action === "rename" || action === "copy" || action === "up" || action === "down";
-      if (single && sel.length !== 1) return showToast("请只勾选一个工作表");
-      if (!single) logEvent({ type: `sheet.${action}`, actor: "user", action: action === "delete" ? "删除工作表" : action === "hide" ? "隐藏工作表" : "取消隐藏", detail: sel.map(nameOf).join("、") });
-      if (single) {
-        const target = sel[0];
-        const tid = idOf(target);
-        const unitId = wb.getId();
-        if (action === "rename") {
-          const oldName = nameOf(target);
-          const input = window.prompt(`把工作表「${oldName}」重命名为：`, oldName);
-          if (input === null) return; // 用户取消
-          let name: string;
-          try {
-            // 与 AI 的 sheet_op.rename 用同一套校验（唯一、不含 []:*?/\、长度上限），规则见 validateSheetName
-            name = validateSheetName(input, all.map(nameOf), oldName);
-          } catch (e: any) {
-            return showToast(e?.message ?? "名称不合法");
-          }
-          if (!(await api.executeCommand("sheet.command.set-worksheet-name", { unitId, subUnitId: tid, name }))) return showToast("重命名失败");
-          logEvent({ type: "sheet.rename", actor: "user", action: "重命名工作表", detail: `${oldName} → ${name}` });
-          showToast(`已重命名为「${name}」`);
-        } else if (action === "copy") {
-          // 引擎命令：完整复制数据/样式/合并/冻结，副本名自动生成「原名 （副本）」，排在原表后面；
-          // 图表/图片/页面按 sheetId 记账，留在原表（副本是新 sheetId），见探针核对
-          if (!(await api.executeCommand("sheet.command.copy-sheet", { unitId, subUnitId: tid }))) return showToast("复制失败");
-          logEvent({ type: "sheet.copy", actor: "user", action: "复制工作表", detail: nameOf(target) });
-          showToast(`已复制「${nameOf(target)}」，副本排在原表后面`);
-        } else {
-          // 顺序 = 引擎 sheetOrder（wb.getSheets() 即按此顺序返回），上移/下移=与前/后一张交换
-          const order = all.indexOf(target);
-          const to = action === "up" ? order - 1 : order + 1;
-          if (to < 0) return showToast(`「${nameOf(target)}」已经在最前面`);
-          if (to >= all.length) return showToast(`「${nameOf(target)}」已经在最后面`);
-          if (!(await api.executeCommand("sheet.command.set-worksheet-order", { unitId, subUnitId: tid, order: to }))) return showToast("移动失败");
-          logEvent({ type: `sheet.${action}`, actor: "user", action: action === "up" ? "工作表上移" : "工作表下移", detail: nameOf(target) });
-          showToast(action === "up" ? `已上移「${nameOf(target)}」` : `已下移「${nameOf(target)}」`);
-        }
-        setSheetSel([]);
-        setSheetTick((v) => v + 1);
-        invalidateMeta(); // 改名/排序后让 AI 上下文和大纲立即拿到新表名/新顺序
-        return activeId;
-      }
-      if (action === "delete") {
-        if (!window.confirm(`确定删除选中的 ${sel.length} 个工作表吗？此操作不可撤销。`)) return;
-        if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
-        const visibleSel = sel.filter((s) => !hiddenOf(s));
-        const visibleAll = all.filter((s) => !hiddenOf(s));
-        if (visibleAll.length - visibleSel.length < 1) return showToast("至少保留一个可见工作表");
-        for (const s of sel) await api.executeCommand("sheet.command.remove-sheet", { subUnitId: idOf(s) });
-        showToast(`已删除 ${sel.length} 个工作表`);
-      } else if (action === "hide") {
-        const visibleSel = sel.filter((s) => !hiddenOf(s));
-        if (!visibleSel.length) return showToast("选中的工作表已经隐藏");
-        const visibleAll = all.filter((s) => !hiddenOf(s));
-        if (visibleAll.length - visibleSel.length < 1) return showToast("至少保留一个可见工作表");
-        for (const s of visibleSel) await api.executeCommand("sheet.command.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: idOf(s), hidden: 1 });
-        showToast(`已隐藏 ${visibleSel.length} 个工作表`);
-      } else {
-        const hiddenSel = sel.filter((s) => hiddenOf(s));
-        if (!hiddenSel.length) return showToast("选中的工作表没有隐藏");
-        // Univer 的 hide 命令只接受隐藏；取消隐藏走底层 mutation
-        for (const s of hiddenSel) await api.executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: idOf(s), hidden: 0 });
-        showToast(`已取消隐藏 ${hiddenSel.length} 个工作表`);
-      }
-      setSheetSel([]);
-      setSheetTick((v) => v + 1);
-      return activeId;
-    };
-    return { wb, all, activeId, hiddenOf, idOf, nameOf, run };
-  };
+  const sheetMgr = () => sheetMgrWith(opsCtx);
   const painterRef = useRef<any>(null);
   const suspendFmtRef = useRef(false);
   const groupsRef = useRef<Record<string, { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number }[]>>({});
@@ -442,12 +354,7 @@ export default function App() {
   }, [helpQuery]);
   const helpSelected = helpById(helpEntryId);
 
-  const updateUiPrefs = (patch: Partial<UiPrefs>) => {
-    const next = { ...uiPrefs, ...patch };
-    setUiPrefs(next);
-    try { localStorage.setItem("sheetx.ui", JSON.stringify(next)); }
-    catch { /* 配额/隐私模式失败不影响当前界面状态 */ }
-  };
+  const updateUiPrefs = (patch: Partial<UiPrefs>) => updateUiPrefsWith(opsCtx, patch);
   const [dragOver, setDragOver] = useState(false);
   const [backupOffer, setBackupOffer] = useState<{ name: string; ts: number } | null>(null);
   const [showSummary, setShowSummary] = useState(false);
@@ -515,153 +422,9 @@ export default function App() {
     saveAiPrefs({ ...DEFAULT_AI_PREFS });
   };
 
-  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end"): { written: number; targetCol: number } | null => {
-    try {
-      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-      if (!sheet) return null;
-      const rng = sheet.getSelection?.()?.getActiveRange?.();
-      if (!rng) { showToast("请先选中日期列"); return null; }
-      const values: any[][] = rng.getValues?.() ?? [];
-      if (!values.length) { showToast("请先选中日期列"); return null; }
-      const startRow = rng.getRow();
-      const startCol = rng.getColumn();
-      const rawOf = (cell: any) => (cell && typeof cell === "object" ? cell.v : cell);
-      const raws = values.map((row) => rawOf(row[0]));
-      const showns: any[][] = rng.getDisplayValues?.() ?? [];
-      const parsed = raws.map(parseDateCell);
-      const hasHeader = parsed[0] === null && String(raws[0] ?? "").trim() !== "" && parsed.slice(1).some(Boolean);
-      const dataStart = hasHeader ? 1 : 0;
-      let dateCount = 0;
-      // 普通数字（没有日期格式的金额/序号）也会被解析成日期：45000 → 2023 年。这类值占多数时拒绝执行。
-      let plainNumbers = 0;
-      for (let i = dataStart; i < raws.length; i++) {
-        const raw = raws[i];
-        const empty = raw === null || raw === undefined || String(raw).trim() === "";
-        if (empty) continue;
-        if (!parsed[i]) {
-          showToast(`第 ${startRow + i + 1} 行不是有效日期`);
-          return null;
-        }
-        if (typeof raw === "number") {
-          const shown = String(showns[i]?.[0] ?? "").trim();
-          // 日期格式的显示值带 - / 年 月 日；纯数字显示（45000、-45000）说明单元格只是普通数值
-          if (!/[年月日]|\d[-/]\d/.test(shown)) plainNumbers++;
-        }
-        dateCount++;
-      }
-      if (!dateCount) { showToast("所选列不是有效日期"); return null; }
-      if (plainNumbers >= dateCount && plainNumbers > 0) {
-        showToast(`这一列大多是普通数字（如金额），不是日期（${plainNumbers}/${dateCount} 个没有日期格式）；请先设置日期格式或只选日期列`);
-        return null;
-      }
-      // 插入/定位目标列
-      let targetCol: number;
-      if (pos === "right") {
-        try { sheet.insertColumnAfter?.(startCol); } catch { /* ignore */ }
-        targetCol = startCol + 1;
-      } else {
-        let last = Math.max(0, Number(sheet.getLastColumn?.() ?? 0));
-        // getLastColumn 可能把预创建的空列也算进去；回扫真实非空列，避免日期列写到很远的空白区
-        try {
-          const scanRows = Math.min(5000, Math.max(1, Number(sheet.getLastRow?.() ?? 0) + 1));
-          const scan = sheet.getRange(0, 0, scanRows, last + 1).getValues?.() ?? [];
-          for (let c = last; c >= 0; c--) {
-            if (scan.some((row: any[]) => {
-              const v = row?.[c] && typeof row[c] === "object" ? row[c].v : row?.[c];
-              return v !== null && v !== undefined && String(v).trim() !== "";
-            })) { last = c; break; }
-          }
-        } catch { /* ignore */ }
-        targetCol = last + 1;
-        if (targetCol >= Number(sheet.getMaxColumns?.() ?? 26)) {
-          try { sheet.insertColumnAfter?.(last); } catch { /* ignore */ }
-          targetCol = last + 1;
-        }
-      }
-      const label = format === "year" ? "（年）" : "（年月）";
-      const outRows: any[][] = [];
-      if (hasHeader) outRows.push([`${String(raws[0] ?? "日期").trim() || "日期"}${label}`]);
-      for (let i = dataStart; i < raws.length; i++) {
-        const d = parsed[i];
-        const raw = raws[i];
-        if (!d) { outRows.push([""]); continue; }
-        if (raw === null || raw === undefined || String(raw).trim() === "") { outRows.push([""]); continue; }
-        const y = d.getFullYear();
-        const m = String(d.getMonth() + 1).padStart(2, "0");
-        outRows.push([format === "year" ? y : Number(`${y}${m}`)]);
-      }
-      const target = sheet.getRange(startRow, targetCol, outRows.length, 1);
-      target.setValues(outRows);
-      try { target.setNumberFormat?.("0"); } catch { /* ignore */ }
-      showToast(`已生成 ${dateCount} 个${format === "year" ? "年份" : "年月"}${pos === "right" ? "（右侧新列）" : "（最后一列）"}`);
-      return { written: dateCount, targetCol };
-    } catch (e) {
-      showToast("日期提取失败：" + String(e));
-      return null;
-    }
-  };
+  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end"): { written: number; targetCol: number } | null => extractDateColumnWith(opsCtx, format, pos);
 
-  const buildToc = async (): Promise<{ sheet: string; count: number } | null> => {
-    try {
-      const api = getAPI() as any;
-      const wb = api.getActiveWorkbook();
-      if (!wb) return null;
-      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => !/^目录(_\d+)?$/.test(String(s.getSheetName?.() ?? "")));
-      let name = "目录";
-      let n = 1;
-      while (wb.getSheetByName?.(name)) { name = `目录_${n}`; n++; }
-      const target = wb.create(name, Math.max(sheets.length + 20, 200), 26);
-      const header = ["序号", "工作表", "链接", "状态", "数据行数", "数据列"];
-      target.getRange(0, 0, 1, 6).setValues([header]);
-      const rows: any[][] = sheets.map((s: any, i: number) => [
-        i + 1,
-        s.getSheetName(),
-        "打开",
-        Number(s.getHiddenState?.() ?? 0) > 0 ? "隐藏" : "可见",
-        (() => {
-          const lr = Number(s.getLastRow?.() ?? 0);
-          const first = String(s.getRange?.(0, 0)?.getDisplayValue?.() ?? "");
-          return lr === 0 && !first ? 0 : lr + 1;
-        })(),
-        (() => {
-          const lc = Number(s.getLastColumn?.() ?? 0);
-          const first = String(s.getRange?.(0, 0)?.getDisplayValue?.() ?? "");
-          return lc === 0 && !first ? 0 : lc + 1;
-        })(),
-      ]);
-      if (rows.length) target.getRange(1, 0, rows.length, 6).setValues(rows);
-      try {
-        const head = target.getRange(0, 0, 1, 6);
-        head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
-        target.setFrozenRows?.(1);
-        target.setColumnWidth?.(0, 60);
-        target.setColumnWidth?.(1, 220);
-        target.setColumnWidth?.(2, 80);
-        target.setColumnWidth?.(3, 80);
-        target.setColumnWidth?.(4, 100);
-        target.setColumnWidth?.(5, 90);
-        target.getRange(1, 2, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
-        target.getRange(1, 0, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
-        target.getRange(1, 2, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
-      } catch { /* ignore */ }
-      const map: Record<number, string> = {};
-      sheets.forEach((s: any, i: number) => { map[i + 1] = s.getSheetId(); });
-      const docTocs = tocRef.current[activeKeyRef.current] ?? {};
-      docTocs[String(target.getSheetId())] = { sheetId: target.getSheetId(), rows: map };
-      tocRef.current[activeKeyRef.current] = docTocs;
-      try {
-        await api.executeCommand("sheet.command.set-worksheet-order", {
-          unitId: wb.getId(), subUnitId: target.getSheetId(), order: 0,
-        });
-      } catch { /* ignore */ }
-      await wb.setActiveSheet(target);
-      showToast(`已生成目录：${sheets.length} 个工作表`);
-      return { sheet: name, count: sheets.length };
-    } catch (e) {
-      showToast("生成目录失败：" + String(e));
-      return null;
-    }
-  };
+  const buildToc = async (): Promise<{ sheet: string; count: number } | null> => buildTocWith(opsCtx);
 
   const tocJump = () => {
     try {
@@ -684,132 +447,13 @@ export default function App() {
     } catch { /* ignore */ }
   };
 
-  const collectSearchHits = async (): Promise<SearchHit[]> => {
-    const q = searchQ.trim();
-    if (!q) return [];
-    await captureActive();
-    const cq = compileQuery(q, searchOpts);
-    if (!cq.ok) return [];
-    const docs = docsRef.current;
-    const targetDocs = searchScope === "all" ? docs : docs.filter((d) => d.key === activeKeyRef.current);
-    const activeSheetId = (() => {
-      try { return (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.()?.getSheetId?.(); } catch { return null; }
-    })();
-    const out: SearchHit[] = [];
-    for (const d of targetDocs) {
-      const snap: any = d.snapshot ?? {};
-      const sheetArr: any[] = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
-      const order: string[] = snap.sheetOrder ?? sheetArr.map((s: any) => s.id);
-      for (const sid of order) {
-        if (searchScope === "sheet" && sid !== activeSheetId) continue;
-        const sd = sheetArr.find((x: any) => x.id === sid);
-        if (!sd) continue;
-        const cellData = sd.cellData ?? {};
-        const styles = snap.styles ?? sd.styles ?? {};
-        for (const rk of Object.keys(cellData)) {
-          const row = cellData[rk] ?? {};
-          for (const ck of Object.keys(row)) {
-            const cell = row[ck];
-            if (!cell) continue;
-            // 匹配逻辑统一走 search.ts（查找和替换共用，默认行为与旧版一致）
-            if (!matchCell(cell, cq, styles, { includeFormula: searchFormula, displayTextOf: cellDisplayText }).hit) continue;
-            const val = cellValueText(cell.v);
-            const f = typeof cell.f === "string" ? cell.f : "";
-            const rowNum = Number(rk), colNum = Number(ck);
-            out.push({
-              docKey: d.key, docName: d.name, sheetId: sid, sheetName: sd.name ?? "",
-              row: rowNum, col: colNum, addr: `${colLetter(colNum)}${rowNum + 1}`,
-              value: val || f, formula: f || undefined,
-            });
-            if (out.length >= SEARCH_HIT_LIMIT) return out;
-          }
-        }
-      }
-    }
-    return out;
-  };
+  const collectSearchHits = async (): Promise<SearchHit[]> => collectSearchHitsWith(searchCtx);
 
-  const jumpToHit = async (hit: SearchHit) => {
-    setShowSearch(false);
-    // 刷新后空白工作簿的 key 可能变化，按名称兜底解析
-    let targetKey = hit.docKey;
-    if (!docsRef.current.some((d) => d.key === targetKey) && hit.docName) {
-      const byName = docsRef.current.find((d) => d.name === hit.docName);
-      if (byName) targetKey = byName.key;
-    }
-    if (targetKey !== activeKeyRef.current) await switchDoc(targetKey);
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sh = wb?.getSheetBySheetId?.(hit.sheetId);
-      if (!sh) { showToast("找不到目标工作表"); return; }
-      const restore = (searchRestoreRef.current[targetKey] ??= { groups: {}, sheets: {} });
-      // 目标工作表/行列被隐藏时先临时显示，否则定位过去也看不到
-      if (Number(sh.getHiddenState?.() ?? 0) > 0) {
-        if (!(hit.sheetId in restore.sheets)) restore.sheets[hit.sheetId] = Number(sh.getHiddenState?.() ?? 1);
-        await (getAPI() as any).executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: hit.sheetId, hidden: 0 });
-      }
-      await wb.setActiveSheet(sh);
-      await new Promise((r) => setTimeout(r, 120));
-      // 目标在折叠分组里：先展开该分组（同时显示其中的行列）
-      const docGroups = groupsRef.current[targetKey] ?? [];
-      let groupsChanged = false;
-      for (const g of docGroups) {
-        const inside = g.kind === "row"
-          ? hit.row >= g.start && hit.row < g.start + g.count
-          : hit.col >= g.start && hit.col < g.start + g.count;
-        if (!inside || !g.collapsed) continue;
-        if (!(g.id in restore.groups)) restore.groups[g.id] = true;
-        g.collapsed = false;
-        groupsChanged = true;
-        try {
-          if (g.kind === "row") sh.showRows?.(g.start, g.count);
-          else sh.showColumns?.(g.start, g.count);
-        } catch { /* ignore */ }
-      }
-      if (groupsChanged) {
-        groupsRef.current[targetKey] = [...docGroups];
-        setGroupVersion((v) => v + 1);
-      }
-      try { sh.showRows?.(hit.row, 1); } catch { /* ignore */ }
-      try { sh.showColumns?.(hit.col, 1); } catch { /* ignore */ }
-      // 上下文行/列如果也被隐藏，一并展开，否则滚动不过去
-      try {
-        const ctxRow = Math.max(0, hit.row - 3);
-        if (ctxRow < hit.row) sh.showRows?.(ctxRow, hit.row - ctxRow);
-        const ctxCol = Math.max(0, hit.col - 2);
-        if (ctxCol < hit.col) sh.showColumns?.(ctxCol, hit.col - ctxCol);
-      } catch { /* ignore */ }
-      const rng = sh.getRange(hit.row, hit.col);
-      sh.setActiveRange(rng);
-      // 等选区自身的自动滚动完成后，再留出上方 3 行、左侧 2 列的上下文
-      await new Promise((r) => setTimeout(r, 180));
-      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      await new Promise((r) => setTimeout(r, 160));
-      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      // 展开隐藏行后 Univer 可能再次自动滚动到选区，延迟补一次上下文滚动
-      window.setTimeout(() => {
-        try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      }, 650);
-      setSearchActive(true);
-      setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
-    } catch { showToast("跳转失败"); }
-  };
+  const jumpToHit = async (hit: SearchHit) => jumpToHitWith(searchCtx, hit);
 
-  const runSearch = async (all: boolean) => {
-    const hits = await collectSearchHits();
-    setSearchResults(hits);
-    setSearchPos(hits.length ? 0 : -1);
-    if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
-    if (!all) { setSearchActive(true); void jumpToHit(hits[0]); }
-    else showToast(`共找到 ${hits.length} 处`);
-  };
+  const runSearch = async (all: boolean) => runSearchWith(searchCtx, all);
 
-  const nextSearch = async () => {
-    if (!searchResults.length) { await runSearch(false); return; }
-    const next = (searchPos + 1) % searchResults.length;
-    setSearchPos(next);
-    void jumpToHit(searchResults[next]);
-  };
+  const nextSearch = async () => nextSearchWith(searchCtx);
 
   const prevSearch = async () => {
     if (!searchResults.length) { await runSearch(false); return; }
@@ -820,300 +464,25 @@ export default function App() {
 
   /* ---------- 查找替换 ---------- */
 
-  /** 读活动工作簿里一个位置的活单元格（替换前读取、替换后写回都用它；不是只改快照） */
-  const readLiveCell = (sheetId: string, row: number, col: number): any => {
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sh = wb?.getSheetBySheetId?.(sheetId);
-      if (!sh) return null;
-      return sh.getRange(row, col)?.getCellData?.() ?? null;
-    } catch { return null; }
-  };
+  const readLiveCell = (sheetId: string, row: number, col: number): any => readLiveCellWith(searchCtx, sheetId, row, col);
 
-  /** 快照里的单元格（后台文档的替换目标） */
-  const snapshotCellOf = (snap: any, sheetId: string, row: number, col: number): any => {
-    const sheetArr: any[] = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
-    const sd = sheetArr.find((x: any) => x?.id === sheetId);
-    return sd?.cellData?.[row]?.[col] ?? null;
-  };
+  const snapshotCellOf = (snap: any, sheetId: string, row: number, col: number): any => snapshotCellOfWith(searchCtx, snap, sheetId, row, col);
 
-  const snapshotCellWrite = (snap: any, sheetId: string, row: number, col: number, cell: any) => {
-    const sheetArr: any[] = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
-    const sd = sheetArr.find((x: any) => x?.id === sheetId);
-    if (!sd) return;
-    const cellData = sd.cellData ?? (sd.cellData = {});
-    const rowObj = cellData[row] ?? (cellData[row] = {});
-    if (cell === null) delete rowObj[col];
-    else rowObj[col] = cell;
-  };
+  const snapshotCellWrite = (snap: any, sheetId: string, row: number, col: number, cell: any) => snapshotCellWriteWith(searchCtx, snap, sheetId, row, col, cell);
 
-  /** 把替换结果写进快照单元格：公式写回 f（丢掉缓存结果值，加载时重算），普通值写回 v；样式/数字格式（s）不动 */
-  const applySnapshotReplacement = (snap: any, hit: SearchHit, next: ReplacementPlan) => {
-    const prev = snapshotCellOf(snap, hit.sheetId, hit.row, hit.col);
-    if (!prev) return;
-    const cell: any = { ...prev };
-    if (next.formula !== undefined) {
-      cell.f = next.formula;
-      delete cell.v;
-    } else {
-      cell.v = next.value;
-    }
-    snapshotCellWrite(snap, hit.sheetId, hit.row, hit.col, cell);
-  };
+  const applySnapshotReplacement = (snap: any, hit: SearchHit, next: ReplacementPlan) => applySnapshotReplacementWith(searchCtx, snap, hit, next);
 
-  /** 把一个活单元格替换掉（写回类型：数值→仍是合法数字时写数字；公式命中→写公式文本；其余写文本）。
-   *  返回是否成功。调用方负责撤销分组与标脏。 */
-  const writeLiveReplacement = (sheetId: string, row: number, col: number, next: ReplacementPlan): boolean => {
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sh = wb?.getSheetBySheetId?.(sheetId);
-      const r = sh?.getRange(row, col);
-      if (!r) return false;
-      if (next.formula !== undefined) r.setValueForCell({ f: next.formula });
-      else r.setValueForCell(next.value);
-      return true;
-    } catch { return false; }
-  };
+  const writeLiveReplacement = (sheetId: string, row: number, col: number, next: ReplacementPlan): boolean => writeLiveReplacementWith(searchCtx, sheetId, row, col, next);
 
-  /** fresh（重新收集的命中列表）里被替换单元格之后的第一处下标；没有则回到第一处，列表空返回 -1 */
-  const nextHitIndex = (fresh: SearchHit[], replaced: SearchHit): number => {
-    if (!fresh.length) return -1;
-    const docs = docsRef.current;
-    const orderKey = (h: SearchHit): number[] => {
-      const di = Math.max(0, docs.findIndex((d) => d.key === h.docKey));
-      const snap: any = docs[di]?.snapshot ?? {};
-      const sheetArr: any[] = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
-      const sheetOrder: string[] = snap.sheetOrder ?? sheetArr.map((s: any) => s.id);
-      return [di, Math.max(0, sheetOrder.indexOf(h.sheetId)), h.row, h.col];
-    };
-    const base = orderKey(replaced);
-    for (let i = 0; i < fresh.length; i++) {
-      const k = orderKey(fresh[i]);
-      if (k[0] !== base[0] || k[1] !== base[1]) { if (k[0] > base[0] || (k[0] === base[0] && k[1] > base[1])) return i; continue; }
-      if (k[2] > base[2] || (k[2] === base[2] && k[3] > base[3])) return i;
-    }
-    return 0;
-  };
+  const nextHitIndex = (fresh: SearchHit[], replaced: SearchHit): number => nextHitIndexWith(searchCtx, fresh, replaced);
 
-  /** 替换后的轻量定位：不展开隐藏行列/分组（完整的 jumpToHit 会调 showRows 等命令，
-   *  即使无所改动也会在撤销栈顶压入无关条目，破坏「替换后 ⌘Z 一次恢复」）。
-   *  目标真被隐藏时提示手动取消隐藏。 */
-  const jumpToHitLight = async (hit: SearchHit) => {
-    setShowSearch(false);
-    let targetKey = hit.docKey;
-    if (!docsRef.current.some((d) => d.key === targetKey) && hit.docName) {
-      const byName = docsRef.current.find((d) => d.name === hit.docName);
-      if (byName) targetKey = byName.key;
-    }
-    if (targetKey !== activeKeyRef.current) await switchDoc(targetKey);
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sh = wb?.getSheetBySheetId?.(hit.sheetId);
-      if (!sh) { showToast("找不到目标工作表"); return; }
-      if (Number(sh.getHiddenState?.() ?? 0) > 0) {
-        showToast("目标所在工作表被隐藏，取消隐藏后可见");
-        return;
-      }
-      await wb.setActiveSheet(sh);
-      await new Promise((r) => setTimeout(r, 120));
-      const rng = sh.getRange(hit.row, hit.col);
-      sh.setActiveRange(rng);
-      await new Promise((r) => setTimeout(r, 150));
-      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      setSearchActive(true);
-      setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
-    } catch { showToast("跳转失败"); }
-  };
+  const jumpToHitLight = async (hit: SearchHit) => jumpToHitLightWith(searchCtx, hit);
 
-  /** 替换当前定位的这一处，然后跳到下一处 */
-  const replaceOne = async () => {
-    let hits = searchResults;
-    let pos = searchPos;
-    if (!hits.length) {
-      hits = await collectSearchHits();
-      pos = hits.length ? 0 : -1;
-      setSearchResults(hits);
-      setSearchPos(pos);
-      if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
-    }
-    if (pos < 0 || pos >= hits.length) pos = 0;
-    const hit = hits[pos];
-    // 单个替换写的是活单元格；目标在别的文档时先切过去
-    if (hit.docKey !== activeKeyRef.current) await switchDoc(hit.docKey);
-    const cq = compileQuery(searchQ.trim(), searchOpts);
-    const cell = readLiveCell(hit.sheetId, hit.row, hit.col);
-    const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
-    if (!next) {
-      showToast("这一处无法替换：命中来自公式结果或数字格式的显示值，单元格原文里没有关键词");
-      return;
-    }
-    runUndoGrouped(() => { writeLiveReplacement(hit.sheetId, hit.row, hit.col, next); });
-    markUserEdited();
-    logEvent({ type: "search.replace", actor: "user", action: "替换 1 处", detail: searchQ.trim() });
-    showToast("已替换 1 处");
-    // 重新收集命中，跳到被替换位置之后的下一处（没有就回到第一处）
-    const fresh = await collectSearchHits();
-    setSearchResults(fresh);
-    const nextIdx = nextHitIndex(fresh, hit);
-    setSearchPos(nextIdx);
-    if (nextIdx >= 0) void jumpToHitLight(fresh[nextIdx]);
-  };
+  const replaceOne = async () => replaceOneWith(searchCtx);
 
-  /** 「全部替换」跨文档时的撤销联动：Univer 的撤销只覆盖活动工作簿，其余文档的快照改动
-   *  在下一次撤销（univer.command.undo，⌘Z 或 api.undo 都会走它）时一并恢复。
-   *  联动只在「替换后一直停在替换时的那份文档、期间没有别的文档修改」时提供：
-   *  · 切换过工作簿（activeKeyRef 与 armKey 不同）→ 解除联动，撤销时既不恢复也不提示；
-   *  · 期间出现新的文档修改 → 同样解除（那时撤销栈顶已不是这次替换）。
-   *  注意撤销本身会先执行一批恢复用的 mutation，要用 beforeCommandExecuted 标记“撤销进行中”，
-   *  否则联动会被自己这次撤销的 mutation 提前解除。
-   *  返回是否成功挂上联动（拿不到 _commandService 时返回 false，确认框要如实改说法）。 */
-  const armReplaceUndo = (restore: () => Promise<number>, armKey: string): boolean => {
-    try {
-      const cmdService = (getAPI() as any)?._commandService;
-      if (!cmdService?.onCommandExecuted) return false;
-      let undoing = false;
-      const disposeAll = () => {
-        try { disp.dispose(); } catch { /* ignore */ }
-        try { beforeDisp?.dispose(); } catch { /* ignore */ }
-      };
-      const beforeDisp = cmdService.beforeCommandExecuted?.((info: any) => {
-        if (String(info?.id ?? "") === "univer.command.undo") undoing = true;
-      });
-      const disp = cmdService.onCommandExecuted((info: any) => {
-        const id = String(info?.id ?? "");
-        if (id === "univer.command.undo") {
-          undoing = false;
-          const entry = replaceUndoRef.current;
-          replaceUndoRef.current = null;
-          disposeAll();
-          if (entry && activeKeyRef.current === armKey) {
-            // 逐份恢复，一份失败不中断；确实恢复了至少一份才提示
-            void (async () => {
-              let restored = 0;
-              try { restored = (await entry.restore()) ?? 0; } catch { restored = 0; }
-              if (restored > 0) showToast("已撤销全部替换（含其他工作簿）");
-            })();
-          }
-          return;
-        }
-        if (!replaceUndoRef.current) { disposeAll(); return; }
-        // 切换过工作簿：解除联动、不再恢复（切文档必然伴随命令事件；这一检查要在 loading 豁免之前）
-        if (activeKeyRef.current !== armKey) { replaceUndoRef.current = null; disposeAll(); return; }
-        // 与上方标脏监听同一口径：富文本编辑同步、公式重算通知不算对文档的修改
-        if (id === "doc.mutation.rich-text-editing" || id.startsWith("formula.mutation.set-formula-calculation-")) return;
-        if (info?.type === 2 /* MUTATION */ && !loadingRef.current && !undoing) {
-          replaceUndoRef.current = null;
-          disposeAll();
-        }
-      });
-      replaceUndoRef.current = { restore };
-      return true;
-    } catch { return false; }
-  };
+  const armReplaceUndo = (restore: () => Promise<number>, armKey: string): boolean => armReplaceUndoWith(searchCtx, restore, armKey);
 
-  /** 全部替换：按当前查找范围。活动文档写活单元格（一个撤销分组，⌘Z 一次撤销）；
-   *  后台文档改快照并标脏。跨文档时撤销联动只在「替换后一直停在替换时的文档、期间没有其他修改」
-   *  时提供（见 armReplaceUndo），确认框里按实际情况写明撤销能力；命中达到上限时如实提示。 */
-  const replaceAllHits = async () => {
-    const scopeLabel = searchScope === "all" ? "所有工作簿" : searchScope === "book" ? "当前工作簿" : "当前工作表";
-    const hits = await collectSearchHits();
-    if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
-    const capped = hits.length >= SEARCH_HIT_LIMIT;
-    const cq = compileQuery(searchQ.trim(), searchOpts);
-    if (!cq.ok) { showToast("请先输入查找关键词"); return; }
-    const armKey = activeKeyRef.current;
-    const activePlans: { hit: SearchHit; next: ReplacementPlan }[] = [];
-    type SnapEntry = { snap: any; edits: { hit: SearchHit; next: ReplacementPlan }[]; wasDirty: boolean };
-    const snapEntries = new Map<string, SnapEntry>();
-    let skipped = 0;
-    for (const hit of hits) {
-      if (hit.docKey === armKey) {
-        const cell = readLiveCell(hit.sheetId, hit.row, hit.col);
-        const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
-        if (next) activePlans.push({ hit, next }); else skipped++;
-        continue;
-      }
-      const doc = docsRef.current.find((d) => d.key === hit.docKey);
-      if (!doc) { skipped++; continue; }
-      let entry = snapEntries.get(hit.docKey);
-      if (!entry) {
-        let snap: any = doc.snapshot ?? null;
-        if (!snap) { try { snap = await loadCachedSnapshot(hit.docKey); } catch { snap = null; } }
-        if (!snap) { skipped++; continue; }
-        entry = { snap, edits: [], wasDirty: !!doc.dirty };
-        snapEntries.set(hit.docKey, entry);
-      }
-      const cell = snapshotCellOf(entry.snap, hit.sheetId, hit.row, hit.col);
-      const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
-      if (next) entry.edits.push({ hit, next });
-      else skipped++;
-    }
-    const total = activePlans.length + [...snapEntries.values()].reduce((a, e) => a + e.edits.length, 0);
-    if (!total) {
-      showToast("没有可自动替换的命中：命中都在公式结果或显示值里，单元格原文没有关键词");
-      return;
-    }
-    const skippedNote = skipped > 0 ? `\n另有 ${skipped} 处命中来自公式结果或数字格式的显示值，无法自动改写，将跳过。` : "";
-    const capNote = capped ? `命中已达 ${SEARCH_HIT_LIMIT} 条上限，可能还有没替换到的，可以再执行一次。` : "";
-    // 撤销能力按实际情况说明：跨文档联动依赖 _commandService，且只在停留原文档期间提供
-    const crossDoc = snapEntries.size > 0;
-    const cmdServiceOk = !!((getAPI() as any)?._commandService?.onCommandExecuted);
-    const undoNote = !crossDoc
-      ? "完成后可 ⌘Z 一次整体撤销。"
-      : cmdServiceOk
-        ? "替换后停在本工作簿、且期间没有其他修改时，⌘Z 可一次撤销全部（含其他工作簿）；切换工作簿后撤销不再联动。"
-        : "注意：撤销仅对当前工作簿生效，其他工作簿的替换无法用 ⌘Z 撤销。";
-    const target = searchReplace === "" ? "空（删除内容）" : searchReplace;
-    if (!window.confirm(`全部替换：在「${scopeLabel}」里把 ${total} 处「${searchQ.trim()}」替换为「${target}」。${skippedNote}\n${capNote}${undoNote}是否继续？`)) return;
-    // 1) 活动文档：写活单元格，整段一个撤销分组
-    runUndoGrouped(() => {
-      for (const p of activePlans) writeLiveReplacement(p.hit.sheetId, p.hit.row, p.hit.col, p.next);
-    });
-    if (activePlans.length) markUserEdited();
-    // 2) 后台文档：直接改快照并标脏；记录原文，撤销时联动逐份恢复
-    const restores: (() => Promise<boolean>)[] = [];
-    for (const [key, entry] of snapEntries) {
-      const doc = docsRef.current.find((d) => d.key === key);
-      if (!doc) continue;
-      const backups: { sheetId: string; row: number; col: number; cell: any }[] = [];
-      for (const e of entry.edits) {
-        const cell = snapshotCellOf(entry.snap, e.hit.sheetId, e.hit.row, e.hit.col);
-        backups.push({ sheetId: e.hit.sheetId, row: e.hit.row, col: e.hit.col, cell: cell ? { ...cell } : null });
-        applySnapshotReplacement(entry.snap, e.hit, e.next);
-      }
-      patchDoc(key, { snapshot: entry.snap, dirty: true, evicted: false });
-      restores.push(async () => {
-        const cur = docsRef.current.find((d) => d.key === key);
-        if (!cur) return false;
-        // 已切到该文档：活引擎里的状态不强行回写（此时撤销由 Univer 自己处理不了快照外的改动）
-        if (cur.key === activeKeyRef.current) return false;
-        const snap = cur.snapshot ?? entry.snap;
-        let restoredAny = false;
-        for (const b of backups) {
-          if (b.cell === null || snapshotCellOf(snap, b.sheetId, b.row, b.col) === null) continue;
-          snapshotCellWrite(snap, b.sheetId, b.row, b.col, b.cell);
-          restoredAny = true;
-        }
-        patchDoc(key, { snapshot: snap, dirty: entry.wasDirty });
-        return restoredAny;
-      });
-    }
-    if (restores.length) {
-      armReplaceUndo(async () => {
-        let restored = 0;
-        for (const f of restores) {
-          try { if (await f()) restored++; } catch { /* 单份失败不中断其余文档的恢复 */ }
-        }
-        return restored;
-      }, armKey);
-    }
-    logEvent({ type: "search.replaceAll", actor: "user", action: `替换 ${total} 处`, detail: `${scopeLabel} ${searchQ.trim()}` });
-    showToast(capped ? `已替换 ${total} 处（命中已达 ${SEARCH_HIT_LIMIT} 条上限，可能还有没替换到的，可以再执行一次）` : `已替换 ${total} 处`);
-    // 刷新命中列表（被替换的单元格一般不再命中）
-    const fresh = await collectSearchHits();
-    setSearchResults(fresh);
-    setSearchPos(fresh.length ? 0 : -1);
-  };
+  const replaceAllHits = async () => replaceAllHitsWith(searchCtx);
 
   const cancelSearch = () => {
     setSearchActive(false);
@@ -1148,43 +517,7 @@ export default function App() {
     delete searchRestoreRef.current[key];
   };
 
-  const makeSearchSheet = async () => {
-    if (!searchResults.length) { showToast("请先查找"); return; }
-    await captureActive();
-    const wb = (getAPI() as any).getActiveWorkbook();
-    if (!wb) return;
-    let name = "查找";
-    let n = 1;
-    while (wb.getSheetByName?.(name)) { name = `查找_${n}`; n++; }
-    const shown = searchResults.slice(0, 900);
-    const target = wb.create(name, Math.max(shown.length + 10, 200), 26);
-    target.getRange(0, 0, 1, 5).setValues([["工作簿", "工作表", "单元格", "内容", "打开"]]);
-    const rows = shown.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), "打开"]);
-    if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
-    const map: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> = {};
-    shown.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, docName: h.docName, sheetId: h.sheetId, row: h.row, col: h.col }; });
-    const docLinks = searchLinkRef.current[activeKeyRef.current] ?? {};
-    docLinks[String(target.getSheetId())] = { sheetId: target.getSheetId(), rows: map };
-    searchLinkRef.current[activeKeyRef.current] = docLinks;
-    try {
-      const head = target.getRange(0, 0, 1, 5);
-      head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
-      target.setFrozenRows?.(1);
-      target.setColumnWidth?.(0, 170);
-      target.setColumnWidth?.(1, 150);
-      target.setColumnWidth?.(2, 90);
-      target.setColumnWidth?.(3, 300);
-      target.setColumnWidth?.(4, 70);
-      target.getRange(1, 4, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
-      target.getRange(1, 2, Math.max(rows.length, 1), 2).setHorizontalAlignment?.("center");
-      target.getRange(1, 4, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
-      const note = `查找：${searchQ.trim()}　共 ${searchResults.length} 处` + (searchResults.length > shown.length ? `（本表列出前 ${shown.length} 处）` : "");
-      target.getRange(Math.max(rows.length, 1) + 1, 0).setValue(note).setFontColor("#6b7280");
-    } catch { /* ignore */ }
-    await wb.setActiveSheet(target);
-    setShowSearch(false);
-    showToast(`已生成查找结果表：${searchResults.length} 处`);
-  };
+  const makeSearchSheet = async () => makeSearchSheetWith(searchCtx);
 
   useEffect(() => {
     if (!searchActive) return;
@@ -1212,19 +545,7 @@ export default function App() {
     setSearchPos(-1);
   }, [searchOpts]);
 
-  const searchLinkJump = () => {
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sheet = wb?.getActiveSheet?.();
-      if (!sheet || !String(sheet.getSheetName?.() ?? "").startsWith("查找")) return;
-      const link = searchLinkRef.current[activeKeyRef.current]?.[String(sheet.getSheetId?.() ?? "")];
-      if (!link) return;
-      const rng = sheet.getSelection?.()?.getActiveRange?.();
-      if (!rng || rng.getColumn() !== 4) return;
-      const hit = link.rows[rng.getRow()];
-      if (hit) void jumpToHit({ ...hit, sheetName: "", addr: "", value: "", formula: undefined } as SearchHit);
-    } catch { /* ignore */ }
-  };
+  const searchLinkJump = () => searchLinkJumpWith(searchCtx);
 
   // 启动时恢复加密保存的 API Key（只在这台设备；失败静默）
   useEffect(() => {
@@ -1301,34 +622,7 @@ export default function App() {
     }
   }, []);
 
-  /** AI 侧边栏的上下文胶囊：焦点工作表 + 当前选区 */
-  const agentContextInfo = useCallback((): AgentContextInfo => {
-    const meta = getMeta();
-    const r = activeRange();
-    const ir = r?.getRange?.();
-    const sheetMeta = meta?.sheets.find((s) => s.id === meta?.activeSheetId) ?? null;
-    const sheetName = meta?.activeSheetName || sheetMeta?.name || "—";
-    const range = ir
-      ? `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}`
-      : sheetMeta?.primary?.range ?? "—";
-    const rows = ir ? ir.endRow - ir.startRow + 1 : sheetMeta?.rows ?? 0;
-    const cols = ir ? ir.endColumn - ir.startColumn + 1 : sheetMeta?.cols ?? 0;
-    const fields = (sheetMeta?.primary?.columns ?? []).filter((c) => c.name).slice(0, 12).map((c) => c.name as string);
-    const pages = pagesRef.current[activeKey] ?? [];
-    const page = activePageId ? pages.find((p) => p.id === activePageId) ?? null : null;
-    const docName = docsRef.current.find((d) => d.key === activeKey)?.name ?? "—";
-    const sheetNames = (meta?.sheets ?? []).map((x) => x.name);
-    // AI 伴随的“鼠标最近停留”：tellAi 开且有停留记录时带进环境上下文
-    const focus = aiPrefs.companion.tellAi ? companionCtlRef.current.focusText?.() ?? null : null;
-    return {
-      workbookName: docName,
-      sheetCount: sheetNames.length,
-      sheetNames,
-      sheetName, range, rows, cols, metaVersion: meta?.version ?? 0, fields,
-      pageTitle: page?.title ?? null, pageCount: pages.length,
-      focus,
-    };
-  }, [activeRange, activeKey, activePageId, pagesVersion, aiPrefs.companion.tellAi]);
+  const agentContextInfo = useCallback((): AgentContextInfo => agentContextInfoWith(opsCtx), [activeRange, activeKey, activePageId, pagesVersion, aiPrefs.companion.tellAi]);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -1357,52 +651,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", h, true);
   }, [activeRange]);
 
-  /** 读取当前选区样式，更新格式栏状态 */
-  const refreshFmt = useCallback(() => {
-    if (suspendFmtRef.current) return;
-    const r = activeRange();
-    if (!r) return;
-    try {
-      // 只读取活动区域左上角单元格；大选区（如全选）跳过，避免遍历十几万单元格卡死
-      const ir = r.getRange?.();
-      const rows = ir ? (ir.endRow - ir.startRow + 1) : 1;
-      const cols = ir ? (ir.endColumn - ir.startColumn + 1) : 1;
-      // 大选区不轮询整块样式/公式；只更新名称框和左上角单元格的内容，
-      // 避免 20k 选区下每 1.2s 重渲染卡死（公式栏要显示活动单元格，不能留着上一个单元格的旧内容）
-      if (rows * cols > 500) {
-        try {
-          if (ir) {
-            setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`);
-            if (!formulaFocus) {
-              const sh = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
-              const cell = sh?.getRange?.(ir.startRow, ir.startColumn);
-              setFormulaText(cell?.getFormula?.() || String(cell?.getDisplayValue?.() ?? ""));
-            }
-          }
-        } catch { /* ignore */ }
-        return;
-      }
-      const st = r.getCellStyle?.();
-      if (!st) return;
-      try {
-        if (ir) setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`);
-        if (!formulaFocus) setFormulaText(r.getFormula?.() || String(r.getDisplayValue?.() ?? ""));
-      } catch { /* ignore */ }
-      setFmt((prev) => ({
-        ...prev,
-        bold: !!st.bold,
-        italic: !!st.italic,
-        underline: !!st.underline,
-        fontFamily: st.fontFamily || prev.fontFamily,
-        fontSize: st.fontSize || prev.fontSize,
-        color: st.color?.rgb ? "#" + st.color.rgb.replace(/^#/, "").slice(-6) : prev.color,
-        bg: st.background?.rgb ? "#" + st.background.rgb.replace(/^#/, "").slice(-6) : prev.bg,
-        hAlign: r.getHorizontalAlignment?.() ?? prev.hAlign,
-        vAlign: r.getVerticalAlignment?.() ?? prev.vAlign,
-        wrap: st.wrap === true || st.wrap === 3 || st.wrapStrategy === "wrap",
-      }));
-    } catch { /* 忽略读取失败 */ }
-  }, [activeRange, formulaFocus]);
+  const refreshFmt = useCallback(() => refreshFmtWith(opsCtx), [activeRange, formulaFocus]);
 
   /** 对选中区域应用样式；无选区时提示 */
   const withRange = (fn: (r: any) => void) => {
@@ -1517,53 +766,7 @@ export default function App() {
     bg: string | null; color: string | null; bold: boolean; frozenRows: number;
   }>(null);
 
-  /** 一键美化表头：再点一次还原 */
-  const beautifyHeader = () => {
-    const api = getAPI() as any;
-    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
-    if (!sheet) return;
-    try {
-      const ir = activeRange()?.getRange?.();
-      const startCol = ir?.startColumn ?? 0;
-      const endCol = ir?.endColumn ?? Math.max(0, (sheet.getMaxColumns?.() ?? 12) - 1);
-      const headerRow = ir?.startRow ?? 0;
-      const header = sheet.getRange(headerRow, startCol, 1, endCol - startCol + 1);
-
-      const prev = headerPrevRef.current;
-      const sheetId = sheet.getSheetId();
-      const isOurs = prev && prev.docKey === activeKeyRef.current && prev.sheetId === sheetId
-        && prev.startRow === headerRow && prev.startCol === startCol;
-      if (prev && isOurs) {
-        // 还原
-        header.setBackgroundColor(prev.bg ?? null);
-        header.setFontColor(prev.color ?? null);
-        header.setFontWeight(prev.bold ? "bold" : "normal");
-        sheet.setFrozenRows?.(prev.frozenRows ?? 0);
-        headerPrevRef.current = null;
-        dirtyRef.current = true; setDirty(true); setStatus("未保存");
-        showToast("已还原表头");
-        return;
-      }
-
-      const st = header.getCellStyle?.() ?? {};
-      headerPrevRef.current = {
-        docKey: activeKeyRef.current, sheetId,
-        startRow: headerRow, startCol: startCol, endCol: endCol,
-        bg: st.background?.rgb ?? null,
-        color: st.color?.rgb ?? null,
-        bold: !!st.bold,
-        frozenRows: sheet.getFrozenRowRange?.()?.endRow != null ? (sheet.getFrozenRowRange()?.endRow ?? -1) + 1 : 0,
-      };
-      header.setBackgroundColor("#1f2937");
-      header.setFontColor("#ffffff");
-      header.setFontWeight("bold");
-      sheet.setFrozenRows?.(headerRow + 1);
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast("已美化表头并冻结首行（再点一次还原）");
-    } catch (e: any) {
-      showToast("美化表头失败：" + (e?.message ?? e));
-    }
-  };
+  const beautifyHeader = () => beautifyHeaderWith(opsCtx);
 
   /** 清除：内容 / 格式 / 全部 */
   const clearSelection = async (kind: "content" | "format" | "all") => {
@@ -1595,185 +798,13 @@ export default function App() {
 
   /** 色阶涂过的单元格：docKey → "sheetId|row:col" → 当时实际写入的底色；清除时只清这些，保留手工底色 */
   const colorScaleMarkRef = useRef<Map<string, Map<string, string>>>(new Map());
-  const colorScale = (dir: "highRed" | "highGreen") => {
-    closePop();
-    const info = selectionNumeric();
-    if (!info) return showToast("请先选择数据区域");
-    const { r, nums } = info;
-    const flat = nums.flat().filter((n: any): n is number => typeof n === "number");
-    if (!flat.length) return showToast("选区里没有数值");
-    const min = flat.reduce((a: number, b: number) => Math.min(a, b), Infinity), max = flat.reduce((a: number, b: number) => Math.max(a, b), -Infinity);
-    const span = max - min || 1;
-    const api = getAPI() as any;
-    const sheet = api.getActiveWorkbook().getActiveSheet();
-    const ir = r.getRange();
-    const key = activeKeyRef.current;
-    const sid = String(sheet.getSheetId?.() ?? "");
-    const marks = colorScaleMarkRef.current.get(key) ?? new Map<string, string>();
-    // 同一张表重新上色时，先清掉这张表旧的记录
-    for (const mk of [...marks.keys()]) { if (mk.startsWith(`${sid}|`)) marks.delete(mk); }
-    nums.forEach((row: (number | null)[], ri: number) => {
-      row.forEach((v: number | null, ci: number) => {
-        if (typeof v !== "number") return;
-        let t = (v - min) / span; // 0 最小, 1 最大
-        if (dir === "highGreen") t = 1 - t;
-        // 绿 → 黄 → 红
-        let color: string;
-        if (t < 0.5) {
-          const k = t / 0.5;
-          color = `rgb(${Math.round(180 + 75 * k)},${Math.round(230 - 30 * k)},${Math.round(120 - 70 * k)})`;
-        } else {
-          const k = (t - 0.5) / 0.5;
-          color = `rgb(255,${Math.round(200 - 130 * k)},${Math.round(50 + 20 * k)})`;
-        }
-        const cell = sheet.getRange(ir.startRow + ri, ir.startColumn + ci);
-        cell.setBackgroundColor(color);
-        // 记录引擎实际存下来的颜色值，清除时用它区分“色阶上的色”和用户手工填的色
-        const actual = String(cell.getBackground?.() ?? color);
-        marks.set(`${sid}|${ir.startRow + ri}:${ir.startColumn + ci}`, actual);
-      });
-    });
-    colorScaleMarkRef.current.set(key, marks);
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast(dir === "highRed" ? "已应用：越大越红" : "已应用：越小越红");
-  };
+  const colorScale = (dir: "highRed" | "highGreen") => colorScaleWith(opsCtx, dir);
 
-  const clearColorScale = () => {
-    closePop();
-    const r = activeRange();
-    if (!r) return;
-    const api = getAPI() as any;
-    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
-    if (!sheet) return;
-    const key = activeKeyRef.current;
-    const sid = String(sheet.getSheetId?.() ?? "");
-    const ir = r.getRange?.() ?? null;
-    const marks = colorScaleMarkRef.current.get(key);
-    let cleared = 0;
-    if (marks) {
-      for (const [mk, color] of [...marks.entries()]) {
-        if (!mk.startsWith(`${sid}|`)) continue;
-        const m = /^(\d+):(\d+)$/.exec(mk.slice(sid.length + 1));
-        if (!m) continue;
-        const row = Number(m[1]), col = Number(m[2]);
-        if (ir && (row < ir.startRow || row > ir.endRow || col < ir.startColumn || col > ir.endColumn)) continue;
-        const cell = sheet.getRange(row, col);
-        // 只清还是色阶那个颜色的格子；手工改过颜色的保留
-        if (String(cell.getBackground?.() ?? "") !== color) { marks.delete(mk); continue; }
-        cell.setBackgroundColor(null);
-        marks.delete(mk);
-        cleared++;
-      }
-    }
-    if (cleared) {
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast(`已清除 ${cleared} 个色阶底色（手工填的底色保留）`);
-    } else {
-      showToast("选区里没有色阶底色");
-    }
-  };
+  const clearColorScale = () => clearColorScaleWith(opsCtx);
 
-  const markDuplicates = (): { duplicates: number } | null => {
-    closePop();
-    const r = activeRange();
-    if (!r) { showToast("请先选择要检查的区域"); return null; }
-    const api = getAPI() as any;
-    const sheet = api.getActiveWorkbook().getActiveSheet();
-    const ir = r.getRange();
-    const vals = r.getValues?.() ?? [];
-    const cols = ir.endColumn - ir.startColumn + 1;
-    let dupCount = 0;
-    if (cols === 1) {
-      // 单列按值判断重复
-      const seen = new Map<string, number[]>();
-      vals.forEach((row: any[], i: number) => {
-        const v = row[0] && typeof row[0] === "object" ? row[0].v : row[0];
-        if (v === null || v === undefined || v === "") return;
-        const k = String(v);
-        (seen.get(k) ?? seen.set(k, []).get(k)!).push(i);
-      });
-      seen.forEach((idx) => {
-        if (idx.length > 1) {
-          dupCount += idx.length;
-          idx.forEach((i) => sheet.getRange(ir.startRow + i, ir.startColumn).setBackgroundColor("rgb(255, 214, 102)"));
-        }
-      });
-    } else {
-      // 多列：整行相同视为重复；整行都是空值的行不参与判重
-      const seen = new Map<string, number[]>();
-      vals.forEach((row: any[], i: number) => {
-        const cells = row.map((c) => String(c && typeof c === "object" ? (c.v ?? "") : (c ?? "")));
-        if (cells.every((v) => v.trim() === "")) return;
-        const key = cells.join(DUP_KEY_SEP);
-        (seen.get(key) ?? seen.set(key, []).get(key)!).push(i);
-      });
-      seen.forEach((idx) => {
-        if (idx.length > 1) {
-          dupCount += idx.length;
-          idx.forEach((i) => sheet.getRange(ir.startRow + i, ir.startColumn, 1, cols).setBackgroundColor("rgb(255, 214, 102)"));
-        }
-      });
-    }
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast(dupCount > 0 ? `已标记 ${dupCount} 个重复项` : "未发现重复值");
-    return { duplicates: dupCount };
-  };
+  const markDuplicates = (): { duplicates: number } | null => markDuplicatesWith(opsCtx);
 
-  const describeSelection = (): { sheetName: string; columns: number; range: string } | null => {
-    closePop();
-    const r = activeRange();
-    if (!r) { showToast("请先选择数据区域"); return null; }
-    const api = getAPI() as any;
-    const wb = api.getActiveWorkbook();
-    const ir = r.getRange();
-    const vals = r.getValues?.() ?? [];
-    if (!vals.length) return null;
-    const cols = ir.endColumn - ir.startColumn + 1;
-    const headers: string[] = [];
-    // 第一行若全为文本，当作表头
-    const first = vals[0].map((c: any) => c && typeof c === "object" ? c.v : c);
-    const firstIsText = first.every((v: any) => typeof v === "string" && v.trim() !== "");
-    for (let c = 0; c < cols; c++) {
-      headers.push(firstIsText ? String(first[c] ?? `列${c + 1}`) : `列${c + 1}`);
-    }
-    const body = (firstIsText ? vals.slice(1) : vals) as any[][];
-    const stats = headers.map((h, c) => {
-      const raw = body.map((row) => row[c] && typeof row[c] === "object" ? row[c].v : row[c]);
-      const nonEmpty = raw.filter((v) => v !== null && v !== undefined && String(v).trim() !== "");
-      const nums = nonEmpty.map((v) => Number(v)).filter((n) => !isNaN(n));
-      const sorted = [...nums].sort((a, b) => a - b);
-      const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : "";
-      const uniq = new Set(nonEmpty.map((v) => String(v)));
-      const missing = raw.length - nonEmpty.length;
-      // 众数：出现次数最多的值（并列取第一个）
-      const freq = new Map<string, number>();
-      nonEmpty.forEach((v) => freq.set(String(v), (freq.get(String(v)) ?? 0) + 1));
-      let mode: any = "";
-      let modeCount = 0;
-      freq.forEach((count, value) => { if (count > modeCount) { modeCount = count; mode = value; } });
-      const modeDisplay = modeCount > 1 ? mode : "";
-      return [h, nonEmpty.length, nums.length, nonEmpty.length - nums.length, missing, uniq.size,
-        nums.length ? nums.reduce((a, b) => Math.min(a, b), Infinity) : "", nums.length ? nums.reduce((a, b) => Math.max(a, b), -Infinity) : "",
-        nums.length ? nums.reduce((a, b) => a + b, 0) : "",
-        nums.length ? +(nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4) : "", median, modeDisplay];
-    });
-    const head = ["列", "非空计数", "数值计数", "文本计数", "缺失值", "去重计数", "最小值", "最大值", "求和", "均值", "中位数", "众数"];
-    const data = [head, ...stats];
-    let sumName = "描述统计";
-    if (wb.getSheetByName?.(sumName)) {
-      let i = 1;
-      while (wb.getSheetByName?.(`描述统计_${i}`)) i++;
-      sumName = `描述统计_${i}`;
-    }
-    const target = wb.insertSheet?.(sumName);
-    if (!target) { showToast("创建描述统计表失败"); return null; }
-    target.getRange(0, 0, data.length, head.length).setValues(data);
-    target.getRange(0, 0, 1, head.length).setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    wb.setActiveSheet?.(target);
-    showToast(`已在「${sumName}」生成 ${headers.length} 列统计`);
-    return { sheetName: sumName, columns: headers.length, range: `A1:${colLetter(head.length - 1)}${data.length}` };
-  };
+  const describeSelection = (): { sheetName: string; columns: number; range: string } | null => describeSelectionWith(opsCtx);
 
   /** 格式刷 */
   const copyFormat = () => {
@@ -1785,38 +816,7 @@ export default function App() {
       showToast("格式刷已启用：点击目标区域应用（Esc 取消）");
     } catch { showToast("读取格式失败"); }
   };
-  const applyPainter = () => {
-    if (!painterOn || !painterRef.current) return false;
-    const r = activeRange();
-    if (!r) return false;
-    const st = painterRef.current;
-    try {
-      if (st.fontFamily) r.setFontFamily(st.fontFamily);
-      if (st.fontSize) r.setFontSize(st.fontSize);
-      r.setFontWeight(st.bold ? "bold" : "normal");
-      r.setFontStyle(st.italic ? "italic" : "normal");
-      r.setFontLine(st.underline ? "underline" : "none");
-      if (st.color?.rgb) r.setFontColor(st.color.rgb);
-      if (st.background?.rgb) r.setBackgroundColor(st.background.rgb);
-      if (st.horizontalAlignment && st.horizontalAlignment !== "general") r.setHorizontalAlignment(st.horizontalAlignment);
-      if (st.verticalAlignment && st.verticalAlignment !== "general") r.setVerticalAlignment(st.verticalAlignment);
-      const numfmt = st.numberFormat?.pattern ?? st.n?.pattern;
-      if (numfmt) r.setNumberFormat(numfmt);
-      if (st.wrap === true || st.wrap === 3 || st.wrapStrategy === "wrap") r.setWrap(true);
-      // 四边边框样式/颜色完全一致时用 ALL 复制；混合边框不强行覆盖
-      const bd: any = st.border ?? st.bd;
-      if (bd?.t && bd.t.s) {
-        const sides = ["t", "b", "l", "r"].map((k) => bd[k]).filter(Boolean);
-        const same = sides.length === 4 && sides.every((x: any) =>
-          x?.s === bd.t.s && String(x?.cl?.rgb ?? "").toLowerCase() === String(bd.t.cl?.rgb ?? "").toLowerCase());
-        if (same) r.setBorder((getAPI() as any).Enum.BorderType.ALL, bd.t.s, bd.t.cl?.rgb ?? "#000000");
-      }
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast("已应用格式");
-    } catch (e: any) { showToast("格式刷失败：" + (e?.message ?? e)); }
-    setPainterOn(false); painterRef.current = null;
-    return true;
-  };
+  const applyPainter = () => applyPainterWith(opsCtx);
 
   /** 数据分组：分组定义持久保存，可反复折叠/展开（折叠期间该组行/列不显示） */
   type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
@@ -1946,58 +946,7 @@ export default function App() {
     for (const im of imagesRef.current[key] ?? []) fix(im);
     if (touched) setChartVersion((v) => v + 1);
   };
-  /** 插入/删除行列后，把同一张工作表上的分组范围跟着平移/收缩；整组被删掉时移除该分组 */
-  const shiftGroupsForMutation = (commandInfo: any) => {
-    const id = String(commandInfo?.id ?? "");
-    const kind: "row" | "col" | null =
-      /mutation\.(insert-row|remove-rows)$/.test(id) ? "row" :
-      /mutation\.(insert-col|remove-col)$/.test(id) ? "col" : null;
-    if (!kind) return;
-    const params = commandInfo?.params ?? {};
-    const range = params.range;
-    if (!range) return;
-    const start = Number(kind === "row" ? range.startRow : range.startColumn);
-    const end = Number(kind === "row" ? range.endRow : range.endColumn);
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return;
-    const count = end - start + 1;
-    const deleting = /remove/.test(id);
-    const sid = String(params.subUnitId ?? "");
-    const key = activeKeyRef.current;
-    const list = groupsRef.current[key];
-    if (!list?.length) return;
-    let changed = false;
-    const next: Group[] = [];
-    for (const g of list) {
-      if (g.kind !== kind || (g.sheetId && sid && g.sheetId !== sid)) { next.push(g); continue; }
-      const gStart = g.start, gEnd = g.start + g.count;
-      if (!deleting) {
-        if (start <= gStart) {
-          changed = true;
-          next.push({ ...g, start: gStart + count, label: groupRangeLabel(g, gStart + count, g.count) });
-        } else if (start < gEnd) {
-          changed = true;
-          next.push({ ...g, count: g.count + count, label: groupRangeLabel(g, gStart, g.count + count) });
-        } else next.push(g);
-        continue;
-      }
-      if (start + count <= gStart) {
-        changed = true;
-        next.push({ ...g, start: gStart - count, label: groupRangeLabel(g, gStart - count, g.count) });
-      } else if (start >= gEnd) {
-        next.push(g);
-      } else {
-        // 删除区间和分组有重叠：缩掉重叠部分；整组落在删除区里就不要了
-        const removed = Math.min(gEnd, start + count) - Math.max(gStart, start);
-        const newStart = gStart < start ? gStart : start;
-        const newCount = g.count - removed;
-        changed = true;
-        if (newCount > 0) next.push({ ...g, start: newStart, count: newCount, label: groupRangeLabel(g, newStart, newCount) });
-      }
-    }
-    if (!changed) return;
-    groupsRef.current[key] = next;
-    setGroupVersion((v) => v + 1);
-  };
+  const shiftGroupsForMutation = (commandInfo: any) => shiftGroupsForMutationWith(opsCtx, commandInfo);
 
   /** 预设色板 */
   const PALETTE = [
@@ -2033,53 +982,7 @@ export default function App() {
     return () => clearInterval(t);
   }, [refreshFmt, activeKey]);
 
-  const applyFormulaText = (r: any, text: string, fillAll: boolean, writeValues = false) => {
-    if (!r) return;
-    try {
-      const ir = r.getRange?.();
-      if (!fillAll && writeValues && text.startsWith("=")) {
-        const wb = (getAPI() as any).getActiveWorkbook?.();
-        const resolveRange = (ref: string): any[][] | null => {
-          try {
-            const sm = /^(?:(?:'([^']+)'|([^!]+))!)?(.+)$/.exec(ref.trim());
-            const sheetName = sm?.[1] ?? sm?.[2] ?? "";
-            const pos = parseA1Range(sm?.[3] ?? ref);
-            if (!pos) return null;
-            const sh = sheetName ? wb?.getSheetByName?.(sheetName) : wb?.getActiveSheet?.();
-            if (!sh) return null;
-            return sh.getRange(pos.row, pos.col, pos.rows, pos.cols).getValues();
-          } catch { return null; }
-        };
-        const values = evaluateCustomFormula(text, resolveRange);
-        if (values) {
-          const start = ir ?? { startRow: 0, startColumn: 0 };
-          const sh = wb?.getSheetBySheetId?.(r.getSheetId?.()) ?? wb?.getSheetByName?.(r.getSheetName?.()) ?? wb?.getActiveSheet?.();
-          sh?.getRange(start.startRow, start.startColumn, values.length, Math.max(1, ...values.map((row) => row.length))).setValues(values);
-          setFormulaText(text);
-          return;
-        }
-        showToast("无法直接生成结果值，已保留公式");
-      }
-      if (fillAll && ir) {
-        const isFormula = text.startsWith("=");
-        const values = Array.from({ length: ir.endRow - ir.startRow + 1 }, (_, ri) =>
-          Array.from({ length: ir.endColumn - ir.startColumn + 1 }, (_, ci) => {
-            if (text === "") return null;
-            // 多选填充时按目标位置平移相对引用（与 Excel 的 Ctrl+Enter 一致）
-            return isFormula ? shiftFormula(text, ri, ci) : text;
-          }));
-        if (isFormula) r.setFormulas?.(values); else r.setValues(values);
-      } else if (text.startsWith("=")) {
-        // 只写活动单元格（选区左上角）；多选区的整块填充走 fillAll 分支
-        r.setValueForCell ? r.setValueForCell({ f: text }) : r.setFormula(text);
-      } else {
-        r.setValueForCell ? r.setValueForCell(text === "" ? null : text) : r.setValue(text === "" ? null : text);
-      }
-      setFormulaText(text);
-    } catch (e: any) {
-      showToast("写入失败：" + (e?.message ?? e));
-    }
-  };
+  const applyFormulaText = (r: any, text: string, fillAll: boolean, writeValues = false) => applyFormulaTextWith(opsCtx, r, text, fillAll, writeValues);
 
   const commitFormula = (fillAll = false) => {
     const r = activeRange();
@@ -2160,12 +1063,7 @@ export default function App() {
     } catch { /* ignore */ }
   };
 
-  const savePagesNow = () => {
-    // 按标签 key + 文件身份归属：同名的新文档不会看到旧文档的页面，重开同一个文件又能找回
-    const key = activeKeyRef.current;
-    if (key) void persistPages(key, pagesRef.current[key] ?? []);
-    void persistSession();
-  };
+  const savePagesNow = () => savePagesNowWith(opsCtx);
 
   /** 打开页面：自动极简 + 打开智能侧栏；返回表格时恢复之前的极简状态 */
   // 在表格区域粘贴截图：Univer 精简版不支持单元格内嵌图片，保存为“图片页面”并打开
@@ -2313,42 +1211,7 @@ export default function App() {
   const isDarkCanvasText = (style: any) =>
     !!style && typeof style === "object" && String(style?.cl?.rgb ?? "").toUpperCase() === DARK_CANVAS_TEXT;
 
-  /** 把当前工作簿每张表的默认字色切到深色/浅色。
-   *  默认样式是单元格样式组合的基底：只影响没设字色的单元格，用户显式设的字色/底色仍然优先。
-   *  用 Facade 的 setDefaultStyle（只执行 mutation，不进撤销栈），期间抑制“未保存”标记。 */
-  const applyCanvasTextTone = (dark: boolean) => {
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook?.();
-      const sheets = wb?.getSheets?.() ?? [];
-      const unitId = String(wb?.getId?.() ?? "");
-      if (!unitId || !sheets.length) return;
-      const originals = canvasTextOriginalsRef.current.get(unitId) ?? new Map<string, any>();
-      canvasTextOriginalsRef.current.set(unitId, originals);
-      themeStyleApplyingRef.current = true;
-      try {
-        for (const s of sheets) {
-          const sid = String(s.getSheetId?.() ?? "");
-          let cur = s.getDefaultStyle?.();
-          if (dark) {
-            // 第二次进入深色（例如刷新恢复来的快照已经是深色字）时不把深色字当成“原样”
-            if (isDarkCanvasText(cur)) {
-              if (!originals.has(sid)) originals.set(sid, null);
-              continue;
-            }
-            if (!originals.has(sid)) originals.set(sid, cur ?? null);
-            const base = cur && typeof cur === "object" ? cur : {};
-            s.setDefaultStyle({ ...base, cl: { rgb: DARK_CANVAS_TEXT } });
-          } else if (isDarkCanvasText(cur)) {
-            const orig = originals.get(sid);
-            s.setDefaultStyle(orig && typeof orig === "object" ? orig : null);
-            originals.delete(sid);
-          }
-        }
-      } finally {
-        themeStyleApplyingRef.current = false;
-      }
-    } catch { /* Univer 尚未初始化或接口变化：保持原样 */ }
-  };
+  const applyCanvasTextTone = (dark: boolean) => applyCanvasTextToneWith(opsCtx, dark);
 
   /** 把某个标签的快照装载进 Univer */
   const applyDoc = (doc: Doc) => {
@@ -3686,12 +2549,8 @@ export default function App() {
 
   /* ---------- 命令层：UI 与 AI 共用的操作入口（AI能力设计.md §8） ---------- */
   const cmdCtxRef = useRef<CommandCtx | null>(null);
-  cmdCtxRef.current = {
-    getAPI: () => getAPI() as any,
-    activeRange,
-    markDirty: () => { dirtyRef.current = true; setDirty(true); setStatus("未保存"); },
-    toast: showToast,
-  };
+  const cmdDeps = { activeRange, dirtyRef, setDirty, setStatus, showToast };
+  cmdCtxRef.current = buildCmdCtx(cmdDeps);
   const cmdFxRef = useRef({ beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave, onSaveAs });
   cmdFxRef.current = { beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave, onSaveAs };
   const cmdCtx = () => cmdCtxRef.current as CommandCtx;
@@ -4002,176 +2861,9 @@ export default function App() {
   const runTaskRef = useRef<((id: string, p: any) => Promise<any>) | null>(null);
   const runAgentToolRef = useRef<((name: string, args: any) => Promise<any>) | null>(null);
 
-  /** 新图表的锚点：先放数据区右侧；和同一张表上已有图表（含用户拖过的位置）相交时，
-   *  优先往下排，下方放不下再整体往右。避免连续建图时后一张盖住前一张。 */
-  const placeChartAnchor = (sheet: any, base: { col: number; row: number }, width: number, height: number) => {
-    const sid = String(sheet?.getSheetId?.() ?? "");
-    const spanRows = (startRow: number, h: number) => {
-      let rows = 1, acc = 0;
-      while (acc < h && rows < 500) {
-        try { acc += Number(sheet.getRowHeight(startRow + rows - 1) ?? 24); } catch { acc += 24; }
-        rows++;
-      }
-      return Math.max(1, rows - 1);
-    };
-    const spanCols = (startCol: number, w: number) => {
-      let cols = 1, acc = 0;
-      while (acc < w && cols < 200) {
-        try { acc += Number(sheet.getColumnWidth(startCol + cols - 1) ?? 88); } catch { acc += 88; }
-        cols++;
-      }
-      return Math.max(1, cols - 1);
-    };
-    const rects = (chartsRef.current[activeKeyRef.current] ?? [])
-      .filter((c: any) => !c?.sheetId || c.sheetId === sid)
-      .map((c: any) => {
-        const a = c?.anchor;
-        if (!a || !Number.isFinite(Number(a.col)) || !Number.isFinite(Number(a.row))) return null;
-        const c0 = Math.max(0, Number(a.col)), r0 = Math.max(0, Number(a.row));
-        const w = Math.max(120, Number(a.width ?? 420)), h = Math.max(80, Number(a.height ?? 260));
-        return { c0, r0, c1: c0 + spanCols(c0, w) - 1, r1: r0 + spanRows(r0, h) - 1 };
-      })
-      .filter(Boolean) as { c0: number; r0: number; c1: number; r1: number }[];
-    const hitOf = (c0: number, r0: number, c1: number, r1: number) =>
-      rects.find((r) => c0 <= r.c1 && r.c0 <= c1 && r0 <= r.r1 && r.r0 <= r1) ?? null;
-    let col = Math.max(0, base.col), row = Math.max(0, base.row);
-    const maxBottom = Math.max(row + 400, Number(sheet?.getLastRow?.() ?? 0) + 50);
-    for (let i = 0; i < 200; i++) {
-      const c1 = col + spanCols(col, width) - 1;
-      const r1 = row + spanRows(row, height) - 1;
-      const hit = hitOf(col, row, c1, r1);
-      if (!hit) return { col, row, width, height };
-      const below = hit.r1 + 1;
-      if (below + spanRows(below, height) - 1 <= maxBottom) { row = Math.max(row, below); continue; }
-      col = Math.max(col, hit.c1 + 1); // 下方放不下：往右挪
-      row = Math.max(0, base.row);
-    }
-    return { col, row, width, height };
-  };
+  const placeChartAnchor = (sheet: any, base: { col: number; row: number }, width: number, height: number) => placeChartAnchorWith(chartWizardCtx, sheet, base, width, height);
 
-  /** 图表任务：直接构建图表模型并加入当前工作簿（不经过 UI 弹窗） */
-  const aiCreateChart = (params: any) => {
-    const wb = (getAPI() as any).getActiveWorkbook();
-    if (!wb) throw new Error("没有打开的工作簿");
-    const sheet = params.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
-    if (!sheet) throw new Error(`找不到工作表「${params.sheet ?? ""}」`);
-    const rg = params.range
-      ? parseA1Range(expandWholeRange(String(params.range), sheet))
-      : (() => {
-          const dr = sheet.getDataRange?.();
-          const ir = dr?.getRange?.();
-          if (!ir) return null;
-          return { row: ir.startRow, col: ir.startColumn, rows: ir.endRow - ir.startRow + 1, cols: ir.endColumn - ir.startColumn + 1 };
-        })();
-    if (!rg) throw new Error("需要 range，例如 A1:C10；或让工作表有数据区");
-    if (rg.rows < 2 || rg.cols < 2) throw new Error("图表区域至少 2 行 2 列（第一行表头、第一列分类）");
-    const requestedKind = ["bar", "line", "area", "pie", "doughnut", "scatter", "combo", "heatmap", "bubble"].includes(String(params.kind)) ? String(params.kind) : "bar";
-    // 散点图用气泡样式绘制（chartView 里 scatter 会落到柱状图分支）
-    const kind = requestedKind === "scatter" ? "bubble" : requestedKind;
-    const grouping = params.stack ? "stacked" : (kind === "line" && params.grouping === "clustered" ? "standard" : (params.grouping ?? "clustered"));
-    // 列引用统一解析：列名、列字母、1 基序号、0 基序号都接受（相对图表区域的第一列）
-    const table = sheet.getRange(rg.row, rg.col, rg.rows, rg.cols).getValues?.() ?? [];
-    const headerCells = table[0] ?? [];
-    const dataCells = table.slice(1);
-    const cellRaw = (v: any) => (v && typeof v === "object" ? v.v : v);
-    const colTitle = (rel: number) => String(cellRaw(headerCells[rel]) ?? "").trim();
-    const colLetters = Array.from({ length: rg.cols }, (_, i) => colLetter(rg.col + i));
-    const colHasNumber = (rel: number) => dataCells.some((row: any[]) => {
-      const v = cellRaw(row?.[rel]);
-      if (typeof v === "number") return Number.isFinite(v);
-      return typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v.replace(/,/g, "")));
-    });
-    const colCandidates = (ref: any): number[] => {
-      if (typeof ref === "number" && Number.isFinite(ref)) {
-        const n = Math.round(ref);
-        // 0 基相对（原有约定）→ 1 基相对 → 0 基绝对列号 → 1 基绝对列号
-        return [n, n - 1, n - rg.col, n - rg.col - 1];
-      }
-      const text = String(ref ?? "").trim();
-      if (!text) return [];
-      const out: number[] = [];
-      const letters = text.match(/^([A-Za-z]{1,3})列?$/);
-      if (letters) {
-        const span = parseColSpan(letters[1]);
-        if (span) out.push(span[0] - rg.col);
-      }
-      const low = text.toLowerCase();
-      for (let i = 0; i < rg.cols; i++) if (colTitle(i).toLowerCase() === low) out.push(i);
-      return out;
-    };
-    const availableCols = () => Array.from({ length: rg.cols }, (_, i) => `${colLetters[i]}${colTitle(i) ? `（${colTitle(i)}）` : ""}`).join("、");
-    const resolveRel = (ref: any, preferNumeric: boolean): number | null => {
-      const inRange = [...new Set(colCandidates(ref))].filter((n) => n >= 0 && n < rg.cols);
-      if (!inRange.length) return null;
-      if (preferNumeric) {
-        const numeric = inRange.find((n) => colHasNumber(n));
-        if (numeric !== undefined) return numeric;
-      }
-      return inRange[0];
-    };
-    const catRaw = params.categoryCol;
-    let categoryCol: number | undefined;
-    if (catRaw !== undefined && catRaw !== null && String(catRaw).trim() !== "") {
-      const rel = resolveRel(catRaw, false);
-      if (rel === null) throw new Error(`无法识别分类列「${catRaw}」：可用列名、列字母或序号；当前区域有 ${availableCols()}`);
-      categoryCol = rel;
-    }
-    const rawVals = params.valueCols === undefined || params.valueCols === null || params.valueCols === ""
-      ? []
-      : (Array.isArray(params.valueCols) ? params.valueCols : [params.valueCols]);
-    let valueCols: number[] | undefined;
-    if (rawVals.length) {
-      const rels = rawVals.map((x: any) => {
-        const rel = resolveRel(x, true);
-        if (rel === null) throw new Error(`无法识别数值列「${x}」：可用列名、列字母或序号；当前区域有 ${availableCols()}`);
-        return rel;
-      }).filter((rel: number) => rel !== categoryCol);
-      if (!rels.length) throw new Error(`指定的数值列就是分类列（${categoryCol !== undefined ? colLetters[categoryCol] : "?"}）：请另选一列，或省略 valueCols 自动选数值列`);
-      valueCols = rels;
-    }
-    const model = buildChartModel(sheet, {
-      kind: kind as any,
-      grouping,
-      horizontal: kind === "bar" ? !!params.horizontal : false,
-      // 标题留空 = 用户没给标题：默认名（“图表”或标题行文字）由 buildChartModel 决定
-      title: params.title ? String(params.title) : undefined,
-      range: rg,
-      categoryCol,
-      valueCols,
-      aggregate: params.aggregate ?? "sum",
-      secondaryAxis: !!params.secondaryAxis,
-    } as any);
-    if (!model) throw new Error(`没有可用的数值系列：当前区域有 ${availableCols()}；可以指定 valueCols（列名/列字母/序号），或省略让它自动选数值列`);
-    model.style = {
-      palette: String(params.palette || "office"),
-      legend: (params.legend as any) ?? "right",
-      dataLabels: !!params.dataLabels,
-      subtitle: params.subtitle ? String(params.subtitle) : undefined,
-    };
-    if (params.smooth || params.dashed || params.area) {
-      for (const s of model.series) {
-        if (params.smooth) s.smooth = true;
-        if (params.dashed) s.dashed = true;
-        if (params.area) s.area = true;
-      }
-    }
-    if (params.secondaryAxis) model.secondaryAxis = true;
-    model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
-    model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
-    model.anchor = placeChartAnchor(sheet, { col: Math.max(0, rg.col + rg.cols + 1), row: rg.row }, 720, 420);
-    chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
-    setChartVersion((v) => v + 1);
-    markUserEdited();
-    return {
-      id: model.id,
-      title: model.title,
-      kind: requestedKind,
-      ...(requestedKind === "scatter" ? { note: "散点图按气泡图样式绘制（点大小随数值大小）" } : {}),
-      sheet: model.sheetName,
-      range: `${colLetter(rg.col)}${rg.row + 1}:${colLetter(rg.col + rg.cols - 1)}${rg.row + rg.rows}`,
-      anchor: `${colLetter(model.anchor.col)}${model.anchor.row + 1}`,
-    };
-  };
+  const aiCreateChart = (params: any) => aiCreateChartWith(chartWizardCtx, params);
 
   /** 滚动视野到区域/单元格（不改数据） */
   const aiScrollTo = async (params: any) => {
@@ -4235,203 +2927,7 @@ export default function App() {
     return { deleted: id, remaining: chartsRef.current[activeKey].length };
   };
 
-  /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
-  const runTask = async (taskId: string, params: any): Promise<any> => {
-    const p = params ?? {};
-    switch (taskId) {
-      case "find": return runAgentTool("data_op", { action: "find", sheet: p.sheet, range: p.range, query: p.query });
-      case "switch-sheet": return runAgentTool("sheet_op", { action: "activate", name: p.name });
-      case "new-workbook": { onNewRef.current?.(); return { created: true }; }
-      case "switch-workbook": return runAgentTool("workbook_op", { action: "switch", name: p.name });
-      case "formula-evaluate": return runAgentTool("formula_op", { action: "evaluate", formula: p.formula, sheet: p.sheet });
-      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", purpose: p.purpose });
-      case "describe": return runAgentTool("data_op", { action: "describe", sheet: p.sheet, range: p.range });
-      case "summary": return runAgentTool("summary_op", { ...p });
-      case "filter-on": return runAgentTool("data_op", { action: "filter-on", sheet: p.sheet, range: p.range });
-      case "filter-off": return runAgentTool("data_op", { action: "filter-off", sheet: p.sheet });
-      case "filter-set": return runAgentTool("data_op", { action: "filter-set", sheet: p.sheet, column: p.column, values: p.values, blank: p.blank });
-      case "filter-clear": return runAgentTool("data_op", { action: "filter-clear", sheet: p.sheet });
-      case "dedup": return runAgentTool("data_op", { action: "dedup", sheet: p.sheet, range: p.range, remove: p.remove });
-      case "date-extract": return runAgentTool("data_op", { action: "date-extract", sheet: p.sheet, column: p.column, range: p.range, mode: p.mode, position: p.position });
-      case "beautify": return runAgentTool("format_op", { action: "beautify", sheet: p.sheet, range: p.range });
-      case "freeze": return runAgentTool("view_op", { action: "freeze", sheet: p.sheet, rows: p.rows, cols: p.cols, mode: p.mode });
-      case "sort": return runAgentTool("data_op", { action: "sort", sheet: p.sheet, range: p.range, direction: p.direction });
-      case "text2num": return runAgentTool("data_op", { action: "text2num", sheet: p.sheet, range: p.range });
-      case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
-      case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
-      case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, range: p.range, index: p.index, size: p.size, auto: p.auto });
-      case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, startRow: p.startRow, startCol: p.startCol, values: p.values });
-      case "formula-write": return runAgentTool("formula_op", { action: "write", sheet: p.sheet, range: p.range, formula: p.formula });
-      case "new-sheet": return runAgentTool("sheet_op", { action: "create", name: p.name, rows: p.rows, cols: p.cols });
-      case "rename-sheet": return runAgentTool("sheet_op", { action: "rename", from: p.from, to: p.to });
-      case "delete-sheet": return runAgentTool("sheet_op", { action: "delete", name: p.name });
-      case "save": return runAgentTool("file_op", { action: "save" });
-      case "chart-create": return aiCreateChart(p);
-      case "chart-list": return { charts: aiListCharts() };
-      case "chart-update": return aiUpdateChart(p);
-      case "conditional-format": {
-        const action = String(p.action ?? "highRed");
-        const api2 = getAPI() as any;
-        const wb2 = api2.getActiveWorkbook();
-        if (p.sheet || p.range) {
-          const sh2 = p.sheet ? wb2.getSheetByName?.(String(p.sheet)) : wb2.getActiveSheet?.();
-          if (!sh2) throw new Error("工作表不存在");
-          wb2.setActiveSheet?.(sh2);
-          if (p.range) {
-            const rg2 = parseA1Range(String(p.range));
-            if (!rg2) throw new Error("range 格式应为 A1:C10");
-            sh2.setActiveRange?.(sh2.getRange(rg2.row, rg2.col, rg2.rows, rg2.cols));
-          }
-        }
-        if (action === "clear") { clearColorScale(); return { cleared: true }; }
-        // 只有选区里确实有数值时才会真的改格子；没有就不报 undoable，免得撤销按钮撤掉用户上一步
-        const hasNums = !!(selectionNumeric()?.nums ?? []).some((row: any[]) => (row ?? []).some((v) => typeof v === "number"));
-        runUndoGrouped(() => colorScale(action === "highGreen" ? "highGreen" : "highRed"));
-        return { applied: action === "highGreen" ? "highGreen" : "highRed", ...(hasNums ? { undoable: true } : {}) };
-      }
-      case "view": return runAgentTool("view_op", { ...p });
-      case "rows-cols": return runAgentTool("range_op", { ...p });
-      case "format-paint": return runAgentTool("format_op", { action: "paint", ...p });
-      case "sql-query": {
-        const api3 = getAPI() as any;
-        const wb3 = api3.getActiveWorkbook();
-        const sh3 = p.sheet ? wb3.getSheetByName?.(String(p.sheet)) : wb3.getActiveSheet?.();
-        if (!sh3) throw new Error("工作表不存在");
-        let rg3 = p.range ? parseA1Range(String(p.range)) : (() => {
-          const dr = sh3.getDataRange?.();
-          const ir = dr?.getRange?.();
-          return ir ? { row: ir.startRow, col: ir.startColumn, rows: ir.endRow - ir.startRow + 1, cols: ir.endColumn - ir.startColumn + 1 } : null;
-        })();
-        if (!rg3) throw new Error("当前工作表没有数据区");
-        // 读整个已用区域（分块，避免一次卡住主线程）；确实有上限时明确告诉模型
-        const SQL_ROW_CAP = 100000;
-        const SQL_CELL_CAP = 2000000;
-        const totalDataRows = Math.max(0, rg3.rows - 1);
-        const capRows = Math.max(2, Math.min(SQL_ROW_CAP + 1, Math.floor(SQL_CELL_CAP / Math.max(1, rg3.cols))));
-        const wanted = Math.min(rg3.rows, capRows);
-        const vals3: any[][] = [];
-        for (let off = 0; off < wanted; off += 2000) {
-          const n = Math.min(2000, wanted - off);
-          const chunk = sh3.getRange(rg3.row + off, rg3.col, n, rg3.cols).getValues?.() ?? [];
-          vals3.push(...chunk);
-          if (off + 2000 < wanted) await new Promise((r) => setTimeout(r, 0));
-        }
-        if (vals3.length < 2) throw new Error("至少需要表头 + 一行数据");
-        const headers3 = vals3[0].map((c: any, i: number) => String(c && typeof c === "object" ? c.v ?? "" : c ?? "").trim() || `列${i + 1}`);
-        const rows3 = vals3.slice(1).map((r: any[]) => r.map((c: any) => (c && typeof c === "object" ? c.v ?? null : c ?? null)));
-        const store = new DataStore();
-        try {
-          await store.start(headers3);
-          for (let i = 0; i < rows3.length; i += 2000) await store.append(rows3.slice(i, i + 2000));
-          await store.finish();
-          const res = await store.query(String(p.sql ?? ""), 0, Math.min(200, Math.max(1, Number(p.limit ?? 50))));
-          const truncated = totalDataRows > rows3.length;
-          return {
-            columns: res.columns, rows: res.rows, hasMore: res.hasMore, totalRows: rows3.length,
-            ...(truncated
-              ? { truncated: true, rowsAvailable: totalDataRows, note: `表里共 ${totalDataRows} 行数据，本次只载入前 ${rows3.length} 行（上限 ${SQL_ROW_CAP} 行 / ${SQL_CELL_CAP} 格）；统计结果不含其余 ${totalDataRows - rows3.length} 行` }
-              : {}),
-          };
-        } finally {
-          void store.close();
-        }
-      }
-      case "group": {
-        const action = String(p.action ?? "create");
-        const list = groupsOf();
-        if (action === "create") {
-          const kind: "row" | "col" = p.kind === "col" ? "col" : "row";
-          const rg = p.range ? parseA1Range(String(p.range)) : null;
-          const start = Number.isFinite(Number(p.start)) ? Math.max(0, Number(p.start)) : (rg ? (kind === "row" ? rg.row : rg.col) : NaN);
-          const count = Math.max(1, Math.min(2000, Number(p.count ?? (rg ? (kind === "row" ? rg.rows : rg.cols) : 1))));
-          if (!Number.isFinite(start)) throw new Error("需要 range 或 start");
-          const id = `g-${Date.now().toString(36)}`;
-          const label = kind === "row" ? `第 ${start + 1}-${start + count} 行` : `第 ${colLetter(start)}-${colLetter(start + count - 1)} 列`;
-          const g = { id, kind, start, count, label, collapsed: false, sheetId: activeSheetId() };
-          saveGroups([...list, g]);
-          return { id, kind, start, count, label };
-        }
-        if (action === "toggle" || action === "remove") {
-          const id = String(p.id ?? "");
-          if (!list.some((x) => x.id === id)) throw new Error(`找不到分组「${id}」`);
-          if (action === "toggle") toggleGroup(id); else removeGroup(id);
-          return { [action]: id };
-        }
-        throw new Error(`未知分组操作：${action}`);
-      }
-      case "toc-create": {
-        const r = await buildToc();
-        if (!r) throw new Error("生成目录失败");
-        return r;
-      }
-      case "chart-delete": return aiDeleteChart(String(p.id ?? ""));
-      case "animate-create": {
-        const spec = createAnim(
-          String(p.kind ?? "sine") as any,
-          String(p.title ?? "动画"),
-          p.params ?? {},
-          { col: p.col ?? 8, row: p.row ?? 2, width: p.width ?? 520, height: p.height ?? 320 },
-          activeSheetId(),
-        );
-        animationsRef.current[activeKey] = [...(animationsRef.current[activeKey] ?? []), spec];
-        setAnimVersion((v) => v + 1);
-        markUserEdited();
-        return { id: spec.id, title: spec.title, kind: spec.kind };
-      }
-      case "animate-list": return { animations: (animationsRef.current[activeKey] ?? []).map((a) => ({ id: a.id, title: a.title, kind: a.kind })) };
-      case "page-create": {
-        const pg = createPage(String(p.title ?? "页面"), String(p.html ?? "").trim() || BLANK_PAGE_HTML);
-        pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
-        setPagesVersion((v) => v + 1);
-        markPagesEdited();
-        savePagesNow();
-        return { id: pg.id, title: pg.title };
-      }
-      case "page-list": return { pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })) };
-      case "page-update": {
-        const id = String(p.id ?? "");
-        const list = pagesRef.current[activeKey] ?? [];
-        const hit = list.find((x) => x.id === id);
-        if (!hit) throw new Error(`找不到页面「${id}」`);
-        if (p.title) hit.title = String(p.title);
-        if (p.html) hit.html = String(p.html);
-        hit.updatedAt = Date.now();
-        setPagesVersion((v) => v + 1);
-        markPagesEdited();
-        savePagesNow();
-        return { id: hit.id, title: hit.title, updated: true };
-      }
-      case "page-open": {
-        const id = String(p.id ?? "");
-        const hit = (pagesRef.current[activeKey] ?? []).find((x) => x.id === id);
-        if (!hit) throw new Error(`找不到页面「${id}」`);
-        openPage(id);
-        return { opened: hit.title };
-      }
-      case "page-delete": {
-        const id = String(p.id ?? "");
-        const list = pagesRef.current[activeKey] ?? [];
-        if (!list.some((x) => x.id === id)) throw new Error(`找不到页面「${id}」`);
-        pagesRef.current[activeKey] = list.filter((x) => x.id !== id);
-        if (activePageId === id) openPage(null);
-        setPagesVersion((v) => v + 1);
-        markPagesEdited();
-        savePagesNow();
-        return { deleted: id };
-      }
-      case "animate-delete": {
-        const id = String(p.id ?? "");
-        const list = animationsRef.current[activeKey] ?? [];
-        if (!list.some((a) => a.id === id)) throw new Error(`找不到动画「${id}」`);
-        animationsRef.current[activeKey] = list.filter((a) => a.id !== id);
-        setAnimVersion((v) => v + 1);
-        markUserEdited();
-        return { deleted: id };
-      }
-      case "scroll-to": return aiScrollTo(p);
-      default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
-    }
-  };
+  const runTask = async (taskId: string, params: any): Promise<any> => runTaskWith(taskCtx, taskId, params);
 
   runTaskRef.current = runTask;
   runAgentToolRef.current = runAgentTool;
@@ -4514,94 +3010,9 @@ export default function App() {
     setChartShowAxisY2Title(titleY);
   };
 
-  const readChartFields = (text: string, sourceName?: string, autoSelect = true) => {
-    const rg = parseA1Range(text);
-    if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sheet = (sourceName ? wb?.getSheetByName?.(sourceName) : null) ?? wb?.getActiveSheet?.();
-      const rng = sheet.getRange(rg.row, rg.col, rg.rows, rg.cols);
-      // 用原始数值判断字段类型：带百分比 / 日期 / 时长格式的列也是数值列（显示文本判断不了）
-      const values = rangeRawValues(rng);
-      const display = rng.getDisplayValues?.() ?? values;
-      const rows = values.length, cols = values[0]?.length ?? 0;
-      // 和 buildChartModel 同一套标题行判定：选区上方是合并大标题时，字段名取真正的表头行
-      const title = detectTitleRow(values);
-      const titleStart = title.titleRow ? 1 : 0;
-      const body = titleStart ? values.slice(1) : values;
-      const bodyDisplay = titleStart ? display.slice(1) : display;
-      const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
-      const headerRow = body.length > 1 && body[0].some((v: any) => v !== null && v !== "") && body[0].every(isText);
-      const dataStart = titleStart + (headerRow ? 1 : 0);
-      const fields: ChartField[] = Array.from({ length: cols }, (_, c) => {
-        const name = headerRow ? String(bodyDisplay[0]?.[c] ?? `第${colLetter(rg.col + c)}列`) : `第${colLetter(rg.col + c)}列`;
-        const hasNumbers = Array.from({ length: rows - dataStart }, (_, r) => values[r + dataStart]?.[c]).some((v) => {
-          if (typeof v === "number") return Number.isFinite(v);
-          if (typeof v === "string" && v.trim() !== "") return Number.isFinite(Number(v.replace(/,/g, "")));
-          return false;
-        });
-        // 日期格式的列能取到数值，但默认不当数值系列（画出来是序列号），和建图时的自动选列保持一致
-        const numeric = hasNumbers && !isDateNumberFormat(columnNumberFormat(sheet, rg.row, rg.col, dataStart, rows, c));
-        return { name, numeric };
-      });
-      const cat = fields.findIndex((f) => !f.numeric);
-      const catIndex = cat >= 0 ? cat : null;
-      const vals = fields.map((f, i) => f.numeric && i !== catIndex ? i : -1).filter((i) => i >= 0);
-      setChartRangeObj(rg);
-      setChartRangeText(text);
-      setChartFields(fields);
-      if (autoSelect) {
-        const selected = vals.length ? vals : fields.map((_, i) => i).filter((i) => i !== catIndex);
-        setChartCategoryCol(catIndex);
-        setChartValueCols(selected);
-        // 全是文本/分类值时聚合会自动降级为计数，直接开启聚合更符合预期
-        if (catIndex != null && selected.length && selected.every((i) => !fields[i]?.numeric)) setChartAggregate(true);
-      } else {
-        setChartCategoryCol(null);
-        setChartValueCols([]);
-      }
-      return true;
-    } catch {
-      showToast("读取数据区失败");
-      return false;
-    }
-  };
+  const readChartFields = (text: string, sourceName?: string, autoSelect = true) => readChartFieldsWith(chartWizardCtx, text, sourceName, autoSelect);
 
-  const computeExpandedChartRange = (): string | null => {
-    try {
-      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-      const sel = sheet?.getSelection?.()?.getActiveRange?.();
-      const data = sheet?.getDataRange?.();
-      if (!sel || !data) return null;
-      const values: any[][] = data.getValues?.() ?? [];
-      const rows = values.length, cols = values[0]?.length ?? 0;
-      if (!rows || !cols) return null;
-      const dr = data.getRow?.() ?? 0, dc = data.getColumn?.() ?? 0;
-      const empty = (v: any) => v === null || v === undefined || String(v).trim() === "";
-      const anyInRow = (r: number, c0: number, c1: number) => {
-        for (let c = Math.max(0, c0); c <= Math.min(cols - 1, c1); c++) if (!empty(values[r]?.[c])) return true;
-        return false;
-      };
-      const anyInCol = (c: number, r0: number, r1: number) => {
-        for (let r = Math.max(0, r0); r <= Math.min(rows - 1, r1); r++) if (!empty(values[r]?.[c])) return true;
-        return false;
-      };
-      let r0 = Math.max(0, sel.getRow() - dr);
-      let c0 = Math.max(0, sel.getColumn() - dc);
-      let r1 = Math.min(rows - 1, r0 + Math.max(1, sel.getHeight?.() ?? 1) - 1);
-      let c1 = Math.min(cols - 1, c0 + Math.max(1, sel.getWidth?.() ?? 1) - 1);
-      if (!anyInRow(r0, c0, c1) && !anyInCol(c0, r0, r1)) { r0 = 0; c0 = 0; r1 = rows - 1; c1 = cols - 1; }
-      let changed = true;
-      while (changed) {
-        changed = false;
-        if (r0 > 0 && anyInRow(r0 - 1, c0, c1)) { r0--; changed = true; }
-        if (r1 < rows - 1 && anyInRow(r1 + 1, c0, c1)) { r1++; changed = true; }
-        if (c0 > 0 && anyInCol(c0 - 1, r0, r1)) { c0--; changed = true; }
-        if (c1 < cols - 1 && anyInCol(c1 + 1, r0, r1)) { c1++; changed = true; }
-      }
-      return `${colLetter(dc + c0)}${dr + r0 + 1}:${colLetter(dc + c1)}${dr + r1 + 1}`;
-    } catch { return null; }
-  };
+  const computeExpandedChartRange = (): string | null => computeExpandedChartRangeWith(chartWizardCtx);
 
   const expandChartRange = () => {
     const text = computeExpandedChartRange();
@@ -4614,304 +3025,13 @@ export default function App() {
   };
 
 
-  const insertChart = () => {
-    try {
-      const rg = parseA1Range(chartRangeText);
-      if (!rg) { showToast("数据范围格式应为 A1:C5"); return; }
-      if (!chartRangeObj || rg.row !== chartRangeObj.row || rg.col !== chartRangeObj.col || rg.rows !== chartRangeObj.rows || rg.cols !== chartRangeObj.cols) {
-        showToast("数据范围已修改，请先点「读取」");
-        return;
-      }
-      const wb = (getAPI() as any).getActiveWorkbook();
-      const sheet = (chartSourceSheetName ? wb?.getSheetByName?.(chartSourceSheetName) : null) ?? wb?.getActiveSheet?.();
-      const model = buildChartModel(sheet, {
-        kind: chartKind,
-        grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
-        horizontal: chartKind === "bar" ? chartHorizontal : false,
-        // 标题留空 = 用户没给标题：默认名（“图表”或标题行文字）由 buildChartModel 决定
-        title: chartTitle.trim() || undefined,
-        range: rg,
-        categoryCol: chartCategoryCol,
-        valueCols: chartKind === "combo" ? chartValueCols.slice(0, 2) : chartValueCols,
-        aggregate: chartAggregate,
-        secondaryAxis: chartKind === "combo" && chartValueCols.length > 1,
-        comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
-      });
-      if (!model) { showToast("请至少选择一个数值系列"); return; }
-      model.series = model.series.map((s, i) => chartSeriesLabels[i]?.trim() ? { ...s, name: chartSeriesLabels[i].trim() } : s);
-      model.style = chartStyle();
-      // 新建（非编辑、非单独 Sheet）：避让同一张表上已有的图表；编辑时保留用户拖动的位置
-      if (!editingChartId && !chartSeparateSheet) {
-        const base = model.anchor ?? { col: rg.col + rg.cols + 1, row: rg.row, width: 480, height: 300 };
-        model.anchor = placeChartAnchor(sheet, { col: Number(base.col), row: Number(base.row) }, Number(base.width ?? 480), Number(base.height ?? 300));
-      }
-      if (editingChartId) {
-        const list = chartsRef.current[activeKey] ?? [];
-        const old = list.find((c) => c.id === editingChartId);
-        if (!old) { showToast("图表已不存在"); setShowChart(false); return; }
-        let hostInfo = "";
-        let targetSheet: any = null;
-        if (chartSeparateSheet) {
-          let name = "图表";
-          if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(`图表_${i}`)) i++; name = `图表_${i}`; }
-          targetSheet = wb.insertSheet?.(name);
-          if (!targetSheet) { showToast("创建图表 Sheet 失败"); return; }
-          hostInfo = `「${name}」`;
-        }
-        const updated = {
-          ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
-          grouping: model.grouping, series: model.series, range: model.range, style: model.style,
-          secondaryAxis: model.secondaryAxis,
-          aggregateFunc: model.aggregateFunc,
-          sourceSheetName: model.sourceSheetName,
-          sourceSheetId: model.sourceSheetId ?? old.sourceSheetId,
-          sheetId: targetSheet ? targetSheet.getSheetId?.() ?? old.sheetId : old.sheetId,
-          sheetName: targetSheet ? targetSheet.getSheetName?.() ?? old.sheetName : old.sheetName,
-          anchor: targetSheet ? { col: 0, row: 0, width: 720, height: 420 } : old.anchor,
-          edited: old.source === "imported" ? true : old.edited,
-        };
-        chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
-        if (targetSheet) {
-          try { targetSheet.setActiveRange?.(targetSheet.getRange(0, 0)); } catch { /* ignore */ }
-          wb.setActiveSheet?.(targetSheet);
-        }
-        setChartVersion((v) => v + 1);
-        setShowChart(false);
-        setEditingChartId(null);
-        markUserEdited();
-        showToast(hostInfo ? `图表已移到${hostInfo}` : "已更新图表");
-        return;
-      }
-      let hostInfo = "";
-      if (chartSeparateSheet && !editingChartId) {
-        let name = "图表";
-        if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(`图表_${i}`)) i++; name = `图表_${i}`; }
-        const target = wb.insertSheet?.(name);
-        if (!target) { showToast("创建图表 Sheet 失败"); return; }
-        model.sheetId = target.getSheetId?.() ?? model.sheetId;
-        model.sheetName = name;
-        model.anchor = { col: 0, row: 0, width: 720, height: 420 };
-        try { target.setActiveRange?.(target.getRange(0, 0)); } catch { /* ignore */ }
-        wb.setActiveSheet?.(target);
-        hostInfo = `「${name}」`;
-      }
-      chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
-      setChartVersion((v) => v + 1);
-      setShowChart(false);
-      markUserEdited();
-      showToast(hostInfo ? `已在${hostInfo}插入图表` : `已插入图表（${colLetter(model.anchor.col)}${model.anchor.row + 1}）`);
-    } catch {
-      showToast("插入图表失败");
-    }
-  };
+  const insertChart = () => insertChartWith(chartWizardCtx);
 
-  const openChartModal = () => {
-    if (activeDocIsSparse()) {
-      showToast("稀疏模式暂不支持图表：图表需要完整数据范围；大文件图表应走原生计算");
-      return;
-    }
-    const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-    const rng = sheet?.getSelection?.()?.getActiveRange?.();
-    if (!rng) { showToast("请先选中数据区"); return; }
-    setEditingChartId(null);
-    setChartKind("bar");
-    setChartGrouping("clustered");
-    setChartHorizontal(false);
-    // 标题留空 = 用户没给标题（输入框有 placeholder 兜底）；默认名“图表”由 buildChartModel 决定
-    setChartTitle("");
-    setChartSubtitle("");
-    setChartSeriesLabels([]);
-    setChartPalette("office");
-    setChartLegend("right");
-    setChartDataLabels(false);
-    setChartDataLabelPos("top");
-    setChartLabelDecimals(2);
-    setChartLabelFormat("raw");
-    setChartBarDataLabels(false);
-    setChartBarLabelPos("top");
-    setChartBarLabelDecimals(2);
-    setChartBarLabelFormat("raw");
-    setChartLineDataLabels(false);
-    setChartLineLabelPos("top");
-    setChartLineLabelDecimals(2);
-    setChartLineLabelFormat("raw");
-    setChartAxisFormat("raw");
-    setChartAxisDecimals(2);
-    setChartAxis2Format("raw");
-    setChartAxis2Decimals(2);
-    setChartShowAxisX(true);
-    setChartShowAxisY(true);
-    setChartShowAxisY2(true);
-    setChartShowAxisTitles(true);
-    setChartLinkFormat(true);
-    setChartShowAxisXTitle(true);
-    setChartShowAxisYTitle(true);
-    setChartShowAxisY2Title(true);
-    setChartLegendBorder(false);
-    setChartTab("data");
-    setChartAxisX("");
-    setChartAxisY("");
-    setChartAxisY2("");
-    setChartComboSwap(false);
-    setChartRangeText("");
-    setChartRangeObj(null);
-    setChartFields([]);
-    setChartCategoryCol(null);
-    setChartValueCols([]);
-    setChartAggregate(true);
-    setChartSeparateSheet(false);
-    try {
-      setChartSourceSheetName(sheet.getSheetName?.() ?? "");
-      const vals = rng.getValues?.() ?? [];
-      const rows = vals.length, cols = vals[0]?.length ?? 1;
-      let text = `${colLetter(rng.getColumn())}${rng.getRow() + 1}:${colLetter(rng.getColumn() + cols - 1)}${rng.getRow() + rows}`;
-      if ((rng.getHeight?.() ?? rows) === 1 && (rng.getWidth?.() ?? cols) === 1) {
-        text = computeExpandedChartRange() ?? text;
-      }
-      readChartFields(text);
-    } catch { /* ignore */ }
-    setShowChart(true);
-  };
+  const openChartModal = () => openChartModalWith(chartWizardCtx);
 
-  const openEditChart = (chart: any) => {
-    setEditingChartId(chart.id);
-    setChartKind(chart.kind);
-    setChartGrouping(chart.grouping === "standard" ? "clustered" : chart.grouping || "clustered");
-    setChartHorizontal(!!chart.horizontal);
-    setChartTitle(chart.title || "");
-    setChartSubtitle(chart.style?.subtitle ?? "");
-    setChartSeriesLabels(chart.style?.seriesNames?.length ? [...chart.style.seriesNames] : (chart.series ?? []).map((x: any) => x.name || ""));
-    setChartPalette((chart.style?.palette as any) ?? "office");
-    setChartLegend((chart.style?.legend as any) ?? "right");
-    setChartDataLabels(!!chart.style?.dataLabels);
-    setChartDataLabelPos(chart.style?.dataLabelPosition ?? "top");
-    setChartLabelDecimals(Number(chart.style?.dataLabelDecimals ?? 2));
-    setChartLabelFormat(chart.style?.dataLabelFormat ?? "raw");
-    setChartBarDataLabels(!!(chart.style?.barDataLabels ?? chart.style?.dataLabels));
-    setChartBarLabelPos(chart.style?.barDataLabelPosition ?? chart.style?.dataLabelPosition ?? "top");
-    setChartBarLabelDecimals(Number(chart.style?.barDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 2));
-    setChartBarLabelFormat(chart.style?.barDataLabelFormat ?? chart.style?.dataLabelFormat ?? "raw");
-    setChartLineDataLabels(!!(chart.style?.lineDataLabels ?? chart.style?.dataLabels));
-    setChartLineLabelPos(chart.style?.lineDataLabelPosition ?? chart.style?.dataLabelPosition ?? "top");
-    setChartLineLabelDecimals(Number(chart.style?.lineDataLabelDecimals ?? chart.style?.dataLabelDecimals ?? 2));
-    setChartLineLabelFormat(chart.style?.lineDataLabelFormat ?? chart.style?.dataLabelFormat ?? "raw");
-    setChartAxisFormat(chart.style?.axisFormat ?? "raw");
-    setChartAxisDecimals(Number(chart.style?.axisDecimals ?? 2));
-    setChartAxis2Format(chart.style?.axis2Format ?? "raw");
-    setChartAxis2Decimals(Number(chart.style?.axis2Decimals ?? 2));
-    setChartShowAxisX(chart.style?.showAxisXValues !== false);
-    setChartShowAxisY(chart.style?.showAxisYValues !== false);
-    setChartShowAxisY2(chart.style?.showAxisY2Values !== false);
-    setChartShowAxisTitles(chart.style?.showAxisTitles !== false);
-    setChartLinkFormat(chart.style?.linkLabelAxisFormat !== false);
-    setChartShowAxisXTitle(chart.style?.showAxisXTitle !== false);
-    setChartShowAxisYTitle(chart.style?.showAxisYTitle !== false);
-    setChartShowAxisY2Title(chart.style?.showAxisY2Title !== false);
-    setChartLegendBorder(!!chart.style?.legendBorder);
-    setChartComboSwap(chart.kind === "combo" && (
-      chart.series?.[0]?.axis === "secondary" || (chart.series?.[0]?.type === "line" && chart.series?.[1]?.type === "bar")
-    ));
-    setChartTab("data");
-    setChartAggregate(!!chart.aggregate);
-    setChartAxisX(chart.style?.axisX ?? "");
-    setChartAxisY(chart.style?.axisY ?? "");
-    setChartAxisY2(chart.style?.axisY2 ?? "");
-    // 数据来源表：优先按 sourceSheetId 解析当前名字（记录万一过期也不至于读错表），没有 id 再用缓存的名字
-    let srcName = chart.sourceSheetName || "";
-    if (chart.sourceSheetId) {
-      try {
-        const srcSheet = (getAPI() as any).getActiveWorkbook()?.getSheetBySheetId?.(chart.sourceSheetId);
-        if (srcSheet) srcName = String(srcSheet.getSheetName?.() ?? srcName);
-      } catch { /* ignore */ }
-    }
-    setChartSourceSheetName(srcName);
-    setChartSeparateSheet(false);
-    const text = chart.range ? rangeText(chart.range) : "";
-    if (text) readChartFields(text, srcName);
-    else setChartRangeText("");
-    if (chart.range) {
-      setChartCategoryCol(chart.range.categoriesCol != null ? chart.range.categoriesCol - chart.range.startCol : null);
-      const relCols = chart.range.valueCols.map((c: number) => c - chart.range.startCol);
-      setChartValueCols(chart.kind === "combo" ? relCols.slice(0, 2) : relCols);
-    }
-    setShowChart(true);
-  };
+  const openEditChart = (chart: any) => openEditChartWith(chartWizardCtx, chart);
 
-  /** 把所有图表复制到「图表集合」：按来源表从上到下，同表图表从左到右 */
-  const collectCharts = () => {
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook();
-      if (!wb) return;
-      const collectionName = "图表集合";
-      const existing = wb.getSheetByName?.(collectionName);
-      const existingId = existing?.getSheetId?.();
-      const all = chartsRef.current[activeKey] ?? [];
-      const sourceCharts = all.filter((c) => c.sheetId !== existingId);
-      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => s.getSheetId?.() !== existingId);
-
-      const clones: any[] = [];
-      let cursor = 1, section = 0;
-      for (const sh of sheets) {
-        const sid = sh.getSheetId?.();
-        const list = sourceCharts
-          .filter((c) => c.sheetId === sid)
-          .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
-        if (!list.length) continue;
-        section++;
-        const chartRow = cursor + 2;
-        const rows = Math.ceil(list.length / 2);
-        list.forEach((c, i) => {
-          const clone = JSON.parse(JSON.stringify(c));
-          clone.id = `collection-${Date.now().toString(36)}-${section}-${i}-${Math.random().toString(36).slice(2, 5)}`;
-          clone.sheetId = "";
-          clone.sheetName = collectionName;
-          clone.sourceSheetName = c.sourceSheetName || sh.getSheetName?.() || "";
-          clone.source = "created";
-          clone.rawPath = undefined;
-          clone.edited = undefined;
-          clone.anchorMoved = undefined;
-          clone.anchor = {
-            col: 1 + (i % 2) * 5,
-            row: chartRow + Math.floor(i / 2) * 14,
-            width: 480, height: 300,
-          };
-          if (!clone.range) clone.aggregate = true;
-          clones.push(clone);
-        });
-        cursor = chartRow + rows * 14;
-      }
-      if (!clones.length) { showToast("当前工作簿没有可整理的图表"); return; }
-      if (existing && !wb.deleteSheet(existing)) { showToast("替换「图表集合」失败"); return; }
-      const target = wb.insertSheet?.(collectionName);
-      if (!target) { showToast("创建「图表集合」失败"); return; }
-      target.setHiddenGridlines?.(true);
-      target.setColumnWidth?.(0, 40);
-      target.setColumnWidth?.(1, 200);
-      target.setRowHeight?.(0, 20);
-      let titleRow = 1, no = 0;
-      for (const sh of sheets) {
-        const sid = sh.getSheetId?.();
-        const list = sourceCharts
-          .filter((c) => c.sheetId === sid)
-          .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
-        if (!list.length) continue;
-        no++;
-        target.getRange(titleRow, 1).setValue?.(`${no}. ${sh.getSheetName?.() ?? "Sheet"}`)
-          .setFontWeight?.("bold").setFontSize?.(12).setBackgroundColor?.("#1f2937").setFontColor?.("#ffffff");
-        target.setRowHeight?.(titleRow, 28);
-        titleRow += 2 + Math.ceil(list.length / 2) * 14;
-      }
-      const tid = target.getSheetId?.() ?? "";
-      for (const c of clones) c.sheetId = tid;
-      chartsRef.current[activeKey] = [...sourceCharts, ...clones];
-      setChartVersion((v) => v + 1);
-      wb.setActiveSheet?.(target);
-      markUserEdited();
-      showToast(`已整理 ${clones.length} 个图表到「${collectionName}」`);
-    } catch {
-      showToast("整理图表失败");
-    }
-  };
+  const collectCharts = () => collectChartsWith(chartWizardCtx);
 
   /** 汇总表入口：单格/单行选区自动扩到连续数据区；已有 2 行以上选区则原样使用 */
   const ensureSummarySelection = () => {
@@ -4942,89 +3062,7 @@ export default function App() {
     return !!d?.sparse;
   };
 
-  const onOpenSummary = () => {
-    if (activeDocIsSparse()) {
-      const doc = docsRef.current.find((x) => x.key === activeKeyRef.current);
-      const ctx = doc ? sparseRef.current[doc.key] : null;
-      if (!doc?.sparse || !ctx?.headers) { showToast("请先滚动加载表头，再打开汇总"); return; }
-      setNativeSummary({ headers: ctx.headers, path: ctx.path, sheet: ctx.sheet, sourceName: doc.name });
-      return;
-    }
-    if (!ensureSummarySelection()) { showToast("当前没有可汇总的数据区域"); return; }
-    const info = summaryFields();
-    if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
-    setSummaryFieldsState(info.headers);
-    setSummarySourceData([]);
-    let typeFlags: boolean[] = [];
-    let firstRowLooksLikeData = false;
-    try {
-      const api = getAPI() as any;
-      const sheet = api.getActiveWorkbook().getActiveSheet();
-      const sel = sheet.getSelection();
-      const range = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
-      const values = range?.getValues?.();
-      if (Array.isArray(values)) setSummarySourceData(values);
-      // 和 summaryFields() 同一套标题行判定：合并大标题行不算表头
-      const titleSkip = Array.isArray(values) && detectTitleRow(values).titleRow ? 1 : 0;
-      // 表头行不像表头时（大多是数字/日期）提示用户，避免把数据行当字段名
-      if (Array.isArray(values) && values.length > 1) {
-        const rawOf = (c: any) => (c && typeof c === "object" ? c.v : c);
-        const first = (values[titleSkip] ?? []).map(rawOf).filter((v: any) => v !== null && v !== undefined && String(v).trim() !== "");
-        if (first.length) {
-          const numericLike = first.filter((v: any) => {
-            if (typeof v === "number") return true;
-            const t = String(v).trim();
-            return !!t && !isNaN(Number(t.replace(/[,%¥$€£\s]/g, "")));
-          }).length;
-          firstRowLooksLikeData = numericLike >= Math.max(1, Math.ceil(first.length / 2));
-        }
-      }
-      if (Array.isArray(values) && values.length > 1) {
-        const body = values.slice(1 + titleSkip);
-        const isNumericCell = (v: any): boolean => {
-          if (typeof v === "number") {
-            // 年月（YYYYMM）/日期（YYYYMMDD）整数视为分类/期间，不是数值
-            if (Number.isInteger(v)) {
-              const s6 = String(v);
-              if (/^(19|20|21)\d{2}(0[1-9]|1[0-2])$/.test(s6)) return false;
-              if (/^(19|20|21)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(s6)) return false;
-            }
-            return true;
-          }
-          if (typeof v !== "string") return false;
-          const t = v.trim();
-          if (!t) return false;
-          // 纯整数编号（如 202601、订单号）视为文本
-          if (/^-?\d+$/.test(t)) return false;
-          // 带小数点 / 千分位 / 百分号 / 货币符号的数字字符串视为数值
-          if (/^-?[\d,]+(\.\d+)?%?$/.test(t)) return true;
-          if (/^[-+]?[¥$€£]?\s*-?[\d,]+(\.\d+)?%?$/.test(t)) return true;
-          return false;
-        };
-        typeFlags = info.headers.map((_, c) => {
-          let nums = 0, nonEmpty = 0;
-          for (const row of body) {
-            const v = row[c]?.v ?? row[c];
-            if (v === null || v === undefined || v === "") continue;
-            nonEmpty++;
-            if (isNumericCell(v)) nums++;
-          }
-          return nonEmpty > 0 && nums / nonEmpty >= 0.8;
-        });
-      }
-    } catch { /* ignore */ }
-    setSummaryFieldTypes(typeFlags);
-    setSummaryHeaderLooksData(firstRowLooksLikeData);
-    setTypeOverrides({});
-    setSumCfg((prev) => ({
-      ...prev,
-      rowFields: [],
-      colFields: [],
-      values: [],
-      unit: "yuan", decimals: 2, split: false,
-    }));
-    setShowSummary(true);
-  };
+  const onOpenSummary = () => onOpenSummaryWith(chartWizardCtx);
 
   const moveField = (kind: "row" | "col" | "value", index: number, dir: -1 | 1) => {
     setSumCfg((p) => {
@@ -5073,143 +3111,11 @@ export default function App() {
     showToast(`已生成原生汇总：${rows} 行 × ${cols} 列`);
   };
 
-  const insertQueryResult = async (columns: string[], rows: any[][], opts: InsertOptions): Promise<string> => {
-    const wb = (getAPI() as any).getActiveWorkbook?.();
-    if (!wb) throw new Error("没有活动工作簿");
-    let target: any = null;
-    let row = 0;
-    let col = 0;
-    let name = "";
-    if (opts.mode === "newSheet") {
-      name = "查询";
-      if (wb.getSheetByName?.(name)) {
-        let i = 1;
-        while (wb.getSheetByName?.(`查询_${i}`)) i++;
-        name = `查询_${i}`;
-      }
-      target = wb.insertSheet?.(name);
-      if (!target) throw new Error("创建查询工作表失败");
-    } else {
-      const pos = parseA1Range(opts.cell);
-      if (!pos) throw new Error("单元格格式无效，请使用 A1 形式");
-      target = wb.getActiveSheet?.();
-      if (!target) throw new Error("没有活动工作表");
-      row = pos.row;
-      col = pos.col;
-      name = target.getSheetName?.() ?? "当前工作表";
-    }
-    const table = opts.includeHeader ? [columns, ...rows] : rows;
-    const width = Math.max(columns.length, ...table.map((r) => r.length));
-    if (!table.length || width < 1) throw new Error("没有可写入的数据");
-    const padded = table.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? null));
-    target.getRange(row, col, padded.length, width).setValues(padded);
-    if (opts.includeHeader) {
-      const head = target.getRange(row, col, 1, width);
-      head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
-      if (opts.mode === "newSheet") target.setFrozenRows?.(1);
-    }
-    // 简单格式化：按前 200 行内容估算列宽，数字列右对齐
-    for (let c = 0; c < width; c++) {
-      let maxLen = String(columns[c] ?? "").length;
-      let allNumeric = rows.length > 0;
-      for (let r = 0; r < Math.min(rows.length, 200); r++) {
-        const v = rows[r]?.[c];
-        if (v === null || v === undefined || v === "") continue;
-        const s = String(v);
-        maxLen = Math.max(maxLen, s.length);
-        if (!/^-?\d+(\.\d+)?$/.test(s.trim())) allNumeric = false;
-      }
-      target.setColumnWidth?.(col + c, Math.min(260, Math.max(72, maxLen * 7 + 18)));
-      if (allNumeric && rows.length) {
-        try { target.getRange(row + (opts.includeHeader ? 1 : 0), col + c, rows.length, 1).setNumberFormat("#,##0.00"); } catch { /* ignore */ }
-      }
-    }
-    if (opts.mode === "newSheet") target.setFrozenRows?.(1);
-    wb.setActiveSheet?.(target);
-    try { target.setActiveRange?.(target.getRange(row, col, Math.min(padded.length, 200), width)); } catch { /* ignore */ }
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast(opts.mode === "newSheet" ? `已保存到「${name}」` : `已写入 ${name}!${opts.cell}`);
-    return name;
-  };
+  const insertQueryResult = async (columns: string[], rows: any[][], opts: InsertOptions): Promise<string> => insertQueryResultWith(chartWizardCtx, columns, rows, opts);
 
-  const openDataQuery = () => {
-    try {
-      const wb = (getAPI() as any).getActiveWorkbook?.();
-      const sheet = wb?.getActiveSheet?.();
-      if (!sheet || !wb) { showToast("没有活动工作表"); return; }
-      const sel = sheet.getSelection?.();
-      let rng = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
-      if (!rng || (rng.getHeight?.() ?? 1) < 2) {
-        // 大表不要 getDataRange（可能构造百万行 Range）；用 lastRow/lastColumn 的轻量边界
-        const lastRow = Number(sheet.getLastRow?.() ?? -1);
-        const lastCol = Number(sheet.getLastColumn?.() ?? -1);
-        if (lastRow >= 1 && lastCol >= 0) rng = sheet.getRange(0, 0, lastRow + 1, lastCol + 1);
-      }
-      if (!rng) { showToast("请先选中包含表头的数据区"); return; }
-      const row0 = Number(rng.getRow?.() ?? 0);
-      const col0 = Number(rng.getColumn?.() ?? 0);
-      const rows = Number(rng.getHeight?.() ?? 0);
-      const cols = Number(rng.getWidth?.() ?? 0);
-      if (rows < 2 || cols < 1) { showToast("选区太小：至少需要表头和一行数据"); return; }
-      const headers = sheet.getRange(row0, col0, 1, cols).getValues()[0] ?? [];
-      const totalRows = rows - 1;
-      const getChunk = async (start: number, count: number) => {
-        const values = sheet.getRange(row0 + 1 + start, col0, count, cols).getValues();
-        return Array.isArray(values) ? values : [];
-      };
-      const activeSheetId = String(sheet.getSheetId?.() ?? "");
-      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => Number(s.getHiddenState?.() ?? 0) === 0).map((s: any) => ({
-        // 用 name 作为稳定 key：不同 Univer 版本 getSheetId 可能返回空/数字，空 id 会让点击全部失效
-        id: String(s.getSheetName?.() ?? s.getSheetId?.() ?? ""),
-        name: String(s.getSheetName?.() ?? ""),
-        active: String(s.getSheetId?.() ?? "") === activeSheetId || s.getSheetName?.() === sheet.getSheetName?.(),
-      }));
-      const getSheetPreview = async (id: string, name: string) => {
-        const sh = wb.getSheetByName?.(id) ?? wb.getSheetByName?.(name) ?? wb.getSheetBySheetId?.(id);
-        if (!sh) return { rows: [], totalRows: 0, totalCols: 0 };
-        const lastRow = Number(sh.getLastRow?.() ?? -1);
-        const lastCol = Number(sh.getLastColumn?.() ?? -1);
-        const totalRows = Math.max(0, lastRow + 1);
-        const totalCols = Math.max(0, lastCol + 1);
-        if (!totalRows || !totalCols) return { rows: [], totalRows, totalCols };
-        const rows = sh.getRange(0, 0, Math.min(10, totalRows), Math.min(14, totalCols)).getValues();
-        return { rows: Array.isArray(rows) ? rows : [], totalRows, totalCols };
-      };
-      setDataQuery({
-        headers, totalRows, getChunk, sheets, getSheetPreview, onInsert: insertQueryResult,
-        sourceSheetName: String(sheet.getSheetName?.() ?? "当前选区"),
-      });
-    } catch (e: any) {
-      showToast("打开数据窗口失败：" + (e?.message ?? e));
-    }
-  };
+  const openDataQuery = () => openDataQueryWith(chartWizardCtx);
 
-  const onBuildSummary = () => {
-    try {
-      if (!sumCfg.rowFields.length) { showToast("请先选择行字段"); return; }
-      if (!sumCfg.values.length) { showToast("请至少选择一个值字段"); return; }
-      if (summaryColEstimate > 50) {
-        showToast("预计输出超过 50 列，生成会中止；请减少列字段");
-        return;
-      }
-      if (summaryColEstimate > 20) {
-        if (!window.confirm(`预计输出 ${summaryColEstimate} 列，可能选错了列字段。仍要生成吗？`)) return;
-      }
-      const r: SummaryResult = buildSummary({
-        rowFields: sumCfg.rowFields,
-        colFields: sumCfg.colFields,
-        values: sumCfg.values,
-        unit: sumCfg.unit,
-        decimals: sumCfg.decimals,
-        split: sumCfg.split,
-      });
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      setShowSummary(false);
-      showToast(`已生成 ${r.sheets.length > 1 ? `${r.sheets.length} 张汇总表` : "汇总表"}：${r.rowKeys} 行 × ${r.colKeys || 1} 列分组（${r.rows} 条数据）`);
-    } catch (e: any) {
-      showToast(e?.message ?? String(e));
-    }
-  };
+  const onBuildSummary = () => onBuildSummaryWith(chartWizardCtx);
 
   useEffect(() => {
     if (!helpMode) {
@@ -5425,6 +3331,10 @@ export default function App() {
     updateUiPrefs,
   };
 
+  const chartWizardCtx: ChartWizardCtx = { activeDocIsSparse, activeKey, activeKeyRef, aiCreateChart, chartAggregate, chartCategoryCol, chartComboSwap, chartGrouping, chartHorizontal, chartKind, chartRangeObj, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartSourceSheetName, chartStyle, chartTitle, chartValueCols, chartsRef, computeExpandedChartRange, dirtyRef, docsRef, editingChartId, ensureSummarySelection, insertQueryResult, markUserEdited, placeChartAnchor, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartFields, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeObj, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSourceSheetName, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setChartVersion, setDataQuery, setDirty, setEditingChartId, setNativeSummary, setShowChart, setShowSummary, setStatus, setSumCfg, setSummaryFieldTypes, setSummaryFieldsState, setSummaryHeaderLooksData, setSummarySourceData, setTypeOverrides, showToast, sparseRef, sumCfg, summaryColEstimate };
+  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup };
+  const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
+  const opsCtx: OpsCtx = { DARK_CANVAS_TEXT, activeKey, activeKeyRef, activePageId, activeRange, aiPrefs, canvasTextOriginalsRef, closePop, colorScaleMarkRef, companionCtlRef, dirtyRef, docsRef, formulaFocus, groupRangeLabel, groupsRef, headerPrevRef, isDarkCanvasText, pagesRef, painterOn, painterRef, persistPages, persistSession, selectionNumeric, setAddr, setDirty, setFmt, setFormulaText, setGroupVersion, setPainterOn, setSheetSel, setSheetTick, setStatus, setUiPrefs, sheetSel, showToast, suspendFmtRef, themeStyleApplyingRef, tocRef, uiPrefs };
   /* 各弹窗 / 面板的依赖：每次渲染重建，等价于原来的闭包捕获 */
   const chartModalCtx: ChartModalCtx = { chartAggregate, chartAxis2Decimals, chartAxis2Format, chartAxisDecimals, chartAxisFormat, chartAxisX, chartAxisY, chartAxisY2, chartBarDataLabels, chartBarLabelDecimals, chartBarLabelFormat, chartBarLabelPos, chartCategoryCol, chartComboSwap, chartDataLabelPos, chartDataLabels, chartFields, chartGrouping, chartHorizontal, chartKind, chartLabelDecimals, chartLabelFormat, chartLegend, chartLegendBorder, chartLineDataLabels, chartLineLabelDecimals, chartLineLabelFormat, chartLineLabelPos, chartLinkFormat, chartPalette, chartPreviewModel, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartShowAxisTitles, chartShowAxisX, chartShowAxisXTitle, chartShowAxisY, chartShowAxisY2, chartShowAxisY2Title, chartShowAxisYTitle, chartSubtitle, chartTab, chartTitle, chartValueCols, editingChartId, expandChartRange, insertChart, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setEditingChartId, setShowChart, showToast, toggleComboAxes };
   const settingsModalCtx: SettingsModalCtx = { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs };
