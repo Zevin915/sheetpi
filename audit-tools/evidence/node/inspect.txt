@@ -1,0 +1,27 @@
+【P2】应用内保存路径
+   导入快照里的定义名: [{"name":"MyRange","ranges":["'数据'!$B$2:$B$3"]}]
+   应用 getSnapshot() 后: [{"name":"MyRange","ranges":["'数据'!$B$2:$B$3"]}]
+   对照组（直接转换）  : {"定义名":["MyRange"],"批注_B1":"有","数据校验_D2":"无","超链接_C2":"https://example.com","自动筛选":"\"B1:B3\"","条件格式规则数":1,"第二表_第2行":"大纲级别=1 隐藏=true"}
+   经应用 getSnapshot(): {"定义名":["MyRange"],"批注_B1":"有","数据校验_D2":"无","超链接_C2":"https://example.com","自动筛选":"\"B1:B3\"","条件格式规则数":1,"第二表_第2行":"大纲级别=1 隐藏=true"}
+   （注意“数据校验_D2”：两种路径都是“无”= 空白格上的校验导入即丢，见 dv2.ts）
+
+【P12】工作表名的合法性
+Worksheet name 预算执行情况分析预算执行情况分析预算执行情况分析预算执行情况分析 exceeds 31 chars. This will be truncated
+   超长表名（32 字符）: 导出未报错，文件里的表名 = 预算执行情况分析预算执行情况分析预算执行情况分析预算执行情况分（被截断到 31 字符，仅有控制台警告）
+   "a[b]": 导出失败 → Worksheet name a[b] cannot include any of the following characters: * ? : \ / [ ]
+   "a:b": 导出失败 → Worksheet name a:b cannot include any of the following characters: * ? : \ / [ ]
+   "a*b": 导出失败 → Worksheet name a*b cannot include any of the following characters: * ? : \ / [ ]
+   "a?b": 导出失败 → Worksheet name a?b cannot include any of the following characters: * ? : \ / [ ]
+   "a/b": 导出失败 → Worksheet name a/b cannot include any of the following characters: * ? : \ / [ ]
+   "a\\b": 导出失败 → Worksheet name a\b cannot include any of the following characters: * ? : \ / [ ]
+   "  ": 导出未报错，文件里的表名 =   
+
+【P13】AI 传入未校验的颜色名
+   styles.xml 里的非法颜色值: rgb="FFlight blue"  rgb="FFred"
+   → 用 schema/validate_xlsx.py audit-tools/.work/office/in/T5_非法颜色值.xlsx 做架构校验
+
+【CSV 文件名 → 工作表名】
+   2024年销售数据汇总.csv: 导出未报错
+   2024[终版]销售数据.csv: 导出失败 → Worksheet name 2024[终版]销售数据 cannot include any of the following characters: * ? : \ / [ ]
+   华东:华南.csv: 导出失败 → Worksheet name 华东:华南 cannot include any of the following characters: * ? : \ / [ ]
+   a*b.csv: 导出失败 → Worksheet name a*b cannot include any of the following characters: * ? : \ / [ ]

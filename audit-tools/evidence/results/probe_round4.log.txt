@@ -1,0 +1,185 @@
+### S01_permission_model_matrix (7.1s)
+{
+ "当前权限模式": "自主",
+ "task: delete-sheet（标为 danger）": {
+  "结果": "confirm",
+  "执行了": true,
+  "文档被改动": false,
+  "改动后": {
+   "sheets": [
+    "Sheet1",
+    "Sheet2",
+    "Sheet3"
+   ],
+   "colA": [
+    "名",
+    "a",
+    "a",
+    "b",
+    ""
+   ]
+  }
+ },
+ "旧工具名: delete_sheet": {
+  "结果": "idle",
+  "执行了": true,
+  "文档被改动": true,
+  "改动后": {
+   "sheets": [
+    "Sheet1",
+    "Sheet3"
+   ],
+   "colA": [
+    "名",
+    "a",
+    "a",
+    "b",
+    ""
+   ]
+  }
+ },
+ "task: dedup remove=true（标为 write）": {
+  "结果": "idle",
+  "执行了": true,
+  "文档被改动": true,
+  "改动后": {
+   "sheets": [
+    "Sheet1",
+    "Sheet3"
+   ],
+   "colA": [
+    "名",
+    "a",
+    "b",
+    "",
+    ""
+   ]
+  }
+ },
+ "task: rows-cols delete-rows（标为 write）": {
+  "结果": "idle",
+  "执行了": true,
+  "文档被改动": true,
+  "改动后": {
+   "sheets": [
+    "Sheet1",
+    "Sheet3"
+   ],
+   "colA": [
+    "b",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ },
+ "task: save（标为 danger）": {
+  "结果": "confirm",
+  "执行了": true,
+  "文档被改动": false,
+  "改动后": {
+   "sheets": [
+    "Sheet1",
+    "Sheet3"
+   ],
+   "colA": [
+    "b",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ },
+ "旧工具名: save": {
+  "结果": "idle",
+  "执行了": true,
+  "文档被改动": false,
+  "改动后": {
+   "sheets": [
+    "Sheet1",
+    "Sheet3"
+   ],
+   "colA": [
+    "b",
+    "",
+    "",
+    "",
+    ""
+   ]
+  }
+ },
+ "steps": "[\"task delete-sheet\",\"legacy delete_sheet\",\"task dedup remove\",\"task rows-cols delete\",\"task save\",\"legacy save\",\"showSaveFilePicker 被调用（已打桩为取消）\"]"
+}
+
+### S02_sort_unquoted_sheet_ref_numeric (4.8s)
+{
+ "beforeSort": {
+  "A1f": "=Q1!B2*10",
+  "A1v": "200",
+  "A2v": "100"
+ },
+ "afterSort": {
+  "A1f": "=Q1!B2*10",
+  "A1v": "200",
+  "A2f": "=Q1!B3*10",
+  "A2v": "100"
+ },
+ "expectedAfterSort": "A1=200, A2=100（引用仍指向 Q1 的 B2/B3）"
+}
+
+### S03_mark_duplicates_runtime_log (2.3s)
+{
+ "toast": "已标记 2 个重复项",
+ "getValuesCallsOnBigRange": [
+  {
+   "fn": "getValues",
+   "range": {
+    "startRow": 0,
+    "endRow": 3,
+    "startColumn": 0,
+    "endColumn": 1,
+    "unitId": "pifpobt",
+    "sheetId": "s1"
+   },
+   "out": [
+    [
+     "ab",
+     "c"
+    ],
+    [
+     "a",
+     "bc"
+    ],
+    [
+     "x",
+     "y"
+    ],
+    [
+     "x",
+     "y"
+    ]
+   ]
+  }
+ ],
+ "setBackgroundColorCalls": [
+  {
+   "startRow": 2,
+   "endRow": 2,
+   "startColumn": 0,
+   "endColumn": 1,
+   "unitId": "pifpobt",
+   "sheetId": "s1"
+  },
+  {
+   "startRow": 3,
+   "endRow": 3,
+   "startColumn": 0,
+   "endColumn": 1,
+   "unitId": "pifpobt",
+   "sheetId": "s1"
+  }
+ ]
+}
+

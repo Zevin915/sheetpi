@@ -1,0 +1,400 @@
+{
+ "Q01_initial_blank_tab_close_no_confirm": {
+  "initialDocName": "工作簿1.xlsx",
+  "dirtyBeforeClose": false,
+  "confirms": 0,
+  "stillOpen": false
+ },
+ "Q02_close_after_search_detaches_snapshot": {
+  "toastAfterSearch": "未找到「」",
+  "dirtyBeforeClose": false,
+  "confirms": 1,
+  "stillOpen": true
+ },
+ "Q03_formula_bar_shows_stale_cell": {
+  "whenOnD5": {
+   "addr": "D5",
+   "formulaBar": "活动过的单元格内容"
+  },
+  "whenOnA1H100": {
+   "addr": "A1",
+   "formulaBar": "活动过的单元格内容",
+   "topLeftCellActual": "r0c0"
+  },
+  "afterEnter": {
+   "A1": "活动过的单元格内容",
+   "all800CellsIdentical": true
+  }
+ },
+ "Q04a_summary_plain_numeric_key": {
+  "grid": [
+   [
+    "k",
+    "v"
+   ],
+   [
+    "100",
+    "15.00"
+   ],
+   [
+    "200",
+    "20.00"
+   ],
+   [
+    "总计",
+    "35.00"
+   ]
+  ],
+  "expected": {
+   "100": 15,
+   "200": 20
+  }
+ },
+ "Q04b_summary_date_formatted_key": {
+  "sourceDisplay": [
+   [
+    "日期",
+    "额"
+   ],
+   [
+    "2024-01-01",
+    "10"
+   ],
+   [
+    "2024-01-02",
+    "20"
+   ],
+   [
+    "2024-01-01",
+    "5"
+   ]
+  ],
+  "grid": [
+   [
+    "日期",
+    "额"
+   ],
+   [
+    "2024-01-01",
+    "0.00"
+   ],
+   [
+    "2024-01-02",
+    "0.00"
+   ],
+   [
+    "总计",
+    "35.00"
+   ]
+  ],
+  "formulaOfFirstSum": "=ROUND((SUMPRODUCT((ISTEXT(Sheet1!$A$2:$A$4)*EXACT(Sheet1!$A$2:$A$4,\"2024-01-01\"))*ISNUMBER(Sheet1!$B$2:$B$4)*Sheet1!$B$2:$B$4))/1,2)",
+  "expected": {
+   "2024-01-01": 15,
+   "2024-01-02": 20
+  }
+ },
+ "Q04c_summary_text_date_key": {
+  "grid": [
+   [
+    "日期",
+    "额"
+   ],
+   [
+    "2024-01-01",
+    "15.00"
+   ],
+   [
+    "2024-01-02",
+    "20.00"
+   ],
+   [
+    "总计",
+    "35.00"
+   ]
+  ],
+  "expected": {
+   "2024-01-01": 15,
+   "2024-01-02": 20
+  }
+ },
+ "Q05a_mark_duplicates_collision_only": {
+  "sourceValues": [
+   [
+    "a",
+    "b"
+   ],
+   [
+    "ab",
+    "c"
+   ],
+   [
+    "a",
+    "bc"
+   ]
+  ],
+  "toast": "未发现重复值",
+  "bgMatrix": [
+   [
+    null,
+    null
+   ],
+   [
+    null,
+    null
+   ],
+   [
+    null,
+    null
+   ]
+  ],
+  "note": "row2=ab|c 与 row3=a|bc 内容不同，不应判重"
+ },
+ "Q06_permission_model_matrix": {
+  "PROBE_ERROR": "Connection timed out"
+ },
+ "Q07_fast_rule_unanchored": {
+  "headerBg": "#1f2937",
+  "headerWasBeautifiedDespiteNegation": true,
+  "frozenRows": 1,
+  "modelWasCalled": 0,
+  "messages": [
+   "你复制删除 Sheet3",
+   "工具task{\"task\":\"delete-sheet\",\"params\":{\"name\":\"Sheet3\"}}已取消",
+   "工具task{\"task\":\"delete-sheet\",\"params\":{\"name\":\"Sheet3\"}}已取消",
+   "工具delete_sheet{\"name\":\"Sheet2\"}{\"deleted\":\"Sheet2\"}",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "工具失败delete_sheet{\"name\":\"Sheet2\"}找不到工作表「Sheet2」",
+   "已达到 30 轮工具调用上限，已停止。可以先把任务拆小、选中目标区域，或到 设置 → 智能 → 工具轮数上限 调高。",
+   "你复制清空 A1:B4",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "工具clear_range{\"startRow\":0,\"startCol\":0,\"rows\":4,\"cols\":2}{\"cleared\":\"",
+   "已达到 30 轮工具调用上限，已停止。可以先把任务拆小、选中目标区域，或到 设置 → 智能 → 工具轮数上限 调高。",
+   "你复制先不要美化表头，只帮我看一下这列金额有没有异常",
+   "本地快速指令：美化表头（不调用模型）",
+   "AI复制已执行：美化表头"
+  ]
+ },
+ "Q08_text2num_undo_granularity": {
+  "cellsConverted": 300,
+  "numericAfterOneUndo": 299,
+  "undoneInOneStep": false
+ },
+ "Q09_chart_is_static_snapshot": {
+  "chartPixelIdenticalAfterDataChange": true,
+  "dataNow": [
+   [
+    "月",
+    "额"
+   ],
+   [
+    "1月",
+    "5"
+   ],
+   [
+    "2月",
+    "9000"
+   ]
+  ]
+ },
+ "Q10_group_not_shifted_by_insert_rows": {
+  "groupCreated": {
+   "id": "g-mwt0oel9",
+   "kind": "row",
+   "start": 2,
+   "count": 3,
+   "label": "第 3-5 行"
+  },
+  "groupAfterInsert": [
+   {
+    "start": 2,
+    "count": 3,
+    "label": "第 3-5 行"
+   }
+  ],
+  "rowNumbersNow": [
+   [
+    2,
+    "r1"
+   ],
+   [
+    3,
+    "r2"
+   ],
+   [
+    4,
+    "r3"
+   ],
+   [
+    5,
+    "r4"
+   ],
+   [
+    6,
+    "r5"
+   ],
+   [
+    7,
+    "r6"
+   ]
+  ],
+  "note": "插入 1 行后 r3-r5 应在第 4-6 行；分组应同步下移到 start=3"
+ },
+ "Q11_search_uses_raw_not_displayed_value": {
+  "displayedAs": [
+   [
+    "比例",
+    "日期",
+    "金额"
+   ],
+   [
+    "12.50%",
+    "2024-01-01",
+    "1,234,567.50"
+   ]
+  ],
+  "searches": [
+   {
+    "q": "12.50%",
+    "found": false,
+    "toast": "未找到「12.50%」"
+   },
+   {
+    "q": "0.125",
+    "found": true,
+    "toast": null
+   },
+   {
+    "q": "2024-01-01",
+    "found": false,
+    "toast": "未找到「2024-01-01」"
+   },
+   {
+    "q": "45292",
+    "found": true,
+    "toast": null
+   },
+   {
+    "q": "1,234,567.50",
+    "found": false,
+    "toast": "未找到「1,234,567.50」"
+   }
+  ]
+ },
+ "Q12_date_extract_on_plain_amounts": {
+  "result": {
+   "written": 3,
+   "targetCol": 1,
+   "mode": "year",
+   "position": "right"
+  },
+  "error": null,
+  "newColumn": {
+   "B2": "2023",
+   "B3": "1968",
+   "B4": "1982"
+  },
+  "sourceIs": "一列普通金额"
+ },
+ "Q13_pages_leak_across_same_named_workbook": {
+  "pagesInOldDoc": [
+   "旧文档里的页面"
+  ],
+  "pagesSeenByNewSameNamedDoc": [
+   "旧文档里的页面"
+  ]
+ },
+ "Q14_sort_corrupts_unquoted_sheet_refs": {
+  "beforeSort": {
+   "B2": "=Q1!A2*10",
+   "B2v": "#VALUE!",
+   "B3": "=Q1!A3*10",
+   "B3v": "#VALUE!"
+  },
+  "afterSort": {
+   "A2": "a",
+   "B2": "=#REF!!A2*10",
+   "B2v": "#VALUE!",
+   "B3": "=Q2!A3*10",
+   "B3v": "#NAME?"
+  },
+  "expectedAfterSort": {
+   "B2": "=Q1!A2*10",
+   "B2v": 10,
+   "B3": "=Q1!A3*10",
+   "B3v": 20
+  }
+ },
+ "Q15_same_sort_with_quoted_sheet_refs": {
+  "afterSort": {
+   "B2": "='数据表'!A2*10",
+   "B2v": "#VALUE!",
+   "B3": "='数据表'!A3*10",
+   "B3v": "#VALUE!"
+  },
+  "note": "对照组：表名带引号的写法"
+ },
+ "Q16_real_clipboard_copy_paste": {
+  "pasted": {
+   "A7": "1",
+   "A7formula": "",
+   "A7bold": false,
+   "A8": "10",
+   "A8formula": "",
+   "B8": "y"
+  },
+  "clipboardTextHead": "1\tx\n10\ty"
+ }
+}

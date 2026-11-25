@@ -1,0 +1,33 @@
+T01_describe               整轮   6s  任务耗时      43 ms  结果: {"sheet": "描述统计", "columns": 2, "range": "A1:L3"}
+T02_sql_query              整轮   6s  任务耗时      58 ms  结果: {"columns": ["类别", "n", "s"], "rows": [["k0", 1666, 1666], ["k1", 1667, 1667], ["k2", 1666, 1666]], "hasMore": false, "totalRows": 4999}
+T03_summary                整轮   6s  任务耗时      60 ms  结果: {"sheet": "汇总表", "rows": 6000, "rowKeys": 3, "colKeys": 0}
+T04_sort                   整轮   6s  任务耗时     113 ms  结果: {"sorted": true, "rows": 6000}
+T05_conditional_format     整轮   6s  任务耗时     118 ms  结果: {"applied": "highRed"}
+T06_filter_on              整轮   5s  任务耗时       8 ms  结果: {"filter": true, "range": "A1:B6001"}
+T07_freeze                 整轮   5s  任务耗时       3 ms  结果: {"frozenRows": 1, "frozenCols": 0}
+T08_format_style           整轮   7s  任务耗时      32 ms  结果: {"ok": true, "action": "style", "range": "A1:B6001", "undoable": false}
+T09_dedup_mark             整轮   6s  任务耗时     151 ms  结果: {"duplicates": 6000}
+T10_dedup_remove           整轮  14s  任务耗时    8261 ms  结果: {"removed": 5997, "rows": 6001}
+T11_group                  整轮   6s  ✗ {"exceptionId": 1, "text": "Uncaught (in promise) Error: 需要 range 或 st
+T12_chart                  整轮   6s  任务耗时      39 ms  结果: {"id": "new-mwu36mv7-kdnb", "title": "t", "kind": "bar", "sheet": "Sheet1", "range": "A1:B6001", "anchor": "D1"}
+T13_scroll_to              整轮   7s  任务耗时     308 ms  结果: {"sheet": "Sheet1", "row": 0, "col": 0, "visible": "A1:P25"}
+T14_find                   整轮   6s  任务耗时       6 ms  结果: "{\"query\":\"k1\",\"range\":\"A1:B6001\",\"scanned\":400,\"hits\":[{\"cell\":\"A2\",\"value\":\"k1\"},{\"cell\":\"A5\",\"value\":\"k1\"},{\"cell\":\"
+T15_formula_evaluate       整轮   6s  任务耗时      68 ms  结果: {"formula": "=SUM(B2:B6001)", "cell": "A6003", "value": 6000, "display": "6000"}
+T16_text2num               整轮   6s  任务耗时       2 ms  结果: {"changed": 0, "message": "没有可转换的文本数字"}
+T17_beautify               整轮   7s  任务耗时      19 ms  结果: {"ok": true, "action": "beautify"}
+T18_formula_write          整轮   6s  任务耗时      53 ms  结果: {"written": 6000, "formula": "=B2*2"}
+T11_group                      整轮   6s  任务耗时       1 ms  结果: {"id": "g-mwu3a9j4", "kind": "row", "start": 1, "count": 2000, "label": "第 2-2001 行"}
+T19_fe_sum_whole_column        整轮   6s  任务耗时      67 ms  结果: {"formula": "=SUM(B:B)", "cell": "A6003", "value": 6000, "display": "6000"}
+T20_fe_counta_whole_column     整轮   5s  任务耗时      66 ms  结果: {"formula": "=COUNTA(A:A)", "cell": "A6003", "value": 0, "display": "0"}
+T21_fe_countif_whole_column    整轮   6s  任务耗时      67 ms  结果: {"formula": "=COUNTIF(A:A,\"k1\")", "cell": "A6003", "value": 0, "display": "0"}
+T22_fe_sumif_whole_column      整轮   6s  任务耗时      67 ms  结果: {"formula": "=SUMIF(A:A,\"k0\",B:B)", "cell": "A6003", "value": 0, "display": "0"}
+T23_fw_sumif_whole_column      整轮   7s  任务耗时       6 ms  结果: {"written": 1, "formula": "=SUMIF(A:A,\"k0\",B:B)"}
+T24_fe_sumif_bounded           整轮   6s  任务耗时      70 ms  结果: {"formula": "=SUMIF(A2:A6001,\"k0\",B2:B6001)", "cell": "A6003", "value": 2000, "display": "2000"}
+T12_chart                        整轮   9s  任务耗时      55 ms  之后 3 秒内最长停顿 222 ms  结果: {"id": "new-mwu3f97g-u4ag", "title": "t", "kind": "bar", "sheet": "Sheet1", "range": "A1:B6001", "anchor": "D1"}
+T25_screenshot_viewport          整轮   9s  任务耗时      11 ms  之后 3 秒内最长停顿 2 ms  结果: "{\"image\":\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiA
+T26_screenshot_chart             整轮  10s  任务耗时     615 ms  之后 3 秒内最长停顿 3 ms  结果: "{\"image\":\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiA
+T27_format_style_whole_columns   整轮   6s  ✗ {"exceptionId": 1, "text": "Uncaught (in promise) Error: 区域格式不对：A:B（示例
+T28_resize_all_columns           整轮   9s  任务耗时      37 ms  之后 3 秒内最长停顿 5 ms  结果: {"target": "col", "from": 0, "to": 25, "count": 26, "size": 8, "ms": 33}
+T29_insert_rows                  整轮   9s  任务耗时      50 ms  之后 3 秒内最长停顿 5 ms  结果: {"action": "insert-rows", "index": 1, "count": 2000}
+T10_dedup_remove                 整轮  18s  任务耗时    8492 ms  之后 3 秒内最长停顿 82 ms  结果: {"removed": 5997, "rows": 6001}
+T18_formula_write                整轮  10s  任务耗时      37 ms  之后 3 秒内最长停顿 23 ms  结果: {"written": 6000, "formula": "=B2*2"}

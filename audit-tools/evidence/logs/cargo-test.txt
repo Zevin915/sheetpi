@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.82s
+     Running unittests src/lib.rs (target/debug/build/sheetx/49baefb125f9bdc1/out/sheetx_lib-49baefb125f9bdc1)
+
+running 7 tests
+test native::tests::native_1m_benchmark ... ignored, 手动大数据基准：cargo test native_1m -- --ignored --nocapture
+test sparse::tests::sparse_external ... ignored, 手动：SHEETX_SPARSE_FILE=/path/to.xlsx cargo test sparse_external -- --ignored --nocapture
+test native::tests::native_rejects_writes_and_multi_statements ... ok
+test sparse::tests::sparse_reads_header_and_first_rows ... ok
+test native::tests::native_summary_groups_full_data ... ok
+test native::tests::native_xlsx_parse_and_duckdb_query ... ok
+test sparse::tests::sparse_patch_preserves_other_rows ... ok
+
+test result: ok. 5 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 3.46s
+
+     Running unittests src/main.rs (target/debug/build/sheetx/7344ca46c6ec1832/out/sheetx-7344ca46c6ec1832)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sheetx_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0

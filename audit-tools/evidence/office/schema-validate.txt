@@ -1,0 +1,32 @@
+
+T1_SheetX新建图表.xlsx: 10 个部件受检，5 个合规，5 个不合规
+  ❌ xl/charts/chart1.xml（图表部件）
+       xl_charts_chart1.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart1.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+       xl_charts_chart1.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+  ❌ xl/charts/chart2.xml（图表部件）
+       xl_charts_chart2.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart2.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+       xl_charts_chart2.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+  ❌ xl/charts/chart3.xml（图表部件）
+       xl_charts_chart3.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart3.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart3.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+       xl_charts_chart3.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+  ❌ xl/charts/chart4.xml（图表部件）
+       xl_charts_chart4.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is ( {http://schemas.openxmlformats.org/drawingml/20
+  ❌ xl/charts/chart5.xml（图表部件）
+       xl_charts_chart5.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart5.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+       xl_charts_chart5.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+
+T5_非法颜色值.xlsx: 4 个部件受检，3 个合规，1 个不合规
+  ❌ xl/styles.xml（电子表格主架构）
+       xl_styles.xml:2: element color: Schemas validity error : Element '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}color', attribute 'rgb': 'FFlight blue' is not a valid value of the atomic type '{http://schemas.openxmlf
+       xl_styles.xml:2: element fgColor: Schemas validity error : Element '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}fgColor', attribute 'rgb': 'FFred' is not a valid value of the atomic type '{http://schemas.openxmlform
+
+Typical.xlsx: 6 个部件受检，6 个合规，0 个不合规
+
+charts.xlsx: 7 个部件受检，7 个合规，0 个不合规
+
+汇总：4 个文件，2 个全部合规，2 个存在不合规部件

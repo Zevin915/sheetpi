@@ -1,0 +1,132 @@
+{
+ "chartCreated": {
+  "id": "new-mwu43sv7-107h",
+  "title": "各月收入",
+  "kind": "bar",
+  "sheet": "Sheet1",
+  "range": "A1:C5",
+  "anchor": "E1"
+ },
+ "chartOverlayCanvasCount": 0,
+ "canvases": [
+  {
+   "insideUniver": true,
+   "parentClass": "univer-relative univer-size-full",
+   "width": 0,
+   "height": 0,
+   "cssWidth": 0,
+   "cssHeight": 0,
+   "insideChartOverlay": false
+  },
+  {
+   "insideUniver": true,
+   "parentClass": "univer-relative univer-overflow-hidden dark:!univer-bg-gray-900",
+   "width": 1440,
+   "height": 599,
+   "cssWidth": 1440,
+   "cssHeight": 599,
+   "insideChartOverlay": false
+  },
+  {
+   "insideUniver": false,
+   "parentClass": "",
+   "width": 718,
+   "height": 418,
+   "cssWidth": 718,
+   "cssHeight": 418,
+   "insideChartOverlay": false
+  }
+ ],
+ "chartLikeClasses": [
+  "chart-layer",
+  "chart-scroll",
+  "chart-box",
+  "chart-box-inner",
+  "chart-edit",
+  "chart-del",
+  "chart-move"
+ ],
+ "shotChart": {
+  "requested": "chart",
+  "actual": "viewport",
+  "note": "当前没有图表，已改截表格视口；需要看图表请先创建。",
+  "width": 1280,
+  "height": 532
+ },
+ "shotViewport": {
+  "requested": "viewport",
+  "actual": "viewport",
+  "note": null,
+  "width": 1280,
+  "height": 532
+ },
+ "pickedUniverCanvas": {
+  "width": 1440,
+  "height": 599
+ },
+ "pickedCanvasAlphaSamples": [
+  {
+   "x": 5,
+   "y": 5,
+   "rgba": [
+    249,
+    250,
+    251,
+    255
+   ]
+  },
+  {
+   "x": 40,
+   "y": 12,
+   "rgba": [
+    249,
+    250,
+    251,
+    255
+   ]
+  },
+  {
+   "x": 120,
+   "y": 60,
+   "rgba": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "x": 300,
+   "y": 120,
+   "rgba": [
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "x": 600,
+   "y": 300,
+   "rgba": [
+    0,
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "sampledOpaqueRatio": 0.1384,
+ "savedImages": {
+  "chart_target": {
+   "file": "/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/probe_screenshot/chart_target.jpg",
+   "bytes": 59711,
+   "dataUrlHead": "data:image/jpeg;base64"
+  },
+  "viewport": {
+   "file": "/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/probe_screenshot/viewport.jpg",
+   "bytes": 59711,
+   "dataUrlHead": "data:image/jpeg;base64"
+  }
+ }
+}

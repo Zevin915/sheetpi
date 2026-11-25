@@ -1,0 +1,8 @@
+[   4.2s] 页面日志：%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+[   5.4s] 开始：剧本 S14_bullet_list_40（伪造响应 多轮）
+[   7.4s] 页面日志：[fake] 第 0 次响应已发完，共 104 段
+[   8.3s] 场景正常结束：{"ms": 1258, "modelRequests": 1, "events": [], "lastAssistantChars": 478, "lastAssistantHead": "结果：第 0 项：数值 0第 1 项：数值 3第 2 项：数值 6第 3 项：数值 9第 4 项：数值 12第 5 项：数值 15第 6 项：数值 18第 7 项：数值 21第 8 项：数值 24第 9 项：数值 27第 10 项：数值 30第 11 项：数值 33第 12 项：数值 36第 13 项：数值 39第 1", "toolNames": [], "error": null}
+[  11.0s] ◆ 第 1 次暂停成功（原因 other），调用栈 1 帧，最上面 22 帧：
+[  11.0s]      #0 (匿名)  :35482:23
+[  11.3s] 结论：completed｜峰值 内存 1MB、1.03 核
+[  11.3s] 监视连接结束：WebSocketConnectionClosedException Connection to remote host was lost.

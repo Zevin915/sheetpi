@@ -1,0 +1,26 @@
+
+T1_SheetX新建图表.xlsx: 10 个部件受检，5 个合规，5 个不合规
+  ❌ xl/charts/chart1.xml（图表部件）
+       xl_charts_chart1.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart1.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+       xl_charts_chart1.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+  ❌ xl/charts/chart2.xml（图表部件）
+       xl_charts_chart2.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart2.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+       xl_charts_chart2.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+  ❌ xl/charts/chart3.xml（图表部件）
+       xl_charts_chart3.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart3.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart3.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+       xl_charts_chart3.xml:1: element title: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}title': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawing
+  ❌ xl/charts/chart4.xml（图表部件）
+       xl_charts_chart4.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is ( {http://schemas.openxmlformats.org/drawingml/20
+  ❌ xl/charts/chart5.xml（图表部件）
+       xl_charts_chart5.xml:1: element marker: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}marker': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawi
+       xl_charts_chart5.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+       xl_charts_chart5.xml:1: element txPr: Schemas validity error : Element '{http://schemas.openxmlformats.org/drawingml/2006/chart}txPr': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/drawingml
+  ✅ xl/drawings/drawing1.xml（绘图部件）
+  ✅ xl/sharedStrings.xml（电子表格主架构）
+  ✅ xl/styles.xml（电子表格主架构）
+  ✅ xl/workbook.xml（电子表格主架构）
+  ✅ xl/worksheets/sheet1.xml（电子表格主架构）

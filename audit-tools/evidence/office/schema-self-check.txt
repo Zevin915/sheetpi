@@ -1,0 +1,27 @@
+自检：仓库自带样例由 openpyxl 生成，应全部合规（否则说明校验环境有问题，后面的结论不可信）
+
+charts-image.xlsx: 5 个部件受检，5 个合规，0 个不合规
+  ✅ xl/charts/chart1.xml（图表部件）
+  ✅ xl/drawings/drawing1.xml（绘图部件）
+  ✅ xl/styles.xml（电子表格主架构）
+  ✅ xl/workbook.xml（电子表格主架构）
+  ✅ xl/worksheets/sheet1.xml（电子表格主架构）
+
+charts.xlsx: 7 个部件受检，7 个合规，0 个不合规
+  ✅ xl/charts/chart1.xml（图表部件）
+  ✅ xl/charts/chart2.xml（图表部件）
+  ✅ xl/charts/chart3.xml（图表部件）
+  ✅ xl/drawings/drawing1.xml（绘图部件）
+  ✅ xl/styles.xml（电子表格主架构）
+  ✅ xl/workbook.xml（电子表格主架构）
+  ✅ xl/worksheets/sheet1.xml（电子表格主架构）
+
+chartsheet.xlsx: 6 个部件受检，6 个合规，0 个不合规
+  ✅ xl/charts/chart1.xml（图表部件）
+  ✅ xl/chartsheets/sheet1.xml（电子表格主架构）
+  ✅ xl/drawings/drawing1.xml（绘图部件）
+  ✅ xl/styles.xml（电子表格主架构）
+  ✅ xl/workbook.xml（电子表格主架构）
+  ✅ xl/worksheets/sheet1.xml（电子表格主架构）
+
+自检结果： 校验器工作正常

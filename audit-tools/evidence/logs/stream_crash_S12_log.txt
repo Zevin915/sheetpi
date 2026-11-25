@@ -1,0 +1,47 @@
+[   4.5s] 页面日志：%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+[   5.7s] 开始：剧本 S12_table_one_row（伪造响应 多轮）
+[   8.1s] （进程）pid 73101 内存 1MB 2.1 核
+[  10.8s] （进程）pid 73101 内存 3MB 4.9 核
+[  11.4s] ◆ 第 1 次暂停成功（原因 other），调用栈 12 帧，最上面 22 帧：
+[  11.4s]      #0 Markdown  :126:2
+[  11.4s]      #1 react_stack_bottom_frame  :14140:12
+[  11.4s]      #2 renderWithHooks  :4398:19
+[  11.4s]      #3 updateFunctionComponent  :5773:16
+[  11.4s]      #4 beginWork  :6389:20
+[  11.4s]      #5 runWithFiberInDEV  :942:66
+[  11.4s]      #6 performUnitOfWork  :9146:92
+[  11.4s]      #7 workLoopSync  :9042:37
+[  11.4s]      #8 renderRootSync  :9026:6
+[  11.4s]      #9 performWorkOnRoot  :8676:181
+[  11.4s]      #10 performWorkOnRootViaSchedulerTask  :9832:4
+[  11.4s]      #11 performWorkUntilDeadline  :36:38
+[  13.0s] （进程）pid 73101 内存 4MB 6.9 核
+[  14.2s] （进程）pid 73101 内存 4MB 5.9 核
+[  14.7s] （进程）pid 73101 内存 5MB 3.3 核
+[  15.3s] （进程）pid 73101 内存 5MB 6.8 核
+[  15.4s] ◆ 第 2 次暂停成功（原因 other），调用栈 12 帧，最上面 22 帧：
+[  15.4s]      #0 Markdown  :126:2
+[  15.4s]      #1 react_stack_bottom_frame  :14140:12
+[  15.4s]      #2 renderWithHooks  :4398:19
+[  15.4s]      #3 updateFunctionComponent  :5773:16
+[  15.4s]      #4 beginWork  :6389:20
+[  15.4s]      #5 runWithFiberInDEV  :942:66
+[  15.4s]      #6 performUnitOfWork  :9146:92
+[  15.4s]      #7 workLoopSync  :9042:37
+[  15.4s]      #8 renderRootSync  :9026:6
+[  15.4s]      #9 performWorkOnRoot  :8676:181
+[  15.4s]      #10 performWorkOnRootViaSchedulerTask  :9832:4
+[  15.4s]      #11 performWorkUntilDeadline  :36:38
+[  15.9s] （进程）pid 73101 内存 5MB 2.3 核
+[  17.0s] （进程）pid 73101 内存 5MB 3.3 核
+[  17.5s] （进程）pid 73101 内存 5MB 7.5 核
+[  18.1s] （进程）pid 73101 内存 5MB 7.3 核
+[  18.7s] （进程）pid 73101 内存 5MB 7.1 核
+[  19.1s] ★★★★ 浏览器报告：页面已崩溃
+[  19.2s] ★★ 页面侧进程消失 [73101, 73124]
+[  27.4s] 暂停请求无回音（WebSocketTimeoutException）
+[  31.2s] ★★ 页面侧进程消失 [73103, 73104, 73105]
+[ 109.1s] 场景没有返回：WebSocketTimeoutException: Connection timed out｜伪造响应已发段数（页面外统计不到时为 0）：0
+[ 127.1s] 崩溃后重开检查没做成：WebSocketTimeoutException Connection timed out
+[ 127.1s] 结论：crashed｜峰值 内存 5MB、7.55 核
+[ 127.2s] 监视连接结束：WebSocketConnectionClosedException Connection to remote host was lost.

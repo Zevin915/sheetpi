@@ -1,0 +1,38 @@
+### R01_initial_tab_keyboard_then_close (3.4s)
+{
+ "statusTextBeforeClose": "未保存",
+ "dirtyBeforeClose": true,
+ "confirms": 0,
+ "stillOpen": false,
+ "tabsAfter": [
+  "工作簿1.xlsx"
+ ]
+}
+
+### R02_mark_duplicates_debug (2.3s)
+{
+ "keysSameExpression": [
+  "abc",
+  "abc",
+  "xy",
+  "xy"
+ ],
+ "rawFirstCell": "ab",
+ "selAtClick": {
+  "count": 0,
+  "first": null
+ },
+ "toast": "已标记 2 个重复项",
+ "bgColA": [
+  null,
+  null,
+  "rgb(255, 214, 102)",
+  "rgb(255, 214, 102)"
+ ],
+ "expectedIfJoinNoSeparator": "row2(ab|c) 与 row3(a|bc) 会撞键 → 4 行全部标黄；正确行为：只有 row3/row4（x|y）标黄"
+}
+
+### R03_permission_model_matrix PROBE_ERROR: Connection timed out
+
+### R04_sort_unquoted_sheet_ref_numeric PROBE_ERROR: Connection timed out
+

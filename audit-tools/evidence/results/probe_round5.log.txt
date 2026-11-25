@@ -1,0 +1,83 @@
+### T01_status_bar_two_sums (3.1s)
+{
+ "nativeStatSpans": [
+  {
+   "text": "求和: 2273-08-30",
+   "children": 1,
+   "display": "flex",
+   "hiddenBySheetX": null
+  },
+  {
+   "text": "求和: 2273-08-30",
+   "children": 0,
+   "display": "block",
+   "hiddenBySheetX": null
+  }
+ ],
+ "pillText": "Σ 600.00 元",
+ "pillClass": "footer-sum in-zoom",
+ "pillParentKind": "缩放区",
+ "pillParentText": "Σ 600.00 元",
+ "footerText": "Sheet1求和: 2273-08-30Σ 600.00 元"
+}
+
+### T02_chart_wizard_header_detection_with_date_column (5.4s)
+{
+ "含日期(数值)列的表": {
+  "rangeText": "A1:C3",
+  "fieldChips": [
+   "区域 [选中]",
+   "日期",
+   "销售额",
+   "区域",
+   "日期",
+   "销售额 [选中]"
+  ]
+ },
+ "不含日期列的表（对照）": {
+  "rangeText": "A1:C3",
+  "fieldChips": [
+   "区域 [选中]",
+   "省份",
+   "销售额",
+   "区域",
+   "省份",
+   "销售额 [选中]"
+  ]
+ },
+ "note": "表头行应被识别为表头：字段名应为 区域/日期/销售额，而不是把第一行数据当成字段名"
+}
+
+### T03_sort_sheet_named_like_cell_ref (9.5s)
+{
+ "表名Q1": {
+  "beforeSort": {
+   "C2": "=Q1!B2*10",
+   "C2v": "200",
+   "C3": "=Q1!B3*10",
+   "C3v": "100"
+  },
+  "afterSort": {
+   "A2": "b",
+   "A3": "a",
+   "C2": "=Q1!B2*10",
+   "C2v": "200",
+   "C3": "=Q1!B3*10",
+   "C3v": "100"
+  },
+  "期望": "A2=b,C2=200；A3=a,C3=100"
+ },
+ "对照_表名一季度": {
+  "afterSort": {
+   "A2": "b",
+   "C2": "='一季度'!B2*10",
+   "C2v": "200",
+   "C3": "='一季度'!B3*10",
+   "C3v": "100"
+  },
+  "期望": "A2=b,C2=200；A3=a,C3=100"
+ }
+}
+
+### T04_dark_theme_shots PROBE_ERROR: name 'js' is not defined
+

@@ -1,0 +1,43 @@
+a) shiftFormula：未加引号的工作表名
+  shift(1,0)  =Q1!A1  =>  =Q2!A2
+  shift(1,0)  =SUM(Q1!A1:A10)+Q2!B2  =>  =SUM(Q2!A2:A11)+Q3!B3
+  shift(1,0)  =v1!A1+v2!A1  =>  =V2!A2+V3!A2
+  shift(1,0)  ='Q1'!A1+'Q2'!B2  =>  ='Q1'!A2+'Q2'!B3
+  shift(1,0)  =Sheet1!A1  =>  =Sheet1!A2
+  shift(2,1)  =SUM(A1:A3)+$B$2+'数据源'!C3  =>  =SUM(B3:B5)+$B$2+'数据源'!D5
+  shift(-1,0)  =IF(A1>0,"A1 is ok",B$2)  =>  =IF(#REF!>0,"A1 is ok",B$2)
+  shift(-1,0)  =A1+A2+A3  =>  =#REF!+A1+A2
+判定：前 3 行表名被改（Q1→Q2、v1→V2）即为缺陷；带引号 / Sheet1 应保持不变。
+b) snapshotToCsv：带格式单元格的输出
+  ﻿日期,比例,金额
+  45292,0.125,1234567.891
+判定：Excel 自己导出 CSV 写的是显示值（2024-01-01 / 12.50% / 1,234,567.89）。
+c) csvCellToNumber / normalizeNumericText 边界
+  csvCellToNumber("1e5") => null
+  csvCellToNumber("-5") => -5
+  csvCellToNumber("0") => 0
+  csvCellToNumber("-0") => -0
+  csvCellToNumber("1.") => null
+  csvCellToNumber(".5") => null
+  csvCellToNumber("1.0") => 1
+  csvCellToNumber("01") => null
+  csvCellToNumber("1,234") => 1234
+  csvCellToNumber("12345678901") => null
+  csvCellToNumber("1234567890") => 1234567890
+  csvCellToNumber("3.14159265358979323846") => null
+  csvCellToNumber("-1,234.50") => -1234.5
+  csvCellToNumber("+5") => null
+  csvCellToNumber("1 234") => null
+  csvCellToNumber("１２３") => null
+  normalizeNumericText("(123)") => null
+  normalizeNumericText("+123") => null
+  normalizeNumericText("＋123") => null
+  normalizeNumericText("１２３") => {"value":123,"percent":false}
+  normalizeNumericText("1 234") => {"value":1234,"percent":false}
+  normalizeNumericText("HK$1,234") => null
+  normalizeNumericText("1,234") => {"value":1234,"percent":false}
+  normalizeNumericText("12.5%") => {"value":0.125,"percent":true}
+  normalizeNumericText("￥ 99") => {"value":99,"percent":false}
+  normalizeNumericText("-") => null
+  normalizeNumericText("0.1e3") => {"value":100,"percent":false}
+  normalizeNumericText("１，２３４") => {"value":1234,"percent":false}

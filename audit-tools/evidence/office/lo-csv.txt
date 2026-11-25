@@ -1,0 +1,19 @@
+convert /Users/hz/project/xlsx/sheetx/audit-tools/.work/office/in/T2_dates_原始文件.xlsx as a Calc document -> /Users/hz/project/xlsx/sheetx/audit-tools/.work/office/lo-out/T2_dates_原始文件.csv using filter : Text - txt - csv (StarCalc)
+convert /Users/hz/project/xlsx/sheetx/audit-tools/.work/office/in/T2_dates_经SheetX打开再保存.xlsx as a Calc document -> /Users/hz/project/xlsx/sheetx/audit-tools/.work/office/lo-out/T2_dates_经SheetX打开再保存.csv using filter : Text - txt - csv (StarCalc)
+convert /Users/hz/project/xlsx/sheetx/audit-tools/.work/office/in/T1_SheetX新建图表.xlsx as a Calc document -> /Users/hz/project/xlsx/sheetx/audit-tools/.work/office/lo-out/T1_SheetX新建图表.csv using filter : Text - txt - csv (StarCalc)
+--- T2_dates_原始文件.csv ---
+2024-01-01
+2024-01-01 13:30:00
+2024-01-01 21:00:00
+
+--- T2_dates_经SheetX打开再保存.csv ---
+2024-01-01 07:59:59
+2024-01-01 21:30:00
+2024-01-02 05:00:00
+
+--- T1_SheetX新建图表.csv ---
+月份,收入,增长率
+1月,100,5
+2月,120,8
+3月,90,6
+

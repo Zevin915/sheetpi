@@ -1,0 +1,391 @@
+{
+ "T01_describe": {
+  "task": "describe",
+  "rows": 6000,
+  "ms": 43,
+  "result": {
+   "sheet": "描述统计",
+   "columns": 2,
+   "range": "A1:L3"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "_error": "读不出 audit-tools/.work/out/big_table/T29_insert_rows.log/results.json: [Errno 20] Not a directory: 'audit-tools/.work/out/big_table/T29_insert_rows.log/results.json'",
+ "T02_sql_query": {
+  "task": "sql-query",
+  "rows": 6000,
+  "ms": 58,
+  "result": {
+   "columns": [
+    "类别",
+    "n",
+    "s"
+   ],
+   "rows": [
+    [
+     "k0",
+     1666,
+     1666
+    ],
+    [
+     "k1",
+     1667,
+     1667
+    ],
+    [
+     "k2",
+     1666,
+     1666
+    ]
+   ],
+   "hasMore": false,
+   "totalRows": 4999
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T03_summary": {
+  "task": "summary",
+  "rows": 6000,
+  "ms": 60,
+  "result": {
+   "sheet": "汇总表",
+   "rows": 6000,
+   "rowKeys": 3,
+   "colKeys": 0
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T04_sort": {
+  "task": "sort",
+  "rows": 6000,
+  "ms": 113,
+  "result": {
+   "sorted": true,
+   "rows": 6000
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T05_conditional_format": {
+  "task": "conditional-format",
+  "rows": 6000,
+  "ms": 118,
+  "result": {
+   "applied": "highRed"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T06_filter_on": {
+  "task": "filter-on",
+  "rows": 6000,
+  "ms": 8,
+  "result": {
+   "filter": true,
+   "range": "A1:B6001"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T07_freeze": {
+  "task": "freeze",
+  "rows": 6000,
+  "ms": 3,
+  "result": {
+   "frozenRows": 1,
+   "frozenCols": 0
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T08_format_style": {
+  "task": "format-style",
+  "rows": 6000,
+  "ms": 32,
+  "result": {
+   "ok": true,
+   "action": "style",
+   "range": "A1:B6001",
+   "undoable": false
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T09_dedup_mark": {
+  "task": "dedup",
+  "rows": 6000,
+  "ms": 151,
+  "result": {
+   "duplicates": 6000
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T10_dedup_remove": {
+  "task": "T10_dedup_remove",
+  "rows": 6000,
+  "ms": 8492,
+  "maxStallAfterMs": 82,
+  "result": {
+   "removed": 5997,
+   "rows": 6001
+  },
+  "after": {
+   "lastRow": 3
+  }
+ },
+ "T11_group": {
+  "task": "group",
+  "rows": 6000,
+  "ms": 1,
+  "result": {
+   "id": "g-mwu3a9j4",
+   "kind": "row",
+   "start": 1,
+   "count": 2000,
+   "label": "第 2-2001 行"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T12_chart": {
+  "task": "T12_chart",
+  "rows": 6000,
+  "ms": 55,
+  "maxStallAfterMs": 222,
+  "result": {
+   "id": "new-mwu3f97g-u4ag",
+   "title": "t",
+   "kind": "bar",
+   "sheet": "Sheet1",
+   "range": "A1:B6001",
+   "anchor": "D1"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T13_scroll_to": {
+  "task": "scroll-to",
+  "rows": 6000,
+  "ms": 308,
+  "result": {
+   "sheet": "Sheet1",
+   "row": 0,
+   "col": 0,
+   "visible": "A1:P25"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T14_find": {
+  "task": "find",
+  "rows": 6000,
+  "ms": 6,
+  "result": "{\"query\":\"k1\",\"range\":\"A1:B6001\",\"scanned\":400,\"hits\":[{\"cell\":\"A2\",\"value\":\"k1\"},{\"cell\":\"A5\",\"value\":\"k1\"},{\"cell\":\"A8\",\"value\":\"k1\"},{\"cell\":\"A11\",\"value\":\"k1\"},{\"cell\":\"A14\",\"value\":\"k1\"},{\"cell\":\"A17\",\"value\":\"k1\"},{\"cell\":\"A20\",\"value\":\"k1\"},{\"cell\":\"A23\",\"value\":\"k1\"},{\"cell\":\"A26\",\"value\":\"k1\"},{\"cell\":\"A29\",\"value\":\"k1\"},{\"cell\":\"A32\",\"value\":\"k1\"},{\"cell\":\"A35\",\"value\":\"k1\"},{\"cell\":\"A38\",\"value\":\"k1\"},{\"cell\":\"A41\",\"value\":\"k1\"},{\"cell\":\"A44\",\"value\":\"k1\"},{\"cell\":\"A47\",\"value\":\"k1\"},…（共 1487 字符）",
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T15_formula_evaluate": {
+  "task": "formula-evaluate",
+  "rows": 6000,
+  "ms": 68,
+  "result": {
+   "formula": "=SUM(B2:B6001)",
+   "cell": "A6003",
+   "value": 6000,
+   "display": "6000"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T16_text2num": {
+  "task": "text2num",
+  "rows": 6000,
+  "ms": 2,
+  "result": {
+   "changed": 0,
+   "message": "没有可转换的文本数字"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T17_beautify": {
+  "task": "beautify",
+  "rows": 6000,
+  "ms": 19,
+  "result": {
+   "ok": true,
+   "action": "beautify"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T18_formula_write": {
+  "task": "T18_formula_write",
+  "rows": 6000,
+  "ms": 37,
+  "maxStallAfterMs": 23,
+  "result": {
+   "written": 6000,
+   "formula": "=B2*2"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T19_fe_sum_whole_column": {
+  "task": "formula-evaluate",
+  "rows": 6000,
+  "ms": 67,
+  "result": {
+   "formula": "=SUM(B:B)",
+   "cell": "A6003",
+   "value": 6000,
+   "display": "6000"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T20_fe_counta_whole_column": {
+  "task": "formula-evaluate",
+  "rows": 6000,
+  "ms": 66,
+  "result": {
+   "formula": "=COUNTA(A:A)",
+   "cell": "A6003",
+   "value": 0,
+   "display": "0"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T21_fe_countif_whole_column": {
+  "task": "formula-evaluate",
+  "rows": 6000,
+  "ms": 67,
+  "result": {
+   "formula": "=COUNTIF(A:A,\"k1\")",
+   "cell": "A6003",
+   "value": 0,
+   "display": "0"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T22_fe_sumif_whole_column": {
+  "task": "formula-evaluate",
+  "rows": 6000,
+  "ms": 67,
+  "result": {
+   "formula": "=SUMIF(A:A,\"k0\",B:B)",
+   "cell": "A6003",
+   "value": 0,
+   "display": "0"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T23_fw_sumif_whole_column": {
+  "task": "formula-write",
+  "rows": 6000,
+  "ms": 6,
+  "result": {
+   "written": 1,
+   "formula": "=SUMIF(A:A,\"k0\",B:B)"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T24_fe_sumif_bounded": {
+  "task": "formula-evaluate",
+  "rows": 6000,
+  "ms": 70,
+  "result": {
+   "formula": "=SUMIF(A2:A6001,\"k0\",B2:B6001)",
+   "cell": "A6003",
+   "value": 2000,
+   "display": "2000"
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T25_screenshot_viewport": {
+  "task": "T25_screenshot_viewport",
+  "rows": 6000,
+  "ms": 11,
+  "maxStallAfterMs": 2,
+  "result": "（截图工具返回的图片数据，已省略；见 evidence/screenshots/ai_screenshot_viewport.jpg）",
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T26_screenshot_chart": {
+  "task": "T26_screenshot_chart",
+  "rows": 6000,
+  "ms": 615,
+  "maxStallAfterMs": 3,
+  "result": "（截图工具返回的图片数据，已省略；见 evidence/screenshots/ai_screenshot_viewport.jpg）",
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T27_format_style_whole_columns": {
+  "PROBE_ERROR": "{\"exceptionId\": 1, \"text\": \"Uncaught (in promise) Error: 区域格式不对：A:B（示例 A1:H1）\", \"lineNumber\": 0, \"columnNumber\": 0, \"exception\": {\"type\": \"object\", \"subtype\": \"error\", \"className\": \"Error\", \"description\": \"Error: 区域格式不对：A:B（示例 A1:H1）\\n    at resolveTarget (http://localhost:5188/src/commands.ts:114:22)\\n    at runAgentTool (http://localhost:5188/src/App.tsx:7660:14)\\n    at Object.runTask [as current] (http://localhost:5188/src/App.tsx:9296:32)\\n    at Object.runTask (http://localhost:5188/src/App.tsx:6212:62)\\n    at <anonymous>:20:19\", \"objectId\": \"-5797876511731746514.2.1\"}}"
+ },
+ "T28_resize_all_columns": {
+  "task": "T28_resize_all_columns",
+  "rows": 6000,
+  "ms": 37,
+  "maxStallAfterMs": 5,
+  "result": {
+   "target": "col",
+   "from": 0,
+   "to": 25,
+   "count": 26,
+   "size": 8,
+   "ms": 33
+  },
+  "after": {
+   "lastRow": 6000
+  }
+ },
+ "T29_insert_rows": {
+  "task": "T29_insert_rows",
+  "rows": 6000,
+  "ms": 50,
+  "maxStallAfterMs": 5,
+  "result": {
+   "action": "insert-rows",
+   "index": 1,
+   "count": 2000
+  },
+  "after": {
+   "lastRow": 8000
+  }
+ }
+}

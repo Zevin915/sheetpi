@@ -1,0 +1,9 @@
+# pnpm tsx scripts/test-convert.ts   （2026-11-23 18:02:36）
+ok: 回读边框
+ok: 回读冻结
+ok: 回读合并 A5:B6
+完成：回环测试结束
+
+# pnpm tsx scripts/test-regressions.ts
+结果: 70 ok, 0 FAIL
+ok 行数: 70

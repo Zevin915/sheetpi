@@ -1,0 +1,43 @@
+页面卡死期间用调试器打断 3 次得到的调用栈（剧本 S1：40 行表格逐字显示）。行号是开发服务器转换后脚本的行号，不是源码行号。
+
+== paused_1.json（other）==
+  #0 Markdown  :310
+  #1 react_stack_bottom_frame  :14140
+  #2 renderWithHooks  :4398
+  #3 updateFunctionComponent  :5773
+  #4 beginWork  :6389
+  #5 runWithFiberInDEV  :942
+  #6 performUnitOfWork  :9146
+  #7 workLoopSync  :9042
+  #8 renderRootSync  :9026
+  #9 performWorkOnRoot  :8676
+  #10 performWorkOnRootViaSchedulerTask  :9832
+  #11 performWorkUntilDeadline  :36
+
+== paused_2.json（other）==
+  #0 Markdown  :126
+  #1 react_stack_bottom_frame  :14140
+  #2 renderWithHooks  :4398
+  #3 updateFunctionComponent  :5773
+  #4 beginWork  :6389
+  #5 runWithFiberInDEV  :942
+  #6 performUnitOfWork  :9146
+  #7 workLoopSync  :9042
+  #8 renderRootSync  :9026
+  #9 performWorkOnRoot  :8676
+  #10 performWorkOnRootViaSchedulerTask  :9832
+  #11 performWorkUntilDeadline  :36
+
+== paused_3.json（other）==
+  #0 Markdown  :310
+  #1 react_stack_bottom_frame  :14140
+  #2 renderWithHooks  :4398
+  #3 updateFunctionComponent  :5773
+  #4 beginWork  :6389
+  #5 runWithFiberInDEV  :942
+  #6 performUnitOfWork  :9146
+  #7 workLoopSync  :9042
+  #8 renderRootSync  :9026
+  #9 performWorkOnRoot  :8676
+  #10 performWorkOnRootViaSchedulerTask  :9832
+  #11 performWorkUntilDeadline  :36

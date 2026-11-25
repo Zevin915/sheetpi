@@ -1,0 +1,63 @@
+[   5.2s] 页面日志：%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+[   6.4s] 开始：剧本 S1_table_40_rows（伪造响应 多轮）
+[   9.5s] （进程）pid 72006 内存 2MB 2.8 核
+[  12.3s] （进程）pid 72006 内存 3MB 2.7 核
+[  12.6s] ◆ 第 1 次暂停成功（原因 other），调用栈 12 帧，最上面 22 帧：
+[  12.6s]      #0 Markdown  :310:11
+[  12.6s]      #1 react_stack_bottom_frame  :14140:12
+[  12.6s]      #2 renderWithHooks  :4398:19
+[  12.6s]      #3 updateFunctionComponent  :5773:16
+[  12.6s]      #4 beginWork  :6389:20
+[  12.6s]      #5 runWithFiberInDEV  :942:66
+[  12.6s]      #6 performUnitOfWork  :9146:92
+[  12.6s]      #7 workLoopSync  :9042:37
+[  12.6s]      #8 renderRootSync  :9026:6
+[  12.6s]      #9 performWorkOnRoot  :8676:181
+[  12.6s]      #10 performWorkOnRootViaSchedulerTask  :9832:4
+[  12.6s]      #11 performWorkUntilDeadline  :36:38
+[  12.9s] （进程）pid 72006 内存 3MB 5.5 核
+[  14.7s] （进程）pid 72006 内存 4MB 2.2 核
+[  15.3s] （进程）pid 72006 内存 4MB 7.8 核
+[  16.0s] （进程）pid 72006 内存 4MB 2.5 核
+[  16.5s] （进程）pid 72006 内存 4MB 7.7 核
+[  16.6s] ◆ 第 2 次暂停成功（原因 other），调用栈 12 帧，最上面 22 帧：
+[  16.6s]      #0 Markdown  :126:2
+[  16.6s]      #1 react_stack_bottom_frame  :14140:12
+[  16.6s]      #2 renderWithHooks  :4398:19
+[  16.6s]      #3 updateFunctionComponent  :5773:16
+[  16.6s]      #4 beginWork  :6389:20
+[  16.6s]      #5 runWithFiberInDEV  :942:66
+[  16.6s]      #6 performUnitOfWork  :9146:92
+[  16.6s]      #7 workLoopSync  :9042:37
+[  16.6s]      #8 renderRootSync  :9026:6
+[  16.6s]      #9 performWorkOnRoot  :8676:181
+[  16.6s]      #10 performWorkOnRootViaSchedulerTask  :9832:4
+[  16.6s]      #11 performWorkUntilDeadline  :36:38
+[  18.2s] （进程）pid 72006 内存 4MB 3.5 核
+[  18.8s] （进程）pid 72006 内存 4MB 6.6 核
+[  19.4s] （进程）pid 72006 内存 4MB 4.0 核
+[  19.9s] （进程）pid 72006 内存 4MB 2.0 核
+[  20.5s] （进程）pid 72006 内存 4MB 3.9 核
+[  20.5s] ★★ 页面侧进程消失 [72041]
+[  21.0s] ◆ 第 3 次暂停成功（原因 other），调用栈 12 帧，最上面 22 帧：
+[  21.0s]      #0 Markdown  :310:11
+[  21.0s]      #1 react_stack_bottom_frame  :14140:12
+[  21.0s]      #2 renderWithHooks  :4398:19
+[  21.0s]      #3 updateFunctionComponent  :5773:16
+[  21.0s]      #4 beginWork  :6389:20
+[  21.0s]      #5 runWithFiberInDEV  :942:66
+[  21.0s]      #6 performUnitOfWork  :9146:92
+[  21.0s]      #7 workLoopSync  :9042:37
+[  21.0s]      #8 renderRootSync  :9026:6
+[  21.0s]      #9 performWorkOnRoot  :8676:181
+[  21.0s]      #10 performWorkOnRootViaSchedulerTask  :9832:4
+[  21.0s]      #11 performWorkUntilDeadline  :36:38
+[  21.1s] （进程）pid 72006 内存 4MB 7.4 核
+[  21.7s] （进程）pid 72006 内存 4MB 7.0 核
+[  22.3s] ★★ 页面侧进程消失 [72006]
+[  22.3s] ★★★★ 浏览器报告：页面已崩溃
+[  31.4s] ★★ 页面侧进程消失 [72008, 72009, 72010]
+[  33.0s] 暂停请求无回音（WebSocketTimeoutException）
+[ 112.3s] 场景没有返回：WebSocketTimeoutException: Connection timed out｜伪造响应已发段数（页面外统计不到时为 0）：0
+[ 115.4s] 结论：crashed｜峰值 内存 4MB、7.76 核
+[ 115.4s] 监视连接结束：WebSocketConnectionClosedException Connection to remote host was lost.

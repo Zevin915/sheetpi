@@ -1,0 +1,93 @@
+{
+ "U01_sort_when_formula_column_is_inside_selection": {
+  "表名 Q1（排序前）": {
+   "A2": "b",
+   "C2": "=Q1!B2*10",
+   "C2v": "200",
+   "C3": "=Q1!B3*10",
+   "C3v": "100"
+  },
+  "表名 Q1（整表降序后）": {
+   "A2": "b",
+   "B2": "20",
+   "C2": "=Q1!B2*10",
+   "C2v": "200",
+   "A3": "a",
+   "C3": "=Q1!B3*10",
+   "C3v": "100"
+  },
+  "对照：表名“一季度”（整表降序后）": {
+   "A2": "b",
+   "C2": "='一季度'!B2*10",
+   "C2v": "200",
+   "A3": "a",
+   "C3": "='一季度'!B3*10",
+   "C3v": "100"
+  },
+  "期望": "A2=b/C2=200，A3=a/C3=100，公式引用仍是本行的 B2/B3"
+ },
+ "U02_ai_chart_params": {
+  "不传 valueCols（模型只给了范围和类型）": {
+   "ok": true,
+   "result": {
+    "id": "new-mwt1s0xu-xlyv",
+    "title": "不传 valueCols（模型只给了范围和类型）",
+    "kind": "bar",
+    "sheet": "Sheet1",
+    "range": "A1:C4",
+    "anchor": "E1"
+   }
+  },
+  "valueCols 传列名（任务目录说“字段用列名”）": {
+   "ok": false,
+   "error": "没有可用的数值系列（第一列作分类，其余作数值）"
+  },
+  "valueCols 传列字母": {
+   "ok": false,
+   "error": "没有可用的数值系列（第一列作分类，其余作数值）"
+  },
+  "valueCols 传 1 基序号 3": {
+   "ok": false,
+   "error": "没有可用的数值系列（第一列作分类，其余作数值）"
+  },
+  "valueCols 传 0 基相对序号 2（代码实际需要的）": {
+   "ok": true,
+   "result": {
+    "id": "new-mwt1s169-ne7n",
+    "title": "valueCols 传 0 基相对序号 2（代码实际需要的）",
+    "kind": "bar",
+    "sheet": "Sheet1",
+    "range": "A1:C4",
+    "anchor": "E1"
+   }
+  },
+  "kind=scatter": {
+   "ok": true,
+   "result": {
+    "id": "new-mwt1s1eo-wfw5",
+    "title": "kind=scatter",
+    "kind": "scatter",
+    "sheet": "Sheet1",
+    "range": "A1:C4",
+    "anchor": "E1"
+   }
+  },
+  "最后一张图的画布是否空白": {
+   "非白色像素数": 37180,
+   "尺寸": "718x418"
+  }
+ },
+ "U03_dark_theme_shots": {
+  "dark": {
+   "theme": "dark",
+   "containerBg": "rgb(22, 24, 28)",
+   "titlebarBg": "rgb(30, 33, 38)",
+   "chartBox": "rgb(30, 33, 38) | border rgba(255, 255, 255, 0.09)"
+  },
+  "spring": {
+   "theme": "spring",
+   "containerBg": "rgba(0, 0, 0, 0)",
+   "titlebarBg": "rgb(227, 241, 229)"
+  }
+ }
+}

@@ -1,0 +1,89 @@
+{
+ "S12_table_one_row": {
+  "script": "S12_table_one_row",
+  "connected": "已连接",
+  "outcome": "crashed",
+  "error": "WebSocketTimeoutException: Connection timed out",
+  "crashed": true,
+  "peak": {
+   "rssMB": 5,
+   "cores": 7.55
+  }
+ },
+ "S13_orphan_pipe_line_one_chunk": {
+  "script": "S13_orphan_pipe_line_one_chunk",
+  "connected": "已连接",
+  "outcome": "crashed",
+  "error": "WebSocketTimeoutException: Connection timed out",
+  "crashed": true,
+  "crashOnReload": false,
+  "sidebarOpened": true,
+  "crashOnSidebarOpen": false,
+  "peak": {
+   "rssMB": 5,
+   "cores": 7.39
+  }
+ },
+ "S14_bullet_list_40": {
+  "script": "S14_bullet_list_40",
+  "connected": "已连接",
+  "ms": 1258,
+  "modelRequests": 1,
+  "events": [],
+  "lastAssistantChars": 478,
+  "lastAssistantHead": "结果：第 0 项：数值 0第 1 项：数值 3第 2 项：数值 6第 3 项：数值 9第 4 项：数值 12第 5 项：数值 15第 6 项：数值 18第 7 项：数值 21第 8 项：数值 24第 9 项：数值 27第 10 项：数值 30第 11 项：数值 33第 12 项：数值 36第 13 项：数值 39第 1",
+  "toolNames": [],
+  "error": null,
+  "outcome": "completed",
+  "crashed": false,
+  "peak": {
+   "rssMB": 1,
+   "cores": 1.03
+  }
+ },
+ "S15_prose_1600": {
+  "script": "S15_prose_1600",
+  "connected": "已连接",
+  "ms": 2270,
+  "modelRequests": 1,
+  "events": [],
+  "lastAssistantChars": 900,
+  "lastAssistantHead": "结果说明：这一段是普通的文字说明，没有任何表格或特殊符号，用来对照。这一段是普通的文字说明，没有任何表格或特殊符号，用来对照。这一段是普通的文字说明，没有任何表格或特殊符号，用来对照。这一段是普通的文字说明，没有任何表格或特殊符号，用来对照。这一段是普通的文字说明，没有任何表格或特殊符号，用来对照。这一段是普通的文字说",
+  "toolNames": [],
+  "error": null,
+  "outcome": "completed",
+  "crashed": false,
+  "peak": {
+   "rssMB": 1,
+   "cores": 1.03
+  }
+ },
+ "S16_code_block": {
+  "script": "S16_code_block",
+  "connected": "已连接",
+  "ms": 1002,
+  "modelRequests": 1,
+  "events": [],
+  "lastAssistantChars": 50,
+  "lastAssistantHead": "示例代码：js复制function add(a, b) {\n  return a + b;\n}完成。",
+  "toolNames": [],
+  "error": null,
+  "outcome": "completed",
+  "crashed": false,
+  "peak": {
+   "rssMB": 1,
+   "cores": 1.04
+  }
+ },
+ "S1_table_40_rows": {
+  "script": "S1_table_40_rows",
+  "connected": "已连接",
+  "outcome": "crashed",
+  "error": "WebSocketTimeoutException: Connection timed out",
+  "crashed": true,
+  "peak": {
+   "rssMB": 4,
+   "cores": 7.76
+  }
+ }
+}

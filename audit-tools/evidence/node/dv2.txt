@@ -1,0 +1,16 @@
+— A1 有值 + 校验
+   源文件:    <dataValidations count="1"><dataValidation type="list" sqref="A1"></dataValidation></dataValidations>
+   SheetX 后: <dataValidations count="1"><dataValidation type="list" sqref="A1"></dataValidation></dataValidations>
+   结论: 保留
+— A1 有值；D5 空白格 + 校验（待填写的下拉）
+   源文件:    <dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="D5"></dataValidation></dataValidations>
+   SheetX 后: （无 <dataValidations>）
+   结论: 丢失
+— A1 有值；空白区域 B2:B4 + 校验（整列待填下拉）
+   源文件:    <dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="B2"></dataValidation></dataValidations>
+   SheetX 后: （无 <dataValidations>）
+   结论: 丢失
+— A1:B2 有值；空白格 C5 + 校验
+   源文件:    <dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="C5"></dataValidation></dataValidations>
+   SheetX 后: （无 <dataValidations>）
+   结论: 丢失

@@ -1,0 +1,430 @@
+### P1_date_in_univer (1.0s)
+{
+ "importRaw": {
+  "A1": 45292.33333333333,
+  "A2": 45292.89583333333,
+  "A3": 45293.20833333333
+ },
+ "display": {
+  "A1": "2024-01-01",
+  "A2": "2024-01-01 21:30",
+  "A3": "2024-01-02 05:00"
+ }
+}
+
+### P2_app_path_snapshot (1.1s)
+{
+ "saved": [
+  "importSnap",
+  "appSnap"
+ ],
+ "importKeys": [
+  "__definedNames",
+  "__groups",
+  "__images",
+  "__stats",
+  "appVersion",
+  "id",
+  "name",
+  "sheetOrder",
+  "sheets",
+  "styles"
+ ],
+ "appKeys": [
+  "__animations",
+  "__chartRaw",
+  "__charts",
+  "__chartsheets",
+  "__definedNames",
+  "__groups",
+  "__images",
+  "__pages",
+  "__searchLinks",
+  "__stats",
+  "__toc",
+  "appVersion",
+  "calculationSettings",
+  "id",
+  "locale",
+  "name",
+  "resources",
+  "sheetOrder",
+  "sheets",
+  "styles"
+ ]
+}
+
+### P3a_close_active_new_doc_with_content (1.4s)
+{
+ "before": 3,
+ "after": 4,
+ "dirtyBeforeClose": true,
+ "confirms": 1,
+ "stillOpen": true
+}
+
+### P3b_close_background_dirty_tab (2.3s)
+{
+ "aDirty": true,
+ "dirtyDotsWhileInBackground": 0,
+ "tabCount": 6,
+ "confirms": 0,
+ "closedWithoutConfirm": true
+}
+
+### P4_formula_bar_stale_enter_fills (3.1s)
+{
+ "stale": {
+  "addr": "A1",
+  "formulaBarText": "旧内容"
+ },
+ "afterEnter": {
+  "A1": "旧内容",
+  "H100": "旧内容",
+  "all800CellsIdentical": true
+ }
+}
+
+### P5_cmdenter_fill_no_relative_shift (1.7s)
+{
+ "B1": "=A1*10",
+ "B2": "=A1*10",
+ "B3": "=A1*10",
+ "B2display": "10",
+ "B3display": "10",
+ "expectedInExcel": "B2==A2*10(20), B3==A3*10(30)"
+}
+
+### P6_formula_write_task (1.5s)
+{
+ "C2": "=SUM(A2:B2)",
+ "C3": "=SUM(A2:B2)",
+ "C2display": "3",
+ "C3display": "3",
+ "expectedC3": 30
+}
+
+### P7a_chart_create_dirty_and_tab_switch (4.3s)
+{
+ "created": {
+  "id": "new-mwt0dwwb-e0j5",
+  "title": "探针图",
+  "kind": "bar",
+  "sheet": "Sheet1",
+  "range": "A1:B3",
+  "anchor": "D1"
+ },
+ "afterCreate": {
+  "charts": 1,
+  "dirty": false,
+  "statusText": "就绪"
+ },
+ "afterSwitchBack": {
+  "charts": 0
+ }
+}
+
+### P7b_chart_create_via_toolbar (5.4s)
+{
+ "afterCreate": {
+  "modalOpened": true,
+  "charts": 1,
+  "dirty": false,
+  "statusText": "就绪",
+  "toast": "已插入图表（D1）"
+ },
+ "afterSwitchBack": {
+  "charts": 0
+ }
+}
+
+### P7c_animate_create_tab_switch (4.2s)
+{
+ "r": {
+  "id": "anim-mwt0e4df-gxl4",
+  "title": "探针动画",
+  "kind": "sine"
+ },
+ "afterCreate": {
+  "anims": 1,
+  "dirty": false
+ },
+ "afterSwitchBack": {
+  "anims": 0
+ }
+}
+
+### P8_sort_then_undo (2.5s)
+{
+ "res": {
+  "sorted": true,
+  "rows": 3,
+  "skippedHeader": true
+ },
+ "sorted": [
+  [
+   "名",
+   "值"
+  ],
+  [
+   "a",
+   "1"
+  ],
+  [
+   "b",
+   "2"
+  ],
+  [
+   "c",
+   "3"
+  ]
+ ],
+ "afterUndo": [
+  [
+   "名",
+   "值"
+  ],
+  [
+   "a",
+   "1"
+  ],
+  [
+   "b",
+   "2"
+  ],
+  [
+   "c",
+   "3"
+  ]
+ ],
+ "revertedToOriginal": false,
+ "undoErr": null
+}
+
+### P9_summary_text_in_value_column (3.0s)
+{
+ "sheet": "汇总表",
+ "grid": [
+  [
+   "类",
+   "金额",
+   ""
+  ],
+  [
+   "甲",
+   "#VALUE!",
+   ""
+  ],
+  [
+   "乙",
+   "#VALUE!",
+   ""
+  ],
+  [
+   "总计",
+   "300.00",
+   ""
+  ]
+ ],
+ "expected": {
+  "甲": 100,
+  "乙": 200,
+  "总计": 300
+ }
+}
+
+### P10_summary_date_key_label (3.0s)
+{
+ "displayInSheet": {
+  "A2": "2024-01-01",
+  "A3": "2024-01-02"
+ },
+ "grid": [
+  [
+   "日期",
+   "额",
+   ""
+  ],
+  [
+   "2024-01-01",
+   "0.00",
+   ""
+  ],
+  [
+   "2024-01-02",
+   "0.00",
+   ""
+  ],
+  [
+   "总计",
+   "30.00",
+   ""
+  ]
+ ]
+}
+
+### P11_mark_duplicates_multicol (2.2s)
+{
+ "toast": "已标记 3 个重复项",
+ "row2_ab_c": null,
+ "row3_a_bc": null,
+ "row4_empty": "rgb(255, 214, 102)",
+ "row5_empty": "rgb(255, 214, 102)",
+ "note": "row2 与 row3 内容不同（ab|c vs a|bc），不应判重；空行也不应判重"
+}
+
+### P12_rename_invalid_sheet_name (0.9s)
+{
+ "renameError": null,
+ "sheetNames": [
+  "这是一个名字特别长特别长特别长特别长的工作表名称测试"
+ ]
+}
+
+### P13_format_set_unvalidated_color (1.2s)
+{
+ "error": null,
+ "styleIds": [
+  "L0oR3A",
+  "cQIc9c"
+ ],
+ "styles": {
+  "L0oR3A": {
+   "cl": {
+    "rgb": "light blue"
+   }
+  },
+  "cQIc9c": {
+   "cl": {
+    "rgb": "light blue"
+   },
+   "bg": {
+    "rgb": "red"
+   }
+  }
+ }
+}
+
+### P14_page_iframe_same_origin (1.8s)
+{
+ "sandboxAttr": "allow-scripts allow-same-origin",
+ "pageScriptCouldReachParent": {
+  "parentTitle": "PageHost.xlsx · 简表 SheetX",
+  "readParentLocalStorage": "{\"iconSize\":\"normal\",\"theme\":\"light\",\"defaultOpen\":false,\"minimal\":true,\"hoverSpeed\":\"normal\",\"hideNavWhenAgent\":true,\"logEnabled\":true}",
+  "hasIndexedDB": "object",
+  "hasTauriInternals": false,
+  "readCellA1": "本机数据-不应被页面读到",
+  "docTabs": 21
+ }
+}
+
+### P15_permission_bypass_legacy_tool PROBE_ERROR: {"exceptionId": 2, "text": "Uncaught", "lineNumber": 23, "columnNumber": 246, "scriptId": "116", "exception": {"type": "object", "subtype": "error", "className": "SyntaxError", "description": "SyntaxError: Unexpected token ']'", "objectId": "3283902571163666533.2.2"}}
+
+### P16_fast_rule_unanchored PROBE_ERROR: {"exceptionId": 3, "text": "Uncaught (in promise) TypeError: Illegal invocation", "lineNumber": 0, "columnNumber": 0, "exception": {"type": "object", "subtype": "error", "className": "TypeError", "description": "TypeError: Illegal invocation\n    at <anonymous>:22:8", "objectId": "3283902571163666533.2.3"}}
+
+### P17_scroll_position_after_tab_switch (3.8s)
+{
+ "scrollBefore": {
+  "scrollX": 0,
+  "scrollY": 166.28384608936207,
+  "vsx": 0,
+  "vsy": 28800
+ },
+ "scrollAfter": {
+  "scrollX": 0,
+  "scrollY": 0,
+  "vsx": 0,
+  "vsy": 0
+ },
+ "dirty": false
+}
+
+### P18_sql_task_silent_truncation (1.3s)
+{
+ "sheetDataRows": 6000,
+ "result": {
+  "columns": [
+   "n",
+   "s"
+  ],
+  "rows": [
+   [
+    4999,
+    4999
+   ]
+  ],
+  "hasMore": false,
+  "totalRows": 4999
+ },
+ "expectedResult": {
+  "n": 6000,
+  "s": 6000
+ },
+ "anyTruncationFlag": false
+}
+
+### P19_text2num_perf (1.5s)
+{
+ "cells": 5000,
+ "changed": 5000,
+ "ms": 291,
+ "sample": 1234.5
+}
+
+### P22_copy_event_fallback (2.2s)
+{
+ "copyDefaultPrevented": true,
+ "plain": "1\tx\n10\ty",
+ "hasHtml": false,
+ "htmlHead": "",
+ "afterPaste": {
+  "A6": "1",
+  "A6formula": "",
+  "A7": "10",
+  "A7formula": "",
+  "A7bold": false
+ }
+}
+
+### P24_encrypted_xlsx_error (0.0s)
+{
+ "errorShownToUser": "打开失败：Can't find end of central directory : is this a zip file ? If it is, see https://stuk.github.io/jszip/documentation/howto/read_zip.html"
+}
+
+### P35_numeric_column_index_semantics (2.1s)
+{
+ "query_0": {
+  "name": "甲",
+  "index": 0
+ },
+ "query_1": {
+  "name": "甲",
+  "index": 0
+ },
+ "query_2": {
+  "name": "乙",
+  "index": 1
+ },
+ "query_3": {
+  "name": "丙",
+  "index": 2
+ },
+ "manualClaims": "0 基列号可用"
+}
+
+### P37_formula_evaluate_undo_pollution (1.9s)
+{
+ "evaluateResult": {
+  "formula": "=SUM(B2:B3)",
+  "cell": "A4",
+  "value": 2,
+  "display": "2"
+ },
+ "scratchAddr": "A4",
+ "scratchAfterEval": "",
+ "afterFirstUndo": {
+  "A2": "b",
+  "scratch": "2"
+ }
+}
+

@@ -1,0 +1,53 @@
+{
+ "V01_sort_asc_rows_actually_move": {
+  "表名 Q1，整表升序后": {
+   "A2": "a",
+   "B2": "10",
+   "C2公式": "=#REF!!B2*10",
+   "C2显示": "#VALUE!",
+   "A3": "b",
+   "C3公式": "=Q2!B3*10",
+   "C3显示": "#NAME?"
+  },
+  "对照：表名“一季度”，整表升序后": {
+   "A2": "a",
+   "B2": "10",
+   "C2公式": "='一季度'!B2*10",
+   "C2显示": "100",
+   "A3": "b",
+   "C3公式": "='一季度'!B3*10",
+   "C3显示": "200"
+  },
+  "期望": "A2=a,C2=100；A3=b,C3=200"
+ },
+ "V02_chart_without_valueCols_blank": {
+  "不传 valueCols": {
+   "result": {
+    "id": "new-mwt1v7xp-t60e",
+    "title": "不传 valueCols",
+    "kind": "bar",
+    "sheet": "Sheet1",
+    "range": "A1:C4",
+    "anchor": "E1"
+   },
+   "系列蓝色像素数": 0
+  },
+  "valueCols=[2]": {
+   "result": {
+    "id": "new-mwt1v93k-vldn",
+    "title": "valueCols=[2]",
+    "kind": "bar",
+    "sheet": "Sheet1",
+    "range": "A1:C4",
+    "anchor": "E1"
+   },
+   "系列蓝色像素数": 29548
+  }
+ },
+ "V03_dark_selection_shots": {
+  "shots": [
+   "25_dark_unselected",
+   "26_dark_selected"
+  ]
+ }
+}

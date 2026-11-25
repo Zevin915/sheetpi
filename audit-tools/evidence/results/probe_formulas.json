@@ -1,0 +1,381 @@
+{
+ "F01_whole_column_formulas": {
+  "data": {
+   "A": [
+    "类别",
+    "k0",
+    "k1",
+    "k0",
+    "k1",
+    "k0"
+   ],
+   "B": [
+    "金额",
+    1,
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  "results": [
+   {
+    "f": "=COUNTA(A:A)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 6,
+    "writtenDisplay": "6",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNTA(A2:A6)",
+    "evaluated": 5,
+    "evalErr": null,
+    "written": 5,
+    "writtenDisplay": "5",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNTIF(A:A,\"k0\")",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 3,
+    "writtenDisplay": "3",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNTIF(A2:A6,\"k0\")",
+    "evaluated": 3,
+    "evalErr": null,
+    "written": 3,
+    "writtenDisplay": "3",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNTIF(A:A,\"k9\")",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 0,
+    "writtenDisplay": "0",
+    "writeErr": null
+   },
+   {
+    "f": "=SUMIF(A:A,\"k0\",B:B)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 9,
+    "writtenDisplay": "9",
+    "writeErr": null
+   },
+   {
+    "f": "=SUMIF(A2:A6,\"k0\",B2:B6)",
+    "evaluated": 9,
+    "evalErr": null,
+    "written": 9,
+    "writtenDisplay": "9",
+    "writeErr": null
+   },
+   {
+    "f": "=AVERAGEIF(A:A,\"k0\",B:B)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 3,
+    "writtenDisplay": "3",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNTIFS(A:A,\"k0\",B:B,\">1\")",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 2,
+    "writtenDisplay": "2",
+    "writeErr": null
+   },
+   {
+    "f": "=SUMIFS(B:B,A:A,\"k1\")",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 6,
+    "writtenDisplay": "6",
+    "writeErr": null
+   },
+   {
+    "f": "=SUM(B:B)",
+    "evaluated": 15,
+    "evalErr": null,
+    "written": 15,
+    "writtenDisplay": "15",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNT(B:B)",
+    "evaluated": 5,
+    "evalErr": null,
+    "written": 5,
+    "writtenDisplay": "5",
+    "writeErr": null
+   },
+   {
+    "f": "=AVERAGE(B:B)",
+    "evaluated": 3,
+    "evalErr": null,
+    "written": 3,
+    "writtenDisplay": "3",
+    "writeErr": null
+   },
+   {
+    "f": "=MAX(B:B)",
+    "evaluated": 5,
+    "evalErr": null,
+    "written": 5,
+    "writtenDisplay": "5",
+    "writeErr": null
+   },
+   {
+    "f": "=MIN(B:B)",
+    "evaluated": 1,
+    "evalErr": null,
+    "written": 1,
+    "writtenDisplay": "1",
+    "writeErr": null
+   },
+   {
+    "f": "=SUM(A:A)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 0,
+    "writtenDisplay": "0",
+    "writeErr": null
+   },
+   {
+    "f": "=COUNT(A:A)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 0,
+    "writtenDisplay": "0",
+    "writeErr": null
+   },
+   {
+    "f": "=SUMPRODUCT((A2:A6=\"k0\")*(B2:B6))",
+    "evaluated": 9,
+    "evalErr": null,
+    "written": 9,
+    "writtenDisplay": "9",
+    "writeErr": null
+   },
+   {
+    "f": "=MATCH(\"k1\",A:A,0)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 3,
+    "writtenDisplay": "3",
+    "writeErr": null
+   },
+   {
+    "f": "=VLOOKUP(\"k1\",A:B,2,FALSE)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 2,
+    "writtenDisplay": "2",
+    "writeErr": null
+   },
+   {
+    "f": "=INDEX(B:B,3)",
+    "evaluated": 2,
+    "evalErr": null,
+    "written": 2,
+    "writtenDisplay": "2",
+    "writeErr": null
+   },
+   {
+    "f": "=SUMIF($A:$A,\"k0\",$B:$B)",
+    "evaluated": 0,
+    "evalErr": null,
+    "written": 9,
+    "writtenDisplay": "9",
+    "writeErr": null
+   },
+   {
+    "f": "=SUMIF(A1:A6,\"k0\",B1:B6)",
+    "evaluated": 9,
+    "evalErr": null,
+    "written": 9,
+    "writtenDisplay": "9",
+    "writeErr": null
+   }
+  ]
+ },
+ "F02_whole_column_formula_settling": {
+  "samples": [
+   {
+    "f": "=COUNTIF(A:A,\"k0\")",
+    "valueTimeline": [
+     {
+      "t": 0,
+      "d": "",
+      "v": null
+     },
+     {
+      "t": 26,
+      "d": "3",
+      "v": 3
+     }
+    ],
+    "settledAtMs": 26
+   },
+   {
+    "f": "=SUMIF(A:A,\"k0\",B:B)",
+    "valueTimeline": [
+     {
+      "t": 0,
+      "d": "",
+      "v": null
+     },
+     {
+      "t": 26,
+      "d": "9",
+      "v": 9
+     }
+    ],
+    "settledAtMs": 26
+   },
+   {
+    "f": "=COUNTIF(A2:A6,\"k0\")",
+    "valueTimeline": [
+     {
+      "t": 0,
+      "d": "",
+      "v": null
+     },
+     {
+      "t": 29,
+      "d": "3",
+      "v": 3
+     }
+    ],
+    "settledAtMs": 29
+   },
+   {
+    "f": "=SUM(B:B)",
+    "valueTimeline": [
+     {
+      "t": 0,
+      "d": "",
+      "v": null
+     },
+     {
+      "t": 26,
+      "d": "15",
+      "v": 15
+     }
+    ],
+    "settledAtMs": 26
+   }
+  ],
+  "formulaEvaluateMimic": [
+   {
+    "f": "=COUNTIF(A:A,\"k0\")",
+    "firstNonEmptyValue": "3",
+    "atMs": 60,
+    "valueAfter1500ms": "3"
+   },
+   {
+    "f": "=SUMIF(A:A,\"k0\",B:B)",
+    "firstNonEmptyValue": "9",
+    "atMs": 60,
+    "valueAfter1500ms": "9"
+   }
+  ],
+  "expected": {
+   "countif": 3,
+   "sumif": 9
+  }
+ },
+ "F03_scratch_cell_in_column_a": {
+  "scratchCell": "A8",
+  "results": [
+   {
+    "f": "=COUNTIF(A:A,\"k0\")",
+    "D1（数据区右侧）": {
+     "value": 3,
+     "display": "3"
+    },
+    "A8（任务用的临时格位置）": {
+     "value": 0,
+     "display": "0"
+    },
+    "C8（同一行、C 列）": {
+     "value": 3,
+     "display": "3"
+    }
+   },
+   {
+    "f": "=SUMIF(A:A,\"k0\",B:B)",
+    "D1（数据区右侧）": {
+     "value": 9,
+     "display": "9"
+    },
+    "A8（任务用的临时格位置）": {
+     "value": 0,
+     "display": "0"
+    },
+    "C8（同一行、C 列）": {
+     "value": 9,
+     "display": "9"
+    }
+   },
+   {
+    "f": "=VLOOKUP(\"k1\",A:B,2,FALSE)",
+    "D1（数据区右侧）": {
+     "value": 2,
+     "display": "2"
+    },
+    "A8（任务用的临时格位置）": {
+     "value": 0,
+     "display": "0"
+    },
+    "C8（同一行、C 列）": {
+     "value": 2,
+     "display": "2"
+    }
+   },
+   {
+    "f": "=SUMIF(A2:A6,\"k0\",B2:B6)",
+    "D1（数据区右侧）": {
+     "value": 9,
+     "display": "9"
+    },
+    "A8（任务用的临时格位置）": {
+     "value": 9,
+     "display": "9"
+    },
+    "C8（同一行、C 列）": {
+     "value": 9,
+     "display": "9"
+    }
+   },
+   {
+    "f": "=SUM(B:B)",
+    "D1（数据区右侧）": {
+     "value": 15,
+     "display": "15"
+    },
+    "A8（任务用的临时格位置）": {
+     "value": 15,
+     "display": "15"
+    },
+    "C8（同一行、C 列）": {
+     "value": 15,
+     "display": "15"
+    }
+   }
+  ],
+  "expected": {
+   "COUNTIF(A:A,\"k0\")": 3,
+   "SUMIF(A:A,\"k0\",B:B)": 9,
+   "VLOOKUP": 2,
+   "SUMIF(A2:A6…)": 9,
+   "SUM(B:B)": 15
+  }
+ }
+}
