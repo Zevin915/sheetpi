@@ -1,0 +1,188 @@
+### F6A_toc_export_reimport_click (8.7s)
+{
+ "sheetNamesBefore": [
+  "目录_1",
+  "目录",
+  "数据一",
+  "数据二",
+  "数据三"
+ ],
+ "sheetCountBefore": 5,
+ "bytes": 26060,
+ "tocSummary": [
+  {
+   "sheet": "目录",
+   "targets": [
+    [
+     1,
+     "数据一"
+    ],
+    [
+     2,
+     "数据二"
+    ]
+   ]
+  },
+  {
+   "sheet": "目录_1",
+   "targets": [
+    [
+     1,
+     "数据一"
+    ],
+    [
+     2,
+     "数据二"
+    ],
+    [
+     3,
+     "数据三"
+    ]
+   ]
+  }
+ ],
+ "tocCount": 2,
+ "clickResults": {
+  "目录!C2": "数据一",
+  "目录!C3": "数据二",
+  "目录_1!C4": "数据三"
+ }
+}
+
+### F6B_search_export_reimport_click (9.7s)
+{
+ "meta1": "共 1 条结果",
+ "meta2": "共 1 条结果",
+ "sheetNames": [
+  "数据一",
+  "数据二",
+  "查找",
+  "查找_1"
+ ],
+ "searchCount": 2,
+ "searchSummary": [
+  {
+   "sheet": "查找",
+   "rows": [
+    [
+     1,
+     "数据一",
+     1,
+     0
+    ]
+   ]
+  },
+  {
+   "sheet": "查找_1",
+   "rows": [
+    [
+     1,
+     "数据二",
+     1,
+     0
+    ]
+   ]
+  }
+ ],
+ "clickResults": {
+  "查找!E2": {
+   "to": "数据一",
+   "row": 1,
+   "col": 0,
+   "status": "已定位 数据一!A2"
+  },
+  "查找_1!E2": {
+   "to": "数据二",
+   "row": 1,
+   "col": 0,
+   "status": "已定位 数据二!A2"
+  }
+ }
+}
+
+### F7A_25_charts_no_overlap (4.8s)
+{
+ "created": 25,
+ "err": null,
+ "overlaps": [],
+ "minRow": 0,
+ "maxRow": 378,
+ "minCol": 3,
+ "maxCol": 12,
+ "movedToNewColumn": true,
+ "uniquePositions": 25
+}
+
+### F7B_toolbar_charts_wide_data (13.8s)
+{
+ "created": 8,
+ "overlaps": [],
+ "baseColOfData": 11,
+ "positions": [
+  [
+   11,
+   0
+  ],
+  [
+   11,
+   13
+  ],
+  [
+   11,
+   26
+  ],
+  [
+   11,
+   39
+  ],
+  [
+   11,
+   52
+  ],
+  [
+   11,
+   65
+  ],
+  [
+   11,
+   78
+  ],
+  [
+   11,
+   91
+  ]
+ ],
+ "allAtOrRightOfData": true
+}
+
+### F7C_edit_keeps_anchor (3.2s)
+{
+ "created": 3,
+ "anchorsUnchanged": true,
+ "titlesChanged": 3,
+ "overlapsAfterEdit": [],
+ "totalCharts": 4
+}
+
+### F7D_chart_collection_and_switch (7.4s)
+{
+ "beforeCollect": 3,
+ "totalAfterCollect": 6,
+ "sheetsNow": [
+  "甲",
+  "乙",
+  "图表集合"
+ ],
+ "hasCollectionSheet": true,
+ "clones": 3,
+ "cloneTitles": [
+  "甲图1",
+  "甲图2",
+  "乙图1"
+ ],
+ "clonesOverlap": [],
+ "anchorsSurviveTabSwitch": true,
+ "countAfterSwitch": 6
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_fix67/results.json

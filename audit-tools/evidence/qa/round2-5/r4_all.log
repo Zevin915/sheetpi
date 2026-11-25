@@ -1,0 +1,707 @@
+### R4A1_page_then_cell_then_refresh (10.5s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A1.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A1 页面"
+    ]
+   }
+  ],
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R4A1.xlsx",
+    "dirty": true
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A1.xlsx\",\"dirty\":true}],\"active\":\"●R4A1.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A1 页面"
+  ]
+ }
+}
+
+### R4A2_refresh_then_cell (10.5s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A2.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "A2 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A2.xlsx\",\"dirty\":true}],\"active\":\"●R4A2.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A2 页面"
+  ]
+ }
+}
+
+### R4A3_page_then_chart (11.0s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A3.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A3 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A3.xlsx\",\"dirty\":true}],\"active\":\"●R4A3.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": []
+ }
+}
+
+### R4A4_page_then_anim (10.7s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A4.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A4 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A4.xlsx\",\"dirty\":true}],\"active\":\"●R4A4.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A4 页面"
+  ]
+ }
+}
+
+### R4A5_page_then_write_range (10.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A5.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A5 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A5.xlsx\",\"dirty\":true}],\"active\":\"●R4A5.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A5 页面"
+  ]
+ }
+}
+
+### R4A6_page_then_formula_write (10.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A6.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A6 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A6.xlsx\",\"dirty\":true}],\"active\":\"●R4A6.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A6 页面"
+  ]
+ }
+}
+
+### R4A7_page_then_conditional_format (11.2s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A7.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A7 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A7.xlsx\",\"dirty\":true}],\"active\":\"●R4A7.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": []
+ }
+}
+
+### R4A8_page_then_sort (11.2s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A8.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A8 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A8.xlsx\",\"dirty\":true}],\"active\":\"●R4A8.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": []
+ }
+}
+
+### R4A9_old_session_without_pagesOnly (9.9s)
+{
+ "beforeRefresh": {
+  "stripped": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "hasPagesOnlyField": false,
+    "pages": []
+   },
+   {
+    "name": "R4A9.xlsx",
+    "dirty": true,
+    "hasPagesOnlyField": false,
+    "pages": [
+     "A9 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A9.xlsx\",\"dirty\":true}],\"active\":\"●R4A9.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A9 页面"
+  ]
+ }
+}
+
+### R4B1_close_bg_after_refresh (11.0s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B1.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B1 页面"
+    ]
+   },
+   {
+    "name": "R4B1_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ],
+  "active": "R4B1_Other.xlsx"
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B1.xlsx\",\"dirty\":true},{\"name\":\"R4B1_Other.xlsx\",\"dirty\":false}],\"active\":\"R4B1_Other.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B1 页面"
+  ]
+ }
+}
+
+### R4B2_switch_then_close (12.4s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B2.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B2 页面"
+    ]
+   },
+   {
+    "name": "R4B2_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B2.xlsx\",\"dirty\":true},{\"name\":\"R4B2_Other.xlsx\",\"dirty\":false}],\"active\":\"R4B2_Other.xlsx\",\"toast\":null}",
+ "after": {
+  "switched": {
+   "found": true,
+   "pages": [
+    "B2 页面"
+   ]
+  },
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B2 页面"
+  ]
+ }
+}
+
+### R4B3_refresh_then_save_then_close (10.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B3.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B3 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B3.xlsx\",\"dirty\":true}],\"active\":\"●R4B3.xlsx\",\"toast\":null}",
+ "after": {
+  "saved": {
+   "saved": true
+  },
+  "renamed": true,
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesOfSavedFile": [
+   "B3 页面"
+  ],
+  "savedSize": 6383
+ }
+}
+
+### R4B4_refresh_then_save_as_then_close (12.1s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B4.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B4 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B4.xlsx\",\"dirty\":true}],\"active\":\"●R4B4.xlsx\",\"toast\":null}",
+ "after": {
+  "renamed": true,
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesOfCopy": [
+   "B4 页面"
+  ],
+  "pagesOfOriginal": []
+ }
+}
+
+### R4B5_refresh_then_new_page PROBE_ERROR: {"exceptionId": 1, "text": "Uncaught (in promise) ReferenceError: page is not defined", "lineNumber": 0, "columnNumber": 0, "exception": {"type": "object", "subtype": "error", "className": "ReferenceError", "description": "ReferenceError: page is not defined\n    at <anonymous>:47:1", "objectId": "-2618790477282894694.16.1"}}
+
+### R4B6_refresh_twice (12.0s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B6.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B6 页面"
+    ]
+   }
+  ]
+ },
+ "afterFirstRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B6.xlsx\",\"dirty\":true}],\"active\":\"●R4B6.xlsx\",\"toast\":null}",
+ "flagsAfterFirstRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B6.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B6 页面"
+    ]
+   }
+  ],
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R4B6.xlsx",
+    "dirty": true
+   }
+  ]
+ },
+ "afterSecondRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B6.xlsx\",\"dirty\":true}],\"active\":\"●R4B6.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B6 页面"
+  ]
+ }
+}
+
+### R4B7_two_tabs_refresh (12.6s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B7_A.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B7_A 页面"
+    ]
+   },
+   {
+    "name": "R4B7_B.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B7_B 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B7_A.xlsx\",\"dirty\":true},{\"name\":\"R4B7_B.xlsx\",\"dirty\":true}],\"active\":\"●R4B7_B.xlsx\",\"toast\":null}",
+ "after": {
+  "closeA": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "closeB": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesWhenReopenA": [
+   "B7_A 页面"
+  ],
+  "pagesWhenReopenB": [
+   "B7_B 页面"
+  ]
+ }
+}
+
+### R4B8_memory_doc_after_refresh (7.7s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B8_Mem.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B8 内存页面"
+    ]
+   }
+  ],
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R4B8_Mem.xlsx",
+    "dirty": true
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B8_Mem.xlsx\",\"dirty\":true}],\"active\":\"●R4B8_Mem.xlsx\",\"toast\":null}",
+ "after": {
+  "found": true,
+  "confirms": 0,
+  "stillOpen": false,
+  "closed": true,
+  "pagesInMemory": []
+ }
+}
+
+### R4B9_evict_after_refresh (15.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B9.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B9 页面"
+    ]
+   },
+   {
+    "name": "R4B9_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B9.xlsx\",\"dirty\":true},{\"name\":\"R4B9_Other.xlsx\",\"dirty\":false}],\"active\":\"R4B9_Other.xlsx\",\"toast\":null}",
+ "after": {
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "B9 页面"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_all/results.json

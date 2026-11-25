@@ -1,0 +1,100 @@
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: CSV 前导零保留文本
+ok: CSV 纯空格保留文本
+ok: CSV 非法千分位不转换
+ok: CSV 18 位长数字保留文本
+ok: CSV 合法千分位转数值
+ok: CSV 普通整数转数值
+ok: CSV 007 导入为文本
+ok: CSV 空白导入为文本
+ok: CSV 1,23 导入为文本
+ok: CSV 18 位导入为文本
+ok: CSV 普通数字导入为数值
+ok: CSV 写出带 UTF-8 BOM
+ok: CSV 写出保留前导零并转义引号
+ok: CSV 写出带换行单元格
+ok: CSV 多表写出拒绝
+ok: CSV GBK 自动解码
+ok: 纯日期导入不偏移（45292）
+ok: 日期时间导入保留 13:30 小数天（45292.5625，不被后移 8 小时）
+ok: 21:00 的日期时间导入不跨日（45292.875）
+ok: 纯日期导出不偏移（仍为 45292）
+ok: 日期时间导出不丢时分
+ok: 日期时间导出序列号与原始一致
+ok: 公式行平移
+ok: 公式区域/绝对引用/表名平移
+ok: 公式字符串内引用不平移
+ok: 表名 Q1 不被当成引用平移
+ok: 带表名前缀的区域引用
+ok: 表名 v1/v2 保持原样
+ok: 带引号含空格的表名
+ok: 未加引号表名 + 区域行列同时平移
+ok: 带表名前缀的绝对引用不动
+ok: 引用出界写 #REF!，表名保留
+ok: 共享公式从属格相对平移
+ok: 共享公式：表名像单元格引用（Q1）时不被改坏
+ok: 外部超链接导入 URL
+ok: 外部超链接导出 URL
+ok: autoFilter 导入
+ok: autoFilter 导出
+ok: 图片导入
+ok: 图片快照可序列化
+ok: 图片导出
+ok: 图表导入数量: 3
+ok: 图表类型 bar/line/pie
+ok: 图表系列数值
+ok: 图表数据源 sheet 解析
+ok: 图表原始部件
+ok: 图表保存回填后再导入数量
+ok: 新建图表保存数量
+ok: 新建图表类型/堆积保留
+ok: 新建图表系列保留
+ok: 聚合图表 literal 数据保存
+ok: 导入图表编辑类型/标题
+ok: 导入图表编辑配色/图例
+ok: 图表数据标签/轴标题
+ok: 图表副标题/图例位置
+ok: 图表标签位置/小数位
+ok: 图表数值格式扩展保留
+ok: chartsheet 导入不崩
+ok: chartsheet 保存保留
+ok: 隐藏网格线往返
+ok: 混合文件图表导入
+ok: 混合文件图片解析
+ok: 混合文件图表+图片保存
+ok: 条件格式规则导入
+ok: 条件格式规则导出
+ok: 批注导入
+ok: 数据校验导入
+ok: 工作表保护导入
+ok: 定义名导入
+ok: 批注导出
+ok: 数据校验导出
+ok: 工作表保护导出
+ok: 定义名导出
+ok: theme+tint 颜色导入
+ok: tint 0.4：ED7D31 → #F4B183（橙，淡色 40%）
+ok: tint 0.4：4472C4 → #8FAADC（蓝，淡色 40%）
+ok: tint -0.5：4472C4 → #203864（蓝，深色 50%）
+ok: tint 0 保持原色
+ok: 多级大纲导入 level
+ok: 多级大纲导出 level
+ok: 透视表部件检测
+ok: 普通工作簿无透视表
+ok: pivot 原始部件提取
+ok: pivot 部件保存回填
+ok: pivot 缓存关系保存回填
+ok: pivot 工作表关系保存回填
+ok: 图表导出：百分比系列的标签 numFmt
+ok: 图表导出：千分位系列的标签 numFmt
+ok: 图表导出：数值轴沿用百分比格式
+ok: 多目录导出：4 张目录/查找表各写 1 个超链接（表 4，链接 4）
+ok: 第一张目录表指向数据一!A1
+ok: 第二张目录表指向数据二!A1
+ok: 第一张查找表指向具体单元格
+ok: 第二张查找表指向具体单元格
+ok: 旧字段兼容：仍只给最新一张表写超链接
+ok: 导入散点图时列出未支持的图表类型（[{"sheetName":"散点数据","type":"scatterChart"}]）
+ok: 全是支持类型的文件没有未支持清单
+
+结果: 97 ok, 0 FAIL

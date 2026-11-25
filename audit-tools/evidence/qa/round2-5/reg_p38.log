@@ -1,0 +1,13 @@
+### P38_page_capture_full_page (3.0s)
+{
+ "sandbox": "allow-scripts",
+ "imageSize": {
+  "w": 1048,
+  "h": 673
+ },
+ "note": null,
+ "canvasWidth": 240,
+ "pageWidth": 800
+}
+
+结果已保存：audit-tools/.work/qa2/out/round1/results.json

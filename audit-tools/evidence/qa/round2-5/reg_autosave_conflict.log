@@ -1,0 +1,8 @@
+### AS1 (53.8s)
+{
+ "afterAuto": "{\"writes\":1,\"dirty\":false,\"status\":\"已保存 23:27:14\",\"toast\":null}",
+ "conflictAuto": "{\"writes\":0,\"confirmMsgs\":[\"文件已被其它程序修改。为避免覆盖对方的改动，本次保存已取消；请重新打开文件，或用「另存为」保存成新文件。\\n\\n是否仍用 SheetX 里的内容覆盖文件？\"],\"dirty\":true,\"status\":\"未保存\"}",
+ "afterPaused": "{\"writes\":0,\"confirmMsgs\":[]}"
+}
+
+结果已保存：audit-tools/.work/qa2/out/as/results.json

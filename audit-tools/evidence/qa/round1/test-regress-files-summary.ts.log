@@ -1,0 +1,92 @@
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: 日期格式 yyyy-mm-dd → 2024-01-01
+ok: 日期时间 yyyy-mm-dd hh:mm → 2024-01-01 13:30
+ok: 日期 yyyy/m/d → 2024/1/1
+ok: 中文日期格式
+ok: 12 小时制时间
+ok: 区域标记 [$ -409] 不影响显示
+ok: 百分比 0.125 + 0.00% → 12.50%
+ok: 百分比 0% → 13%
+ok: 引号里的百分号（0.0"%"）
+ok: 千分位 #,##0.00
+ok: 千分位整数 #,##0 四舍五入
+ok: 普通两位小数不分组
+ok: 货币符号 ¥
+ok: 货币 [$¥-804]
+ok: 负数分段显示括号
+ok: 单段格式负数带负号
+ok: 零显示 0.00
+ok: General 不转换
+ok: 文本格式 @ 不转换
+ok: 科学计数法退回原始值
+ok: CSV 表头不变
+ok: CSV 写日期/百分比/千分位的显示值
+ok: CSV 写带时间的日期显示值
+ok: 快照没有格式信息时写原始值（保持旧行为）
+ok: 内联样式对象里的数字格式生效
+ok: 写出的显示值能被 CSV 读回
+ok: 5 个标签全部保留
+ok: 8 个标签全部保留（旧实现只留 5 个）
+ok: 保留顺序与标签顺序一致
+ok: 超过上限时最多保留 50 个
+ok: 第 56 个标签有未保存修改 → 优先保留
+ok: 第 59 个标签是当前标签 → 优先保留
+ok: 其余名额按标签顺序补齐
+ok: 脏标签超过上限时全部保留
+ok: 必须保留的脏标签即使超总量也在；放不下的普通标签跳过
+ok: 15 个标签全部写进会话（旧实现只写 5 个）
+ok: 读回来的标签数正确
+ok: 超过上限时保存 50 个
+ok: 有未保存修改的后排标签被保存
+ok: 当前标签被保存
+ok: 没有记录身份戳时不判定冲突
+ok: 读不到当前身份戳时不判定冲突
+ok: 修改时间与大小都相同 → 无冲突
+ok: 修改时间变了 → 冲突
+ok: 大小变了 → 冲突
+ok: 文件没被改过时正常写回
+ok: 写回成功后刷新身份戳
+ok: 文件被别的程序改过 → 抛出明确的冲突提示
+ok: 冲突错误带 FILE_CHANGED code，方便上层区分并询问是否覆盖
+ok: 冲突时不覆盖文件
+ok: 提示里说清是文件被改过、保存已取消
+ok: 用户确认后可以强制覆盖
+ok: 强制覆盖后刷新身份戳
+ok: 文件大小变了也拦截
+ok: 没有可写引用时返回 false
+ok: 识别 OLE 复合文档头
+ok: 普通 xlsx（ZIP）不误判
+ok: 空 buffer 不误判
+ok: 打开加密 xlsx 给出中文提示
+ok: 不再出现英文技术信息
+ok: 只处理 xlsx/csv，非表格文件忽略
+ok: 三个正常文件都读出了快照
+ok: 顺序与拖入顺序一致
+ok: 坏文件带 error 返回，不影响其它文件
+ok: openDroppedFiles 仍然只打开第一个（兼容老调用方）
+ok: 非法字符替换成下划线
+ok: 全部非法字符都替换
+ok: 超过 31 字符截断
+ok: 空文件名给默认表名
+ok: 去掉首尾单引号
+ok: 截断落在空格上时不会留下尾随空格
+ok: 全空白文件名给默认表名
+ok: safeSheetName("2024[终版]销售数据.csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("a:b*c?d/e\\f.xlsx") 通过 convert.ts 的表名校验
+ok: safeSheetName("一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一") 通过 convert.ts 的表名校验
+ok: safeSheetName(".csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("'销售'.csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b.csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("   .csv") 通过 convert.ts 的表名校验
+ok: CSV 打开后的表名合法
+ok: 清洗后的表名可以正常另存为 xlsx
+ok: 超长文件名截断后也能另存为
+ok: CSV 表名「2024_终版_销售数据」可以另存为 xlsx
+ok: CSV 表名「a_b_c_d_e_f」可以另存为 xlsx
+ok: CSV 表名「一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一」可以另存为 xlsx
+ok: CSV 表名「Sheet1」可以另存为 xlsx
+ok: CSV 表名「销售」可以另存为 xlsx
+ok: CSV 表名「aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa」可以另存为 xlsx
+ok: CSV 表名「Sheet1」可以另存为 xlsx
+
+结果: 89 ok, 0 FAIL

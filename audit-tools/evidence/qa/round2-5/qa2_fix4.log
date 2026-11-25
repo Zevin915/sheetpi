@@ -1,0 +1,266 @@
+### F4A_active_big_reload (12.1s)
+{
+ "before": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "A1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "A2.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "BigActive.xlsx",
+    "dirty": true
+   }
+  ],
+  "session": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "cells": 0
+   },
+   {
+    "name": "A1.xlsx",
+    "dirty": false,
+    "cells": 0
+   },
+   {
+    "name": "A2.xlsx",
+    "dirty": false,
+    "cells": 0
+   }
+  ],
+  "toast": null
+ },
+ "afterReload": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "A1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "A2.xlsx",
+    "dirty": false
+   }
+  ],
+  "active": "工作簿1.xlsx",
+  "toast": "已恢复上次打开的 3 个文件"
+ }
+}
+
+### F4B_bg_big_reload (11.1s)
+{
+ "before": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "BigBack.xlsx",
+    "dirty": true
+   },
+   {
+    "name": "B1.xlsx",
+    "dirty": false
+   }
+  ],
+  "session": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "cells": 0
+   },
+   {
+    "name": "B1.xlsx",
+    "dirty": false,
+    "cells": 0
+   }
+  ],
+  "toast": "有 1 个标签（BigBack.xlsx）快照过大，刷新恢复点这次没有保存，其余 2 个标签已保存"
+ },
+ "afterReload": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "B1.xlsx",
+    "dirty": false
+   }
+  ],
+  "active": "B1.xlsx",
+  "toast": "已恢复上次打开的 2 个文件"
+ }
+}
+
+### F4C_active_big_toast_counts (11.3s)
+{
+ "before": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "BigSolo.xlsx",
+    "dirty": true
+   },
+   {
+    "name": "TinyDirty.xlsx",
+    "dirty": false
+   }
+  ],
+  "session": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "cells": 0
+   },
+   {
+    "name": "TinyDirty.xlsx",
+    "dirty": false,
+    "cells": 0
+   }
+  ],
+  "toast": "有 1 个标签（BigSolo.xlsx）快照过大，刷新恢复点这次没有保存，其余 2 个标签已保存",
+  "claimedSaved": 2,
+  "actualSaved": 2,
+  "bigInSession": false
+ },
+ "afterReload": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "TinyDirty.xlsx",
+    "dirty": false
+   }
+  ],
+  "active": "TinyDirty.xlsx",
+  "toast": "已恢复上次打开的 2 个文件"
+ }
+}
+
+### F4D_pure_saveSession (0.0s)
+{
+ "r1": {
+  "saved": 3,
+  "total": 4,
+  "skippedKeys": [
+   "kBig"
+  ]
+ },
+ "kept1": [
+  "P0.xlsx",
+  "P2.xlsx",
+  "P3.xlsx"
+ ],
+ "r2": {
+  "saved": 3,
+  "total": 4,
+  "skipped": true,
+  "skippedKeys": [
+   "kBig"
+  ]
+ },
+ "kept2": [
+  "P0.xlsx",
+  "P2.xlsx",
+  "P3.xlsx"
+ ],
+ "r3": {
+  "saved": 50,
+  "total": 60,
+  "keptCount": 50,
+  "activeKept": true,
+  "firstKept": "M00.xlsx"
+ },
+ "r4": {
+  "saved": 0,
+  "total": 1,
+  "skipped": true,
+  "skippedKeys": [
+   "ob"
+  ]
+ }
+}
+
+### F4E_ui_count_limit (15.7s)
+{
+ "ui": {
+  "docCount": 56,
+  "active": "N54.xlsx",
+  "lastDoc": "N54.xlsx",
+  "sessionCount": 50,
+  "sessionNames": [
+   "工作簿1.xlsx",
+   "N00.xlsx",
+   "N01.xlsx",
+   "N02.xlsx",
+   "N03.xlsx",
+   "N04.xlsx",
+   "N05.xlsx",
+   "N06.xlsx",
+   "N07.xlsx",
+   "N08.xlsx",
+   "N09.xlsx",
+   "N10.xlsx",
+   "N11.xlsx",
+   "N12.xlsx",
+   "N13.xlsx",
+   "N14.xlsx",
+   "N15.xlsx",
+   "N16.xlsx",
+   "N17.xlsx",
+   "N18.xlsx",
+   "N19.xlsx",
+   "N20.xlsx",
+   "N21.xlsx",
+   "N22.xlsx",
+   "N23.xlsx",
+   "N24.xlsx",
+   "N25.xlsx",
+   "N26.xlsx",
+   "N27.xlsx",
+   "N28.xlsx",
+   "N29.xlsx",
+   "N30.xlsx",
+   "N31.xlsx",
+   "N32.xlsx",
+   "N33.xlsx",
+   "N34.xlsx",
+   "N35.xlsx",
+   "N36.xlsx",
+   "N37.xlsx",
+   "N38.xlsx",
+   "N39.xlsx",
+   "N40.xlsx",
+   "N41.xlsx",
+   "N42.xlsx",
+   "N43.xlsx",
+   "N44.xlsx",
+   "N45.xlsx",
+   "N46.xlsx",
+   "N47.xlsx",
+   "N54.xlsx"
+  ],
+  "activeInSession": true,
+  "toast": null
+ }
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_fix4/results.json

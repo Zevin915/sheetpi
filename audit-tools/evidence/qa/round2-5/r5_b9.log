@@ -1,0 +1,43 @@
+### R4B9_evict_after_refresh (15.9s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B9.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B9 页面"
+    ]
+   },
+   {
+    "name": "R4B9_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B9.xlsx\",\"dirty\":true},{\"name\":\"R4B9_Other.xlsx\",\"dirty\":false}],\"active\":\"R4B9_Other.xlsx\",\"toast\":null}",
+ "after": {
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B9 页面"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r5_b9/results.json

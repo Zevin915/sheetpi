@@ -1,0 +1,19 @@
+### R3E_chart_or_anim_then_page (10.5s)
+{
+ "chartThenPage": {
+  "confirms": 1,
+  "stillOpen": true,
+  "pagesAfterReopen": [
+   "图表后的页面"
+  ]
+ },
+ "animThenPage": {
+  "confirms": 1,
+  "stillOpen": true,
+  "pagesAfterReopen": [
+   "动画后的页面"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_r3e2/results.json

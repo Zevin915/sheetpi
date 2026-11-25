@@ -1,0 +1,27 @@
+### R3K1_memory_first_save (6.1s)
+{
+ "renamed": true,
+ "saved": {
+  "saved": true
+ },
+ "writes": 1,
+ "confirms": 0,
+ "closed": true,
+ "pagesAfterReopen": [
+  "首次保存前页面"
+ ]
+}
+
+### R3K2_memory_first_save_then_page (7.4s)
+{
+ "renamed": true,
+ "dirtyAfterSave": false,
+ "confirms": 0,
+ "closed": true,
+ "pagesAfterReopen": [
+  "保存前页面",
+  "保存后页面"
+ ]
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_r3b/results.json

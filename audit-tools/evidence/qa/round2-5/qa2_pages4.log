@@ -1,0 +1,31 @@
+### P5K_page_and_anim_tab_switch (11.6s)
+{
+ "before": {
+  "pages": [
+   "页面A"
+  ],
+  "anims": 1,
+  "dirty": true
+ },
+ "afterSwitch": {
+  "pages": [
+   "页面A"
+  ],
+  "anims": 1,
+  "dirty": true
+ },
+ "afterSecondSwitch": {
+  "pages": [
+   "页面A",
+   "页面B"
+  ]
+ },
+ "confirmsOnClose": 0,
+ "pagesAfterReopen": [
+  "页面A",
+  "页面B"
+ ],
+ "sizeChanged": true
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_pages4/results.json

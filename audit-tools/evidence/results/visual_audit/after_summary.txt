@@ -1,0 +1,133 @@
+主题 浅色：76 秒
+主题 深色：79 秒
+主题 春：70 秒
+主题 夏：70 秒
+主题 秋：69 秒
+主题 冬：70 秒
+
+量了 228 个界面状态，可见文字 6779 处；对比度不达标 42 处，归并后 18 类
+主题      对比度   要求    字号   处数 前景                     背景                 位置 | 示例文字
+浅色     1.89  4.5  10.5    5 #646c78                #ffffff            button.ai-eye < div.ai-key-row | [禁用态] 清除
+春      1.89  4.5  10.5    5 #5a6d61                #f6fbf6            button.ai-eye < div.ai-key-row | [禁用态] 清除
+冬      1.89  4.5  10.5    5 #586a7e                #f5f9ff            button.ai-eye < div.ai-key-row | [禁用态] 清除
+夏      1.90  4.5  10.5    5 #526c76                #f4fbfc            button.ai-eye < div.ai-key-row | [禁用态] 清除
+秋      1.93  4.5  10.5    5 #72634e                #fffaf2            button.ai-eye < div.ai-key-row | [禁用态] 清除
+浅色     2.08  4.5  11.5    1 #ffffff                #2b68ff            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+浅色     2.08  4.5  12.5    1 #ffffff                #2b68ff            button.primary < div.search-actions | [禁用态] 生成结果表
+夏      2.13  4.5  11.5    1 #ffffff                #1d8093            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+夏      2.13  4.5  12.5    1 #ffffff                #1d8093            button.primary < div.search-actions | [禁用态] 生成结果表
+冬      2.15  4.5  11.5    1 #ffffff                #3f73ce            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+冬      2.15  4.5  12.5    1 #ffffff                #3f73ce            button.primary < div.search-actions | [禁用态] 生成结果表
+春      2.17  4.5  11.5    1 #ffffff                #418257            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+春      2.17  4.5  12.5    1 #ffffff                #418257            button.primary < div.search-actions | [禁用态] 生成结果表
+秋      2.17  4.5  11.5    1 #ffffff                #9f691b            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+秋      2.17  4.5  12.5    1 #ffffff                #9f691b            button.primary < div.search-actions | [禁用态] 生成结果表
+深色     2.21  4.5  11.5    1 #0d1526                #5b8cff            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+深色     2.21  4.5  12.5    1 #0d1526                #5b8cff            button.primary < div.search-actions | [禁用态] 生成结果表
+深色     2.33  4.5  10.5    5 #9aa0a8                #1e2126            button.ai-eye < div.ai-key-row | [禁用态] 清除
+
+字号偏小（小于 11px，浅色主题）144 处，38 类
+   8.0px   3 处  span.doc-dot < button.doc-tab-name  | ●
+   9.0px   1 处  button.nav-tri.up < div.nav-dock  | ▲
+   9.0px   1 处  button.nav-tri.down < div.nav-dock  | ▼
+   9.0px   1 处  button.nav-tri.left < div.nav-dock  | ◀
+   9.0px   1 处  button.nav-tri.right < div.nav-dock  | ▶
+   9.0px   4 处  span.agent-model-chip < div.agent-name  | deepseek-flash
+   9.0px   3 处  span < div.agent-role  | 你
+   9.0px   3 处  button.md-copy < div.agent-role  | 复制
+   9.0px   6 处  div.agent-role < div.agent-msg.tool  | 工具
+   9.5px   4 处  span.agent-input-hint < div.agent-input-row  | ⌘J 聚焦 · 焦点跟随当前工作表
+   9.5px   4 处  button.agent-status-mode.auto < div.agent-statusbar  | 自主
+   9.5px   8 处  span.agent-status-item < div.agent-statusbar  | 今日 0 tok
+   9.5px   4 处  button.agent-status-balance < div.agent-statusbar  | 余额 —
+   9.5px   4 处  span < div.agent-status-usage  | 1.0 %
+   9.5px   1 处  div.agent-suggest-hint < div.agent-suggest  | ↑↓ 选择 · Enter 插入 · E
+   9.5px   1 处  span.help-button-tag < div.help-button-preview  | 功能区按钮
+   9.5px   1 处  span.meta-sheet-meta < button.meta-sheet  | 20 × 7
+   9.5px   5 处  span < div.meta-row.head  | 列
+  10.0px   4 处  span.agent-ctx-range < div.agent-ctx  | A3:D7
+  10.0px   4 处  span.agent-ctx-meta < div.agent-ctx  | 5 行 × 4 列
+  10.0px  12 处  button.agent-qchip < div.agent-quick  | 汇总选区
+  10.0px   6 处  div.agent-tool-args < div.agent-msg.tool  | {}
+  10.0px   3 处  pre.agent-confirm-args < div.agent-confirm  | { "task": "save" }
+  10.0px   5 处  span.ai-conn < div.ai-conn-row  | 未连接
+  10.0px   2 处  b < span.help-nav-icon  | ?
+  10.0px   1 处  button.meta-goto < div.meta-tabs  | 在表格中定位
+  10.0px   7 处  span.meta-letter < div.meta-row.unnamed  | A
+  10.0px   7 处  span.meta-type < div.meta-row.unnamed  | 文本
+  10.0px   7 处  span.meta-rate < div.meta-row.unnamed  | 100 %
+  10.0px   7 处  span.meta-samples < div.meta-row.unnamed  | 区域销售月报（2026 年 1 月） ·
+  10.0px   1 处  div.meta-foot < aside.meta-panel  | 这里只读；修改表头行、命名区域在后续版本
+  10.5px   4 处  button.agent-conv-title < div.agent-sidebar-title  | 🗂 当前对话 · 未连接
+  10.5px   4 处  span.agent-ctx-label < div.agent-ctx  | 焦点
+  10.5px   4 处  span.agent-ctx-sheet < div.agent-ctx  | 销售明细
+  10.5px   3 处  button.agent-undo < div.agent-msg.tool  | 撤销
+  10.5px   5 处  button.ai-eye < div.ai-key-row  | 显示
+  10.5px   1 处  div.meta-sub < div.meta-head  | demo · v 22 · 自动更新
+  10.5px   2 处  div.chart-field-type-legend < div.chart-option-card  | 文本型（默认计数） 数值型（默认求和）
+
+布局问题 494 处
+  [small-target] 335 处，126 类
+      浅色   16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      深色   16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      春    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      夏    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      秋    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      冬    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      浅色   31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      深色   31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      春    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      夏    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      秋    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      冬    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      浅色   14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      深色   14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      春    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      夏    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      秋    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      冬    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      浅色   16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      深色   16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      春    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      夏    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      秋    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      冬    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      浅色   99×17  button.agent-conv-title < div.agent-sidebar-title  | 切换对话
+      浅色   35×17  button.agent-status-mode.auto < div.agent-statusbar  | 权限模式：问答（只读）/ 审
+      深色   204×17  button.agent-conv-title < div.agent-sidebar-title  | 切换对话
+      深色   35×17  button.agent-status-mode.auto < div.agent-statusbar  | 权限模式：问答（只读）/ 审
+      春    204×17  button.agent-conv-title < div.agent-sidebar-title  | 切换对话
+      春    35×17  button.agent-status-mode.auto < div.agent-statusbar  | 权限模式：问答（只读）/ 审
+  [truncated] 27 处，18 类
+      深色   div.agent-tool-args < div.agent-msg.tool  （4 个界面：侧栏-@补全、侧栏-删除确认卡、侧栏-对话、侧栏-未连接）
+      浅色   div.agent-tool-args < div.agent-msg.tool  （3 个界面：侧栏-@补全、侧栏-删除确认卡、侧栏-对话）
+      浅色   span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      浅色   button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      深色   span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      深色   button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      春    div.agent-tool-args < div.agent-msg.tool  （1 个界面：侧栏-未连接）
+      春    span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      春    button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      夏    div.agent-tool-args < div.agent-msg.tool  （1 个界面：侧栏-未连接）
+      夏    span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      夏    button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      秋    div.agent-tool-args < div.agent-msg.tool  （1 个界面：侧栏-未连接）
+      秋    span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+  [offscreen] 132 处，48 类
+      浅色   div.settings-group < div.settings-pane  （1 个界面：设置-功能显示）
+      浅色   div.settings-grid < div.settings-group  （1 个界面：设置-功能显示）
+      浅色   label.settings-item < div.settings-grid  （1 个界面：设置-功能显示）
+      浅色   div.ai-settings < div.settings-pane  （1 个界面：设置-智能）
+      浅色   div.settings-group < div.ai-settings  （1 个界面：设置-智能）
+      浅色   div.pref-row < div.settings-group  （1 个界面：设置-智能）
+      浅色   div.seg < div.pref-row  （1 个界面：设置-智能）
+      浅色   button.seg-btn < div.seg  （1 个界面：设置-智能）
+      深色   div.settings-group < div.settings-pane  （1 个界面：设置-功能显示）
+      深色   div.settings-grid < div.settings-group  （1 个界面：设置-功能显示）
+      深色   label.settings-item < div.settings-grid  （1 个界面：设置-功能显示）
+      深色   div.ai-settings < div.settings-pane  （1 个界面：设置-智能）
+      深色   div.settings-group < div.ai-settings  （1 个界面：设置-智能）
+      深色   div.pref-row < div.settings-group  （1 个界面：设置-智能）
+
+结果：audit-tools/.work/out/visual_audit_after/results.json；截图 48 张在 audit-tools/.work/out/visual_audit_after/shots
+exit=1

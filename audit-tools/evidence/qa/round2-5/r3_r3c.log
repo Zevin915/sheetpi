@@ -1,0 +1,71 @@
+### R3L_command_paths_clear_page_marker (43.1s)
+{
+ "cases": [
+  {
+   "label": "range.write",
+   "ok": true,
+   "message": "已写入 1×1",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "range.clear",
+   "ok": true,
+   "message": "已清空 A1:A2",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "format.set",
+   "ok": true,
+   "message": "已设置 A1:B1",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "format.merge",
+   "ok": true,
+   "message": "已合并",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "format.beautifyHeader",
+   "ok": true,
+   "message": "已美化表头",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "data.text2num",
+   "ok": true,
+   "message": "已转换 1 个文本为数值",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "data.sort",
+   "ok": true,
+   "message": "已排序 2 行",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "sheet.create",
+   "ok": true,
+   "message": "已新建「新表」",
+   "confirms": 1,
+   "closed": false
+  },
+  {
+   "label": "sheet.delete",
+   "ok": true,
+   "message": "已删除「表二」",
+   "confirms": 1,
+   "closed": false
+  }
+ ],
+ "suspicious": []
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_r3c/results.json

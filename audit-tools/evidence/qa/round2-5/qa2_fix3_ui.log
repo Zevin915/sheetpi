@@ -1,0 +1,43 @@
+### F3A_small39_no_notice_and_session_saved (2.4s)
+{
+ "bytes": 31296,
+ "stats": {
+  "cells": 312,
+  "rows": 4,
+  "cols": 2
+ },
+ "noticeVisible": false,
+ "notice": null,
+ "activeName": "Small39.xlsx",
+ "sessionNames": [
+  "工作簿1.xlsx",
+  "Small39.xlsx"
+ ],
+ "inSession": true
+}
+
+### F3B_big_stats_shows_notice (1.4s)
+{
+ "noticeVisible": true,
+ "notice": "大文件：1,040,000 个单元格（40,000 行 × 26 列）。当前为内存模式，全表排序/汇总/图表可能变慢；可打开 SQLite 只读窗口分页查看。SQL 只读窗口×",
+ "mentionsCount": true
+}
+
+### F3C_notice_boundary (3.0s)
+{
+ "below": {
+  "cells": 499999,
+  "visible": false
+ },
+ "at": {
+  "cells": 500000,
+  "visible": true
+ },
+ "above": {
+  "cells": 500001,
+  "visible": true
+ },
+ "ok": true
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_fix3_ui/results.json

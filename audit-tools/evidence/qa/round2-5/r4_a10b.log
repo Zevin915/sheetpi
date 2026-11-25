@@ -1,0 +1,36 @@
+### R4A10_refresh_then_command_write (11.7s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A10.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "A10 页面"
+    ]
+   }
+  ]
+ },
+ "after": {
+  "commandOk": true,
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": []
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_a10b/results.json

@@ -1,0 +1,24 @@
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: sheet 名称
+ok: A1 字符串
+ok: B2 数值
+ok: A1 加粗
+ok: A1 红色字体
+ok: D1 黄色背景
+ok: B3 公式
+ok: 合并 A5:B6
+ok: 列宽换算 px
+ok: 行高换算 px
+ok: 冻结首行
+ok: 回读 A1
+ok: 回读加粗
+ok: 回读数值
+ok: 回读居中
+ok: 回读背景
+ok: 回读公式
+ok: 回读日期
+ok: 回读边框
+ok: 回读冻结
+ok: 回读合并 A5:B6
+
+完成：回环测试结束

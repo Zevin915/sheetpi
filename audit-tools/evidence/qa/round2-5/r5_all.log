@@ -1,0 +1,371 @@
+### R5A1_page_cell_evict_close (12.2s)
+{
+ "evicted": true,
+ "close": {
+  "found": true,
+  "confirms": 1,
+  "msgs": [
+   "该文件有未保存的修改，关闭并放弃？"
+  ],
+  "stillOpen": true,
+  "closed": false
+ },
+ "pagesAfterReopen": [
+  "A1 页面"
+ ]
+}
+
+### R5A2_refresh_cell_evict_close (21.1s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5A2.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "A2 页面"
+    ]
+   },
+   {
+    "name": "R5A2_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ],
+  "active": "R5A2_Other.xlsx"
+ },
+ "after": {
+  "switched": {
+   "found": true,
+   "pages": [
+    "A2 页面"
+   ]
+  },
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A2 页面"
+  ]
+ }
+}
+
+### R5A3_chart_or_anim_evict_close (24.6s)
+{
+ "chart": {
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A3 图表页面"
+  ]
+ },
+ "anim": {
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A3 动画页面"
+  ]
+ }
+}
+
+### R5B4_two_pages_evict_close (11.8s)
+{
+ "evicted": true,
+ "close": {
+  "found": true,
+  "confirms": 0,
+  "msgs": [],
+  "stillOpen": false,
+  "closed": true
+ },
+ "pagesAfterReopen": [
+  "B4 页面一",
+  "B4 页面二"
+ ],
+ "identities": [
+  [
+   "B4 页面一",
+   "B4 页面二"
+  ]
+ ]
+}
+
+### R5B4b_two_pages_refresh_evict_close (17.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5B4b.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B4b 页面一",
+     "B4b 页面二"
+    ]
+   },
+   {
+    "name": "R5B4b_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "after": {
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B4b 页面一",
+   "B4b 页面二"
+  ],
+  "identities": [
+   [
+    "B4b 页面一",
+    "B4b 页面二"
+   ]
+  ]
+ }
+}
+
+### R5B5_refresh_new_page_evict_close (20.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5B5.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B5 页面一"
+    ]
+   },
+   {
+    "name": "R5B5_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "after": {
+  "switched": {
+   "found": true,
+   "pages": [
+    "B5 页面一"
+   ]
+  },
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B5 页面一",
+   "B5 页面二"
+  ]
+ }
+}
+
+### R5B6_refresh_evict_close_refresh_again (23.0s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5B6.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B6 页面"
+    ]
+   },
+   {
+    "name": "R5B6_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "afterClose": {
+  "evicted": true,
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "docsAfterClose": [
+   "工作簿1.xlsx",
+   "R5B6_Other.xlsx",
+   "R5Ev0.xlsx",
+   "R5Ev1.xlsx",
+   "R5Ev2.xlsx",
+   "R5Ev3.xlsx",
+   "R5Ev4.xlsx",
+   "R5Ev5.xlsx",
+   "R5Ev6.xlsx"
+  ]
+ },
+ "afterSecondRefresh": {
+  "docsAfterSecondRefresh": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5B6_Other.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev0.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev2.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev3.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev4.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev5.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R5Ev6.xlsx",
+    "dirty": false
+   }
+  ],
+  "targetStillOpen": false,
+  "pagesAfterReopen": [
+   "B6 页面"
+  ]
+ }
+}
+
+### R5B7_cache_missing_evict_close (19.5s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5B7.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B7 页面"
+    ]
+   },
+   {
+    "name": "R5B7_Other.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   }
+  ]
+ },
+ "after": {
+  "evicted": true,
+  "cachedBefore": true,
+  "cachedAfter": false,
+  "identitiesBefore": [
+   [
+    "B7 页面"
+   ]
+  ],
+  "close": {
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "toasts": [
+   "该标签的快照缓存已失效，请重新打开文件"
+  ],
+  "identitiesAfter": [
+   [
+    "B7 页面"
+   ]
+  ],
+  "pagesAfterReopen": [
+   "B7 页面"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r5_all/results.json

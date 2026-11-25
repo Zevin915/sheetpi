@@ -1,4 +1,4 @@
-/Users/hz/project/xlsx/sheetx/audit-tools/probes/verify_fixes.py:331: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
+/Users/hz/project/xlsx/sheetx/audit-tools/probes/verify_fixes.py:345: DeprecationWarning: Image.Image.getdata is deprecated and will be removed in Pillow 14 (2027-10-15). Use get_flattened_data instead.
   px = sorted(luminance(p) for p in image.crop(box).convert("RGB").getdata())
 
 条目    状态   检查名 → 说明
@@ -88,5 +88,6 @@
 修11   通过   对照：只改了单元格的标签刷新后关闭仍然要弹确认
 回归    通过   xlsx 转换回环测试全过
 回归    通过   回归测试（test-regressions.ts）全过
+视觉    通过   浅色、深色主题下，正常状态的文字对比度都达到 4.5:1（大字 3:1）
 
-合计：通过 82，未通过 0，可暂缓 0，明确暂缓 4
+合计：通过 83，未通过 0，可暂缓 0，明确暂缓 4

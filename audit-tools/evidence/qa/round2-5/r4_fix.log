@@ -1,0 +1,148 @@
+### R4A3_page_then_chart (11.0s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A3.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A3 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A3.xlsx\",\"dirty\":true}],\"active\":\"●R4A3.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A3 页面"
+  ]
+ }
+}
+
+### R4A7_page_then_conditional_format (11.1s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A7.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A7 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A7.xlsx\",\"dirty\":true}],\"active\":\"●R4A7.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A7 页面"
+  ]
+ }
+}
+
+### R4A8_page_then_sort (11.2s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A8.xlsx",
+    "dirty": true,
+    "pagesOnly": false,
+    "pages": [
+     "A8 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4A8.xlsx\",\"dirty\":true}],\"active\":\"●R4A8.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A8 页面"
+  ]
+ }
+}
+
+### R4B5_refresh_then_new_page (10.4s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4B5.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B5 页面一"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": "{\"docs\":[{\"name\":\"工作簿1.xlsx\",\"dirty\":false},{\"name\":\"R4B5.xlsx\",\"dirty\":true}],\"active\":\"●R4B5.xlsx\",\"toast\":null}",
+ "after": {
+  "close": {
+   "found": true,
+   "confirms": 0,
+   "msgs": [],
+   "stillOpen": false,
+   "closed": true
+  },
+  "pagesAfterReopen": [
+   "B5 页面一",
+   "B5 页面二"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_fix/results.json

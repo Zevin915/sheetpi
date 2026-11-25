@@ -1,0 +1,68 @@
+### R5B8_page_create_then_immediate_refresh (10.2s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5B8.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B8 页面一"
+    ]
+   }
+  ],
+  "identities": [
+   [
+    "B8 页面一"
+   ]
+  ]
+ },
+ "afterRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R5B8.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "B8 页面一",
+     "B8 页面二"
+    ]
+   }
+  ],
+  "pagesInRestoredSnapshot": [],
+  "identitiesBeforeClose": [
+   [
+    "B8 页面一",
+    "B8 页面二"
+   ]
+  ]
+ },
+ "afterClose": {
+  "confirms": 0,
+  "stillOpen": false,
+  "identitiesAfterClose": [
+   [
+    "B8 页面一",
+    "B8 页面二"
+   ]
+  ],
+  "pagesAfterReopen": [
+   "B8 页面一",
+   "B8 页面二"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r5_b8/results.json

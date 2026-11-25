@@ -1,0 +1,218 @@
+### D2_a10 (13.1s)
+{
+ "pre": {
+  "key": "doc-grdtoh",
+  "afterPage": {
+   "key": "doc-grdtoh",
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "keys": [
+    {
+     "doc": "doc-grdtoh",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ]
+  },
+  "session": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "DbgA10.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "A10 页面"
+    ]
+   }
+  ]
+ },
+ "afterRefresh": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "key": "doc-7eaj62",
+    "dirty": false
+   },
+   {
+    "name": "DbgA10.xlsx",
+    "key": "doc-no2bbi",
+    "dirty": true
+   }
+  ],
+  "commandOk": true,
+  "beforeCmd": {
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "keys": [
+    {
+     "doc": "doc-grdtoh",
+     "titles": [
+      "A10 页面"
+     ]
+    },
+    {
+     "doc": "doc-no2bbi",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "pages": [
+    "A10 页面"
+   ]
+  },
+  "afterCmd": {
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "keys": [
+    {
+     "doc": "doc-grdtoh",
+     "titles": [
+      "A10 页面"
+     ]
+    },
+    {
+     "doc": "doc-no2bbi",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "valueB3": "cmd-edit"
+  }
+ },
+ "afterClose": {
+  "afterCancel": {
+   "confirms": 1,
+   "stillOpen": true,
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "keys": [
+    {
+     "doc": "doc-grdtoh",
+     "titles": [
+      "A10 页面"
+     ]
+    },
+    {
+     "doc": "doc-no2bbi",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ]
+  },
+  "afterClose": {
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "keys": [
+    {
+     "doc": "doc-grdtoh",
+     "titles": [
+      "A10 页面"
+     ]
+    },
+    {
+     "doc": "doc-no2bbi",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "docs": [
+    "工作簿1.xlsx"
+   ]
+  }
+ },
+ "reopen": {
+  "pages": [
+   "A10 页面"
+  ],
+  "keys": [
+   {
+    "doc": "doc-btzvda",
+    "titles": [
+     "A10 页面"
+    ]
+   },
+   {
+    "doc": "doc-grdtoh",
+    "titles": [
+     "A10 页面"
+    ]
+   },
+   {
+    "doc": "doc-no2bbi",
+    "titles": [
+     "A10 页面"
+    ]
+   }
+  ],
+  "identities": [
+   {
+    "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+    "titles": [
+     "A10 页面"
+    ]
+   }
+  ],
+  "direct": [
+   {
+    "identity": "file:[\"DbgA10.xlsx\",7000,\"116l0pc\"]",
+    "loaded": [
+     "A10 页面"
+    ]
+   }
+  ],
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "key": "doc-7eaj62",
+    "dirty": false
+   },
+   {
+    "name": "DbgA10.xlsx",
+    "key": "doc-btzvda",
+    "dirty": false
+   }
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_dbg2/results.json

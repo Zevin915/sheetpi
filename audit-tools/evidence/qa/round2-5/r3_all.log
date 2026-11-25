@@ -1,0 +1,201 @@
+### R3A_matrix (21.2s)
+{
+ "cellOnly": {
+  "confirms": 1,
+  "stillOpen": true
+ },
+ "cellThenPage": {
+  "confirms": 1,
+  "stillOpen": true,
+  "msgs": [
+   "该文件有未保存的修改，关闭并放弃？"
+  ],
+  "pagesAfterReopen": [
+   "单元格后建的页面"
+  ]
+ },
+ "pageOnlyPath": {
+  "confirms": 0,
+  "closed": true,
+  "pagesAfterReopen": [
+   "路径页面的页面"
+  ]
+ },
+ "pageOnlyHandle": {
+  "confirms": 0,
+  "closed": true,
+  "pagesAfterReopen": [
+   "句柄页面的页面"
+  ]
+ },
+ "pageOnlyMemory": {
+  "confirms": 0,
+  "closed": true
+ },
+ "clean": {
+  "confirms": 0,
+  "closed": true
+ },
+ "noIdentity": {
+  "confirms": 1,
+  "stillOpen": true,
+  "msgs": [
+   "该文件有未保存的修改，关闭并放弃？"
+  ]
+ }
+}
+
+### R3B_page_save_page_close (7.3s)
+{
+ "dirtyAfterSave": false,
+ "confirms": 0,
+ "closed": true,
+ "pagesAfterReopen": [
+  "保存前页面",
+  "保存后页面"
+ ],
+ "identityRows": [
+  [
+   "保存前页面",
+   "保存后页面"
+  ]
+ ]
+}
+
+### R3C_page_switch_close (6.6s)
+{
+ "pagesAfterSwitchBack": [
+  "切标签前的页面"
+ ],
+ "confirms": 0,
+ "closed": true,
+ "pagesAfterReopen": [
+  "切标签前的页面"
+ ]
+}
+
+### R3D_page_evict_back_close (11.8s)
+{
+ "evicted": true,
+ "pagesAfterBack": [
+  "被释放前页面一"
+ ],
+ "confirms": 0,
+ "closed": true,
+ "pagesAfterReopen": [
+  "被释放前页面一",
+  "释放后页面二"
+ ]
+}
+
+### R3E_chart_or_anim_then_page (9.3s)
+{
+ "chartThenPage": {
+  "confirms": 1,
+  "stillOpen": true,
+  "pagesAfterReopen": [
+   "图表后的页面"
+  ]
+ },
+ "animThenPage": {
+  "confirms": 1,
+  "stillOpen": true
+ }
+}
+
+### R3F_two_tabs_page_only (8.3s)
+{
+ "closeA": {
+  "confirms": 0,
+  "closed": true
+ },
+ "closeB": {
+  "confirms": 0,
+  "closed": true
+ },
+ "pagesWhenReopenA": [
+  "A 的页面"
+ ],
+ "pagesWhenReopenB": [
+  "B 的页面"
+ ]
+}
+
+### R3G_page_delete_close (5.8s)
+{
+ "confirms": 0,
+ "closed": true,
+ "pagesAfterReopen": [],
+ "identityRows": []
+}
+
+### R3H_command_edit_and_page (15.0s)
+{
+ "pageCmdPageClose": {
+  "commandOk": true,
+  "valueBeforeClose": "cmd-edit-H1",
+  "confirms": 1,
+  "stillOpen": true,
+  "closed": false,
+  "pagesAfterReopen": [
+   "H1 页面一",
+   "H1 页面二"
+  ],
+  "valueAfterReopen": "null"
+ },
+ "pageCmdClose": {
+  "commandOk": true,
+  "confirms": 1,
+  "stillOpen": true,
+  "closed": false,
+  "valueAfterReopen": "null",
+  "pagesAfterReopen": [
+   "H2 页面"
+  ]
+ },
+ "cmdThenPage": {
+  "commandOk": true,
+  "confirms": 1,
+  "stillOpen": true,
+  "msgs": [
+   "该文件有未保存的修改，关闭并放弃？"
+  ]
+ }
+}
+
+### R3I_save_as_immediate_close (7.2s)
+{
+ "renamed": true,
+ "confirms": 0,
+ "closed": true,
+ "identityRows": [
+  [
+   "另存为前的页面"
+  ]
+ ],
+ "pagesOfSavedAs": [
+  "另存为前的页面"
+ ],
+ "pagesOfOriginal": [],
+ "savedSize": 6383
+}
+
+### R3J_save_as_then_more_pages (8.8s)
+{
+ "renamed": true,
+ "confirms": 0,
+ "closed": true,
+ "pagesOfOriginalA": [],
+ "pagesOfSavedAsB": [
+  "另存为前页面",
+  "另存为后页面"
+ ],
+ "identityRows": [
+  [
+   "另存为前页面",
+   "另存为后页面"
+  ]
+ ]
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_all/results.json

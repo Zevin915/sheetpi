@@ -1,0 +1,130 @@
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: 任务风险：delete-sheet = danger
+ok: 任务风险：save = danger
+ok: 任务风险：find = read
+ok: 任务风险：formula-evaluate = read
+ok: 任务风险：dedup 默认（只标记）= write
+ok: 任务风险：dedup remove=true = danger
+ok: 任务风险：dedup remove="true" = danger（模型可能传字符串）
+ok: 任务风险：dedup remove=false = write
+ok: 任务风险：rows-cols delete-rows = danger
+ok: 任务风险：rows-cols delete-cols = danger
+ok: 任务风险：rows-cols insert-rows = write
+ok: 任务风险：rows-cols hide-cols = write
+ok: 任务风险：未知任务保守按 write
+ok: 任务目录：dedup 标出 remove=true 时 danger
+ok: 任务目录：rows-cols 标出 delete 时 danger
+ok: 可撤销：format-style A1:B10
+ok: 可撤销：format-style A1:B1000（2000 格）
+ok: 不可撤销：format-style 超过 2000 格
+ok: 不可撤销：format-style 没给区域（由选区决定，不承诺）
+ok: 不可撤销：delete-sheet
+ok: 不可撤销：dedup remove=true 没给区域（由选区决定，不承诺）
+ok: 可撤销：dedup remove=true，1000 行以内
+ok: 不可撤销：dedup remove=true 超过 1000 行
+ok: 不可撤销：dedup 只标记不删除（执行层不返回 undoable）
+ok: 可撤销：rows-cols delete-rows
+ok: 可撤销：rows-cols delete-cols
+ok: 不可撤销：rows-cols insert-rows
+ok: 可撤销：format-paint
+ok: 不可撤销：beautify（走自己的“再点还原”，不是工具撤销）
+ok: 白名单：task 允许执行
+ok: 白名单：get_context 允许执行
+ok: 白名单：describe_sheet 允许执行
+ok: 白名单：ask_user 允许执行
+ok: 白名单：skill_op 允许执行
+ok: 白名单：screenshot 允许执行
+ok: 白名单：capture_page 允许执行
+ok: 白名单：read_page_image 允许执行
+ok: 白名单：旧工具名 delete_sheet 不允许执行
+ok: 白名单：旧工具名 save 不允许执行
+ok: 白名单：旧工具名 format_range 不允许执行
+ok: 白名单：旧工具名 write_range 不允许执行
+ok: 白名单：旧工具名 clear_range 不允许执行
+ok: 白名单：旧工具名 sort_range 不允许执行
+ok: 白名单：旧工具名 create_summary 不允许执行
+ok: 白名单：旧工具名 read_range 不允许执行
+ok: 危险名单：delete_sheet 标为危险
+ok: 危险名单：save 标为危险
+ok: 危险名单：format_range 标为危险
+ok: 危险名单：write_range 标为危险
+ok: 危险名单：clear_range 标为危险
+ok: 危险名单：sort_range 标为危险
+ok: 危险名单：create_summary 标为危险
+ok: 语音确认：确认 → confirm
+ok: 语音确认：确定 → confirm
+ok: 语音确认：执行 → confirm
+ok: 语音确认：同意 → confirm
+ok: 语音确认：可以 → confirm
+ok: 语音确认：好的 → confirm
+ok: 语音确认：好 → confirm
+ok: 语音确认：是的 → confirm
+ok: 语音确认：继续 → confirm
+ok: 语音确认：开始 → confirm
+ok: 语音确认：没问题 → confirm
+ok: 语音确认：干吧 → confirm
+ok: 语音确认：确认执行 → confirm
+ok: 语音确认：好的，执行吧 → confirm
+ok: 语音确认：确定吧 → confirm
+ok: 语音取消：不确定 → cancel
+ok: 语音取消：不可以 → cancel
+ok: 语音取消：不好 → cancel
+ok: 语音取消：好像不对 → cancel
+ok: 语音取消：再想想，不好说 → cancel
+ok: 语音取消：不要 → cancel
+ok: 语音取消：别执行 → cancel
+ok: 语音取消：取消 → cancel
+ok: 语音取消：拒绝 → cancel
+ok: 语音取消：停止 → cancel
+ok: 语音取消：算了 → cancel
+ok: 语音取消：不行 → cancel
+ok: 语音取消：不太好 → cancel
+ok: 语音取消：等等 → cancel
+ok: 语音无法判断："" → unclear
+ok: 语音无法判断："什么" → unclear
+ok: 语音无法判断："这个多少" → unclear
+ok: 语音无法判断："好的吗" → unclear
+ok: 语音无法判断："帮我看看" → unclear
+ok: 侧栏：执行层拒绝清单外的工具名
+ok: 侧栏：AGENT_DESTRUCTIVE 用于旧工具名的危险判定
+ok: 侧栏：任务风险带上参数判定
+ok: 确认框：只有可撤销任务才显示“执行后可撤销”
+ok: 侧栏：catalog 是可选的 AgentCatalog
+ok: 侧栏：catalog 字段与约定一致
+ok: 侧栏：补全与引用解析优先用 catalog，缺省才退回调试钩子
+ok: 快速指令：美化表头整句锚定
+ok: 快速指令：不再有未锚定的美化规则
+ok: 设置：showToolCalls 关闭时折叠工具消息
+ok: 设置：keepHistory 关闭时不恢复、不持久化对话
+ok: 设置：allowWholeSheet 关闭时在环境说明里写明限制
+ok: 语音：旧的宽松确认词正则已移除
+ok: 语音：确认判定走纯函数
+ok: 语音：提示音复用 AudioContext 并在卸载时关闭
+ok: 语音：提示音不再每次新建 AudioContext
+ok: 语音：录音节点不再直接连扬声器（零增益输出）
+ok: 语音：录音 120 秒上限并自动停止
+ok: 手册：工具循环跟设置（不再写死 12 轮）
+ok: 手册：不再写 ≤12 轮
+ok: 手册：数字列号按 1 基表述
+ok: 手册：不再声称 0 基列号可用
+ok: 手册：不再出现旧工具名 create_summary
+ok: 手册：不再出现旧工具名 format_range
+ok: 手册：不再出现旧工具名 sort_range
+ok: 手册：不再出现旧工具名 evaluate_formula
+ok: 手册：不再出现旧工具名 read_range
+ok: 手册：不再出现旧工具名 list_formulas
+ok: 手册：公式验证指向 task(formula-evaluate)
+ok: 手册：确认说明与权限模式一致
+ok: 手册：自查要求收紧（样式类截图最多一次）
+ok: 页面沙箱：页面 iframe 只保留 allow-scripts（不能有同源权限）
+ok: 截图用的隐藏框架：有同源权限但不得启用脚本
+ok: 页面通信：只接受当前页面 iframe 的消息
+ok: 桌面权限：不再放开整个磁盘
+ok: 桌面权限：文件范围收窄到表格文件与保存临时文件（大小写都覆盖）
+ok: 桌面权限：只保留用到的打开/保存对话框
+ok: 桌面权限：不再整包启用 dialog
+ok: 桌面配置：补充了内容安全策略
+ok: 设置页：隐私说明与 IndexedDB 事实一致
+ok: 设置页：keepHistory 说明与实现一致
+
+结果: 127 ok, 0 FAIL

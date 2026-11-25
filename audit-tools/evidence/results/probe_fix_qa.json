@@ -34,7 +34,7 @@
  },
  "Fix2_pages_survive_save_reopen": {
   "sizeBefore": 8793,
-  "sizeAfter": 8815,
+  "sizeAfter": 8816,
   "sizeChanged": true,
   "confirmsOnClose": 0,
   "sessionSaveFailToast": "刷新恢复点保存失败，刷新或关闭后可能无法恢复当前打开的标签；请先另存为 xlsx",
@@ -60,13 +60,13 @@
     "保存前建的页面"
    ]
   ],
-  "key1": "Identity.xlsx-68ph",
-  "key2": "Identity.xlsx-tt4g",
+  "key1": "Identity.xlsx-6tmn",
+  "key2": "Identity.xlsx-tbqx",
   "sameKey": false
  },
  "Fix3_pages_same_name_no_mix": {
-  "sizeA": 6384,
-  "sizeB": 6415,
+  "sizeA": 6385,
+  "sizeB": 6416,
   "confirmsOnClose": 0,
   "pagesSeenByOtherFileWithSameName": [],
   "pagesSeenWhenReopeningFirstFile": [
@@ -190,8 +190,8 @@
     "A 的页面"
    ]
   ],
-  "key1": "Identity.xlsx-bmum",
-  "key2": "IdentityCopy.xlsx-uv1v",
+  "key1": "Identity.xlsx-qp26",
+  "key2": "IdentityCopy.xlsx-4fey",
   "sameKey": false
  },
  "Fix8_pages_follow_moved_path_doc": {

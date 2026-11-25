@@ -1,0 +1,440 @@
+=== tsc ===
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+TSC_EXIT=0
+=== scripts/test-convert.ts ===
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: sheet 名称
+ok: A1 字符串
+ok: B2 数值
+ok: A1 加粗
+ok: A1 红色字体
+ok: D1 黄色背景
+ok: B3 公式
+ok: 合并 A5:B6
+ok: 列宽换算 px
+ok: 行高换算 px
+ok: 冻结首行
+ok: 回读 A1
+ok: 回读加粗
+ok: 回读数值
+ok: 回读居中
+ok: 回读背景
+ok: 回读公式
+ok: 回读日期
+ok: 回读边框
+ok: 回读冻结
+ok: 回读合并 A5:B6
+
+完成：回环测试结束
+EXIT=0
+=== scripts/test-regressions.ts ===
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: CSV 前导零保留文本
+ok: CSV 纯空格保留文本
+ok: CSV 非法千分位不转换
+ok: CSV 18 位长数字保留文本
+ok: CSV 合法千分位转数值
+ok: CSV 普通整数转数值
+ok: CSV 007 导入为文本
+ok: CSV 空白导入为文本
+ok: CSV 1,23 导入为文本
+ok: CSV 18 位导入为文本
+ok: CSV 普通数字导入为数值
+ok: CSV 写出带 UTF-8 BOM
+ok: CSV 写出保留前导零并转义引号
+ok: CSV 写出带换行单元格
+ok: CSV 多表写出拒绝
+ok: CSV GBK 自动解码
+ok: 纯日期导入不偏移（45292）
+ok: 日期时间导入保留 13:30 小数天（45292.5625，不被后移 8 小时）
+ok: 21:00 的日期时间导入不跨日（45292.875）
+ok: 纯日期导出不偏移（仍为 45292）
+ok: 日期时间导出不丢时分
+ok: 日期时间导出序列号与原始一致
+ok: 公式行平移
+ok: 公式区域/绝对引用/表名平移
+ok: 公式字符串内引用不平移
+ok: 表名 Q1 不被当成引用平移
+ok: 带表名前缀的区域引用
+ok: 表名 v1/v2 保持原样
+ok: 带引号含空格的表名
+ok: 未加引号表名 + 区域行列同时平移
+ok: 带表名前缀的绝对引用不动
+ok: 引用出界写 #REF!，表名保留
+ok: 共享公式从属格相对平移
+ok: 共享公式：表名像单元格引用（Q1）时不被改坏
+ok: 外部超链接导入 URL
+ok: 外部超链接导出 URL
+ok: autoFilter 导入
+ok: autoFilter 导出
+ok: 图片导入
+ok: 图片快照可序列化
+ok: 图片导出
+ok: 图表导入数量: 3
+ok: 图表类型 bar/line/pie
+ok: 图表系列数值
+ok: 图表数据源 sheet 解析
+ok: 图表原始部件
+ok: 图表保存回填后再导入数量
+ok: 新建图表保存数量
+ok: 新建图表类型/堆积保留
+ok: 新建图表系列保留
+ok: 聚合图表 literal 数据保存
+ok: 导入图表编辑类型/标题
+ok: 导入图表编辑配色/图例
+ok: 图表数据标签/轴标题
+ok: 图表副标题/图例位置
+ok: 图表标签位置/小数位
+ok: 图表数值格式扩展保留
+ok: chartsheet 导入不崩
+ok: chartsheet 保存保留
+ok: 隐藏网格线往返
+ok: 混合文件图表导入
+ok: 混合文件图片解析
+ok: 混合文件图表+图片保存
+ok: 条件格式规则导入
+ok: 条件格式规则导出
+ok: 批注导入
+ok: 数据校验导入
+ok: 工作表保护导入
+ok: 定义名导入
+ok: 批注导出
+ok: 数据校验导出
+ok: 工作表保护导出
+ok: 定义名导出
+ok: theme+tint 颜色导入
+ok: tint 0.4：ED7D31 → #F4B183（橙，淡色 40%）
+ok: tint 0.4：4472C4 → #8FAADC（蓝，淡色 40%）
+ok: tint -0.5：4472C4 → #203864（蓝，深色 50%）
+ok: tint 0 保持原色
+ok: 多级大纲导入 level
+ok: 多级大纲导出 level
+ok: 透视表部件检测
+ok: 普通工作簿无透视表
+ok: pivot 原始部件提取
+ok: pivot 部件保存回填
+ok: pivot 缓存关系保存回填
+ok: pivot 工作表关系保存回填
+ok: 图表导出：百分比系列的标签 numFmt
+ok: 图表导出：千分位系列的标签 numFmt
+ok: 图表导出：数值轴沿用百分比格式
+ok: 多目录导出：4 张目录/查找表各写 1 个超链接（表 4，链接 4）
+ok: 第一张目录表指向数据一!A1
+ok: 第二张目录表指向数据二!A1
+ok: 第一张查找表指向具体单元格
+ok: 第二张查找表指向具体单元格
+ok: 旧字段兼容：仍只给最新一张表写超链接
+ok: 重新导入后 __tocs 有 2 张表（实际 2）
+ok: 重新导入后第一张目录表指向数据一
+ok: 重新导入后第二张目录表指向数据二
+ok: 重新导入后旧字段 __toc 保留最新一张
+ok: 重新导入后 __searchLinksAll 有 2 张表（实际 2）
+ok: 重新导入后第一张查找表目标单元格正确
+ok: 重新导入后第二张查找表目标单元格正确
+ok: 多表小文件每张表仍有 1000×26 网格
+ok: 多表小文件 __stats.cells 按实际内容统计（160）
+ok: __stats 行列也是实际内容规模（4×2）
+ok: 导入散点图时列出未支持的图表类型（[{"sheetName":"散点数据","type":"scatterChart"}]）
+ok: 全是支持类型的文件没有未支持清单
+
+结果: 107 ok, 0 FAIL
+EXIT=0
+=== scripts/test-regress-markdown.tsx ===
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: 只有表头的表格：渲染返回（53 字符）
+ok: 只有表头的表格：最外层是 .md 容器
+ok: 只有表头的表格：没有空段落
+ok: 只有表头的表格：文字没有丢
+ok: 以 | 开头的普通行：渲染返回（110 字符）
+ok: 以 | 开头的普通行：最外层是 .md 容器
+ok: 以 | 开头的普通行：没有空段落
+ok: 以 | 开头的普通行：这一行按文字显示
+ok: 以 | 开头的普通行：前后段落都在
+ok: 未闭合的代码块：渲染返回（199 字符）
+ok: 未闭合的代码块：最外层是 .md 容器
+ok: 未闭合的代码块：没有空段落
+ok: 未闭合的代码块：已到的内容显示为代码
+ok: 未闭合的代码块：代码块之前的段落还在
+ok: 分隔行只到了一半：渲染返回（245 字符）
+ok: 分隔行只到了一半：最外层是 .md 容器
+ok: 分隔行只到了一半：没有空段落
+ok: 分隔行只到了一半：表头文字没有丢
+ok: 整行只有竖线：渲染返回（95 字符）
+ok: 整行只有竖线：最外层是 .md 容器
+ok: 整行只有竖线：没有空段落
+ok: 整行只有竖线：后面的内容还在
+ok: 空内容：渲染返回（22 字符）
+ok: 空内容：最外层是 .md 容器
+ok: 空内容：没有空段落
+ok: 空内容：只有空容器
+ok: 正常的完整表格：渲染返回（309 字符）
+ok: 正常的完整表格：最外层是 .md 容器
+ok: 正常的完整表格：没有空段落
+ok: 完整的表格：渲染成 table
+ok: 完整的表格：表头两列
+ok: 完整的表格：数据 2 行
+ok: 完整的表格：单元格内容正确
+ok: 粗体 + 表格 + 列表 + 行内代码：渲染返回（382 字符）
+ok: 粗体 + 表格 + 列表 + 行内代码：最外层是 .md 容器
+ok: 粗体 + 表格 + 列表 + 行内代码：没有空段落
+ok: 混合内容：粗体
+ok: 混合内容：表格 1 张、数据 1 行
+ok: 混合内容：列表与行内代码
+ok: 表格回复 逐字流式：95 个前缀全部返回
+ok: 表格回复 逐字流式：没有任何一帧出现空段落
+ok: 表格回复 逐字流式：输出长度随输入有界（没有成堆重复的段落）
+ok: 表格回复 逐字流式：最后一帧是完整渲染
+ok: 未闭合到闭合的代码块 逐字流式：59 个前缀全部返回
+ok: 未闭合到闭合的代码块 逐字流式：没有任何一帧出现空段落
+ok: 未闭合到闭合的代码块 逐字流式：输出长度随输入有界（没有成堆重复的段落）
+ok: 未闭合到闭合的代码块 逐字流式：最后一帧是完整渲染
+
+结果: 47 ok, 0 FAIL
+EXIT=0
+=== scripts/test-regress-assistant.ts ===
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: 任务风险：delete-sheet = danger
+ok: 任务风险：save = danger
+ok: 任务风险：find = read
+ok: 任务风险：formula-evaluate = read
+ok: 任务风险：dedup 默认（只标记）= write
+ok: 任务风险：dedup remove=true = danger
+ok: 任务风险：dedup remove="true" = danger（模型可能传字符串）
+ok: 任务风险：dedup remove=false = write
+ok: 任务风险：rows-cols delete-rows = danger
+ok: 任务风险：rows-cols delete-cols = danger
+ok: 任务风险：rows-cols insert-rows = write
+ok: 任务风险：rows-cols hide-cols = write
+ok: 任务风险：未知任务保守按 write
+ok: 任务目录：dedup 标出 remove=true 时 danger
+ok: 任务目录：rows-cols 标出 delete 时 danger
+ok: 可撤销：format-style A1:B10
+ok: 可撤销：format-style A1:B1000（2000 格）
+ok: 不可撤销：format-style 超过 2000 格
+ok: 不可撤销：format-style 没给区域（由选区决定，不承诺）
+ok: 不可撤销：delete-sheet
+ok: 不可撤销：dedup remove=true 没给区域（由选区决定，不承诺）
+ok: 可撤销：dedup remove=true，1000 行以内
+ok: 不可撤销：dedup remove=true 超过 1000 行
+ok: 不可撤销：dedup 只标记不删除（执行层不返回 undoable）
+ok: 可撤销：rows-cols delete-rows
+ok: 可撤销：rows-cols delete-cols
+ok: 不可撤销：rows-cols insert-rows
+ok: 可撤销：format-paint
+ok: 不可撤销：beautify（走自己的“再点还原”，不是工具撤销）
+ok: 白名单：task 允许执行
+ok: 白名单：get_context 允许执行
+ok: 白名单：describe_sheet 允许执行
+ok: 白名单：ask_user 允许执行
+ok: 白名单：skill_op 允许执行
+ok: 白名单：screenshot 允许执行
+ok: 白名单：capture_page 允许执行
+ok: 白名单：read_page_image 允许执行
+ok: 白名单：旧工具名 delete_sheet 不允许执行
+ok: 白名单：旧工具名 save 不允许执行
+ok: 白名单：旧工具名 format_range 不允许执行
+ok: 白名单：旧工具名 write_range 不允许执行
+ok: 白名单：旧工具名 clear_range 不允许执行
+ok: 白名单：旧工具名 sort_range 不允许执行
+ok: 白名单：旧工具名 create_summary 不允许执行
+ok: 白名单：旧工具名 read_range 不允许执行
+ok: 危险名单：delete_sheet 标为危险
+ok: 危险名单：save 标为危险
+ok: 危险名单：format_range 标为危险
+ok: 危险名单：write_range 标为危险
+ok: 危险名单：clear_range 标为危险
+ok: 危险名单：sort_range 标为危险
+ok: 危险名单：create_summary 标为危险
+ok: 语音确认：确认 → confirm
+ok: 语音确认：确定 → confirm
+ok: 语音确认：执行 → confirm
+ok: 语音确认：同意 → confirm
+ok: 语音确认：可以 → confirm
+ok: 语音确认：好的 → confirm
+ok: 语音确认：好 → confirm
+ok: 语音确认：是的 → confirm
+ok: 语音确认：继续 → confirm
+ok: 语音确认：开始 → confirm
+ok: 语音确认：没问题 → confirm
+ok: 语音确认：干吧 → confirm
+ok: 语音确认：确认执行 → confirm
+ok: 语音确认：好的，执行吧 → confirm
+ok: 语音确认：确定吧 → confirm
+ok: 语音取消：不确定 → cancel
+ok: 语音取消：不可以 → cancel
+ok: 语音取消：不好 → cancel
+ok: 语音取消：好像不对 → cancel
+ok: 语音取消：再想想，不好说 → cancel
+ok: 语音取消：不要 → cancel
+ok: 语音取消：别执行 → cancel
+ok: 语音取消：取消 → cancel
+ok: 语音取消：拒绝 → cancel
+ok: 语音取消：停止 → cancel
+ok: 语音取消：算了 → cancel
+ok: 语音取消：不行 → cancel
+ok: 语音取消：不太好 → cancel
+ok: 语音取消：等等 → cancel
+ok: 语音无法判断："" → unclear
+ok: 语音无法判断："什么" → unclear
+ok: 语音无法判断："这个多少" → unclear
+ok: 语音无法判断："好的吗" → unclear
+ok: 语音无法判断："帮我看看" → unclear
+ok: 侧栏：执行层拒绝清单外的工具名
+ok: 侧栏：AGENT_DESTRUCTIVE 用于旧工具名的危险判定
+ok: 侧栏：任务风险带上参数判定
+ok: 确认框：只有可撤销任务才显示“执行后可撤销”
+ok: 侧栏：catalog 是可选的 AgentCatalog
+ok: 侧栏：catalog 字段与约定一致
+ok: 侧栏：补全与引用解析优先用 catalog，缺省才退回调试钩子
+ok: 快速指令：美化表头整句锚定
+ok: 快速指令：不再有未锚定的美化规则
+ok: 设置：showToolCalls 关闭时折叠工具消息
+ok: 设置：keepHistory 关闭时不恢复、不持久化对话
+ok: 设置：allowWholeSheet 关闭时在环境说明里写明限制
+ok: 语音：旧的宽松确认词正则已移除
+ok: 语音：确认判定走纯函数
+ok: 语音：提示音复用 AudioContext 并在卸载时关闭
+ok: 语音：提示音不再每次新建 AudioContext
+ok: 语音：录音节点不再直接连扬声器（零增益输出）
+ok: 语音：录音 120 秒上限并自动停止
+ok: 手册：工具循环跟设置（不再写死 12 轮）
+ok: 手册：不再写 ≤12 轮
+ok: 手册：数字列号按 1 基表述
+ok: 手册：不再声称 0 基列号可用
+ok: 手册：不再出现旧工具名 create_summary
+ok: 手册：不再出现旧工具名 format_range
+ok: 手册：不再出现旧工具名 sort_range
+ok: 手册：不再出现旧工具名 evaluate_formula
+ok: 手册：不再出现旧工具名 read_range
+ok: 手册：不再出现旧工具名 list_formulas
+ok: 手册：公式验证指向 task(formula-evaluate)
+ok: 手册：确认说明与权限模式一致
+ok: 手册：自查要求收紧（样式类截图最多一次）
+ok: 页面沙箱：页面 iframe 只保留 allow-scripts（不能有同源权限）
+ok: 截图用的隐藏框架：有同源权限但不得启用脚本
+ok: 页面通信：只接受当前页面 iframe 的消息
+ok: 桌面权限：不再放开整个磁盘
+ok: 桌面权限：文件范围收窄到表格文件与保存临时文件（大小写都覆盖）
+ok: 桌面权限：只保留用到的打开/保存对话框
+ok: 桌面权限：不再整包启用 dialog
+ok: 桌面配置：补充了内容安全策略
+ok: 设置页：隐私说明与 IndexedDB 事实一致
+ok: 设置页：keepHistory 说明与实现一致
+
+结果: 127 ok, 0 FAIL
+EXIT=0
+=== scripts/test-regress-files-summary.ts ===
+[WARN] The "pnpm" field in package.json is no longer read by pnpm. The following keys were ignored: "pnpm.onlyBuiltDependencies". See https://pnpm.io/settings for the new home of each setting.
+ok: 日期格式 yyyy-mm-dd → 2024-01-01
+ok: 日期时间 yyyy-mm-dd hh:mm → 2024-01-01 13:30
+ok: 日期 yyyy/m/d → 2024/1/1
+ok: 中文日期格式
+ok: 12 小时制时间
+ok: 区域标记 [$ -409] 不影响显示
+ok: 百分比 0.125 + 0.00% → 12.50%
+ok: 百分比 0% → 13%
+ok: 引号里的百分号（0.0"%"）
+ok: 千分位 #,##0.00
+ok: 千分位整数 #,##0 四舍五入
+ok: 普通两位小数不分组
+ok: 货币符号 ¥
+ok: 货币 [$¥-804]
+ok: 负数分段显示括号
+ok: 单段格式负数带负号
+ok: 零显示 0.00
+ok: General 不转换
+ok: 文本格式 @ 不转换
+ok: 科学计数法退回原始值
+ok: CSV 表头不变
+ok: CSV 写日期/百分比/千分位的显示值
+ok: CSV 写带时间的日期显示值
+ok: 快照没有格式信息时写原始值（保持旧行为）
+ok: 内联样式对象里的数字格式生效
+ok: 写出的显示值能被 CSV 读回
+ok: 5 个标签全部保留
+ok: 8 个标签全部保留（旧实现只留 5 个）
+ok: 保留顺序与标签顺序一致
+ok: 超过上限时最多保留 50 个
+ok: 第 56 个标签有未保存修改 → 优先保留
+ok: 第 59 个标签是当前标签 → 优先保留
+ok: 其余名额按标签顺序补齐
+ok: 脏标签超过数量上限时保留 50 个
+ok: 保留的是靠前的脏标签
+ok: 当前标签自己放不下 → 跳过它，干净标签照常保存
+ok: 当前标签放不下时 skippedActive 为 true
+ok: 放不下的当前标签出现在 skippedKeys
+ok: 脏的大标签只跳过自己，其余标签全部保存
+ok: 55 万格的脏标签不写进会话
+ok: 被跳过的大标签出现在 skippedKeys
+ok: 当前标签放得下 → skippedActive 为 false
+ok: 当前标签超预算时其它标签照常保存
+ok: 当前标签放不下 → skippedActive 且进 skippedKeys
+ok: 多个大标签时小标签全部保留
+ok: 多个大标签都进 skippedKeys
+ok: 总量正好等于预算时都保留
+ok: 超预算的标签逐个跳过，不放宽总量
+ok: 数量上限导致的跳过不进 skippedKeys
+ok: 最近使用过的脏标签先占预算
+ok: 15 个标签全部写进会话（旧实现只写 5 个）
+ok: 读回来的标签数正确
+ok: 超过上限时保存 50 个
+ok: 有未保存修改的后排标签被保存
+ok: 当前标签被保存
+ok: 大标签只跳过自己：saved=3 / total=4
+ok: 会话里是三个小标签，没有大标签
+ok: skipped 不为 true，大标签进 skippedKeys
+ok: 当前标签放不下 → skipped=true，但其它标签仍然保存
+ok: 当前标签放不下时其余标签写进会话
+ok: 当前标签进 skippedKeys
+ok: 没有记录身份戳时不判定冲突
+ok: 读不到当前身份戳时不判定冲突
+ok: 修改时间与大小都相同 → 无冲突
+ok: 修改时间变了 → 冲突
+ok: 大小变了 → 冲突
+ok: 文件没被改过时正常写回
+ok: 写回成功后刷新身份戳
+ok: 文件被别的程序改过 → 抛出明确的冲突提示
+ok: 冲突错误带 FILE_CHANGED code，方便上层区分并询问是否覆盖
+ok: 冲突时不覆盖文件
+ok: 提示里说清是文件被改过、保存已取消
+ok: 用户确认后可以强制覆盖
+ok: 强制覆盖后刷新身份戳
+ok: 文件大小变了也拦截
+ok: 没有可写引用时返回 false
+ok: 识别 OLE 复合文档头
+ok: 普通 xlsx（ZIP）不误判
+ok: 空 buffer 不误判
+ok: 打开加密 xlsx 给出中文提示
+ok: 不再出现英文技术信息
+ok: 只处理 xlsx/csv，非表格文件忽略
+ok: 三个正常文件都读出了快照
+ok: 顺序与拖入顺序一致
+ok: 坏文件带 error 返回，不影响其它文件
+ok: openDroppedFiles 仍然只打开第一个（兼容老调用方）
+ok: 非法字符替换成下划线
+ok: 全部非法字符都替换
+ok: 超过 31 字符截断
+ok: 空文件名给默认表名
+ok: 去掉首尾单引号
+ok: 截断落在空格上时不会留下尾随空格
+ok: 全空白文件名给默认表名
+ok: safeSheetName("2024[终版]销售数据.csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("a:b*c?d/e\\f.xlsx") 通过 convert.ts 的表名校验
+ok: safeSheetName("一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一") 通过 convert.ts 的表名校验
+ok: safeSheetName(".csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("'销售'.csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b.csv") 通过 convert.ts 的表名校验
+ok: safeSheetName("   .csv") 通过 convert.ts 的表名校验
+ok: CSV 打开后的表名合法
+ok: 清洗后的表名可以正常另存为 xlsx
+ok: 超长文件名截断后也能另存为
+ok: CSV 表名「2024_终版_销售数据」可以另存为 xlsx
+ok: CSV 表名「a_b_c_d_e_f」可以另存为 xlsx
+ok: CSV 表名「一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一一」可以另存为 xlsx
+ok: CSV 表名「Sheet1」可以另存为 xlsx
+ok: CSV 表名「销售」可以另存为 xlsx
+ok: CSV 表名「aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa」可以另存为 xlsx
+ok: CSV 表名「Sheet1」可以另存为 xlsx
+
+结果: 110 ok, 0 FAIL
+EXIT=0

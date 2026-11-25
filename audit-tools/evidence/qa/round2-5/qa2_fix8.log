@@ -1,0 +1,27 @@
+### F8_session_failure_warns_once (13.9s)
+{
+ "sessionBefore": [
+  "工作簿1.xlsx",
+  "Before.xlsx"
+ ],
+ "toastsBefore": [],
+ "failureToasts": [
+  "刷新恢复点保存失败，刷新或关闭后可能无法恢复当前打开的标签；请先另存为 xlsx"
+ ],
+ "sessionDuringFailure": [
+  "工作簿1.xlsx",
+  "Before.xlsx"
+ ],
+ "failureToastSaysMaybeLost": true,
+ "sessionDuringFailureIntact": true,
+ "confirmsOnClose": 0,
+ "toastsAfterClose": [],
+ "sessionAfterClose": [
+  "工作簿1.xlsx",
+  "Before.xlsx"
+ ],
+ "badGone": true,
+ "repeatedFailureToast": false
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_fix8/results.json

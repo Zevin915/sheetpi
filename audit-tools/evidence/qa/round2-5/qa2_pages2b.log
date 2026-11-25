@@ -1,0 +1,20 @@
+### P5I_pages_after_discard_unsaved_cells (7.7s)
+{
+ "dirtyAtPageCreate": true,
+ "confirms": 1,
+ "msgs": [
+  "该文件有未保存的修改，关闭并放弃？"
+ ],
+ "pagesAfterReopen": [
+  "未保存单元格时建的页面"
+ ],
+ "identityRows": [
+  [
+   "未保存单元格时建的页面"
+  ]
+ ],
+ "reopenedB2": "null",
+ "fileBytes": 6384
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_pages2/results.json

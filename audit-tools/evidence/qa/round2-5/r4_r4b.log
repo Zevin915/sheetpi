@@ -1,0 +1,73 @@
+### R4A10_refresh_then_command_write (10.7s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A10.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "A10 页面"
+    ]
+   }
+  ]
+ },
+ "after": {
+  "commandOk": true,
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": []
+ }
+}
+
+### R4A11_refresh_then_dedup (10.8s)
+{
+ "beforeRefresh": {
+  "flags": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pagesOnly": false,
+    "pages": []
+   },
+   {
+    "name": "R4A11.xlsx",
+    "dirty": true,
+    "pagesOnly": true,
+    "pages": [
+     "A11 页面"
+    ]
+   }
+  ]
+ },
+ "after": {
+  "ok": "{\"removed\":1,\"rows\":4,\"undoable\":true}",
+  "close": {
+   "found": true,
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "stillOpen": true,
+   "closed": false
+  },
+  "pagesAfterReopen": [
+   "A11 页面"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_r4b/results.json

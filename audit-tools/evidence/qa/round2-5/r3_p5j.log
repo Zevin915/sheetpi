@@ -1,0 +1,13 @@
+### P5J_evicted_page_only_close (9.6s)
+{
+ "evicted": true,
+ "snapshotLoaded": false,
+ "confirms": 0,
+ "msgs": [],
+ "stillOpen": false,
+ "pagesAfterReopen": [
+  "被释放前的页面"
+ ]
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_p5j/results.json

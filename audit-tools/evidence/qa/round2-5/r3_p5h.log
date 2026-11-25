@@ -1,0 +1,26 @@
+### P5H_close_after_two_page_ops (12.2s)
+{
+ "oneOp": {
+  "confirms": 0,
+  "closed": true
+ },
+ "twoOps": {
+  "confirms": 0,
+  "msgs": [],
+  "closed": true,
+  "pagesAfterReopen": [
+   "页面一",
+   "页面二"
+  ]
+ },
+ "renameOp": {
+  "confirms": 0,
+  "msgs": [],
+  "closed": true,
+  "pagesAfterReopen": [
+   "改过名"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_p5h/results.json

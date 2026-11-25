@@ -1,0 +1,221 @@
+### Fix1_session_partial_save (8.6s)
+{
+ "dirtyState": [
+  {
+   "name": "工作簿1.xlsx",
+   "dirty": false
+  },
+  {
+   "name": "SmallA.xlsx",
+   "dirty": false
+  },
+  {
+   "name": "SmallC.xlsx",
+   "dirty": false
+  },
+  {
+   "name": "BigDirty.xlsx",
+   "dirty": true
+  },
+  {
+   "name": "SmallD.xlsx",
+   "dirty": false
+  }
+ ],
+ "sessionNames": [
+  "工作簿1.xlsx",
+  "SmallA.xlsx",
+  "SmallC.xlsx",
+  "SmallD.xlsx"
+ ],
+ "smallDirtyAllSaved": true,
+ "bigSkippedOnly": true,
+ "toast": "有 1 个标签（BigDirty.xlsx）快照过大，刷新恢复点这次没有保存，其余 4 个标签已保存"
+}
+
+### Fix2_pages_survive_save_reopen (9.2s)
+{
+ "sizeBefore": 8793,
+ "sizeAfter": 8816,
+ "sizeChanged": true,
+ "confirmsOnClose": 0,
+ "sessionSaveFailToast": "刷新恢复点保存失败，刷新或关闭后可能无法恢复当前打开的标签；请先另存为 xlsx",
+ "pagesAfterReopen": [
+  "保存前建的页面"
+ ],
+ "sheetNames1": [
+  "0",
+  "1",
+  "2"
+ ],
+ "savedNames": [
+  "0",
+  "1",
+  "2"
+ ],
+ "valueAfterReopen": "345.25",
+ "formulaAfterReopen": "=SUM(B2:B5)",
+ "identityRowsBeforeSave": 1,
+ "identityRowsAfterSave": 1,
+ "identityRowTitlesAfterSave": [
+  [
+   "保存前建的页面"
+  ]
+ ],
+ "key1": "Identity.xlsx-4nu0",
+ "key2": "Identity.xlsx-8o5z",
+ "sameKey": false
+}
+
+### Fix3_pages_same_name_no_mix (7.0s)
+{
+ "sizeA": 6385,
+ "sizeB": 6416,
+ "confirmsOnClose": 0,
+ "pagesSeenByOtherFileWithSameName": [],
+ "pagesSeenWhenReopeningFirstFile": [
+  "A 的页面"
+ ]
+}
+
+### Fix4_no_identity_close_confirms (3.2s)
+{
+ "confirms": 1,
+ "stillOpen": true,
+ "pagesStillThere": [
+  "找不回的页面"
+ ]
+}
+
+### Fix5_pages_reopen_path_doc (5.1s)
+{
+ "key1": "/tmp/PathDoc.xlsx",
+ "key2": "/tmp/PathDoc.xlsx",
+ "sameKey": true,
+ "pagesAfterReopen": [
+  "路径文档的页面"
+ ]
+}
+
+### Fix6_chart_no_overlap (8.3s)
+{
+ "aiCharts": [
+  {
+   "title": "图一",
+   "sheetId": "s1",
+   "col": 3,
+   "row": 0,
+   "x": 264,
+   "y": 0,
+   "x2": 984,
+   "y2": 420
+  },
+  {
+   "title": "图二",
+   "sheetId": "s1",
+   "col": 3,
+   "row": 18,
+   "x": 264,
+   "y": 432,
+   "x2": 984,
+   "y2": 852
+  },
+  {
+   "title": "图三",
+   "sheetId": "s1",
+   "col": 3,
+   "row": 36,
+   "x": 264,
+   "y": 864,
+   "x2": 984,
+   "y2": 1284
+  }
+ ],
+ "aiOverlaps": [],
+ "chartOnOtherSheet": [
+  {
+   "title": "二表图",
+   "sheetId": "s2",
+   "col": 3,
+   "row": 0,
+   "x": 264,
+   "y": 0,
+   "x2": 984,
+   "y2": 420
+  }
+ ],
+ "otherSheetAtBasePosition": true,
+ "uiCharts": [
+  {
+   "title": "图表",
+   "sheetId": "s1",
+   "col": 3,
+   "row": 0,
+   "x": 264,
+   "y": 0,
+   "x2": 744,
+   "y2": 300
+  },
+  {
+   "title": "图表",
+   "sheetId": "s1",
+   "col": 3,
+   "row": 13,
+   "x": 264,
+   "y": 312,
+   "x2": 744,
+   "y2": 612
+  },
+  {
+   "title": "图表",
+   "sheetId": "s1",
+   "col": 3,
+   "row": 26,
+   "x": 264,
+   "y": 624,
+   "x2": 744,
+   "y2": 924
+  }
+ ],
+ "uiOverlaps": []
+}
+
+### Fix7_pages_survive_save_as (8.8s)
+{
+ "renamed": true,
+ "savedSize": 8796,
+ "confirmsOnClose": 0,
+ "pagesOfSavedAsFile": [
+  "另存为前建的页面"
+ ],
+ "pagesOfOriginalFile": [],
+ "identityRowsBeforeSaveAs": 3,
+ "identityRowsAfterSaveAs": 3,
+ "identityRowTitlesAfterSaveAs": [
+  [
+   "保存前建的页面"
+  ],
+  [
+   "另存为前建的页面"
+  ],
+  [
+   "A 的页面"
+  ]
+ ],
+ "key1": "Identity.xlsx-rc4q",
+ "key2": "IdentityCopy.xlsx-gdb7",
+ "sameKey": false
+}
+
+### Fix8_pages_follow_moved_path_doc (7.0s)
+{
+ "keyA": "/tmp/A.xlsx",
+ "keyB": "/tmp/moved/A.xlsx",
+ "sameKey": false,
+ "pagesOfMovedPath": [
+  "换了目录的路径文档的页面"
+ ],
+ "pagesOfOtherPath": []
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/probe_fix_qa/results.json

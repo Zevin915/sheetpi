@@ -1,5 +1,5 @@
 ok: 调试钩子存在
-ok: 工作簿加载: {'name': 'sxu7oomv', 'sheet': '测试'}
+ok: 工作簿加载: {'name': 'sxxzcz6a', 'sheet': '测试'}
 ok: A1=名称
 ok: B2 文本='  123 '
 ok: C4 数值=1234.5
@@ -117,7 +117,7 @@ ok: 结果可撤销
 ok: 撤销恢复: False
 ok: Markdown 渲染：粗体/表格/复制按钮 {'strong': True, 'table': True, 'rows': 2, 'copyTable': True, 'msgCopy': 2, 'text': '完成复制表格区域金额华东100华南200第一项=SUM(A1:A2)'}
 ok: 表格 2 行 + 消息复制 {'strong': True, 'table': True, 'rows': 2, 'copyTable': True, 'msgCopy': 2, 'text': '完成复制表格区域金额华东100华南200第一项=SUM(A1:A2)'}
-ok: 图表任务创建/列表: {'id': 'new-mwvkoimu-or74', 'title': '测试图', 'count': 1, 'range': 'A1:B4'}
+ok: 图表任务创建/列表: {'id': 'new-mwvpi8of-4b4r', 'title': '测试图', 'count': 1, 'range': 'A1:B4'}
 ok: 滚动到区域任务: {'visible': 'A40:F62', 'row': 39}
 ok: 技能中心：打开/列表/启用 {'open': True, 'items': 2, 'enabled': 1}
 ok: 引用解析 /技能 @表 #表!区域 {'skill': True, 'sheet': True, 'range': True}
@@ -288,7 +288,7 @@ ok: 年份提取值: [['日期', '日期（年）', '原有列'], ['2026-01-15',
 ok: 年份为数值类型: number / 2026
 ok: 年月追加最后一列: [['日期（年月）'], ['202601']]
 ok: 非日期提示: 第 2 行不是有效日期
-ok: 大文件加载+全选流畅（2006ms）
+ok: 大文件加载+全选流畅（1981ms）
 ok: 拖入时显示遮罩
 ok: 松开后遮罩消失
 ok: csv 内容加载 A1=名字
@@ -303,14 +303,14 @@ ok: 刷新后工作簿可继续编辑
 ok: 多工作簿 LRU 释放非活动快照: 4
 ok: LRU 切换回目标标签: ['lru-2.xlsx']
 ok: LRU 恢复快照内容: '名字'
-ok: 动画浮层创建/列表: {'id': 'anim-mwvkrts5-nywn', 'title': '正弦测试', 'count': 1, 'boxes': 1}
+ok: 动画浮层创建/列表: {'id': 'anim-mwvplkz6-xwb9', 'title': '正弦测试', 'count': 1, 'boxes': 1}
 ok: HTML 页面创建/打开/iframe: {'title': '页面测试', 'count': 1, 'overlay': True, 'frame': True}
 ok: 新增能力：图表样式/条件格式/视图/目录 {'title': '改后', 'legend': 'bottom', 'cf': 'highRed', 'zoom': 1.2, 'minimal': True, 'minimalClass': True, 'toc': '目录'}
 ok: @#/ 输入补全: {'at': 8, 'slash': 3, 'hash': 4}
 ok: 语音序号选择: {'hadPanel': True, 'resolved': True}
 ok: ask_user 选项序号: {'opts': ['1. 工作表1', '2. Sheet1'], 'resolved': True}
 ok: 环境注入当前工作簿: {'newName': '工作簿2.xlsx', 'hasNew': True, 'hasWb': True}
-ok: 图表增强参数: {'id': 'new-mwvkrz96-w78u', 'kind': 'line', 'count': 1}
+ok: 图表增强参数: {'id': 'new-mwvplqhr-8v7c', 'kind': 'line', 'count': 1}
 ok: 无图表截图回退: {'target': 'viewport', 'hasImage': True, 'note': '当前没有图表，已改截表格视口；需要看图表请先创建。'}
 ok: 页面截图: {'prefix': 'data:image/jpeg;base64', 'title': '画布测试', 'pngBtn': True, 'w': 1048, 'h': 629}
 ok: 助手读取页面图片: {'prefix': 'data:image/jpeg;base64', 'title': '图片测试', 'pngBtn': True, 'w': 120, 'h': 80}
@@ -321,7 +321,7 @@ ok: 截图框选覆盖层: {'overlay': True, 'btn': True}
 ok: 用户截图进入对话框: {'items': 1}
 ok: SQL 查询任务: {'columns': ['城市', '总金额'], 'first': ['上海', 40]}
 ok: 页面写回表格: {'v': 'Y'}
-ok: 行列/去重/格式刷/分组/网格线: {'ins': 1, 'del': 1, 'removed': 1, 'painted': True, 'gid': 'g-mwvks87u', 'grid': False, 'grid2': True}
+ok: 行列/去重/格式刷/分组/网格线: {'ins': 1, 'del': 1, 'removed': 1, 'painted': True, 'gid': 'g-mwvplzjb', 'grid': False, 'grid2': True}
 ok: 页面画廊卡片/缩略图: {'cards': 3, 'frames': 2}
 ok: 页面兜底/保存/重命名入口: {'iframe': True, 'title': '保存页', 'saved': True}
 ok: 页面上下文/page-update: {'active': '上下文页', 'pages': 1, 'title': '上下文页2', 'has': True}

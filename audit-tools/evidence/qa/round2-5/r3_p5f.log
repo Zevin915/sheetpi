@@ -1,0 +1,15 @@
+### P5F_delete_no_resurrect (5.5s)
+{
+ "identityBeforeDelete": [
+  [
+   "会被删除的页面"
+  ]
+ ],
+ "identityAfterDelete": [
+  []
+ ],
+ "confirmsOnClose": 0,
+ "pagesAfterReopen": []
+}
+
+结果已保存：audit-tools/.work/qa2/out/r3_p5f/results.json

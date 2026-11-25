@@ -2,3 +2,6 @@
 .work/
 __pycache__/
 *.pyc
+
+# 证据目录里的日志要进版本库（根目录的 .gitignore 忽略了全部 *.log，会让文档引用的证据悄悄丢失）
+!evidence/**/*.log

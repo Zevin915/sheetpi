@@ -1,0 +1,108 @@
+### D3_a10_exact (11.7s)
+{
+ "pre": {
+  "identities": [
+   {
+    "identity": "file:[\"DbgA10b.xlsx\",7000,\"116l0pc\"]",
+    "titles": [
+     "A10 页面"
+    ]
+   }
+  ]
+ },
+ "act": {
+  "docsAtStart": [
+   {
+    "name": "工作簿1.xlsx",
+    "key": "doc-dt21vf",
+    "dirty": false
+   },
+   {
+    "name": "DbgA10b.xlsx",
+    "key": "doc-bivql2",
+    "dirty": true
+   }
+  ],
+  "commandOk": true,
+  "foundDoc": true,
+  "stillOpen": true,
+  "afterCancel": {
+   "confirms": 1,
+   "msgs": [
+    "该文件有未保存的修改，关闭并放弃？"
+   ],
+   "docs": [
+    {
+     "name": "工作簿1.xlsx",
+     "key": "doc-dt21vf"
+    },
+    {
+     "name": "DbgA10b.xlsx",
+     "key": "doc-bivql2"
+    }
+   ],
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10b.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ],
+   "pages": [
+    "A10 页面"
+   ]
+  },
+  "afterForceClose": {
+   "docs": [
+    {
+     "name": "工作簿1.xlsx",
+     "key": "doc-dt21vf"
+    }
+   ],
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10b.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ]
+  },
+  "afterReopen": {
+   "docs": [
+    {
+     "name": "工作簿1.xlsx",
+     "key": "doc-dt21vf",
+     "dirty": false
+    },
+    {
+     "name": "DbgA10b.xlsx",
+     "key": "doc-5jjuan",
+     "dirty": false
+    }
+   ],
+   "pages": [
+    "A10 页面"
+   ],
+   "identities": [
+    {
+     "identity": "file:[\"DbgA10b.xlsx\",7000,\"116l0pc\"]",
+     "titles": [
+      "A10 页面"
+     ]
+    }
+   ]
+  },
+  "direct": [
+   {
+    "identity": "file:[\"DbgA10b.xlsx\",7000,\"116l0pc\"]",
+    "loaded": [
+     "A10 页面"
+    ]
+   }
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_dbg3/results.json

@@ -1,0 +1,152 @@
+### P5A_save_pages_only (6.6s)
+{
+ "sizeBefore": 6382,
+ "sizeAfter": 6383,
+ "sizeChanged": true,
+ "dirtyBeforeSave": true,
+ "confirmsOnClose": 0,
+ "closed": true,
+ "identityRows": [
+  [
+   "只改页面后保存"
+  ]
+ ],
+ "pagesAfterReopen": [
+  "只改页面后保存"
+ ]
+}
+
+### P5B_two_saves (8.6s)
+{
+ "identityRowsAfterSave1": [
+  [
+   "两次保存的页面"
+  ]
+ ],
+ "identityRowsAfterSave2": [
+  [
+   "两次保存的页面"
+  ]
+ ],
+ "valuesAfterSecondSave": [
+  "第一次",
+  "第二次"
+ ],
+ "confirmsOnClose": 0,
+ "pagesAfterReopen": [
+  "两次保存的页面"
+ ],
+ "reopenedValues": [
+  "第一次",
+  "第二次"
+ ]
+}
+
+### P5C_save_as_then_save (8.1s)
+{
+ "renamed": true,
+ "savedSize": 6446,
+ "confirmsOnClose": 0,
+ "identityRowsAfterSaveAs": [
+  [
+   "另存为后还要能找回"
+  ]
+ ],
+ "identityRowsAfterSecondSave": [
+  [
+   "另存为后还要能找回"
+  ]
+ ],
+ "pagesOfSavedAs": [
+  "另存为后还要能找回"
+ ],
+ "statusAfterSave": "就绪"
+}
+
+### P5D_dragdrop_reopen (3.6s)
+{
+ "openedName": "Dropped.xlsx",
+ "key1": "doc-ecc7z1",
+ "key2": "doc-l1fow6",
+ "newKey": true,
+ "identityRows": [
+  [
+   "拖入文件的页面"
+  ]
+ ],
+ "closedWithoutConfirm": true,
+ "pagesAfterRedrop": [
+  "拖入文件的页面"
+ ],
+ "confirmsOnClose": 0
+}
+
+### P5E_close_confirm_matrix (10.8s)
+{
+ "mixedDirty": {
+  "confirms": 1,
+  "stillOpen": true
+ },
+ "pageOnlyPath": {
+  "confirms": 0,
+  "closed": true
+ },
+ "pageOnlyMemory": {
+  "confirms": 0,
+  "closed": true
+ },
+ "cellDirty": {
+  "confirms": 1,
+  "stillOpen": true
+ },
+ "clean": {
+  "confirms": 0,
+  "closed": true
+ }
+}
+
+### P5F_delete_no_resurrect (5.4s)
+{
+ "identityBeforeDelete": [
+  [
+   "会被删除的页面"
+  ]
+ ],
+ "identityAfterDelete": [
+  []
+ ],
+ "confirmsOnClose": 1,
+ "pagesAfterReopen": []
+}
+
+### P5G_page_feature_regression (5.1s)
+{
+ "created": [
+  "页面一",
+  "页面二"
+ ],
+ "listed": [
+  "页面一",
+  "页面二"
+ ],
+ "renamed": "页面一改",
+ "opened": "页面二",
+ "overlayShown": true,
+ "sandbox": "allow-scripts",
+ "downloads": [
+  {
+   "blobSize": 42,
+   "type": "text/html;charset=utf-8"
+  },
+  {
+   "download": "页面二.html",
+   "blob": true
+  }
+ ],
+ "deleted": "page-mwuuh3o3-9f2k",
+ "finalPages": [
+  "页面一改"
+ ]
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx/audit-tools/.work/out/qa2_pages/results.json

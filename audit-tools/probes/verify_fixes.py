@@ -305,6 +305,20 @@ def screenshot_checks(selected):
     add("2.31", "“截取图表”在有图表时能截到图表", r.get("shotChart", {}).get("actual") == "chart", json.dumps(r.get("shotChart"), ensure_ascii=False) + f"；页面上图表叠加层的画布数 {r.get('chartOverlayCanvasCount')}")
 
 
+def visual_checks(selected):
+    """视觉走查（2026-11-25 新增）：文字对比度。只跑浅色和深色两个主题、不截图，约 3 分钟；全部主题用 visual_audit.py 单独跑。"""
+    if selected and not any(s.startswith("视觉") for s in selected):
+        return
+    code, out = run([PY, "audit-tools/probes/visual_audit.py", "--themes", "light", "dark", "--no-shots"], timeout=900)
+    line = next((l for l in out.splitlines() if l.startswith("量了 ")), "")
+    try:
+        res = json.loads((ROOT / ".work/out/visual_audit/results.json").read_text(encoding="utf-8"))
+        live = sum(1 for f in res["contrast"] if not f.get("disabled"))
+    except Exception:
+        live = None
+    add("视觉", "浅色、深色主题下，正常状态的文字对比度都达到 4.5:1（大字 3:1）", code == 0 and live == 0, line or tail(out))
+
+
 def formula_checks(selected):
     if selected and not any(s.startswith("2.32") for s in selected):
         return
@@ -367,11 +381,12 @@ def main():
             print(f"{item:5s}  {name}（{f}）")
         print("1.1 / 1.2 / 2.9 / 2.10 / 2.11 / 3.4 / 3.13 / 修3：Node 侧纯逻辑检查，见 audit-tools/node/verify_fixes.ts")
         print("修6：在 scripts/test-regressions.ts 里检查")
+        print("视觉：文字对比度，见 probes/visual_audit.py")
         return
     selected = [a for a in args if not a.startswith("--")]
     OUT.mkdir(parents=True, exist_ok=True)
     node_checks(selected); node_suites(selected); schema_checks(selected)
-    probe_checks(selected); stream_checks(selected); screenshot_checks(selected); formula_checks(selected); ui_checks(selected)
+    probe_checks(selected); stream_checks(selected); screenshot_checks(selected); formula_checks(selected); visual_checks(selected); ui_checks(selected)
     if not selected:
         for d in sorted(DEFERRED):
             ROWS.append((d, "本轮暂缓", "暂缓", "原因见报告的修复记录"))

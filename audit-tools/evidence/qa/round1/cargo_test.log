@@ -1,0 +1,42 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+     Running unittests src/lib.rs (target/debug/build/sheetx/49baefb125f9bdc1/out/sheetx_lib-49baefb125f9bdc1)
+
+running 35 tests
+test native::tests::native_1m_benchmark ... ignored, 手动大数据基准：cargo test native_1m -- --ignored --nocapture
+test sparse::tests::cleanup_falls_back_to_age_when_process_is_unknown ... ok
+test native::tests::native_rejects_writes_and_multi_statements ... ok
+test sparse::tests::attr_value_handles_both_quote_styles_and_quoted_gt ... ok
+test sparse::tests::parse_range_and_dimension_union ... ok
+test sparse::tests::build_offsets_numbers_rows_without_r_in_order ... ok
+test sparse::tests::sparse_external ... ignored, 手动：SHEETX_SPARSE_FILE=/path/to.xlsx cargo test sparse_external -- --ignored --nocapture
+test sparse::tests::build_offsets_reads_long_and_quoted_row_tags ... ok
+test sparse::tests::cleanup_ignores_names_it_does_not_own ... ok
+test sparse::tests::parse_row_segment_reads_cells_without_r ... ok
+test sparse::tests::sparse_read_decodes_entities_and_numbers_implicit_rows ... ok
+test sparse::tests::sparse_save_adds_dimension_before_other_sheet_children ... ok
+test sparse::tests::sparse_save_adds_dimension_when_sheet_only_has_data ... ok
+test sparse::tests::sparse_save_expands_dimension_for_appended_rows ... ok
+test sparse::tests::sparse_save_dedupes_repeated_cell_edits ... ok
+test sparse::tests::build_offsets_keeps_row_tag_split_across_read_chunks ... ok
+test sparse::tests::sparse_save_fails_loudly_when_it_cannot_place_new_rows ... ok
+test sparse::tests::sparse_save_rejects_cells_outside_excel_limits ... ok
+test sparse::tests::sparse_save_keeps_dimension_when_inserting_inside_range ... ok
+test sparse::tests::sparse_save_skips_rows_that_only_clear_cells ... ok
+test sparse::tests::sparse_save_writes_into_empty_sheet ... ok
+test sparse::tests::sparse_save_handles_self_closing_rows_and_cells_without_r ... ok
+test sparse::tests::xml_text_decodes_entities ... ok
+test tests::close_is_only_blocked_after_the_frontend_registers ... ok
+test tests::re_registering_during_handling_keeps_the_pending_intent ... ok
+test tests::window_close_and_app_exit_share_one_handshake ... ok
+test sparse::tests::sparse_save_writes_rows_missing_from_file ... ok
+test sparse::tests::sparse_reads_header_and_first_rows ... ok
+test sparse::tests::cleanup_removes_dirs_of_exited_processes_only ... ok
+test sparse::tests::build_offsets_is_stable_across_read_chunk_boundaries ... ok
+test sparse::tests::sparse_temp_dir_lives_under_app_root_and_is_removed ... ok
+test native::tests::native_summary_groups_full_data ... ok
+test native::tests::native_xlsx_parse_and_duckdb_query ... ok
+test sparse::tests::sparse_patch_preserves_other_rows ... ok
+test native::tests::native_query_reuses_parse_cache_until_file_changes ... ok
+
+test result: ok. 33 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 2.80s
+

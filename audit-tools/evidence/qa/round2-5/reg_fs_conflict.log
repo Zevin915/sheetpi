@@ -1,0 +1,8 @@
+### FS1 (5.8s)
+{
+ "firstSave": "{\"writes\":1,\"state\":{\"lastModified\":2000,\"size\":100},\"dirty\":false,\"status\":\"已保存 23:27:02\"}",
+ "conflictCancel": "{\"writes\":0,\"confirmMsg\":\"文件已被其它程序修改。为避免覆盖对方的改动，本次保存已取消；请重新打开文件，或用「另存为」保存成新文件。\\n\\n是否仍用 SheetX 里的内容覆盖文件？\",\"dirty\":true,\"status\":\"未保存\",\"toast\":\"刷新恢复点保存失败，刷新或关闭后可能无法恢复当前打开的标签；请先另存为 xlsx\"}",
+ "conflictOverwrite": "{\"writes\":1,\"confirmMsg\":\"文件已被其它程序修改。为避免覆盖对方的改动，本次保存已取消；请重新打开文件，或用「另存为」保存成新文件。\\n\\n是否仍用 SheetX 里的内容覆盖文件？\",\"dirty\":false,\"status\":\"已保存 23:27:05\",\"toast\":\"已保存\"}"
+}
+
+结果已保存：audit-tools/.work/qa2/out/fs/results.json

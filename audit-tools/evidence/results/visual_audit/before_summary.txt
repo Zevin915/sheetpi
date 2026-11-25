@@ -1,0 +1,256 @@
+主题 浅色：77 秒
+主题 深色：79 秒
+主题 春：69 秒
+主题 夏：69 秒
+主题 秋：69 秒
+主题 冬：69 秒
+
+量了 228 个界面状态，可见文字 6773 处；对比度不达标 1875 处，归并后 422 类
+主题      对比度   要求    字号   处数 前景                     背景                 位置 | 示例文字
+浅色     1.62  4.5  10.0    7 #9aa1ab                #ffffff            span.meta-letter < div.meta-row.unnamed | A
+浅色     1.62  4.5  10.0    7 #9aa1ab                #ffffff            span.meta-type < div.meta-row.unnamed | 文本
+浅色     1.62  4.5  10.0    7 #9aa1ab                #ffffff            span.meta-rate < div.meta-row.unnamed | 100 %
+浅色     1.62  4.5  10.0    7 #9aa1ab                #ffffff            span.meta-samples < div.meta-row.unnamed | 区域销售月报（2026 年 1 月） · 区
+春      1.64  4.5  10.0    7 #8ca093                #f6fbf6            span.meta-letter < div.meta-row.unnamed | A
+春      1.64  4.5  10.0    7 #8ca093                #f6fbf6            span.meta-type < div.meta-row.unnamed | 文本
+春      1.64  4.5  10.0    7 #8ca093                #f6fbf6            span.meta-rate < div.meta-row.unnamed | 100 %
+春      1.64  4.5  10.0    7 #8ca093                #f6fbf6            span.meta-samples < div.meta-row.unnamed | 区域销售月报（2026 年 1 月） · 区
+夏      1.64  4.5  10.0    7 #85a0aa                #f4fbfc            span.meta-letter < div.meta-row.unnamed | A
+夏      1.64  4.5  10.0    7 #85a0aa                #f4fbfc            span.meta-type < div.meta-row.unnamed | 文本
+夏      1.64  4.5  10.0    7 #85a0aa                #f4fbfc            span.meta-rate < div.meta-row.unnamed | 100 %
+夏      1.64  4.5  10.0    7 #85a0aa                #f4fbfc            span.meta-samples < div.meta-row.unnamed | 区域销售月报（2026 年 1 月） · 区
+冬      1.68  4.5  10.0    7 #8798ab                #f5f9ff            span.meta-letter < div.meta-row.unnamed | A
+冬      1.68  4.5  10.0    7 #8798ab                #f5f9ff            span.meta-type < div.meta-row.unnamed | 文本
+冬      1.68  4.5  10.0    7 #8798ab                #f5f9ff            span.meta-rate < div.meta-row.unnamed | 100 %
+冬      1.68  4.5  10.0    7 #8798ab                #f5f9ff            span.meta-samples < div.meta-row.unnamed | 区域销售月报（2026 年 1 月） · 区
+深色     1.74  4.5  11.5    1 #ffffff                #5b8cff            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+深色     1.74  4.5  12.5    1 #ffffff                #5b8cff            button.primary < div.search-actions | [禁用态] 生成结果表
+秋      1.75  4.5   8.0   15 #f59e0b                #f4e6cf            span.doc-dot < button.doc-tab-name | ●
+秋      1.75  4.5  10.0    7 #a08e75                #fffaf2            span.meta-letter < div.meta-row.unnamed | A
+秋      1.75  4.5  10.0    7 #a08e75                #fffaf2            span.meta-type < div.meta-row.unnamed | 文本
+秋      1.75  4.5  10.0    7 #a08e75                #fffaf2            span.meta-rate < div.meta-row.unnamed | 100 %
+秋      1.75  4.5  10.0    7 #a08e75                #fffaf2            span.meta-samples < div.meta-row.unnamed | 区域销售月报（2026 年 1 月） · 区
+秋      1.77  4.5   8.0    3 #f59e0b                #f6e8ce            span.doc-dot < button.doc-tab-name | ●
+春      1.80  4.5  11.5    1 #ffffff                #4f9d69            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+春      1.80  4.5  12.5    1 #ffffff                #4f9d69            button.primary < div.search-actions | [禁用态] 生成结果表
+冬      1.82  4.5   8.0    3 #f59e0b                #e4edfb            span.doc-dot < button.doc-tab-name | ●
+夏      1.83  4.5   8.0   15 #f59e0b                #def0f4            span.doc-dot < button.doc-tab-name | ●
+冬      1.83  4.5   8.0   15 #f59e0b                #e4eef9            span.doc-dot < button.doc-tab-name | ●
+春      1.84  4.5   8.0   12 #f59e0b                #e3f1e5            span.doc-dot < button.doc-tab-name | ●
+夏      1.84  4.5   8.0    3 #f59e0b                #dff1f5            span.doc-dot < button.doc-tab-name | ●
+春      1.87  4.5   8.0    3 #f59e0b                #e4f3e7            span.doc-dot < button.doc-tab-name | ●
+秋      1.88  4.5  11.5    1 #ffffff                #b7791f            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+秋      1.88  4.5  12.5    1 #ffffff                #b7791f            button.primary < div.search-actions | [禁用态] 生成结果表
+浅色     1.93  4.5   8.0    3 #f59e0b                #eef3ff            span.doc-dot < button.doc-tab-name | ●
+夏      1.98  4.5  11.5    1 #ffffff                #1f8a9e            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+夏      1.98  4.5  12.5    1 #ffffff                #1f8a9e            button.primary < div.search-actions | [禁用态] 生成结果表
+冬      2.03  4.5  11.5    1 #ffffff                #4a7bd1            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+冬      2.03  4.5  12.5    1 #ffffff                #4a7bd1            button.primary < div.search-actions | [禁用态] 生成结果表
+浅色     2.06  4.5  11.5    1 #ffffff                #2f6bff            button.agent-btn.primary < div.agent-input-row | [禁用态] 发送
+浅色     2.06  4.5  12.5    1 #ffffff                #2f6bff            button.primary < div.search-actions | [禁用态] 生成结果表
+深色     2.10  4.5  10.0    7 #757d88                #1e2126            span.meta-letter < div.meta-row.unnamed | A
+深色     2.10  4.5  10.0    7 #757d88                #1e2126            span.meta-type < div.meta-row.unnamed | 文本
+深色     2.10  4.5  10.0    7 #757d88                #1e2126            span.meta-rate < div.meta-row.unnamed | 100 %
+深色     2.10  4.5  10.0    7 #757d88                #1e2126            span.meta-samples < div.meta-row.unnamed | 区域销售月报（2026 年 1 月） · 区
+浅色     2.25  4.5  10.0    2 #9aa1ab                #eeeeee            button.palette-swatch.palette-none < div.palette-grid | [渐变底] 无
+春      2.30  4.5  14.0    1 #56685b                #f6fbf6            button.chart-edit < div.chart-box | ✎
+春      2.30  4.5  11.0    7 #56685b                #f6fbf6            span.meta-name < div.meta-row.unnamed | —
+浅色     2.32  4.5  14.0    1 #5f6570                #ffffff            button.chart-edit < div.chart-box | ✎
+浅色     2.32  4.5  11.0    7 #5f6570                #ffffff            span.meta-name < div.meta-row.unnamed | —
+浅色     2.33  4.5  10.0    5 #9aa1ab                #f1f2f4            span.ai-conn < div.ai-conn-row | 未连接
+浅色     2.33  4.5  11.0    1 #9aa1ab                #f1f2f4            div.pv-corner < div.pivot-preview | 透视布局
+浅色     2.33  4.5  11.5    1 #9aa1ab                #f1f2f4            button.page-tab < div.page-tabs | 表格
+浅色     2.34  4.5  13.0    3 #9aa1ab                #eef3ff            button.doc-close < div.doc-tab | ×
+浅色     2.34  4.5   9.5    1 #9aa1ab                #eef3ff            span.meta-sheet-meta < button.meta-sheet | 20 × 7
+夏      2.34  4.5  14.0    1 #4b6570                #f4fbfc            button.chart-edit < div.chart-box | ✎
+夏      2.34  4.5  11.0    7 #4b6570                #f4fbfc            span.meta-name < div.meta-row.unnamed | —
+夏      2.35  4.5  11.0    2 #85a0aa                #def0f4            span.fb-fx < div.formulabar.expanded | fx
+浅色     2.36  4.5   9.0    3 #9aa1ab                #eef4ff            span < div.agent-role | 你
+夏      2.37  4.5  13.0    3 #85a0aa                #dff1f5            button.doc-close < div.doc-tab | ×
+夏      2.37  4.5   9.5    1 #85a0aa                #dff1f5            span.meta-sheet-meta < button.meta-sheet | 20 × 7
+冬      2.37  4.5  14.0    1 #4f6074                #f5f9ff            button.chart-edit < div.chart-box | ✎
+冬      2.37  4.5  11.0    7 #4f6074                #f5f9ff            span.meta-name < div.meta-row.unnamed | —
+春      2.38  4.5  11.0    2 #8ca093                #e3f1e5            span.fb-fx < div.formulabar | fx
+夏      2.38  4.5  10.0    2 #85a0aa                #eeeeee            button.palette-swatch.palette-none < div.palette-grid | [渐变底] 无
+春      2.39  4.5  10.0    2 #8ca093                #eeeeee            button.palette-swatch.palette-none < div.palette-grid | [渐变底] 无
+夏      2.40  4.5  10.0    5 #85a0aa                #e2f2f5            span.ai-conn < div.ai-conn-row | 未连接
+夏      2.40  4.5  11.0    1 #85a0aa                #e2f2f5            div.pv-corner < div.pivot-preview | 透视布局
+夏      2.40  4.5  11.5    1 #85a0aa                #e2f2f5            button.page-tab < div.page-tabs | 表格
+秋      2.41  4.5  14.0    1 #6b5a44                #fffaf2            button.chart-edit < div.chart-box | ✎
+秋      2.41  4.5  11.0    7 #6b5a44                #fffaf2            span.meta-name < div.meta-row.unnamed | —
+春      2.42  4.5  13.0    3 #8ca093                #e4f3e7            button.doc-close < div.doc-tab | ×
+春      2.42  4.5   9.5    1 #8ca093                #e4f3e7            span.meta-sheet-meta < button.meta-sheet | 20 × 7
+春      2.43  4.5  10.0    5 #8ca093                #e7f3e8            span.ai-conn < div.ai-conn-row | 未连接
+春      2.43  4.5  11.0    1 #8ca093                #e7f3e8            div.pv-corner < div.pivot-preview | 透视布局
+春      2.43  4.5  11.5    1 #8ca093                #e7f3e8            button.page-tab < div.page-tabs | 表格
+深色     2.46  4.5  11.0    1 #b42318                #1e2126            button.page-btn.danger < div.page-actions | 删除
+浅色     2.50  4.5   9.0    6 #9aa1ab                #fffaf0            div.agent-role < div.agent-msg.tool | 工具
+浅色     2.50  4.5  10.0    6 #9aa1ab                #fffaf0            div.agent-tool-args < div.agent-msg.tool | {"task":"format-style"
+夏      2.50  4.5   9.0    1 #85a0aa                #eef4ff            span < div.agent-role | 你
+冬      2.50  4.5  13.0    3 #8798ab                #e4edfb            button.doc-close < div.doc-tab | ×
+冬      2.50  4.5   9.5    1 #8798ab                #e4edfb            span.meta-sheet-meta < button.meta-sheet | 20 × 7
+春      2.51  4.5   9.0    1 #8ca093                #eef4ff            span < div.agent-role | 你
+冬      2.52  4.5  11.0    2 #8798ab                #e4eef9            span.fb-fx < div.formulabar.expanded | fx
+浅色     2.54  4.5  10.5    4 #9aa1ab                #fbfcff            span.agent-ctx-label < div.agent-ctx | [渐变底] 焦点
+浅色     2.54  4.5  10.5    4 #9aa1ab                #fbfcff            span.agent-ctx-sheet < div.agent-ctx | [渐变底] 销售明细
+浅色     2.54  4.5  10.0    4 #9aa1ab                #fbfcff            span.agent-ctx-meta < div.agent-ctx | [渐变底] 5 行 × 4 列
+浅色     2.54  4.5  12.0    4 #9aa1ab                #fbfcff            button.agent-ctx-refresh < div.agent-ctx | [渐变底] ⟳
+冬      2.55  4.5  10.0    5 #8798ab                #e7effa            span.ai-conn < div.ai-conn-row | 未连接
+冬      2.55  4.5  11.0    1 #8798ab                #e7effa            div.pv-corner < div.pivot-preview | 透视布局
+冬      2.55  4.5  10.0    2 #8798ab                #eeeeee            button.palette-swatch.palette-none < div.palette-grid | [渐变底] 无
+冬      2.55  4.5  11.5    1 #8798ab                #e7effa            button.page-tab < div.page-tabs | 表格
+秋      2.58  4.5  11.0    2 #a08e75                #f4e6cf            span.fb-fx < div.formulabar | fx
+浅色     2.61  4.5  11.0    2 #9aa1ab                #ffffff            span.fb-fx < div.formulabar | fx
+浅色     2.61  4.5  10.5    4 #9aa1ab                #ffffff            button.agent-conv-title < div.agent-sidebar-title | 🗂 帮我看一下这列金额有没有异常 · 未连接
+浅色     2.61  4.5  11.0    1 #9aa1ab                #ffffff            div.agent-empty-hint < div.agent-empty | 当前焦点就是对话上下文；说“这里/这块”会指
+浅色     2.61  4.5  10.0   12 #9aa1ab                #ffffff            button.agent-qchip < div.agent-quick | 汇总选区
+浅色     2.61  4.5  12.0    4 #9aa1ab                #ffffff            textarea < div.agent-inputbox | [占位] 做什么？/ 引用技能，@ 工作表/
+浅色     2.61  4.5   9.5    4 #9aa1ab                #ffffff            span.agent-input-hint < div.agent-input-row | ⌘J 聚焦 · 焦点跟随当前工作表
+浅色     2.61  4.5   9.5    8 #9aa1ab                #ffffff            span.agent-status-item < div.agent-statusbar | 今日 0 tok
+浅色     2.61  4.5   9.5    4 #9aa1ab                #ffffff            button.agent-status-balance < div.agent-statusbar | 余额 —
+浅色     2.61  4.5   9.5    4 #9aa1ab                #ffffff            span < div.agent-status-usage | 1.0 %
+浅色     2.61  4.5   9.0    3 #9aa1ab                #ffffff            button.md-copy < div.agent-role | 复制
+浅色     2.61  4.5   9.5    1 #9aa1ab                #ffffff            div.agent-suggest-hint < div.agent-suggest | ↑↓ 选择 · Enter 插入 · Esc
+浅色     2.61  4.5  18.0   15 #9aa1ab                #ffffff            button.settings-close < div.settings-head | ×
+浅色     2.61  4.5  12.0   12 #9aa1ab                #ffffff            div.pane-hint < div.settings-pane | 勾选的功能会显示在第二行工具栏；选择保存在本
+浅色     2.61  4.5  12.0   33 #9aa1ab                #ffffff            div.settings-group-title < div.settings-group | 数据处理
+浅色     2.61  4.5  11.5   46 #9aa1ab                #ffffff            span.pref-note < div.pref-row | 只记录操作类型、区域与耗时，不记录单元格内容
+浅色     2.61  4.5  12.0    4 #9aa1ab                #ffffff            div.pane-hint < div.ai-settings | 智能助手的连接、模型、回答习惯和上下文范围。
+浅色     2.61  4.5  11.5    5 #9aa1ab                #ffffff            span.pref-note < div.ai-conn-row | 填入 API Key 后启用助手。DeepS
+浅色     2.61  4.5  10.5   10 #9aa1ab                #ffffff            button.ai-eye < div.ai-key-row | 显示
+浅色     2.61  4.5  18.0    1 #9aa1ab                #ffffff            button.settings-close < div.help-head | ×
+浅色     2.61  4.5  10.5    1 #9aa1ab                #ffffff            div.meta-sub < div.meta-head | demo · v 22 · 自动更新
+浅色     2.61  4.5  18.0    1 #9aa1ab                #ffffff            button.meta-close < div.meta-head | ×
+浅色     2.61  4.5  11.0    4 #9aa1ab                #ffffff            span < div.meta-summary | 表头行
+浅色     2.61  4.5  11.0    4 #9aa1ab                #ffffff            b < div.meta-summary | A1:G20
+浅色     2.61  4.5  11.5    1 #9aa1ab                #ffffff            button.meta-tab < div.meta-tabs | AI 看到的结构
+浅色     2.61  4.5   9.5    5 #9aa1ab                #ffffff            span < div.meta-row.head | 字段名
+浅色     2.61  4.5  10.0    1 #9aa1ab                #ffffff            div.meta-foot < aside.meta-panel | 这里只读；修改表头行、命名区域在后续版本开放
+浅色     2.61  4.5  12.0    1 #9aa1ab                #ffffff            div.modal-hint < div.modal.summary-modal | 对当前选中的数据区（含表头行）按字段分组汇总
+浅色     2.61  4.5  11.0    1 #9aa1ab                #ffffff            span.pv-label < div.pv-cell.pv-col | 列
+浅色     2.61  4.5  11.5    3 #9aa1ab                #ffffff            span.assign-empty < div.assign-tags | 未选择
+浅色     2.61  4.5  11.0    1 #9aa1ab                #ffffff            span.pv-label < div.pv-cell.pv-row | 行
+浅色     2.61  4.5  11.0    1 #9aa1ab                #ffffff            span.pv-label < div.pv-cell.pv-value | 值
+浅色     2.61  4.5  12.0    1 #9aa1ab                #ffffff            div.field-cloud-title < div.field-cloud | 字段（点击选择角色）
+浅色     2.61  4.5  11.5    1 #9aa1ab                #ffffff            div.field-cloud-hint < div.field-cloud | 文本型（默认计数） 数值型（默认求和）
+浅色     2.61  4.5  12.0    6 #9aa1ab                #ffffff            div.modal-hint < div.modal.chart-modal | 先确认数据范围，再手动选择分类轴（单选）和数
+浅色     2.61  4.5  11.0    6 #9aa1ab                #ffffff            div.chart-field-hint < div.chart-option-card | 轴标题居中，坐标轴默认加粗。 刻度单位跟随标
+浅色     2.61  4.5  12.0    6 #9aa1ab                #ffffff            div.field-cloud-title < div.chart-config-right | 实时预览
+浅色     2.61  4.5  11.0    6 #9aa1ab                #ffffff            div.chart-field-hint < div.chart-config-right | 保存时写入 Excel 原生图表；导入图表也
+浅色     2.61  4.5  12.0    1 #9aa1ab                #ffffff            div.chart-preview-empty < div.chart-preview-box | 选择分类轴和数值列后显示预览
+浅色     2.61  4.5  11.0    1 #9aa1ab                #ffffff            div.popover-hint < div.popover | 先选中整列日期（可含表头）；非日期会提示无效
+浅色     2.61  4.5  12.0    1 #9aa1ab                #ffffff            div.modal-hint < div.modal.search-modal | 按单元格内容或公式查找；「下一个」逐条定位，
+浅色     2.61  4.5  12.0    1 #9aa1ab                #ffffff            div.search-meta < div.modal.search-modal | 尚未查找
+秋      2.62  4.5  13.0    3 #a08e75                #f6e8ce            button.doc-close < div.doc-tab | ×
+秋      2.62  4.5  10.0    5 #a08e75                #f4e8d4            span.ai-conn < div.ai-conn-row | 未连接
+秋      2.62  4.5   9.5    1 #a08e75                #f6e8ce            span.meta-sheet-meta < button.meta-sheet | 20 × 7
+秋      2.62  4.5  11.0    1 #a08e75                #f4e8d4            div.pv-corner < div.pivot-preview | 透视布局
+秋      2.62  4.5  11.5    1 #a08e75                #f4e8d4            button.page-tab < div.page-tabs | 表格
+夏      2.64  4.5  10.5    1 #85a0aa                #f4fbfc            button.agent-conv-title < div.agent-sidebar-title | 🗂 帮我看一下这列金额有没有异常 · 未连接
+… 还有 282 类，见 results.json
+
+字号偏小（小于 11px，浅色主题）144 处，38 类
+   8.0px   3 处  span.doc-dot < button.doc-tab-name  | ●
+   9.0px   1 处  button.nav-tri.up < div.nav-dock  | ▲
+   9.0px   1 处  button.nav-tri.down < div.nav-dock  | ▼
+   9.0px   1 处  button.nav-tri.left < div.nav-dock  | ◀
+   9.0px   1 处  button.nav-tri.right < div.nav-dock  | ▶
+   9.0px   4 处  span.agent-model-chip < div.agent-name  | deepseek-flash
+   9.0px   3 处  span < div.agent-role  | 你
+   9.0px   3 处  button.md-copy < div.agent-role  | 复制
+   9.0px   6 处  div.agent-role < div.agent-msg.tool  | 工具
+   9.5px   4 处  span.agent-input-hint < div.agent-input-row  | ⌘J 聚焦 · 焦点跟随当前工作表
+   9.5px   4 处  button.agent-status-mode.auto < div.agent-statusbar  | 自主
+   9.5px   8 处  span.agent-status-item < div.agent-statusbar  | 今日 0 tok
+   9.5px   4 处  button.agent-status-balance < div.agent-statusbar  | 余额 —
+   9.5px   4 处  span < div.agent-status-usage  | 1.0 %
+   9.5px   1 处  div.agent-suggest-hint < div.agent-suggest  | ↑↓ 选择 · Enter 插入 · E
+   9.5px   1 处  span.help-button-tag < div.help-button-preview  | 功能区按钮
+   9.5px   1 处  span.meta-sheet-meta < button.meta-sheet  | 20 × 7
+   9.5px   5 处  span < div.meta-row.head  | 列
+  10.0px   4 处  span.agent-ctx-range < div.agent-ctx  | A3:D7
+  10.0px   4 处  span.agent-ctx-meta < div.agent-ctx  | 5 行 × 4 列
+  10.0px  12 处  button.agent-qchip < div.agent-quick  | 汇总选区
+  10.0px   6 处  div.agent-tool-args < div.agent-msg.tool  | {}
+  10.0px   3 处  pre.agent-confirm-args < div.agent-confirm  | { "task": "save" }
+  10.0px   5 处  span.ai-conn < div.ai-conn-row  | 未连接
+  10.0px   2 处  b < span.help-nav-icon  | ?
+  10.0px   1 处  button.meta-goto < div.meta-tabs  | 在表格中定位
+  10.0px   7 处  span.meta-letter < div.meta-row.unnamed  | A
+  10.0px   7 处  span.meta-type < div.meta-row.unnamed  | 文本
+  10.0px   7 处  span.meta-rate < div.meta-row.unnamed  | 100 %
+  10.0px   7 处  span.meta-samples < div.meta-row.unnamed  | 区域销售月报（2026 年 1 月） ·
+  10.0px   1 处  div.meta-foot < aside.meta-panel  | 这里只读；修改表头行、命名区域在后续版本
+  10.5px   4 处  button.agent-conv-title < div.agent-sidebar-title  | 🗂 当前对话 · 未连接
+  10.5px   4 处  span.agent-ctx-label < div.agent-ctx  | 焦点
+  10.5px   4 处  span.agent-ctx-sheet < div.agent-ctx  | 销售明细
+  10.5px   3 处  button.agent-undo < div.agent-msg.tool  | 撤销
+  10.5px   5 处  button.ai-eye < div.ai-key-row  | 显示
+  10.5px   1 处  div.meta-sub < div.meta-head  | demo · v 22 · 自动更新
+  10.5px   2 处  div.chart-field-type-legend < div.chart-option-card  | 文本型（默认计数） 数值型（默认求和）
+
+布局问题 494 处
+  [small-target] 335 处，126 类
+      浅色   16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      深色   16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      春    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      夏    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      秋    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      冬    16×12  button.univer-flex.univer-min-w-0.univer-max-w-full < div.univer-r  | 
+      浅色   31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      深色   31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      春    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      夏    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      秋    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      冬    31×13  button.agent-status-balance < div.agent-statusbar  | DeepSeek 余额；点击
+      浅色   14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      深色   14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      春    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      夏    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      秋    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      冬    14×14  button.univer-absolute.univer-top-1/2.univer-size-3.5 < div.univer  | 缩放
+      浅色   16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      深色   16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      春    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      夏    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      秋    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      冬    16×24  button.univer-box-border.univer-inline-flex.univer-cursor-pointer   | 菜单
+      浅色   99×17  button.agent-conv-title < div.agent-sidebar-title  | 切换对话
+      浅色   35×17  button.agent-status-mode.auto < div.agent-statusbar  | 权限模式：问答（只读）/ 审
+      深色   204×17  button.agent-conv-title < div.agent-sidebar-title  | 切换对话
+      深色   35×17  button.agent-status-mode.auto < div.agent-statusbar  | 权限模式：问答（只读）/ 审
+      春    204×17  button.agent-conv-title < div.agent-sidebar-title  | 切换对话
+      春    35×17  button.agent-status-mode.auto < div.agent-statusbar  | 权限模式：问答（只读）/ 审
+  [truncated] 27 处，18 类
+      深色   div.agent-tool-args < div.agent-msg.tool  （4 个界面：侧栏-@补全、侧栏-删除确认卡、侧栏-对话、侧栏-未连接）
+      浅色   div.agent-tool-args < div.agent-msg.tool  （3 个界面：侧栏-@补全、侧栏-删除确认卡、侧栏-对话）
+      浅色   span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      浅色   button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      深色   span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      深色   button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      春    div.agent-tool-args < div.agent-msg.tool  （1 个界面：侧栏-未连接）
+      春    span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      春    button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      夏    div.agent-tool-args < div.agent-msg.tool  （1 个界面：侧栏-未连接）
+      夏    span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+      夏    button.field-chip-btn.txt < div.field-cloud-chips  （1 个界面：汇总表弹窗）
+      秋    div.agent-tool-args < div.agent-msg.tool  （1 个界面：侧栏-未连接）
+      秋    span.meta-samples < div.meta-row.unnamed  （1 个界面：结构面板）
+  [offscreen] 132 处，48 类
+      浅色   div.settings-group < div.settings-pane  （1 个界面：设置-功能显示）
+      浅色   div.settings-grid < div.settings-group  （1 个界面：设置-功能显示）
+      浅色   label.settings-item < div.settings-grid  （1 个界面：设置-功能显示）
+      浅色   div.ai-settings < div.settings-pane  （1 个界面：设置-智能）
+      浅色   div.settings-group < div.ai-settings  （1 个界面：设置-智能）
+      浅色   div.pref-row < div.settings-group  （1 个界面：设置-智能）
+      浅色   div.seg < div.pref-row  （1 个界面：设置-智能）
+      浅色   button.seg-btn < div.seg  （1 个界面：设置-智能）
+      深色   div.settings-group < div.settings-pane  （1 个界面：设置-功能显示）
+      深色   div.settings-grid < div.settings-group  （1 个界面：设置-功能显示）
+      深色   label.settings-item < div.settings-grid  （1 个界面：设置-功能显示）
+      深色   div.ai-settings < div.settings-pane  （1 个界面：设置-智能）
+      深色   div.settings-group < div.ai-settings  （1 个界面：设置-智能）
+      深色   div.pref-row < div.settings-group  （1 个界面：设置-智能）
+
+结果：audit-tools/.work/out/visual_audit_before/results.json；截图 56 张在 audit-tools/.work/out/visual_audit_before/shots
+exit=1

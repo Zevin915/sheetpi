@@ -1,0 +1,149 @@
+[    9.4s 11:00:18] 连接：{"connected": "已连接", "model": "deepseek-flash", "permissionMode": "auto"}
+[    9.4s 11:00:18] 页面日志：[vite] connecting...
+[    9.4s 11:00:18] 页面日志：[vite] connected.
+[    9.4s 11:00:18] 页面日志：%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold
+[    9.4s 11:00:18] 页面日志：Invalid DOM property `%s`. Did you mean `%s`? stroke-width strokeWidth
+[    9.4s 11:00:18] 网络监视已开始
+[    9.8s 11:00:18] 开始执行场景 RM11_summary_date
+[    9.8s 11:00:18] 页面日志：[diag] 场景开始
+[    9.8s 11:00:18] → 请求 GET /user/balance：（无请求体）
+[    9.9s 11:00:18] ← 响应头 200
+[    9.9s 11:00:18] ← 响应结束 /user/balance
+[   11.1s 11:00:19] → 请求 OPTIONS /chat/completions：（无请求体）
+[   11.1s 11:00:20] → 请求 POST /chat/completions：model=deepseek-flash 消息 3 条 ‖ 用户：按日期汇总金额
+
+[环境] 时间=2026-11-24 11:00；权限=自主（自动执行，不可逆操作确认）；工作簿=SumDateReal.
+[   11.2s 11:00:20] ← 响应头 200
+[   11.2s 11:00:20] ← 响应结束 /chat/completions
+[   11.2s 11:00:20]    模型这一轮的输出：（空）
+[   11.4s 11:00:20] ← 响应头 200
+[   13.0s 11:00:21] ← 响应结束 /chat/completions
+[   13.0s 11:00:21] → 请求 POST /chat/completions：model=deepseek-flash 消息 6 条 ‖ 最后一条工具结果：{"sheet":"Sheet1","rows":6,"cols":2,"range":"A1:B6","headerRow":0,"columns":[{"letter":"A","name":"日期","type":"date","samples":["2024-01-01","2024-01-01"]},{"letter":"B","name":"金额","type":"number","samples":["10","5"]}]} ‖ 上一步模型的调用：get_context{} ; describe_sheet{"sheet": "Sheet1"} ‖ 用户：按日期汇总金额
+
+[环境] 时间=2026-11-24 11:00；权限=自主（自动执行，不可逆操作确认）；工作簿=SumDateReal.
+[   13.0s 11:00:21]    模型这一轮的输出：get_context{} | describe_sheet{"sheet": "Sheet1"} | 用量 prompt=9772 completion=52
+[   13.2s 11:00:22] ← 响应头 200
+[   14.6s 11:00:23] ← 响应结束 /chat/completions
+[   14.6s 11:00:23] → 请求 POST /chat/completions：model=deepseek-flash 消息 8 条 ‖ 最后一条工具结果：{"error":"字段「金额」不在当前选区内，请先选中包含它的区域"} ‖ 上一步模型的调用：task{"task": "summary", "params": {"rowFields": ["日期"], "values": [{"field": "金额", "agg": "sum"}], "sheet": "Sheet1"}} ‖ 用户：按日期汇总金额
+
+[环境] 时间=2026-11-24 11:00；权限=自主（自动执行，不可逆操作确认）；工作簿=SumDateReal.
+[   14.6s 11:00:23]    模型这一轮的输出：task{"task": "summary", "params": {"rowFields": ["日期"], "values": [{"field": "金额", "agg": "sum"}], "sheet": "Sheet1"}} | 用量 prompt=10077 completion=110
+[   14.8s 11:00:23] ← 响应头 200
+[   16.7s 11:00:25] ← 响应结束 /chat/completions
+[   16.7s 11:00:25] → 请求 OPTIONS /chat/completions：（无请求体）
+[   16.7s 11:00:25] → 请求 POST /chat/completions：model=deepseek-flash 消息 10 条 ‖ 最后一条工具结果：{"sheet":"汇总表","rows":5,"rowKeys":2,"colKeys":0,"_hint":"上一步=summary→汇总表；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"range": "A1:B6", "rowFields": ["日期"], "sheet": "Sheet1", "values": [{"agg": "sum", "field": "金额"}]}, "task": "summary"} ‖ 用户：按日期汇总金额
+
+[环境] 时间=2026-11-24 11:00；权限=自主（自动执行，不可逆操作确认）；工作簿=SumDateReal.
+[   16.7s 11:00:25]    模型这一轮的输出：task{"params": {"range": "A1:B6", "rowFields": ["日期"], "sheet": "Sheet1", "values": [{"agg": "sum", "field": "金额"}]}, "task": "summary"} | 用量 prompt=10218 completion=100
+[   16.8s 11:00:25] ← 响应头 200
+[   16.8s 11:00:25] ← 响应结束 /chat/completions
+[   16.8s 11:00:25]    模型这一轮的输出：（空）
+[   17.1s 11:00:25] ← 响应头 200
+[   19.1s 11:00:27] ← 响应结束 /chat/completions
+[   19.1s 11:00:27] → 请求 POST /chat/completions：model=deepseek-flash 消息 12 条 ‖ 最后一条工具结果：{"sheet":"汇总表","rows":5,"cols":2,"range":"A1:B5","headerRow":0,"columns":[{"letter":"A","name":"日期","type":"date","samples":["2024-01-01","2024-01-02"]},{"letter":"B","name":"金额","type":"number","samples":["0.00","0.00"]}]} ‖ 上一步模型的调用：describe_sheet{"sheet": "汇总表"} ‖ 用户：按日期汇总金额
+
+[环境] 时间=2026-11-24 11:00；权限=自主（自动执行，不可逆操作确认）；工作簿=SumDateReal.
+[   19.1s 11:00:27]    模型这一轮的输出：describe_sheet{"sheet": "汇总表"} | 用量 prompt=10374 completion=73
+[   19.3s 11:00:28] ← 响应头 200
+[   22.4s 11:00:31] ← 响应结束 /chat/completions
+[   22.4s 11:00:31]    模型这一轮的输出：task{"params": {"formula": "=SUM(B2:B6)", "sheet": "Sheet1"}, "task": "formula-evaluate"} | task{"params": {"sql": "SELECT * FROM data", "sheet": "汇总表", "limit": 20}, "task": "sql-query"} | 用量 prompt=10544 completion=339
+[   22.5s 11:00:31] → 请求 OPTIONS /chat/completions：（无请求体）
+[   22.5s 11:00:31] → 请求 POST /chat/completions：model=deepseek-flash 消息 15 条 ‖ 最后一条工具结果：{"columns":["日期","金额"],"rows":[["2024-01-01","0.00"],["2024-01-02","0.00"],["总计","50.00"],["注：值 金额（求和）；单位：元；小数位：2",null]],"hasMore":false,"totalRows":4,"_hint":"上一步=sql-query→?；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"formula": "=SUM(B2:B6)", "sheet": "Sheet1"}, "task": "formula-evaluate"} ; task{"params": {"sql": "SELECT * FROM data", "sheet": "汇总表", "limit": 20}, "task": "sql-query"} ‖ 用户：按日期汇总金额
+
+[环境] 时间=2026-11-24 11:00；权限=自主（自动执行，不可逆操作确认）；工作簿=SumDateReal.
+[   22.8s 11:00:31] ← 响应头 200
+[   22.8s 11:00:31] ← 响应结束 /chat/completions
+[   22.8s 11:00:31]    模型这一轮的输出：（空）
+[   23.3s 11:00:32] ← 响应头 200
+[   24.4s 11:00:33] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63094 CPU 5.2%；渲染进程 63095 CPU 0.0%；渲染进程 63096 CPU 0.0%；渲染进程 63097 CPU 0.0%；渲染进程 63144 CPU 0.0%
+[   25.3s 11:00:34] ← 响应结束 /chat/completions
+[   25.3s 11:00:34]    模型这一轮的输出：task{"params": {"formula": "=B2+B3", "sheet": "汇总表"}, "task": "formula-evaluate"} | screenshot{"target": "viewport", "purpose": "检查汇总表实际显示值"} | 用量 prompt=11052 completion=284
+[   25.4s 11:00:34] → 请求 POST /chat/completions：model=deepseek-flash 消息 19 条 ‖ 最后一条工具结果：{"image":"[attached]","width":1048,"height":599,"target":"viewport","purpose":"检查汇总表实际显示值"} ‖ 上一步模型的调用：task{"params": {"formula": "=B2+B3", "sheet": "汇总表"}, "task": "formula-evaluate"} ; screenshot{"target": "viewport", "purpose": "检查汇总表实际显示值"} ‖ 用户：[{"type": "text", "text": "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。"}, {"type": "imag
+[   25.7s 11:00:34] ← 响应头 200
+[   30.0s 11:00:38] ← 响应结束 /chat/completions
+[   30.0s 11:00:38]    模型这一轮的输出：task{"params": {"limit": 20, "sheet": "Sheet1", "sql": "SELECT 日期, SUM(金额) AS 金额合计 FROM data GROUP BY 日期 ORDER BY 日期"}, "task": "sql-query"} | task{"params": {"range": "A1:B6", "rowFields": ["日期"], "sheet": "Sheet1", "values": [{"agg": "sum", "field": "金额"}]}, "task": "summary"} | 用量 prompt=11415 completion=535
+[   30.1s 11:00:38] → 请求 OPTIONS /chat/completions：（无请求体）
+[   30.1s 11:00:38] → 请求 POST /chat/completions：model=deepseek-flash 消息 22 条 ‖ 最后一条工具结果：{"sheet":"汇总表_1","rows":5,"rowKeys":2,"colKeys":0,"_hint":"上一步=summary→汇总表_1；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"limit": 20, "sheet": "Sheet1", "sql": "SELECT 日期, SUM(金额) AS 金额合计 FROM data GROUP BY 日期 ORDER BY 日期"}, "task": "sql-query"} ; task{"params": {"range": "A1:B6", "rowFields": ["日期"], "sheet": "Sheet1", "values": [{"agg": "sum", "field": "金额"}]}, "task": "summary"} ‖ 用户：[{"type": "text", "text": "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。"}, {"type": "imag
+[   30.2s 11:00:39] ← 响应头 200
+[   30.2s 11:00:39] ← 响应结束 /chat/completions
+[   30.2s 11:00:39]    模型这一轮的输出：（空）
+[   30.4s 11:00:39] ← 响应头 200
+[   32.4s 11:00:41] ← 响应结束 /chat/completions
+[   32.4s 11:00:41]    模型这一轮的输出：task{"params": {"limit": 20, "sheet": "汇总表_1", "sql": "SELECT * FROM data"}, "task": "sql-query"} | 用量 prompt=12086 completion=125
+[   32.4s 11:00:41] → 请求 POST /chat/completions：model=deepseek-flash 消息 24 条 ‖ 最后一条工具结果：{"columns":["日期","金额"],"rows":[["2024-01-01","0.00"],["2024-01-02","0.00"],["总计","50.00"],["注：值 金额（求和）；单位：元；小数位：2",null]],"hasMore":false,"totalRows":4,"_hint":"上一步=sql-query→?；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"limit": 20, "sheet": "汇总表_1", "sql": "SELECT * FROM data"}, "task": "sql-query"} ‖ 用户：[{"type": "text", "text": "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。"}, {"type": "imag
+[   32.6s 11:00:41] ← 响应头 200
+[   35.2s 11:00:44] ← 响应结束 /chat/completions
+[   35.2s 11:00:44] → 请求 POST /chat/completions：model=deepseek-flash 消息 26 条 ‖ 最后一条工具结果：{"created":"按日期汇总","_hint":"上一步=new-sheet→?；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"name": "按日期汇总"}, "task": "new-sheet"} ‖ 用户：[{"type": "text", "text": "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。"}, {"type": "imag
+[   35.2s 11:00:44]    模型这一轮的输出：task{"params": {"name": "按日期汇总"}, "task": "new-sheet"} | 用量 prompt=12321 completion=349
+[   35.9s 11:00:44] ← 响应头 200
+[   37.1s 11:00:45] ← 响应结束 /chat/completions
+[   37.1s 11:00:45] → 请求 OPTIONS /chat/completions：（无请求体）
+[   37.1s 11:00:46] → 请求 POST /chat/completions：model=deepseek-flash 消息 28 条 ‖ 最后一条工具结果：{"written":8,"_hint":"上一步=write-range→?；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"sheet": "按日期汇总", "startCol": 0, "startRow": 0, "values": [["日期", "金额合计"], ["2024-01-01", 23], ["2024-01-02", 27], ["合计", 50]]}, "task": "write-range"} ‖ 用户：[{"type": "text", "text": "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。"}, {"type": "imag
+[   37.1s 11:00:46]    模型这一轮的输出：task{"params": {"sheet": "按日期汇总", "startCol": 0, "startRow": 0, "values": [["日期", "金额合计"], ["2024-01-01", 23], ["2024-01-02", 27], ["合计", 50]]}, "task": "write-range"} | 用量 prompt=12713 completion=114
+[   37.2s 11:00:46] ← 响应头 200
+[   37.2s 11:00:46] ← 响应结束 /chat/completions
+[   37.2s 11:00:46]    模型这一轮的输出：（空）
+[   37.4s 11:00:46] ← 响应头 200
+[   38.9s 11:00:47] ← 响应结束 /chat/completions
+[   38.9s 11:00:47]    模型这一轮的输出：task{"params": {"range": "A1:B4", "style": {"bold": true}}, "task": "format-style"} | task{"params": {"range": "A1:B4"}, "task": "scroll-to"} | 用量 prompt=12868 completion=121
+[   39.2s 11:00:48] → 请求 POST /chat/completions：model=deepseek-flash 消息 31 条 ‖ 最后一条工具结果：{"sheet":"按日期汇总","row":0,"col":0,"visible":"A1:L25","_hint":"上一步=scroll-to→按日期汇总；后续“这个表/这个描述统计”指它"} ‖ 上一步模型的调用：task{"params": {"range": "A1:B4", "style": {"bold": true}}, "task": "format-style"} ; task{"params": {"range": "A1:B4"}, "task": "scroll-to"} ‖ 用户：[{"type": "text", "text": "这是刚才的截图，请据此判断样式、颜色、对齐或遮挡。"}, {"type": "imag
+[   39.3s 11:00:48] ← 响应头 200
+[   39.4s 11:00:48] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63094 CPU 14.2%；渲染进程 63144 CPU 0.0%
+[   54.5s 11:01:03] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63094 CPU 744.3%；渲染进程 63144 CPU 0.0%，页面已 14 秒没有心跳
+[   69.6s 11:01:18] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 29 秒没有心跳
+[   84.6s 11:01:33] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 44 秒没有心跳
+[   99.7s 11:01:48] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 59 秒没有心跳
+[  114.8s 11:02:03] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 74 秒没有心跳
+[  129.8s 11:02:18] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 89 秒没有心跳
+[  144.9s 11:02:33] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 104 秒没有心跳
+[  159.9s 11:02:48] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 119 秒没有心跳
+[  175.0s 11:03:03] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 134 秒没有心跳
+[  190.0s 11:03:18] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 149 秒没有心跳
+[  205.1s 11:03:33] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 164 秒没有心跳
+[  220.2s 11:03:49] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 179 秒没有心跳
+[  235.3s 11:04:04] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 194 秒没有心跳
+[  250.3s 11:04:19] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 209 秒没有心跳
+[  265.4s 11:04:34] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 225 秒没有心跳
+[  280.4s 11:04:49] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 240 秒没有心跳
+[  295.5s 11:05:04] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 255 秒没有心跳
+[  310.5s 11:05:19] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 270 秒没有心跳
+[  325.5s 11:05:34] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 285 秒没有心跳
+[  340.6s 11:05:49] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 300 秒没有心跳
+[  355.6s 11:06:04] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 315 秒没有心跳
+[  370.7s 11:06:19] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 330 秒没有心跳
+[  385.7s 11:06:34] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 345 秒没有心跳
+[  400.8s 11:06:49] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 360 秒没有心跳
+[  415.8s 11:07:04] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 375 秒没有心跳
+[  430.9s 11:07:19] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 390 秒没有心跳
+[  445.9s 11:07:34] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 405 秒没有心跳
+[  461.0s 11:07:49] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 420 秒没有心跳
+[  476.1s 11:08:04] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 435 秒没有心跳
+[  491.1s 11:08:20] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 450 秒没有心跳
+[  506.2s 11:08:35] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 465 秒没有心跳
+[  521.2s 11:08:50] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 480 秒没有心跳
+[  536.2s 11:09:05] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 495 秒没有心跳
+[  551.3s 11:09:20] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 510 秒没有心跳
+[  566.3s 11:09:35] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 526 秒没有心跳
+[  581.4s 11:09:50] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 541 秒没有心跳
+[  596.4s 11:10:05] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 556 秒没有心跳
+[  611.5s 11:10:20] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 571 秒没有心跳
+[  626.5s 11:10:35] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 586 秒没有心跳
+[  641.5s 11:10:50] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 601 秒没有心跳
+[  656.6s 11:11:05] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 616 秒没有心跳
+[  671.6s 11:11:20] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 631 秒没有心跳
+[  686.7s 11:11:35] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 646 秒没有心跳
+[  701.8s 11:11:50] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 661 秒没有心跳
+[  716.8s 11:12:05] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 676 秒没有心跳
+[  731.8s 11:12:20] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 691 秒没有心跳
+[  746.9s 11:12:35] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 706 秒没有心跳
+[  761.9s 11:12:50] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 721 秒没有心跳
+[  777.0s 11:13:05] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 736 秒没有心跳
+[  792.1s 11:13:20] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 751 秒没有心跳
+[  807.1s 11:13:36] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 766 秒没有心跳
+[  822.2s 11:13:51] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 781 秒没有心跳
+[  837.2s 11:14:06] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 796 秒没有心跳
+[  852.3s 11:14:21] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 811 秒没有心跳
+[  867.3s 11:14:36] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 827 秒没有心跳
+[  882.4s 11:14:51] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 842 秒没有心跳
+[  897.4s 11:15:06] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 857 秒没有心跳
+[  912.5s 11:15:21] （每 15 秒）渲染进程 63092 CPU 0.0%；渲染进程 63144 CPU 0.0%，页面已 872 秒没有心跳

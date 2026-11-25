@@ -1,0 +1,53 @@
+### R3M_page_only_restored_after_refresh (9.2s)
+{
+ "before": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R3Refresh.xlsx",
+    "dirty": true
+   }
+  ],
+  "session": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false,
+    "pages": []
+   },
+   {
+    "name": "R3Refresh.xlsx",
+    "dirty": true,
+    "pages": [
+     "刷新前的页面"
+    ]
+   }
+  ]
+ },
+ "afterReload": {
+  "docs": [
+   {
+    "name": "工作簿1.xlsx",
+    "dirty": false
+   },
+   {
+    "name": "R3Refresh.xlsx",
+    "dirty": true
+   }
+  ],
+  "active": "●R3Refresh.xlsx",
+  "toast": "已恢复上次打开的 2 个文件"
+ },
+ "close": {
+  "found": true,
+  "confirms": 0,
+  "stillOpen": false,
+  "pagesAfterReopen": [
+   "刷新前的页面"
+  ]
+ }
+}
+
+结果已保存：audit-tools/.work/qa2/out/r4_r3m/results.json
