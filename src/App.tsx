@@ -24,7 +24,7 @@ import { DataStore } from "./dataStore";
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
-import { buildChartModel, columnNumberFormat, isDateNumberFormat, rangeRawValues } from "./charts";
+import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues } from "./charts";
 import { IconArrowsUpDown, IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
@@ -1385,7 +1385,7 @@ export default function App() {
   const [chartKind, setChartKind] = useState<"bar" | "line" | "pie" | "doughnut" | "area" | "combo" | "heatmap" | "bubble">("bar");
   const [chartGrouping, setChartGrouping] = useState<"clustered" | "stacked" | "percentStacked" | "standard">("clustered");
   const [chartHorizontal, setChartHorizontal] = useState(false);
-  const [chartTitle, setChartTitle] = useState("图表");
+  const [chartTitle, setChartTitle] = useState("");
   const [chartSubtitle, setChartSubtitle] = useState("");
   const [chartSeriesLabels, setChartSeriesLabels] = useState<string[]>([]);
   const [editingChartId, setEditingChartId] = useState<string | null>(null);
@@ -3791,6 +3791,20 @@ export default function App() {
       import("./sort").then((m) => { (window as any).__SHEETX__.sortSelection = m.sortSelection; });
       import("./summary").then((m) => { (window as any).__SHEETX__.buildSummary = m.buildSummary; });
     }
+
+    // 图表 / 汇总向导的探针调试钩子（独立于 __SHEETX__，浏览器探针 audit-tools/probes/chart_wizards_probe.py 用）
+    if (import.meta.env.DEV) {
+      (window as any).__SHEETX_CHART__ = {
+        // 汇总向导弹层里显示的字段名（summaryFields 的实时结果）
+        summaryFields: () => summaryFields(),
+        // 当前工作表所有图表的完整模型数据（标题 / 分类 / 系列），供探针读模型核对
+        chartsDetail: () => (chartsRef.current[activeKeyRef.current] ?? []).map((c: any) => ({
+          id: c.id, title: c.title, kind: c.kind,
+          categories: c.series?.[0]?.categories ?? [],
+          series: (c.series ?? []).map((s: any) => ({ name: s.name, type: s.type, values: s.values })),
+        })),
+      };
+    }
   }, [refreshRecents, addDoc]);
 
   /* 自动保存：活动标签有可写文件 → 写回；否则本地快照备份 */
@@ -6014,7 +6028,8 @@ export default function App() {
       kind: kind as any,
       grouping,
       horizontal: kind === "bar" ? !!params.horizontal : false,
-      title: String(params.title || "图表"),
+      // 标题留空 = 用户没给标题：默认名（“图表”或标题行文字）由 buildChartModel 决定
+      title: params.title ? String(params.title) : undefined,
       range: rg,
       categoryCol,
       valueCols,
@@ -6405,11 +6420,16 @@ export default function App() {
       const values = rangeRawValues(rng);
       const display = rng.getDisplayValues?.() ?? values;
       const rows = values.length, cols = values[0]?.length ?? 0;
+      // 和 buildChartModel 同一套标题行判定：选区上方是合并大标题时，字段名取真正的表头行
+      const title = detectTitleRow(values);
+      const titleStart = title.titleRow ? 1 : 0;
+      const body = titleStart ? values.slice(1) : values;
+      const bodyDisplay = titleStart ? display.slice(1) : display;
       const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
-      const headerRow = rows > 1 && values[0].some((v: any) => v !== null && v !== "") && values[0].every(isText);
-      const dataStart = headerRow ? 1 : 0;
+      const headerRow = body.length > 1 && body[0].some((v: any) => v !== null && v !== "") && body[0].every(isText);
+      const dataStart = titleStart + (headerRow ? 1 : 0);
       const fields: ChartField[] = Array.from({ length: cols }, (_, c) => {
-        const name = headerRow ? String(display[0]?.[c] ?? `第${colLetter(rg.col + c)}列`) : `第${colLetter(rg.col + c)}列`;
+        const name = headerRow ? String(bodyDisplay[0]?.[c] ?? `第${colLetter(rg.col + c)}列`) : `第${colLetter(rg.col + c)}列`;
         const hasNumbers = Array.from({ length: rows - dataStart }, (_, r) => values[r + dataStart]?.[c]).some((v) => {
           if (typeof v === "number") return Number.isFinite(v);
           if (typeof v === "string" && v.trim() !== "") return Number.isFinite(Number(v.replace(/,/g, "")));
@@ -6503,7 +6523,8 @@ export default function App() {
         kind: chartKind,
         grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
         horizontal: chartKind === "bar" ? chartHorizontal : false,
-        title: chartTitle.trim() || "图表",
+        // 标题留空 = 用户没给标题：默认名（“图表”或标题行文字）由 buildChartModel 决定
+        title: chartTitle.trim() || undefined,
         range: rg,
         categoryCol: chartCategoryCol,
         valueCols: chartKind === "combo" ? chartValueCols.slice(0, 2) : chartValueCols,
@@ -6590,7 +6611,8 @@ export default function App() {
     setChartKind("bar");
     setChartGrouping("clustered");
     setChartHorizontal(false);
-    setChartTitle("图表");
+    // 标题留空 = 用户没给标题（输入框有 placeholder 兜底）；默认名“图表”由 buildChartModel 决定
+    setChartTitle("");
     setChartSubtitle("");
     setChartSeriesLabels([]);
     setChartPalette("office");
@@ -6650,7 +6672,7 @@ export default function App() {
     setChartKind(chart.kind);
     setChartGrouping(chart.grouping === "standard" ? "clustered" : chart.grouping || "clustered");
     setChartHorizontal(!!chart.horizontal);
-    setChartTitle(chart.title || "图表");
+    setChartTitle(chart.title || "");
     setChartSubtitle(chart.style?.subtitle ?? "");
     setChartSeriesLabels(chart.style?.seriesNames?.length ? [...chart.style.seriesNames] : (chart.series ?? []).map((x: any) => x.name || ""));
     setChartPalette((chart.style?.palette as any) ?? "office");
@@ -6829,10 +6851,12 @@ export default function App() {
       const range = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       const values = range?.getValues?.();
       if (Array.isArray(values)) setSummarySourceData(values);
-      // 第一行不像表头时（大多是数字/日期）提示用户，避免把数据行当字段名
+      // 和 summaryFields() 同一套标题行判定：合并大标题行不算表头
+      const titleSkip = Array.isArray(values) && detectTitleRow(values).titleRow ? 1 : 0;
+      // 表头行不像表头时（大多是数字/日期）提示用户，避免把数据行当字段名
       if (Array.isArray(values) && values.length > 1) {
         const rawOf = (c: any) => (c && typeof c === "object" ? c.v : c);
-        const first = (values[0] ?? []).map(rawOf).filter((v: any) => v !== null && v !== undefined && String(v).trim() !== "");
+        const first = (values[titleSkip] ?? []).map(rawOf).filter((v: any) => v !== null && v !== undefined && String(v).trim() !== "");
         if (first.length) {
           const numericLike = first.filter((v: any) => {
             if (typeof v === "number") return true;
@@ -6843,7 +6867,7 @@ export default function App() {
         }
       }
       if (Array.isArray(values) && values.length > 1) {
-        const body = values.slice(1);
+        const body = values.slice(1 + titleSkip);
         const isNumericCell = (v: any): boolean => {
           if (typeof v === "number") {
             // 年月（YYYYMM）/日期（YYYYMMDD）整数视为分类/期间，不是数值
@@ -7212,7 +7236,8 @@ export default function App() {
         kind: chartKind,
         grouping: chartKind === "line" && chartGrouping === "clustered" ? "standard" : chartGrouping,
         horizontal: chartKind === "bar" ? chartHorizontal : false,
-        title: chartTitle.trim() || "图表",
+        // 标题留空 = 用户没给标题：默认名（“图表”或标题行文字）由 buildChartModel 决定
+        title: chartTitle.trim() || undefined,
         range: chartRangeObj,
         categoryCol: chartCategoryCol,
         valueCols: chartKind === "combo" ? chartValueCols.slice(0, 2) : chartValueCols,

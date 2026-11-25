@@ -508,6 +508,23 @@ export function isDateNumberFormat(pattern: string | undefined): boolean {
   return /[yd]/i.test(plain) || (/m/i.test(plain) && !/h/i.test(plain));
 }
 
+export interface TitleRowInfo { titleRow: boolean; title: string }
+/** 标题行判定（纯函数，图表向导和汇总向导共用）：
+ *  选区上方常见一行合并的大标题（如 A1 写“2024 年销售汇总”并合并 A1:D1，其余格是空）。
+ *  第一行只有一个非空单元格、且这个单元格是文字（数字更像漏填的数据）、
+ *  第二行有两个及以上非空单元格时，第一行按标题行处理：文字可作图表标题，表头从第二行起。 */
+export function detectTitleRow(values: any[][]): TitleRowInfo {
+  const textOf = (v: any) => {
+    const c = v && typeof v === "object" ? v.v : v;
+    return c === null || c === undefined ? "" : String(c).trim();
+  };
+  const first = (values?.[0] ?? []).map(textOf).filter((s) => s !== "");
+  const secondCount = (values?.[1] ?? []).filter((v: any) => textOf(v) !== "").length;
+  const isText = (s: string) => s !== "" && !Number.isFinite(Number(s));
+  if (first.length === 1 && isText(first[0]) && secondCount >= 2) return { titleRow: true, title: first[0] };
+  return { titleRow: false, title: "" };
+}
+
 function num(v: any): number | null {
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   if (typeof v === "string" && v.trim() !== "") {
@@ -563,15 +580,19 @@ export function buildChartModel(
   const rows = values.length, cols = values[0]?.length ?? 0;
   if (rows < 1 || cols < 1) return null;
   const isText = (v: any) => v !== null && v !== undefined && v !== "" && !Number.isFinite(Number(v));
+  // 选区第一行可能是合并大标题而不是表头（见 detectTitleRow）：先把它跳过，表头判断用剩下的行
+  const titleInfo = detectTitleRow(values);
+  const titleStartRow = titleInfo.titleRow ? 1 : 0;
+  const body = titleStartRow ? values.slice(1) : values;
   // 表头判断不能只看“第一行全是文本”：选区取到的可能是带格式的显示值（如 "120,000.00"），
   // 数据行也会被当成文本，于是 5 行数据只画出 4 根柱子。改成看数值列：
   // 先用第 2 行起的值判断哪些列是数值列，再看第一行在这些列上是不是数字——不是数字才算表头。
   const numericBelow = Array.from({ length: cols }, (_, c) =>
-    rows > 1 && Array.from({ length: rows - 1 }, (_, r) => values[r + 1]?.[c]).some((v) => num(v) !== null));
-  const firstRowHasText = values[0]?.some((v: any) => isText(v)) && values[0].some((v: any) => v !== null && v !== undefined && v !== "");
-  const headerRow = rows > 1 && firstRowHasText &&
-    values[0].every((v: any, c: number) => !numericBelow[c] || num(v) === null);
-  const dataStartRow = headerRow ? 1 : 0;
+    body.length > 1 && Array.from({ length: body.length - 1 }, (_, r) => body[r + 1]?.[c]).some((v) => num(v) !== null));
+  const firstRowHasText = body[0]?.some((v: any) => isText(v)) && body[0].some((v: any) => v !== null && v !== undefined && v !== "");
+  const headerRow = body.length > 1 && firstRowHasText &&
+    body[0].every((v: any, c: number) => !numericBelow[c] || num(v) === null);
+  const dataStartRow = titleStartRow + (headerRow ? 1 : 0);
   const dataRows = rows - dataStartRow;
   if (dataRows < 1) return null;
 
@@ -596,7 +617,8 @@ export function buildChartModel(
   // 数值列的单元格数字格式（用于图表预览识别百分比/千分位，而不是一律按原始值显示）
   const readNumFmt = (c: number) => columnNumberFormat(sheet, r0, c0, dataStartRow, rows, c);
   const series: ChartSeriesModel[] = valRels.map((c, i) => {
-    const name = headerRow ? String(display[0]?.[c] ?? values[0]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
+    // 表头行在标题行之后：系列名取真正表头行的显示文本
+    const name = headerRow ? String(display[titleStartRow]?.[c] ?? values[titleStartRow]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
     const vals = rawCols[i].map((v) => num(v));
     const secondary = opts.kind === "combo" && (opts.comboSwap ? i === 0 : i === 1);
     return {
@@ -619,11 +641,14 @@ export function buildChartModel(
   if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;
   const startCol = Math.min(c0, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
   const endCol = Math.max(c0 + cols - 1, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
+  // 用户没有另给标题时（调用点在标题框留空时传 undefined / 空串），用标题行的文字；都没有就用默认名“图表”
+  const userTitle = (opts.title ?? "").trim();
+  const title = userTitle || (titleInfo.titleRow ? titleInfo.title : "图表");
   return {
     id: `new-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     sheetId: sheet.getSheetId?.() ?? "",
     sheetName: sheet.getSheetName?.() ?? "",
-    title: opts.title || "图表",
+    title,
     kind: opts.kind,
     horizontal: opts.horizontal,
     grouping: opts.grouping,

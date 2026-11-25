@@ -2,9 +2,13 @@ import * as echarts from "echarts/core";
 import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
 import { GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
+// labelLayout（标签避让/隐藏重叠）的安装器不在 echarts 的 sideEffects 清单里，
+// 会被打包器（Vite 8 / Rolldown 依赖预构建）当成无副作用代码裁掉：不显式 use 它，
+// series 的 labelLayout 配置在浏览器里完全不生效（SSR/Node 里正常，页面里无效）。
+import { LabelLayout } from "echarts/features";
 import type { ChartModel, ChartValueFormat } from "./charts";
 
-echarts.use([BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent, CanvasRenderer]);
+echarts.use([BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent, CanvasRenderer, LabelLayout]);
 
 const PALETTE = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#264478", "#9E480E"];
 function addThousands(s: string): string {
@@ -342,6 +346,8 @@ export function chartOption(model: ChartModel, dark = false): any {
         formatter: (p: any) => formatLabelValue(p.value, cfg.fmt, cfg.decimals, s.numberFormat),
       } : undefined;
     })(),
+    // 组合图柱 + 线都开数据标签时标签容易叠在一起：只对组合图开启 echarts 的标签避让（重叠的隐藏）
+    ...(model.kind === "combo" ? { labelLayout: { hideOverlap: true } } : {}),
     emphasis: { focus: "series" },
   }));
   const allNums = seriesData.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
