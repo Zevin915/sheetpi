@@ -4,6 +4,7 @@
 项目本身没有独立的测试目录（现有测试在 `scripts/` 下），所以单独放在这里，**不改动 `scripts/` 和 `src/` 里的任何文件**。
 2026-11-24 按用户要求补做了真实模型测试，新增的工具见下面“真实模型与流式”一节，结论在报告的 §12。
 2026-11-24 至 11-25 按用户要求修掉了报告里的问题，这一轮加的验收脚本和复核探针见下面“修复验收”，逐条状态和验证结果在报告的 §13。
+2026-11-25 至 11-26 跟着日常功能批次和语音运行验证又加了一批探针，见下面“日常功能批次探针”；语音的验证结论在报告 §15.2 和《语音助手方案.md》§12。
 
 > 各个探针本身以“发现并复现问题”为目的：输出是给人看的结论，不设通过/失败门槛；问题修复后，对应探针的输出应当变成“正常”。
 > `probes/verify_fixes.py` 把其中一部分探针的预期值固化下来，加上 Node 测试和架构校验，逐条给出通过/失败的判定，可以当作回归测试来跑。
@@ -81,6 +82,15 @@ audit-tools/
 │   ├── run_real_model_watched.py  真实模型场景的带监视运行器（网络事件 + 心跳 + 崩溃事件 + CPU 采样）
 │   ├── probe_fix_qa.py        修复轮验收：QA 复核发现的问题（会话恢复点、页面找回、连续建图不重叠）
 │   ├── visual_audit.py        视觉走查：6 个主题逐个界面量文字对比度、查布局问题、截图
+│   ├── companion_probe.py            AI 伴随：悬停→浮条→点建议→侧栏投递、单元格命中校准（2026-11-25 新增，见“日常功能批次探针”）
+│   ├── companion_review.py           AI 伴随独立审核（140 项，按契约写、不看实现）
+│   ├── companion_settings_probe.py   AI 伴随设置分组与持久化
+│   ├── daily_probe.py                撤销/重做按钮、导出 CSV、底栏 Σ、行高/列宽对话框
+│   ├── chart_wizards_probe.py        图表/汇总向导的标题行识别（before/after 对照）
+│   ├── search_probe.py               查找替换与三个查找选项
+│   ├── sheets_panel_probe.py         工作表面板：重命名/复制/上移/下移/护栏/快照回环/拖标签实测
+│   ├── voice_probe.py                语音助手运行验证（14 个探针 64 条断言 + 真实链路 V13/V14）
+│   ├── split_smoke.py                App.tsx 拆分冒烟（搬走的辅助代码仍工作）
 │   └── verify_fixes.py        修复验收：一条命令跑完全部检查，逐条判定
 ├── fixtures/
 │   └── identity-roundtrip.xlsx  “页面找回”探针用的样例（公式、日期、富文本、超链接、三张工作表）
@@ -102,6 +112,7 @@ audit-tools/
 │   └── validate_xlsx.py       对 xlsx 各部件做架构校验
 ├── office/
 │   └── lo_csv.sh              LibreOffice 无头转 CSV（看真实软件读出的显示值）
+├── ../voice-gateway/test-server.mjs  语音网关的独立测试（协议/安全/VAD/环回 23 项；不在本目录，一并说明见下）
 └── evidence/                  审计当时的输出（报告里引用的证据）
     ├── results/               8 轮探针、真实模型场景、公式、截图、大表任务、流式剧本的结果 JSON 与日志
     ├── logs/                  静音 e2e、cargo test、项目自带测试套件、工具搬迁后的全量重跑、崩溃重放、流式崩溃日志
@@ -284,6 +295,33 @@ python3 audit-tools/node/pick_colors.py                                   # 各�
 - `Fix11` 开头会把前面探针留下的标签全部关掉，否则恢复点写不进去（原因同上一条：前面探针用了带函数的假句柄）。
 - 页面的“文件身份”是文件名 + 文件大小 + 前 3000 个非空单元格的内容指纹，不含修改时间。所以文件被外部程序改过之后旧页面找不回来；内容完全相同的副本会看到同样的页面。这两点是已知并接受的做法。
 
+## 日常功能批次探针（2026-11-25 至 11-26 新增）
+
+这一批探针跟着 11-25/26 的功能走，每个文件一条命令。**跑之前显式传 `SHEETX_URL` 指向存活的 dev server**（部分脚本有默认端口，但端口不一定和你的一致）；跑全套时建议前面加 `caffeinate -i`，防止机器休眠把浏览器探针打断。浏览器一律经静音 `harness.py` 启动，不打开语音面板（`voice_probe.py` 的真实链路两项除外）。
+
+```bash
+SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/probes/…
+```
+
+| 探针 | 验什么 | 怎么跑 |
+|---|---|---|
+| `companion_probe.py` | AI 伴随全链路：真实鼠标悬停 → 浮条 → 点建议 → 侧栏投递（假模型数请求）；单元格命中校准（滚动 / 非整像素滚动 / 改行高列宽 / 隐藏行列 / 冻结 / 缩放 80% 与 150%，对照 Univer 自己的命中链，缩放另加真实点击对照）；抑制条件、设置开关、冷却分档、页面内浮条、对比度、Esc、轮询不常驻 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_probe.py`；`PROBE_ONLY=01_图表,06_…` 只跑部分 |
+| `companion_review.py` | AI 伴随的独立审核（140 项）：按契约写、不看实现，只认 `.companion-strip` 等选择器和 `__SHEETX__.companion` 钩子；全部用 CDP 真实鼠标事件 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_review.py [步骤名…]`；输出 `ok:` / `FAIL:` 行，截图在 `evidence/results/companion_review/` |
+| `companion_settings_probe.py` | 「设置 → 智能 → AI 伴随」分组：位置（“交互”之后、“上下文”之前）、触发时机分段按钮、六类对象复选框、tellAi 开关；点击后 `sheetx.ai.prefs.v1` 的 `companion` 字段跟着变、刷新后保持；深浅主题截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_settings_probe.py` |
+| `daily_probe.py` | 日常小功能：撤销 / 重做按钮（置灰与撤销栈）、导出 CSV（内容与 BOM）、底栏 Σ 写入位置推断、行高 / 列宽对话框；浅 / 深色截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/daily_probe.py`；只跑部分：末尾跟 `undo_redo export_csv` 等名字 |
+| `chart_wizards_probe.py` | 图表 / 汇总向导识别标题行：带合并大标题的选区建出的图分类是真表头、标题取大标题；去掉标题行与改动前一致（回归对照）；日期列默认行为不变；汇总表字段名与类型徽标跳过标题行；组合图双数据标签截图 | 改代码前后各跑一遍对照：`CHART_WIZARDS_PHASE=before SHEETX_URL=… PROBE_OUT=… .venv/bin/python3 audit-tools/probes/chart_wizards_probe.py`，改完 `CHART_WIZARDS_PHASE=after` 再跑 |
+| `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
+| `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
+| `voice_probe.py` | 语音助手运行验证（14 个探针 64 条断言，详见《语音助手方案.md》§12）：静音全套 + 真实链路 V13（真实播放 / 手势解锁）与 V14（合成 → 识别环回，Key 读 `audit-tools/.work/real-model.env`，不打印） | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py V13_real_playback V14_tts_asr_loop` |
+| `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETX__` 钩子建图、控制台无新增报错） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py`（拆分进行中，每搬一步跑一遍） |
+
+`voice-gateway/test-server.mjs`（在仓库根的 `voice-gateway/` 下，不在本目录）是网关自己的测试脚本：自起 3 个网关实例（不占 8787），覆盖协议、令牌 401、来源校验、VAD 分段和环回，共 23 项：
+
+```bash
+node voice-gateway/test-server.mjs                        # 全套
+node voice-gateway/test-server.mjs loopback <16k-PCM 文件>  # 环回：把 PCM 按实时协议发给网关走真实 ASR（V14 第二阶段；需 SHEETX_FEED_KEY）
+```
+
 ## 真实模型与流式（2026-11-24 新增）
 
 11-23 的 AI 探针全部用注入的假模型。11-24 用真实模型（`deepseek-flash`）跑了 13 个场景（`probe_real_model.py`），顺着结果又加了几个不调用模型、可以确定性复现的工具。结论在报告的 §12，对应的条目是 1.10、2.30、2.31、2.32、3.22、3.23。
@@ -374,7 +412,7 @@ SHEETX_TEST_MODEL=deepseek-flash
 
 ## 注意事项
 
-**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API），并且没有打开语音面板的探针。语音助手本身只做了代码走读，没有运行。
+**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API），并且没有打开语音面板的探针。语音助手本身在 2026-11-26 用 `voice_probe.py` 做了运行验证（默认模式同样静音；`VOICE_PROBE_REAL=1` 的 V13/V14 两项真实链路不静音，会真实出声）。
 
 **WPS 会占屏幕**。`open -a wpsoffice <文件>` 会切到 WPS 窗口；检查完记得关掉打开的标签页。
 

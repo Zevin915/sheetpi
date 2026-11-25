@@ -254,12 +254,12 @@ DeepSeek API 是 HTTPS 接口；AI 操作表格的执行者是 SheetX 自己的 
 4. 对话存储加密强度与用户口令策略。
 5. 是否接受第三方 ASR/TTS/视觉作为 DeepSeek 不可用时的降级。
 
-## 9.5 当前落地状态（2026-11-19 初版，2026-11-25 更新）
+## 9.5 当前落地状态（2026-11-19 初版，2026-11-26 更新）
 
 - 工具层已收口为任务制：`get_context`、`describe_sheet`、`task`、`ask_user`、`skill_op`、`screenshot`、`capture_page`、`read_page_image` 共 8 个工具，任务目录 47 个（read/write/danger）；汇总/图表/SQL/页面/公式等已覆盖。
 - 权限三档：问答（只读）/ 审批（写前确认）/ 自主（自动，但删除/保存等不可逆任务一律确认——2026-11-24 修复后删除类确认不可绕过）。
 - API Key 以 AES-GCM 加密保存（CryptoKey 在 IndexedDB、密文在 localStorage），可清除、不写日志；对话存 IndexedDB（`src/chatStore.ts`），支持压缩与清除。
-- 视觉/语音 UI 已接：截图/框选/粘贴图片走 vision；DeepSeek TTS/ASR + 语音面板 + 本地实时网关（2026-11-24 的语音修复未做运行验证）。
+- 视觉/语音 UI 已接：截图/框选/粘贴图片走 vision；DeepSeek TTS/ASR + 语音面板 + 本地实时网关（2026-11-26 语音完成第一轮运行验证，修掉 4 个缺陷，网关令牌默认强制；见《语音助手方案.md》§12）。
 - 真实模型复测已做（2026-11-24，deepseek-flash：12 场景 56 请求 0 崩溃，另抽查 4 场景 23 请求 0 崩溃）。
 - 尚未实现：keychain（Key 仍在本机浏览器存储，桌面版应放系统钥匙串）、Rust 侧 HTTP 代理、完整多步计划卡。
 
