@@ -5,7 +5,7 @@
 //   - 非空、≤31 字符、不含 [ ] : * ? / \（对应 @univerjs/core nameCharacterCheck 的主要规则；
 //     引擎 UI 版还拒绝首尾单引号，应用侧（含 AI 路径）沿用更宽松的 validateSheetName，见汇报）
 //   - 重名判断大小写不敏感（对应 workbook.checkSheetName）
-// 注意：镜像实现要与 src/App.tsx 的 validateSheetName 保持同步（两处都有注释互相指向）。
+// 注意：镜像实现要与 src/appHelpers.ts 的 validateSheetName 保持同步（两处都有注释互相指向）。
 // 运行：pnpm tsx scripts/test-sheets-panel.ts
 //
 // move/to 的期望结果按引擎 SetWorksheetOrderMutation 的语义模拟：
@@ -17,7 +17,7 @@ function assert(cond: any, msg: string) {
   else { fail++; console.error("FAIL:", msg); }
 }
 
-/* ---- 镜像实现（与 src/App.tsx 的 validateSheetName 保持一致；trim 也在内） ---- */
+/* ---- 镜像实现（与 src/appHelpers.ts 的 validateSheetName 保持一致；trim 也在内） ---- */
 const SHEET_NAME_MAX = 31;
 function validateSheetName(name: any, existing: string[], self?: string): string {
   const nm = String(name ?? "").trim();

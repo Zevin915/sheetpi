@@ -1,0 +1,465 @@
+import { getAPI } from "./univer";
+import { IUndoRedoService } from "@univerjs/presets";
+import { LIMITS } from "./limits";
+import type { FileRef } from "./files";
+
+export function blankName(existing: string[] = []) {
+  let n = 1;
+  while (existing.includes(`工作簿${n}.xlsx`)) n++;
+  return `工作簿${n}.xlsx`;
+}
+
+export function parseColSpan(text: string): [number, number] | null {
+  const m = text.replace(/\$/g, "").match(/^([A-Za-z]+)(?::([A-Za-z]+))?$/);
+  if (!m) return null;
+  const idx = (t: string) => { let n = 0; for (const ch of t.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
+  const a = idx(m[1]);
+  const b = m[2] ? idx(m[2]) : a;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
+export function parseRowSpan(text: string): [number, number] | null {
+  const m = text.replace(/\$/g, "").match(/^(\d+)(?::(\d+))?$/);
+  if (!m) return null;
+  const a = Number(m[1]) - 1;
+  const b = m[2] ? Number(m[2]) - 1 : a;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+
+export function parseA1Range(text: string): { row: number; col: number; rows: number; cols: number } | null {
+  const m = text.trim().replace(/\$/g, "").replace(/^[^!]*!/, "").match(/^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/);
+  if (!m) return null;
+  const cv = (s: string) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const c0 = cv(m[1]), r0 = Number(m[2]) - 1;
+  const c1 = m[3] ? cv(m[3]) : c0, r1 = m[4] ? Number(m[4]) - 1 : r0;
+  if (c1 < c0 || r1 < r0) return null;
+  return { row: r0, col: c0, rows: r1 - r0 + 1, cols: c1 - c0 + 1 };
+}
+
+export type ChartField = { name: string; numeric: boolean };
+
+const SHEET_NAME_MAX = 31;
+
+/** 工作表名校验：空名、超长、非法字符、重名都给中文提示（AI 与命令层共用） */
+export function validateSheetName(name: any, existing: string[], self?: string): string {
+  const nm = String(name ?? "").trim();
+  if (!nm) throw new Error("工作表名不能为空");
+  if (nm.length > SHEET_NAME_MAX) throw new Error(`工作表名「${nm}」超过 ${SHEET_NAME_MAX} 个字符（当前 ${nm.length} 个）`);
+  const bad = Array.from(new Set(nm.match(/[\[\]:*?/\\]/g) ?? []));
+  if (bad.length) throw new Error(`工作表名不能包含这些字符：${bad.join(" ")}（Excel 不允许 [ ] : * ? / \\）`);
+  const norm = nm.toLowerCase();
+  const dup = existing.find((x) => String(x).toLowerCase() === norm && String(x) !== String(self ?? ""));
+  if (dup) throw new Error(`工作表「${dup}」已存在`);
+  return nm;
+}
+
+/** 常见中英文颜色名 → #RRGGBB（键去掉空格、下划线、末尾的“色”） */
+const COLOR_NAMES: Record<string, string> = {
+  red: "#FF0000", 红: "#FF0000", 大红: "#FF0000", darkred: "#C00000", 深红: "#C00000",
+  orange: "#FFA500", 橙: "#FFA500", 橘: "#FFA500", 橘黄: "#FFA500",
+  yellow: "#FFFF00", 黄: "#FFFF00", lightyellow: "#FFF2CC", 浅黄: "#FFF2CC", 淡黄: "#FFF2CC",
+  green: "#00B050", 绿: "#00B050", lightgreen: "#E2EFDA", 浅绿: "#E2EFDA", 淡绿: "#E2EFDA", darkgreen: "#1E7145", 深绿: "#1E7145",
+  blue: "#0070C0", 蓝: "#0070C0", lightblue: "#DDEBF7", 浅蓝: "#DDEBF7", 淡蓝: "#DDEBF7", darkblue: "#1F4E79", 深蓝: "#1F4E79",
+  cyan: "#00B0F0", 青: "#00B0F0", teal: "#008080", 蓝绿: "#008080",
+  purple: "#7030A0", 紫: "#7030A0", violet: "#7030A0", 深紫: "#5B2C6F",
+  pink: "#FFC0CB", 粉: "#FFC0CB", 粉红: "#FFC0CB", rose: "#FFC0CB",
+  brown: "#A52A2A", 棕: "#A52A2A", 褐: "#A52A2A",
+  gray: "#808080", grey: "#808080", 灰: "#808080", lightgray: "#D9D9D9", lightgrey: "#D9D9D9", 浅灰: "#D9D9D9", darkgray: "#595959", darkgrey: "#595959", 深灰: "#595959",
+  black: "#000000", 黑: "#000000", white: "#FFFFFF", 白: "#FFFFFF",
+  gold: "#FFD700", 金: "#FFD700", silver: "#C0C0C0", 银: "#C0C0C0",
+};
+
+/** 颜色归一化：#RGB / #RRGGBB / #AARRGGBB / 常见颜色名 → #RRGGBB 或 #AARRGGBB；无法识别返回 null */
+export function normalizeColor(value: any): string | null {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const hex = raw.replace(/^#/, "");
+  if (/^[0-9A-Fa-f]{3}$/.test(hex)) return "#" + hex.split("").map((c) => c + c).join("").toUpperCase();
+  if (/^[0-9A-Fa-f]{6}$/.test(hex)) return "#" + hex.toUpperCase();
+  if (/^[0-9A-Fa-f]{8}$/.test(hex)) return "#" + hex.toUpperCase();
+  const key = raw.toLowerCase().replace(/[\s_\-]+/g, "").replace(/色$/, "");
+  return COLOR_NAMES[key] ?? null;
+}
+
+export function requireColor(value: any, label: string): string {
+  const c = normalizeColor(value);
+  if (!c) throw new Error(`${label === "bg" ? "背景色" : "字体颜色"}「${String(value ?? "")}」无法识别：请用 #RRGGBB、#RGB、#AARRGGBB 或常见颜色名（红/蓝/浅蓝/绿/黄/橙/灰/黑/白 等）`);
+  return c;
+}
+
+/** 整列/整行写法（C:C、A:B、3:5）→ 已用区域内的 A1 区域；其它写法原样返回 */
+export function expandWholeRange(text: string, sheet: any): string {
+  const raw = String(text ?? "").replace(/\$/g, "").replace(/\s+/g, "").trim();
+  if (!raw) return raw;
+  const used = (() => {
+    try {
+      const r = sheet?.getDataRange?.()?.getRange?.();
+      if (!r) return null;
+      return { r1: Number(r.startRow ?? 0), c1: Number(r.startColumn ?? 0), r2: Number(r.endRow ?? 0), c2: Number(r.endColumn ?? 0) };
+    } catch { return null; }
+  })();
+  const maxRow = Math.max(0, Number(sheet?.getMaxRows?.() ?? 0) - 1);
+  const maxCol = Math.max(0, Number(sheet?.getMaxColumns?.() ?? 0) - 1);
+  const r1 = used ? Math.max(0, used.r1) : 0;
+  const r2 = used ? Math.max(r1, used.r2) : Math.min(maxRow || 999, 999);
+  const c1 = used ? Math.max(0, used.c1) : 0;
+  const c2 = used ? Math.max(c1, used.c2) : Math.min(maxCol || 25, 25);
+  const colSpan = raw.match(/^([A-Z]+):([A-Z]+)$/i);
+  if (colSpan) {
+    const span = parseColSpan(raw);
+    if (!span) return raw;
+    return `${colLetter(span[0])}${r1 + 1}:${colLetter(span[1])}${r2 + 1}`;
+  }
+  const rowSpan = parseRowSpan(raw);
+  if (rowSpan) return `${colLetter(c1)}${rowSpan[0] + 1}:${colLetter(c2)}${rowSpan[1] + 1}`;
+  return raw;
+}
+
+/** 公式里第一个单元格引用（优先带表名的）所在单元格是否带非 General 的数字格式（日期/百分比/千分位等） */
+export function formulaRefHasFormat(formulaText: string, currentSheet: any, wb: any): boolean {
+  try {
+    const text = String(formulaText ?? "").replace(/"(?:[^"]|"")*"/g, '""');
+    const colOf = (letters: string) => [...letters.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    let sheet: any = currentSheet;
+    let row = -1, col = -1;
+    // 1) 带表名的引用：'销售数据'!B2 / Sheet1!$B$2（表名里的单引号写成 ''）
+    const qualified = text.match(/(?:'((?:[^']|'')+)'|([A-Za-z0-9_.\u4e00-\u9fa5]+))!\$?([A-Za-z]{1,3})\$?(\d+)/);
+    if (qualified) {
+      const name = String(qualified[1] ?? qualified[2] ?? "").replace(/''/g, "'").trim();
+      const c = colOf(qualified[3]);
+      const sheets: any[] = wb?.getSheets?.() ?? [];
+      const target = (c >= 0 && c <= 16383)
+        ? (wb?.getSheetByName?.(name)
+          ?? sheets.find((s: any) => String(s.getSheetName?.() ?? "") === name)
+          ?? sheets.find((s: any) => String(s.getSheetName?.() ?? "").toLowerCase() === name.toLowerCase()))
+        : null;
+      if (target) { sheet = target; col = c; row = Number(qualified[4]) - 1; }
+    }
+    // 2) 没有可用的带表名引用时：取不带表名的第一个引用（跳过函数名/字符串字面量）
+    if (row < 0 || col < 0) {
+      const re = /\$?([A-Za-z]{1,3})\$?(\d+)(?![A-Za-z0-9_(!])/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text))) {
+        const c = colOf(m[1]);
+        if (c < 0 || c > 16383) continue;
+        col = c; row = Number(m[2]) - 1;
+        break;
+      }
+    }
+    if (!sheet || row < 0 || col < 0) return false;
+    const st = sheet.getRange?.(row, col, 1, 1)?.getCellStyle?.() ?? {};
+    const fmt = st.numberFormat?.pattern ?? st.n?.pattern ?? null;
+    if (!fmt) return false;
+    const f = String(fmt).trim();
+    return !!f && !/^general$/i.test(f);
+  } catch { return false; }
+}
+
+/** 把一段连续的下发操作合并成一步撤销（Univer 撤销分组）；不支持时照常执行 */
+export function beginSheetxUndoGroup(): { dispose: () => void } {
+  try {
+    const unitId = String(((getAPI() as any)?.getActiveWorkbook?.()?.getId?.()) ?? "");
+    const svc = (getAPI() as any)?._injector?.get?.(IUndoRedoService);
+    if (unitId && svc?.beginUndoRedoGroup) {
+      return svc.beginUndoRedoGroup(unitId, `sheetx-op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, "append");
+    }
+  } catch { /* ignore */ }
+  return { dispose: () => { /* noop */ } };
+}
+
+export function runUndoGrouped<T>(fn: () => T): T {
+  const token = beginSheetxUndoGroup();
+  try {
+    return fn();
+  } finally {
+    try { token.dispose(); } catch { /* ignore */ }
+  }
+}
+
+export async function runUndoGroupedAsync<T>(fn: () => Promise<T>): Promise<T> {
+  const token = beginSheetxUndoGroup();
+  try {
+    return await fn();
+  } finally {
+    try { token.dispose(); } catch { /* ignore */ }
+  }
+}
+
+/** 从导入图表的原始 drawing 里删掉一个图表（chart 部件 + 锚点 + 关系），保存时才不会又写回去 */
+export function dropImportedChartRaw(raws: any[], rawPath: string): any[] {
+  if (!rawPath) return raws;
+  const normTarget = (t: string) => (t.startsWith("/") ? t.slice(1) : t.startsWith("xl/") ? t : t.startsWith("../") ? `xl/${t.slice(3)}` : `xl/${t}`);
+  return raws.map((raw) => {
+    const charts = Array.isArray(raw?.charts) ? raw.charts : [];
+    if (!charts.some((c: any) => c.path === rawPath)) return raw;
+    const relsXml = String(raw.drawingRelsXml ?? "");
+    const hit = (relsXml.match(/<Relationship\b[^>]*\/?>/g) ?? []).find((tag) => {
+      if (!/\/chart"/.test(tag)) return false;
+      return normTarget(tag.match(/\bTarget="([^"]+)"/)?.[1] ?? "") === rawPath;
+    });
+    const rid = hit?.match(/\bId="([^"]+)"/)?.[1] ?? "";
+    let drawingXml = String(raw.drawingXml ?? "");
+    if (rid) {
+      for (const anchor of ["oneCellAnchor", "twoCellAnchor", "absoluteAnchor"]) {
+        const re = new RegExp(`<(?:xdr:)?${anchor}\\b[\\s\\S]*?<\\/(?:xdr:)?${anchor}>`, "g");
+        drawingXml = drawingXml.replace(re, (block) => (new RegExp(`<(?:c:)?chart\\b[^>]*r:id="${rid}"`).test(block) ? "" : block));
+      }
+    }
+    const drawingRelsXml = rid
+      ? relsXml.replace(new RegExp(`<Relationship\\b[^>]*\\bId="${rid}"[^>]*\\/>`), "")
+      : relsXml;
+    return { ...raw, drawingXml, drawingRelsXml, charts: charts.filter((c: any) => c.path !== rawPath) };
+  });
+}
+
+export function rangeText(r: any): string {
+  return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
+}
+
+export function colLetter(n: number): string {
+  let s = "";
+  n += 1;
+  while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+
+/** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */
+export function blankSnapshot(sheetName = "Sheet1") {
+  const uid = "sx" + Math.random().toString(36).slice(2, 8);
+  const sid = "sheet1";
+  return {
+    id: uid,
+    name: uid,
+    sheetOrder: [sid],
+    styles: {},
+    sheets: {
+      [sid]: {
+        id: sid,
+        name: sheetName,
+        rowCount: 1000,
+        columnCount: 26,
+        defaultRowHeight: 24,
+        defaultColumnWidth: 88,
+        cellData: {},
+        freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 },
+      },
+    },
+  };
+}
+
+export function snapshotHasContent(snap: any): boolean {
+  if (!snap) return false;
+  if (snap.__charts?.length || snap.__images?.length || snap.__pivots?.count || snap.__toc) return true;
+  const sheets = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
+  for (const sheet of sheets as any[]) {
+    if (!sheet) continue;
+    if (sheet.mergeData?.length) return true;
+    const cellData = sheet.cellData ?? {};
+    for (const row of Object.values(cellData) as any[]) {
+      if (!row) continue;
+      for (const cell of Object.values(row) as any[]) {
+        if (cell === null || cell === undefined) continue;
+        if (typeof cell === "object" && (cell.v === undefined || cell.v === null || cell.v === "")) continue;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export const FONT_OPTIONS = ["Arial", "PingFang SC", "微软雅黑", "宋体", "黑体", "Helvetica", "Times New Roman", "Georgia", "Courier New"];
+export const SIZE_OPTIONS = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36];
+export const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
+  { label: "常规", pattern: "" },
+  { label: "数值", pattern: "0.00" },
+  { label: "千分位", pattern: "#,##0.00" },
+  { label: "百分比", pattern: "0.00%" },
+  { label: "日期", pattern: "yyyy-mm-dd" },
+  { label: "货币", pattern: "¥#,##0.00" },
+];
+
+/* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选） */
+export const FEATURE_GROUPS = [
+  {
+    title: "文件",
+    items: [
+      { key: "new", label: "新建" },
+      { key: "open", label: "打开" },
+      { key: "save", label: "保存" },
+      { key: "saveAs", label: "另存为" },
+      { key: "recents", label: "最近打开" },
+    ],
+  },
+  {
+    title: "数据处理",
+    items: [
+      { key: "beautify", label: "一键美化表头" },
+      { key: "filter", label: "筛选" },
+      { key: "freeze", label: "冻结窗格" },
+      { key: "group", label: "数据分组（折叠/展开）" },
+      { key: "text2num", label: "文本转数值" },
+      { key: "sort", label: "升序 / 降序" },
+      { key: "dateTools", label: "日期提取（年 / 年月）" },
+      { key: "summary", label: "一键汇总（汇总表）" },
+      { key: "toc", label: "一键生成目录" },
+      { key: "search", label: "查找（内容/公式）" },
+      { key: "sheets", label: "工作表管理（隐藏/删除）" },
+      { key: "dataTools", label: "数据工具（条件格式/重复/统计）" },
+      { key: "chart", label: "插入图表" },
+      { key: "chartCollection", label: "图表集合（全部图表整理）" },
+      { key: "sql", label: "SQL 只读窗口" },
+      { key: "native", label: "原生大数据窗口（桌面版）" },
+    ],
+  },
+  {
+    title: "界面",
+    items: [
+      { key: "formatbar", label: "格式工具栏（字体/颜色/对齐等）" },
+      { key: "autosave", label: "显示自动保存开关" },
+      { key: "status", label: "显示保存状态" },
+      { key: "navBall", label: "右下角滚动方向盘" },
+      { key: "edgeNav", label: "右侧上一张/下一张工作表" },
+      { key: "ai", label: "智能助手按钮" },
+    ],
+  },
+] as const;
+export const FEATURE_DEFS: { key: string; label: string }[] = FEATURE_GROUPS.flatMap((g) => [...g.items] as { key: string; label: string }[]);
+export const DEFAULT_OFF = new Set<string>([]);
+export type FeatureKey = string;
+export const ALL_ON: Record<string, boolean> = Object.fromEntries(
+  FEATURE_DEFS.map((f) => [f.key, !DEFAULT_OFF.has(f.key)]),
+);
+
+export function loadFeatures(): Record<string, boolean> {
+  try {
+    return { ...ALL_ON, ...JSON.parse(localStorage.getItem("sheetx.features") ?? "{}") };
+  } catch {
+    return { ...ALL_ON };
+  }
+}
+
+export interface SearchHit {
+  docKey: string; docName: string; sheetId: string; sheetName: string;
+  row: number; col: number; addr: string; value: string; formula?: string;
+}
+export function parseDateCell(v: any): Date | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === "number") {
+    // Excel 序列日期（约 1900-2099）
+    if (v >= 20000 && v < 80000) {
+      const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const s = String(v);
+    if (/^\d{8}$/.test(s)) {
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6)), d = Number(s.slice(6, 8));
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) return dt;
+      }
+    }
+    if (/^\d{6}$/.test(s)) {
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6));
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12) return new Date(y, m - 1, 1);
+    }
+    if (/^\d{4}$/.test(s)) {
+      const y = Number(s);
+      if (y >= 1900 && y <= 2999) return new Date(y, 0, 1);
+    }
+    return null;
+  }
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!t) return null;
+    let m = t.match(/^(\d{4})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?)?$/);
+    if (!m) m = t.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) {
+      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3] ?? 1);
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, mo - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) return dt;
+      }
+      return null;
+    }
+    if (/^\d{6}$/.test(t)) {
+      const y = Number(t.slice(0, 4)), mo = Number(t.slice(4, 6));
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12) return new Date(y, mo - 1, 1);
+      return null;
+    }
+    if (/^\d{4}$/.test(t)) {
+      const y = Number(t);
+      return y >= 1900 && y <= 2999 ? new Date(y, 0, 1) : null;
+    }
+    const ts = Date.parse(t);
+    if (!isNaN(ts)) return new Date(ts);
+    return null;
+  }
+  return null;
+}
+
+/** 多列重复值判定时拼接各列的分隔符：用不可见的控制字符，避免 "ab"+"c" 与 "a"+"bc" 撞成同一个键 */
+export const DUP_KEY_SEP = "\u0001";
+
+/** 文件内容指纹：文件名/大小相同但内容不同的两个文件要区分开。
+ *  只按“非空单元格的值”做稳定采样（忽略行列数、样式、__stats 等 xlsx 往返会变化的字段），
+ *  这样“在 SheetX 里保存后重新打开”仍能认出是同一份文件。 */
+export function snapshotFingerprint(snap: any): string {
+  let h = 0x811c9dc5;
+  const push = (s: string) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } };
+  const sheets = Array.isArray(snap?.sheets) ? snap.sheets : Object.values(snap?.sheets ?? {});
+  push(`s${sheets.length};`);
+  let budget = 3000;
+  for (const sd of sheets as any[]) {
+    push(`n:${sd?.name ?? ""};`);
+    const cd = sd?.cellData ?? {};
+    const rows = Object.keys(cd).map(Number).sort((a, b) => a - b);
+    for (const r of rows) {
+      const row = cd[r] ?? {};
+      const cols = Object.keys(row).map(Number).sort((a, b) => a - b);
+      for (const c of cols) {
+        const cell = row[c];
+        const v = cell && typeof cell === "object" ? cell.v : cell;
+        if (v === null || v === undefined || v === "") continue;
+        push(`${r},${c}=${typeof v}:${String(v)};`);
+        if (--budget <= 0) break;
+      }
+      if (budget <= 0) break;
+    }
+    if (budget <= 0) break;
+  }
+  return (h >>> 0).toString(36);
+}
+
+/* ---------- 打开的文档（每个标签一个） ---------- */
+export interface Doc {
+  key: string;
+  name: string;
+  ref: FileRef | null;
+  snapshot: any;
+  dirty: boolean;
+  pivotCount?: number;
+  pivotSheets?: string[];
+  pivotRaw?: any;
+  evicted?: boolean;
+  sparse?: { path: string; sheet: string; rows: number; cols: number };
+}
+
+/** 大文档不做频繁全量快照/会话/备份，避免切标签和点按钮时卡死 */
+
+export function isLargeDoc(doc: Doc | undefined | null): boolean {
+  if (!doc?.snapshot) return false;
+  const stats = doc.snapshot.__stats;
+  if (stats && Number.isFinite(Number(stats.cells))) return Number(stats.cells) >= LIMITS.tauriNormalMaxCells;
+  const sheets = Array.isArray(doc.snapshot.sheets) ? doc.snapshot.sheets : Object.values(doc.snapshot.sheets ?? {});
+  let cells = 0;
+  for (const sd of sheets as any[]) {
+    cells += Math.max(0, Number(sd?.rowCount ?? 0)) * Math.max(1, Number(sd?.columnCount ?? 1));
+    if (cells >= LIMITS.tauriNormalMaxCells) return true;
+  }
+  return cells >= LIMITS.tauriNormalMaxCells;
+}
+
+export function docKeyFor(ref: FileRef | null) {
+  return ref?.path || (ref?.handle ? `${ref.handle.name}-${Math.random().toString(36).slice(2, 6)}` : "doc-" + Math.random().toString(36).slice(2, 8));
+}
