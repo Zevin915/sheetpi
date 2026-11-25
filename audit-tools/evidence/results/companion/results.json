@@ -1,249 +1,262 @@
 {
- "09_设置_关与立即与5秒": {
-  "off": {
-   "strip": null
-  },
-  "instant": {
-   "strip": {
-    "kind": "range",
-    "expanded": false,
-    "chips": [
-     "总结这块数据",
-     "生成图表",
-     "查找异常",
-     "加入对话"
-    ],
-    "muteText": "不再提示",
-    "closeLabel": "关闭",
-    "fontSize": 12,
-    "rect": {
-     "x": 192,
-     "y": 269,
-     "w": 387,
-     "h": 35
-    },
-    "helpTitle": null,
-    "helpText": null
-   }
-  },
-  "5s": {
-   "at4s": null,
-   "at5_6s": {
-    "kind": "range",
-    "expanded": false,
-    "chips": [
-     "总结这块数据",
-     "生成图表",
-     "查找异常",
-     "加入对话"
-    ],
-    "muteText": "不再提示",
-    "closeLabel": "关闭",
-    "fontSize": 12,
-    "rect": {
-     "x": 192,
-     "y": 269,
-     "w": 387,
-     "h": 35
-    },
-    "helpTitle": null,
-    "helpText": null
-   }
-  },
-  "pass": true
- },
- "10_tellAi开关": {
-  "stripShownWithTellAiOff": true,
-  "envHasFocusWhenOff": false,
-  "envHasFocusWhenOn": true,
-  "pass": true
- },
- "11_冷却与静音": {
-  "shown": true,
-  "cooldownKeysAfterShow": [
-   "range:Sheet1!A1:D30"
-  ],
-  "reShownWithinCooldown": null,
-  "headerStrip": true,
-  "headerAfterMute": null,
-  "cooldownKeysFinal": [
-   "range:Sheet1!A1:D30",
-   "header:Sheet1!A1:D1"
-  ],
-  "pass": true
- },
- "12_抑制": {
+ "open": {
   "modalOpen": true,
-  "stripWithModal": null,
-  "helpModeOn": true,
-  "stripWithHelpMode": null,
-  "ctxMenuOpen": true,
-  "stripWithCtxMenu": null,
-  "busy": 1,
-  "stripWhileBusy": null,
-  "pass": true
+  "aiTabClicked": true
  },
- "13_页面": {
-  "tabStrip": {
-   "kind": "page",
-   "expanded": false,
-   "chips": [
-    "总结这个页面",
-    "修改页面",
-    "加入对话"
-   ],
-   "muteText": "不再提示",
-   "closeLabel": "关闭",
-   "fontSize": 12,
-   "rect": {
-    "x": 96,
-    "y": 124,
-    "w": 320,
-    "h": 35
-   },
-   "helpTitle": null,
-   "helpText": null
-  },
-  "stripJustAfterEnter": {
-   "kind": "page",
-   "expanded": false,
-   "chips": [
-    "总结这个页面",
-    "修改页面",
-    "加入对话"
-   ],
-   "muteText": "不再提示",
-   "closeLabel": "关闭",
-   "fontSize": 12,
-   "rect": {
-    "x": 1002,
-    "y": 145,
-    "w": 320,
-    "h": 35
-   },
-   "helpTitle": null,
-   "helpText": null
-  },
-  "bodyStrip": {
-   "kind": "page",
-   "expanded": false,
-   "chips": [
-    "总结这个页面",
-    "修改页面",
-    "加入对话"
-   ],
-   "muteText": "不再提示",
-   "closeLabel": "关闭",
-   "fontSize": 12,
-   "rect": {
-    "x": 1002,
-    "y": 145,
-    "w": 320,
-    "h": 35
-   },
-   "helpTitle": null,
-   "helpText": null
-  },
-  "bodyDebug": {
-   "strip": {
-    "kind": "page",
-    "expanded": false,
-    "chips": [
-     "总结这个页面",
-     "修改页面",
-     "加入对话"
-    ],
-    "muteText": "不再提示",
-    "closeLabel": "关闭",
-    "fontSize": 12,
-    "rect": {
-     "x": 1002,
-     "y": 145,
-     "w": 320,
-     "h": 35
-    },
-    "helpTitle": null,
-    "helpText": null
-   },
-   "headBottom": 124,
-   "headRight": 1048,
-   "iframeHover": false,
-   "cooldown": [
-    "page:page-mwvxk6fp-e6aw"
-   ],
-   "dbg": []
-  },
-  "pass": true
- },
- "14_对比度与主题": {
-  "rows": [
+ "group": {
+  "found": true,
+  "titles": [
+   "连接",
+   "模型",
+   "交互",
+   "AI 伴随",
+   "上下文",
+   "系统提示词与上下文",
+   "隐私"
+  ],
+  "index": 3,
+  "prevTitle": "交互",
+  "nextTitle": "上下文",
+  "segButtons": [
+   "关",
+   "立即",
+   "停留 2 秒",
+   "停留 5 秒"
+  ],
+  "segOn": "停留 2 秒",
+  "checks": [
    {
-    "theme": "默认",
-    "bg": "rgb(241, 242, 244)",
-    "chip": 15.098979587092265,
-    "mute": 7.0121786358826546,
-    "close": 7.0121786358826546
+    "label": "图表",
+    "checked": true
    },
    {
-    "theme": "spring",
-    "bg": "rgb(231, 243, 232)",
-    "chip": 13.090835008720573,
-    "mute": 7.219648567345808,
-    "close": 7.219648567345808
+    "label": "图片",
+    "checked": true
    },
    {
-    "theme": "summer",
-    "bg": "rgb(226, 242, 245)",
-    "chip": 12.037794330856766,
-    "mute": 7.252680943217348,
-    "close": 7.252680943217348
+    "label": "页面",
+    "checked": true
    },
    {
-    "theme": "autumn",
-    "bg": "rgb(244, 232, 212)",
-    "chip": 12.583737403866262,
-    "mute": 7.184771916017725,
-    "close": 7.184771916017725
+    "label": "数据区域",
+    "checked": true
    },
    {
-    "theme": "winter",
-    "bg": "rgb(231, 239, 250)",
-    "chip": 13.0561685672767,
-    "mute": 7.215112989980205,
-    "close": 7.215112989980205
+    "label": "表头",
+    "checked": true
    },
    {
-    "theme": "dark",
-    "bg": "rgb(39, 43, 49)",
-    "chip": 11.810917361468148,
-    "mute": 8.721335739030637,
-    "close": 8.721335739030637
+    "label": "功能按钮",
+    "checked": true
+   },
+   {
+    "label": "把停留位置告诉 AI",
+    "checked": true
    }
   ],
-  "pass": true,
-  "badThemes": []
+  "notes": [
+   "鼠标停着不动时，在旁边给一排可点的建议。点了才会调用 AI，只是停留不产生费用。",
+   "打开后，你发消息时 AI 会知道鼠标最近停在哪里，“这个图表怎么改”就能对上号。关掉后浮条照常出现，只是不告诉 AI。"
+  ],
+  "companionInLs": {
+   "trigger": "2s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
+  }
  },
- "15_Esc与轮询与排除类名": {
-  "shown": true,
-  "afterEsc": null,
-  "noPageTimeout300": {
-   "count300": 10
+ "interact": {
+  "companionBefore": {
+   "trigger": "2s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
   },
-  "pageOpenTimeout300": {
-   "count300": 13
+  "clickedOff": true,
+  "lsAfterOff": {
+   "trigger": "off",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
   },
-  "excludeSelectors": {
-   ".agent-sidebar": true,
-   ".doc-tabs": true,
-   ".siri-orb": false,
-   ".settings-close": false,
-   ".companion-strip": false,
-   "univerScrollbarLike": [
-    "univer-box-border"
-   ],
-   "sheetBarLike": []
+  "clicked5s": true,
+  "lsAfter5s": {
+   "trigger": "5s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
   },
-  "pollDelta300": 3,
-  "pass": true
+  "uncheckedChart": true,
+  "lsAfterChartOff": {
+   "trigger": "5s",
+   "objects": {
+    "chart": false,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
+  },
+  "recheckedChart": true,
+  "lsAfterChartBack": {
+   "trigger": "5s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
+  },
+  "uncheckedTell": true,
+  "lsAfterTellOff": {
+   "trigger": "5s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": false
+  },
+  "recheckedTell": true,
+  "lsAfterTellBack": {
+   "trigger": "5s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
+  }
+ },
+ "afterReloadOpen": {
+  "modalOpen": true,
+  "aiTabClicked": true
+ },
+ "afterReload": {
+  "found": true,
+  "titles": [
+   "连接",
+   "模型",
+   "交互",
+   "AI 伴随",
+   "上下文",
+   "系统提示词与上下文",
+   "隐私"
+  ],
+  "index": 3,
+  "prevTitle": "交互",
+  "nextTitle": "上下文",
+  "segButtons": [
+   "关",
+   "立即",
+   "停留 2 秒",
+   "停留 5 秒"
+  ],
+  "segOn": "停留 5 秒",
+  "checks": [
+   {
+    "label": "图表",
+    "checked": true
+   },
+   {
+    "label": "图片",
+    "checked": true
+   },
+   {
+    "label": "页面",
+    "checked": true
+   },
+   {
+    "label": "数据区域",
+    "checked": true
+   },
+   {
+    "label": "表头",
+    "checked": true
+   },
+   {
+    "label": "功能按钮",
+    "checked": true
+   },
+   {
+    "label": "把停留位置告诉 AI",
+    "checked": true
+   }
+  ],
+  "notes": [
+   "鼠标停着不动时，在旁边给一排可点的建议。点了才会调用 AI，只是停留不产生费用。",
+   "打开后，你发消息时 AI 会知道鼠标最近停在哪里，“这个图表怎么改”就能对上号。关掉后浮条照常出现，只是不告诉 AI。"
+  ],
+  "companionInLs": {
+   "trigger": "5s",
+   "objects": {
+    "chart": true,
+    "image": true,
+    "page": true,
+    "range": true,
+    "header": true,
+    "button": true
+   },
+   "tellAi": true
+  }
+ },
+ "themeLight": {
+  "themeSet": true,
+  "dataTheme": "light",
+  "modalOpen": true
+ },
+ "themeDark": {
+  "themeSet": true,
+  "dataTheme": "dark",
+  "modalOpen": true
+ },
+ "asserts": {
+  "分组存在且在交互之后、上下文之前": true,
+  "四个分段按钮": true,
+  "默认选中停留 2 秒": true,
+  "六个对象复选框+tellAi 共七个且全勾选": true,
+  "说明文字两条": true,
+  "点关→localStorage off": true,
+  "点5秒→localStorage 5s": true,
+  "取消图表→objects.chart=false": true,
+  "重勾图表→objects.chart=true": true,
+  "取消tellAi→false": true,
+  "重勾tellAi→true": true,
+  "刷新后 trigger 保持 5s": true
  }
 }
