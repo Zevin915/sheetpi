@@ -3,21 +3,54 @@
  * 前端发送 16k/16bit 单声道 PCM → 能量 VAD 分段 → DeepSeek ASR → 文本回传。
  *
  * 运行：node voice-gateway/server.mjs                 （默认 ws://127.0.0.1:8787）
- *      node voice-gateway/server.mjs --token <令牌>    （启用令牌校验，见下）
  * 依赖：ws；Node 18+（fetch/FormData）。
  *
  * 安全：只监听本机回环地址；浏览器来源必须是本机 dev server 或 Tauri 壳；
- * 设置了令牌（--token 或环境变量 SHEETX_VOICE_TOKEN）时，连接必须带 ?token=<令牌>，
- * 否则握手阶段直接 401。令牌通过参数或环境变量传进来，不会写进任何文件。
+ * 令牌默认强制（审计 5.4 收尾）：没有提供 --token / SHEETX_VOICE_TOKEN 时自动生成一个
+ * 随机令牌，持久化到 ~/.sheetx/voice-gateway-token（0600，已存在则复用），启动时打印一次；
+ * 不带令牌或令牌不对的连接一律在握手阶段 401。前端在 设置 → 智能 → 语音网关令牌 里
+ * 填同一个值（localStorage: sheetx.voice.token；构建期可用 VITE_SHEETX_VOICE_TOKEN）。
+ * 令牌文件路径可用环境变量 SHEETX_VOICE_TOKEN_FILE 覆盖（测试用）。
  */
 import { WebSocketServer } from "ws";
 import WebSocket from "ws";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 
 const PORT = Number(process.env.PORT || 8787);
 // 只监听本机：原来的 0.0.0.0 会让局域网里的任何设备都能连上并借走 API Key
 const HOST = process.env.HOST || "127.0.0.1";
 const tokenArg = process.argv.indexOf("--token");
-const TOKEN = process.env.SHEETX_VOICE_TOKEN || (tokenArg > 0 ? String(process.argv[tokenArg + 1] ?? "") : "");
+const TOKEN_FILE = process.env.SHEETX_VOICE_TOKEN_FILE || join(homedir(), ".sheetx", "voice-gateway-token");
+
+/** 令牌来源：--token > SHEETX_VOICE_TOKEN > 令牌文件（没有就自动生成并落盘）。 */
+function loadOrCreateToken() {
+  const fromArg = tokenArg > 0 ? String(process.argv[tokenArg + 1] ?? "").trim() : "";
+  if (fromArg) return fromArg;
+  const fromEnv = String(process.env.SHEETX_VOICE_TOKEN ?? "").trim();
+  if (fromEnv) return fromEnv;
+  try {
+    if (existsSync(TOKEN_FILE)) {
+      const saved = readFileSync(TOKEN_FILE, "utf8").trim();
+      if (saved) return saved;
+    }
+    const token = randomBytes(24).toString("base64url");
+    mkdirSync(dirname(TOKEN_FILE), { recursive: true });
+    writeFileSync(TOKEN_FILE, `${token}\n`, { mode: 0o600 });
+    try { chmodSync(TOKEN_FILE, 0o600); } catch { /* umask 已够小则忽略 */ }
+    console.log(`[voice-gateway] 已自动生成网关令牌 → ${TOKEN_FILE}`);
+    console.log(`[voice-gateway] 令牌：${token}`);
+    console.log(`[voice-gateway] 请把它填到 SheetX 的 设置 → 智能 → 语音网关令牌`);
+    return token;
+  } catch (e) {
+    console.error(`[voice-gateway] 令牌不可用（${e?.message ?? e}）；本次启动将拒绝所有连接。`);
+    return "";
+  }
+}
+const TOKEN = loadOrCreateToken();
+
 // 允许的来源：本机 dev server / 预览、Tauri 壳的自定义协议；没有 Origin 的是非浏览器客户端
 const ALLOWED_ORIGINS = [
   /^https?:\/\/localhost(:\d+)?$/i,
@@ -40,10 +73,10 @@ function tokenFromUrl(url) {
   try { return new URL(url, "ws://127.0.0.1").searchParams.get("token") ?? ""; } catch { return ""; }
 }
 
-/** 握手校验：来源不合法 403，令牌不对 401。返回 [ok, code, message]。 */
+/** 握手校验：来源不合法 403，没带令牌/令牌不对 401（令牌默认强制）。返回 [ok, code, message]。 */
 function verifyRequest(req) {
   if (!allowedOrigin(req.headers.origin)) return [false, 403, "Forbidden origin"];
-  if (TOKEN && tokenFromUrl(req.url) !== TOKEN) return [false, 401, "Unauthorized"];
+  if (!TOKEN || tokenFromUrl(req.url) !== TOKEN) return [false, 401, "Unauthorized"];
   return [true];
 }
 
@@ -86,7 +119,7 @@ const wss = new WebSocketServer({
     done(ok, code, message);
   },
 });
-console.log(`[voice-gateway] ws://${HOST}:${PORT}${TOKEN ? "（令牌校验已启用）" : ""}`);
+console.log(`[voice-gateway] ws://${HOST}:${PORT}${TOKEN ? "（令牌校验已启用，无令牌连接会被拒绝）" : "（警告：令牌缺失，本次拒绝所有连接）"}`);
 
 wss.on("connection", (client) => {
   let apiKey = "";

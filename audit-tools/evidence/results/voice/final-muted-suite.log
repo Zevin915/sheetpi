@@ -1,0 +1,601 @@
+### V10_e2e8 (10.0s)
+{
+ "ready": true,
+ "d21_panel": true,
+ "d21_noSidebar": true,
+ "d21_sidebarAfter": true,
+ "d21_noPanelAfter": true,
+ "d23_wake": true,
+ "d23_need": true,
+ "d23_tipsHead": "未连接：设置 → 智能 填 API Key",
+ "d25_sidebar": true,
+ "d25_noOrb": true,
+ "d25_voiceBtn": true,
+ "d25_panel": true,
+ "d25_noSidebarAfter": true,
+ "d25_orbAfter": true,
+ "d26_auto": true,
+ "d26_wake": true,
+ "d26_voiceSettings": true,
+ "d27_voiceHint": true,
+ "d28_record": true,
+ "d29_realtime": true,
+ "d30_needKey": true,
+ "d30_tip": "需要先在 设置 → 智能 填 API Key 才能录音识别（录音会发到 DeepSeek 转文字） | 未连接：设置 → 智能 填 API Key",
+ "d33_hadPanel": true,
+ "d33_resolved": true,
+ "summary": [
+  {
+   "k": "d21_panel",
+   "pass": true
+  },
+  {
+   "k": "d21_noSidebar",
+   "pass": true
+  },
+  {
+   "k": "d21_sidebarAfter",
+   "pass": true
+  },
+  {
+   "k": "d21_noPanelAfter",
+   "pass": true
+  },
+  {
+   "k": "d23_wake",
+   "pass": true
+  },
+  {
+   "k": "d23_need",
+   "pass": true
+  },
+  {
+   "k": "d25_sidebar",
+   "pass": true
+  },
+  {
+   "k": "d25_noOrb",
+   "pass": true
+  },
+  {
+   "k": "d25_voiceBtn",
+   "pass": true
+  },
+  {
+   "k": "d25_panel",
+   "pass": true
+  },
+  {
+   "k": "d25_noSidebarAfter",
+   "pass": true
+  },
+  {
+   "k": "d25_orbAfter",
+   "pass": true
+  },
+  {
+   "k": "d26_auto",
+   "pass": true
+  },
+  {
+   "k": "d26_wake",
+   "pass": true
+  },
+  {
+   "k": "d26_voiceSettings",
+   "pass": true
+  },
+  {
+   "k": "d27_voiceHint",
+   "pass": true
+  },
+  {
+   "k": "d28_record",
+   "pass": true
+  },
+  {
+   "k": "d29_realtime",
+   "pass": true
+  },
+  {
+   "k": "d30_needKey",
+   "pass": true
+  },
+  {
+   "k": "d33_hadPanel",
+   "pass": true
+  },
+  {
+   "k": "d33_resolved",
+   "pass": true
+  }
+ ],
+ "allPass": true
+}
+
+### S1_plant_key (2.7s)
+{
+ "keyPlanted": true,
+ "emptyConnectGone": true
+}
+
+### V1_panel_enter_exit (4.1s)
+{
+ "opened": true,
+ "ui": {
+  "dot": true,
+  "title": "SheetX 语音",
+  "tools": [
+   "实时对话",
+   "检测麦克风",
+   "录音识别",
+   "自动对话",
+   "唤醒监听"
+  ],
+  "micBtn": true,
+  "hint": "实时对话需麦克风 + 网关（node voice-gateway/server.mjs）",
+  "statusText": "空闲"
+ },
+ "onEnter": {
+  "srCreated": 0,
+  "gumCalled": 0,
+  "autoBtnOn": false
+ },
+ "realtimeOn": true,
+ "wsUrl": "ws://127.0.0.1:8787?token=test-token-123",
+ "wsUrlHasToken": true,
+ "configMsg": {
+  "type": "config",
+  "apiKey": "sk-voice-probe-fake-000000000000",
+  "model": "deepseek-flash",
+  "sensitivity": "standard"
+ },
+ "wsBinaryFlowing": true,
+ "closed": true,
+ "afterClose": {
+  "panelGone": true,
+  "orbBack": true,
+  "srStopped": true,
+  "acClosed": true,
+  "wsClosed": true,
+  "tracksEnded": true
+ }
+}
+
+### V2_conditions (6.8s)
+{
+ "insecure": {
+  "tip": "非安全上下文（需 localhost/HTTPS） · 检测到 3 个输入设备：Fake Default Aud",
+  "ok": true
+ },
+ "noGUM_detect": {
+  "tip": "浏览器不支持麦克风 API（getUserMedia）",
+  "ok": true
+ },
+ "noGUM_record": {
+  "tip": "当前浏览器不支持麦克风 API（getUserMedia）：请用 Chrome/Edge 并通过 localhost 或 HTTPS 打开，也可以直接用键盘输入",
+  "friendly": true,
+  "nonEmpty": true,
+  "notStuck": true
+ },
+ "denied": {
+  "tip": "麦克风权限被拒绝：请在浏览器地址栏的站点设置里允许麦克风（系统设置 → 隐私 → 麦克风 也要允许浏览器）",
+  "ok": true
+ },
+ "noDevice": {
+  "tip": "未检测到麦克风：请连接麦克风，并到 系统设置 → 隐私与安全性 → 麦克风 允许浏览器使用；也可以直接用键盘输入",
+  "ok": true
+ },
+ "detectOk": {
+  "tip": "未检测到麦克风：请连接麦克风，并到 系统设置 → 隐私与安全性 → 麦克风 允许浏览器使用；也可以直接用键盘输入 | 安全上下文 · 检测到 3 个输入设备：Fake Default Aud",
+  "ok": true
+ }
+}
+
+### V3_record_flow (6.5s)
+{
+ "recordingOn": true,
+ "gumConstraints": {
+  "audio": {
+   "echoCancellation": true,
+   "noiseSuppression": true
+  }
+ },
+ "graph": [
+  {
+   "src": "MediaStreamAudioSourceNode",
+   "dest": "ScriptProcessorNode",
+   "gain": null,
+   "toDestination": false
+  },
+  {
+   "src": "ScriptProcessorNode",
+   "dest": "GainNode",
+   "gain": 0,
+   "toDestination": false
+  },
+  {
+   "src": "GainNode",
+   "dest": "AudioDestinationNode",
+   "gain": null,
+   "toDestination": true
+  }
+ ],
+ "gainZeroSink": true,
+ "sinkToDestination": true,
+ "noDirectSpeaker": true,
+ "asrCalled": true,
+ "asrForm": {
+  "file": {
+   "name": "speech.wav",
+   "type": "audio/wav",
+   "size": 30080
+  }
+ },
+ "lastReply": "好的，已执行。",
+ "sentToAssistant": true,
+ "tooQuiet": {
+  "tip": "声音太小或没有检测到人声：可以靠近麦克风，或到 设置 → 智能 把语音识别敏感度调到“高” | 录音中：再点一次“停止并识别”（单次最长 120 秒）",
+  "ok": true,
+  "asrNotCalled": true
+ }
+}
+
+### V3b_record_cap_120s (122.4s)
+{
+ "started": true,
+ "autoStopped": true,
+ "elapsedS": 120,
+ "tipAfterCap": "已到 120 秒上限，自动停止并识别",
+ "capTipOk": true,
+ "asrCalledAfterCap": true
+}
+
+### V4_beep_ctx (7.1s)
+{
+ "afterEntry": {
+  "beepCtxCount": 0,
+  "oscs": []
+ },
+ "afterReply": {
+  "beepCtxCount": 0,
+  "oscs": [],
+  "replyTtsFired": true
+ },
+ "reusedSameCtx": false,
+ "closedOnExit": false,
+ "reopenNewCtx": false
+}
+
+### V5_voice_confirm (17.9s)
+{
+ "verdicts": [
+  {
+   "word": "确定",
+   "pendingShown": true,
+   "cleared": true
+  },
+  {
+   "word": "不确定",
+   "pendingShown": true,
+   "cleared": true
+  },
+  {
+   "word": "不可以",
+   "pendingShown": true,
+   "cleared": true
+  },
+  {
+   "word": "好像不对",
+   "pendingShown": true,
+   "cleared": true
+  },
+  {
+   "word": "再想想，不好说",
+   "pendingShown": true,
+   "cleared": true
+  },
+  {
+   "word": "可以",
+   "pendingShown": true,
+   "cleared": true
+  }
+ ],
+ "allHandled": true,
+ "unclearStaysPending": true,
+ "cancelBtnWorks": true,
+ "toolMsgCount": 7,
+ "evidence": {
+  "executed": 2,
+  "cancelled": 5
+ },
+ "ranAfterVoiceConfirm": true,
+ "cancelledByVoice": true
+}
+
+### V6_wake_word (13.8s)
+{
+ "part1": {
+  "wakeOn": true,
+  "srProps": {
+   "lang": "zh-CN",
+   "continuous": true,
+   "interim": false
+  },
+  "noWakeNoSend": true,
+  "wakeSend": true,
+  "fatalStop": {
+   "wakeOff": true,
+   "tipOk": true,
+   "tip": "唤醒监听不可用（not-allowed），已停止"
+  },
+  "noRestartAfterFatal": true,
+  "backoff": {
+   "at500": 1,
+   "at1200": 2,
+   "noRestartBefore800": true,
+   "restartedAfter": true
+  }
+ },
+ "part2": {
+  "oldWordNoSend": true,
+  "newWordSend": true
+ }
+}
+
+### V7_auto_dialog (8.6s)
+{
+ "autoOn": true,
+ "srContinuous": true,
+ "interimNotSent": true,
+ "finalSent": true,
+ "sentText": "帮我冻结表头\n\n[环境] 时间=2026-11-25 23:",
+ "srInstancesDuringAuto": 3,
+ "sameInstanceStill": false,
+ "autoOff": true,
+ "srCounts": {
+  "id": 6,
+  "startCount": 1,
+  "stopCount": 2
+ },
+ "stopCalledOnOff": true,
+ "noRestartAfterOff": true,
+ "lateEventSent": true,
+ "sentCountFinal": 2
+}
+
+### V8_tts (6.6s)
+{
+ "entry": {
+  "body": {
+   "text": "我在，请说。",
+   "voice_id": "tide",
+   "format": "wav",
+   "filter_markdown": true
+  },
+  "voiceOk": true,
+  "textOk": true,
+  "formatOk": true,
+  "filterMarkdownOk": true
+ },
+ "noHistorySpeak": true,
+ "summary": {
+  "len": 12,
+  "firstTwoOnly": true,
+  "lenOk": true,
+  "text": "这是第一句。这是第二句。"
+ },
+ "fallback": {
+  "spoke": true,
+  "rateOk": false,
+  "pitchOk": false,
+  "langOk": true,
+  "rateVal": 1.2000000476837158,
+  "pitchVal": 0.800000011920929,
+  "text": "第2条回复，内容与前面不同。",
+  "ttsAttempted": true
+ },
+ "cancelBetween": true,
+ "recordInterrupt": {
+  "cancelIncreased": true,
+  "recording": true
+ }
+}
+
+### V9_gateway_fe (11.8s)
+{
+ "noTokenGate": {
+  "tipOk": true,
+  "tip": "录音失败：语音网关令牌未设置：网关启动时会自动生成并在终端打印（也写入 ~/.sheetx/voice-gateway-token），把它填到 设置 → 智能 → 语音网关令牌 后再开实时对话",
+  "noMicGrabbed": true,
+  "noWs": true,
+  "notStuck": true
+ },
+ "noGateway": {
+  "waitedMs": 252,
+  "tip": "录音失败：无法连接语音网关：请先在终端运行 node voice-gateway/server.mjs（网关令牌要与 设置 → 智能 → 语音网关令牌 一致）",
+  "tipOk": true,
+  "notStuck": true
+ },
+ "realtimeOn": true,
+ "wsUrlHasToken": true,
+ "config": {
+  "type": "config",
+  "model": "deepseek-flash",
+  "sensitivity": "standard",
+  "apiKeyPlain": true
+ },
+ "pcmFlowing": true,
+ "asrIntoFlow": true,
+ "pauseDuringSpeak": {
+  "speakSeen": true,
+  "framesBeforeSpeak": 0,
+  "framesDuringSpeak": 0,
+  "paused": true,
+  "resumed": true
+ },
+ "stopRealtime": {
+  "wsClosed": true,
+  "btnOff": true
+ },
+ "acClosedOnPanelClose": true
+}
+
+### V11_status_lights (6.8s)
+{
+ "panel": {
+  "cls": "voice-dot idle",
+  "text": "空闲"
+ },
+ "working": {
+  "cls": "voice-dot working",
+  "text": "工作中"
+ },
+ "workingDone": {
+  "cls": "voice-dot idle",
+  "text": "空闲"
+ },
+ "asking": {
+  "cls": "voice-dot asking",
+  "text": "等待确认"
+ },
+ "speaking": {
+  "cls": "voice-dot speaking",
+  "text": "说话中"
+ },
+ "cleaned": {
+  "closed": true
+ }
+}
+
+### V12_theme_contrast (10.0s)
+{
+ "dark": {
+  "failNonMuted": [],
+  "lowIncludingMuted": 0,
+  "overflow": {
+   "w": 380,
+   "h": 349,
+   "horizClipped": 0,
+   "inViewport": true
+  },
+  "theme": "dark",
+  "allItems": [
+   {
+    "sel": ".voice-title",
+    "text": "SheetX 语音",
+    "c": 14.76
+   },
+   {
+    "sel": ".voice-status span:nth-child(2)",
+    "text": "空闲",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-last",
+    "text": "说点什么，例如“描述统计",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-input-row input",
+    "text": "语音或键盘输入",
+    "c": 14.76
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "实时",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "检测",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "录音",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "自动",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-mic",
+    "text": "",
+    "c": 10.9
+   },
+   {
+    "sel": ".voice-hint",
+    "text": "实时对话需麦克风 + 网",
+    "c": 6.74
+   }
+  ]
+ },
+ "light": {
+  "failNonMuted": [],
+  "lowIncludingMuted": 0,
+  "overflow": {
+   "w": 380,
+   "h": 349,
+   "horizClipped": 0,
+   "inViewport": true
+  },
+  "theme": "light",
+  "allItems": [
+   {
+    "sel": ".voice-title",
+    "text": "SheetX 语音",
+    "c": 15.64
+   },
+   {
+    "sel": ".voice-status span:nth-child(2)",
+    "text": "空闲",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-last",
+    "text": "说点什么，例如“描述统计",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-input-row input",
+    "text": "语音或键盘输入",
+    "c": 15.64
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "实时",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "检测",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "录音",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-tool span",
+    "text": "自动",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-mic",
+    "text": "",
+    "c": 7.26
+   },
+   {
+    "sel": ".voice-hint",
+    "text": "实时对话需麦克风 + 网",
+    "c": 4.91
+   }
+  ]
+ }
+}
+
+结果已保存：/Users/hz/project/xlsx/sheetx-wt-voice/audit-tools/evidence/results/voice/results.json

@@ -3,7 +3,7 @@ import { deepseekChatStream, deepseekSummarize, deepseekTTS, deepseekASR, fetchB
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk, taskUndoable } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
-import { VoiceGatewayClient } from "./voiceGateway";
+import { VoiceGatewayClient, isVoiceNoise } from "./voiceGateway";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import { loadAiPrefs, type PermissionMode } from "./aiPrefs";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
@@ -431,6 +431,9 @@ export function AgentSidebar(props: Props) {
   function startAutoListen() {
     if (!voiceSupported) return;
     try {
+      // 先停掉上一个识别实例：TTS 结束的 resumeAuto 与退避重启叠加时会产生多个监听器，
+      // 同一句话会被几个实例同时处理、重复发送（运行验证 V7 发现的缺陷）
+      try { recRef.current?.stop?.(); } catch { /* ignore */ }
       const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
       const rec = new SR();
       rec.lang = "zh-CN";
@@ -441,9 +444,17 @@ export function AgentSidebar(props: Props) {
         for (let i = e.resultIndex; i < e.results.length; i++) {
           if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
         }
-        if (finalText.trim()) {
+        const t = finalText.trim();
+        if (t) {
+          // 最低限度过滤（审计 5.7 无争议部分）：空白/纯语气词/只有唤醒词不发；
+          // 有待确认的操作挂着时只放行确认/取消，其余不当指令发
+          if (confirmRef.current) {
+            if (classifyVoiceConfirm(t) === "unclear") return;
+          } else if (isVoiceNoise(t, wakeWord)) {
+            return;
+          }
           try { rec.stop(); } catch { /* ignore */ }
-          void send(finalText.trim());
+          void send(t);
         }
       };
       rec.onend = () => {
@@ -586,7 +597,9 @@ export function AgentSidebar(props: Props) {
   }
 
   useEffect(() => {
-    const st = speaking ? "speaking" : busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
+    // 等待确认优先于“工作中”：确认卡挂着时 busy 必为 true，若先判 busy，
+    // 状态灯永远不会出现“等待确认”（运行验证 V11 发现的缺陷）
+    const st = (pending || pendingAsk) ? "asking" : speaking ? "speaking" : busy ? "working" : "idle";
     onStatus?.(st);
   }, [speaking, busy, pending, pendingAsk, onStatus]);
 
@@ -982,6 +995,11 @@ export function AgentSidebar(props: Props) {
 
       return;
     }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("当前浏览器不支持麦克风 API（getUserMedia）：请用 Chrome/Edge 并通过 localhost 或 HTTPS 打开，也可以直接用键盘输入");
+      setMicInfo("");
+      return;
+    }
     setRecBusy(true);
     setError("");
     setMicInfo("正在请求麦克风权限…");
@@ -990,7 +1008,8 @@ export function AgentSidebar(props: Props) {
       // 打断当前朗读
       try { audioRef.current?.pause?.(); } catch { /* ignore */ }
       try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // 回声消除 + 噪声抑制；不开自动增益（保持零增益外放设计，审计 5.3）
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       const ctx = new AudioContext();
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -1476,7 +1495,8 @@ export function AgentSidebar(props: Props) {
 
   if (voiceMode) {
     const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant" && m.text.trim()) as any;
-    const dotClass = speaking ? "speaking" : busy ? "working" : (pending || pendingAsk) ? "asking" : "idle";
+    // 等待确认优先于“工作中”（同 onStatus：确认卡挂着时 busy 必为 true）
+    const dotClass = (pending || pendingAsk) ? "asking" : speaking ? "speaking" : busy ? "working" : "idle";
 
     return (
       <div className="voice-assistant" aria-label="语音助手">
@@ -1490,7 +1510,7 @@ export function AgentSidebar(props: Props) {
           </div>
           <div className="voice-status">
             <span className={"voice-dot " + dotClass} />
-            <span>{speaking ? "说话中" : busy ? "工作中" : (pending || pendingAsk) ? "等待确认" : "空闲"}</span>
+            <span>{(pending || pendingAsk) ? "等待确认" : speaking ? "说话中" : busy ? "工作中" : "空闲"}</span>
             {listening && <span className="voice-listening">聆听中…</span>}
           </div>
           <div className="voice-shared">
