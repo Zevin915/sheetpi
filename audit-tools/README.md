@@ -91,6 +91,7 @@ audit-tools/
 │   ├── sheets_panel_probe.py         工作表面板：重命名/复制/上移/下移/护栏/快照回环/拖标签实测
 │   ├── voice_probe.py                语音助手运行验证（14 个探针 64 条断言 + 真实链路 V13/V14）
 │   ├── split_smoke.py                App.tsx 拆分冒烟（搬走的辅助代码仍工作）
+│   ├── split3_smoke.py               App.tsx 拆分冒烟（搬走的 10 个弹窗 / 面板能打开，主界面尺寸不变）
 │   └── verify_fixes.py        修复验收：一条命令跑完全部检查，逐条判定
 ├── fixtures/
 │   └── identity-roundtrip.xlsx  “页面找回”探针用的样例（公式、日期、富文本、超链接、三张工作表）
@@ -313,7 +314,8 @@ SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/pr
 | `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
 | `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
 | `voice_probe.py` | 语音助手运行验证（14 个探针 64 条断言，详见《语音助手方案.md》§12）：静音全套 + 真实链路 V13（真实播放 / 手势解锁）与 V14（合成 → 识别环回，Key 读 `audit-tools/.work/real-model.env`，不打印） | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py V13_real_playback V14_tts_asr_loop` |
-| `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETX__` 钩子建图、控制台无新增报错） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py`（拆分进行中，每搬一步跑一遍） |
+| `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETX__` 钩子建图、控制台无新增报错） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py` |
+| `split3_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的汇总表弹窗、字段菜单、帮助中心、页面面板、公式确认框能打开和关闭，且开弹窗前后顶栏 / 格式栏 / 表格区尺寸不变 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split3_smoke.py` |
 
 `voice-gateway/test-server.mjs`（在仓库根的 `voice-gateway/` 下，不在本目录）是网关自己的测试脚本：自起 3 个网关实例（不占 8787），覆盖协议、令牌 401、来源校验、VAD 分段和环回，共 23 项：
 

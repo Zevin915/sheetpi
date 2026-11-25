@@ -172,7 +172,7 @@ src/
   text2num.ts   选区批量转换
   charts.ts     图表 drawing/chart XML 解析与保存回填
   AgentSidebar.tsx 智能侧栏（对话/语音两种形态、任务调用、确认、引用、附件、截图）
-  tasks.ts      任务注册表（模型只选任务；App.tsx runTask 分发）
+  tasks.ts      任务注册表（模型只选任务；src/features/taskRunner.ts 分发）
   aiManual.ts / commands.ts / meta.ts  AI 能力手册、命令描述、工作表结构识别
   Markdown.tsx  AI 回复的 Markdown 渲染（表格/代码/流式输出时的半截内容）
   chatStore.ts / keystore.ts / logger.ts / usage.ts  对话记录、密钥加密保存、使用日志、token 用量
@@ -184,6 +184,13 @@ src/
   companion.ts  AI 伴随纯逻辑（悬停对象识别、单元格命中校准、冷却）
   CompanionLayer.tsx AI 伴随浮条（独立浮动层，不抢焦点）
   search.ts     查找替换的匹配纯逻辑（默认 / 区分大小写 / 整个单元格 / 通配符）
+  appHelpers.ts 纯函数与常量（A1 解析、工作表名校验、撤销分组、特性开关、文档规模判断等）
+  uiPrefs.ts    界面偏好（图标大小 / 风格）
+  ui/           图标与小组件（icons、Popover、DirectionBall、FooterSum、大纲覆盖层、帮助示意图）
+  agent/toolRunner.ts  AI 的 8 个工具（原 App.tsx 里的 runAgentTool）
+  features/     业务逻辑簇：chartWizard（图表 / 汇总向导、数据查询）、taskRunner（runTask 任务分发）、searchFeature（查找替换）、ops（格式与数据操作）、cmdCtx（命令上下文）
+  modals/       弹窗与面板（图表、设置、汇总、查找、页面、帮助、行高列宽、公式确认）
+  popovers/     弹出层（字段菜单、工作表面板）
   ChartOverlay.tsx 图表 ECharts 叠加层
   ChartPreview.tsx 图表弹窗的实时预览
   ImageOverlay.tsx 图片叠加层
@@ -198,7 +205,7 @@ src/
   formula.ts    公式相对引用平移（共享公式/排序/⌘D）
   sort.ts       选区排序（快照整行搬移）
   summary.ts    汇总表公式矩阵（精确条件）
-  App.tsx       外壳、功能弹层、查找、目录、工作表管理、日期提取、极简模式、悬浮球
+  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4107 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
   e2e.py        CDP 端到端（325 项；含会出声的语音用例，安静环境请用 audit-tools 的静音副本）
@@ -213,6 +220,8 @@ src-tauri/src/native.rs  calamine + DuckDB 原生解析/查询
 src-tauri/src/sparse.rs 稀疏 sheet XML 窗口/保存 patch
 src-tauri/.cargo/config.toml  Cargo 国内镜像
 ```
+
+`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
 
 ## 交互约定
 

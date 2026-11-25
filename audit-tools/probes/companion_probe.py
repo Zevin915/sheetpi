@@ -450,9 +450,17 @@ def _(send, ev):
 return (async () => {{
   const oracle = await makeOracle();
   const c = canvasInfo();
+  // 取点范围要按缩放后的标题条算（150% 时行号条宽 69px，不是 46px）；
+  // 离格子边界 2px 以内的点重新取——边界上的点真实点击会选到相邻一格，和命中算法对不对无关
+  const mX = oracle.rowHeaderWidth * oracle.zoom + 10, mY = oracle.columnHeaderHeight * oracle.zoom + 10;
+  const nearEdge = (x, y) => {{
+    const o = oracle.at(x, y);
+    return [[x - 2, y], [x + 2, y], [x, y - 2], [x, y + 2]].some(([a, b]) => {{ const q = oracle.at(a, b); return q.row !== o.row || q.col !== o.col; }});
+  }};
   const pts = [];
-  for (let i = 0; i < 10; i++) {{
-    pts.push({{ x: c.l + 46 + 10 + Math.random() * (c.w - 46 - 60), y: c.t + 20 + 10 + Math.random() * (c.h - 20 - 90) }});
+  for (let guard = 0; pts.length < 10 && guard < 300; guard++) {{
+    const x = c.l + mX + Math.random() * (c.w - mX - 40), y = c.t + mY + Math.random() * (c.h - mY - 70);
+    if (!nearEdge(x, y)) pts.push({{ x, y }});
   }}
   return pts.map((p) => {{ const o = oracle.at(p.x, p.y); return {{ x: p.x, y: p.y, oracle: o }}; }});
 }})()
@@ -463,9 +471,13 @@ return (async () => {{
             time.sleep(0.4)
             sel = evq(ev, "(() => { const sh = api.getActiveWorkbook().getActiveSheet(); const ir = sh.getSelection && sh.getSelection().getActiveRange() && sh.getSelection().getActiveRange().getRange(); return ir ? { row: ir.startRow, col: ir.startColumn } : null; })()")
             mine = ev(js(f"return S.companion.cellAt({pt['x']}, {pt['y']});"))
-            rows.append({"oracle": pt["oracle"], "click": sel, "mine": mine,
-                         "ok": bool(sel and mine and sel["row"] == mine["row"] and sel["col"] == mine["col"])})
-        out[f"clicks_{ratio}"] = {"n": len(rows), "match": sum(1 for r in rows if r["ok"]), "rows": rows}
+            # mineVsOracle：实现与 Univer 自己的命中结果是否一致（真正要看的结论）；
+            # ok：真实点击选中的格子与实现是否一致
+            same = bool(pt["oracle"] and mine and pt["oracle"]["row"] == mine["row"] and pt["oracle"]["col"] == mine["col"])
+            rows.append({"oracle": pt["oracle"], "click": sel, "mine": mine, "mineVsOracle": same,
+                         "ok": bool(same and sel and sel["row"] == mine["row"] and sel["col"] == mine["col"])})
+        out[f"clicks_{ratio}"] = {"n": len(rows), "match": sum(1 for r in rows if r["ok"]),
+                                  "mineMatchesOracle": sum(1 for r in rows if r["mineVsOracle"]), "rows": rows}
     ev(js("await S.runTask('view', { action: 'zoom', ratio: 1 }); true"))
     ok = all(out[f"chain_{r}"]["match"] == out[f"chain_{r}"]["n"] for r in (0.8, 1.5)) \
         and all(out[f"clicks_{r}"]["match"] == out[f"clicks_{r}"]["n"] for r in (0.8, 1.5))
@@ -857,12 +869,14 @@ def _(send, ev):
     press_escape(send)
     time.sleep(0.4)
     out["afterEsc"] = ev(js(_H + "return stripState();"))
-    # 轮询不常驻：没打开页面时，1 秒内没有 300ms 的 setTimeout 反复起
+    # 轮询不常驻：没打开页面时，伴随组件自己不起 300ms 的 setTimeout。
+    # 只数调用栈里带 CompanionLayer 的调用——应用里别的组件（分组大纲的 tick 等）本来就有 300ms 的自续定时器，
+    # 原来数全部定时器，阈值贴着噪声，会随机失败
     out["noPageTimeout300"] = ev(js("""
 let n = 0;
 await new Promise((done) => {
   const orig = window.setTimeout;
-  window.setTimeout = function (fn, d, ...a) { if (d === 300) n++; return orig.call(window, fn, d, ...a); };
+  window.setTimeout = function (fn, d, ...a) { if (d === 300 && String(new Error().stack).includes("CompanionLayer")) n++; return orig.call(window, fn, d, ...a); };
   setTimeout(() => { window.setTimeout = orig; done(); }, 2500);
 });
 return { count300: n };
@@ -873,7 +887,7 @@ return { count300: n };
 let n = 0;
 await new Promise((done) => {
   const orig = window.setTimeout;
-  window.setTimeout = function (fn, d, ...a) { if (d === 300) n++; return orig.call(window, fn, d, ...a); };
+  window.setTimeout = function (fn, d, ...a) { if (d === 300 && String(new Error().stack).includes("CompanionLayer")) n++; return orig.call(window, fn, d, ...a); };
   setTimeout(() => { window.setTimeout = orig; done(); }, 2500);
 });
 return { count300: n };
@@ -891,11 +905,24 @@ return (() => {
   return out;
 })()
 """))
-    # 应用里本来就有 300ms 的自续定时器（分组大纲 tick 等），量“开页前后的差值”才是轮询证据
-    delta = out["pageOpenTimeout300"]["count300"] - out["noPageTimeout300"]["count300"]
-    out["pollDelta300"] = delta
+    # 关闭页面后轮询应随之停止
+    time.sleep(0.5)
+    out["afterCloseTimeout300"] = ev(js("""
+let n = 0;
+await new Promise((done) => {
+  const orig = window.setTimeout;
+  window.setTimeout = function (fn, d, ...a) { if (d === 300 && String(new Error().stack).includes("CompanionLayer")) n++; return orig.call(window, fn, d, ...a); };
+  setTimeout(() => { window.setTimeout = orig; done(); }, 2500);
+});
+return { count300: n };
+"""))
+    out["noPageCompanion300"] = out["noPageTimeout300"]["count300"]
+    out["pageOpenCompanion300"] = out["pageOpenTimeout300"]["count300"]
+    out["afterCloseCompanion300"] = out["afterCloseTimeout300"]["count300"]
     out["pass"] = bool(out["shown"] and out["afterEsc"] is None
-                       and delta >= 3
+                       and out["noPageCompanion300"] == 0
+                       and out["pageOpenCompanion300"] >= 3
+                       and out["afterCloseCompanion300"] == 0
                        and out["excludeSelectors"][".agent-sidebar"] and out["excludeSelectors"][".doc-tabs"])
     return out
 
