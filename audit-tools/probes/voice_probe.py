@@ -17,7 +17,7 @@
     V14 读 audit-tools/.work/real-model.env 的 SHEETX_TEST_API_KEY（不打印、不写证据）。
 
 环境变量：
-    SHEETX_URL   默认 http://localhost:5195/      PROBE_WS_TIMEOUT  默认 300
+    SHEETX_URL   默认 http://localhost:5188/      PROBE_WS_TIMEOUT  默认 300
     PROBE_OUT    结果目录，默认 audit-tools/evidence/results/voice/
     VOICE_SHOT   截图目录，默认 audit-tools/evidence/screenshots/voice/
 """
@@ -38,7 +38,7 @@ sys.path.insert(0, str(HERE))
 import harness  # noqa: E402
 from harness import probe  # noqa: E402
 
-URL = os.environ.get("SHEETX_URL", "http://localhost:5195/")
+URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
 SHOT_DIR = Path(os.environ.get("VOICE_SHOT") or HERE.parent / "evidence" / "screenshots" / "voice")
 RESULTS_DIR = Path(os.environ.get("PROBE_OUT") or HERE.parent / "evidence" / "results" / "voice")
 REAL = os.environ.get("VOICE_PROBE_REAL") == "1"

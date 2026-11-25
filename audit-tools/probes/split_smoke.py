@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """拆分冒烟探针（refactor/app-split 第一轮：App.tsx 拆出 ui/、uiPrefs、appHelpers）。
 
-静音 harness；针对 SHEETX_URL（本轮 http://localhost:5196/）。确认搬走的辅助代码在页面上都还在工作：
+静音 harness；针对 SHEETX_URL（默认 http://localhost:5188/；在别的工作副本里跑要显式传）。确认搬走的辅助代码在页面上都还在工作：
   1. 工具栏 / 格式栏按钮里的 SVG 图标都渲染出来了（抽查若干个，不是空的）；
   2. 设置里改图标大小后按钮尺寸跟着变（界面偏好）；
   3. 选中多个数值单元格，底栏出现求和胶囊（FooterSum）；
@@ -10,7 +10,7 @@
   6. window.__SHEETX__ 钩子在，runTask('chart-create', …) 能建图；
   7. 控制台没有新增报错（sessionStorage 累计 console.error / uncaught，跨刷新保留）。
 
-运行：SHEETX_URL=http://localhost:5196/ python3 audit-tools/probes/split_smoke.py
+运行：python3 audit-tools/probes/split_smoke.py
 """
 import json
 import os
@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import dispose, js, launch_chrome  # noqa: E402
 
-URL = os.environ.get("SHEETX_URL", "http://localhost:5196/")
+URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
 OUT = Path(__file__).resolve().parent.parent / ".work" / "out" / "split_smoke"
 
 # 每个新 document 都装上报错采集（sessionStorage 累计，跨刷新保留）
