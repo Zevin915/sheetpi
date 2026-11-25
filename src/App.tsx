@@ -1459,10 +1459,52 @@ export default function App() {
     const hiddenOf = (s: any) => Number(s?.getHiddenState?.() ?? 0) > 0;
     const idOf = (s: any) => s?.getSheetId?.() ?? "";
     const nameOf = (s: any) => s?.getSheetName?.() ?? "";
-    const run = async (action: "hide" | "unhide" | "delete") => {
+    const run = async (action: "hide" | "unhide" | "delete" | "rename" | "copy" | "up" | "down") => {
       const sel = all.filter((s) => sheetSel.includes(idOf(s)));
       if (!sel.length) return showToast("请先勾选工作表");
-      logEvent({ type: `sheet.${action}`, actor: "user", action: action === "delete" ? "删除工作表" : action === "hide" ? "隐藏工作表" : "取消隐藏", detail: sel.map(nameOf).join("、") });
+      // 重命名 / 复制 / 上移 / 下移 只针对单个选中的表
+      const single = action === "rename" || action === "copy" || action === "up" || action === "down";
+      if (single && sel.length !== 1) return showToast("请只勾选一个工作表");
+      if (!single) logEvent({ type: `sheet.${action}`, actor: "user", action: action === "delete" ? "删除工作表" : action === "hide" ? "隐藏工作表" : "取消隐藏", detail: sel.map(nameOf).join("、") });
+      if (single) {
+        const target = sel[0];
+        const tid = idOf(target);
+        const unitId = wb.getId();
+        if (action === "rename") {
+          const oldName = nameOf(target);
+          const input = window.prompt(`把工作表「${oldName}」重命名为：`, oldName);
+          if (input === null) return; // 用户取消
+          let name: string;
+          try {
+            // 与 AI 的 sheet_op.rename 用同一套校验（唯一、不含 []:*?/\、长度上限），规则见 validateSheetName
+            name = validateSheetName(input, all.map(nameOf), oldName);
+          } catch (e: any) {
+            return showToast(e?.message ?? "名称不合法");
+          }
+          if (!(await api.executeCommand("sheet.command.set-worksheet-name", { unitId, subUnitId: tid, name }))) return showToast("重命名失败");
+          logEvent({ type: "sheet.rename", actor: "user", action: "重命名工作表", detail: `${oldName} → ${name}` });
+          showToast(`已重命名为「${name}」`);
+        } else if (action === "copy") {
+          // 引擎命令：完整复制数据/样式/合并/冻结，副本名自动生成「原名 （副本）」，排在原表后面；
+          // 图表/图片/页面按 sheetId 记账，留在原表（副本是新 sheetId），见探针核对
+          if (!(await api.executeCommand("sheet.command.copy-sheet", { unitId, subUnitId: tid }))) return showToast("复制失败");
+          logEvent({ type: "sheet.copy", actor: "user", action: "复制工作表", detail: nameOf(target) });
+          showToast(`已复制「${nameOf(target)}」，副本排在原表后面`);
+        } else {
+          // 顺序 = 引擎 sheetOrder（wb.getSheets() 即按此顺序返回），上移/下移=与前/后一张交换
+          const order = all.indexOf(target);
+          const to = action === "up" ? order - 1 : order + 1;
+          if (to < 0) return showToast(`「${nameOf(target)}」已经在最前面`);
+          if (to >= all.length) return showToast(`「${nameOf(target)}」已经在最后面`);
+          if (!(await api.executeCommand("sheet.command.set-worksheet-order", { unitId, subUnitId: tid, order: to }))) return showToast("移动失败");
+          logEvent({ type: `sheet.${action}`, actor: "user", action: action === "up" ? "工作表上移" : "工作表下移", detail: nameOf(target) });
+          showToast(action === "up" ? `已上移「${nameOf(target)}」` : `已下移「${nameOf(target)}」`);
+        }
+        setSheetSel([]);
+        setSheetTick((v) => v + 1);
+        invalidateMeta(); // 改名/排序后让 AI 上下文和大纲立即拿到新表名/新顺序
+        return activeId;
+      }
       if (action === "delete") {
         if (!window.confirm(`确定删除选中的 ${sel.length} 个工作表吗？此操作不可撤销。`)) return;
         if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
@@ -2745,6 +2787,48 @@ export default function App() {
   /** 分组的范围显示文本（插入/删除行后跟着更新） */
   const groupRangeLabel = (g: Group, start: number, count: number) =>
     g.kind === "row" ? `第 ${start + 1}-${start + count} 行` : `${colLetter(start)}-${colLetter(start + count - 1)} 列`;
+  /* 工作表改名后，把附属数据里缓存的表名按 sheetId 对齐到当前名字。覆盖三类按 id 存的记录：
+   *  · 图表 chartsRef（sheetName；sourceSheetName 优先按 sourceSheetId，老记录没有 id 时按“旧名字等于被改名的表”兜底）
+   *  · 导入图表原始部件 chartRawRef（__chartRaw）
+   *  · 图片 imagesRef（__images）
+   * 动画/目录/查找链接/分组都只存 sheetId（或文档级），不用对齐；__unsupportedCharts 只有名字没有 id，对齐不了、只影响展示。
+   * 只改“sheetId 还在当前工作簿”的记录；已被删除的表的记录不动，复制出来的新表没有记录也不会凭空造。
+   * change 传本次改名 { sheetId, from, to }（来自 set-worksheet-name mutation 的参数），供无 id 记录兜底。 */
+  const alignAttachedSheetNames = (change?: { sheetId?: string; from?: string; to?: string }) => {
+    const key = activeKeyRef.current;
+    let currentNames: Map<string, string> | null = null;
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook();
+      if (wb) {
+        currentNames = new Map();
+        for (const sh of wb.getSheets?.() ?? []) {
+          const id = sh?.getSheetId?.();
+          if (id) currentNames!.set(String(id), String(sh.getSheetName?.() ?? ""));
+        }
+      }
+    } catch { /* ignore */ }
+    if (!currentNames) return;
+    let touched = false;
+    const fix = (rec: any) => {
+      if (!rec || typeof rec !== "object") return;
+      const byId = rec.sheetId ? currentNames!.get(String(rec.sheetId)) : undefined;
+      if (byId !== undefined && rec.sheetName !== byId) { rec.sheetName = byId; touched = true; }
+      if (rec.sourceSheetName !== undefined) {
+        const bySrcId = rec.sourceSheetId ? currentNames!.get(String(rec.sourceSheetId)) : undefined;
+        if (bySrcId !== undefined) {
+          if (rec.sourceSheetName !== bySrcId) { rec.sourceSheetName = bySrcId; touched = true; }
+        } else if (change?.from && rec.sourceSheetName === change.from) {
+          // 老记录：来源表只存了名字；旧名字等于这次被改的表 → 跟着改成新名字
+          rec.sourceSheetName = change.to ?? change.from;
+          touched = true;
+        }
+      }
+    };
+    for (const c of chartsRef.current[key] ?? []) fix(c);
+    for (const r of chartRawRef.current[key] ?? []) fix(r);
+    for (const im of imagesRef.current[key] ?? []) fix(im);
+    if (touched) setChartVersion((v) => v + 1);
+  };
   /** 插入/删除行列后，把同一张工作表上的分组范围跟着平移/收缩；整组被删掉时移除该分组 */
   const shiftGroupsForMutation = (commandInfo: any) => {
     const id = String(commandInfo?.id ?? "");
@@ -3757,6 +3841,14 @@ export default function App() {
           setDocs(docsRef.current);
           // 插入/删除行列后，分组范围跟着平移/收缩
           shiftGroupsForMutation(commandInfo);
+          // 工作表改名/复制/删除/排序后，图表等附属数据里缓存的表名按 sheetId 对齐
+          // （右键菜单、管理面板、AI 改名最终都走 sheet.mutation.set-worksheet-name，在这里统一接管）
+          if (commandId === "sheet.mutation.set-worksheet-name") {
+            const p: any = commandInfo?.params ?? {};
+            alignAttachedSheetNames({ sheetId: p?.subUnitId, from: p?.oldName, to: p?.name });
+          } else if (commandId === "sheet.mutation.insert-sheet" || commandId === "sheet.mutation.remove-sheet" || commandId === "sheet.mutation.set-worksheet-order") {
+            alignAttachedSheetNames();
+          }
           // 深色主题下新增的工作表也要有浅色默认字
           if (themeRef.current === "dark") applyCanvasTextTone(true);
         }
@@ -6538,6 +6630,7 @@ export default function App() {
           secondaryAxis: model.secondaryAxis,
           aggregateFunc: model.aggregateFunc,
           sourceSheetName: model.sourceSheetName,
+          sourceSheetId: model.sourceSheetId ?? old.sourceSheetId,
           sheetId: targetSheet ? targetSheet.getSheetId?.() ?? old.sheetId : old.sheetId,
           sheetName: targetSheet ? targetSheet.getSheetName?.() ?? old.sheetName : old.sheetName,
           anchor: targetSheet ? { col: 0, row: 0, width: 720, height: 420 } : old.anchor,
@@ -6688,7 +6781,14 @@ export default function App() {
     setChartAxisX(chart.style?.axisX ?? "");
     setChartAxisY(chart.style?.axisY ?? "");
     setChartAxisY2(chart.style?.axisY2 ?? "");
-    const srcName = chart.sourceSheetName || "";
+    // 数据来源表：优先按 sourceSheetId 解析当前名字（记录万一过期也不至于读错表），没有 id 再用缓存的名字
+    let srcName = chart.sourceSheetName || "";
+    if (chart.sourceSheetId) {
+      try {
+        const srcSheet = (getAPI() as any).getActiveWorkbook()?.getSheetBySheetId?.(chart.sourceSheetId);
+        if (srcSheet) srcName = String(srcSheet.getSheetName?.() ?? srcName);
+      } catch { /* ignore */ }
+    }
     setChartSourceSheetName(srcName);
     setChartSeparateSheet(false);
     const text = chart.range ? rangeText(chart.range) : "";
@@ -7444,7 +7544,7 @@ export default function App() {
             onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
         )}
         {has("sheets") && (
-          <button className="fb-btn" title="管理工作表：批量隐藏 / 取消隐藏 / 删除"
+          <button className="fb-btn" title="管理工作表：重命名 / 复制 / 排序 / 隐藏 / 删除"
             onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
             onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
         )}
@@ -8917,7 +9017,13 @@ export default function App() {
               <button onClick={() => mgr.run("unhide")}>取消隐藏</button>
               <button className="danger" onClick={() => mgr.run("delete")}>删除选中</button>
             </div>
-            <div className="sheet-mgr-hint">勾选多个工作表后执行批量操作；至少保留一个可见工作表。</div>
+            <div className="sheet-mgr-actions">
+              <button title="给勾选的工作表改名" onClick={() => mgr.run("rename")}>重命名</button>
+              <button title="复制勾选的工作表（含数据、样式、公式；图表/图片/页面留在原表）" onClick={() => mgr.run("copy")}>复制</button>
+              <button title="让勾选的工作表往前一位" onClick={() => mgr.run("up")}>上移</button>
+              <button title="让勾选的工作表往后一位" onClick={() => mgr.run("down")}>下移</button>
+            </div>
+            <div className="sheet-mgr-hint">隐藏/删除支持多选；重命名、复制、上移、下移只针对勾选的单个表，至少保留一个可见工作表。在底部的工作表标签上右键，还有改颜色、保护等更多操作。</div>
           </Popover>
         );
       })()}

@@ -83,6 +83,8 @@ export interface ChartModel {
   anchor: ChartAnchor;
   source?: "imported" | "created";
   sourceSheetName?: string;
+  /** 数据来源表的 sheetId：改名后按 id 对齐 sourceSheetName（老记录没有此字段，对齐时按旧名兜底） */
+  sourceSheetId?: string;
   range?: ChartRange;
   rawPath?: string;
   edited?: boolean;
@@ -633,6 +635,7 @@ export function buildChartModel(
       : { col: c0 + cols + 1, row: r0, width: 480, height: 300 },
     source: "created",
     sourceSheetName: sheet.getSheetName?.() ?? "",
+    sourceSheetId: sheet.getSheetId?.() ?? "",
     aggregate: opts.aggregate === true,
     aggregateFunc: opts.aggregateFunc ?? "sum",
     secondaryAxis: series.some((x) => x.axis === "secondary"),
