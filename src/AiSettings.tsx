@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { prefsPrompt, type AiPrefs } from "./aiPrefs";
 import { AGENT_SYSTEM_PROMPT } from "./agent";
 import { buildAiManual } from "./aiManual";
+import { setVoiceGatewayToken } from "./voiceGateway";
 
 interface Props {
   prefs: AiPrefs;
@@ -16,6 +17,9 @@ interface Props {
 export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForgetKey }: Props) {
   const [showKey, setShowKey] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [gwToken, setGwToken] = useState(() => {
+    try { return localStorage.getItem("sheetx.voice.token") ?? ""; } catch { return ""; }
+  });
   useEffect(() => {
     const load = () => { try { setVoices(window.speechSynthesis?.getVoices?.() ?? []); } catch { /* ignore */ } };
     load();
@@ -111,6 +115,19 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             ))}
           </div>
           <span className="pref-note">高=轻声也收；低=过滤远处/环境声。对录音识别与实时网关生效，浏览器实时识别由系统处理。</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">语音网关令牌</span>
+          <input
+            type="password"
+            className="input"
+            style={{ maxWidth: 260 }}
+            value={gwToken}
+            onChange={(e) => { setGwToken(e.target.value); setVoiceGatewayToken(e.target.value.trim()); }}
+            placeholder="实时对话（本机网关）需要"
+            autoComplete="off"
+          />
+          <span className="pref-note">实时对话经本机网关（node voice-gateway/server.mjs）中转，网关默认强制令牌：启动时自动生成并在终端打印（也写入 ~/.sheetx/voice-gateway-token），把同一个值填到这里；不填则实时对话不会发送 API Key。</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">合成音色（DeepSeek TTS）</span>

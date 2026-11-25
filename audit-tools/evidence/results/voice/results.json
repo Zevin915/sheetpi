@@ -1,0 +1,24 @@
+{
+ "S1_plant_key": {
+  "keyPlanted": true,
+  "emptyConnectGone": true
+ },
+ "V4_beep_ctx": {
+  "afterEntry": {
+   "beepCtxCount": 1,
+   "oscs": [
+    1
+   ]
+  },
+  "afterReply": {
+   "beepCtxCount": 1,
+   "oscs": [
+    2
+   ],
+   "replyTtsFired": true
+  },
+  "reusedSameCtx": true,
+  "closedOnExit": true,
+  "reopenNewCtx": true
+ }
+}

@@ -41,7 +41,7 @@ export interface AiPrefs {
   compactPercent: number;
   /** 压缩摘要字数上限 */
   summaryMaxChars: number;
-  /** 语音唤醒词（默认“你好 SheetX”） */
+  /** 语音唤醒词（默认“呱呱”，可在设置修改） */
   wakeWord: string;
   /** 语音声音名称（空=自动选中文自然声音） */
   voiceName: string;
