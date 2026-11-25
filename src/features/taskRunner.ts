@@ -1,0 +1,237 @@
+import type { Dispatch, RefObject, SetStateAction } from "react";
+import { getAPI } from "../univer";
+import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
+import { createAnim, type AnimSpec } from "../animations";
+import { DataStore } from "../dataStore";
+import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
+
+type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
+
+export type TaskRunnerCtx = {
+  activeKey: string;
+  activePageId: string | null;
+  activeSheetId: () => string;
+  aiCreateChart: (params: any) => { sheet: string; range: string; anchor: string };
+  aiDeleteChart: (id: string) => { deleted: string; remaining: number };
+  aiListCharts: () => { id: any; title: any; kind: any; sheet: any; range: string | null }[];
+  aiScrollTo: (params: any) => Promise<any>;
+  aiUpdateChart: (params: any) => any;
+  animationsRef: RefObject<Record<string, AnimSpec[]>>;
+  buildToc: () => Promise<{ sheet: string; count: number } | null>;
+  clearColorScale: () => void;
+  colorScale: (dir: "highRed" | "highGreen") => void;
+  groupsOf: () => Group[];
+  markPagesEdited: () => void;
+  markUserEdited: () => void;
+  onNewRef: RefObject<() => void>;
+  openPage: (id: string | null) => void;
+  pagesRef: RefObject<Record<string, PageDoc[]>>;
+  removeGroup: (id: string) => void;
+  runAgentTool: (name: string, args: any) => Promise<any>;
+  saveGroups: (list: Group[]) => void;
+  savePagesNow: () => void;
+  selectionNumeric: () => { r: any; nums: (number | null)[][] } | null;
+  setAnimVersion: Dispatch<SetStateAction<number>>;
+  setPagesVersion: Dispatch<SetStateAction<number>>;
+  toggleGroup: (id: string) => void;
+};
+
+  /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
+export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: any): Promise<any> {
+  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup } = ctx;
+
+    const p = params ?? {};
+    switch (taskId) {
+      case "find": return runAgentTool("data_op", { action: "find", sheet: p.sheet, range: p.range, query: p.query });
+      case "switch-sheet": return runAgentTool("sheet_op", { action: "activate", name: p.name });
+      case "new-workbook": { onNewRef.current?.(); return { created: true }; }
+      case "switch-workbook": return runAgentTool("workbook_op", { action: "switch", name: p.name });
+      case "formula-evaluate": return runAgentTool("formula_op", { action: "evaluate", formula: p.formula, sheet: p.sheet });
+      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", purpose: p.purpose });
+      case "describe": return runAgentTool("data_op", { action: "describe", sheet: p.sheet, range: p.range });
+      case "summary": return runAgentTool("summary_op", { ...p });
+      case "filter-on": return runAgentTool("data_op", { action: "filter-on", sheet: p.sheet, range: p.range });
+      case "filter-off": return runAgentTool("data_op", { action: "filter-off", sheet: p.sheet });
+      case "filter-set": return runAgentTool("data_op", { action: "filter-set", sheet: p.sheet, column: p.column, values: p.values, blank: p.blank });
+      case "filter-clear": return runAgentTool("data_op", { action: "filter-clear", sheet: p.sheet });
+      case "dedup": return runAgentTool("data_op", { action: "dedup", sheet: p.sheet, range: p.range, remove: p.remove });
+      case "date-extract": return runAgentTool("data_op", { action: "date-extract", sheet: p.sheet, column: p.column, range: p.range, mode: p.mode, position: p.position });
+      case "beautify": return runAgentTool("format_op", { action: "beautify", sheet: p.sheet, range: p.range });
+      case "freeze": return runAgentTool("view_op", { action: "freeze", sheet: p.sheet, rows: p.rows, cols: p.cols, mode: p.mode });
+      case "sort": return runAgentTool("data_op", { action: "sort", sheet: p.sheet, range: p.range, direction: p.direction });
+      case "text2num": return runAgentTool("data_op", { action: "text2num", sheet: p.sheet, range: p.range });
+      case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
+      case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
+      case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, range: p.range, index: p.index, size: p.size, auto: p.auto });
+      case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, startRow: p.startRow, startCol: p.startCol, values: p.values });
+      case "formula-write": return runAgentTool("formula_op", { action: "write", sheet: p.sheet, range: p.range, formula: p.formula });
+      case "new-sheet": return runAgentTool("sheet_op", { action: "create", name: p.name, rows: p.rows, cols: p.cols });
+      case "rename-sheet": return runAgentTool("sheet_op", { action: "rename", from: p.from, to: p.to });
+      case "delete-sheet": return runAgentTool("sheet_op", { action: "delete", name: p.name });
+      case "save": return runAgentTool("file_op", { action: "save" });
+      case "chart-create": return aiCreateChart(p);
+      case "chart-list": return { charts: aiListCharts() };
+      case "chart-update": return aiUpdateChart(p);
+      case "conditional-format": {
+        const action = String(p.action ?? "highRed");
+        const api2 = getAPI() as any;
+        const wb2 = api2.getActiveWorkbook();
+        if (p.sheet || p.range) {
+          const sh2 = p.sheet ? wb2.getSheetByName?.(String(p.sheet)) : wb2.getActiveSheet?.();
+          if (!sh2) throw new Error("工作表不存在");
+          wb2.setActiveSheet?.(sh2);
+          if (p.range) {
+            const rg2 = parseA1Range(String(p.range));
+            if (!rg2) throw new Error("range 格式应为 A1:C10");
+            sh2.setActiveRange?.(sh2.getRange(rg2.row, rg2.col, rg2.rows, rg2.cols));
+          }
+        }
+        if (action === "clear") { clearColorScale(); return { cleared: true }; }
+        // 只有选区里确实有数值时才会真的改格子；没有就不报 undoable，免得撤销按钮撤掉用户上一步
+        const hasNums = !!(selectionNumeric()?.nums ?? []).some((row: any[]) => (row ?? []).some((v) => typeof v === "number"));
+        runUndoGrouped(() => colorScale(action === "highGreen" ? "highGreen" : "highRed"));
+        return { applied: action === "highGreen" ? "highGreen" : "highRed", ...(hasNums ? { undoable: true } : {}) };
+      }
+      case "view": return runAgentTool("view_op", { ...p });
+      case "rows-cols": return runAgentTool("range_op", { ...p });
+      case "format-paint": return runAgentTool("format_op", { action: "paint", ...p });
+      case "sql-query": {
+        const api3 = getAPI() as any;
+        const wb3 = api3.getActiveWorkbook();
+        const sh3 = p.sheet ? wb3.getSheetByName?.(String(p.sheet)) : wb3.getActiveSheet?.();
+        if (!sh3) throw new Error("工作表不存在");
+        let rg3 = p.range ? parseA1Range(String(p.range)) : (() => {
+          const dr = sh3.getDataRange?.();
+          const ir = dr?.getRange?.();
+          return ir ? { row: ir.startRow, col: ir.startColumn, rows: ir.endRow - ir.startRow + 1, cols: ir.endColumn - ir.startColumn + 1 } : null;
+        })();
+        if (!rg3) throw new Error("当前工作表没有数据区");
+        // 读整个已用区域（分块，避免一次卡住主线程）；确实有上限时明确告诉模型
+        const SQL_ROW_CAP = 100000;
+        const SQL_CELL_CAP = 2000000;
+        const totalDataRows = Math.max(0, rg3.rows - 1);
+        const capRows = Math.max(2, Math.min(SQL_ROW_CAP + 1, Math.floor(SQL_CELL_CAP / Math.max(1, rg3.cols))));
+        const wanted = Math.min(rg3.rows, capRows);
+        const vals3: any[][] = [];
+        for (let off = 0; off < wanted; off += 2000) {
+          const n = Math.min(2000, wanted - off);
+          const chunk = sh3.getRange(rg3.row + off, rg3.col, n, rg3.cols).getValues?.() ?? [];
+          vals3.push(...chunk);
+          if (off + 2000 < wanted) await new Promise((r) => setTimeout(r, 0));
+        }
+        if (vals3.length < 2) throw new Error("至少需要表头 + 一行数据");
+        const headers3 = vals3[0].map((c: any, i: number) => String(c && typeof c === "object" ? c.v ?? "" : c ?? "").trim() || `列${i + 1}`);
+        const rows3 = vals3.slice(1).map((r: any[]) => r.map((c: any) => (c && typeof c === "object" ? c.v ?? null : c ?? null)));
+        const store = new DataStore();
+        try {
+          await store.start(headers3);
+          for (let i = 0; i < rows3.length; i += 2000) await store.append(rows3.slice(i, i + 2000));
+          await store.finish();
+          const res = await store.query(String(p.sql ?? ""), 0, Math.min(200, Math.max(1, Number(p.limit ?? 50))));
+          const truncated = totalDataRows > rows3.length;
+          return {
+            columns: res.columns, rows: res.rows, hasMore: res.hasMore, totalRows: rows3.length,
+            ...(truncated
+              ? { truncated: true, rowsAvailable: totalDataRows, note: `表里共 ${totalDataRows} 行数据，本次只载入前 ${rows3.length} 行（上限 ${SQL_ROW_CAP} 行 / ${SQL_CELL_CAP} 格）；统计结果不含其余 ${totalDataRows - rows3.length} 行` }
+              : {}),
+          };
+        } finally {
+          void store.close();
+        }
+      }
+      case "group": {
+        const action = String(p.action ?? "create");
+        const list = groupsOf();
+        if (action === "create") {
+          const kind: "row" | "col" = p.kind === "col" ? "col" : "row";
+          const rg = p.range ? parseA1Range(String(p.range)) : null;
+          const start = Number.isFinite(Number(p.start)) ? Math.max(0, Number(p.start)) : (rg ? (kind === "row" ? rg.row : rg.col) : NaN);
+          const count = Math.max(1, Math.min(2000, Number(p.count ?? (rg ? (kind === "row" ? rg.rows : rg.cols) : 1))));
+          if (!Number.isFinite(start)) throw new Error("需要 range 或 start");
+          const id = `g-${Date.now().toString(36)}`;
+          const label = kind === "row" ? `第 ${start + 1}-${start + count} 行` : `第 ${colLetter(start)}-${colLetter(start + count - 1)} 列`;
+          const g = { id, kind, start, count, label, collapsed: false, sheetId: activeSheetId() };
+          saveGroups([...list, g]);
+          return { id, kind, start, count, label };
+        }
+        if (action === "toggle" || action === "remove") {
+          const id = String(p.id ?? "");
+          if (!list.some((x) => x.id === id)) throw new Error(`找不到分组「${id}」`);
+          if (action === "toggle") toggleGroup(id); else removeGroup(id);
+          return { [action]: id };
+        }
+        throw new Error(`未知分组操作：${action}`);
+      }
+      case "toc-create": {
+        const r = await buildToc();
+        if (!r) throw new Error("生成目录失败");
+        return r;
+      }
+      case "chart-delete": return aiDeleteChart(String(p.id ?? ""));
+      case "animate-create": {
+        const spec = createAnim(
+          String(p.kind ?? "sine") as any,
+          String(p.title ?? "动画"),
+          p.params ?? {},
+          { col: p.col ?? 8, row: p.row ?? 2, width: p.width ?? 520, height: p.height ?? 320 },
+          activeSheetId(),
+        );
+        animationsRef.current[activeKey] = [...(animationsRef.current[activeKey] ?? []), spec];
+        setAnimVersion((v) => v + 1);
+        markUserEdited();
+        return { id: spec.id, title: spec.title, kind: spec.kind };
+      }
+      case "animate-list": return { animations: (animationsRef.current[activeKey] ?? []).map((a) => ({ id: a.id, title: a.title, kind: a.kind })) };
+      case "page-create": {
+        const pg = createPage(String(p.title ?? "页面"), String(p.html ?? "").trim() || BLANK_PAGE_HTML);
+        pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
+        setPagesVersion((v) => v + 1);
+        markPagesEdited();
+        savePagesNow();
+        return { id: pg.id, title: pg.title };
+      }
+      case "page-list": return { pages: (pagesRef.current[activeKey] ?? []).map((p) => ({ id: p.id, title: p.title })) };
+      case "page-update": {
+        const id = String(p.id ?? "");
+        const list = pagesRef.current[activeKey] ?? [];
+        const hit = list.find((x) => x.id === id);
+        if (!hit) throw new Error(`找不到页面「${id}」`);
+        if (p.title) hit.title = String(p.title);
+        if (p.html) hit.html = String(p.html);
+        hit.updatedAt = Date.now();
+        setPagesVersion((v) => v + 1);
+        markPagesEdited();
+        savePagesNow();
+        return { id: hit.id, title: hit.title, updated: true };
+      }
+      case "page-open": {
+        const id = String(p.id ?? "");
+        const hit = (pagesRef.current[activeKey] ?? []).find((x) => x.id === id);
+        if (!hit) throw new Error(`找不到页面「${id}」`);
+        openPage(id);
+        return { opened: hit.title };
+      }
+      case "page-delete": {
+        const id = String(p.id ?? "");
+        const list = pagesRef.current[activeKey] ?? [];
+        if (!list.some((x) => x.id === id)) throw new Error(`找不到页面「${id}」`);
+        pagesRef.current[activeKey] = list.filter((x) => x.id !== id);
+        if (activePageId === id) openPage(null);
+        setPagesVersion((v) => v + 1);
+        markPagesEdited();
+        savePagesNow();
+        return { deleted: id };
+      }
+      case "animate-delete": {
+        const id = String(p.id ?? "");
+        const list = animationsRef.current[activeKey] ?? [];
+        if (!list.some((a) => a.id === id)) throw new Error(`找不到动画「${id}」`);
+        animationsRef.current[activeKey] = list.filter((a) => a.id !== id);
+        setAnimVersion((v) => v + 1);
+        markUserEdited();
+        return { deleted: id };
+      }
+      case "scroll-to": return aiScrollTo(p);
+      default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
+    }
+}
