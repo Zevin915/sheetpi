@@ -419,6 +419,7 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
     anchorRow: Number.isFinite(Number(a.row)) ? Number(a.row) : 0,   // 0 基，给“切表 + 滚动到图”用
     anchorCol: Number.isFinite(Number(a.col)) ? Number(a.col) : 0,
     changed: given,
+    style: next.style,   // 旧字段，保留给已有的调用方；新的看 state
     hint: "已原地更新：位置和 id 不变，没有删除重建。还要改就用同一个 id 继续调 task(chart-update)。",
   };
 }

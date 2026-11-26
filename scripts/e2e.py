@@ -2404,6 +2404,9 @@ try:
       const wb = S.api.getActiveWorkbook();
       const t = wb.getSheetByName('图表测试') || wb.create('功能测试', 50, 10);
       wb.setActiveSheet(t);
+      // 先写数据：前面的 LRU 用例可能已经把当前工作簿换成别的文件，这张表是新建的空表。
+      // 空区域上建图现在会报错（以前悄悄建出一张空图，这个用例等于没测）
+      t.getRange(0, 0, 4, 2).setValues([['类别', '值'], ['A', 10], ['B', 20], ['C', 30]]);
       await new Promise(r => setTimeout(r, 300));
       const c = await S.runTask('chart-create', { sheet: t.getSheetName(), range: 'A1:B4', kind: 'bar', title: '原图' });
       const u = await S.runTask('chart-update', { id: c.id, title: '改后', legend: 'bottom' });
