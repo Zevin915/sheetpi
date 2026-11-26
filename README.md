@@ -23,7 +23,7 @@ pnpm tsx scripts/test-regress-files-summary.ts # 文件读写：CSV 显示值、
 pnpm tsx scripts/test-companion.ts             # AI 伴随纯逻辑：悬停识别、建议、单元格命中校准、冷却
 pnpm tsx scripts/test-companion-prefs.ts       # AI 伴随设置：默认值、旧存档补齐、读写往返
 pnpm tsx scripts/test-daily.ts                 # 日常小功能：导出 CSV、Σ 自动求和、撤销/重做与行高列宽接线
-pnpm tsx scripts/test-chart-wizards.ts         # 图表/汇总向导：合并大标题不算表头；图表位置、摆放不重叠、拖动吸附与间距、聚合方式、挪动后存回 xlsx
+pnpm tsx scripts/test-chart-wizards.ts         # 图表/汇总向导：合并大标题不算表头；图表位置、摆放不重叠、拖动吸附与间距、聚合方式、挪动后存回 xlsx、暖色系前几色分得开且看得见
 pnpm tsx scripts/test-search.ts                # 查找替换：匹配口径、三个选项、替换写回类型
 pnpm tsx scripts/test-sheets-panel.ts          # 工作表面板：重命名校验、副本名、上移/下移
 pnpm tsx scripts/test-voice.ts                 # 语音：确认词判定、噪声过滤、断句器、唤醒词匹配
@@ -78,7 +78,7 @@ pnpm tauri build
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
 
-计划文档区分“已实现”和“规划”。当前测试基线（12 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 203、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 58、查找替换 73、工作表面板 30、语音 88；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 33 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 6 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放与改图 83 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
+计划文档区分“已实现”和“规划”。当前测试基线（12 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 203、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 62、查找替换 73、工作表面板 30、语音 88；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 33 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 6 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放与改图 83 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
 
 > 规模边界：<50 万格普通；50–100 万格普通+提示；≥100 万格 Tauri 稀疏窗口；SQL 索引 ≤20 万行。详见 [Univer大数据优化.md](Univer大数据优化.md)。
 

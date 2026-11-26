@@ -1,7 +1,7 @@
 // 图表 / 汇总向导的标题行识别回归：选区上方的合并大标题不算表头
 // 写法照 scripts/test-regressions.ts；跑法：pnpm exec tsx scripts/test-chart-wizards.ts
 import { buildChartModel, detectTitleRow } from "../src/charts";
-import { chartOption } from "../src/chartView";
+import { chartOption, CHART_PALETTES } from "../src/chartView";
 import { chartRect, findFreeSpot, indexAt, intersects, snapRect, spanCount, CHART_GAP_PX, type SheetRect } from "../src/chartLayout";
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
@@ -223,6 +223,30 @@ function testChartLayout() {
   assert(moved.includes('<xdr:to><xdr:col>11</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>23</xdr:row>'), "存回文件：两格锚定的图挪动后，终点跟着平移");
 }
 
+/**
+ * 暖色系：最常用的前几个系列要分得开、看得见（真实模型核对截图时指出两条线颜色偏近）。
+ * 原来是 珊瑚红 / 浅沙橙 / 芥末黄：前两色色差只有 25（ΔE76），芥末黄当折线画在白底上几乎看不见（对比度 1.67）。
+ */
+function testWarmPalette() {
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const rgb = (h: string) => [1, 3, 5].map((i) => lin(parseInt(h.slice(i, i + 2), 16) / 255));
+  const lum = (h: string) => { const [r, g, b] = rgb(h); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (a: string, bg: string) => { const [hi, lo] = [lum(a), lum(bg)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const lab = (h: string) => {
+    const [r, g, b] = rgb(h);
+    const X = r * 0.4124564 + g * 0.3575761 + b * 0.1804375, Y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b, Z = 0.0193339 * r + 0.119192 * g + 0.9503041 * b;
+    const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const fx = f(X / 0.95047), fy = f(Y), fz = f(Z / 1.08883);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+  };
+  const d76 = (a: string, b: string) => { const p = lab(a), q = lab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  const warm = CHART_PALETTES.warm;
+  assert(warm.length === 8 && warm[0] === "#E76F51" && new Set(warm).size === 8, "暖色系：还是 8 种不重复的颜色，第 1 色不变（珊瑚红）");
+  assert(d76(warm[0], warm[1]) >= 35 && d76(warm[1], warm[2]) >= 35, `暖色系：前 3 色两两相邻都分得开（色差 ${d76(warm[0], warm[1]).toFixed(0)}、${d76(warm[1], warm[2]).toFixed(0)}，原来前两色只有 25）`);
+  assert(warm.slice(0, 3).every((c) => contrast(c, "#ffffff") >= 2.5), `暖色系：前 3 色当折线画在白底上都看得见（对比度 ${warm.slice(0, 3).map((c) => contrast(c, "#ffffff").toFixed(2)).join(" / ")}，原来第 3 色只有 1.67）`);
+  assert(warm.slice(0, 3).every((c) => contrast(c, "#1f2329") >= 2.5), "暖色系：前 3 色在深色主题上也看得见");
+}
+
 /** 聚合方式：不指定时保持原来的规则（数值列求和、文本列按非空计数）；指定 avg / min / max 时按它算 */
 function testAggregateFuncs() {
   const rows = [[T("部门"), T("人数"), T("备注")], [T("甲"), D(10, "10"), T("x")], [T("乙"), D(20, "20"), null], [T("甲"), D(30, "30"), T("y")], [T("乙"), D(40, "40"), T("z")]];
@@ -268,6 +292,7 @@ async function main() {
   testComboLabelLayout();
   testChartLayout();
   testAggregateFuncs();
+  testWarmPalette();
   await testChartAnchorRoundTrip();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);

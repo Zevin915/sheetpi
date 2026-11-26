@@ -65,7 +65,9 @@ function formatAxisValue(v: any, format: ChartValueFormat = "raw", decimals = 2,
 
 export const CHART_PALETTES: Record<string, string[]> = {
   office: PALETTE,
-  warm: ["#E76F51", "#F4A261", "#E9C46A", "#2A9D8F", "#264653", "#D62828", "#F77F00", "#FCBF49"],
+  // 暖色：珊瑚红 + 深金黄打头。原来第 2 色是浅沙橙，和珊瑚红偏近，两条线的图分不清；芥末黄当折线画在白底上几乎看不见，
+  // 所以青色提到第 3 位、芥末黄放到第 4 位（柱形 / 面积图里用得多）。浅沙橙挪到第 7 位。对比见《AI能力设计.md》§42
+  warm: ["#E76F51", "#B8860B", "#2A9D8F", "#E9C46A", "#264653", "#D62828", "#F4A261", "#FCBF49"],
   cool: ["#2563EB", "#0891B2", "#14B8A6", "#6366F1", "#0EA5E9", "#22C55E", "#8B5CF6", "#06B6D4"],
   mono: ["#1F2937", "#4B5563", "#6B7280", "#9CA3AF", "#374151", "#111827", "#D1D5DB", "#E5E7EB"],
 };
