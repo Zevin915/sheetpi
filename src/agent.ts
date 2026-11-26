@@ -99,12 +99,16 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "screenshot",
-      description: "截取当前表格视口或指定图表，返回图片供你检查样式、颜色、对齐、遮挡。只能截到当前工作表、当前屏幕范围内的内容：截不到不等于不存在（图是否存在以 chart-list 为准）。target=chart 可带 id 只截这一张；当前页面没有可见图表时回退表格视口并说明。",
+      description: "截取当前表格视口或指定图表，返回图片供你检查样式、颜色、对齐、遮挡。只能截到当前工作表、当前屏幕范围内的内容：截不到不等于不存在（图是否存在以 chart-list 为准）。target=chart 可带 id 只截这一张；当前页面没有可见图表时回退表格视口并说明。zoom 可以指定缩放比例（0.4–2.5，放大看细节、缩小看布局，由你判断），或填 fit 缩到刚好装下已用区域；只影响这一次截图，截完恢复用户原来的缩放和滚动位置。",
       parameters: {
         type: "object",
         properties: {
           target: { type: "string", enum: ["viewport", "chart"] },
           id: { type: "string", description: "只截这一张图表（id 取自 chart-create 的返回或 chart-list）" },
+          zoom: {
+            description: "这次截图用的缩放：数字是比例（0.4–2.5）；fit 表示缩放到已用区域刚好放进屏幕（大表上字会很小，看不清就换成具体比例）",
+            anyOf: [{ type: "number" }, { type: "string", enum: ["fit"] }],
+          },
           purpose: { type: "string" },
         },
         required: [],

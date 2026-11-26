@@ -116,6 +116,7 @@ def launch_chrome(prefix, window_size="1440,900", extra_args=()):
         def __init__(self):
             self.ws = None
             self.mid = 0
+            self.on_event = None      # 可选：等待响应期间收到的事件（如弹出的对话框）交给它处理
             info = wait_debug_port(port, chrome)        # 等调试端口真正就绪（Chrome 冷启动有时要 3–4 秒；固定等 2 秒会偶发“连接被拒绝”）
             self.ws = create_connection(
                 next(t["webSocketDebuggerUrl"] for t in info if t["type"] == "page"), timeout=WS_TIMEOUT)
@@ -129,6 +130,8 @@ def launch_chrome(prefix, window_size="1440,900", extra_args=()):
                     if "error" in msg:
                         raise RuntimeError(f"{method}: {msg['error']}")
                     return msg["result"]
+                if self.on_event is not None and "method" in msg:
+                    self.on_event(msg)
 
         def ev(self, expr):
             r = self.send("Runtime.evaluate", {"expression": expr, "awaitPromise": True, "returnByValue": True})
@@ -191,14 +194,42 @@ def dispose(sess):
     shutil.rmtree(getattr(sess, "_profile", ""), ignore_errors=True)
 
 
-def run(all_probes, only=None):
+def failed_flags(results):
+    """结果里所有为假的布尔值 + 探针错误（以 _ 开头的键是原始数据，不计）。自检探针用它逐项数通过 / 失败。"""
+    bad, total = [], 0
+
+    def walk(x, path):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if str(k).startswith("_"):
+                    continue
+                walk(v, f"{path}.{k}" if path else k)
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                walk(v, f"{path}[{i}]")
+        elif x is True:
+            nonlocal total
+            total += 1
+        elif x is False:
+            bad.append(path)
+
+    for name, res in results.items():
+        if isinstance(res, dict) and "PROBE_ERROR" in res:
+            bad.append(f"{name}: PROBE_ERROR {str(res['PROBE_ERROR'])[:160]}")
+        else:
+            walk(res, name)
+    return bad, total
+
+
+def run(all_probes, only=None, window_size="1440,900"):
+    """window_size 给需要更大画面的探针用（例如要拖动屏幕下方的图表）。"""
     script = Path(sys.argv[0]).stem
     out_dir = Path(os.environ.get("PROBE_OUT") or WORK / "out" / script)
     out_dir.mkdir(parents=True, exist_ok=True)
     only = only or [x for x in os.environ.get("PROBE_ONLY", "").split(",") if x] or sys.argv[1:]
 
     input_b64 = WORK / "node" / "input.b64"       # 由 node/mk-input.ts 生成；没有则跳过依赖它的探针
-    chrome, sess = launch_chrome(prefix=script)
+    chrome, sess = launch_chrome(prefix=script, window_size=window_size)
     results = {}
     try:
         if not sess.open_app():

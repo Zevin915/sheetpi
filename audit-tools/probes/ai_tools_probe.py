@@ -26,7 +26,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from harness import probe, PROBES, run  # noqa: E402
+from harness import probe, PROBES, run, failed_flags  # noqa: E402
 
 TRY = "const tryIt = (p) => Promise.resolve().then(() => p()).then((r) => ({ ok: true, r }), (e) => ({ ok: false, e: String(e?.message ?? e) }));"
 
@@ -312,33 +312,6 @@ return {
   _raw: { w1, w2: w2.range, w4: w4.ok ? w4.r : w4.e, r1, selBefore, selAfter, r4: r4.ok ? r4.r : r4.e, r5: r5.ok ? r5.r : r5.e, c1: c1.ok ? c1.r : c1.e, c2: c2.ok ? c2.r : c2.e, c3: c3.anchor },
 };
 """
-
-
-def failed_flags(results):
-    """结果里所有为假的布尔值 + 探针错误（以 _ 开头的键是原始数据，不计）。"""
-    bad, total = [], 0
-
-    def walk(x, path):
-        if isinstance(x, dict):
-            for k, v in x.items():
-                if str(k).startswith("_"):
-                    continue
-                walk(v, f"{path}.{k}" if path else k)
-        elif isinstance(x, list):
-            for i, v in enumerate(x):
-                walk(v, f"{path}[{i}]")
-        elif x is True:
-            nonlocal total
-            total += 1
-        elif x is False:
-            bad.append(path)
-
-    for name, res in results.items():
-        if isinstance(res, dict) and "PROBE_ERROR" in res:
-            bad.append(f"{name}: PROBE_ERROR {str(res['PROBE_ERROR'])[:160]}")
-        else:
-            walk(res, name)
-    return bad, total
 
 
 if __name__ == "__main__":

@@ -65,6 +65,9 @@ export interface ChartAnchor {
   width?: number; height?: number;
   /** AI 建图时放在数据的右侧还是下方（右侧剩下的列放不下时放下方）；界面建的图没有这一项 */
   placement?: "right" | "below";
+  /** 拖动对齐后留在格子里的像素偏移（自动吸附到别的图表的边 / 中线时用）；保存到 xlsx 时写进 colOff / rowOff */
+  offX?: number;
+  offY?: number;
 }
 export interface ChartRange {
   startRow: number; startCol: number; endRow: number; endCol: number;
@@ -315,7 +318,8 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
             id: `${sd.id}-chart${ci++}`,
             sheetId: sd.id,
             sheetName: sp.name,
-            anchor: { col, row, colOff, rowOff, toCol, toRow, width, height },
+            // offX / offY：格内的像素偏移（EMU 换算成像素）。SheetX 自己存的文件用它保留拖动对齐的位置
+            anchor: { col, row, colOff, rowOff, toCol, toRow, width, height, offX: Math.round(colOff / 9525), offY: Math.round(rowOff / 9525) },
             rawPath: chart.path,
             source: "imported",
           });
@@ -538,8 +542,11 @@ function num(v: any): number | null {
   return null;
 }
 
-/** 从当前选区创建一个图表模型（柱/条/折线/饼/圆环/组合） */
-function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][]): ChartSeriesModel[] {
+/**
+ * 按分类合并系列。func 省略时保持原来的规则：数值列求和、纯文本列按非空计数；
+ * 指定了 avg / min / max 时按它算（文本列没有可算的数，仍按计数）。
+ */
+function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func?: ChartAggregateFunc): ChartSeriesModel[] {
   if (!series.length) return series;
   const cats = series[0].categories;
   const map = new Map<string, number>();
@@ -551,14 +558,18 @@ function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][]): ChartSer
   }
   const outCats = order.map((x) => x.label);
   return series.map((s, si) => {
-    // 数值列自动求和；纯文本/分类列无法求和，自动按非空计数
-    const func: ChartAggregateFunc = rawCols[si]?.some((v) => num(v) != null) ? "sum" : "count";
+    // 数值列默认求和；纯文本/分类列没有可算的数，按非空计数
+    const hasNumbers = rawCols[si]?.some((v) => num(v) != null);
+    const f: ChartAggregateFunc = hasNumbers ? (func && func !== "count" ? func : "sum") : "count";
     const buckets: any[][] = order.map(() => []);
     for (let i = 0; i < cats.length; i++) buckets[map.get(String(cats[i] ?? "（空白）"))!].push(rawCols[si]?.[i]);
     const vals = buckets.map((bucket) => {
-      if (func === "count") return bucket.filter((v) => v !== null && v !== undefined && String(v).trim() !== "").length;
+      if (f === "count") return bucket.filter((v) => v !== null && v !== undefined && String(v).trim() !== "").length;
       const nums = bucket.map(num).filter((n): n is number => n != null);
       if (!nums.length) return null;
+      if (f === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
+      if (f === "min") return Math.min(...nums);
+      if (f === "max") return Math.max(...nums);
       return nums.reduce((a, b) => a + b, 0);
     });
     return { ...s, categories: outCats, values: vals };
@@ -639,7 +650,7 @@ export function buildChartModel(
     };
   });
   if (opts.aggregate === true && catRel !== null) {
-    const agg = aggregateSeries(series, rawCols);
+    const agg = aggregateSeries(series, rawCols, opts.aggregateFunc);
     series.splice(0, series.length, ...agg);
   }
   if ((opts.kind === "pie" || opts.kind === "doughnut") && series.length > 1) series.length = 1;

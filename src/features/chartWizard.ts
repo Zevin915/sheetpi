@@ -1,4 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
+import { chartRect, findFreeSpot } from "../chartLayout";
 import { getAPI } from "../univer";
 import { CHART_PALETTES } from "../chartView";
 import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues, type ChartStyle, type ChartValueFormat } from "../charts";
@@ -107,95 +108,52 @@ export type ChartWizardCtx = {
   summaryColEstimate: number;
 };
 
-  /** 新图表的锚点：先放数据区右侧；不压这张表上任何有内容的格子（图浮在单元格上面，压住了就看不见），
-   *  也不压同一张表上已有的图表（含用户拖过的位置）。同一列被占就往下排，下方排不开再往右挪一列。
-   *  避免连续建图时后一张盖住前一张，也避免盖住数据区右边的别处数据。 */
+  /** 新图表的锚点：先放数据区右侧；不压这张表上已有的图表，也不压有内容的格子。
+   *  已有图表的大小用和渲染同一个函数算（chartLayout.chartRect）——导入的图是“从哪格到哪格”，大小和它自带的 width 不是一回事，
+   *  以前避让按 width 算，新图会压在导入的图上（实测重叠 616×168 像素） */
 export function placeChartAnchorWith(ctx: ChartWizardCtx, sheet: any, base: { col: number; row: number }, width: number, height: number) {
   const { activeKeyRef, chartsRef } = ctx;
-
     const sid = String(sheet?.getSheetId?.() ?? "");
-    const spanRows = (startRow: number, h: number) => {
-      let rows = 1, acc = 0;
-      while (acc < h && rows < 500) {
-        try { acc += Number(sheet.getRowHeight(startRow + rows - 1) ?? 24); } catch { acc += 24; }
-        rows++;
-      }
-      return Math.max(1, rows - 1);
+    const sizeOf = (kind: "row" | "col", i: number) => {
+      try { return Number(kind === "row" ? sheet.getRowHeight(i) ?? 24 : sheet.getColumnWidth(i) ?? 88); } catch { return kind === "row" ? 24 : 88; }
     };
-    const spanCols = (startCol: number, w: number) => {
-      let cols = 1, acc = 0;
-      while (acc < w && cols < 200) {
-        try { acc += Number(sheet.getColumnWidth(startCol + cols - 1) ?? 88); } catch { acc += 88; }
-        cols++;
-      }
-      return Math.max(1, cols - 1);
-    };
-    // 这块矩形里有没有有内容的格子（只读这一小块，大表也不慢）
-    const occupied = (c0: number, r0: number, c1: number, r1: number) => {
+    const charts = (chartsRef.current[activeKeyRef.current] ?? [])
+      .filter((c: any) => !c?.sheetId || c.sheetId === sid)
+      .map((c: any) => c?.anchor)
+      .filter((a: any) => a && Number.isFinite(Number(a.col)) && Number.isFinite(Number(a.row)))
+      .map((a: any) => chartRect({ ...a, col: Math.max(0, Number(a.col)), row: Math.max(0, Number(a.row)) }, sizeOf));
+    // 这块行列范围里有没有有内容的格子（只读这一小块，大表也不慢）
+    const filledRect = (row: number, col: number, rows: number, cols: number) => {
       try {
-        const vals = sheet.getRange(r0, c0, r1 - r0 + 1, c1 - c0 + 1).getValues?.() ?? [];
-        for (const row of vals) for (const cell of row ?? []) {
+        const vals = sheet.getRange(row, col, rows, cols).getValues?.() ?? [];
+        for (const r of vals) for (const cell of r ?? []) {
           const raw = cell && typeof cell === "object" ? cell.v : cell;
           if (raw !== null && raw !== undefined && raw !== "") return true;
         }
       } catch { /* 读不到就当空的 */ }
       return false;
     };
-    const rects = (chartsRef.current[activeKeyRef.current] ?? [])
-      .filter((c: any) => !c?.sheetId || c.sheetId === sid)
-      .map((c: any) => {
-        const a = c?.anchor;
-        if (!a || !Number.isFinite(Number(a.col)) || !Number.isFinite(Number(a.row))) return null;
-        const c0 = Math.max(0, Number(a.col)), r0 = Math.max(0, Number(a.row));
-        const w = Math.max(120, Number(a.width ?? 420)), h = Math.max(80, Number(a.height ?? 260));
-        return { c0, r0, c1: c0 + spanCols(c0, w) - 1, r1: r0 + spanRows(r0, h) - 1 };
-      })
-      .filter(Boolean) as { c0: number; r0: number; c1: number; r1: number }[];
-    const hitOf = (c0: number, r0: number, c1: number, r1: number) =>
-      rects.find((r) => c0 <= r.c1 && r.c0 <= c1 && r0 <= r.r1 && r.r0 <= r1) ?? null;
-    let col = Math.max(0, base.col), row = Math.max(0, base.row);
-    const maxBottom = Math.max(row + 400, Number(sheet?.getLastRow?.() ?? 0) + 50);
-    for (let i = 0; i < 400; i++) {
-      const c1 = col + spanCols(col, width) - 1;
-      const r1 = row + spanRows(row, height) - 1;
-      const hit = hitOf(col, row, c1, r1);
-      if (hit) {
-        const below = hit.r1 + 1;
-        if (below + spanRows(below, height) - 1 <= maxBottom) { row = Math.max(row, below); continue; }
-        col = Math.max(col, hit.c1 + 1); // 下方放不下：往右挪
-        row = Math.max(0, base.row);
-        continue;
-      }
-      if (occupied(col, row, c1, r1)) {
-        // 这块有数据。两个候选位置：往下（这一列下方的空档）、往右（越过图所占那几行里的数据）；取离原位近的
-        const hRows = r1 - row + 1;
-        let below: number | null = null;
-        for (let r = row + hRows; r + hRows - 1 <= maxBottom; r += hRows) {
-          const rr1 = r + spanRows(r, height) - 1;
-          if (!hitOf(col, r, c1, rr1) && !occupied(col, r, c1, rr1)) { below = r; break; }
-        }
-        let right: number | null = null;
-        // 从紧挨着的下一列开始找（不是从图的右边缘之外）：右边只有一小块数据时，图落在它旁边，而不是掉到下面很远
-        for (let cc = col + 1; cc < col + 200; cc++) {
-          const cc1 = cc + spanCols(cc, width) - 1;
-          if (!hitOf(cc, row, cc1, r1) && !occupied(cc, row, cc1, r1)) { right = cc; break; }
-        }
-        const dBelow = below === null ? Infinity : (below - row) * 24;
-        const dRight = right === null ? Infinity : (right - col) * 88;
-        if (dBelow === Infinity && dRight === Infinity) break;
-        if (dRight <= dBelow) { col = right as number; row = Math.max(0, base.row); continue; }
-        row = below as number;
-        continue;
-      }
-      return { col, row, width, height };
-    }
-    return { col, row, width, height };
+    const spot = findFreeSpot({
+      col: base.col, row: base.row, width, height, sizeOf, charts, filledRect,
+      maxBottomRow: Math.max(base.row + 400, Number(sheet?.getLastRow?.() ?? 0) + 50),
+    });
+    return { col: spot.col, row: spot.row, width, height };
   }
 
-  /** 图表任务：直接构建图表模型并加入当前工作簿（不经过 UI 弹窗） */
-export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
-  const { activeKey, chartsRef, markUserEdited, placeChartAnchor, setChartVersion } = ctx;
+  const AGG_FUNCS = ["sum", "count", "avg", "min", "max"];
 
+/** 配色：名字和颜色表一起写。渲染用的是颜色表（chartView 只看 style.colors），
+ *  以前 AI 这条路只写了名字，模型设了配色却看不出变化 */
+export function applyPalette(style: any, name: any) {
+  const key = String(name ?? "").trim().toLowerCase();
+  if (!CHART_PALETTES[key]) throw new Error(`配色「${name}」不存在，可选：${Object.keys(CHART_PALETTES).join(" | ")}（默认 office）`);
+  style.palette = key;
+  style.colors = [...CHART_PALETTES[key]];
+  return key;
+}
+
+/** 按 AI 给的参数构建图表模型（建新图和原地更新共用）：只负责“画什么”，不摆放、不入列表 */
+function buildAiChartModel(params: any) {
     const wb = (getAPI() as any).getActiveWorkbook();
     if (!wb) throw new Error("没有打开的工作簿");
     const sheet = params.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
@@ -284,6 +242,12 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       if (!rels.length) throw new Error(`指定的数值列就是分类列（${categoryCol !== undefined ? colLetters[categoryCol] : "?"}）：请另选一列，或省略 valueCols 自动选数值列`);
       valueCols = rels;
     }
+    // aggregate 可以是 true / false，也可以直接给聚合方式（sum|count|avg|min|max）。
+    // 以前只认 true：模型照着参数名写 "avg" 会被悄悄当成“不聚合”
+    const aggText = typeof params.aggregate === "string" ? params.aggregate.trim().toLowerCase() : "";
+    const isAgg = (x: any) => AGG_FUNCS.includes(String(x ?? "").trim().toLowerCase());
+    const aggregateOn = params.aggregate === true || ["true", "yes", "on"].includes(aggText) || isAgg(aggText);
+    const aggregateFunc = isAgg(params.aggregateFunc) ? String(params.aggregateFunc).trim().toLowerCase() : (isAgg(aggText) ? aggText : "sum");
     const model = buildChartModel(sheet, {
       kind: kind as any,
       grouping,
@@ -293,16 +257,25 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       range: rg,
       categoryCol,
       valueCols,
-      aggregate: params.aggregate ?? "sum",
+      aggregate: aggregateOn,
+      aggregateFunc: aggregateFunc as any,
       secondaryAxis: !!params.secondaryAxis,
     } as any);
     if (!model) throw new Error(`没有可用的数值系列：当前区域有 ${availableCols()}${headerHint()}；可以指定 valueCols（列名/列字母/序号），或省略让它自动选数值列`);
-    model.style = {
-      palette: String(params.palette || "office"),
+    // 区域里一个数都没有时不建图：以前会建出一张只有坐标轴的空图（系列叫“系列1”，值全是空），模型接着就去“修”这张图
+    const hasNumber = model.series.some((sr: any) => (sr?.values ?? []).some((v: any) => typeof v === "number" && Number.isFinite(v)));
+    if (!hasNumber) {
+      const rangeText = params.range ? String(params.range) : "工作表的数据区";
+      const firstRow = (table[0] ?? []).map((h: any) => String(cellRaw(h) ?? "").trim());
+      throw new Error(`区域 ${rangeText} 里没有可画的数值${firstRow.some((t: string) => t !== "") ? `（第一行是「${firstRow.join(" | ")}」）` : "（是空的）"}。用 task(describe_sheet) 看表的结构，或用 read-range 确认数据实际在哪几行几列`);
+    }
+    const style: any = {
       legend: (params.legend as any) ?? "right",
       dataLabels: !!params.dataLabels,
       subtitle: params.subtitle ? String(params.subtitle) : undefined,
     };
+    applyPalette(style, params.palette || "office");
+    model.style = style;
     if (params.smooth || params.dashed || params.area) {
       for (const s of model.series) {
         if (params.smooth) s.smooth = true;
@@ -311,6 +284,13 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       }
     }
     if (params.secondaryAxis) model.secondaryAxis = true;
+    return { model, requestedKind, rg, sheet };
+  }
+
+  /** 图表任务：建新图并加入当前工作簿（不经过 UI 弹窗）。摆放避让见 placeChartAnchorWith */
+export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
+  const { activeKey, chartsRef, markUserEdited, placeChartAnchor, setChartVersion } = ctx;
+    const { model, requestedKind, rg, sheet } = buildAiChartModel(params);
     model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
     model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
     // 图的大小（和界面里新建的图一致）
@@ -347,6 +327,100 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       height: model.anchor.height,
       placement: model.anchor.placement ?? "right",   // right=数据区右侧；below=右侧放不下，放数据区下方
     };
+  }
+
+/** 改动图表“画什么”的参数（给了其中任何一个就按新参数重画） */
+const STRUCTURAL_KEYS = ["kind", "range", "categoryCol", "valueCols", "stack", "horizontal", "smooth", "dashed", "area", "secondaryAxis", "aggregate", "grouping"];
+
+  /**
+   * AI 原地修改图表：类型、数据范围、系列、堆叠、平滑这些都能改，位置和 id 不变。
+   * 以前这个任务只能改标题 / 图例 / 配色，模型想改类型或数据只能删除重建（删除还不可撤销、要确认）。
+   * 没给的项沿用原图的设置：只改类型时，原来的堆叠 / 平滑 / 配色都还在。
+   */
+export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
+  const { activeKey, chartsRef, markUserEdited, setChartVersion } = ctx;
+  const list = chartsRef.current[activeKey] ?? [];
+  const id = String(params?.id ?? "");
+  const old = id ? list.find((c: any) => c.id === id) : list[list.length - 1];
+  if (!old) throw new Error(id ? `找不到图表「${id}」` : "当前没有图表");
+  const p = params ?? {};
+  const given = Object.keys(p).filter((k) => k !== "id" && p[k] !== undefined && p[k] !== null && p[k] !== "");
+  // 外观：给了哪项改哪项，其余沿用
+  const style = { ...(old.style ?? {}) };
+  if (p.palette) applyPalette(style, p.palette);
+  if (p.legend) style.legend = String(p.legend);
+  if (typeof p.dataLabels === "boolean") style.dataLabels = p.dataLabels;
+  if (p.subtitle) style.subtitle = String(p.subtitle);
+  let next: any;
+  let built: ReturnType<typeof buildAiChartModel> | null = null;
+  if (given.some((k) => STRUCTURAL_KEYS.includes(k))) {
+    // 按新参数重画；没给的项从原图带过去
+    const r = old.range ?? {};
+    const a1 = Number.isFinite(Number(r.startRow)) && Number.isFinite(Number(r.endRow)) && Number.isFinite(Number(r.startCol)) && Number.isFinite(Number(r.endCol))
+      ? `${colLetter(Number(r.startCol))}${Number(r.startRow) + 1}:${colLetter(Number(r.endCol))}${Number(r.endRow) + 1}` : undefined;
+    const series: any[] = Array.isArray(old.series) ? old.series : [];
+    // 没换范围时，分类列 / 数值列沿用原图的（相对范围起点的列号）；换了范围就按新范围自动选
+    const keepCols = !!a1 && !given.includes("range");
+    const startCol = Number(r.startCol);
+    const relCols = (cols: any[] | undefined) => (Array.isArray(cols) ? cols.map((c) => Number(c) - startCol).filter((c) => c >= 0 && c <= Number(r.endCol) - startCol) : []);
+    const targetKind = ["bar", "line", "area", "pie", "doughnut", "scatter", "combo", "heatmap", "bubble"].includes(String(p.kind)) ? String(p.kind) : old.kind;
+    // 堆叠：这次给了 stack 就听这次的；没给就沿用（饼图 / 环形图没有堆叠，改成这两种时不带过去）。
+    // 注意 grouping 和 stack 是同一件事的两种说法：给了 stack 就不要再把旧的 grouping 传下去（探针实测：stack:false 被旧的 stacked 压了回去）
+    const pieLike = targetKind === "pie" || targetKind === "doughnut";     // 这两种图没有堆叠
+    const merged: any = {
+      kind: old.kind, range: a1, stack: !pieLike && old.grouping === "stacked",
+      horizontal: !!old.horizontal,
+      smooth: series.some((x) => x?.smooth), dashed: series.some((x) => x?.dashed), area: series.some((x) => x?.area),
+      secondaryAxis: !!old.secondaryAxis, aggregate: !!old.aggregate,
+      sheet: old.sourceSheetName ?? old.sheetName,
+    };
+    if (!pieLike && old.grouping !== "stacked") merged.grouping = old.grouping;             // 百分比堆叠、标准线图等原样沿用
+    if (old.aggregate && old.aggregateFunc) merged.aggregateFunc = old.aggregateFunc;       // 聚合方式沿用（这次给了 aggregate 就以这次的为准）
+    if (keepCols && r.categoriesCol != null) merged.categoryCol = Number(r.categoriesCol) - startCol;
+    if (keepCols && Array.isArray(r.valueCols) && r.valueCols.length) merged.valueCols = relCols(r.valueCols);
+    for (const k of given) merged[k] = p[k];
+    if (!given.includes("grouping") && (given.includes("stack") || pieLike)) delete merged.grouping;
+    if (given.includes("aggregate") && !given.includes("aggregateFunc")) delete merged.aggregateFunc;
+    built = buildAiChartModel(merged);
+    next = {
+      ...old,
+      title: p.title ? String(p.title) : old.title,
+      kind: built.model.kind, horizontal: built.model.horizontal, grouping: built.model.grouping,
+      series: built.model.series, range: built.model.range, secondaryAxis: built.model.secondaryAxis,
+      aggregate: built.model.aggregate, aggregateFunc: built.model.aggregateFunc,
+      sourceSheetName: built.model.sourceSheetName, sourceSheetId: built.model.sourceSheetId ?? old.sourceSheetId,
+      style,
+      edited: old.source === "imported" ? true : old.edited,
+    };
+  } else {
+    next = { ...old, style, ...(p.title ? { title: String(p.title) } : {}), edited: old.source === "imported" ? true : old.edited };
+  }
+  chartsRef.current[activeKey] = list.map((c) => (c.id === old.id ? next : c));
+  setChartVersion((v) => v + 1);
+  markUserEdited();
+  const a = next.anchor ?? {};
+  const nr = next.range ?? {};
+  const st = next.style ?? {};
+  return {
+    id: next.id,
+    title: next.title,
+    kind: p.kind && built ? built.requestedKind : next.kind,
+    // 改完之后的实际状态（模型据此核对，不必靠截图）
+    state: {
+      series: (next.series ?? []).map((x: any) => x?.name),
+      stacked: next.grouping === "stacked", horizontal: !!next.horizontal, secondaryAxis: !!next.secondaryAxis,
+      aggregate: next.aggregate ? next.aggregateFunc ?? "sum" : "off",
+      style: { palette: st.palette, legend: st.legend, dataLabels: !!st.dataLabels, subtitle: st.subtitle ?? "" },
+      seriesStyle: { smooth: (next.series ?? []).some((x: any) => x?.smooth), dashed: (next.series ?? []).some((x: any) => x?.dashed), area: (next.series ?? []).some((x: any) => x?.area) },
+    },
+    sheet: next.sheetName,
+    range: Number.isFinite(Number(nr.startRow)) ? `${colLetter(Number(nr.startCol))}${Number(nr.startRow) + 1}:${colLetter(Number(nr.endCol))}${Number(nr.endRow) + 1}` : null,
+    anchor: Number.isFinite(Number(a.col)) ? `${colLetter(Number(a.col))}${Number(a.row) + 1}` : null,
+    anchorRow: Number.isFinite(Number(a.row)) ? Number(a.row) : 0,   // 0 基，给“切表 + 滚动到图”用
+    anchorCol: Number.isFinite(Number(a.col)) ? Number(a.col) : 0,
+    changed: given,
+    hint: "已原地更新：位置和 id 不变，没有删除重建。还要改就用同一个 id 继续调 task(chart-update)。",
+  };
 }
 
 export function readChartFieldsWith(ctx: ChartWizardCtx, text: string, sourceName?: string, autoSelect = true) {

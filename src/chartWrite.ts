@@ -198,7 +198,10 @@ export function buildChartAnchor(model: ChartModel, rid: string, id: number, pre
   const p = prefix;
   const cx = Math.round((model.anchor.width ?? 480) * 9525);
   const cy = Math.round((model.anchor.height ?? 300) * 9525);
-  return `<${p}oneCellAnchor><${p}from><${p}col>${model.anchor.col}</${p}col><${p}colOff>0</${p}colOff><${p}row>${model.anchor.row}</${p}row><${p}rowOff>0</${p}rowOff></${p}from>` +
+  // 格内的偏移（拖动对齐留下的）写进 colOff / rowOff，单位 EMU
+  const colOff = Math.round((model.anchor.offX ?? 0) * 9525);
+  const rowOff = Math.round((model.anchor.offY ?? 0) * 9525);
+  return `<${p}oneCellAnchor><${p}from><${p}col>${model.anchor.col}</${p}col><${p}colOff>${colOff}</${p}colOff><${p}row>${model.anchor.row}</${p}row><${p}rowOff>${rowOff}</${p}rowOff></${p}from>` +
     `<${p}ext cx="${cx}" cy="${cy}"/><${p}graphicFrame><${p}nvGraphicFramePr><${p}cNvPr id="${id}" name="Chart ${id}"/><${p}cNvGraphicFramePr/></${p}nvGraphicFramePr><${p}xfrm/>` +
     `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></${p}graphicFrame><${p}clientData/></${p}oneCellAnchor>`;
 }
@@ -231,6 +234,9 @@ export function patchDrawingAnchors(xml: string, relsXml: string, models: ChartM
       const dCol = model.anchor.col - oldCol, dRow = model.anchor.row - oldRow;
       let b = block.replace(/(<(?:[a-z]+:)?from>[\s\S]*?<(?:[a-z]+:)?col>)(\d+)(<\/(?:[a-z]+:)?col>)/, `$1${model.anchor.col}$3`);
       b = b.replace(/(<(?:[a-z]+:)?from>[\s\S]*?<(?:[a-z]+:)?row>)(\d+)(<\/(?:[a-z]+:)?row>)/, `$1${model.anchor.row}$3`);
+      // 拖动对齐留下的格内偏移（像素换回 EMU）
+      if (model.anchor.offX != null) b = b.replace(/(<(?:[a-z]+:)?from>[\s\S]*?<(?:[a-z]+:)?colOff>)(\d+)(<\/(?:[a-z]+:)?colOff>)/, `$1${Math.round(model.anchor.offX * 9525)}$3`);
+      if (model.anchor.offY != null) b = b.replace(/(<(?:[a-z]+:)?from>[\s\S]*?<(?:[a-z]+:)?rowOff>)(\d+)(<\/(?:[a-z]+:)?rowOff>)/, `$1${Math.round(model.anchor.offY * 9525)}$3`);
       const to = b.match(/<(?:[a-z]+:)?to>([\s\S]*?)<\/(?:[a-z]+:)?to>/)?.[1];
       if (to) {
         const toCol = Number(to.match(/<(?:[a-z]+:)?col>(\d+)<\/(?:[a-z]+:)?col>/)?.[1] ?? 0);

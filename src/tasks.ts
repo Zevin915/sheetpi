@@ -23,7 +23,7 @@ export const TASKS: TaskDef[] = [
   { id: "switch-workbook", label: "切换工作簿", description: "切换到已打开的工作簿标签。", params: "name 必填", examples: ["切到 test.xlsx"], risk: "read" },
   { id: "read-range", label: "读取区域", description: "读取一小块区域里的值和公式（只读），用来核对写入结果或看某几个格子。一次最多 5000 格；大表的统计用 describe / sql-query，不要用它整表读。", params: "range 必填（A1 写法，如 E1:E5、A1:C13）sheet?", examples: ["看下 E1:E5 里是什么", "核对刚写入的 A1:C3"], risk: "read" },
   { id: "formula-evaluate", label: "公式验证", description: "在空白格临时计算公式并返回结果（用完清除），用于核对统计。", params: "formula 必填（以 = 开头）sheet?", examples: ["核对金额合计 =SUM(E2:E100)"], risk: "read" },
-  { id: "screenshot", label: "截图检查", description: "截取表格视口或指定图表，返回图片供检查样式/颜色/遮挡。只能截到当前表、当前屏幕范围内的内容：截不到 ≠ 不存在。", params: "target=viewport|chart id?（只截这张图，id 取自 chart-list）", examples: ["看下表头颜色"], risk: "read" },
+  { id: "screenshot", label: "截图检查", description: "截取表格视口或指定图表，返回图片供检查样式/颜色/遮挡。只能截到当前表、当前屏幕范围内的内容：截不到 ≠ 不存在。zoom 由你判断：给比例（0.4–2.5，放大看细节、缩小看整体布局）或 fit（刚好装下已用区域；大表上字会很小）。只影响这一次截图，截完恢复用户原来的缩放和滚动。", params: "target=viewport|chart id?（只截这张图，id 取自 chart-list）zoom?（比例或 fit）", examples: ["看下表头颜色", "缩小一点看整体布局"], risk: "read" },
   { id: "layout-check", label: "版面自检", description: "只读检查文字放不放得下：列出被裁的行（行高不够）和被截的列（没开自动换行、右边有内容挡住），并给出修法。写入长文本、设过行高列宽之后、交付前调一次。", params: "sheet? range?（省略=已用区域；支持 17:17、B:B、A1:C40）", examples: ["检查有没有文字被裁", "交付前自检"], risk: "read" },
 
   // 写
@@ -47,7 +47,7 @@ export const TASKS: TaskDef[] = [
   { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },
   { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
 
-  { id: "chart-create", label: "创建图表", description: "按选区创建图表：kind=bar|line|area|pie|doughnut|scatter|combo|heatmap|bubble；可加 smooth 平滑、dashed 虚线、area 面积、stack 堆叠、secondaryAxis 双轴、dataLabels 数据标签、legend 图例位置、palette 配色。建完会自动切到图所在的表、滚到图的位置（图会避开表上的数据）。图是否存在以返回值和 chart-list 为准，不要用视口截图判断。", params: "range 必填；kind；title/subtitle；categoryCol；valueCols；aggregate；smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette；sheet?", examples: ["用 A/B 列画平滑虚线预测图（双轴）"], risk: "write" },
+  { id: "chart-create", label: "创建图表", description: "按选区创建图表：kind=bar|line|area|pie|doughnut|scatter|combo|heatmap|bubble；可加 smooth 平滑、dashed 虚线、area 面积、stack 堆叠、secondaryAxis 双轴、dataLabels 数据标签、legend 图例位置（top|bottom|right|leftTop|rightTop|none）、palette 配色（office|warm|cool|mono）。建完会自动切到图所在的表、滚到图的位置（图会避开表上的数据）。图是否存在以返回值和 chart-list 为准，不要用视口截图判断。", params: "range 必填；kind；title/subtitle；categoryCol；valueCols；aggregate（true 或 sum|count|avg|min|max）；smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette；sheet?", examples: ["用 A/B 列画平滑虚线预测图（双轴）"], risk: "write" },
   { id: "scroll-to", label: "滚动到区域", description: "把表格视野滚动到指定区域/单元格（不改数据），让用户直接看到结果。", params: "range 必填（如 A1:H20）sheet?", examples: ["带我看 A1:H20", "定位到总计行"], risk: "read" },
   { id: "animate-create", label: "创建动画", description: "在工作表上创建参数化动画浮层（不写代码）：kind=sine（正弦曲线，params A/omega/speed）、ellipse（椭圆，a/b/rotate）、orbit（天体轨道，bodies:[{r,speed}]）。用于演示函数与天体运行。", params: "kind=sine|ellipse|orbit title? params? col? row? width? height?", examples: ["演示正弦函数", "演示天体运行"], risk: "write" },
   { id: "page-create", label: "创建页面", description: "创建一个 HTML 页面（与表格并列，iframe 沙箱渲染）。html 必须自包含（内联 CSS/JS，不联网），可写 canvas/requestAnimationFrame；适合任意动画、演示、交互报告。", params: "title html", examples: ["做一个太阳系演示页"], risk: "write" },
@@ -65,8 +65,8 @@ export const TASKS: TaskDef[] = [
   { id: "view", label: "视图设置", description: "缩放/主题/极简/网格线：action=zoom（ratio 0.4–2.5）、theme（light|dark）、minimal（true|false）、gridlines（on:true|false）。", params: "action=zoom|theme|minimal|gridlines ratio? theme? minimal? on?", examples: ["放大到 150%"], risk: "write" },
   { id: "conditional-format", label: "条件格式", description: "给数值区域上色阶：action=highRed（越大越红）、highGreen（越小越红）、clear（清除底色）。", params: "action=highRed|highGreen|clear range? sheet?", examples: ["金额列越大越红"], risk: "write" },
   { id: "toc-create", label: "生成目录", description: "生成“目录”工作表：列出所有工作表、数据行列、可见状态，点击“打开”跳转；目录放在最前。", params: "无", examples: ["生成工作表目录"], risk: "write" },
-  { id: "chart-update", label: "更新图表", description: "修改图表标题/图例位置/数据标签/配色/副标题（不重建图表）。", params: "id? title? legend? dataLabels? palette? subtitle?", examples: ["把图表标题改成月度趋势"], risk: "write" },
-  { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
+  { id: "chart-update", label: "更新图表", description: "原地修改图表，位置和 id 不变，不删除重建。能改：类型 kind、数据范围 range、分类列 categoryCol、数值列 valueCols、堆叠 stack、横向 horizontal、平滑 smooth、虚线 dashed、面积 area、双轴 secondaryAxis、聚合 aggregate，以及标题 title / 副标题 subtitle / 图例 legend / 数据标签 dataLabels / 配色 palette。没给的项沿用原图的设置（只改类型时，原来的堆叠、平滑、配色都还在）。改图表一律先用它。", params: "id?（省略=最近创建的那张）kind? range? sheet? categoryCol? valueCols? stack? horizontal? smooth? dashed? area? secondaryAxis? aggregate? title? subtitle? legend? dataLabels? palette?", examples: ["把这张图改成折线图", "换成堆叠柱形图，标题改为月度趋势"], risk: "write" },
+  { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。只在用户明确要删掉这张图时用；要修改图表用 chart-update，不要删除重建。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
 
   // 危险
   { id: "delete-sheet", label: "删除工作表", description: "删除指定工作表（不可撤销）。", params: "name 必填", examples: ["删除临时表"], risk: "danger" },

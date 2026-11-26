@@ -55,7 +55,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       }
       case "switch-workbook": return runAgentTool("workbook_op", { action: "switch", name: p.name });
       case "formula-evaluate": return runAgentTool("formula_op", { action: "evaluate", formula: p.formula, sheet: p.sheet });
-      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", id: p.id, purpose: p.purpose });
+      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", id: p.id, zoom: p.zoom, purpose: p.purpose });
       case "layout-check": return runAgentTool("layout_check", { sheet: p.sheet, range: p.range });
       case "describe": return runAgentTool("data_op", { action: "describe", sheet: p.sheet, range: p.range });
       case "summary": return runAgentTool("summary_op", { ...p });

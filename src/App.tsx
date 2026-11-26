@@ -11,7 +11,7 @@ import {
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
-import { aiCreateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
+import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
 import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith, jumpToHitLightWith, jumpToHitWith, makeSearchSheetWith, nextHitIndexWith, readLiveCellWith, replaceAllHitsWith, replaceOneWith, runSearchWith, searchLinkJumpWith, snapshotCellOfWith, snapshotCellWriteWith, writeLiveReplacementWith, nextSearchWith, type SearchFeatureCtx } from "./features/searchFeature";
 import { agentContextInfoWith, applyCanvasTextToneWith, applyFormulaTextWith, applyPainterWith, beautifyHeaderWith, buildTocWith, clearColorScaleWith, colorScaleWith, describeSelectionWith, extractDateColumnWith, markDuplicatesWith, refreshFmtWith, savePagesNowWith, sheetMgrWith, shiftGroupsForMutationWith, updateUiPrefsWith, type OpsCtx } from "./features/ops";
@@ -33,7 +33,7 @@ import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
 import { IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
-import { forceUniverRepaint, viewportScrollDebug, getViewportScroll } from "./repaint";
+import { forceUniverRepaint, viewportScrollDebug, getViewportScroll, setViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
 import { CHART_PALETTES } from "./chartView";
 import type { ChartStyle, ChartValueFormat } from "./charts";
@@ -1839,6 +1839,7 @@ export default function App() {
     if (import.meta.env.DEV) {
       (window as any).__SHEETX__ = {
         api, getSnapshot, textToNumbers: () => runUndoGrouped(() => textToNumbers()), saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
+        setScroll: (x: number, y: number) => setViewportScroll(getAPI() as any, x, y),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
         charts: () => (chartsRef.current[activeKeyRef.current] ?? []).map((c: any) => ({ id: c.id, title: c.title })),
@@ -2876,54 +2877,6 @@ export default function App() {
     return Math.round((w * h) / (r.width * r.height) * 100);
   };
 
-  /** AI 建图后：切到图所在的表、让图完整落在可视范围内（已经完整可见就不动），并把“现在看得到多少”如实告诉模型。
-   *  以前既不切表也不滚动：图建在别的表上、或落在屏幕范围之外时，视口截图里没有它，
-   *  模型会以为没建成，于是删了重建、反复循环 */
-  const aiCreateChart = async (params: any) => {
-    const created = aiCreateChartWith(chartWizardCtx, params);
-    const wb = (getAPI() as any).getActiveWorkbook();
-    const sh = wb?.getSheetByName?.(created.sheet);
-    const wasActive = !!sh && String(activeSheetId()) === String(sh.getSheetId?.() ?? "");
-    if (sh && !wasActive) {
-      wb.setActiveSheet?.(sh);
-      await new Promise((r) => setTimeout(r, 250)); // 刚切过去时新表的可见范围还没更新，立刻判断会失真
-    }
-    // 等页面把图框画出来（通常一两帧）
-    for (let i = 0; i < 20 && chartVisiblePercent(created.id) === null; i++) await new Promise((r) => setTimeout(r, 50));
-    let visiblePercent = chartVisiblePercent(created.id);
-    // 图的位置在不在屏幕里（只用来告诉模型“有没有为你滚动过”；这时还没滚动）
-    const anchorWasVisible = (() => {
-      try {
-        const vr = sh?.getVisibleRange?.();
-        return !!vr && created.anchorCol >= vr.startColumn && created.anchorCol <= vr.endColumn
-          && created.anchorRow >= vr.startRow && created.anchorRow <= vr.endRow;
-      } catch { return false; }
-    })();
-    if (sh && (visiblePercent === null || visiblePercent < 95)) {
-      // 让整张图露出来：把图的左上角对齐到可视区域左上角（门面的 scrollToCell 就是对齐到左上角）。
-      // 只调一次：再调“右下角”会把图整个顶到屏幕外面。
-      // sheet.command.scroll-to-cell 等滚动命令在这个应用里没有生效（调了不报错也不动）
-      try { sh.scrollToCell?.(created.anchorRow, created.anchorCol, 0); } catch { /* 滚不动就如实报告可见占比 */ }
-      await new Promise((r) => setTimeout(r, 450)); // 图层跟随滚动有几帧的缓动
-      visiblePercent = chartVisiblePercent(created.id);
-    }
-    const fully = (visiblePercent ?? 0) >= 95;
-    return {
-      ...created,
-      placement: created.placement === "below" ? "below" : "right",
-      activeSheet: sh?.getSheetName?.() ?? created.sheet,
-      switchedToSheet: sh ? !wasActive : false,
-      scrolledIntoView: !anchorWasVisible,
-      visiblePercent,
-      visibleInViewport: fully,
-      rendered: visiblePercent !== null,
-      hint: fully
-        ? "图已创建，整张图都在当前可视范围内。它是否存在以本结果和 task(chart-list) 为准，不要用视口截图判断；要看图用 task(screenshot, target=chart)。"
-          + (created.placement === "below" ? "这张表右侧剩下的列放不下一张图，所以图放在了数据区下方。" : "")
-        : `图已创建，但受屏幕范围 / 这张表的列数所限，当前只露出 ${visiblePercent ?? 0}%：它是存在的（task(chart-list) 能查到）。要看整张图用 task(screenshot, target=chart, id=${created.id})，不要因此重建或删除。`,
-    };
-  };
-
   /** 滚动视野到区域/单元格（不改数据） */
   const aiScrollTo = async (params: any) => {
     const wb = (getAPI() as any).getActiveWorkbook();
@@ -2951,21 +2904,59 @@ export default function App() {
     };
   };
 
-  const aiUpdateChart = (params: any) => {
-    const list = chartsRef.current[activeKey] ?? [];
-    const id = String(params.id ?? "");
-    const hit = id ? list.find((c: any) => c.id === id) : list[list.length - 1];
-    if (!hit) throw new Error(id ? `找不到图表「${id}」` : "当前没有图表");
-    if (params.title) hit.title = String(params.title);
-    const style = { ...(hit.style ?? {}) };
-    if (params.legend) style.legend = String(params.legend);
-    if (params.palette) style.palette = String(params.palette);
-    if (typeof params.dataLabels === "boolean") style.dataLabels = params.dataLabels;
-    if (params.subtitle) style.subtitle = String(params.subtitle);
-    hit.style = style;
-    setChartVersion((v) => v + 1);
-    markUserEdited();
-    return { id: hit.id, title: hit.title, style };
+  /** AI 建图后：切到图所在的表、让图完整落在可视范围内，并把“现在看得到多少”如实告诉模型。
+   *  以前既不切表也不滚动：图建在别的表上、或落在屏幕范围之外时，视口截图里没有它，
+   *  模型会以为没建成，于是删了重建、反复循环 */
+  const aiCreateChart = async (params: any) => {
+    const created = aiCreateChartWith(chartWizardCtx, params);
+    const shown = await revealChart(created.id, created.sheet, created.anchorRow, created.anchorCol);
+    const fully = (shown.visiblePercent ?? 0) >= 95;
+    return {
+      ...created,
+      placement: created.placement === "below" ? "below" : "right",
+      ...shown,
+      visibleInViewport: fully,
+      rendered: shown.visiblePercent !== null,
+      hint: fully
+        ? "图已创建，整张图都在当前可视范围内。它是否存在以本结果和 task(chart-list) 为准，不要用视口截图判断；要看图用 task(screenshot, target=chart)。"
+          + (created.placement === "below" ? "这张表右侧剩下的列放不下一张图，所以图放在了数据区下方。" : "")
+        : `图已创建，但受屏幕范围 / 这张表的列数所限，当前只露出 ${shown.visiblePercent ?? 0}%：它是存在的（task(chart-list) 能查到）。要看整张图用 task(screenshot, target=chart, id=${created.id})，不要因此重建或删除。`,
+    };
+  };
+
+  /** AI 建完图 / 改完图后：切到图所在的表、让图完整落在可视范围内（已经完整可见就不动），并把“现在看得到多少”如实告诉模型 */
+  const revealChart = async (chartId: string, sheetName: string, anchorRow: number, anchorCol: number) => {
+    const wb = (getAPI() as any).getActiveWorkbook();
+    const sh = wb?.getSheetByName?.(sheetName);
+    const wasActive = !!sh && String(activeSheetId()) === String(sh.getSheetId?.() ?? "");
+    if (sh && !wasActive) {
+      wb.setActiveSheet?.(sh);
+      await new Promise((r) => setTimeout(r, 250)); // 刚切过去时新表的可见范围还没更新，立刻判断会失真
+    }
+    // 等页面把图框画出来（通常一两帧）
+    for (let i = 0; i < 20 && chartVisiblePercent(chartId) === null; i++) await new Promise((r) => setTimeout(r, 50));
+    let visiblePercent = chartVisiblePercent(chartId);
+    // 图的位置在不在屏幕里（只用来告诉模型“有没有为你滚动过”；这时还没滚动）
+    const anchorWasVisible = (() => {
+      try {
+        const vr = sh?.getVisibleRange?.();
+        return !!vr && anchorCol >= vr.startColumn && anchorCol <= vr.endColumn && anchorRow >= vr.startRow && anchorRow <= vr.endRow;
+      } catch { return false; }
+    })();
+    if (sh && (visiblePercent === null || visiblePercent < 95)) {
+      // 让整张图露出来：把图的左上角对齐到可视区域左上角（门面的 scrollToCell 就是对齐到左上角）。
+      // 只调一次：再调“右下角”会把图整个顶到屏幕外面。
+      // sheet.command.scroll-to-cell 等滚动命令在这个应用里没有生效（调了不报错也不动）
+      try { sh.scrollToCell?.(anchorRow, anchorCol, 0); } catch { /* 滚不动就如实报告可见占比 */ }
+      await new Promise((r) => setTimeout(r, 450)); // 图层跟随滚动有几帧的缓动
+      visiblePercent = chartVisiblePercent(chartId);
+    }
+    return { activeSheet: sh?.getSheetName?.() ?? sheetName, switchedToSheet: sh ? !wasActive : false, scrolledIntoView: !anchorWasVisible, visiblePercent };
+  };
+  const aiUpdateChart = async (params: any) => {
+    const updated = aiUpdateChartWith(chartWizardCtx, params);
+    const shown = await revealChart(updated.id, updated.sheet, updated.anchorRow, updated.anchorCol);
+    return { ...updated, ...shown, visibleInViewport: (shown.visiblePercent ?? 0) >= 95 };
   };
 
   /** 给模型看的图表清单：除了 id / 标题 / 类型，还带“在哪张表、锚在哪、现在是否在当前表且落在可视范围内、页面上画出来没有”。
@@ -3740,15 +3731,23 @@ export default function App() {
           }}
         />
         <ImageOverlay images={imagesRef.current[activeKey] ?? []} version={chartVersion} />
-        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} onEdit={openEditChart} onMove={(id, dc, dr) => {
+        <ChartOverlay charts={chartsRef.current[activeKey] ?? []} version={chartVersion} onEdit={openEditChart} onMove={(id, at) => {
           const list = chartsRef.current[activeKey] ?? [];
           const old = list.find((c) => c.id === id);
-          if (!old || (!dc && !dr)) return;
-          const col = Math.max(0, old.anchor.col + dc);
-          const row = Math.max(0, old.anchor.row + dr);
-          if (col === old.anchor.col && row === old.anchor.row) return;
+          if (!old) return;
+          // 拖动后记住格子 + 格内偏移：自动对齐到别的图表的边 / 中线时，位置是精确到像素的
+          const col = Math.max(0, at.col);
+          const row = Math.max(0, at.row);
+          const offX = at.offX ?? 0, offY = at.offY ?? 0;
+          if (col === old.anchor.col && row === old.anchor.row && offX === (old.anchor.offX ?? 0) && offY === (old.anchor.offY ?? 0)) return;
+          const anchor: any = { ...old.anchor, col, row, offX, offY };
+          // 导入的“从哪格到哪格”的图：挪动后改按大小记，不然大小会随起点变
+          if (at.size && (old.anchor.toCol != null || old.anchor.toRow != null)) {
+            anchor.width = at.size.width; anchor.height = at.size.height;
+            delete anchor.toCol; delete anchor.toRow;
+          }
           chartsRef.current[activeKey] = list.map((c) => c.id === id
-            ? { ...c, anchor: { ...c.anchor, col, row }, anchorMoved: true }
+            ? { ...c, anchor, anchorMoved: true }
             : c);
           setChartVersion((v) => v + 1);
           markUserEdited();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getAPI } from "./univer";
-import { getViewportScroll } from "./repaint";
+import { getSheetZoom, getViewportScroll } from "./repaint";
 
 const HEADER_W = 50;
 const HEADER_H = 24;
@@ -45,6 +45,9 @@ function baseLayout(img: any, sheet: any) {
 export function ImageOverlay({ images, version }: { images: any[]; version: number }) {
   const layerRef = useRef<HTMLDivElement>(null);
   const [, setSwitch] = useState(0);
+  // 工作表的缩放比例：图层整体按它缩放（以前不跟随缩放，缩放后图片的位置和大小就对不上格子）
+  const [zoom, setZoom] = useState(() => getSheetZoom());
+  const zoomRef = useRef(zoom);
 
   // 只处理切换 sheet 的重渲染；滚动不进入 React
   useEffect(() => {
@@ -68,6 +71,8 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
       const el = layerRef.current;
       if (el) {
         try {
+          const z = getSheetZoom();
+          if (z !== zoomRef.current) { zoomRef.current = z; setZoom(z); }
           const vp = getViewportScroll();
           if (vp) {
             if (cx == null || cy == null) { cx = vp.x; cy = vp.y; }
@@ -77,7 +82,8 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
               if (Math.abs(vp.x - cx) < 0.05) cx = vp.x;
               if (Math.abs(vp.y - cy) < 0.05) cy = vp.y;
             }
-            el.style.transform = `translate3d(${-cx}px,${-cy}px,0)`;
+            // 滚动值按 100% 的像素记：先按比例缩放整个图层，再减去（同样按比例缩过的）滚动
+            el.style.transform = `translate3d(${-cx * z}px,${-cy * z}px,0) scale(${z})`;
           }
         } catch { /* ignore */ }
       }
@@ -93,7 +99,7 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
   if (!sheet) return null;
   const sid = sheet.getSheetId?.();
   return (
-    <div className="image-layer" aria-label="工作表图片">
+    <div className="image-layer" aria-label="工作表图片" style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
       <div className="image-scroll" ref={layerRef}>
         {images.filter((im) => im.sheetId === sid).map((im, i) => {
           const l = baseLayout(im, sheet);

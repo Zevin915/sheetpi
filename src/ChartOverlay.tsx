@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { getAPI } from "./univer";
 import { chartOption, echarts, type ChartModel } from "./chartView";
 import { IconArrowsMove } from "@tabler/icons-react";
-import { getViewportScroll } from "./repaint";
+import { getSheetZoom, getViewportScroll } from "./repaint";
+import { chartRect, HEADER_H, HEADER_W, indexAt, snapRect, type SheetRect } from "./chartLayout";
 
-const HEADER_W = 50;
-const HEADER_H = 24;
+/** 拖动放下后图表的新位置：在哪一格、格内偏移多少像素；size 是它现在的大小（导入的“从哪格到哪格”的图挪动后改按大小记） */
+export type ChartDrop = { col: number; row: number; offX?: number; offY?: number; size?: { width: number; height: number } };
+
+/** 自动对齐的吸附距离（像素）：离别的图表的边 / 中线、或离网格线这么近就吸上去 */
+const SNAP_PX = 8;
+
+type Guides = { x: number | null; y: number | null; left: number; top: number; right: number; bottom: number } | null;
 
 function prefixSize(sheet: any, kind: "row" | "col", count: number): number {
   let n = 0;
@@ -19,51 +25,87 @@ function prefixSize(sheet: any, kind: "row" | "col", count: number): number {
   return n;
 }
 
-/** 只计算相对网格的固定位置；滚动由图层 transform 跟随，避免每 300ms 跳动 */
-function baseLayout(chart: ChartModel, sheet: any) {
-  let w = chart.anchor.width ?? 420;
-  let h = chart.anchor.height ?? 260;
-  if (chart.anchor.toCol != null) w = Math.max(120, prefixSize(sheet, "col", chart.anchor.toCol) - prefixSize(sheet, "col", chart.anchor.col));
-  if (chart.anchor.toRow != null) h = Math.max(80, prefixSize(sheet, "row", chart.anchor.toRow) - prefixSize(sheet, "row", chart.anchor.row));
-  return {
-    left: HEADER_W + prefixSize(sheet, "col", chart.anchor.col),
-    top: HEADER_H + prefixSize(sheet, "row", chart.anchor.row),
-    width: Math.max(120, w),
-    height: Math.max(80, h),
+/** 这张表的行高 / 列宽（传给 chartLayout 的纯逻辑用） */
+function sizeOfSheet(sheet: any) {
+  return (kind: "row" | "col", i: number) => {
+    try {
+      return Number(kind === "row" ? sheet.getRowHeight(i) ?? 24 : sheet.getColumnWidth(i) ?? 88);
+    } catch {
+      return kind === "row" ? 24 : 88;
+    }
   };
 }
 
-function cellAt(sheet: any, x: number, y: number) {
-  const scroll = sheet?.getScrollState?.() ?? {};
-  const startRow = Number(scroll.sheetViewStartRow ?? 0);
-  const startCol = Number(scroll.sheetViewStartColumn ?? 0);
-  const offX = Number(scroll.offsetX ?? 0), offY = Number(scroll.offsetY ?? 0);
-  let col = startCol, accX = HEADER_W - prefixSize(sheet, "col", startCol) + offX;
+/** 只计算相对网格的固定位置；滚动由图层 transform 跟随，避免每 300ms 跳动。
+ *  大小的算法和摆放避让共用 chartLayout.chartRect（以前两边各算一套，导入的图会被新图压住） */
+function baseLayout(chart: ChartModel, sheet: any) {
+  return chartRect(chart.anchor, sizeOfSheet(sheet));
+}
+
+/** 表上某个像素位置落在哪一格、离这一格的左上角多远（像素，相对网格左上角，含行头列头） */
+function cellAtPx(sheet: any, x: number, y: number) {
+  let col = 0, accX = HEADER_W;
   while (col < 10000) {
     const w = Number(sheet.getColumnWidth(col) ?? 88);
     if (x < accX + w) break;
     accX += w; col++;
   }
-  let row = startRow, accY = HEADER_H - prefixSize(sheet, "row", startRow) + offY;
+  let row = 0, accY = HEADER_H;
   while (row < 100000) {
     const h = Number(sheet.getRowHeight(row) ?? 24);
     if (y < accY + h) break;
     accY += h; row++;
   }
-  return { col, row };
+  return { col, row, offX: Math.max(0, Math.round(x - accX)), offY: Math.max(0, Math.round(y - accY)) };
 }
 
-function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onMove }: { chart: ChartModel; dark: boolean; left: number; top: number; width: number; height: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (dx: number, dy: number, screenLeft: number, screenTop: number) => void }) {
+/** 某个像素位置附近（吸附距离内）的列 / 行分界线 */
+function gridLinesNear(sheet: any, x: number, y: number) {
+  const sizeOf = sizeOfSheet(sheet);
+  const near = (kind: "row" | "col", value: number) => {
+    const head = kind === "row" ? HEADER_H : HEADER_W;
+    const out: number[] = [];
+    const from = Math.max(0, indexAt(kind, value - SNAP_PX - 1, sizeOf) - 1);
+    let acc = head + prefixSize(sheet, kind, from);
+    for (let i = from; i < from + 4 && acc <= value + SNAP_PX; i++) {
+      if (acc >= value - SNAP_PX) out.push(acc);
+      acc += sizeOf(kind, i);
+    }
+    return out;
+  };
+  return { xs: near("col", x), ys: near("row", y) };
+}
+
+function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLines, onDelete, onEdit, onGuides, onDrop }: {
+  chart: ChartModel; dark: boolean; left: number; top: number; width: number; height: number;
+  /** 工作表的缩放比例：图层整体放大了这么多倍，鼠标在屏幕上移动的距离要除以它才是表上的像素 */
+  zoom: number;
+  /** 同一张表上别的图表在表上的矩形（吸附用） */
+  peers: SheetRect[];
+  /** 正在拖的位置附近有哪些网格线（吸附用） */
+  gridLines: (x: number, y: number) => { xs: number[]; ys: number[] };
+  onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void;
+  /** 参考线：拖动中每次吸附结果变化时回调；拖结束回调 null */
+  onGuides: (g: Guides) => void;
+  /** 放下：相对原位置的位移（像素，表上坐标） */
+  onDrop: (d: { x: number; y: number }) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const inst = useRef<any>(null);
   const [moving, setMoving] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
+  const [snapped, setSnapped] = useState(false);
   const start = useRef<{ x: number; y: number } | null>(null);
-  const startRect = useRef<{ left: number; top: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const onMoveRef = useRef(onMove);
-  onMoveRef.current = onMove;
+  const onGuidesRef = useRef(onGuides);
+  onGuidesRef.current = onGuides;
+  const onDropRef = useRef(onDrop);
+  onDropRef.current = onDrop;
+  const peersRef = useRef(peers);
+  peersRef.current = peers;
+  const gridLinesRef = useRef(gridLines);
+  gridLinesRef.current = gridLines;
 
   useEffect(() => {
     if (!ref.current) return;
@@ -77,48 +119,54 @@ function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onM
 
   const beginMove = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const r = boxRef.current?.getBoundingClientRect();
-    if (!r) return;
     start.current = { x: e.clientX, y: e.clientY };
-    startRect.current = { left: r.left, top: r.top };
     dragRef.current = { x: 0, y: 0 };
     setDrag({ x: 0, y: 0 });
     setMoving(true);
   };
-  const commitMove = () => {
-    if (!startRect.current) return;
-    const { x, y } = dragRef.current;
-    onMoveRef.current(x, y, startRect.current.left + x, startRect.current.top + y);
+  const endMove = () => {
     start.current = null;
-    startRect.current = null;
-    dragRef.current = { x: 0, y: 0 };
     setDrag(null);
     setMoving(false);
+    setSnapped(false);
+    onGuidesRef.current(null);
+  };
+  const commitMove = () => {
+    if (!start.current) return;
+    onDropRef.current(dragRef.current);
+    endMove();
   };
   useEffect(() => {
     if (!moving) return;
     const move = (e: PointerEvent) => {
       if (!start.current) return;
-      const d = { x: e.clientX - start.current.x, y: e.clientY - start.current.y };
+      const raw = { x: (e.clientX - start.current.x) / (zoom || 1), y: (e.clientY - start.current.y) / (zoom || 1) };
+      // 自动对齐：吸到别的图表的边 / 中线，或者附近的网格线
+      const rect = { left: left + raw.x, top: top + raw.y, width, height };
+      const s = snapRect(rect, peersRef.current, SNAP_PX, gridLinesRef.current(rect.left, rect.top));
+      const d = { x: s.left - left, y: s.top - top };
       dragRef.current = d;
       setDrag(d);
+      setSnapped(s.guideX != null || s.guideY != null);
+      if (s.guideX == null && s.guideY == null) { onGuidesRef.current(null); return; }
+      // 参考线画在“正在拖的图 + 别的图”的整体范围里
+      const all = [rect, ...peersRef.current];
+      const leftMost = Math.min(...all.map((r) => r.left)), topMost = Math.min(...all.map((r) => r.top));
+      const rightMost = Math.max(...all.map((r) => r.left + r.width)), bottomMost = Math.max(...all.map((r) => r.top + r.height));
+      onGuidesRef.current({ x: s.guideX, y: s.guideY, left: leftMost, top: topMost, right: rightMost, bottom: bottomMost });
     };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        start.current = null; startRect.current = null; dragRef.current = { x: 0, y: 0 };
-        setDrag(null); setMoving(false);
-      }
-    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") endMove(); };
     window.addEventListener("pointermove", move);
     window.addEventListener("keydown", key);
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("keydown", key);
     };
-  }, [moving]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moving, left, top, width, height, zoom]);
 
   return (
-    <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "")}
+    <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "") + (moving && snapped ? " snapped" : "")}
       data-chart-id={chart.id}
       style={{ left, top, width, height, transform: drag ? `translate3d(${drag.x}px,${drag.y}px,0)` : undefined }}
       title={chart.title || "图表"} onClick={moving ? commitMove : undefined}>
@@ -130,19 +178,29 @@ function ChartBox({ chart, dark, left, top, width, height, onDelete, onEdit, onM
         onClick={(e) => { if (moving) { e.stopPropagation(); commitMove(); } else beginMove(e); }}>
         <IconArrowsMove size={13} stroke={2} />
       </button>
-      {moving && <div className="chart-move-hint">移动中 · 点击图表放下 · Esc 取消</div>}
+      {moving && <div className="chart-move-hint" style={{ transform: `scale(${1 / (zoom || 1)})`, transformOrigin: "left bottom" }}>移动中 · 点击图表放下 · Esc 取消 · 靠近别的图表或网格线会自动对齐</div>}
     </div>
   );
 }
 
-export function ChartOverlay({ charts, version, onDelete, onEdit, onMove }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (id: string, dCol: number, dRow: number) => void }) {
+export function ChartOverlay({ charts, version, onDelete, onEdit, onMove }: {
+  charts: ChartModel[]; version: number;
+  onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void;
+  /** 图表被拖到新位置：at 里有格子、格内偏移和当前大小 */
+  onMove: (id: string, at: ChartDrop) => void;
+}) {
   if (!charts.length) return null;
   return <ChartLayer charts={charts} version={version} onDelete={onDelete} onEdit={onEdit} onMove={onMove} />;
 }
 
-function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (id: string, dCol: number, dRow: number) => void }) {
+function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (id: string, at: ChartDrop) => void }) {
   const layerRef = useRef<HTMLDivElement>(null);
   const [, setSwitch] = useState(0);
+  // 自动对齐的参考线（拖动中才有）
+  const [guides, setGuides] = useState<Guides>(null);
+  // 工作表的缩放比例：图层整体按它缩放（以前不跟随缩放，缩放后图的位置和大小就对不上格子）
+  const [zoom, setZoom] = useState(() => getSheetZoom());
+  const zoomRef = useRef(zoom);
   // 只在切换 sheet / 主题时重渲染，滚动不再触发 React 更新
   useEffect(() => {
     let lastSid = "", lastDark = "";
@@ -176,6 +234,8 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
       const el = layerRef.current;
       if (el) {
         try {
+          const z = getSheetZoom();
+          if (z !== zoomRef.current) { zoomRef.current = z; setZoom(z); }
           const vp = getViewportScroll();
           if (vp) {
             if (cx == null || cy == null) { cx = vp.x; cy = vp.y; }
@@ -185,7 +245,8 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
               if (Math.abs(vp.x - cx) < 0.05) cx = vp.x;
               if (Math.abs(vp.y - cy) < 0.05) cy = vp.y;
             }
-            el.style.transform = `translate3d(${-cx}px,${-cy}px,0)`;
+            // 滚动值按 100% 的像素记：先按比例缩放整个图层，再减去（同样按比例缩过的）滚动
+            el.style.transform = `translate3d(${-cx * z}px,${-cy * z}px,0) scale(${z})`;
           }
         } catch { /* ignore */ }
       }
@@ -195,19 +256,22 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
     return () => cancelAnimationFrame(raf);
   }, [sid]);
 
+  const mine = charts.filter((c) => c.sheetId === sid).map((c) => ({ c, r: baseLayout(c, sheet) }));
   return (
-    <div className="chart-layer" aria-label="工作表图表">
+    <div className="chart-layer" aria-label="工作表图表" style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
       <div className="chart-scroll" ref={layerRef}>
-      {charts.filter((c) => c.sheetId === sid).map((c) => {
-        const l = baseLayout(c, sheet);
-        return <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={l.left} top={l.top} width={l.width} height={l.height}
-          onDelete={onDelete} onEdit={onEdit}
-          onMove={(_dx, _dy, screenLeft, screenTop) => {
-            const wrap = document.querySelector(".grid-wrap")?.getBoundingClientRect();
-            const target = cellAt(sheet, screenLeft - (wrap?.left ?? 0) + 4, screenTop - (wrap?.top ?? 0) + 4);
-            onMove(c.id, target.col - c.anchor.col, target.row - c.anchor.row);
-          }} />;
-      })}
+      {mine.map(({ c, r }) => (
+        <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={r.left} top={r.top} width={r.width} height={r.height} zoom={zoom}
+          peers={mine.filter((o) => o.c !== c).map((o) => o.r)}
+          gridLines={(x, y) => gridLinesNear(sheet, x, y)}
+          onDelete={onDelete} onEdit={onEdit} onGuides={setGuides}
+          onDrop={(d) => {
+            const at = cellAtPx(sheet, r.left + d.x, r.top + d.y);
+            onMove(c.id, { ...at, size: { width: r.width, height: r.height } });
+          }} />
+      ))}
+      {guides && guides.x != null && <div className="chart-guide v" style={{ left: guides.x, top: guides.top, height: guides.bottom - guides.top }} />}
+      {guides && guides.y != null && <div className="chart-guide h" style={{ top: guides.y, left: guides.left, width: guides.right - guides.left }} />}
       </div>
     </div>
   );

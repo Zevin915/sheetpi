@@ -2,6 +2,10 @@
 // 写法照 scripts/test-regressions.ts；跑法：pnpm exec tsx scripts/test-chart-wizards.ts
 import { buildChartModel, detectTitleRow } from "../src/charts";
 import { chartOption } from "../src/chartView";
+import { chartRect, findFreeSpot, indexAt, intersects, snapRect, spanCount, CHART_GAP_PX, type SheetRect } from "../src/chartLayout";
+import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
+import { readFileSync } from "node:fs";
+import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -136,10 +140,135 @@ function testComboLabelLayout() {
   }
 }
 
-function main() {
+/**
+ * 图表在表上的位置：渲染和摆放避让共用一套计算（2026-11-26 用户实测：第二张图压在第一张上）。
+ * 根因是导入的图按“从哪格到哪格”画（704 像素宽），避让却按它自带的 width（420）算。
+ * 这里全部用“行高 24、列宽 88”的假表，数字能手算。
+ */
+function testChartLayout() {
+  const sizeOf = (kind: "row" | "col") => (kind === "row" ? 24 : 88);
+  const noData = () => false;
+  const W = 720, H = 420;
+
+  // 矩形：有 width 用 width；有“到哪格”按格子算；格内偏移加上
+  const d = chartRect({ col: 5, row: 0 }, sizeOf);
+  assert(d.left === 490 && d.top === 24 && d.width === 420 && d.height === 260, "图表位置：没给大小时的默认值 420×260");
+  const imported = chartRect({ col: 4, row: 0, colOff: 0, rowOff: 0, toCol: 12, toRow: 18 }, sizeOf);
+  assert(imported.left === 402 && imported.width === 704 && imported.height === 432, "图表位置：导入的两格锚定按跨 8 列 × 18 行算（704×432）");
+  const withExt = chartRect({ col: 4, row: 0, toCol: 12, toRow: 18, width: 480, height: 300 }, sizeOf);
+  assert(withExt.width === 704 && withExt.height === 432, "图表位置：既有“到哪格”又有 ext 时，以“到哪格”为准（渲染一直是这样）");
+  const off = chartRect({ col: 5, row: 0, width: W, height: H, offX: 30, offY: 6 }, sizeOf);
+  assert(off.left === 520 && off.top === 30, "图表位置：格内偏移 offX / offY");
+  const tiny = chartRect({ col: 0, row: 0, width: 10, height: 10 }, sizeOf);
+  assert(tiny.width === 120 && tiny.height === 80, "图表位置：最小 120×80");
+
+  assert(indexAt("row", 324, sizeOf) === 13 && indexAt("row", 324 + CHART_GAP_PX, sizeOf) === 14, "图表位置：第 13 行上边缘在 336，第 14 行在 360");
+  assert(spanCount("row", 0, H, sizeOf) === 18 && spanCount("col", 0, W, sizeOf) === 9, "图表位置：720×420 的图占 9 列 × 18 行");
+  assert(intersects(d, imported) && !intersects(d, { left: 0, top: 0, width: 100, height: 100 }), "图表位置：矩形相交判断");
+
+  // 摆放：空表原样放；压到已有图表就排到它下面并留间距
+  const base = { col: 5, row: 0 };
+  assert(JSON.stringify(findFreeSpot({ ...base, width: W, height: H, sizeOf, charts: [], filledRect: noData, maxBottomRow: 400 })) === JSON.stringify({ col: 5, row: 0 }), "摆放：空表放在原位");
+  const first = chartRect({ col: 5, row: 0, width: W, height: H }, sizeOf);
+  const second = findFreeSpot({ ...base, width: W, height: H, sizeOf, charts: [first], filledRect: noData, maxBottomRow: 400 });
+  const secondRect = chartRect({ col: second.col, row: second.row, width: W, height: H }, sizeOf);
+  // 图落在整行上，所以间距是“至少 24 像素，向上取整到行边界”（这里第一张底边在 444，第二张顶边在 480）
+  const gap = secondRect.top - (first.top + first.height);
+  assert(second.col === 5 && second.row === 19 && gap >= CHART_GAP_PX && gap < CHART_GAP_PX + 24 && !intersects(secondRect, first), "摆放：第二张排到第一张下面，留至少 24 像素间距");
+  const importedRect = chartRect({ col: 4, row: 0, toCol: 12, toRow: 18 }, sizeOf);
+  const beside = findFreeSpot({ ...base, width: W, height: H, sizeOf, charts: [importedRect], filledRect: noData, maxBottomRow: 400 });
+  const besideRect = chartRect({ col: beside.col, row: beside.row, width: W, height: H }, sizeOf);
+  assert(!intersects(besideRect, importedRect) && beside.col === 5 && beside.row === 19, "摆放：表上是导入的图时不再压上去（以前会重叠 616×168）");
+  // 原位有数据：下面的空档和右边第一块空位里取近的
+  const dataAt = (row: number, col: number, rows: number, cols: number) => { for (let r = row; r < row + rows; r++) for (let c = col; c < col + cols; c++) if (r >= 2 && r <= 4 && c >= 4 && c <= 5) return true; return false; };
+  assert(JSON.stringify(findFreeSpot({ ...base, width: W, height: H, sizeOf, charts: [], filledRect: dataAt, maxBottomRow: 400 })) === JSON.stringify({ col: 6, row: 0 }), "摆放：原位压到 E3:F5 的数据，右边近就往右挪一列");
+  const allFilled = () => true;
+  const nowhere = findFreeSpot({ ...base, width: W, height: H, sizeOf, charts: [first], filledRect: allFilled, maxBottomRow: 0 });
+  assert(nowhere.col > 5 && nowhere.row === 0, "摆放：下面排不开时挪到已有图表的右边");
+  const placed: SheetRect[] = [first];
+  const stack: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const spot = findFreeSpot({ ...base, width: W, height: H, sizeOf, charts: placed, filledRect: noData, maxBottomRow: 400 });
+    placed.push(chartRect({ col: spot.col, row: spot.row, width: W, height: H }, sizeOf));
+    stack.push(spot.row);
+  }
+  assert(stack[0] === 19 && stack[1] === 38 && stack[2] === 57 && placed.every((a, i) => placed.every((b, j) => i === j || !intersects(a, b))), "摆放：连着建四张，依次排在下面，互不重叠");
+
+  // 拖动吸附：对齐到边 / 中线；紧挨着放留间距；太远不吸
+  const peer = { left: 490, top: 24, width: 480, height: 300 };
+  let s = snapRect({ left: 493, top: 100, width: 480, height: 300 }, [peer]);
+  assert(s.left === 490 && s.top === 100 && s.guideX === 490 && s.guideY === null, "吸附：左边离 3 像素，吸到同一条左边，画竖参考线");
+  s = snapRect({ left: 490 + 480 + CHART_GAP_PX - 5, top: 24, width: 480, height: 300 }, [peer]);
+  assert(s.left === 994 && s.guideX === 970, "吸附：紧挨着放时留 24 像素间距，不贴边");
+  s = snapRect({ left: 971, top: 24, width: 480, height: 300 }, [peer]);
+  assert(s.left === 971 && s.guideX === null, "吸附：贴边放不会吸到“留间距”的位置上（离得太远）");
+  s = snapRect({ left: 612, top: 24, width: 240, height: 300 }, [peer]);
+  assert(s.left === 610 && s.guideX === 730, "吸附：中线对齐");
+  s = snapRect({ left: 141, top: 24, width: 480, height: 300 }, [], 8, { xs: [138], ys: [] });
+  assert(s.left === 138 && s.guideX === 138, "吸附：附近的网格线");
+  s = snapRect({ left: 600, top: 100, width: 480, height: 300 }, [peer]);
+  assert(s.left === 600 && s.guideX === null && s.guideY === null, "吸附：超出吸附距离就不动");
+
+  // 存回 xlsx：格内偏移写进 colOff / rowOff（EMU），导入的图挪动后原 drawing 也改
+  const xml = buildChartAnchor({ id: "x", title: "t", kind: "bar", style: {}, series: [], anchor: { col: 5, row: 0, width: 720, height: 420, offX: 10, offY: 5 } } as any, "rId9", 2);
+  assert(xml.includes("<xdr:col>5</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>47625</xdr:rowOff>") && xml.includes(`cx="${720 * 9525}"`), "存回文件：格内偏移 10 / 5 像素写成 95250 / 47625 EMU");
+  const drawing = '<xdr:wsDr><xdr:oneCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="1" cy="1"/><xdr:graphicFrame><a:graphicData><c:chart xmlns:c="x" r:id="rId1"/></a:graphicData></xdr:graphicFrame></xdr:oneCellAnchor>' +
+    '<xdr:twoCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>9</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>19</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><a:graphicData><c:chart xmlns:c="x" r:id="rId2"/></a:graphicData></xdr:graphicFrame></xdr:twoCellAnchor></xdr:wsDr>';
+  const rels = '<Relationships><Relationship Id="rId1" Type="x/chart" Target="../charts/chart1.xml"/><Relationship Id="rId2" Type="x/chart" Target="../charts/chart2.xml"/></Relationships>';
+  const moved = patchDrawingAnchors(drawing, rels, [
+    { anchorMoved: true, rawPath: "xl/charts/chart1.xml", anchor: { col: 6, row: 3, offX: 12, offY: 7 } } as any,
+    { anchorMoved: true, rawPath: "xl/charts/chart2.xml", anchor: { col: 3, row: 5, width: 700, height: 430 } } as any,
+  ]);
+  assert(moved.includes('<xdr:col>6</xdr:col><xdr:colOff>114300</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>66675</xdr:rowOff>'), "存回文件：导入的图拖动对齐后，起点和格内偏移都写回原 drawing");
+  assert(moved.includes('<xdr:to><xdr:col>11</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>23</xdr:row>'), "存回文件：两格锚定的图挪动后，终点跟着平移");
+}
+
+/** 聚合方式：不指定时保持原来的规则（数值列求和、文本列按非空计数）；指定 avg / min / max 时按它算 */
+function testAggregateFuncs() {
+  const rows = [[T("部门"), T("人数"), T("备注")], [T("甲"), D(10, "10"), T("x")], [T("乙"), D(20, "20"), null], [T("甲"), D(30, "30"), T("y")], [T("乙"), D(40, "40"), T("z")]];
+  const build = (aggregateFunc?: "sum" | "count" | "avg" | "min" | "max") => buildChartModel(fakeSheet(rows as any), {
+    // 文本列不会被自动选成数值系列，这里明确指定（它的“聚合”是按非空计数）
+    kind: "bar", grouping: "clustered", horizontal: false, range: { row: 0, col: 0, rows: 5, cols: 3 }, valueCols: [1, 2], aggregate: true, aggregateFunc,
+  })!;
+  const vals = (m: any) => m.series.map((x: any) => x.values.join(","));
+  assert(JSON.stringify(build().series[0].categories) === JSON.stringify(["甲", "乙"]), "聚合：分类按第一次出现的顺序合并");
+  assert(vals(build()).join("|") === "40,60|2,1", "聚合：不指定方式时数值列求和、文本列按非空计数（界面原来的规则）");
+  assert(vals(build("sum")).join("|") === "40,60|2,1", "聚合：sum 和不指定一样");
+  assert(vals(build("avg"))[0] === "20,30" && vals(build("avg"))[1] === "2,1", "聚合：avg 求平均，文本列仍按计数");
+  assert(vals(build("min"))[0] === "10,20" && vals(build("max"))[0] === "30,40", "聚合：min / max");
+}
+
+/** 拖动对齐后的位置：保存成 xlsx 再打开还在（应用内新建的图、导入的图各一张） */
+async function testChartAnchorRoundTrip() {
+  const b = readFileSync(new URL("fixtures/charts.xlsx", import.meta.url));
+  const snap: any = await xlsxToSnapshot(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer);
+  const imported = snap.__charts[0];
+  const importedTitle = imported.title;
+  const wasTwoCell = imported.anchor.toCol != null;
+  // 导入的图挪动后：改按“大小 + 格内偏移”记（和 ChartOverlay 放下时写的一样）
+  imported.anchor = { col: 6, row: 3, width: 700, height: 430, offX: 12, offY: 7 };
+  imported.anchorMoved = true;
+  snap.__charts.push({
+    id: "created-off", sheetId: snap.__charts[0].sheetId, sheetName: snap.__charts[0].sheetName, title: "带偏移的新建图",
+    kind: "bar", horizontal: false, grouping: "clustered",
+    series: [{ name: "收入", categories: ["1月", "2月"], values: [100, 120], type: "bar" }],
+    anchor: { col: 2, row: 40, width: 480, height: 300, offX: 5, offY: 9 }, source: "created",
+    range: { startRow: 0, startCol: 0, endRow: 2, endCol: 1, headerRow: true, headerCol: true, dataStartRow: 1, dataStartCol: 1, categoriesCol: 0, valueCols: [1] },
+  });
+  const back: any = await xlsxToSnapshot(await snapshotToXlsx(snap));
+  const a1 = back.__charts?.find((c: any) => c.title === importedTitle)?.anchor ?? {};
+  const a2 = back.__charts?.find((c: any) => c.title === "带偏移的新建图")?.anchor ?? {};
+  assert(a1.col === 6 && a1.row === 3 && a1.offX === 12 && a1.offY === 7, `存回再打开：导入的图（原锚定方式${wasTwoCell ? "两格" : "单格"}）挪动后的位置和格内偏移都在（${JSON.stringify(a1)}）`);
+  assert(a2.col === 2 && a2.row === 40 && a2.offX === 5 && a2.offY === 9, `存回再打开：新建图的格内偏移还在（${JSON.stringify(a2)}）`);
+}
+
+async function main() {
   testDetectTitleRow();
   testBuildChartModelTitleRow();
   testComboLabelLayout();
+  testChartLayout();
+  testAggregateFuncs();
+  await testChartAnchorRoundTrip();
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);
 }

@@ -263,8 +263,44 @@ function testWebSearch() {
   assert(prefs.includes("prefs.webSearch = prefs.webSearch === true;") && src("../src/AiSettings.tsx").includes("联网搜索与阅读链接"), "联网：旧存档按关闭处理；设置页有开关");
 }
 
+/**
+ * 图表三件事（2026-11-26 用户实测）：第二张图压在第一张上、拖动不会自动对齐、助手改图只会删除重建；外加截图时按需缩放。
+ * 摆放 / 吸附的纯逻辑在 scripts/test-chart-wizards.ts 里测，这里查“几处用的是同一套”和任务 / 工具的写法。
+ */
+function testChartTools() {
+  const cat = taskCatalog();
+  assert(taskRisk("chart-update") === "write" && cat.includes("chart-update（更新图表·write）"), "图表：有原地更新的任务 chart-update（write）");
+  assert(cat.includes("改图表一律先用它") && cat.includes("没给的项沿用原图的设置"), "图表：目录里写明改图先用 chart-update、没给的沿用原图");
+  assert(taskRisk("chart-delete") === "danger" && cat.includes("要修改图表用 chart-update，不要删除重建"), "图表：chart-delete 仍是 danger，并指明不要删除重建");
+
+  // 渲染图层和摆放避让必须用同一个函数算大小（以前各算一套，导入的图被新图压住）
+  const layout = src("../src/chartLayout.ts"), overlay = src("../src/ChartOverlay.tsx"), wizard = src("../src/features/chartWizard.ts");
+  assert(layout.includes("export const CHART_GAP_PX = 24;"), "图表：挨着放时的间距是 24 像素（摆放和吸附共用）");
+  assert(overlay.includes('from "./chartLayout"') && overlay.includes("return chartRect(chart.anchor, sizeOfSheet(sheet));"), "图表：渲染按 chartLayout.chartRect 算大小");
+  assert(wizard.includes('from "../chartLayout"') && wizard.includes(".map((a: any) => chartRect(") && wizard.includes("const spot = findFreeSpot({"), "图表：摆放避让用同一个 chartRect 算已有图表，用 findFreeSpot 找位置");
+  assert(overlay.includes("snapRect(rect, peersRef.current, SNAP_PX, gridLinesRef.current(rect.left, rect.top))"), "图表：拖动时按别的图表和网格线吸附");
+  assert(overlay.includes("offX: Math.max(0, Math.round(x - accX)), offY: Math.max(0, Math.round(y - accY))") && (src("../src/charts.ts").match(/off[XY]\?: number;/g) ?? []).length === 2, "图表：放下时记下格子里的偏移，锚点模型里有这两个字段");
+
+  const app = src("../src/App.tsx");
+  assert(app.includes("const updated = aiUpdateChartWith(chartWizardCtx, params);") && wizard.includes("export function aiUpdateChartWith("), "图表：助手改图走原地更新，不经过删除 + 新建");
+  assert(runnerSrc().includes("case \"chart-update\": return aiUpdateChart(p);"), "图表：任务执行层接了 chart-update");
+
+  // 截图缩放：比例由模型定（可以放大），只影响这一次，截完恢复
+  const runner = src("../src/agent/toolRunner.ts"), agent = src("../src/agent.ts");
+  assert(src("../src/features/taskRunner.ts").includes('zoom: p.zoom'), "截图：任务参数 zoom 传到截图工具");
+  assert(agent.includes('anyOf: [{ type: "number" }, { type: "string", enum: ["fit"] }]'), "截图：zoom 收比例数字或 fit，不限方向");
+  assert(!agent.includes("最小不低于") && !src("../src/tasks.ts").includes("不低于"), "截图：没有“只能缩小 / 不低于多少”的死规矩");
+  assert(runner.includes("const zoom = await withScreenshotZoom(args.zoom);") && runner.includes("finally {") && runner.includes("zoom.restore();"), "截图：截完一定恢复原来的缩放和滚动（finally）");
+  const manual = src("../src/aiManual.ts");
+  assert(manual.includes("看清细节可以放大") && manual.includes("只影响这一次截图"), "手册：缩放比例由模型判断，可以放大");
+  assert(manual.includes("改图表：一律用 task(chart-update)") && manual.includes("不要为了修改而 chart-delete + chart-create"), "手册：改图表不删除重建");
+}
+
+function runnerSrc() { return src("../src/features/taskRunner.ts"); }
+
 testWebSearch();
 testResizeAndLayout();
+testChartTools();
 testTaskRisk();
 testUndoable();
 testToolWhitelist();

@@ -19,6 +19,7 @@ import type { PageDoc } from "../pages";
 import type { AiPrefs } from "../aiPrefs";
 import type { UiPrefs } from "../uiPrefs";
 import type { CompanionHost } from "../CompanionLayer";
+import { getViewportScroll, setViewportScroll } from "../repaint";
 
 export type AgentToolCtx = {
   activeKey: string;
@@ -52,6 +53,74 @@ export type AgentToolCtx = {
   switchDoc: (key: string) => Promise<void>;
   updateUiPrefs: (patch: Partial<UiPrefs>) => void;
 };
+
+/**
+ * 截图用的临时缩放：按比例缩放（或缩到刚好装下已用区域），返回“给模型的信息”和“恢复原状”的函数。
+ * 缩多少由模型决定——它从上下文里知道已用范围有多大，放大看细节、缩小看布局都行；
+ * 这里只负责执行、如实报告这次显示到了哪里，并在截完之后把用户的缩放和滚动位置恢复。
+ * 应用支持的缩放范围是 0.4–2.5（与“视图设置”任务一致）。
+ */
+async function withScreenshotZoom(zoomArg: any): Promise<{ info: Record<string, any> | null; restore: () => Promise<void> }> {
+  const noChange: { info: Record<string, any> | null; restore: () => Promise<void> } = { info: null, restore: async () => {} };
+  if (zoomArg === undefined || zoomArg === null || zoomArg === "") return noChange;
+  const sh = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+  if (!sh || typeof sh.zoom !== "function") return noChange;
+  const prevZoom = Number(sh.getZoom?.() ?? 1) || 1;
+  const prevScroll = (() => { try { return sh.getScrollState?.() ?? {}; } catch { return {}; } })();
+  const prevPx = getViewportScroll(getAPI());   // 像素滚动位置（按 100% 记，不随缩放变）
+  const visible = () => { try { return sh.getVisibleRange?.() ?? null; } catch { return null; } };
+  const isFit = String(zoomArg).toLowerCase() === "fit";
+  let ratio = isFit ? NaN : Number(zoomArg);
+  let fitArea: { row: number; col: number; endRow: number; endCol: number } | null = null;
+  if (isFit) {
+    const ir = (() => { try { return sh.getDataRange?.()?.getRange?.() ?? null; } catch { return null; } })();
+    const box = (document.querySelector(".grid-wrap") ?? document.getElementById("univer-container"))?.getBoundingClientRect();
+    if (ir && box) {
+      // 已用区域太大时只按前面一部分算（最多 2000 列 × 5000 行），免得为了一次截图遍历整张巨表
+      const c0 = Number(ir.startColumn ?? 0), r0 = Number(ir.startRow ?? 0);
+      const endCol = Math.min(Number(ir.endColumn ?? 0), c0 + 2000), endRow = Math.min(Number(ir.endRow ?? 0), r0 + 5000);
+      let usedW = 50, usedH = 24;   // 列头、行头
+      for (let c = c0; c <= endCol; c++) usedW += Number(sh.getColumnWidth?.(c) ?? 88) || 0;
+      for (let r = r0; r <= endRow; r++) usedH += Number(sh.getRowHeight?.(r) ?? 24) || 0;
+      fitArea = { row: r0, col: c0, endRow, endCol };
+      ratio = Math.min(box.width / usedW, box.height / usedH);
+    }
+  }
+  if (!Number.isFinite(ratio)) return noChange;
+  const applied = Math.max(0.4, Math.min(2.5, Math.round(ratio * 20) / 20));   // 5% 一档
+  try { sh.zoom(applied); } catch { return noChange; }
+  if (fitArea) { try { sh.scrollToCell?.(fitArea.row, fitArea.col, 0); } catch { /* ignore */ } }
+  await new Promise((r) => setTimeout(r, 500));   // 等表格按新比例重绘
+  const covers = (vr: any) => !!vr && vr.startColumn <= fitArea!.col && vr.endColumn >= fitArea!.endCol && vr.startRow <= fitArea!.row && vr.endRow >= fitArea!.endRow;
+  let level = applied;
+  // “刚好装下”是按列宽行高估的，取整到 5% 一档后可能差几个像素没装下：看实际的可见范围，没装下就再降一档
+  for (let i = 0; fitArea && i < 4 && !covers(visible()) && level - 0.05 >= 0.4 - 1e-9; i++) {
+    level = Math.round((level - 0.05) * 20) / 20;
+    try { sh.zoom(level); } catch { break; }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  const vr = visible();
+  const shown = vr ? `${colLetter(vr.startColumn)}${vr.startRow + 1}:${colLetter(vr.endColumn)}${vr.endRow + 1}` : null;
+  const info: Record<string, any> = { ratio: level, previous: prevZoom, shown };
+  if (fitArea) {
+    info.fit = covers(vr) ? "已用区域完整在截图里" : `已缩到 ${level} 倍（应用支持的范围是 0.4–2.5），已用区域仍没全进来：只显示到 ${shown}。要看的部分不在里面的话，指定一个比例或先用 scroll-to 滚过去`;
+  } else if (shown) {
+    info.note = `本次按 ${level} 倍截取，显示到的范围 ${shown}；截完已恢复用户原来的 ${prevZoom} 倍`;
+  }
+  return {
+    info,
+    restore: async () => {
+      try {
+        sh.zoom(prevZoom);
+        // 滚动位置按像素恢复（原来停在格子中间也回到原处）；设不上再退到“起始格对到左上角”
+        if (!(prevPx && setViewportScroll(getAPI(), prevPx.x, prevPx.y))) {
+          await new Promise((r) => setTimeout(r, 60));
+          sh.scrollToCell?.(Number(prevScroll.sheetViewStartRow ?? 0), Number(prevScroll.sheetViewStartColumn ?? 0), 0);
+        }
+      } catch { /* ignore */ }
+    },
+  };
+}
 
 export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: any): Promise<any> {
   const { activeKey, activeKeyRef, activePageId, agentUndoRef, aiPrefs, closeDoc, cmdCtxRef, cmdFxRef, companionCtlRef, describeSelection, dirtyRef, doSave, docsRef, extractDateColumn, markDuplicates, nameRef, onNewRef, pagesOnlyDirtyRef, pagesRef, setDirty, setStatus, switchDoc, updateUiPrefs } = ctx;
@@ -858,21 +927,34 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         note = "当前页面上没有可见的图表，已改截表格视口。图是否存在、在哪张表，以 chart-list 为准；刚建的图会自动切到所在表并滚动到位";
       }
     }
-    const cr = container.getBoundingClientRect();
-    let region = { left: cr.left, top: cr.top, width: Math.max(1, cr.width), height: Math.max(1, cr.height) };
-    if (actual === "chart") {
-      const rects = boxes.map((b) => b.getBoundingClientRect());
+    // 截图区域要在缩放之后算：图的大小和位置跟着比例变（先算区域再缩放，截到的还是缩放前的那一块）
+    const regionOf = (chartBoxesNow: HTMLElement[]) => {
+      if (actual !== "chart") {
+        const cr = container.getBoundingClientRect();
+        return { left: cr.left, top: cr.top, width: Math.max(1, cr.width), height: Math.max(1, cr.height) };
+      }
+      const rects = chartBoxesNow.map((b) => b.getBoundingClientRect());
       const left = Math.min(...rects.map((r) => r.left)) - 12;
       const top = Math.min(...rects.map((r) => r.top)) - 12;
       const right = Math.max(...rects.map((r) => r.right)) + 12;
       const bottom = Math.max(...rects.map((r) => r.bottom)) + 12;
       // 图表框 + 它下方的表格区域（图表在画布上单独一层，只截图表会丢掉上下文）
-      region = { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
-      note = note || "已截取图表（含表格背景）";
+      return { left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top) };
+    };
+    // 缩放：zoom 可以是比例（0.4–2.5，放大看细节、缩小看布局，由模型判断），或 "fit"（刚好装下已用区域）。
+    // 只影响这一次截图：截完恢复用户原来的缩放和滚动位置，不动用户的视图
+    const zoom = await withScreenshotZoom(args.zoom);
+    try {
+      const shotBoxes = chartBoxes();
+      if (actual === "chart" && !shotBoxes.length) actual = "viewport";   // 缩放后图框不可见：退回视口，别算出一个空区域
+      if (actual === "chart") note = note || "已截取图表（含表格背景）";
+      const region = regionOf(shotBoxes);
+      const off = compose(region, shotBoxes);
+      const image = off.toDataURL("image/jpeg", 0.72);
+      return { image, width: off.width, height: off.height, target: actual, ...(note ? { note } : {}), ...(zoom.info ? { zoom: zoom.info } : {}), purpose: String(args.purpose ?? "").slice(0, 200) };
+    } finally {
+      await zoom.restore();
     }
-    const off = compose(region, actual === "chart" ? boxes : chartBoxes());
-    const image = off.toDataURL("image/jpeg", 0.72);
-    return { image, width: off.width, height: off.height, target: actual, ...(note ? { note } : {}), purpose: String(args.purpose ?? "").slice(0, 200) };
   }
   if (name === "formula_op") {
     const action = String(args.action ?? "");
