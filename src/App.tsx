@@ -2863,7 +2863,66 @@ export default function App() {
 
   const placeChartAnchor = (sheet: any, base: { col: number; row: number }, width: number, height: number) => placeChartAnchorWith(chartWizardCtx, sheet, base, width, height);
 
-  const aiCreateChart = (params: any) => aiCreateChartWith(chartWizardCtx, params);
+  /** 图框在网格可视区域里的占比（0–100）。图不在当前页面上时返回 null。
+   *  只看锚点那一格在不在可视范围内是不够的：锚点刚进屏幕右缘时，图本身可能只有一小截露出来 */
+  const chartVisiblePercent = (id: string) => {
+    const el = document.querySelector(`.chart-box[data-chart-id="${String(id).replace(/"/g, "")}"]`);
+    const g = document.querySelector("#univer-container")?.getBoundingClientRect();
+    if (!el || !g) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return 0;
+    const w = Math.max(0, Math.min(r.right, g.right) - Math.max(r.left, g.left));
+    const h = Math.max(0, Math.min(r.bottom, g.bottom) - Math.max(r.top, g.top));
+    return Math.round((w * h) / (r.width * r.height) * 100);
+  };
+
+  /** AI 建图后：切到图所在的表、让图完整落在可视范围内（已经完整可见就不动），并把“现在看得到多少”如实告诉模型。
+   *  以前既不切表也不滚动：图建在别的表上、或落在屏幕范围之外时，视口截图里没有它，
+   *  模型会以为没建成，于是删了重建、反复循环 */
+  const aiCreateChart = async (params: any) => {
+    const created = aiCreateChartWith(chartWizardCtx, params);
+    const wb = (getAPI() as any).getActiveWorkbook();
+    const sh = wb?.getSheetByName?.(created.sheet);
+    const wasActive = !!sh && String(activeSheetId()) === String(sh.getSheetId?.() ?? "");
+    if (sh && !wasActive) {
+      wb.setActiveSheet?.(sh);
+      await new Promise((r) => setTimeout(r, 250)); // 刚切过去时新表的可见范围还没更新，立刻判断会失真
+    }
+    // 等页面把图框画出来（通常一两帧）
+    for (let i = 0; i < 20 && chartVisiblePercent(created.id) === null; i++) await new Promise((r) => setTimeout(r, 50));
+    let visiblePercent = chartVisiblePercent(created.id);
+    // 图的位置在不在屏幕里（只用来告诉模型“有没有为你滚动过”；这时还没滚动）
+    const anchorWasVisible = (() => {
+      try {
+        const vr = sh?.getVisibleRange?.();
+        return !!vr && created.anchorCol >= vr.startColumn && created.anchorCol <= vr.endColumn
+          && created.anchorRow >= vr.startRow && created.anchorRow <= vr.endRow;
+      } catch { return false; }
+    })();
+    if (sh && (visiblePercent === null || visiblePercent < 95)) {
+      // 让整张图露出来：把图的左上角对齐到可视区域左上角（门面的 scrollToCell 就是对齐到左上角）。
+      // 只调一次：再调“右下角”会把图整个顶到屏幕外面。
+      // sheet.command.scroll-to-cell 等滚动命令在这个应用里没有生效（调了不报错也不动）
+      try { sh.scrollToCell?.(created.anchorRow, created.anchorCol, 0); } catch { /* 滚不动就如实报告可见占比 */ }
+      await new Promise((r) => setTimeout(r, 450)); // 图层跟随滚动有几帧的缓动
+      visiblePercent = chartVisiblePercent(created.id);
+    }
+    const fully = (visiblePercent ?? 0) >= 95;
+    return {
+      ...created,
+      placement: created.placement === "below" ? "below" : "right",
+      activeSheet: sh?.getSheetName?.() ?? created.sheet,
+      switchedToSheet: sh ? !wasActive : false,
+      scrolledIntoView: !anchorWasVisible,
+      visiblePercent,
+      visibleInViewport: fully,
+      rendered: visiblePercent !== null,
+      hint: fully
+        ? "图已创建，整张图都在当前可视范围内。它是否存在以本结果和 task(chart-list) 为准，不要用视口截图判断；要看图用 task(screenshot, target=chart)。"
+          + (created.placement === "below" ? "这张表右侧剩下的列放不下一张图，所以图放在了数据区下方。" : "")
+        : `图已创建，但受屏幕范围 / 这张表的列数所限，当前只露出 ${visiblePercent ?? 0}%：它是存在的（task(chart-list) 能查到）。要看整张图用 task(screenshot, target=chart, id=${created.id})，不要因此重建或删除。`,
+    };
+  };
 
   /** 滚动视野到区域/单元格（不改数据） */
   const aiScrollTo = async (params: any) => {
@@ -2909,10 +2968,40 @@ export default function App() {
     return { id: hit.id, title: hit.title, style };
   };
 
-  const aiListCharts = () => (chartsRef.current[activeKey] ?? []).map((c: any) => ({
-    id: c.id, title: c.title, kind: c.kind, sheet: c.sheetName,
-    range: c.range ? `${colLetter(c.range.startCol)}${c.range.startRow + 1}:${colLetter(c.range.endCol)}${c.range.endRow + 1}` : null,
-  }));
+  /** 给模型看的图表清单：除了 id / 标题 / 类型，还带“在哪张表、锚在哪、现在是否在当前表且落在可视范围内、页面上画出来没有”。
+   *  模型据此判断图在不在，不必靠视口截图 */
+  const aiListCharts = () => {
+    const wb = (getAPI() as any).getActiveWorkbook();
+    const active = wb?.getActiveSheet?.();
+    const activeId = String(active?.getSheetId?.() ?? "");
+    const charts = (chartsRef.current[activeKey] ?? []).map((c: any) => {
+      const row = Number(c?.anchor?.row), col = Number(c?.anchor?.col);
+      const hasPos = Number.isFinite(row) && Number.isFinite(col);
+      const sheetId = String(c?.sheetId ?? "");
+      const onActive = sheetId ? sheetId === activeId : String(c?.sheetName ?? "") === String(active?.getSheetName?.() ?? "");
+      // 可见与否按“图框有多少落在屏幕里”算，和建图时的口径一致（只看锚点会把只露一小截的图也算成可见）
+      const pct = onActive ? chartVisiblePercent(c?.id) : 0;
+      return {
+        id: c.id, title: c.title, kind: c.kind, sheet: c.sheetName,
+        range: c.range ? `${colLetter(c.range.startCol)}${c.range.startRow + 1}:${colLetter(c.range.endCol)}${c.range.endRow + 1}` : null,
+        anchor: hasPos ? `${colLetter(col)}${row + 1}` : null,
+        onActiveSheet: onActive,
+        visiblePercent: pct,
+        visibleInViewport: (pct ?? 0) >= 95,
+        rendered: pct !== null,
+      };
+    });
+    const hidden = charts.filter((c) => !c.visibleInViewport);
+    return {
+      activeSheet: String(active?.getSheetName?.() ?? ""),
+      charts,
+      ...(hidden.length ? {
+        notVisible: hidden.map((c) => ({ id: c.id, sheet: c.sheet, anchor: c.anchor, onActiveSheet: c.onActiveSheet })),
+        note: `有 ${hidden.length} 张图不在当前可视范围内（在别的工作表上，或落在屏幕范围之外）：视口截图里看不到它们，但它们是存在的。`
+          + "要看其中一张：用 task(scroll-to, sheet=它所在的表, range=它的 anchor) 滚过去，再 task(screenshot, target=chart, id=它的 id)。不要因此重建或删除图表",
+      } : { note: "所有图表都在当前表的可视范围内" }),
+    };
+  };
 
   const aiDeleteChart = (id: string) => {
     const list = chartsRef.current[activeKey] ?? [];

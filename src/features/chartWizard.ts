@@ -15,7 +15,8 @@ export type ChartWizardCtx = {
   activeDocIsSparse: () => boolean;
   activeKey: string;
   activeKeyRef: RefObject<string>;
-  aiCreateChart: (params: any) => { sheet: string; range: string; anchor: string };
+  /** App 里的包装（建完会切表、滚动，返回 Promise）；本文件里不调用它，建图逻辑在下面的 aiCreateChartWith */
+  aiCreateChart: (params: any) => any;
   chartAggregate: boolean;
   chartCategoryCol: number | null;
   chartComboSwap: boolean;
@@ -106,8 +107,9 @@ export type ChartWizardCtx = {
   summaryColEstimate: number;
 };
 
-  /** 新图表的锚点：先放数据区右侧；和同一张表上已有图表（含用户拖过的位置）相交时，
-   *  优先往下排，下方放不下再整体往右。避免连续建图时后一张盖住前一张。 */
+  /** 新图表的锚点：先放数据区右侧；不压这张表上任何有内容的格子（图浮在单元格上面，压住了就看不见），
+   *  也不压同一张表上已有的图表（含用户拖过的位置）。同一列被占就往下排，下方排不开再往右挪一列。
+   *  避免连续建图时后一张盖住前一张，也避免盖住数据区右边的别处数据。 */
 export function placeChartAnchorWith(ctx: ChartWizardCtx, sheet: any, base: { col: number; row: number }, width: number, height: number) {
   const { activeKeyRef, chartsRef } = ctx;
 
@@ -128,6 +130,17 @@ export function placeChartAnchorWith(ctx: ChartWizardCtx, sheet: any, base: { co
       }
       return Math.max(1, cols - 1);
     };
+    // 这块矩形里有没有有内容的格子（只读这一小块，大表也不慢）
+    const occupied = (c0: number, r0: number, c1: number, r1: number) => {
+      try {
+        const vals = sheet.getRange(r0, c0, r1 - r0 + 1, c1 - c0 + 1).getValues?.() ?? [];
+        for (const row of vals) for (const cell of row ?? []) {
+          const raw = cell && typeof cell === "object" ? cell.v : cell;
+          if (raw !== null && raw !== undefined && raw !== "") return true;
+        }
+      } catch { /* 读不到就当空的 */ }
+      return false;
+    };
     const rects = (chartsRef.current[activeKeyRef.current] ?? [])
       .filter((c: any) => !c?.sheetId || c.sheetId === sid)
       .map((c: any) => {
@@ -142,18 +155,42 @@ export function placeChartAnchorWith(ctx: ChartWizardCtx, sheet: any, base: { co
       rects.find((r) => c0 <= r.c1 && r.c0 <= c1 && r0 <= r.r1 && r.r0 <= r1) ?? null;
     let col = Math.max(0, base.col), row = Math.max(0, base.row);
     const maxBottom = Math.max(row + 400, Number(sheet?.getLastRow?.() ?? 0) + 50);
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 400; i++) {
       const c1 = col + spanCols(col, width) - 1;
       const r1 = row + spanRows(row, height) - 1;
       const hit = hitOf(col, row, c1, r1);
-      if (!hit) return { col, row, width, height };
-      const below = hit.r1 + 1;
-      if (below + spanRows(below, height) - 1 <= maxBottom) { row = Math.max(row, below); continue; }
-      col = Math.max(col, hit.c1 + 1); // 下方放不下：往右挪
-      row = Math.max(0, base.row);
+      if (hit) {
+        const below = hit.r1 + 1;
+        if (below + spanRows(below, height) - 1 <= maxBottom) { row = Math.max(row, below); continue; }
+        col = Math.max(col, hit.c1 + 1); // 下方放不下：往右挪
+        row = Math.max(0, base.row);
+        continue;
+      }
+      if (occupied(col, row, c1, r1)) {
+        // 这块有数据。两个候选位置：往下（这一列下方的空档）、往右（越过图所占那几行里的数据）；取离原位近的
+        const hRows = r1 - row + 1;
+        let below: number | null = null;
+        for (let r = row + hRows; r + hRows - 1 <= maxBottom; r += hRows) {
+          const rr1 = r + spanRows(r, height) - 1;
+          if (!hitOf(col, r, c1, rr1) && !occupied(col, r, c1, rr1)) { below = r; break; }
+        }
+        let right: number | null = null;
+        // 从紧挨着的下一列开始找（不是从图的右边缘之外）：右边只有一小块数据时，图落在它旁边，而不是掉到下面很远
+        for (let cc = col + 1; cc < col + 200; cc++) {
+          const cc1 = cc + spanCols(cc, width) - 1;
+          if (!hitOf(cc, row, cc1, r1) && !occupied(cc, row, cc1, r1)) { right = cc; break; }
+        }
+        const dBelow = below === null ? Infinity : (below - row) * 24;
+        const dRight = right === null ? Infinity : (right - col) * 88;
+        if (dBelow === Infinity && dRight === Infinity) break;
+        if (dRight <= dBelow) { col = right as number; row = Math.max(0, base.row); continue; }
+        row = below as number;
+        continue;
+      }
+      return { col, row, width, height };
     }
     return { col, row, width, height };
-}
+  }
 
   /** 图表任务：直接构建图表模型并加入当前工作簿（不经过 UI 弹窗） */
 export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
@@ -208,6 +245,16 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       return out;
     };
     const availableCols = () => Array.from({ length: rg.cols }, (_, i) => `${colLetters[i]}${colTitle(i) ? `（${colTitle(i)}）` : ""}`).join("、");
+    // 第一行不像表头（有列没有列名）时，多半是 range 没盖住标题行、或数据整体错位了：
+    // 把第一行的实际值告诉模型，它才查得出原因（真实模型实测：数据写偏了一行一列，只报“可用列有 A、B、C”它查不出来）
+    const headerHint = () => {
+      // 列名得是文字：第一行是数字（10、20、30）不算有列名
+      const isName = (h: any) => { const t = String(cellRaw(h) ?? "").trim(); return t !== "" && !Number.isFinite(Number(t.replace(/,/g, ""))); };
+      const named = headerCells.filter(isName).length;
+      if (named >= rg.cols) return "";
+      const first = headerCells.map((h: any) => String(cellRaw(h) ?? "")).join(" | ");
+      return `。注意：这个区域的第一行是「${first}」，${named ? `有 ${rg.cols - named} 列没有列名` : "一列都没有列名、不像表头"}——range 可能没盖住标题行，或数据实际在别的行 / 列（用 task(describe_sheet) 看表的结构）`;
+    };
     const resolveRel = (ref: any, preferNumeric: boolean): number | null => {
       const inRange = [...new Set(colCandidates(ref))].filter((n) => n >= 0 && n < rg.cols);
       if (!inRange.length) return null;
@@ -221,7 +268,7 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
     let categoryCol: number | undefined;
     if (catRaw !== undefined && catRaw !== null && String(catRaw).trim() !== "") {
       const rel = resolveRel(catRaw, false);
-      if (rel === null) throw new Error(`无法识别分类列「${catRaw}」：可用列名、列字母或序号；当前区域有 ${availableCols()}`);
+      if (rel === null) throw new Error(`无法识别分类列「${catRaw}」：可用列名、列字母或序号；当前区域有 ${availableCols()}${headerHint()}`);
       categoryCol = rel;
     }
     const rawVals = params.valueCols === undefined || params.valueCols === null || params.valueCols === ""
@@ -231,7 +278,7 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
     if (rawVals.length) {
       const rels = rawVals.map((x: any) => {
         const rel = resolveRel(x, true);
-        if (rel === null) throw new Error(`无法识别数值列「${x}」：可用列名、列字母或序号；当前区域有 ${availableCols()}`);
+        if (rel === null) throw new Error(`无法识别数值列「${x}」：可用列名、列字母或序号；当前区域有 ${availableCols()}${headerHint()}`);
         return rel;
       }).filter((rel: number) => rel !== categoryCol);
       if (!rels.length) throw new Error(`指定的数值列就是分类列（${categoryCol !== undefined ? colLetters[categoryCol] : "?"}）：请另选一列，或省略 valueCols 自动选数值列`);
@@ -249,7 +296,7 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       aggregate: params.aggregate ?? "sum",
       secondaryAxis: !!params.secondaryAxis,
     } as any);
-    if (!model) throw new Error(`没有可用的数值系列：当前区域有 ${availableCols()}；可以指定 valueCols（列名/列字母/序号），或省略让它自动选数值列`);
+    if (!model) throw new Error(`没有可用的数值系列：当前区域有 ${availableCols()}${headerHint()}；可以指定 valueCols（列名/列字母/序号），或省略让它自动选数值列`);
     model.style = {
       palette: String(params.palette || "office"),
       legend: (params.legend as any) ?? "right",
@@ -266,7 +313,23 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
     if (params.secondaryAxis) model.secondaryAxis = true;
     model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
     model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
-    model.anchor = placeChartAnchor(sheet, { col: Math.max(0, rg.col + rg.cols + 1), row: rg.row }, 720, 420);
+    // 图的大小（和界面里新建的图一致）
+    const CHART_W = 720, CHART_H = 420;
+    // 默认放数据区右侧。右侧剩下的列放不下一张图时（图会超出这张表的列数，往下滚也滚不到头），放到数据区下方
+    const colsFor = (start: number) => {
+      let n = 0, acc = 0;
+      while (acc < CHART_W && n < 200) {
+        try { acc += Number(sheet.getColumnWidth(start + n) ?? 88); } catch { acc += 88; }
+        n++;
+      }
+      return n;
+    };
+    const rightCol = rg.col + rg.cols + 1;
+    const maxCols = Number(sheet.getMaxColumns?.() ?? 26);
+    const fitsRight = rightCol + colsFor(rightCol) <= maxCols;
+    const base = fitsRight ? { col: rightCol, row: rg.row } : { col: rg.col, row: rg.row + rg.rows + 1 };
+    model.anchor = placeChartAnchor(sheet, base, CHART_W, CHART_H);
+    model.anchor.placement = fitsRight ? "right" : "below";
     chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
     setChartVersion((v) => v + 1);
     markUserEdited();
@@ -278,6 +341,11 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
       sheet: model.sheetName,
       range: `${colLetter(rg.col)}${rg.row + 1}:${colLetter(rg.col + rg.cols - 1)}${rg.row + rg.rows}`,
       anchor: `${colLetter(model.anchor.col)}${model.anchor.row + 1}`,
+      anchorRow: model.anchor.row,   // 0 基，给“切表 + 滚动到图”用
+      anchorCol: model.anchor.col,
+      width: model.anchor.width,
+      height: model.anchor.height,
+      placement: model.anchor.placement ?? "right",   // right=数据区右侧；below=右侧放不下，放数据区下方
     };
 }
 

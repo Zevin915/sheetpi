@@ -98,11 +98,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "screenshot",
-      description: "截取当前表格视口或图表，返回图片供你检查样式、颜色、对齐、遮挡。target=viewport|chart；chart 没有图表时自动回退表格视口。",
+      description: "截取当前表格视口或指定图表，返回图片供你检查样式、颜色、对齐、遮挡。只能截到当前工作表、当前屏幕范围内的内容：截不到不等于不存在（图是否存在以 chart-list 为准）。target=chart 可带 id 只截这一张；当前页面没有可见图表时回退表格视口并说明。",
       parameters: {
         type: "object",
         properties: {
           target: { type: "string", enum: ["viewport", "chart"] },
+          id: { type: "string", description: "只截这一张图表（id 取自 chart-create 的返回或 chart-list）" },
           purpose: { type: "string" },
         },
         required: [],

@@ -3,11 +3,12 @@ import { getAPI } from "../univer";
 import { executeCommand, resolveColumnIndex, resolveTarget, targetA1, type CommandCtx } from "../commands";
 import { getMeta, invalidateMeta, resolveSheet } from "../meta";
 import {
-  parseColSpan, parseRowSpan, parseA1Range,
+  parseColSpan, parseRowSpan, parseA1Range, inferResizeTarget,
   validateSheetName, requireColor, expandWholeRange, formulaRefHasFormat,
   runUndoGrouped, runUndoGroupedAsync, colLetter,
   type Doc,
 } from "../appHelpers";
+import { measureText, runLayoutCheck } from "../features/layoutCheck";
 import { textToNumbers } from "../text2num";
 import { sortSelection } from "../sort";
 import { shiftFormula } from "../formula";
@@ -61,8 +62,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   const raw = (c: any) => c && typeof c === "object" ? (c.v ?? null) : (c ?? null);
   const mark = () => { pagesOnlyDirtyRef.current.delete(activeKeyRef.current); dirtyRef.current = true; setDirty(true); setStatus("未保存"); };
   const cctx = () => cmdCtxRef.current as CommandCtx;
-  // 整列/整行写法（C:C、A:B、3:5）先展开到已用区域内，再交给区域解析
-  if (args && typeof args === "object") {
+  // 整列/整行写法（C:C、A:B、3:5）先展开到已用区域内，再交给区域解析。
+  // 例外：行高 / 列宽自己按写法判断该改行还是该改列（17:17 是行、A:AN 是列），要先看到原始写法
+  const skipRangeExpand = name === "view_op" && String((args as any)?.action ?? "") === "resize";
+  if (args && typeof args === "object" && !skipRangeExpand) {
     const targetSheet = sheetByName(args.sheet);
     if (targetSheet) {
       if (typeof args.range === "string") args = { ...args, range: expandWholeRange(args.range, targetSheet) };
@@ -232,9 +235,19 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const values = Array.isArray(args.values) ? args.values : [];
       if (!values.length || !values[0]?.length) throw new Error("values 为空");
       if (values.length * values[0].length > 20000) throw new Error("写入区域过大（最多 20000 格）");
-      sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), values.length, values[0].length).setValues(values);
+      // 左上角：给了 range（A1 写法，如 A10）就用它；否则用 startRow / startCol（从 0 开始：0 = 第 1 行 / A 列）。
+      // 数字起点模型常按 1 基理解，数据整体错位一行一列（真实模型实测：以为写 A1 实际写到 B2，
+      // 之后的公式、图表全跟着错，花了一二十步才查出来）。所以把实际写入的区域回给它，让它当场就能发现
+      const a1 = args.range ? parseA1Range(String(args.range)) : null;
+      if (args.range && !a1) throw new Error(`看不懂 range「${args.range}」：用 A1 写法指定左上角，如 A10、B3`);
+      const num = (v: any, fallback: number) => (v === undefined || v === null || v === "" ? fallback : Number(v));
+      const startRow = a1 ? a1.row : Math.max(0, num(args.startRow, 0));
+      const startCol = a1 ? a1.col : Math.max(0, num(args.startCol, 0));
+      if (!Number.isFinite(startRow) || !Number.isFinite(startCol)) throw new Error("startRow / startCol 要是数字（从 0 开始：0 = 第 1 行 / A 列），或者改用 range=A1 写法");
+      sh.getRange(startRow, startCol, values.length, values[0].length).setValues(values);
       mark(); invalidateMeta();
-      return { written: values.length * values[0].length };
+      const written = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + values[0].length - 1)}${startRow + values.length}`;
+      return { written: values.length * values[0].length, range: written, sheet: sh.getSheetName?.() };
     }
     if (action === "clear") {
       const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
@@ -604,59 +617,76 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     }
     if (action === "resize") {
       if (!sh) throw new Error("工作表不存在");
-      const target = args.target === "row" ? "row" : "col";
       const rangeText = String(args.range ?? "").trim();
+      // 改行高还是改列宽：明说了按明说的，没说按 range 的写法判断（17:17 是行、A:AN 是列）。
+      // 不再“没说就按列”：那会把整行写法 17:17 当成 A17:C17，结果改了列宽还回“成功”
+      const target = inferResizeTarget(rangeText, args.target);
+      if (!target) {
+        const got = rangeText.toLowerCase() === "all" ? "range=all"
+          : rangeText ? `range=${rangeText}`
+          : (args.index !== undefined && args.index !== null && args.index !== "" ? `index=${args.index}` : "既没有 range 也没有 index");
+        throw new Error(`不确定要改行高还是列宽（收到 ${got}${args.target !== undefined ? `，target=${args.target}` : "，没传 target"}）：请加 target=row|col。行的写法：17:17、3:5；列的写法：A:AN、C:C`);
+      }
       let from: number | null = null;
       let to: number | null = null;
-      if (rangeText && rangeText.toLowerCase() !== "all") {
-        if (target === "col") {
-          const span = parseColSpan(rangeText);
-          if (span) [from, to] = span;
-          else {
-            const a1 = parseA1Range(rangeText);
-            if (a1) { from = a1.col; to = a1.col + a1.cols - 1; }
-          }
-        } else {
-          const span = parseRowSpan(rangeText);
-          if (span) [from, to] = span;
-          else {
-            const a1 = parseA1Range(rangeText);
-            if (a1) { from = a1.row; to = a1.row + a1.rows - 1; }
-          }
+      const span = target === "row" ? parseRowSpan(rangeText) : parseColSpan(rangeText);
+      if (span) [from, to] = span;
+      else if (rangeText && rangeText.toLowerCase() !== "all") {
+        const a1 = parseA1Range(rangeText);
+        if (a1) {
+          if (target === "row") { from = a1.row; to = a1.row + a1.rows - 1; }
+          else { from = a1.col; to = a1.col + a1.cols - 1; }
         }
       }
-      if (from === null && Number.isFinite(Number(args.index))) {
-        from = to = Math.max(0, Number(args.index));
-      }
+      const hasIndex = args.index !== undefined && args.index !== null && args.index !== "" && Number.isFinite(Number(args.index));
+      if (from === null && hasIndex) from = to = Math.max(0, Math.round(Number(args.index)));
       if (rangeText.toLowerCase() === "all") {
         from = 0;
         to = target === "col" ? Math.max(0, Number(sh.getMaxColumns?.() ?? 26) - 1) : Math.max(0, Number(sh.getMaxRows?.() ?? 1000) - 1);
       }
-      if (from === null || to === null) throw new Error("需要 range（列 A:AN / 行 49:200 / all）或 index");
+      if (from === null || to === null) throw new Error(`看不懂 range「${rangeText}」：行用 17:17（或 A17:C17），列用 A:AN（或 A1:AN50），全部用 all`);
       const count = to - from + 1;
       if (count > 2000) throw new Error("范围过大（最多 2000 行/列）");
       let size = Number(args.size ?? 0);
       const t0 = performance.now();
+      // 执行后各行的行高 / 各列的列宽（最多列前 12 个），回给模型当事实
+      const sample = () => {
+        const out: Record<string, number> = {};
+        for (let i = from!; i <= Math.min(to!, from! + 11); i++) out[String(i + 1)] = Number(target === "row" ? sh.getRowHeight?.(i) : sh.getColumnWidth?.(i)) || 0;
+        return out;
+      };
       if (args.auto) {
-        if (count > 200) throw new Error("auto 最多 200 行/列，请显式传 size");
-        for (let i = from; i <= to; i++) {
-          const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 200);
-          let maxLen = 8;
-          const rows = target === "col" ? lastRow : 1;
-          const col = target === "col" ? i : 0;
-          for (let r = 0; r <= rows; r++) {
-            const v = sh.getRange(r, col, 1, 1).getDisplayValue?.() ?? "";
-            maxLen = Math.max(maxLen, String(v).length);
+        if (target === "row") {
+          // 引擎的自适应行高：按每个格子的实际内容和列宽算，对整行生效
+          // （以前是按第一列的字数粗估，长文本在第二列就估不到）
+          const usedEnd = (() => { try { return Number(sh.getDataRange?.()?.getRange?.()?.endColumn ?? 0); } catch { return 0; } })();
+          const endColumn = Math.max(usedEnd, Number(sh.getMaxColumns?.() ?? 100) - 1, 25);
+          (getAPI() as any).executeCommand("sheet.command.set-row-is-auto-height", {
+            unitId: wb.getId(), subUnitId: sh.getSheetId(),
+            ranges: [{ startRow: from, endRow: to, startColumn: 0, endColumn }],
+          });
+        } else {
+          // 列宽自适应：实际量文字宽度（汉字约比数字宽一倍，按字数 ×8 估不准）；只加宽不收窄，开了自动换行的格子不算
+          const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 300);
+          for (let c = from; c <= to; c++) {
+            let maxW = 0;
+            const cur = Number(sh.getColumnWidth?.(c)) || 0;
+            for (let r = 0; r <= lastRow; r++) {
+              const text = String(sh.getRange(r, c, 1, 1).getDisplayValue?.() ?? "");
+              if (!text.trim()) continue;
+              const w = measureText(text, 11, false);
+              if (w <= cur - 4) continue;
+              let wrap = false;
+              try { wrap = !!sh.getRange(r, c, 1, 1).getWrap?.(); } catch { /* 查不到当没换行 */ }
+              if (!wrap) maxW = Math.max(maxW, w);
+            }
+            if (maxW) sh.setColumnWidth?.(c, Math.min(400, Math.max(cur, Math.ceil(maxW + 16))));
           }
-          const w = target === "col" ? Math.min(400, Math.max(60, maxLen * 8 + 20)) : Math.min(200, Math.max(18, maxLen * 1.4 + 8));
-          if (target === "col") sh.setColumnWidth?.(i, w);
-          else sh.setRowHeight?.(i, w);
-          await Promise.resolve();
         }
         mark();
-        return { target, from, to, count, auto: true, ms: Math.round(performance.now() - t0) };
+        return { target, from, to, count, auto: true, after: sample(), ms: Math.round(performance.now() - t0) };
       }
-      if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true");
+      if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true（auto=按内容自适应，行高列宽都能用）");
       // 列宽用批量接口；行高用命令层（facade 的 setRowHeights 对 < 默认行高会转成“自动行高”，设不进去）
       if (target === "col") {
         const w = Math.max(20, Math.min(800, size));
@@ -670,7 +700,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         });
       }
       mark();
-      return { target, from, to, count, size, ms: Math.round(performance.now() - t0) };
+      const result: Record<string, any> = { target, from, to, count, size, after: sample(), ms: Math.round(performance.now() - t0) };
+      if (target === "row") result.note = "行高已固定为这个值；之后再写入更长的文字，行不会自动变高。写完用 task(layout-check) 核对有没有被裁的行；要按内容撑开用 auto=true";
+      return result;
     }
     if (action === "zoom") {
       const ratio = Math.max(0.4, Math.min(2.5, Number(args.ratio ?? 1)));
@@ -763,10 +795,22 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     });
     return { image, pageTitle: page.title, purpose: String(args.purpose ?? "").slice(0, 200) };
   }
+  if (name === "layout_check") {
+    // 版面自检（只读）：range 省略看已用区域；整行 / 整列写法已被入口展开成 A1 区域
+    const shLc = sheetByName(args.sheet);
+    if (!shLc) throw new Error("工作表不存在");
+    const a1 = args.range ? parseA1Range(String(args.range)) : null;
+    if (args.range && !a1) throw new Error(`看不懂 range「${args.range}」：用 A1:C40、17:17 或 B:B`);
+    return runLayoutCheck(shLc, a1 ? { row: a1.row, col: a1.col, rows: a1.rows, cols: a1.cols } : null);
+  }
   if (name === "screenshot") {
-    const target = String(args.target ?? "viewport");
+    const wantId = String(args.id ?? "").trim();
+    const target = wantId ? "chart" : String(args.target ?? "viewport");   // 给了 id 就只看这张图
     const container = document.getElementById("univer-container");
     if (!container) throw new Error("没有可截图的内容");
+    if (wantId && !document.querySelector(`.chart-box[data-chart-id="${wantId.replace(/"/g, "")}"]`)) {
+      throw new Error(`当前页面上没有 id=${wantId} 的图表：它可能在别的工作表上，或者不存在。先用 task(chart-list) 看它在哪张表（sheet / onActiveSheet），切过去（switch-sheet）再截`);
+    }
     const visible = (r: DOMRect) => r.width > 2 && r.height > 2;
     // Univer 把网格、文字、选区分层画在多张透明画布上；必须按叠放顺序合成到白底，
     // 只取面积最大的一张再直接导出 JPEG 会得到一张几乎全黑的图（透明变黑）。
@@ -774,7 +818,8 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       .map((cv) => ({ cv: cv as HTMLCanvasElement, r: cv.getBoundingClientRect() }))
       .filter((x) => visible(x.r));
     const chartBoxes = () => Array.from(document.querySelectorAll(".chart-layer .chart-box"))
-      .filter((el) => visible(el.getBoundingClientRect())) as HTMLElement[];
+      .filter((el) => visible(el.getBoundingClientRect()))
+      .filter((el) => !wantId || (el as HTMLElement).dataset.chartId === wantId) as HTMLElement[];
     const compose = (region: { left: number; top: number; width: number; height: number }, boxes: HTMLElement[]) => {
       const scale = Math.max(0.5, Math.min(2, window.devicePixelRatio || 1, 1280 / Math.max(1, region.width)));
       const w = Math.max(1, Math.round(region.width * scale));
@@ -807,8 +852,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         boxes = chartBoxes();
       }
       if (!boxes.length) {
+        if (wantId) throw new Error(`id=${wantId} 的图表在页面上，但当前尺寸为 0、截不到`);
         actual = "viewport";
-        note = "当前没有图表，已改截表格视口；需要看图表请先创建。";
+        // 回退到视口时提醒一句：视口截图里没有图，不等于图不存在（它可能在别的表上、或落在屏幕范围外）
+        note = "当前页面上没有可见的图表，已改截表格视口。图是否存在、在哪张表，以 chart-list 为准；刚建的图会自动切到所在表并滚动到位";
       }
     }
     const cr = container.getBoundingClientRect();
@@ -976,6 +1023,27 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     let rows = Math.max(1, Math.min(5000, Number(args.rows ?? 1)));
     let cols = Math.max(1, Math.min(500, Number(args.cols ?? 1)));
     let note: string | undefined;
+    let clamped = false;
+    // range（A1 写法）直接给出要读的区域；整行 / 整列写法在入口已被展开到已用区域内
+    const a1 = args.range ? parseA1Range(String(args.range)) : null;
+    if (args.range) {
+      if (!a1) throw new Error(`看不懂 range「${args.range}」：用 A1 写法，如 E1:E5、A1:C13`);
+      startRow = a1.row; startCol = a1.col; rows = a1.rows; cols = a1.cols;
+      if (rows * cols > 5000) throw new Error(`一次最多读 5000 格（${args.range} 有 ${rows * cols} 格）：缩小范围，或改用 task(describe) / task(sql-query) 做统计`);
+    }
+    // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）。
+    // 请求的区域不在选区里时，先把选区移过去再读（和 select_range 一样，用户看得到），
+    // 模型核对刚写入的几个格子不必再拿公式验证去凑
+    if (!aiPrefs.allowWholeSheet && a1) {
+      const sel = sh.getSelection?.()?.getActiveRangeList?.()?.getRanges?.() ?? [];
+      const cur = (sel.length ? sel[0] : sh.getSelection?.()?.getActiveRange?.())?.getRange?.();
+      const inside = !!cur && startRow >= Number(cur.startRow) && startCol >= Number(cur.startColumn)
+        && startRow + rows - 1 <= Number(cur.endRow) && startCol + cols - 1 <= Number(cur.endColumn);
+      if (!inside) {
+        try { sh.setActiveRange?.(sh.getRange(startRow, startCol, rows, cols)); } catch { /* 选不了就按原逻辑处理 */ }
+        note = `设置「允许读取整表」已关闭：读取前把选区移到了 ${args.range}`;
+      }
+    }
     // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）
     if (!aiPrefs.allowWholeSheet) {
       const sel = sh.getSelection?.()?.getActiveRangeList?.()?.getRanges?.() ?? [];
@@ -991,7 +1059,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         }
         const changed = il !== startRow || it !== startCol || irr !== startRow + rows - 1 || ic !== startCol + cols - 1;
         startRow = il; startCol = it; rows = irr - il + 1; cols = ic - it + 1;
-        if (changed) note = `设置「允许读取整表」已关闭，读取范围限制在当前选区 ${selText}`;
+        if (changed) { clamped = true; note = `设置「允许读取整表」已关闭，读取范围限制在当前选区 ${selText}`; }
       }
     }
     const vals = sh.getRange(startRow, startCol, rows, cols).getValues?.() ?? [];
@@ -999,7 +1067,8 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       values: vals.map((r: any[]) => r.map(raw)),
       formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)),
       range: `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`,
-      ...(note ? { clamped: true, note } : {}),
+      // clamped：被收窄到选区内；selectionMoved：读取前把选区移到了请求的区域
+      ...(note ? { clamped, ...(clamped ? {} : { selectionMoved: true }), note } : {}),
     };
   }
   if (name === "list_formulas") {
@@ -1083,28 +1152,6 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     if (!wb.getSheetByName?.(to)) throw new Error("当前版本不支持重命名工作表");
     mark(); invalidateMeta();
     return { renamed: to, former: from };
-  }
-  if (name === "resize") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
-    const target = args.target === "row" ? "row" : "col";
-    const index = Math.max(0, Number(args.index ?? 0));
-    let size = Number(args.size ?? 0);
-    if (args.auto) {
-      const lastRow = Math.min(Number(sh.getLastRow?.() ?? 30), 200);
-      let maxLen = 8;
-      const col = target === "col" ? index : 0;
-      const rows = target === "col" ? lastRow : 1;
-      for (let r = 0; r <= rows; r++) {
-        const v = sh.getRange(r, col, 1, 1).getDisplayValue?.() ?? "";
-        maxLen = Math.max(maxLen, String(v).length);
-      }
-      size = target === "col" ? Math.min(400, Math.max(60, maxLen * 8 + 20)) : Math.min(200, Math.max(18, maxLen * 1.4 + 8));
-    }
-    if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true");
-    if (target === "col") sh.setColumnWidth?.(index, Math.max(20, Math.min(800, size)));
-    else sh.setRowHeight?.(index, Math.max(10, Math.min(400, size)));
-    mark();
-    return { target, index, size };
   }
   if (name === "run_command") {
     const id = String(args.id ?? "");

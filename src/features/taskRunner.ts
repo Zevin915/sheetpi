@@ -11,9 +11,11 @@ export type TaskRunnerCtx = {
   activeKey: string;
   activePageId: string | null;
   activeSheetId: () => string;
-  aiCreateChart: (params: any) => { sheet: string; range: string; anchor: string };
+  /** 建图后会切到图所在的表并滚动到位（返回值里带位置和可见性），所以是异步的 */
+  aiCreateChart: (params: any) => Promise<any>;
   aiDeleteChart: (id: string) => { deleted: string; remaining: number };
-  aiListCharts: () => { id: any; title: any; kind: any; sheet: any; range: string | null }[];
+  /** { activeSheet, charts[]（每张带所在表 / 锚点 / 是否在当前表且可见 / 页面上画出来没有）, notVisible?, note } */
+  aiListCharts: () => any;
   aiScrollTo: (params: any) => Promise<any>;
   aiUpdateChart: (params: any) => any;
   animationsRef: RefObject<Record<string, AnimSpec[]>>;
@@ -23,7 +25,7 @@ export type TaskRunnerCtx = {
   groupsOf: () => Group[];
   markPagesEdited: () => void;
   markUserEdited: () => void;
-  onNewRef: RefObject<() => void>;
+  onNewRef: RefObject<() => void | Promise<void>>;
   openPage: (id: string | null) => void;
   pagesRef: RefObject<Record<string, PageDoc[]>>;
   removeGroup: (id: string) => void;
@@ -44,10 +46,17 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
     switch (taskId) {
       case "find": return runAgentTool("data_op", { action: "find", sheet: p.sheet, range: p.range, query: p.query });
       case "switch-sheet": return runAgentTool("sheet_op", { action: "activate", name: p.name });
-      case "new-workbook": { onNewRef.current?.(); return { created: true }; }
+      case "new-workbook": {
+        // 等新工作簿真正建好、界面重渲染之后再返回。以前立刻返回“已创建”，而新工作簿是异步建的：
+        // 紧接着的写入可能落进旧文档，或记到旧文档名下
+        await onNewRef.current?.();
+        await new Promise((r) => setTimeout(r, 0));
+        return { created: true };
+      }
       case "switch-workbook": return runAgentTool("workbook_op", { action: "switch", name: p.name });
       case "formula-evaluate": return runAgentTool("formula_op", { action: "evaluate", formula: p.formula, sheet: p.sheet });
-      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", purpose: p.purpose });
+      case "screenshot": return runAgentTool("screenshot", { target: p.target ?? "viewport", id: p.id, purpose: p.purpose });
+      case "layout-check": return runAgentTool("layout_check", { sheet: p.sheet, range: p.range });
       case "describe": return runAgentTool("data_op", { action: "describe", sheet: p.sheet, range: p.range });
       case "summary": return runAgentTool("summary_op", { ...p });
       case "filter-on": return runAgentTool("data_op", { action: "filter-on", sheet: p.sheet, range: p.range });
@@ -63,14 +72,15 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
       case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
       case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, range: p.range, index: p.index, size: p.size, auto: p.auto });
-      case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, startRow: p.startRow, startCol: p.startCol, values: p.values });
+      case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, range: p.range ?? p.cell, startRow: p.startRow, startCol: p.startCol, values: p.values });
+      case "read-range": return runAgentTool("read_range", { sheet: p.sheet, range: p.range });
       case "formula-write": return runAgentTool("formula_op", { action: "write", sheet: p.sheet, range: p.range, formula: p.formula });
       case "new-sheet": return runAgentTool("sheet_op", { action: "create", name: p.name, rows: p.rows, cols: p.cols });
       case "rename-sheet": return runAgentTool("sheet_op", { action: "rename", from: p.from, to: p.to });
       case "delete-sheet": return runAgentTool("sheet_op", { action: "delete", name: p.name });
       case "save": return runAgentTool("file_op", { action: "save" });
       case "chart-create": return aiCreateChart(p);
-      case "chart-list": return { charts: aiListCharts() };
+      case "chart-list": return aiListCharts();
       case "chart-update": return aiUpdateChart(p);
       case "conditional-format": {
         const action = String(p.action ?? "highRed");

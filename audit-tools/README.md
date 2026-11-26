@@ -87,6 +87,7 @@ audit-tools/
 │   ├── companion_settings_probe.py   AI 伴随设置分组与持久化
 │   ├── daily_probe.py                撤销/重做按钮、导出 CSV、底栏 Σ、行高/列宽对话框
 │   ├── chart_wizards_probe.py        图表/汇总向导的标题行识别（before/after 对照）
+│   ├── ai_tools_probe.py             AI 工具反馈：行高列宽 / 版面自检 / 建图可见性 / 写入与读取（七组 66 项，退出码自检）
 │   ├── search_probe.py               查找替换与三个查找选项
 │   ├── sheets_panel_probe.py         工作表面板：重命名/复制/上移/下移/护栏/快照回环/拖标签实测
 │   ├── voice_probe.py                语音助手运行验证（静音 15 项 268 条断言 + 真实链路 V13–V17、V19）
@@ -311,6 +312,7 @@ SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/pr
 | `companion_settings_probe.py` | 「设置 → 智能 → AI 伴随」分组：位置（“交互”之后、“上下文”之前）、触发时机分段按钮、六类对象复选框、tellAi 开关；点击后 `sheetx.ai.prefs.v1` 的 `companion` 字段跟着变、刷新后保持；深浅主题截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_settings_probe.py` |
 | `daily_probe.py` | 日常小功能：撤销 / 重做按钮（置灰与撤销栈）、导出 CSV（内容与 BOM）、底栏 Σ 写入位置推断、行高 / 列宽对话框；浅 / 深色截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/daily_probe.py`；只跑部分：末尾跟 `undo_redo export_csv` 等名字 |
 | `chart_wizards_probe.py` | 图表 / 汇总向导识别标题行：带合并大标题的选区建出的图分类是真表头、标题取大标题；去掉标题行与改动前一致（回归对照）；日期列默认行为不变；汇总表字段名与类型徽标跳过标题行；组合图双数据标签截图 | 改代码前后各跑一遍对照：`CHART_WIZARDS_PHASE=before SHEETX_URL=… PROBE_OUT=… .venv/bin/python3 audit-tools/probes/chart_wizards_probe.py`，改完 `CHART_WIZARDS_PHASE=after` 再跑 |
+| `ai_tools_probe.py` | AI 工具反馈（2026-11-26）：行高列宽不传 target 也按写法判断行 / 列、`auto` 按内容自适应、版面自检 `layout-check` 只读且报得出被裁的行 / 被截的列、建图不压数据（右侧放不下就放数据下方）、建在别的表上自动切过去、落在屏幕外自动滚到图、`chart-create` / `chart-list` 按图框实际占比报告可见性、`screenshot` 按 id 截指定的图；写入的左上角支持 A1 写法并回实际写入的区域、新增只读的 `read-range`、建图遇到第一行不是表头时报错带第一行的实际值。结果里每个布尔值都是断言，有 false 时退出码为 1 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/ai_tools_probe.py` |
 | `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
 | `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
 | `voice_probe.py` | 语音助手运行验证（静音 15 项 268 条断言，详见《语音助手方案.md》§12、§13）：静音全套（含 V18——等麦克风授权 / 等网关连接时被取消的九个场景）+ 真实链路 V13（真实播放 / 手势解锁）、V14（合成 → 识别环回）、V15–V17（自动对话 / 唤醒监听 / 麦克风按钮的真实识别）、V19（实时对话走真实网关进程：临时端口，不占 8787）。真实链路 Key 读 `audit-tools/.work/real-model.env`，不打印；输入是合成话音，不碰真实麦克风 | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`（默认 V13–V17） |

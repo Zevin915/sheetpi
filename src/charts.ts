@@ -63,6 +63,8 @@ export interface ChartAnchor {
   colOff?: number; rowOff?: number;
   toCol?: number; toRow?: number;
   width?: number; height?: number;
+  /** AI 建图时放在数据的右侧还是下方（右侧剩下的列放不下时放下方）；界面建的图没有这一项 */
+  placement?: "right" | "below";
 }
 export interface ChartRange {
   startRow: number; startCol: number; endRow: number; endCol: number;

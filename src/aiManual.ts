@@ -50,7 +50,7 @@ export function buildAiManual(prefsSummary: string, customInstructions = "", max
 - 需要验证计算时，用 task(formula-evaluate) 让表格引擎算（如 =SUM(E2:E100)、=COUNTIF(D2:D100,"上海")），不要自己读整列算。
 - 字段样本由 describe_sheet 提供；需要具体文本时只看样本，大表禁止整表读取。
 - 汇总用 task(summary)（字段直接传列名）；格式用 task(format-style)；排序用 task(sort)。
-- 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。
+- 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。交付前按第十一节做一次自检。
 - [环境] 里的 metaVersion 是当前结构版本；若它变化（或工具报 version_mismatch），说明表头/列/工作表变了，重新 get_context 或 describe_sheet，不要依赖旧记忆。
 
 二、任务目录（优先用 task 工具；宿主负责组装已有函数）
@@ -66,6 +66,8 @@ ${tools}
 - 字段类型：text / number / date / bool / mixed / empty。
 - 字段解析：列名（金额）、列字母（E）、数字列号（按 1 基，1 = 第一列）都可用；重名会返回候选，按候选追问或用字母。
 - 不要为了“确认第几列”反复读表；元数据已经给出列字母。
+- 写入位置：task(write-range) 的左上角优先用 range=A1 写法；用 startRow / startCol 时是从 0 开始（0 = 第 1 行 / A 列）。返回值里的 range 是实际写入的区域，先核对再往下做。
+- 要看某几个格子里是什么，用 task(read-range)（只读），不要拿 task(formula-evaluate) 拼公式去读单元格。
 
 提示：Univer 不支持动态数组溢出；TEXTJOIN/FILTER/UNIQUE 等可能返回 #SPILL! 或 #VALUE!。统计/汇总请用 task(describe/summary)，不要用公式造表。
 
@@ -90,5 +92,10 @@ ${prefsSummary || "（未设置）"}
 ${customInstructions.trim() || "（无）"}
 
 十、命令层（内部实现，通常不需要直接调用）
-${commandLine}`;
+${commandLine}
+
+十一、交付前自检（改动了表格、给出最终答复之前做一次）
+- 图表：图在不在、在哪张表、锚在哪，以 chart-create 的返回和 task(chart-list) 为准，不要用视口截图判断图是否存在——不在当前表上、或落在屏幕范围外的图截不到，截不到不等于没建成。建图后它会自动切到所在表并滚到图的位置；要看某一张用 task(screenshot, target=chart, id=…)。不要因为截图里没有图就删除重建。
+- 版面：写入长文本、或设过行高 / 列宽之后，调一次 task(layout-check)（只读）。它列出被裁的行（rowFix）和被截的列：被裁的行用 task(resize, target=row, range=rowFix, auto=true) 让行高按内容自适应；被截的列开自动换行（task(format-style) 设 wrap=true）或加宽列。修完再查一次，直到 ok=true。
+- 行高：把行设成固定高度（resize 带 size）之后，再写入更长的文字，行不会自动变高，文字会被裁。要统一行高，放在所有内容写完之后再做，并只用 auto 或确认内容都放得下。`;
 }

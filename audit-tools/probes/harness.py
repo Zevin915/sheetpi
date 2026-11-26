@@ -70,8 +70,9 @@ const api = S.api;
 const C = (v, extra = {}) => typeof v === 'number' ? { v, t: 2, ...extra } : (v && typeof v === 'object' && (v.f !== undefined)) ? { ...v } : { v, t: 1, ...extra };
 const mk = (cells, name, o = {}) => {
   const sid = o.sid || 's1';
-  const sheets = { [sid]: { id: sid, name: o.sheetName || 'Sheet1', rowCount: o.rows || 4000, columnCount: 26, cellData: cells, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } } };
-  for (const extra of (o.extraSheets || [])) sheets[extra.id] = { id: extra.id, name: extra.name, rowCount: 100, columnCount: 26, cellData: {}, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } };
+  // 列数 / 行数可以按需指定（o.cols / o.rows；附加表用 extra.cols / extra.rows），不传时和以前一样
+  const sheets = { [sid]: { id: sid, name: o.sheetName || 'Sheet1', rowCount: o.rows || 4000, columnCount: o.cols || 26, cellData: cells, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } } };
+  for (const extra of (o.extraSheets || [])) sheets[extra.id] = { id: extra.id, name: extra.name, rowCount: extra.rows || 100, columnCount: extra.cols || 26, cellData: {}, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } };
   return { id: 'p' + Math.random().toString(36).slice(2, 8), name, sheetOrder: Object.keys(sheets), sheets, styles: o.styles || {} };
 };
 const load = async (cells, name, o) => { await S.loadSnapshot(mk(cells, name, o), name + '.xlsx', null); await sleep(900); return api.getActiveWorkbook().getActiveSheet(); };

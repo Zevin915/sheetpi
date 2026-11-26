@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import { classifyVoiceConfirm } from "../src/agent";
 import { AGENT_DESTRUCTIVE, isAgentToolName } from "../src/agent";
 import { taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
+import { inferResizeTarget } from "../src/cellRef";
+import { findLayoutIssues, rowSpans, wrappedLines, lineHeight, type LayoutCellInfo } from "../src/features/layoutCheck";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -142,6 +144,71 @@ function testOtherSources() {
   assert(ai.includes("关闭此项后不保存、也不恢复上次对话"), "设置页：keepHistory 说明与实现一致");
 }
 
+/**
+ * 行高 / 列宽工具与版面自检（2026-11-26 用户实测暴露的两个问题）：
+ *  - 模型写 range=17:17 想调第 17 行，工具没说就默认按列，结果把列宽改了还回“成功”；
+ *  - AI 先把行设成固定高度、再写入长文本，文字被裁，没有任何一步发现。
+ */
+function testResizeAndLayout() {
+  // 该改行还是该改列
+  assert(inferResizeTarget("17:17") === "row", "行高列宽：纯数字写法 17:17 是行");
+  assert(inferResizeTarget("3") === "row", "行高列宽：单个数字是行");
+  assert(inferResizeTarget("49:200") === "row", "行高列宽：49:200 是行");
+  assert(inferResizeTarget("A:AN") === "col", "行高列宽：纯字母写法是列");
+  assert(inferResizeTarget("C") === "col", "行高列宽：单个字母是列");
+  assert(inferResizeTarget("17:17", "col") === "col", "行高列宽：明说了按明说的（列）");
+  assert(inferResizeTarget("A:AN", "row") === "row", "行高列宽：明说了按明说的（行）");
+  assert(inferResizeTarget("17:17", "height") === "row" && inferResizeTarget("17:17", "Width") === "col", "行高列宽：接受 height / width 这类同义写法");
+  assert(inferResizeTarget("17:17", "banana") === null, "行高列宽：不认识的 target 不当成没传（免得悄悄改错对象）");
+  assert(inferResizeTarget("A5:C5") === null, "行高列宽：A1 写法两种都说得通 → 要求说清楚");
+  assert(inferResizeTarget("all") === null, "行高列宽：all 判断不了");
+  assert(inferResizeTarget("") === null, "行高列宽：什么都没给");
+
+  // 版面估算。量宽函数换成“每个字符 10 像素”，方便手算
+  const m = (t: string) => t.length * 10;
+  const c = (text: string, wrap = false, size = 11, bold = false): LayoutCellInfo => ({ text, wrap, size, bold });
+  const base = { r0: 37, c0: 1, colWidths: [88] as number[], rowHeights: [24] as number[] };
+  assert(lineHeight(11) === 18, "版面自检：11 号字一行 18 像素（与引擎的自动行高一致）");
+  assert(wrappedLines("abcdefghij", 11, false, 80, m) === 2, "版面自检：100 像素的文字在 80 像素宽里折成 2 行");
+  assert(wrappedLines("a\nb", 11, false, 80, m) === 2, "版面自检：显式换行符各算一行");
+
+  let issues = findLayoutIssues({ ...base, cells: [[c("abcdefghij", true)]] }, m);
+  assert(issues.length === 1 && issues[0].kind === "row" && issues[0].row === 37 && issues[0].cell === "B38", "版面自检：开了换行、行高只够 1 行 → 报“行被裁”");
+  assert(issues[0].kind === "row" && issues[0].height === 24 && issues[0].needed === 40 && issues[0].lines === 2, "版面自检：带上现有行高、需要的高度和行数");
+  assert(findLayoutIssues({ ...base, rowHeights: [40], cells: [[c("abcdefghij", true)]] }, m).length === 0, "版面自检：行高够就不报");
+  assert(findLayoutIssues({ ...base, rowHeights: [0], cells: [[c("abcdefghij", true)]] }, m).length === 0, "版面自检：隐藏行不报");
+  assert(findLayoutIssues({ ...base, colWidths: [0], cells: [[c("abcdefghij", true)]] }, m).length === 0, "版面自检：隐藏列不报");
+
+  issues = findLayoutIssues({ ...base, colWidths: [88, 88], cells: [[c("abcdefghijk"), c("x")]] }, m);
+  assert(issues.length === 1 && issues[0].kind === "col" && issues[0].col === 1 && issues[0].cell === "B38" && issues[0].needed === 118, "版面自检：不换行、文字比格子宽、右边有内容 → 报“列被截”");
+  assert(findLayoutIssues({ ...base, colWidths: [88, 88], cells: [[c("abcdefghijk"), null]] }, m).length === 0, "版面自检：右边是空的，文字溢出去也看得见 → 不报");
+  assert(findLayoutIssues({ ...base, colWidths: [88, 88], cells: [[c("abcdefgh"), c("x")]] }, m).length === 0, "版面自检：文字放得下（80 像素 < 84）→ 不报");
+
+  issues = findLayoutIssues({ ...base, colWidths: [88, 88], cells: [[c("abcdefghijklmnopqrst", true), c("x")]], merges: [{ row: 0, col: 0, rows: 1, cols: 2 }] }, m);
+  assert(issues.length === 1 && issues[0].kind === "row" && issues[0].cell === "B38" && issues[0].lines === 2, "版面自检：合并单元格按合并后的总宽度算，只看左上角那格");
+
+  assert(JSON.stringify(rowSpans([38, 39, 45])) === JSON.stringify(["38:39", "45:45"]) && rowSpans([]).length === 0, "版面自检：行号合并成紧凑区间，直接给 resize 用");
+
+  // 任务目录与执行层：layout-check 是只读；行高工具不再“没说就按列”
+  assert(taskRisk("layout-check") === "read", "任务风险：layout-check 是只读");
+  assert(taskRisk("read-range") === "read", "任务风险：read-range 是只读");
+  assert(taskCatalog().includes("read-range（读取区域·read）"), "任务目录：有 read-range");
+  assert(taskCatalog().includes("startRow / startCol 时注意是从 0 开始") && taskCatalog().includes("返回值里的 range 是实际写入的区域"), "任务目录：write-range 说清起点是 0 基、并回实际写入区域");
+  assert(taskCatalog().includes("layout-check（版面自检·read）"), "任务目录：有 layout-check");
+  const runner = src("../src/agent/toolRunner.ts");
+  assert(!runner.includes('const target = args.target === "row" ? "row" : "col";'), "行高列宽：不再默认按列");
+  assert(runner.includes("inferResizeTarget(rangeText, args.target)"), "行高列宽：按写法判断行 / 列");
+  assert(runner.includes('"sheet.command.set-row-is-auto-height"'), "行高列宽：auto 用引擎的自适应行高");
+  assert(runner.includes("return { written: values.length * values[0].length, range: written"), "写入：返回实际写入的区域");
+  assert(runner.includes("selectionMoved: true"), "读取：读取整表关闭时，读之前先把选区移过去并说明");
+  const manual = src("../src/aiManual.ts");
+  assert(manual.includes("十一、交付前自检"), "手册：有交付前自检一节");
+  assert(manual.includes("截不到不等于没建成"), "手册：告诉模型视口截图里没有图 ≠ 图不存在");
+  assert(manual.includes("不要拿 task(formula-evaluate) 拼公式去读单元格"), "手册：读格子用 read-range，不拿公式去凑");
+  assert(manual.includes("startRow / startCol 时是从 0 开始"), "手册：写入选清起点是 0 基");
+}
+
+testResizeAndLayout();
 testTaskRisk();
 testUndoable();
 testToolWhitelist();

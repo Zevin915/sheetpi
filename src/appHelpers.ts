@@ -2,38 +2,14 @@ import { getAPI } from "./univer";
 import { IUndoRedoService } from "@univerjs/presets";
 import { LIMITS } from "./limits";
 import type { FileRef } from "./files";
+import { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan } from "./cellRef";
+// 这几个函数已原样搬到 cellRef.ts（不依赖引擎，可在 Node 里测）；这里转发，保持原有导入不变
+export { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan };
 
 export function blankName(existing: string[] = []) {
   let n = 1;
   while (existing.includes(`工作簿${n}.xlsx`)) n++;
   return `工作簿${n}.xlsx`;
-}
-
-export function parseColSpan(text: string): [number, number] | null {
-  const m = text.replace(/\$/g, "").match(/^([A-Za-z]+)(?::([A-Za-z]+))?$/);
-  if (!m) return null;
-  const idx = (t: string) => { let n = 0; for (const ch of t.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
-  const a = idx(m[1]);
-  const b = m[2] ? idx(m[2]) : a;
-  return [Math.min(a, b), Math.max(a, b)];
-}
-
-export function parseRowSpan(text: string): [number, number] | null {
-  const m = text.replace(/\$/g, "").match(/^(\d+)(?::(\d+))?$/);
-  if (!m) return null;
-  const a = Number(m[1]) - 1;
-  const b = m[2] ? Number(m[2]) - 1 : a;
-  return [Math.min(a, b), Math.max(a, b)];
-}
-
-export function parseA1Range(text: string): { row: number; col: number; rows: number; cols: number } | null {
-  const m = text.trim().replace(/\$/g, "").replace(/^[^!]*!/, "").match(/^([A-Za-z]+)(\d+)(?::([A-Za-z]+)(\d+))?$/);
-  if (!m) return null;
-  const cv = (s: string) => [...s.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-  const c0 = cv(m[1]), r0 = Number(m[2]) - 1;
-  const c1 = m[3] ? cv(m[3]) : c0, r1 = m[4] ? Number(m[4]) - 1 : r0;
-  if (c1 < c0 || r1 < r0) return null;
-  return { row: r0, col: c0, rows: r1 - r0 + 1, cols: c1 - c0 + 1 };
 }
 
 export type ChartField = { name: string; numeric: boolean };
@@ -216,12 +192,6 @@ export function rangeText(r: any): string {
   return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
 }
 
-export function colLetter(n: number): string {
-  let s = "";
-  n += 1;
-  while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
-  return s;
-}
 
 /** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */
 export function blankSnapshot(sheetName = "Sheet1") {
