@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { classifyVoiceConfirm } from "../src/agent";
 import { AGENT_DESTRUCTIVE, isAgentToolName } from "../src/agent";
 import { taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
+import { DEEPSEEK_SERVER_TOOLS, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent } from "../src/webSearch";
 import { inferResizeTarget } from "../src/cellRef";
 import { findLayoutIssues, rowSpans, wrappedLines, lineHeight, type LayoutCellInfo } from "../src/features/layoutCheck";
 
@@ -208,6 +209,61 @@ function testResizeAndLayout() {
   assert(manual.includes("startRow / startCol 时是从 0 开始"), "手册：写入选清起点是 0 基");
 }
 
+/**
+ * 联网搜索（DeepSeek 服务端工具）：声明、流式事件整理、历史回传。样本取自真实接口录下来的结构（2026-11-26）。
+ * agent.ts 会加载引擎依赖，不能在这里导入，流式解析用源码断言把关；纯逻辑在 webSearch.ts 里直接调用。
+ */
+function testWebSearch() {
+  assert(JSON.stringify(DEEPSEEK_SERVER_TOOLS) === JSON.stringify([{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }]), "联网：声明两项服务端工具");
+  assert(modelSupportsWebSearch("deepseek-flash") && !modelSupportsWebSearch("deepseek-v4-pro") && !modelSupportsWebSearch(""), "联网：只有 deepseek-flash 声明（别的模型不声明，免得整条请求被拒）");
+
+  const src1 = { type: "url", url: "https://a.com/1", title: "新闻一", snippet: "摘要", site_name: "A 站", published_at: "2026-11-12T00:00:00+00:00" };
+  const src2 = { type: "url", url: "https://b.com/2", title: "新闻二", site_name: "B 站" };
+  const calls = [
+    { index: 0, reasoning_content: "", calls: [{ index: 0, id: "s0", type: "deepseek_web_search", kind: "deep_search", action: { type: "search", queries: ["AI 新闻", "AI news", "AI 新闻"] }, status: "completed", sources: [src1, src2, { url: "javascript:alert(1)", title: "坏协议" }, { url: "https://a.com/1", title: "重复的" }] }] },
+    { index: 1, reasoning_content: "", calls: [{ index: 0, id: "s1", type: "deepseek_web_search", kind: "deep_search", action: { type: "open_page", url: "https://a.com/1" }, status: "completed", page: { url: "https://a.com/1", title: "新闻一", published_at: null } }] },
+  ];
+  let sum = summarizeServerTools(calls);
+  assert(JSON.stringify(sum.queries) === JSON.stringify(["AI 新闻", "AI news"]), "联网：关键词按出现顺序去重");
+  assert(sum.sources.length === 2 && sum.sources[0].site === "A 站" && sum.sources[1].url === "https://b.com/2", "联网：来源按网址去重，只留 http(s)");
+  assert(sum.searches === 1 && sum.opens === 1 && sum.pages.length === 1 && sum.pages[0].url === "https://a.com/1", "联网：搜索次数、打开的网页");
+  sum = withCitations(sum, [{ type: "url_citation", url_citation: { url: "https://a.com/1" } }, { type: "url_citation" }]);
+  assert(sum.citations === 2, "联网：引用条数");
+
+  // 流式进行中只有事件：“开始”带关键词，“完成”带来源，按调用 id 合成一条
+  const events: ServerToolEvent[] = [
+    { type: "step_reasoning_done", step: 0 },
+    { type: "call_started", step: 0, call: { index: 0, id: "x1", type: "deepseek_web_search", action: { type: "search", queries: ["最新模型"] } } },
+    { type: "call_completed", step: 0, call: { index: 0, id: "x1", status: "completed", sources: [src1] } },
+  ];
+  sum = summarizeServerTools(undefined, events);
+  assert(sum.searches === 1 && sum.queries[0] === "最新模型" && sum.sources.length === 1, "联网：只有事件时也能整理出关键词和来源");
+  assert(summarizeServerTools(null, []).searches === 0 && summarizeServerTools(undefined, []).searches === 0, "联网：没有记录、没有事件就没有搜索");
+  assert(summarizeServerTools([], events).searches === 1, "联网：记录是空数组时按流式事件算（界面上看到过搜索过程）");
+
+  const plain = { role: "assistant" as const, content: "好的" };
+  assert(withServerTools(plain, {}) === plain, "联网：没有搜索记录时不往历史里加字段");
+  const kept = withServerTools(plain, { server_tool_calls: calls, annotations: [{}] });
+  assert(kept.server_tool_calls === calls && Array.isArray(kept.annotations) && kept.annotations.length === 1, "联网：搜索记录和引用跟着回复进历史");
+
+  // aiManual 会加载引擎依赖，不能在这里导入：按源码断言（开关两种状态各有一句说明，默认关闭）
+  const manualSrc = src("../src/aiManual.ts");
+  assert(manualSrc.includes("maxToolRounds?: number, webSearch = false") && manualSrc.includes("联网：${webSearch"), "手册：按联网开关状态说明，默认关闭");
+  assert(manualSrc.includes("已开启。遇到时效性信息") && manualSrc.includes("不要说“连不上网”"), "手册：开着时告诉模型可以直接搜");
+  assert(manualSrc.includes("未开启，你拿不到实时信息") && manualSrc.includes("不要凭记忆编造"), "手册：关着时告诉模型拿不到实时信息、不要编造");
+
+  const agent = src("../src/agent.ts"), sidebar = src("../src/AgentSidebar.tsx"), prefs = src("../src/aiPrefs.ts");
+  assert(agent.includes("choice?.server_tool_event") && agent.includes("delta.server_tool_calls") && agent.includes("delta.annotations"), "联网：流式解析搜索事件、完整记录和引用");
+  assert(agent.includes("...(opts.webSearch ? DEEPSEEK_SERVER_TOOLS : [])"), "联网：开关打开时才声明服务端工具");
+  assert((sidebar.match(/withServerTools\(\{ role: "assistant" as const/g) ?? []).length === 2, "联网：两条进入历史的回复（带工具调用的、最终回答）都带上搜索记录");
+  assert(sidebar.includes("buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn)"), "联网：手册按开关状态说明");
+  assert(sidebar.includes("modelSupportsWebSearch(model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；不支持的模型不声明");
+  // 曾经用“本地覆盖值”记住按钮状态：点过一次之后就一直压过设置页的值，设置页勾选后按钮不跟着变
+  assert(!sidebar.includes("webOverride") && sidebar.includes("props.onWebSearchChange ? !!props.webSearch"), "联网：开关以 App 传来的偏好为准，设置页的改动会同步");
+  assert(prefs.includes("prefs.webSearch = prefs.webSearch === true;") && src("../src/AiSettings.tsx").includes("联网搜索与阅读链接"), "联网：旧存档按关闭处理；设置页有开关");
+}
+
+testWebSearch();
 testResizeAndLayout();
 testTaskRisk();
 testUndoable();

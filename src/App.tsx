@@ -3964,6 +3964,8 @@ export default function App() {
           showToolCalls={aiPrefs.showToolCalls}
           keepHistory={aiPrefs.keepHistory}
           allowWholeSheet={aiPrefs.allowWholeSheet}
+          webSearch={aiPrefs.webSearch}
+          onWebSearchChange={(on) => updateAiPrefs({ webSearch: on })}
           runTool={runAgentTool}
           runTask={runTask}
           locateTool={(name: string, args: any) => {

@@ -2484,3 +2484,22 @@ body.voice-open .nav-ball.big { display: none; }
   .companion-strip { animation: none; }
   .companion-chip { transition: none; }
 }
+
+/* 联网搜索：输入框上方的开关（顶栏的 .agent-btn 规则是固定 30px 宽，这里放开） */
+.agent-btn.agent-web-toggle { width: auto; padding: 0 9px !important; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+/* “引用选区”同样带文字：之前被上面那条通用规则挤成 30px 宽、折成两行 */
+.agent-btn.agent-ref-btn { width: auto; padding: 0 8px !important; white-space: nowrap; }
+/* 联网搜索过程卡片：搜了哪些关键词、带回了哪些来源（插在对应的那条回复前面） */
+.agent-msg.web { background: #f3f7ff; border-color: #d6e3ff; }
+.agent-msg.web .agent-role { display: flex; gap: 6px; align-items: baseline; text-transform: none; letter-spacing: 0; font-size: 11px; }
+.agent-web-count { font-weight: 600; color: var(--text-2); }
+.agent-web-queries { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 4px; }
+.agent-web-query { font-size: 10.5px; color: #3b4a8f; background: #e8eefc; border-radius: 5px; padding: 1px 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-web-sources { margin: 2px 0 0; padding-left: 18px; }
+.agent-web-sources li { font-size: 11.5px; line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-web-sources a { color: var(--text-2); text-decoration: none; }
+.agent-web-sources a:hover { text-decoration: underline; }
+.agent-web-site { margin-left: 6px; font-size: 10px; color: var(--text-3); }
+.agent-web-more { color: var(--text-3); font-size: 10.5px; }
+:root[data-theme="dark"] .agent-msg.web { background: rgba(91, 140, 255, .10); border-color: rgba(91, 140, 255, .28); }
+:root[data-theme="dark"] .agent-web-query { color: #c7d2fe; background: rgba(91, 140, 255, .18); }

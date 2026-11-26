@@ -22,7 +22,7 @@ const COMMON_FORMULAS = [
   "MID", "LEN", "TRIM", "SUBSTITUTE", "REPT", "ABS", "INT", "MOD", "POWER", "SQRT",
 ];
 
-export function buildAiManual(prefsSummary: string, customInstructions = "", maxToolRounds?: number): string {
+export function buildAiManual(prefsSummary: string, customInstructions = "", maxToolRounds?: number, webSearch = false): string {
   const toolRounds = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
   const tools = AGENT_TOOLS.map((t) => {
     const desc = String(t.function.description ?? "").replace(/\s+/g, " ").slice(0, 140);
@@ -52,6 +52,9 @@ export function buildAiManual(prefsSummary: string, customInstructions = "", max
 - 汇总用 task(summary)（字段直接传列名）；格式用 task(format-style)；排序用 task(sort)。
 - 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。交付前按第十一节做一次自检。
 - [环境] 里的 metaVersion 是当前结构版本；若它变化（或工具报 version_mismatch），说明表头/列/工作表变了，重新 get_context 或 describe_sheet，不要依赖旧记忆。
+- 联网：${webSearch
+    ? "已开启。遇到时效性信息（新闻、价格、版本、近期事件）、或者消息里有链接时，你可以直接联网搜索 / 打开链接再回答，用户让你搜索时不要说“连不上网”；回答里用来源链接交代出处。把搜到的内容写进表格时，保留日期和来源链接两列，并说明信息来自网络、可能有误。"
+    : "未开启，你拿不到实时信息。不要凭记忆编造新闻、价格或最新版本；用户需要时，提示点聊天输入框上方的「联网」按钮，或到 设置 → 智能 → 联网 打开。"}
 
 二、任务目录（优先用 task 工具；宿主负责组装已有函数）
 ${taskCatalog()}

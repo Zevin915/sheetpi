@@ -341,7 +341,7 @@ meta.register({
 
 | 层 | 内容 | 位置 | 变更频率 |
 |---|---|---|---|
-| L0 | 角色 + 规则 + 工具 schema + 《SheetX 智能助手手册》（工具 8 个、任务目录 47 个、528 个公式、37 条功能索引、设置项；运行时由 `src/aiManual.ts` 生成，约 15.6k 字符，按字符数估算约 1 万 tokens；2026-11-25 实测） | system（第一条） | 几乎不变 |
+| L0 | 角色 + 规则 + 工具 schema + 《SheetX 智能助手手册》（工具 8 个、任务目录 49 个、528 个公式、功能索引、设置项；运行时由 `src/aiManual.ts` 生成，约 15.6k 字符，按字符数估算约 1 万 tokens；2026-11-25 实测） | system（第一条） | 几乎不变 |
 | L1 | 工作簿摘要（sheet 列表） | 首条 user（环境快照） | 打开/切标签时 |
 | L2 | 焦点表字段 + 焦点/选区 + 版本号 | 每轮 user 末尾（动态块） | 每轮 |
 | L3 | 引用 chip / 选区值 / 工具读取 | 消息或工具结果 | 按需 |
@@ -796,7 +796,7 @@ const FAST = [
 | e2e（`scripts/e2e.py`） | 侧栏开关、上下文胶囊、选项卡选择、计划执行、确认模式、撤销、chip、面板 |
 | Mock provider | 固定返回 tool_call/文本，覆盖循环、错误、中止；不消耗真实 token |
 | 真实 API 冒烟 | 手动，1 条简单指令；检查流式/错误码 |
-| 回归 | 2026-11-26 验收口径（见 §40）：静音端到端 325、`test-regressions.ts` 121、Markdown 渲染 47、智能助手 127、文件读写与汇总 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 28、查找替换 73、工作表面板 30、语音 88、智能助手 166、Rust 33、验收脚本 83、语音网关 23，全部通过（语音与智能助手的数字 2026-11-26 更新，见 §40.4、§40.5） |
+| 回归 | 2026-11-26 验收口径（见 §40）：静音端到端 325、`test-regressions.ts` 121、Markdown 渲染 47、智能助手 127、文件读写与汇总 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 28、查找替换 73、工作表面板 30、语音 88、智能助手 187、Rust 33、验收脚本 83、语音网关 23，全部通过（语音与智能助手的数字 2026-11-26 更新，见 §40.4、§40.5） |
 
 Mock 协议：`window.__SHEETX__.agentMock = (messages, tools) => Response`，e2e 注入。
 
@@ -1147,7 +1147,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 模型只看到 8 个工具：`get_context`、`describe_sheet`、`task`、`ask_user`、`skill_op`、`capture_page`、`read_page_image`、`screenshot`（后增的 `skill_op` 见 §31，`capture_page`/`read_page_image` 见 §37）。
 - 原子工具（range_op/format_op/data_op/summary_op/view_op/file_op/workbook_op/formula_op/sheet_op/run_command）**不再暴露**，模型无法自己拼。
 - `task` 的参数只描述槽位；真实执行在 `runTask` 里对接现有函数/命令。
-- 任务目录 47 个，分 read / write / danger（`src/tasks.ts`，2026-11-25 核对）。
+- 任务目录 49 个，分 read / write / danger（`src/tasks.ts`，2026-11-26 核对；当天新增版面自检 `layout-check` 与读取区域 `read-range`）。
 - 描述统计/汇总必须一次完成；禁止用公式/写入任务手工造表；同一任务失败一次即停。
 - 手册提示：Univer 不支持动态数组溢出（TEXTJOIN/FILTER 可能 #SPILL!），统计/汇总用 task。
 
@@ -1590,7 +1590,7 @@ node voice-gateway/test-server.mjs loopback <16k-PCM 文件>                    
 
 ### 40.3 测试基线（2026-11-26）
 
-12 套 Node 测试：`test-convert`（回环）、`test-regressions` 121、`test-regress-markdown` 47、`test-regress-assistant` 166、`test-regress-files-summary` 112、`test-companion` 102、`test-companion-prefs` 35、`test-daily` 46、`test-chart-wizards` 28、`test-search` 73、`test-sheets-panel` 30、`test-voice` 88；浏览器端到端（静音）325；验收脚本 83；Rust 33；语音网关测试脚本 23；独立探针：`companion_review.py` 140 项、`voice_probe.py` 静音 15 项 268 条断言 + 真实链路 6 项（V13–V17、V19）、`split_smoke.py` 8 项、`ai_tools_probe.py` 66 项（2026-11-26 新增，见 §40.5）。生产构建与开发版一致。
+12 套 Node 测试：`test-convert`（回环）、`test-regressions` 121、`test-regress-markdown` 47、`test-regress-assistant` 187、`test-regress-files-summary` 112、`test-companion` 102、`test-companion-prefs` 35、`test-daily` 46、`test-chart-wizards` 28、`test-search` 73、`test-sheets-panel` 30、`test-voice` 88；浏览器端到端（静音）325；验收脚本 83；Rust 33；语音网关测试脚本 23；独立探针：`companion_review.py` 140 项、`voice_probe.py` 静音 15 项 268 条断言 + 真实链路 6 项（V13–V17、V19）、`split_smoke.py` 8 项、`ai_tools_probe.py` 66 项（2026-11-26 新增，见 §40.5）、`web_search_probe.py` 32 项（见 §41）。生产构建与开发版一致。
 
 本节之后文中不再逐处更新 e2e/测试数字，以本节为现行口径。
 
@@ -1635,3 +1635,35 @@ node voice-gateway/test-server.mjs loopback <16k-PCM 文件>                    
 **验证**：`test-regress-assistant.ts` 127 → 166（判断行 / 列、版面估算的纯逻辑）。新探针 `audit-tools/probes/ai_tools_probe.py` 七组 66 项（行 / 列判断、自适应、版面自检、图的摆放、图的可见性、按 id 截图、写入与读取）全过，开发中它抓到 4 个真问题（往右找空位的起点、切表后过早判断可见性、只看锚点的“假可见”、滚动调了两次）。图表向导、日常功能、工作表面板、AI 伴随审核四个探针复跑通过。
 
 **要知道的**：版面自检是估算，只用来找可疑的格子，修的时候交给引擎；图框的可见占比按页面上的实际位置量，窗口很小时如实报告“只露出 N%”。用户那次对话的完整记录没法复盘（应用没有导出对话的功能，记录只存在用户浏览器里），归因依据是三张截图、代码和复现。
+
+## 41. 联网搜索（2026-11-26）
+
+用户让 AI“搜一下最近的 AI 新闻”，AI 回答“我连不上网”。接入 DeepSeek 服务端的联网工具（官方 2026-11-13 开放，文档 `guides/web_tools`）。
+
+**怎么工作**
+
+- 对话请求的 `tools` 里加两项声明：`{"type":"deepseek_web_search"}`（联网搜索）、`{"type":"deepseek_read_url"}`（阅读链接）。实测可以和应用自己的函数工具放在同一个请求里。模型自己判断什么时候搜、什么时候打开链接；搜索、抓取、结果拼接都由 DeepSeek 服务端完成，页面不需要能访问别的网站，所以不存在跨域问题，打包成桌面端后同样可用。
+- 流式过程中，服务端通过 `choices[0].server_tool_event` 推送搜索进度：`step_reasoning_done`、`call_started`（带关键词，或要打开的网址）、`call_completed`（带来源：标题、摘要、链接、站点、发布时间，或打开的网页）。完整的 `server_tool_calls`（含 `signature`）和引用 `annotations` 只在带 `finish_reason` 的最后一个数据块的 `delta` 里发一次。
+- 多轮：`server_tool_calls` 和 `annotations` 跟着那条 assistant 消息进历史，下一轮原样回传，读过的网页才留在上下文里（不回传也不报错，只是不记得读过什么）。回复是函数调用（没有正文）的那一轮同样带上。
+
+**开关**：聊天输入框上方的「联网」按钮（点一下生效，存偏好 `webSearch`，默认关闭）；设置 → 智能 → 模型 → “联网搜索与阅读链接”。开关以 App 传来的偏好为准，设置页里的改动会同步到按钮。目前只有 `deepseek-flash` 支持这两个工具：别的模型不声明（免得整条请求被拒），按钮提示“不支持”。
+
+**能力手册**按开关状态多说一句。开着：遇到时效性信息可以直接搜，不要说“连不上网”；写进表格时保留日期和来源链接两列，并说明信息来自网络。关着：拿不到实时信息，不要凭记忆编造，需要时提示用户打开开关。
+
+**界面**：每次回复前插一张“联网”卡片——搜过的关键词、来源列表（新标签页打开，只接受 http / https 链接）、搜索和打开次数、回答里的引用条数；流式进行中显示“正在搜索：…”。没有搜索过程的回答不出卡片。纯逻辑在 `src/webSearch.ts`。
+
+**计费**：服务端工具触发的搜索不另收费，只算模型 Token。模型默认带深度搜索（先搜、再打开页面核对），Token 会比不联网时多。
+
+**实测**（真实接口，2026-11-26）
+
+- 只在用户消息里写明今天的日期时，模型才按当月去搜；否则它按训练时的日期去搜（第一次实验搜的是“2025 年 6 月”）。应用里 `[环境]` 本来就带时间，所以正常使用没问题。
+- 问“搜一下最近两周国内外的 AI 新闻，列 3 条”：模型搜了 4 个关键词（中英各半），拿到真实新闻，然后调用写表格的工具，把标题、日期、地区、链接整理成行。
+- 发一个网址让它读：模型打开页面后概括内容并列出外链。
+- **跑用户原话的任务**（“你新建一个sheet，搜索下最近的国内外的AI新闻，结果写到sheet”，联网开关打开）：36 秒、20 次调用完成。模型先搜了一轮（4 个关键词，中英各半）、打开 7 个网页核对，然后新建工作表、写进 14 条近期国内外 AI 新闻（序号｜日期｜地区｜标题｜要点｜来源链接，都是当月的真实报道），再美化表头、设自动换行、调列宽、按内容自适应行高、版面自检、滚到结果。写入用的是 `range=A1`，调列宽没带 `target` 也判断对了，收尾自己做了版面自检——§40.5 的修复在这一跑里都用上了。
+- 来源的标题由 DeepSeek 的索引给出，偶尔会带上页面里的杂项文字（实测有一条末尾多了“我在听，请说话(10s)”，不是本应用的内容）。
+
+**没接的**：独立接口 `/v1/tools/search`（支持 `after:`、`lang:`、`site:` 等筛选）和 `/v1/tools/fetch`，每次成功请求 5 厘钱。需要精确控制搜索条件（只要某天之后的、只搜某站点）时再接成任务。
+
+**验证**：`test-regress-assistant.ts` 166 → 187（声明、事件整理、历史回传、手册与源码断言）；探针 `audit-tools/probes/web_search_probe.py` 32 项——按真实接口录下的结构回放流式响应，核对请求里确有两项声明且与函数工具并存、过程卡片、多轮回传（含 signature）、函数调用那一轮、输入框上方的按钮开关（含偏好落盘、不再声明、手册改口）、设置页开关与按钮同步、不支持的模型不声明、普通回答不出卡片。浅色主题文字对比度 ≥ 4.9，深色主题截图目视正常。开发中探针抓到一个真问题：开关曾用“本地覆盖值”记住按钮状态，点过一次后设置页的改动就同步不过来。
+
+顺手修的：输入框上方“引用选区”按钮被一条通用样式挤成 30px 宽、折成两行，现在按内容宽度显示。

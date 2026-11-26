@@ -1,6 +1,7 @@
 /** DeepSeek OpenAI-compatible client + SheetX tool definitions.
  * 原则：模型只看到任务（task）与少量只读工具；原子工具不暴露，避免自行拼凑。 */
 import { TASKS } from "./tasks";
+import { DEEPSEEK_SERVER_TOOLS, type ServerToolEvent } from "./webSearch";
 
 export interface AgentToolDef {
   type: "function";
@@ -159,6 +160,10 @@ export interface AgentChatMessage {
   tool_calls?: any[];
   tool_call_id?: string;
   name?: string;
+  /** 联网搜索的记录（服务端工具）：回传给模型时原样带上，读过的网页才留在上下文里 */
+  server_tool_calls?: any[];
+  /** 正文引用（哪一段对应哪个来源） */
+  annotations?: any[];
 }
 
 export async function deepseekChat(opts: {
@@ -188,10 +193,16 @@ export async function deepseekChat(opts: {
   return res.json();
 }
 
-/** 流式响应：增量文本 + 累积工具调用（OpenAI 兼容格式） */
+/** 流式响应：增量文本 + 累积工具调用（OpenAI 兼容格式）；开联网时还带服务端搜索记录和引用 */
 export interface StreamResult {
   content: string;
   tool_calls: any[] | null;
+  /** 联网搜索的完整记录（只在最后一个数据块里发一次）；没开联网或没搜索时为 undefined */
+  server_tool_calls?: any[];
+  /** 正文引用 */
+  annotations?: any[];
+  /** 流式过程中推来的搜索事件（step_reasoning_done / call_started / call_completed） */
+  server_events?: ServerToolEvent[];
 }
 
 export interface UsageInfo {
@@ -206,11 +217,15 @@ export async function deepseekChatStream(opts: {
   messages: AgentChatMessage[];
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
+  /** 开启 DeepSeek 服务端的联网搜索和阅读链接（模型自己决定什么时候用） */
+  webSearch?: boolean;
+  /** 流式过程中每来一条搜索事件就回调一次（界面显示“正在搜什么、搜到了什么”） */
+  onServerTool?: (event: ServerToolEvent) => void;
 }): Promise<StreamResult & { usage?: UsageInfo }> {
   const body = {
     model: opts.model,
     messages: [{ role: "system", content: AGENT_SYSTEM_PROMPT }, ...opts.messages],
-    tools: AGENT_TOOLS,
+    tools: [...AGENT_TOOLS, ...(opts.webSearch ? DEEPSEEK_SERVER_TOOLS : [])],
     tool_choice: "auto",
     temperature: 0.2,
     stream: true,
@@ -233,6 +248,9 @@ export async function deepseekChatStream(opts: {
   let content = "";
   let usage: UsageInfo | undefined;
   const calls: any[] = [];
+  const serverEvents: ServerToolEvent[] = [];
+  let serverToolCalls: any[] | undefined;
+  let annotations: any[] | undefined;
 
   const handleLine = (line: string) => {
     const trimmed = line.trim();
@@ -242,12 +260,22 @@ export async function deepseekChatStream(opts: {
     let json: any;
     try { json = JSON.parse(data); } catch { return; }
     if (json?.usage) usage = json.usage as UsageInfo;
-    const delta = json?.choices?.[0]?.delta;
+    const choice = json?.choices?.[0];
+    // 服务端联网工具的进度事件：和 delta 平级，一个数据块最多一条
+    const ev = choice?.server_tool_event;
+    if (ev && typeof ev === "object") {
+      if (serverEvents.length < 300) serverEvents.push(ev as ServerToolEvent);
+      opts.onServerTool?.(ev as ServerToolEvent);
+    }
+    const delta = choice?.delta;
     if (!delta) return;
     if (typeof delta.content === "string" && delta.content) {
       content += delta.content;
       opts.onDelta?.(delta.content);
     }
+    // 完整的搜索记录和引用只在最后一个数据块（带 finish_reason）的 delta 里发一次
+    if (Array.isArray(delta.server_tool_calls)) serverToolCalls = delta.server_tool_calls;
+    if (Array.isArray(delta.annotations)) annotations = delta.annotations;
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
         const i = Number.isFinite(tc?.index) ? tc.index : 0;
@@ -272,7 +300,12 @@ export async function deepseekChatStream(opts: {
   }
   if (buffer) handleLine(buffer);
   const valid = calls.filter((c) => c && c.function?.name);
-  return { content, tool_calls: valid.length ? valid : null, usage };
+  return {
+    content, tool_calls: valid.length ? valid : null, usage,
+    ...(serverToolCalls ? { server_tool_calls: serverToolCalls } : {}),
+    ...(annotations ? { annotations } : {}),
+    ...(serverEvents.length ? { server_events: serverEvents } : {}),
+  };
 }
 
 

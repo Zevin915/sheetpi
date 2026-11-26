@@ -13,7 +13,8 @@ import { listConversations, getConversation, putConversation, deleteConversation
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
-import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar } from "@tabler/icons-react";
+import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
+import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -82,6 +83,10 @@ interface Props {
   keepHistory?: boolean;
   /** 允许读取整表；关闭时在环境说明里写明限制 */
   allowWholeSheet?: boolean;
+  /** 联网搜索（DeepSeek 服务端的联网搜索 + 阅读链接）；未传时读本机偏好 */
+  webSearch?: boolean;
+  /** 输入框上方的「联网」按钮切换时通知 App 保存 */
+  onWebSearchChange?: (on: boolean) => void;
   /** AI 伴随浮条投递的动作（send=替用户发一条话 / insert=把引用塞进输入框）；按 seq 去重 */
   companionAction?: CompanionAction | null;
 }
@@ -90,7 +95,9 @@ type UIMessage =
   | { id: number; kind: "user"; text: string }
   | { id: number; kind: "assistant"; text: string }
   | { id: number; kind: "tool"; name: string; args: any; result?: string; error?: string; undoable?: boolean }
-  | { id: number; kind: "status"; text: string };
+  | { id: number; kind: "status"; text: string }
+  /** 联网搜索过程：搜了哪些关键词、带回了哪些来源。插在对应的那条回复前面 */
+  | { id: number; kind: "web"; queries: string[]; sources: WebSource[]; pages: WebSource[]; searches: number; opens: number; citations: number; searching: string | null };
 
 interface PendingConfirm {
   name: string;
@@ -221,6 +228,16 @@ export function AgentSidebar(props: Props) {
   const showToolCalls = props.showToolCalls ?? storedPrefs?.showToolCalls ?? true;
   const keepHistory = props.keepHistory ?? storedPrefs?.keepHistory ?? true;
   const allowWholeSheet = props.allowWholeSheet ?? storedPrefs?.allowWholeSheet ?? false;
+  // 联网开关：以 App 传来的偏好为准（App 保存后马上重渲染，按钮即时更新），这样设置页里的改动也会同步过来。
+  // App 没接保存回调时才退回本组件的状态。只有 deepseek-flash 支持这两个服务端工具
+  const [webLocal, setWebLocal] = useState<boolean>(false);
+  const webSearch = props.onWebSearchChange ? !!props.webSearch : (webLocal || !!props.webSearch || !!storedPrefs?.webSearch);
+  const webOn = webSearch && modelSupportsWebSearch(model);
+  const toggleWeb = () => {
+    const next = !webSearch;
+    if (props.onWebSearchChange) props.onWebSearchChange(next);
+    else setWebLocal(next);
+  };
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -872,18 +889,21 @@ export function AgentSidebar(props: Props) {
   }
 
   /** 统一模型调用：真实流式；e2e 可注入 __SHEETX__.agentMock（非流式） */
-  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void): Promise<{ content: string; tool_calls: any[] | null; usage?: UsageInfo }> {
+  type ModelOut = { content: string; tool_calls: any[] | null; usage?: UsageInfo; server_tool_calls?: any[]; annotations?: any[] };
+  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void, web = false, onServerTool?: (ev: ServerToolEvent) => void): Promise<ModelOut> {
     const mock = (window as any).__SHEETX__?.agentMock;
     if (mock) {
-      const res = await mock({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal });
+      const res = await mock({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, webSearch: web });
       const msg = res?.choices?.[0]?.message ?? {};
       return {
         content: String(msg.content ?? ""),
         tool_calls: Array.isArray(msg.tool_calls) && msg.tool_calls.length ? msg.tool_calls : null,
         usage: (res as any)?.usage,
+        ...(Array.isArray(msg.server_tool_calls) && msg.server_tool_calls.length ? { server_tool_calls: msg.server_tool_calls } : {}),
+        ...(Array.isArray(msg.annotations) && msg.annotations.length ? { annotations: msg.annotations } : {}),
       };
     }
-    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta });
+    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, onServerTool });
   }
 
   function updateSuggest(value: string, pos: number) {
@@ -1346,10 +1366,33 @@ export function AgentSidebar(props: Props) {
         const streamId = nextId();
         let streamed = "";
         setMessages((prev) => [...prev, { id: streamId, kind: "assistant", text: "" }]);
-        let out: { content: string; tool_calls: any[] | null; usage?: UsageInfo };
+        let out: ModelOut;
+        // 联网搜索的过程卡片：插在正在输出的这条回复前面。第一条搜索事件到来时建卡片，之后不断更新
+        const webEvents: ServerToolEvent[] = [];
+        let webCardId = 0;
+        const webCard = (fold: { queries: string[]; sources: WebSource[]; pages: WebSource[]; searching: string | null }, citations = 0): UIMessage => ({
+          id: webCardId, kind: "web", queries: fold.queries, sources: fold.sources, pages: fold.pages,
+          searches: webEvents.filter((e) => e.type === "call_started" && e.call?.action?.type === "search").length,
+          opens: webEvents.filter((e) => e.type === "call_started" && e.call?.action?.type !== "search").length,
+          citations, searching: fold.searching,
+        });
+        const onServerTool = webOn ? (ev: ServerToolEvent) => {
+          webEvents.push(ev);
+          const fold = foldServerEvents(webEvents);
+          if (!webCardId) {
+            webCardId = nextId();
+            const card = webCard(fold);
+            setMessages((prev) => {
+              const at = prev.findIndex((m) => m.id === streamId);
+              return at < 0 ? [...prev, card] : [...prev.slice(0, at), card, ...prev.slice(at)];
+            });
+            return;
+          }
+          setMessages((prev) => prev.map((m) => (m.id === webCardId && m.kind === "web" ? webCard(fold) : m)));
+        } : undefined;
         try {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
-          const manual = buildAiManual(prefsSummary, customInstructions, maxToolRounds);
+          const manual = buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn);
           const skillText = skillsPrompt(loadSkills());
           const voiceHint = voiceMode
             ? "\n\n[语音模式] 用户在用语音对话。回答必须简短、口语化，只给结论和关键信息，不超过 80 字；不要 Markdown/表格/代码/列表符号；详细结果留在屏幕上，不要逐条念。"
@@ -1359,7 +1402,7 @@ export function AgentSidebar(props: Props) {
           out = await callModel(withManual, (t) => {
             streamed += t;
             setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: streamed } : m)));
-          });
+          }, webOn, onServerTool);
         } catch (e) {
           setMessages((prev) => prev.filter((m) => m.id !== streamId));
           throw e;
@@ -1368,10 +1411,19 @@ export function AgentSidebar(props: Props) {
           addUsage(model, out.usage);
           setUsageToday(getTodayUsage());
         }
-        logEvent({ type: "ai.response", actor: "ai", action: model, detail: `round=${round}${out.tool_calls ? " tool" : ""}`, ms: Date.now() - reqAt });
+        logEvent({ type: "ai.response", actor: "ai", action: model, detail: `round=${round}${out.tool_calls ? " tool" : ""}${webEvents.length ? " web" : ""}`, ms: Date.now() - reqAt });
+        // 这条回复用到了联网：用完整记录补全过程卡片（引用数只在最后一个数据块里有）
+        if (webCardId) {
+          const final = withCitations(summarizeServerTools(out.server_tool_calls, webEvents), out.annotations);
+          setMessages((prev) => prev.map((m) => (m.id === webCardId && m.kind === "web"
+            ? { ...webCard({ queries: final.queries, sources: final.sources, pages: final.pages, searching: null }, final.citations),
+                searches: final.searches, opens: final.opens }
+            : m)));
+        }
         if (out.tool_calls && out.tool_calls.length) {
           if (!streamed) setMessages((prev) => prev.filter((m) => m.id !== streamId));
-          list = [...list, { role: "assistant", content: out.content || null, tool_calls: out.tool_calls }];
+          // 搜索记录要跟着这条回复进历史：下一轮原样回传，读过的网页才留在上下文里
+          list = [...list, withServerTools({ role: "assistant" as const, content: out.content || null, tool_calls: out.tool_calls }, out)];
           historyRef.current = list;
           for (const call of out.tool_calls) {
             const name = call?.function?.name ?? "unknown";
@@ -1463,7 +1515,7 @@ export function AgentSidebar(props: Props) {
         }
         const content = out.content || "（无文字回复）";
         setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: content } : m)));
-        list = [...list, { role: "assistant", content: out.content }];
+        list = [...list, withServerTools({ role: "assistant" as const, content: out.content }, out)];
         historyRef.current = list;
         return;
       }
@@ -1768,6 +1820,28 @@ export function AgentSidebar(props: Props) {
               </div>
             );
           }
+          if (m.kind === "web") {
+            const head = m.searching
+              ? `正在搜索：${m.searching}`
+              : `搜索 ${m.searches} 次${m.opens ? ` · 打开 ${m.opens} 个网页` : ""}${m.citations ? ` · 回答里 ${m.citations} 处引用` : ""}`;
+            return (
+              <div key={m.id} className="agent-msg web">
+                <div className="agent-role"><span>联网</span><span className="agent-web-count">{head}</span></div>
+                {m.queries.length > 0 && <div className="agent-web-queries">{m.queries.map((q, i) => <span key={i} className="agent-web-query">{q}</span>)}</div>}
+                {m.sources.length > 0 && (
+                  <ol className="agent-web-sources">
+                    {m.sources.slice(0, 8).map((s, i) => (
+                      <li key={s.url}>
+                        <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.snippet ?? s.url}>{i + 1}. {s.title}</a>
+                        {s.site && <span className="agent-web-site">{s.site}</span>}
+                      </li>
+                    ))}
+                    {m.sources.length > 8 && <li className="agent-web-more">另有 {m.sources.length - 8} 条来源</li>}
+                  </ol>
+                )}
+              </div>
+            );
+          }
           if (m.kind === "tool") {
             if (!showToolCalls) {
               // 设置里关闭“显示工具调用过程”：折叠成一行，点开仍可看参数/结果；撤销按钮保持可见
@@ -1903,7 +1977,10 @@ export function AgentSidebar(props: Props) {
               <button className="agent-btn" title="上传附件（txt/md/csv/json/图片）" aria-label="上传附件" onClick={() => fileInputRef.current?.click()}><IconPaperclip size={14} stroke={1.8} /></button>
               <input ref={fileInputRef} type="file" multiple hidden
                 onChange={(e) => { void handleFiles(e.target.files); e.target.value = ""; }} />
-              <button className="agent-btn" title="插入当前选区引用（#表!区域）" onClick={() => {
+              <button className={"agent-btn agent-web-toggle" + (webOn ? " on" : "")} aria-pressed={webOn} aria-label="联网搜索"
+                title={webSearch && !webOn ? "联网搜索：当前模型不支持（只有 deepseek-flash 支持）" : webOn ? "联网搜索：开。AI 会自己判断什么时候搜索，回答附来源。点一下关闭" : "联网搜索：关。打开后遇到新闻、价格这类时效性问题，AI 会自动联网搜索再回答"}
+                onClick={toggleWeb}><IconWorld size={14} stroke={1.8} /><span>联网</span></button>
+              <button className="agent-btn agent-ref-btn" title="插入当前选区引用（#表!区域）" onClick={() => {
                 try {
                   const c = getContext();
                   const token = `#${c.sheetName}!${c.range}`;

@@ -35,6 +35,9 @@ export interface AiPrefs {
   allowWholeSheet: boolean;
   /** 关闭侧栏后是否保留对话（sessionStorage） */
   keepHistory: boolean;
+  /** 联网搜索：在对话请求里打开 DeepSeek 服务端的联网搜索和阅读链接（模型自己决定什么时候用；仅 deepseek-flash 支持）。
+   *  后加的字段：旧存档里没有，按关闭处理 */
+  webSearch?: boolean;
   /** 自动压缩历史（达到阈值时摘要旧消息） */
   autoCompact: boolean;
   /** 压缩阈值：上下文窗口百分比 */
@@ -100,6 +103,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   contextScope: "selection",
   allowWholeSheet: false,
   keepHistory: true,
+  webSearch: false,
   autoCompact: true,
   compactPercent: 65,
   summaryMaxChars: 3000,
@@ -123,6 +127,8 @@ export function loadAiPrefs(): AiPrefs {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) { stored = JSON.parse(raw); prefs = { ...prefs, ...stored }; }
   } catch { /* ignore */ }
+  // 联网搜索是后加的字段：旧存档里没有、或者存了非布尔的值，一律按关闭处理
+  prefs.webSearch = prefs.webSearch === true;
   // AI 伴随是后加的字段：旧存档里没有，或者只有一部分，都按默认值补齐
   const storedCompanion: any = prefs.companion || {};
   const storedObjects: any = storedCompanion.objects || {};

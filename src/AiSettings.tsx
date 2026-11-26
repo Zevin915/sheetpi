@@ -71,6 +71,17 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           </div>
           <span className="pref-note">flash 更快更便宜，支持视觉；pro 适合复杂分析。默认 flash。</span>
         </div>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={!!prefs.webSearch} onChange={(e) => onChange({ webSearch: e.target.checked })} />
+            联网搜索与阅读链接
+          </label>
+          <span className="pref-note">
+            打开后，遇到新闻、价格、版本这类时效性问题、或你发了链接时，AI 会自动联网搜索 / 打开链接再回答，并附上来源。
+            搜索由 DeepSeek 服务端完成，不另收搜索费（只算 Token；深度搜索会多花一些）。目前仅 deepseek-flash 支持；
+            也可以在聊天输入框上方随时开关。
+          </span>
+        </div>
       </div>
 
       <div className="settings-group">
