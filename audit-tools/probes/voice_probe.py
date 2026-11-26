@@ -17,13 +17,13 @@
       V3/V3b 录音识别与 120 秒上限、V4 提示音上下文、V5 语音确认、V6 唤醒词、V7 自动对话、
       V8 播报、V9 网关前端、V11 状态灯、V12 主题对比度、V18 等麦克风授权期间被取消。
 
-真实链路模式（V13–V17，会出声、会花额度）：
-    VOICE_PROBE_REAL=1 python3 voice_probe.py            # 默认跑 V13–V17
+真实链路模式（V13–V17、V19，会出声、会花额度）：
+    VOICE_PROBE_REAL=1 python3 voice_probe.py            # 默认跑 V13–V17、V19
     自写启动器：去掉 --mute-audio、不注入静音桩（不改 harness.py）；仍不碰真实麦克风——
     输入是 DeepSeek 合成的话音（V15–V17）或页面内的合成流（V13）。
     Key 读 audit-tools/.work/real-model.env 的 SHEETX_TEST_API_KEY（不打印、不写证据）。
     V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”）、V14 合成→识别环回（经本机网关）、
-    V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别。"""
+    V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别、V19 实时对话走真实网关进程（临时端口，不占 8787）。"""
 import base64
 import inspect
 import json
@@ -544,9 +544,9 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     only = [x for x in os.environ.get("PROBE_ONLY", "").split(",") if x] or args
     if REAL and not only:
-        only = ["V13_real_playback", "V14_tts_asr_loop", "V15_auto_real_asr", "V16_wake_real_asr", "V17_mic_real_asr"]   # 真实模式默认只跑真实链路探针
+        only = ["V13_real_playback", "V14_tts_asr_loop", "V15_auto_real_asr", "V16_wake_real_asr", "V17_mic_real_asr", "V19_realtime_real_gateway"]   # 真实模式默认只跑真实链路探针
     if not REAL and not only:
-        only = [n for n in PROBES if not n.startswith(("V13", "V14", "V15", "V16", "V17"))]   # 静音模式不碰真实链路
+        only = [n for n in PROBES if not n.startswith(("V13", "V14", "V15", "V16", "V17", "V19"))]   # 静音模式不碰真实链路
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     SHOT_DIR.mkdir(parents=True, exist_ok=True)
     chrome, sess = (launch_muted("voice-probe") if not REAL else launch_real("voice-real"))
@@ -2154,7 +2154,9 @@ LIVE_BODY = r"""
     const sent = [];
     window.__SHEETX__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
       sent.push(String(last?.content ?? "").split("\n\n")[0].trim());
-      return { choices: [{ message: { role: "assistant", content: "" } }] }; };   // 回复留空：不触发播报，省合成调用
+      return { choices: [{ message: { role: "assistant", content: "" } }] }; };
+    // 回复留空。注意：应用会把空回复显示成“（无文字回复）”，语音模式下照样念出来（多 1 次合成调用）。
+    // 这是桩造成的；真实回复每次只合成 1 次（2026-11-26 用桩逐次记录合成请求核对过）
     await openVoice();
     await sleep(1500);
     await sleep(1200);   // 让“我在，请说”的进入播报结束
@@ -2219,6 +2221,98 @@ _live_entry("V15_auto_real_asr", "给表头换个样式", "auto", 1.6, "v15-auto
 _live_entry("V16_wake_real_asr", "呱呱，描述统计当前表", "wake", 2.2, "v16-wake-tts.wav")
 # 麦克风按钮是“听一句”：音频里多留静音，免得按钮恰好在一句话说到一半时按下（只听到半句）
 _live_entry("V17_mic_real_asr", "帮我冻结表头", "mic", 1.6, "v17-mic-tts.wav", lead_s=4.0, tail_s=4.0)
+
+
+@probe("V19_realtime_real_gateway")
+def _(send, ev):
+    """V19：「实时对话」在真实网关进程下的正常路径（2026-11-26 为核对实时网关客户端启动 / 停止的改动而加）。
+    本机起一个带令牌的真实网关（临时端口，不占 8787），页面里把网关地址改写到这个端口；
+    假麦克风播放合成的话音 → 网关断句 → 真实识别 → 文字回到页面并送进助手 → 关闭即释放麦克风和连接。
+    花费：识别 1 次；合成 2 次（进入播报 + 桩回复的占位文字，见 LIVE_BODY 的说明）。
+    （带 send / ev 两个参数：框架据此判断本探针自己执行并返回结果，而不是返回一段页面脚本——与 V15–V17 相同）"""
+    if not REAL:
+        return {"skipped": "只在 VOICE_PROBE_REAL=1 下运行"}
+    key = real_key()
+    if not key:
+        return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（跳过）"}
+    src = HERE.parent / "evidence" / "results" / "voice" / "v14-tts.wav"      # 仓库里已有的合成结果（“给表头换个样式”），不花调用
+    if not src.exists():
+        return {"error": "缺少 audit-tools/evidence/results/voice/v14-tts.wav"}
+    wav_path = E2E_DIR / "V19_realtime_real_gateway.mic.wav"
+    info = build_mic_wav(src.read_bytes(), wav_path, lead_s=0.8, tail_s=3.4)
+    sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
+    token = "probe-token-" + str(int(time.time() * 1000))
+    gw = subprocess.Popen(["node", "server.mjs", "--token", token], cwd=HERE.parent.parent / "voice-gateway",
+                          env=dict(os.environ, PORT=str(port)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(60):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close(); break
+            except OSError:
+                time.sleep(0.2)
+        else:
+            return {"error": "网关没有在临时端口上启动"}
+        body = LIVE_BODY.split("await openVoice();")[0].replace("__ENTRY__", '"mic"').replace("__MIN_SECONDS__", "1") + r"""
+    // 把网关地址改写到临时端口（客户端里写死的是 8787）；其余 WebSocket 原样
+    const RealWS = window.WebSocket; const socks = [];
+    window.WebSocket = function (u, p) {
+      const url = String(u).replace("127.0.0.1:8787", "127.0.0.1:__PORT__"); const ws = new RealWS(url, p);
+      if (url.includes("127.0.0.1:__PORT__")) { const it = { ws, url, binary: 0, texts: [], inLog: [], maxEnergy: 0 }; socks.push(it); const send0 = ws.send.bind(ws);
+        ws.addEventListener("message", (ev) => { const t = String(ev.data); let brief = t.slice(0, 160);
+          try { const m = JSON.parse(t); brief = m.type === "asr" ? "asr:" + m.text : m.type === "error" ? "error:" + m.message : m.type; } catch (e) {}
+          it.inLog.push(brief); });
+        ws.send = (d) => { if (typeof d === "string") { try { it.texts.push(JSON.parse(d)); } catch (e) {} } else { it.binary++;
+          // 抽查每 5 帧里的一帧：这段音频的平均幅度（和网关算能量的口径一样）
+          if (it.binary % 5 === 0) { const dv = new DataView(d); const n = Math.floor(dv.byteLength / 2); let e = 0; for (let i = 0; i < n; i++) e += Math.abs(dv.getInt16(i * 2, true)); e = n ? Math.round(e / n) : 0;
+            if (e > it.maxEnergy) it.maxEnergy = e; } }
+          return send0(d); }; }
+      return ws; };
+    window.WebSocket.OPEN = RealWS.OPEN; window.WebSocket.CONNECTING = RealWS.CONNECTING; window.WebSocket.CLOSING = RealWS.CLOSING; window.WebSocket.CLOSED = RealWS.CLOSED;
+    localStorage.setItem("sheetx.voice.token", "__TOKEN__");
+    await openVoice();
+    await sleep(2700);     // “我在，请说”的播报
+    const on = () => toolBtn("实时对话")?.classList.contains("on") ?? false;
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 40; i++) { await sleep(150); if (on()) break; }
+    await sleep(400);
+    const s0 = socks[0];
+    out.started = { on: on(), oneMic: VC.gumLive === 1, oneSocket: socks.length === 1,
+      urlHasToken: (s0?.url ?? "").includes("token="), socketOpen: s0?.ws.readyState === 1,
+      configSent: !!s0?.texts.find((t) => t.type === "config") };   // 配置消息里有明文 Key：只记“发没发”，不输出内容
+    // 等识别结果经网关回到页面并送进助手
+    const t0 = Date.now();
+    while (Date.now() - t0 < 40000 && sent.length === 0) await sleep(300);
+    await sleep(600);
+    out.heard = { text: sent[0] ?? null, msToSent: sent.length ? Date.now() - t0 : null, pcmFrames: s0?.binary ?? 0,
+      pageAsrCalls: VC.asr.length };   // 识别是网关进程发起的，页面自己的识别调用应为 0
+    out.gatewayReplies = s0?.inLog ?? [];            // hello / ready / asr:… 或 error:…（不含 Key）
+    out.maxEnergy = s0?.maxEnergy ?? null;           // 抽查到的最大幅度：为 0 说明假麦克风是静音
+    toolBtn("实时对话")?.click(); await sleep(900);
+    out.stopped = { off: !on(), mic: VC.gumLive, socketState: s0?.ws.readyState };
+    out.noBrowserRecognition = VC.srCreated === 0;
+    out.ttsCalls = VC.tts;
+    return out;
+    """
+        out = run_live(wav_path, "V19-realtime-", key, body.replace("__PORT__", str(port)).replace("__TOKEN__", token))
+    finally:
+        gw.terminate()
+        try:
+            gw.wait(5)
+        except Exception:
+            gw.kill()
+    out["audio"] = info
+    out["portIsNot8787"] = port != 8787
+    text = (out.get("heard") or {}).get("text")
+    out["pass"] = {
+        "启动：按钮亮、一路麦克风、一路连接、带令牌、配置已发": all([
+            out["started"]["on"], out["started"]["oneMic"], out["started"]["oneSocket"], out["started"]["urlHasToken"], out["started"]["socketOpen"], out["started"]["configSent"]]),
+        "识别：网关收到人声、文字回到页面并送进助手、内容正确": (out["heard"]["pcmFrames"] > 0 and (out["maxEnergy"] or 0) > 0 and bool(text) and text.startswith("给表头换个样式")),
+        "页面的识别接口没被调用（识别由网关发起）": out["heard"]["pageAsrCalls"] == 0,
+        "关闭：按钮灭、麦克风释放、连接已关": out["stopped"]["off"] and out["stopped"]["mic"] == 0 and out["stopped"]["socketState"] == 3,
+        "没有构造浏览器识别接口": out["noBrowserRecognition"],
+        "网关用的是临时端口（没占 8787）": out["portIsNot8787"],
+    }
+    return out
 
 
 if __name__ == "__main__":

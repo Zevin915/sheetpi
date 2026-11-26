@@ -1583,14 +1583,14 @@ e2e 314 全绿（当时基线；现行验收口径见 §39、§40）。
 
 ```bash
 SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/voice_probe.py            # 静音全套（15 项 268 条断言，含 V18）
-VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py   # 真实链路 V13–V17：真实播放与手势解锁、合成→识别环回、三条路径的真实识别（会花额度，Key 读 audit-tools/.work/real-model.env）
+VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py   # 真实链路 V13–V17、V19：真实播放与手势解锁、合成→识别环回、三条路径的真实识别、实时对话走真实网关（会花额度，Key 读 audit-tools/.work/real-model.env）
 node voice-gateway/test-server.mjs                                                              # 网关协议/安全/VAD（23 项）
 node voice-gateway/test-server.mjs loopback <16k-PCM 文件>                                       # 环回第二阶段：把 PCM 发给本机网关走真实 ASR
 ```
 
 ### 40.3 测试基线（2026-11-26）
 
-12 套 Node 测试：`test-convert`（回环）、`test-regressions` 121、`test-regress-markdown` 47、`test-regress-assistant` 127、`test-regress-files-summary` 112、`test-companion` 102、`test-companion-prefs` 35、`test-daily` 46、`test-chart-wizards` 28、`test-search` 73、`test-sheets-panel` 30、`test-voice` 88；浏览器端到端（静音）325；验收脚本 83；Rust 33；语音网关测试脚本 23；独立探针：`companion_review.py` 140 项、`voice_probe.py` 静音 15 项 268 条断言 + 真实链路 5 项（V13–V17）、`split_smoke.py` 8 项。生产构建与开发版一致。
+12 套 Node 测试：`test-convert`（回环）、`test-regressions` 121、`test-regress-markdown` 47、`test-regress-assistant` 127、`test-regress-files-summary` 112、`test-companion` 102、`test-companion-prefs` 35、`test-daily` 46、`test-chart-wizards` 28、`test-search` 73、`test-sheets-panel` 30、`test-voice` 88；浏览器端到端（静音）325；验收脚本 83；Rust 33；语音网关测试脚本 23；独立探针：`companion_review.py` 140 项、`voice_probe.py` 静音 15 项 268 条断言 + 真实链路 6 项（V13–V17、V19）、`split_smoke.py` 8 项。生产构建与开发版一致。
 
 本节之后文中不再逐处更新 e2e/测试数字，以本节为现行口径。
 
@@ -1601,6 +1601,6 @@ node voice-gateway/test-server.mjs loopback <16k-PCM 文件>                    
 - **五条识别路径现在全是 DeepSeek**：实时对话和录音识别原本就是；唤醒监听、自动对话、麦克风按钮这次改成页面内监听（`src/voiceListener.ts`：麦克风 → 16k → 能量断句 → `/v1/tools/asr`）。源码里没有任何 `SpeechRecognition` 调用；播报回退只选系统本地语音。
 - **唤醒词宽容匹配**：叠字塌成一个字、多出语气字、同音写法都能对上；候选由模型按出错形态列一次、存偏好（`wakeVariants`），解析时补“叠字塌成单字”。实测过的写法“呱呱啊！描述统计当前表”“呱描述统计当前表”“卦描述统计当前表”都能对上。
 - **验证时修掉 9 个问题**，其中最重要的一类是“等麦克风授权的那几秒里被关掉，麦克风会一直占着”——页面内监听、录音识别、实时网关三条路径都有（后两条原来就有）。另外修了：等用户确认 / 选择时监听被暂停、过期闭包、相同回复导致监听不恢复、等授权期间按钮显示为“关”、切回聊天模式时麦克风按钮还在听、识别为空后不再计时、音频上下文没解锁时没有补救、旧识别请求误清“识别中”。
-- **验证**：`test-voice.ts` 88 项；静音探针 15 项 268 条断言（V18 专测“等授权时被取消”的九个场景，去掉保护后 32 条失败）；真实调用 DeepSeek 识别，自动对话 / 唤醒 / 麦克风按钮三句话各识别一次、一字不差，全程没有构造浏览器识别接口；真实播放时监听暂停、播完恢复。
+- **验证**：`test-voice.ts` 88 项；静音探针 15 项 268 条断言（V18 专测“等授权时被取消”的九个场景，去掉保护后 32 条失败）；真实调用 DeepSeek 识别，自动对话 / 唤醒 / 麦克风按钮三句话各识别一次、一字不差，全程没有构造浏览器识别接口；真实播放时监听暂停、播完恢复；实时对话用真实网关进程从浏览器走通（V19）。
 - **代价**：唤醒模式下以单字候选（卦 / 瓜 / 挂 / 刮）开头的话会被当成指令；每段静音切开的语音各发一次识别请求。
 - **没验证的**：桌面 WebView 里的麦克风 / 音频上下文 / 系统语音；真实麦克风 + 真人说话（按约定只用合成语音和假设备）。

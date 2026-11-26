@@ -237,5 +237,49 @@
    "file": "v17-mic-tts.wav"
   }
  },
- "_note": "2026-11-26 识别全部改走 DeepSeek 之后的真实链路结果：V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”），V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别。V14（经本机网关的合成→识别环回）这一轮没有重跑，它的记录见同目录 v14-loopback.log（2026-11-26 上午）。输入都是合成话音，不碰真实麦克风；文件里不含 API Key。"
+ "_note": "2026-11-26 识别全部改走 DeepSeek 之后的真实链路结果：V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”），V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别，V19 实时对话走真实网关进程。V14（经本机网关的合成→识别环回）这一轮没有重跑，它的记录见同目录 v14-loopback.log（2026-11-26 上午）。输入都是合成话音，不碰真实麦克风；文件里不含 API Key。",
+ "V19_realtime_real_gateway": {
+  "started": {
+   "on": true,
+   "oneMic": true,
+   "oneSocket": true,
+   "urlHasToken": true,
+   "socketOpen": true,
+   "configSent": true
+  },
+  "heard": {
+   "text": "给表头换个样式。",
+   "msToSent": 4214,
+   "pcmFrames": 45,
+   "pageAsrCalls": 0
+  },
+  "gatewayReplies": [
+   "hello",
+   "ready",
+   "asr:给表头换个样式。"
+  ],
+  "maxEnergy": 6615,
+  "stopped": {
+   "off": true,
+   "mic": 0,
+   "socketState": 3
+  },
+  "noBrowserRecognition": true,
+  "ttsCalls": 2,
+  "audio": {
+   "ttsRate": 24000,
+   "ttsChannels": 1,
+   "phraseSeconds": 1.8,
+   "loopSeconds": 6.0
+  },
+  "portIsNot8787": true,
+  "pass": {
+   "启动：按钮亮、一路麦克风、一路连接、带令牌、配置已发": true,
+   "识别：网关收到人声、文字回到页面并送进助手、内容正确": true,
+   "页面的识别接口没被调用（识别由网关发起）": true,
+   "关闭：按钮灭、麦克风释放、连接已关": true,
+   "没有构造浏览器识别接口": true,
+   "网关用的是临时端口（没占 8787）": true
+  }
+ }
 }
