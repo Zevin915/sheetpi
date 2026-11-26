@@ -2,7 +2,7 @@
 
 基于 [Univer 开源版](https://github.com/dream-num/univer) 的本地表格预览与编辑工具（桌面 Web 版）。无协同、无账号、纯本地。
 
-> 定位（2026-11-26 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）待打包。最近一轮工作（2026-11-25 至 11-26）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复（含网关令牌默认强制），记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
+> 定位（2026-11-26 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）待打包。最近一轮工作（2026-11-25 至 11-26）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复（含网关令牌默认强制），随后语音识别全部改走 DeepSeek（不再用浏览器自带的识别接口，审计 5.5 解决，见 [语音助手方案.md](语音助手方案.md) §13），记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
 
 ## 运行
 
@@ -26,7 +26,7 @@ pnpm tsx scripts/test-daily.ts                 # 日常小功能：导出 CSV、
 pnpm tsx scripts/test-chart-wizards.ts         # 图表/汇总向导：合并大标题不算表头
 pnpm tsx scripts/test-search.ts                # 查找替换：匹配口径、三个选项、替换写回类型
 pnpm tsx scripts/test-sheets-panel.ts          # 工作表面板：重命名校验、副本名、上移/下移
-pnpm tsx scripts/test-voice.ts                 # 语音：确认词判定、自动对话噪声过滤
+pnpm tsx scripts/test-voice.ts                 # 语音：确认词判定、噪声过滤、断句器、唤醒词匹配
 node voice-gateway/test-server.mjs             # 语音网关：协议/安全/VAD/环回（自起网关实例，不占 8787）
 (cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口/关闭前检查，另有 ignored 基准
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
@@ -78,7 +78,7 @@ pnpm tauri build
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
 
-计划文档区分“已实现”和“规划”。当前测试基线（12 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 127、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 28、查找替换 73、工作表面板 30、语音 30；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 33 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音 14 个探针 64 条断言、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
+计划文档区分“已实现”和“规划”。当前测试基线（12 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 127、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 28、查找替换 73、工作表面板 30、语音 88；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 33 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 5 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
 
 > 规模边界：<50 万格普通；50–100 万格普通+提示；≥100 万格 Tauri 稀疏窗口；SQL 索引 ≤20 万行。详见 [Univer大数据优化.md](Univer大数据优化.md)。
 
@@ -180,7 +180,8 @@ src/
   AnimationOverlay.tsx / animations.ts  动画浮层
   agent.ts      DeepSeek 工具协议与工具定义、system prompt、流式对话、TTS/ASR
   pages.ts / pageStore.ts / PageOverlay.tsx  HTML 页面文档、IndexedDB 持久化、页面浮层（导出/截图桥）
-  voiceGateway.ts 语音网关客户端（WebSocket + VAD ASR、噪声过滤）
+  voiceGateway.ts 语音网关客户端（WebSocket + VAD ASR）、噪声过滤、唤醒词匹配
+  voiceListener.ts 页面内语音监听（麦克风 → 16k → 能量断句 → DeepSeek 识别；唤醒监听 / 自动对话 / 麦克风按钮用）
   companion.ts  AI 伴随纯逻辑（悬停对象识别、单元格命中校准、冷却）
   CompanionLayer.tsx AI 伴随浮条（独立浮动层，不抢焦点）
   search.ts     查找替换的匹配纯逻辑（默认 / 区分大小写 / 整个单元格 / 通配符）
@@ -254,6 +255,8 @@ node voice-gateway/server.mjs --token <一串随机字符>  # 也可用环境变
 ```
 
 语音面板「实时对话：开」使用；仅做 VAD + DeepSeek ASR，LLM/工具仍走现有助手。
+
+**识别不依赖网关**：唤醒监听、自动对话、麦克风按钮、录音识别都在页面内直接调用 DeepSeek 识别（2026-11-26 起不再用浏览器自带的识别接口，为打包桌面端做准备，见 [语音助手方案.md](语音助手方案.md) §13）；网关只给「实时对话」用，是可选项。
 
 网关只监听本机回环地址，并且只接受来自本机页面（localhost / 127.0.0.1 / Tauri 壳）的连接。前端会把 DeepSeek Key 发给网关用于识别，所以不要把 `HOST` 改成对外地址。
 

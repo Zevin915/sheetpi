@@ -16,7 +16,7 @@
   "realWavPlayback": {
    "playResolved": true,
    "t0": 0,
-   "t1": 0.700827,
+   "t1": 0.672241,
    "timeAdvanced": true,
    "ended": true,
    "duration": 1
@@ -34,11 +34,208 @@
    "onerror": null
   },
   "resumeAfterSpeak": {
+   "panelOpenedByRealClick": true,
+   "listenerStarted": true,
    "replied": true,
    "spoke": true,
-   "oldInstanceStopped": true,
-   "newInstanceLive": true,
-   "restarted": true
+   "via": "DeepSeek 合成",
+   "pausedDuringSpeech": true,
+   "heardAfterSpeech": true,
+   "stillOneStream": true,
+   "asrCounts": {
+    "a0": 0,
+    "a1": 0,
+    "final": 1,
+    "replies": [
+     "恢复之后听到的一句"
+    ]
+   },
+   "timeline": [
+    {
+     "ms": 0,
+     "ev": "启动"
+    },
+    {
+     "ms": 0,
+     "ev": "暂停"
+    },
+    {
+     "ms": 612,
+     "ev": "暂停"
+    },
+    {
+     "ms": 616,
+     "ev": "暂停"
+    },
+    {
+     "ms": 616,
+     "ev": "暂停"
+    },
+    {
+     "ms": 621,
+     "ev": "暂停"
+    },
+    {
+     "ms": 622,
+     "ev": "暂停"
+    },
+    {
+     "ms": 9107,
+     "ev": "恢复"
+    },
+    {
+     "ms": 9457,
+     "ev": "恢复"
+    },
+    {
+     "ms": 11640,
+     "ev": "暂停"
+    },
+    {
+     "ms": 11640,
+     "ev": "识别:恢复之后听到的一句"
+    },
+    {
+     "ms": 11842,
+     "ev": "暂停"
+    },
+    {
+     "ms": 11848,
+     "ev": "暂停"
+    },
+    {
+     "ms": 11848,
+     "ev": "恢复"
+    },
+    {
+     "ms": 11864,
+     "ev": "暂停"
+    },
+    {
+     "ms": 11922,
+     "ev": "暂停"
+    }
+   ],
+   "pauseLog": [
+    "暂停",
+    "暂停",
+    "暂停",
+    "暂停",
+    "暂停",
+    "暂停",
+    "恢复",
+    "恢复",
+    "暂停",
+    "暂停",
+    "暂停",
+    "恢复",
+    "暂停",
+    "暂停"
+   ],
+   "micReleased": true
+  },
+  "unlockOnNextGesture": {
+   "panelOpenedByScript": true,
+   "listenerStarted": true,
+   "listenerCtxCount": 2,
+   "stateBeforeGesture": [
+    "suspended",
+    "suspended"
+   ],
+   "stateAfterGesture": "running",
+   "micReleased": true,
+   "ctxClosedAfterStop": true
   }
- }
+ },
+ "V15_auto_real_asr": {
+  "listenerStarted": true,
+  "asr": [
+   {
+    "reply": "给表头换个样式。",
+    "status": 200,
+    "seconds": 2.02
+   }
+  ],
+  "heard": "给表头换个样式。",
+  "heardSeconds": 2.02,
+  "msToHeard": 3585,
+  "sent": [
+   "给表头换个样式。"
+  ],
+  "micReleased": true,
+  "srCreated": 0,
+  "ttsCalls": 2,
+  "phrase": "给表头换个样式",
+  "audio": {
+   "ttsRate": 24000,
+   "ttsChannels": 1,
+   "phraseSeconds": 1.72,
+   "loopSeconds": 5.92
+  },
+  "ttsSource": {
+   "reused": false,
+   "file": "v14-tts.wav"
+  }
+ },
+ "V16_wake_real_asr": {
+  "listenerStarted": true,
+  "asr": [
+   {
+    "reply": "呱呱，描述统计当前表。",
+    "status": 200,
+    "seconds": 3.18
+   }
+  ],
+  "heard": "呱呱，描述统计当前表。",
+  "heardSeconds": 3.18,
+  "msToHeard": 5805,
+  "sent": [
+   "描述统计当前表。"
+  ],
+  "micReleased": true,
+  "srCreated": 0,
+  "ttsCalls": 2,
+  "phrase": "呱呱，描述统计当前表",
+  "audio": {
+   "ttsRate": 24000,
+   "ttsChannels": 1,
+   "phraseSeconds": 2.88,
+   "loopSeconds": 7.08
+  },
+  "ttsSource": {
+   "reused": true,
+   "file": "v16-wake-tts.wav"
+  }
+ },
+ "V17_mic_real_asr": {
+  "listenerStarted": true,
+  "asr": [
+   {
+    "reply": "帮我冻结表头。",
+    "status": 200,
+    "seconds": 1.82
+   }
+  ],
+  "heard": "帮我冻结表头。",
+  "heardSeconds": 1.82,
+  "msToHeard": 6997,
+  "sent": [
+   "帮我冻结表头。"
+  ],
+  "micReleased": true,
+  "srCreated": 0,
+  "ttsCalls": 2,
+  "phrase": "帮我冻结表头",
+  "audio": {
+   "ttsRate": 24000,
+   "ttsChannels": 1,
+   "phraseSeconds": 1.52,
+   "loopSeconds": 9.52
+  },
+  "ttsSource": {
+   "reused": true,
+   "file": "v17-mic-tts.wav"
+  }
+ },
+ "_note": "2026-11-26 识别全部改走 DeepSeek 之后的真实链路结果：V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”），V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别。V14（经本机网关的合成→识别环回）这一轮没有重跑，它的记录见同目录 v14-loopback.log（2026-11-26 上午）。输入都是合成话音，不碰真实麦克风；文件里不含 API Key。"
 }

@@ -3845,6 +3845,8 @@ export default function App() {
           onSwitchMode={(voice: boolean) => { setShowVoice(voice); setShowAgent(!voice); }}
           onStatus={setVoiceStatus}
           wakeWord={aiPrefs.wakeWord}
+          wakeVariants={aiPrefs.wakeVariants}
+          onWakeVariants={(word, list) => updateAiPrefs({ wakeVariants: { word, list } })}
           voiceName={aiPrefs.voiceName}
           voiceRate={aiPrefs.voiceRate}
           voicePitch={aiPrefs.voicePitch}

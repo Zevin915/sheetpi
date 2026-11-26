@@ -4,7 +4,7 @@
 项目本身没有独立的测试目录（现有测试在 `scripts/` 下），所以单独放在这里，**不改动 `scripts/` 和 `src/` 里的任何文件**。
 2026-11-24 按用户要求补做了真实模型测试，新增的工具见下面“真实模型与流式”一节，结论在报告的 §12。
 2026-11-24 至 11-25 按用户要求修掉了报告里的问题，这一轮加的验收脚本和复核探针见下面“修复验收”，逐条状态和验证结果在报告的 §13。
-2026-11-25 至 11-26 跟着日常功能批次和语音运行验证又加了一批探针，见下面“日常功能批次探针”；语音的验证结论在报告 §15.2 和《语音助手方案.md》§12。
+2026-11-25 至 11-26 跟着日常功能批次和语音运行验证又加了一批探针，见下面“日常功能批次探针”；语音的验证结论在报告 §15.2、§15.5 和《语音助手方案.md》§12、§13。
 
 > 各个探针本身以“发现并复现问题”为目的：输出是给人看的结论，不设通过/失败门槛；问题修复后，对应探针的输出应当变成“正常”。
 > `probes/verify_fixes.py` 把其中一部分探针的预期值固化下来，加上 Node 测试和架构校验，逐条给出通过/失败的判定，可以当作回归测试来跑。
@@ -89,7 +89,7 @@ audit-tools/
 │   ├── chart_wizards_probe.py        图表/汇总向导的标题行识别（before/after 对照）
 │   ├── search_probe.py               查找替换与三个查找选项
 │   ├── sheets_panel_probe.py         工作表面板：重命名/复制/上移/下移/护栏/快照回环/拖标签实测
-│   ├── voice_probe.py                语音助手运行验证（14 个探针 64 条断言 + 真实链路 V13/V14）
+│   ├── voice_probe.py                语音助手运行验证（静音 15 项 268 条断言 + 真实链路 V13–V17）
 │   ├── split_smoke.py                App.tsx 拆分冒烟（搬走的辅助代码仍工作）
 │   ├── split3_smoke.py               App.tsx 拆分冒烟（搬走的 10 个弹窗 / 面板能打开，主界面尺寸不变）
 │   └── verify_fixes.py        修复验收：一条命令跑完全部检查，逐条判定
@@ -298,7 +298,7 @@ python3 audit-tools/node/pick_colors.py                                   # 各�
 
 ## 日常功能批次探针（2026-11-25 至 11-26 新增）
 
-这一批探针跟着 11-25/26 的功能走，每个文件一条命令。**跑之前显式传 `SHEETX_URL` 指向存活的 dev server**（部分脚本有默认端口，但端口不一定和你的一致）；跑全套时建议前面加 `caffeinate -i`，防止机器休眠把浏览器探针打断。浏览器一律经静音 `harness.py` 启动，不打开语音面板（`voice_probe.py` 的真实链路两项除外）。
+这一批探针跟着 11-25/26 的功能走，每个文件一条命令。**跑之前显式传 `SHEETX_URL` 指向存活的 dev server**（部分脚本有默认端口，但端口不一定和你的一致）；跑全套时建议前面加 `caffeinate -i`，防止机器休眠把浏览器探针打断。浏览器一律经静音 `harness.py` 启动，不打开语音面板（`voice_probe.py` 的真实链路几项除外）。
 
 ```bash
 SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/probes/…
@@ -313,7 +313,7 @@ SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/pr
 | `chart_wizards_probe.py` | 图表 / 汇总向导识别标题行：带合并大标题的选区建出的图分类是真表头、标题取大标题；去掉标题行与改动前一致（回归对照）；日期列默认行为不变；汇总表字段名与类型徽标跳过标题行；组合图双数据标签截图 | 改代码前后各跑一遍对照：`CHART_WIZARDS_PHASE=before SHEETX_URL=… PROBE_OUT=… .venv/bin/python3 audit-tools/probes/chart_wizards_probe.py`，改完 `CHART_WIZARDS_PHASE=after` 再跑 |
 | `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
 | `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
-| `voice_probe.py` | 语音助手运行验证（14 个探针 64 条断言，详见《语音助手方案.md》§12）：静音全套 + 真实链路 V13（真实播放 / 手势解锁）与 V14（合成 → 识别环回，Key 读 `audit-tools/.work/real-model.env`，不打印） | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py V13_real_playback V14_tts_asr_loop` |
+| `voice_probe.py` | 语音助手运行验证（静音 15 项 268 条断言，详见《语音助手方案.md》§12、§13）：静音全套（含 V18——等麦克风授权 / 等网关连接时被取消的九个场景）+ 真实链路 V13（真实播放 / 手势解锁）、V14（合成 → 识别环回）、V15–V17（自动对话 / 唤醒监听 / 麦克风按钮的真实识别）。真实链路 Key 读 `audit-tools/.work/real-model.env`，不打印；输入是合成话音，不碰真实麦克风 | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`（默认 V13–V17） |
 | `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETX__` 钩子建图、控制台无新增报错） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py` |
 | `split3_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的汇总表弹窗、字段菜单、帮助中心、页面面板、公式确认框能打开和关闭，且开弹窗前后顶栏 / 格式栏 / 表格区尺寸不变 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split3_smoke.py` |
 
@@ -414,7 +414,7 @@ SHEETX_TEST_MODEL=deepseek-flash
 
 ## 注意事项
 
-**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API），并且没有打开语音面板的探针。语音助手本身在 2026-11-26 用 `voice_probe.py` 做了运行验证（默认模式同样静音；`VOICE_PROBE_REAL=1` 的 V13/V14 两项真实链路不静音，会真实出声）。
+**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API），并且没有打开语音面板的探针。语音助手本身在 2026-11-26 用 `voice_probe.py` 做了运行验证（默认模式同样静音；`VOICE_PROBE_REAL=1` 的 V13–V17 五项真实链路不静音，会真实出声）。
 
 **WPS 会占屏幕**。`open -a wpsoffice <文件>` 会切到 WPS 窗口；检查完记得关掉打开的标签页。
 

@@ -1,4 +1,6 @@
 /** 语音网关客户端：录音 PCM(16k) → 服务端 VAD/ASR → 文本回调。 */
+import { VOICE_START_CANCELLED } from "./voiceListener";
+
 export interface VoiceGatewayHandlers {
   onAsr: (text: string) => void;
   onError: (msg: string) => void;
@@ -66,6 +68,80 @@ export function isVoiceNoise(text: string, wakeWord = "呱呱"): boolean {
   return rest.length === 0; // 只剩语气词组合
 }
 
+/* ---------------- 唤醒词匹配 ---------------- */
+
+/** 叠字唤醒词被识别成一个字时的样子（“呱呱”→“呱”）；不是叠字返回空串 */
+export function collapseRepeat(word: string): string {
+  const w = String(word ?? "").trim();
+  return w.length >= 2 && [...w].every((ch) => ch === w[0]) ? w[0] : "";
+}
+
+/** 候选末尾多出的语气字（“呱呱啊”“卦卦嗯”） */
+const WAKE_TAIL = /[啊呀哎哦嗯哪啦嘛]{1,2}$/;
+
+/**
+ * 把模型给出的“唤醒词可能被识别成哪些写法”整理成干净列表。
+ * 只接受 JSON 字符串数组（提示词里要求只输出数组）：解析不了就返回空列表，只按字面匹配——
+ * 自由文本里的解释（“抱歉，我不知道”）不能被当成候选，否则会变成误触发。
+ * 每个候选只留汉字和字母，去掉原词，1–6 个字，最多 12 个。
+ *
+ * 两处不依赖模型自觉的整理：
+ *  - 换过字的叠字再补一个塌成单字的版本（“卦卦”→“卦”）：实测“呱呱”最常被写成一个字（呱 / 卦），
+ *    模型不一定每次都列全；
+ *  - 原词不是叠字时（“小简”）不要单字候选：面太宽，任何以这个字开头的话都会被当成唤醒。
+ */
+export function parseWakeVariants(text: string, wakeWord: string): string[] {
+  const word = String(wakeWord ?? "").trim();
+  const raw = String(text ?? "");
+  const a = raw.indexOf("["), b = raw.lastIndexOf("]");
+  if (a < 0 || b <= a) return [];
+  let arr: any = null;
+  try { arr = JSON.parse(raw.slice(a, b + 1)); } catch { return []; }
+  if (!Array.isArray(arr)) return [];
+  const allowSingle = !!collapseRepeat(word);
+  const clean: string[] = [];
+  const push = (s: string) => {
+    if (!s || s === word || s.length > 6 || (s.length < 2 && !allowSingle) || clean.includes(s)) return;
+    clean.push(s);
+  };
+  for (const item of arr) {
+    const s = String(item ?? "").replace(/[^\u4e00-\u9fffA-Za-z]/g, "");
+    if (!s) continue;
+    const head = s.replace(WAKE_TAIL, "");
+    push(head);
+    push(collapseRepeat(head));
+    if (head !== s) push(s);
+  }
+  // 名额先给不带语气词的，再给带的
+  const core = clean.filter((s) => !WAKE_TAIL.test(s));
+  const withTail = clean.filter((s) => WAKE_TAIL.test(s));
+  return [...core, ...withTail].slice(0, 12);
+}
+
+const WAKE_SEP = /^[\s，,。.！!？?：:、…~～\-]+/;
+const WAKE_PARTICLE = /^[啊呀哎哦嗯哪啦嘛]{1,2}/;
+
+/**
+ * 唤醒词匹配：对上了返回唤醒词后面的指令（只说了唤醒词返回空串），没对上返回 null。
+ * 放宽之处（语音识别偶尔会把唤醒词写错）：
+ *  - 后面多出语气词或标点（“呱呱啊！描述统计当前表”）
+ *  - 叠字被识别成一个字（“呱呱”→“呱”）
+ *  - 同音、近音的写法（variants，由 parseWakeVariants 整理）
+ * 候选按长度从长到短试，免得“呱”抢先匹配掉“呱呱”。
+ */
+export function matchWakeWord(text: string, wakeWord: string, variants: string[] = []): string | null {
+  const t = String(text ?? "").trim();
+  const word = String(wakeWord ?? "").trim();
+  if (!t || !word) return null;
+  const cands = [...new Set([word, ...(variants ?? []), collapseRepeat(word)].filter((x): x is string => !!x))];
+  cands.sort((a, b) => b.length - a.length);
+  for (const c of cands) {
+    if (!t.startsWith(c)) continue;
+    return t.slice(c.length).replace(WAKE_SEP, "").replace(WAKE_PARTICLE, "").replace(WAKE_SEP, "").trim();
+  }
+  return null;
+}
+
 export class VoiceGatewayClient {
   private ws: WebSocket | null = null;
   private ctx: AudioContext | null = null;
@@ -73,6 +149,8 @@ export class VoiceGatewayClient {
   private proc: ScriptProcessorNode | null = null;
   private sink: GainNode | null = null;
   private paused = false;
+  /** start() 完成之前被 stop() 调过：拿到麦克风 / 连上网关后要自己收掉，不能留在占用状态 */
+  private stopped = false;
 
   constructor(
     private apiKey: string,
@@ -99,20 +177,29 @@ export class VoiceGatewayClient {
       throw e; // 交给上层格式化（设备不存在/权限拒绝/被占用）
     }
     this.stream = stream;
+    // 等用户点授权的那段时间里被停掉了（关面板 / 切到别的模式）：把刚拿到的麦克风放掉
+    if (this.stopped) { this.stop(); throw new Error(VOICE_START_CANCELLED); }
     const ws = new WebSocket(`${GATEWAY_URL}?token=${encodeURIComponent(token)}`);
     this.ws = ws;
-    await new Promise<void>((resolve, reject) => {
-      // 连不上（网关没起 / 令牌不对 / 来源被拒）：把麦克风和半开的连接收掉，不留着录音
-      const fail = (msg: string) => {
-        window.clearTimeout(timer);
-        try { ws.close(); } catch { /* ignore */ }
-        try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
-        reject(new Error(msg));
-      };
-      const timer = window.setTimeout(() => fail("连接语音网关超时：请先在终端运行 node voice-gateway/server.mjs"), 4000);
-      ws.onopen = () => { window.clearTimeout(timer); resolve(); };
-      ws.onerror = () => fail("无法连接语音网关：请先在终端运行 node voice-gateway/server.mjs（网关令牌要与 设置 → 智能 → 语音网关令牌 一致）");
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        // 连不上（网关没起 / 令牌不对 / 来源被拒）：把麦克风和半开的连接收掉，不留着录音
+        const fail = (msg: string) => {
+          window.clearTimeout(timer);
+          try { ws.close(); } catch { /* ignore */ }
+          try { stream.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+          reject(new Error(msg));
+        };
+        const timer = window.setTimeout(() => fail("连接语音网关超时：请先在终端运行 node voice-gateway/server.mjs"), 4000);
+        ws.onopen = () => { window.clearTimeout(timer); resolve(); };
+        ws.onerror = () => fail("无法连接语音网关：请先在终端运行 node voice-gateway/server.mjs（网关令牌要与 设置 → 智能 → 语音网关令牌 一致）");
+      });
+    } catch (e) {
+      // 等待连接期间被停掉了（stop() 关掉正在连接的 socket 也会走到这里）：不算故障
+      if (this.stopped) { this.stop(); throw new Error(VOICE_START_CANCELLED); }
+      throw e;
+    }
+    if (this.stopped) { this.stop(); throw new Error(VOICE_START_CANCELLED); }
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(String(e.data));
@@ -150,6 +237,7 @@ export class VoiceGatewayClient {
   setPaused(v: boolean) { this.paused = v; }
 
   stop() {
+    this.stopped = true;
     try { this.proc?.disconnect(); } catch { /* ignore */ }
     try { this.sink?.disconnect(); } catch { /* ignore */ }
     try { this.stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }

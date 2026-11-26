@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { deepseekChatStream, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
+import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk, taskUndoable } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
+import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
+import { matchWakeWord, parseWakeVariants } from "./voiceGateway";
 import { VoiceGatewayClient, isVoiceNoise } from "./voiceGateway";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import { loadAiPrefs, type PermissionMode } from "./aiPrefs";
@@ -53,6 +55,9 @@ interface Props {
   onSwitchMode?: (voice: boolean) => void;
   onStatus?: (s: "idle" | "working" | "asking" | "speaking") => void;
   wakeWord?: string;
+  /** 唤醒词的同音写法（模型生成一次后存下来的） */
+  wakeVariants?: { word: string; list: string[] };
+  onWakeVariants?: (word: string, list: string[]) => void;
   voiceName?: string;
   voiceRate?: number;
   voicePitch?: number;
@@ -210,7 +215,7 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
 }
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
+  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
   // 设置项优先用 App 传入的 prop；未传时读本机偏好（效果与设置页一致）
   const storedPrefs = useMemo(() => { try { return loadAiPrefs(); } catch { return null; } }, []);
   const showToolCalls = props.showToolCalls ?? storedPrefs?.showToolCalls ?? true;
@@ -262,12 +267,21 @@ export function AgentSidebar(props: Props) {
 
   const nextId = () => seqRef.current++;
 
-  const voiceSupported = typeof window !== "undefined" && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
+  // 语音识别不再用浏览器自带的接口（Chrome 里它背后是厂商的云端服务，桌面 WebView 里没有）：
+  // 唤醒监听、自动对话、麦克风按钮都走页面内的监听 + DeepSeek 识别，只需要麦克风可用
+  const voiceSupported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   const [listening, setListening] = useState(false);
   const [voiceText, setVoiceText] = useState("");
-  const recRef = useRef<any>(null);
+  /** 当前的页面内监听器；唤醒监听 / 自动对话 / 麦克风按钮三者互斥，同一时刻只有一个 */
+  const listenerRef = useRef<VoiceListener | null>(null);
+  const listenModeRef = useRef<null | "auto" | "wake" | "mic">(null);
+  /** 刚听到的一段还在识别或处理：这期间暂停监听 */
+  const hearingBusyRef = useRef(false);
+  /** 监听器的回调是在它启动那一轮渲染里创建的；处理识别文字必须用最新一轮渲染的处理函数，
+   *  否则看不到之后才弹出来的确认卡，语音说“确定 / 取消”会被当成普通消息丢掉 */
+  const handleHeardRef = useRef<(mode: "auto" | "wake" | "mic", text: string) => void>(() => {});
+  const micTimerRef = useRef<number | null>(null);
   const lastSpokenRef = useRef("");
-  const wakeRef = useRef(false);
   const [wakeMode, setWakeMode] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [autoDialog, setAutoDialog] = useState(false);
@@ -291,6 +305,8 @@ export function AgentSidebar(props: Props) {
   ].filter(Boolean))).slice(0, 3);
   const gatewayRef = useRef<VoiceGatewayClient | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
+  /** 录音启动的批次号：等麦克风授权期间被停掉时作废（stopRecordingSilently 会加一） */
+  const recStartSeqRef = useRef(0);
   const recTimerRef = useRef<number | null>(null);
   const recPeakRef = useRef(0);
   const busyRef = useRef(false);
@@ -357,11 +373,36 @@ export function AgentSidebar(props: Props) {
       .trim();
   }
 
+  /** 播报结束后稍等一下再恢复监听（给音频设备一点释放时间） */
   function resumeAuto() {
-    if (autoRef.current && voiceMode) window.setTimeout(() => startAutoListen(), 350);
+    window.setTimeout(() => syncListenerPause(), 350);
+  }
+
+  /** 唤醒词的同音写法；和当前唤醒词对不上的缓存不用 */
+  const wakeVariantsRefWord = wakeVariants && wakeVariants.word === (wakeWord ?? "").trim() ? wakeVariants : null;
+  const wakeVariantsRef = useRef<string[]>([]);
+  wakeVariantsRef.current = wakeVariantsRefWord?.list ?? [];
+  const wakeVariantsBusyRef = useRef("");
+
+  /** AI 是否正在等用户回答（确认卡 / 选项卡挂着）。只保存在这一处，谁都从这里读，
+   *  免得播报结束后的“恢复监听”拿不到最新的值 */
+  const waitingRef = useRef(false);
+
+  /** 监听器该不该暂停，避免听到自己。有了这一处，不再需要反复新建 / 重启识别实例。
+   *  AI 在等用户回答时虽然也算“忙”，但必须听着——用户就是要在这种时候用语音说“确定 / 取消”或选项。
+   *  麦克风按钮是用户主动按下的：只在它自己那一句还在识别时暂停。 */
+  function syncListenerPause() {
+    const l = listenerRef.current;
+    if (!l) return;
+    if (listenModeRef.current === "mic") { l.setPaused(hearingBusyRef.current); return; }
+    l.setPaused(hearingBusyRef.current || speakingRef.current || (busyRef.current && !waitingRef.current));
   }
 
   useEffect(() => { busyRef.current = busy; }, [busy]);
+  useEffect(() => {
+    waitingRef.current = !!(pending || pendingAsk);
+    syncListenerPause();
+  }, [busy, speaking, pending, pendingAsk]);
 
   const speakSeqRef = useRef(0);
 
@@ -382,7 +423,11 @@ export function AgentSidebar(props: Props) {
       u.lang = "zh-CN";
       u.rate = voiceRate ?? 1;
       u.pitch = voicePitch ?? 1;
-      const voices = synth.getVoices?.() ?? [];
+      // 只用系统本地的声音：浏览器给的声音列表里有一部分要联网（桌面 WebView 里也没有），
+      // 语音不能再依赖任何第三方服务。本地声音一个都没有时才退回完整列表
+      const all = synth.getVoices?.() ?? [];
+      const local = all.filter((v) => (v as SpeechSynthesisVoice).localService !== false);
+      const voices = local.length ? local : all;
       const preferred = voiceName ? voices.find((v) => v.name === voiceName) : null;
       const zh = preferred ?? voices.find((v) => /zh/i.test(v.lang));
       if (zh) u.voice = zh;
@@ -413,7 +458,8 @@ export function AgentSidebar(props: Props) {
     clean = parts.slice(0, 2).join("");
     if (clean.length > 120) clean = clean.slice(0, 120) + "。";
     if (!clean) return;
-    try { recRef.current?.stop?.(); } catch { /* ignore */ }
+    // 播报期间暂停监听（speaking 变化后 syncListenerPause 也会再确认一次）
+    listenerRef.current?.setPaused(true);
     gatewayRef.current?.setPaused(true);
     speakingRef.current = true;
     setSpeaking(true);
@@ -455,61 +501,109 @@ export function AgentSidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceMode]);
 
-  function startAutoListen() {
-    if (!voiceSupported) return;
+  /** 停掉当前的页面内监听器并释放麦克风 */
+  function stopListener() {
+    if (micTimerRef.current) { window.clearTimeout(micTimerRef.current); micTimerRef.current = null; }
+    listenModeRef.current = null;
+    hearingBusyRef.current = false;
+    const l = listenerRef.current;
+    listenerRef.current = null;
+    l?.stop();
+  }
+
+  /**
+   * 启动页面内的语音监听（取代浏览器自带的识别接口）：每听到一段就去 DeepSeek 识别。
+   * mode：auto=自动对话（持续听）、wake=唤醒监听（持续听）、mic=麦克风按钮（只听一句）
+   * 成功返回这个监听器；失败、或等麦克风授权的那段时间里被停掉 / 被别的模式取代，返回 null。
+   */
+  async function startListening(mode: "auto" | "wake" | "mic"): Promise<VoiceListener | null> {
+    if (!voiceSupported) { setError("当前浏览器不支持麦克风 API，请用键盘输入"); return null; }
+    if (!apiKey.trim()) { setError("语音识别需要先在 设置 → 智能 填 API Key（语音只发给 DeepSeek）"); return null; }
+    stopListener();
+    const listener = new VoiceListener(voiceSensitivity ?? "standard", {
+      onSegment: (wav) => { void hearSegment(listener, mode, wav) },
+    });
+    // 先登记再等授权：等待期间关面板 / 切模式时，stopListener 才找得到它
+    listenerRef.current = listener;
+    listenModeRef.current = mode;
     try {
-      // 先停掉上一个识别实例：TTS 结束的 resumeAuto 与退避重启叠加时会产生多个监听器，
-      // 同一句话会被几个实例同时处理、重复发送（运行验证 V7 发现的缺陷）
-      try { recRef.current?.stop?.(); } catch { /* ignore */ }
-      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      const rec = new SR();
-      rec.lang = "zh-CN";
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.onresult = (e: any) => {
-        let finalText = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
-        }
-        const t = finalText.trim();
-        if (t) {
-          // 最低限度过滤（审计 5.7 无争议部分）：空白/纯语气词/只有唤醒词不发；
-          // 有待确认的操作挂着时只放行确认/取消，其余不当指令发
-          if (confirmRef.current) {
-            if (classifyVoiceConfirm(t) === "unclear") return;
-          } else if (isVoiceNoise(t, wakeWord)) {
-            return;
-          }
-          try { rec.stop(); } catch { /* ignore */ }
-          void send(t);
-        }
-      };
-      rec.onend = () => {
-        if (!autoRef.current) return;
-        // 退避重启，避免权限/设备异常时无限启停（系统麦克风图标会闪烁）。
-        // 重启前确认自己还是当前实例：播报前 speak() 会停掉它从而触发 onend，播报很短时这个
-        // 延时重启会晚于新实例的创建，旧实例复活后新旧两个监听器同时活着、同一句话重复发送
-        window.setTimeout(() => {
-          if (!autoRef.current || recRef.current !== rec || busyRef.current || speakingRef.current) return;
-          try { rec.start(); } catch { autoRef.current = false; }
-        }, 600);
-      };
-      rec.onerror = (e: any) => {
-        const err = String(e?.error ?? "");
-        if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture" || err === "network") {
-          autoRef.current = false;
-          setError(`语音识别不可用（${err}），自动对话已停止`);
-        }
-      };
-      recRef.current = rec;
-      autoRef.current = true;
-      rec.start();
-    } catch { /* ignore */ }
+      await listener.start();
+    } catch (e: any) {
+      // 被停掉的那个（listenerRef 已经不是它）不提示；用户自己的操作不算错误
+      if (listenerRef.current === listener) { stopListener(); setError(mediaErrorText(e)); }
+      return null;
+    }
+    syncListenerPause();
+    return listener;
+  }
+
+  /** 一段语音结束 → 送去 DeepSeek 识别 → 交给对应入口的处理；这段时间暂停监听 */
+  async function hearSegment(listener: VoiceListener, mode: "auto" | "wake" | "mic", wav: Blob) {
+    if (listenerRef.current !== listener) return; // 已经被停掉，或者换成了别的模式
+    hearingBusyRef.current = true;
+    syncListenerPause();
+    if (micTimerRef.current) { window.clearTimeout(micTimerRef.current); micTimerRef.current = null; }
+    try {
+      const text = (await deepseekASR({ apiKey: apiKey.trim(), blob: wav })).trim();
+      if (listenerRef.current !== listener) return;
+      if (text) handleHeardRef.current(mode, text);
+      else if (mode === "mic") { setError("没有识别到内容，请再说一次"); armMicTimer(); }
+    } catch (e: any) {
+      if (listenerRef.current !== listener) return;
+      setError(`识别失败：${e?.message ?? e}`);
+      if (mode === "mic") armMicTimer();
+    } finally {
+      // 只有自己还是当前监听器时才动这两个状态：被取代的那个回来时，不能把新监听器的“识别中”清掉
+      if (listenerRef.current === listener) { hearingBusyRef.current = false; syncListenerPause(); }
+    }
+  }
+
+  /** 麦克风按钮只听一句：这么久还没听到话就自动放弃（识别结果为空 / 失败后重新计时） */
+  function armMicTimer() {
+    if (micTimerRef.current) window.clearTimeout(micTimerRef.current);
+    micTimerRef.current = window.setTimeout(() => {
+      micTimerRef.current = null;
+      if (listenModeRef.current !== "mic") return;
+      stopListener();
+      setListening(false);
+      setMicInfo("没有听到说话：点一下麦克风再说");
+    }, MIC_ONE_SHOT_TIMEOUT_MS);
+  }
+
+  /** 各入口拿到识别文字后的处理（与原来用浏览器识别时一致）。每一轮渲染都把它记到 handleHeardRef */
+  function handleHeard(mode: "auto" | "wake" | "mic", text: string) {
+    if (mode === "mic") {
+      setVoiceText("");
+      stopListener();
+      setListening(false);
+      void send(text);
+      return;
+    }
+    if (mode === "wake") {
+      // 宽容匹配：识别偶尔会把唤醒词写错（同音字、叠字变一个字、多出语气词）
+      const rest = matchWakeWord(text, (wakeWord || "呱呱").trim(), wakeVariantsRef.current);
+      if (rest) void send(rest);
+      return;
+    }
+    // 自动对话的最低限度过滤（审计 5.7 无争议部分）：空白 / 纯语气词 / 只有唤醒词的不发；
+    // 有待确认的操作挂着时只放行确认 / 取消，其余不当指令发
+    if (confirmRef.current) {
+      if (classifyVoiceConfirm(text) === "unclear") return;
+    } else if (isVoiceNoise(text, wakeWord)) return;
+    void send(text);
+  }
+
+  function startAutoListen() {
+    autoRef.current = true;
+    void startListening("auto").then((l) => {
+      // 没启动成、而且不是被别的语音模式取代（等待期间用户又开了别的）：把开关拨回“关”
+      if (!l && !listenerRef.current) { autoRef.current = false; setAutoDialog(false); }
+    });
   }
 
   function stopAutoListen() {
     autoRef.current = false;
-    try { recRef.current?.stop?.(); } catch { /* ignore */ }
+    if (listenModeRef.current === "auto") stopListener();
   }
 
   useEffect(() => {
@@ -524,6 +618,9 @@ export function AgentSidebar(props: Props) {
     if (voiceMode) return;
     stopAutoListen();
     stopWake();
+    // 麦克风按钮那一路（只听一句的）没有自己的开关函数，关面板时也要停：否则面板关了它还在听
+    stopListener();
+    setListening(false);
     stopRecordingSilently();
     if (gatewayRef.current) {
       gatewayRef.current.stop();
@@ -533,96 +630,61 @@ export function AgentSidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceMode]);
 
-  function startWake() {
-    if (!voiceSupported) { setError("当前浏览器不支持语音识别"); return; }
+  async function startWake() {
     stopOtherVoiceModes("wake");
+    // 请求一发出就算打开：等麦克风授权的那几秒里按钮是“开”的，再点一下 = 关掉。
+    // 否则第二次点击会被当成再启动一次，授权通过后照样打开
+    setWakeMode(true);
+    const l = await startListening("wake");
+    // 等授权期间被关掉（或切到了别的模式）：保持关闭，不提示
+    if (!l) { if (!listenerRef.current) setWakeMode(false); return; }
+    setError("");
+    void ensureWakeVariants();
+  }
+
+  /** 让模型列一次“唤醒词可能被识别成哪些写法”，存进偏好。失败或没有 Key 就只按字面匹配，不影响监听 */
+  async function ensureWakeVariants() {
+    const word = (wakeWord || "呱呱").trim();
+    if (!word || !apiKey.trim()) return;
+    if (wakeVariantsRefWord?.list?.length) return;
+    if (wakeVariantsBusyRef.current === word) return;
+    wakeVariantsBusyRef.current = word;
     try {
-      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      const rec = new SR();
-      rec.lang = "zh-CN";
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.onresult = (e: any) => {
-        let text = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          if (e.results[i].isFinal) text += e.results[i][0].transcript;
-        }
-        const word = (wakeWord || "呱呱").trim();
-        const esc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const re = new RegExp(`${esc}\\s*[，,：: ]*\\s*(.*)`);
-        const m = text.match(re);
-        if (m && m[1].trim()) void send(m[1].trim());
-      };
-      rec.onend = () => {
-        if (!wakeRef.current) return;
-        window.setTimeout(() => {
-          if (!wakeRef.current) return;
-          try { rec.start(); } catch { wakeRef.current = false; setWakeMode(false); }
-        }, 800);
-      };
-      rec.onerror = (e: any) => {
-        const err = String(e?.error ?? "");
-        if (err === "not-allowed" || err === "service-not-allowed" || err === "audio-capture" || err === "network") {
-          wakeRef.current = false;
-          setWakeMode(false);
-          setError(`唤醒监听不可用（${err}），已停止`);
-        }
-      };
-      recRef.current = rec;
-      wakeRef.current = true;
-      rec.start();
-      setWakeMode(true);
-      setError("");
-    } catch (e: any) {
-      setError(`常驻监听不可用：${e?.message ?? e}`);
-      setWakeMode(false);
+      const text = await deepseekComplete({
+        apiKey: apiKey.trim(), model, temperature: 0.2,
+        // 按识别出错的几种形态分类要：只说“同音字、近音字”时，模型很少给出“换过字的叠字再塌成一个字”（呱呱 → 卦）
+        messages: [{ role: "user", content: `语音识别偶尔把唤醒词写错。唤醒词：「${word}」。\n请列出语音识别可能把这个唤醒词写成的其他文本，按下面三种情况各给 2 到 4 个：\n一、把其中的字换成同音字或近音字（声调不同也算），字数不变；\n二、叠字只写出一个字，包括第一类里换过字之后的叠字；\n三、在第一类或第二类的基础上，后面多出一个语气字（啊、呀、嗯）。\n把三类合在一起，只输出一个 JSON 字符串数组，不要解释，不要出现原词本身。` }],
+      });
+      if (wakeVariantsBusyRef.current !== word) return;
+      const list = parseWakeVariants(text, word);
+      wakeVariantsRef.current = list;
+      onWakeVariants?.(word, list);
+    } catch { /* 拿不到就只按字面匹配 */ } finally {
+      if (wakeVariantsBusyRef.current === word) wakeVariantsBusyRef.current = "";
     }
   }
 
   function stopWake() {
-    wakeRef.current = false;
-    try { recRef.current?.stop?.(); } catch { /* ignore */ }
+    if (listenModeRef.current === "wake") stopListener();
     setWakeMode(false);
   }
 
-  useEffect(() => {
-    return () => { wakeRef.current = false; try { recRef.current?.stop?.(); } catch { /* ignore */ } };
-  }, []);
+  useEffect(() => () => stopListener(), []);
 
-  function toggleVoiceListening() {
+  async function toggleVoiceListening() {
     try { window.speechSynthesis?.resume?.(); } catch { /* ignore */ }
-    if (!voiceSupported) { setError("当前浏览器不支持语音识别，请用键盘输入"); return; }
-    if (listening) { recRef.current?.stop?.(); return; }
-    try {
-      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      const rec = new SR();
-      rec.lang = "zh-CN";
-      rec.interimResults = true;
-      rec.continuous = false;
-      rec.onresult = (e: any) => {
-        let finalText = "";
-        let interim = "";
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const r = e.results[i];
-          if (r.isFinal) finalText += r[0].transcript;
-          else interim += r[0].transcript;
-        }
-        if (interim) setVoiceText(interim);
-        if (finalText) {
-          setVoiceText("");
-          rec.stop?.();
-          void send(finalText);
-        }
-      };
-      rec.onerror = (e: any) => { setError(`语音识别失败：${e?.error ?? ""}`); setListening(false); };
-      rec.onend = () => setListening(false);
-      recRef.current = rec;
-      rec.start();
-      setListening(true);
-    } catch (e: any) {
-      setError(`语音识别不可用：${e?.message ?? e}`);
-      setListening(false);
-    }
+    if (listening) { stopListener(); setListening(false); return; }
+    // 主动说话时先打断当前播报：免得听到自己
+    stopSpeaking();
+    stopOtherVoiceModes("mic");
+    setError("");
+    // 请求一发出就算在听：等麦克风授权的那几秒里按钮是“开”的，再点一下 = 取消
+    // （与唤醒监听一致；否则第二次点击会被当成再启动一次）
+    setListening(true);
+    const l = await startListening("mic");
+    // 连点两下时前一次会被后一次取代：只有确实没在听才把按钮拨回去
+    if (!l) { if (!listenerRef.current) setListening(false); return; }
+    armMicTimer();
   }
 
   useEffect(() => {
@@ -670,6 +732,8 @@ export function AgentSidebar(props: Props) {
       speak(last.text);
     }
   }, [messages, busy, voiceMode]);
+
+  handleHeardRef.current = handleHeard;
 
   const manualText = useMemo(() => buildAiManual(prefsSummary, customInstructions, maxToolRounds), [prefsSummary, customInstructions, maxToolRounds]);
   const usage = useMemo(() => {
@@ -962,26 +1026,36 @@ export function AgentSidebar(props: Props) {
       return;
     }
     if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key"); return; }
+    let started: VoiceGatewayClient | null = null;
     try {
       stopOtherVoiceModes("realtime");
-      const gw = new VoiceGatewayClient(apiKey.trim(), model, voiceSensitivity ?? "standard", {
+      const client = new VoiceGatewayClient(apiKey.trim(), model, voiceSensitivity ?? "standard", {
         onAsr: (text) => { void send(text); },
         onError: (msg) => setError(msg),
       });
-      await gw.start();
-      gatewayRef.current = gw;
+      started = client;
+      // 先登记再等麦克风和网关：等待期间关面板 / 切模式 / 再点一下“实时”时才停得掉它。
+      // 上一次还没连完就被再点了一下的话，先收掉上一次
+      gatewayRef.current?.stop();
+      gatewayRef.current = client;
+      await client.start();
+      // 等待期间被停掉了（或被新点的那一个取代）：不提示，那是用户自己的操作
+      if (gatewayRef.current !== client) return;
       setRealtimeOn(true);
       setError("");
     } catch (e: any) {
-      setError(mediaErrorText(e));
+      if (started && gatewayRef.current === started) {
+        gatewayRef.current = null;
+        setError(mediaErrorText(e));
+      }
     }
   }
 
   useEffect(() => {
     return () => {
       stopAutoListen();
-      wakeRef.current = false;
-      try { recRef.current?.stop?.(); } catch { /* ignore */ }
+      stopWake();
+      stopListener();
       stopRecordingSilently();
       gatewayRef.current?.stop();
       gatewayRef.current = null;
@@ -994,6 +1068,7 @@ export function AgentSidebar(props: Props) {
   }, []);
 
   function stopRecordingSilently() {
+    recStartSeqRef.current += 1; // 还在等麦克风的那次启动作废
     const m = recMediaRef.current;
     recMediaRef.current = null;
     if (recTimerRef.current) { window.clearTimeout(recTimerRef.current); recTimerRef.current = null; }
@@ -1003,19 +1078,19 @@ export function AgentSidebar(props: Props) {
     try { void m.ctx.close(); } catch { /* ignore */ }
   }
 
-  function stopOtherVoiceModes(keep: "record" | "realtime" | "wake" | "auto") {
-    if (keep !== "record" && recording) stopRecordingSilently();
-    if (keep !== "realtime" && realtimeOn) {
-      gatewayRef.current?.stop();
+  /** 切换语音模式时把其余的都停掉。判断一律看“现在有没有东西挂着”（ref），不看界面状态：
+   *  等麦克风授权 / 等网关连接的那几秒里，界面状态还没变，但东西已经在等了 */
+  function stopOtherVoiceModes(keep: "record" | "realtime" | "wake" | "auto" | "mic") {
+    // 还没拿到麦克风的录音请求也在这里作废
+    if (keep !== "record") stopRecordingSilently();
+    if (keep !== "realtime" && gatewayRef.current) {
+      gatewayRef.current.stop();
       gatewayRef.current = null;
       setRealtimeOn(false);
     }
-    if (keep !== "wake" && wakeMode) {
-      wakeRef.current = false;
-      try { recRef.current?.stop?.(); } catch { /* ignore */ }
-      setWakeMode(false);
-    }
+    if (keep !== "wake") stopWake();
     if (keep !== "auto") stopAutoListen();
+    if (keep !== "mic" && listenModeRef.current === "mic") { stopListener(); setListening(false); }
   }
 
   async function startRecording() {
@@ -1034,11 +1109,14 @@ export function AgentSidebar(props: Props) {
     setMicInfo("正在请求麦克风权限…");
     try {
       stopOtherVoiceModes("record");
+      const seq = recStartSeqRef.current;
       // 打断当前朗读
       try { audioRef.current?.pause?.(); } catch { /* ignore */ }
       try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
       // 回声消除 + 噪声抑制；不开自动增益（保持零增益外放设计，审计 5.3）
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      // 等用户点授权的那段时间里被停掉了（关面板 / 切到别的语音模式）：把刚拿到的麦克风放掉
+      if (seq !== recStartSeqRef.current) { stream.getTracks().forEach((t) => t.stop()); setMicInfo(""); return; }
       const ctx = new AudioContext();
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -1212,6 +1290,7 @@ export function AgentSidebar(props: Props) {
     setError("");
     setBusy(true);
     busyRef.current = true;
+    syncListenerPause();   // AI 开始干活：直接同步一次，不靠界面状态的变化（瞬间完成的往返不会触发副作用）
     abortRef.current = new AbortController();
     if (autoCompact && historyRef.current.length > 8 && estimateTokens(historyRef.current) > 1_000_000 * (compactPercent / 100)) {
       await compactHistory();
@@ -1397,6 +1476,7 @@ export function AgentSidebar(props: Props) {
     } finally {
       setBusy(false);
       busyRef.current = false;
+      syncListenerPause();   // AI 干完活：同上；还在播报的话 syncListenerPause 会继续暂停
       abortRef.current = null;
     }
   }
@@ -1603,7 +1683,7 @@ export function AgentSidebar(props: Props) {
               <IconEar size={14} /><span>唤醒</span>
             </button>
           </div>
-          <div className="voice-hint">{voiceSupported ? "实时对话需麦克风 + 网关（node voice-gateway/server.mjs）" : "当前浏览器不支持语音识别，可用键盘输入"}</div>
+          <div className="voice-hint">{voiceSupported ? "唤醒、自动、麦克风按钮直接用 DeepSeek 识别（需要 API Key）；实时对话另需本机语音网关" : "当前浏览器不支持麦克风，可用键盘输入"}</div>
         </div>
       </div>
     );

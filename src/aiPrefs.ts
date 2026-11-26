@@ -61,6 +61,8 @@ export interface AiPrefs {
   customInstructions: string;
   /** AI 伴随：鼠标停着不动时，在对象旁给一排可点的建议 */
   companion: CompanionPrefs;
+  /** 语音唤醒词的“同音写法”：模型生成一次后存下来（语音识别偶尔会把唤醒词写错），同一个唤醒词不重复请求 */
+  wakeVariants?: { word: string; list: string[] };
 }
 
 /** AI 伴随的触发时机：关 / 立即 / 停留 2 秒 / 停留 5 秒 */

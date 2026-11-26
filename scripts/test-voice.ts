@@ -1,7 +1,8 @@
 // 语音助手纯函数测试：确认判定（classifyVoiceConfirm，审计 5.1）+ 自动对话最低限度过滤（isVoiceNoise，审计 5.7/O3）
 // 运行：pnpm tsx scripts/test-voice.ts
 import { classifyVoiceConfirm } from "../src/agent";
-import { isVoiceNoise } from "../src/voiceGateway";
+import { isVoiceNoise, collapseRepeat, matchWakeWord, parseWakeVariants } from "../src/voiceGateway";
+import { VadSegmenter, encodeWav, resampleLinear, vadThreshold, VAD_SILENCE_MS, VAD_MAX_SEGMENT_MS, VAD_MIN_SPEECH_MS } from "../src/voiceListener";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -39,6 +40,164 @@ for (const t of ["帮我冻结表头", "描述统计当前表", "就是，帮我
 }
 // 唤醒词 + 指令放行
 assert(isVoiceNoise("呱呱，帮我冻结表头", "呱呱") === false, "放行：唤醒词+指令 → 发送");
+
+
+// ---- 页面内的语音监听（取代浏览器自带识别）：断句器是纯逻辑，这里把边界情况测全 ----
+const RATE = 16000;
+const pcm = (ms: number, amp: number) => { const n = Math.round(RATE * ms / 1000); const a = new Int16Array(n); for (let i = 0; i < n; i++) a[i] = ((i * 7919) % 2 ? 1 : -1) * amp; return a; };
+const silence = (ms: number) => pcm(ms, 0);
+const speech = (ms: number) => pcm(ms, 6000);
+/** 把若干段音频按指定帧长喂给断句器，收集交出来的段 */
+const run = (seg: VadSegmenter, parts: Int16Array[], frameMs = 40) => {
+  const out: Int16Array[] = [];
+  let hold: Int16Array[] = [];
+  const frame = Math.round(RATE * frameMs / 1000);
+  for (const part of parts) {
+    hold.push(part);
+    for (;;) {
+      const total = hold.reduce((n, x) => n + x.length, 0);
+      if (total < frame) break;
+      const buf = new Int16Array(total); let off = 0;
+      for (const x of hold) { buf.set(x, off); off += x.length; }
+      const head = buf.subarray(0, frame);
+      hold = total > frame ? [buf.slice(frame)] : [];
+      const r = seg.feed(head);
+      if (r) out.push(r);
+    }
+  }
+  for (const x of hold) { const r = seg.feed(x); if (r) out.push(r); }
+  return out;
+};
+const mk = (opts: any = {}) => new VadSegmenter({ threshold: 500, ...opts });
+
+assert(vadThreshold("high") === 300 && vadThreshold("standard") === 500 && vadThreshold("low") === 900, "阈值：高 300 / 标准 500 / 低 900（与网关一致）");
+assert(VAD_SILENCE_MS === 700 && VAD_MIN_SPEECH_MS === 240 && VAD_MAX_SEGMENT_MS === 15000, "断句参数：静音 700ms、最短 240ms、单段最长 15s");
+
+// 重采样
+{ const x = new Float32Array(96); for (let i = 0; i < 96; i++) x[i] = i / 96;
+  const y = resampleLinear(x, 48000, 16000);
+  assert(y.length === 32, "重采样：48k → 16k 长度是 1/3");
+  assert(resampleLinear(x, 16000, 16000) === x, "重采样：采样率相同直接返回原数组");
+  assert(Math.abs(y[10] - x[30]) < 1e-6, "重采样：对应位置的值正确"); }
+
+// WAV 头
+{ const blob = encodeWav(pcm(10, 1000), 16000);
+  const buf = Buffer.from(await blob.arrayBuffer());
+  const ascii = (o: number, n: number) => buf.subarray(o, o + n).toString("latin1");
+  assert(ascii(0, 4) === "RIFF" && ascii(8, 4) === "WAVE" && ascii(12, 4) === "fmt " && ascii(36, 4) === "data", "WAV：RIFF / WAVE / fmt / data 标记齐全");
+  assert(buf.readUInt32LE(4) === 36 + buf.length - 44 && buf.readUInt32LE(40) === buf.length - 44, "WAV：长度字段正确");
+  assert(buf.readUInt16LE(20) === 1 && buf.readUInt16LE(22) === 1 && buf.readUInt32LE(24) === 16000 && buf.readUInt32LE(28) === 32000 && buf.readUInt16LE(32) === 2 && buf.readUInt16LE(34) === 16, "WAV：PCM、单声道、16k、16 位");
+  assert(blob.type === "audio/wav", "WAV：类型是 audio/wav"); }
+
+// 一直安静：不出段
+{ const seg = mk(); const out = run(seg, [silence(3000)]);
+  assert(out.length === 0 && !seg.speaking, "安静 3 秒：没有段，也不处于“在说话”状态"); }
+
+// 说 1 秒 + 静音：静音满 700ms 才结束，只出一段
+{ const seg = mk(); const before = run(seg, [speech(1000), silence(VAD_SILENCE_MS - 60)]);
+  assert(before.length === 0 && seg.speaking, "说完 1 秒后静音 640ms：还没结束（差 60ms）");
+  const after = run(seg, [silence(120)]);
+  assert(after.length === 1, "静音满 700ms：交出一段");
+  const ms = after[0].length / RATE * 1000;
+  assert(ms >= 1000 + VAD_SILENCE_MS && ms <= 1000 + VAD_SILENCE_MS + 200, `段长 ${Math.round(ms)}ms = 语音 + 静音（外加一点预录）`);
+  assert(!seg.speaking, "交出后回到安静状态"); }
+
+// 预录不超过 120ms，且不会把第一个字削掉
+{ const seg = mk(); const out = run(seg, [silence(1000), speech(300), silence(800)]);
+  const ms = out.length === 1 ? out[0].length / RATE * 1000 : 0;
+  assert(out.length === 1 && ms >= 300 + VAD_SILENCE_MS && ms <= 300 + VAD_SILENCE_MS + 160, `预录：段长 ${Math.round(ms)}ms，只多出不超过 160ms`); }
+
+// 很短的响声当噪声丢掉
+{ const seg = mk(); const out = run(seg, [silence(300), speech(100), silence(900), silence(300)]);
+  assert(out.length === 0, "100ms 的响声：低于最短时长，丢弃"); }
+{ const seg = mk(); const out = run(seg, [silence(300), speech(VAD_MIN_SPEECH_MS + 40), silence(900)]);
+  assert(out.length === 1, "280ms 的语音：超过最短时长，保留"); }
+
+// 两句：出两段，先后有序
+{ const seg = mk(); const out = run(seg, [speech(500), silence(900), speech(800), silence(900)]);
+  assert(out.length === 2 && out[0].length < out[1].length, "两句：先短后长各一段，顺序正确"); }
+
+// 句中停顿不到 700ms：算一句
+{ const seg = mk(); const out = run(seg, [speech(400), silence(400), speech(400), silence(900)]);
+  assert(out.length === 1, "句中停顿 400ms：不断开，算一句"); }
+
+// 一直说：到 15 秒强制结束一段
+{ const seg = mk(); const out = run(seg, [speech(15500)]);
+  assert(out.length === 1 && Math.abs(out[0].length / RATE * 1000 - VAD_MAX_SEGMENT_MS) < 200, `连续说 15.5 秒：在 15 秒处强制结束一段（实际 ${Math.round(out[0].length / RATE * 1000)}ms）`); }
+
+// 帧长不是小块的整数倍：结果一样
+{ const a = run(mk(), [speech(500), silence(900)], 40); const b = run(mk(), [speech(500), silence(900)], 13); const c = run(mk(), [speech(500), silence(900)], 150);
+  assert(a.length === 1 && b.length === 1 && c.length === 1 && a[0].length === b[0].length && a[0].length === c[0].length, "帧长 40 / 13 / 150ms：出的段一样长"); }
+
+// 暂停时丢掉半句
+{ const seg = mk(); const out1 = run(seg, [speech(500)]); seg.reset(); const out2 = run(seg, [silence(900)]);
+  assert(out1.length === 0 && out2.length === 0 && !seg.speaking, "reset：正在攒的半句被丢掉，不送去识别"); }
+
+// 停止时把够长的那段交出来
+{ const seg = mk(); run(seg, [speech(600)]); const tail = seg.flush();
+  assert(!!tail && tail.length / RATE * 1000 >= 600, "flush：停止时把正在说的那句交出来");
+  const seg2 = mk(); run(seg2, [speech(80)]); assert(seg2.flush() === null, "flush：不够长的半句不交"); }
+
+// 敏感度：同样的音量，标准档不理会，高档会响应
+{ const quiet = pcm(600, 400);
+  assert(run(new VadSegmenter({ threshold: vadThreshold("standard") }), [quiet, silence(900)]).length === 0, "标准档：平均幅度 400 的声音不算说话");
+  assert(run(new VadSegmenter({ threshold: vadThreshold("high") }), [quiet, silence(900)]).length === 1, "高档：平均幅度 400 的声音算说话");
+  assert(run(new VadSegmenter({ threshold: vadThreshold("low") }), [speech(600), silence(900)]).length === 1, "低档：正常说话仍然能识别为说话"); }
+
+
+// ---- 唤醒词匹配（语音走 DeepSeek 识别后，唤醒词偶尔会被写错：同音字、叠字变一个字、多出语气词）----
+assert(collapseRepeat("呱呱") === "呱" && collapseRepeat("哇哇") === "哇", "叠字：呱呱 → 呱");
+assert(collapseRepeat("小简") === "" && collapseRepeat("A") === "", "叠字：不是叠字的词不收缩");
+
+assert(matchWakeWord("呱呱，帮我冻结表头", "呱呱") === "帮我冻结表头", "唤醒：标准写法 + 逗号");
+assert(matchWakeWord("呱呱 帮我冻结表头", "呱呱") === "帮我冻结表头", "唤醒：空格分隔");
+assert(matchWakeWord("呱呱帮我冻结表头", "呱呱") === "帮我冻结表头", "唤醒：没有分隔也能取到后面的指令");
+assert(matchWakeWord("呱呱。", "呱呱") === "", "唤醒：只说了唤醒词 → 空串（不发指令）");
+assert(matchWakeWord("今天天气不错", "呱呱") === null, "唤醒：不含唤醒词 → null");
+assert(matchWakeWord("帮我冻结表头，呱呱", "呱呱") === null, "唤醒：唤醒词不在开头 → null");
+assert(matchWakeWord("呱描述统计当前表", "呱呱") === "描述统计当前表", "唤醒：叠字被识别成一个字（呱）");
+assert(matchWakeWord("呱呱啊！描述统计当前表", "呱呱") === "描述统计当前表", "唤醒：后面多出语气词和标点");
+assert(matchWakeWord("呱呱，呀，描述统计当前表", "呱呱") === "描述统计当前表", "唤醒：语气词后面还有标点");
+assert(matchWakeWord("卦描述统计当前表", "呱呱", ["卦卦", "卦"]) === "描述统计当前表", "唤醒：同音写法在候选里 → 对上");
+assert(matchWakeWord("卦描述统计当前表", "呱呱") === null, "唤醒：没有候选时，同音写法对不上");
+assert(matchWakeWord("瓜瓜，帮我冻结表头", "呱呱", ["瓜瓜"]) === "帮我冻结表头", "唤醒：两个字的同音候选");
+assert(matchWakeWord("呱呱，描述统计当前表", "呱呱", ["呱", "卦"]) === "描述统计当前表", "唤醒：长候选优先，不会被单字候选抢先");
+assert(matchWakeWord("卦象显示今天不错", "呱呱", ["卦卦"]) === null, "唤醒：候选里的两字同音词不会匹配到别的字开头");
+assert(matchWakeWord("小简，描述统计当前表", "小简") === "描述统计当前表", "唤醒：自定义唤醒词");
+assert(matchWakeWord("", "呱呱") === null && matchWakeWord("呱呱", "") === null, "唤醒：空的识别结果或空的唤醒词 → null");
+
+{
+  const raw = "好的，结果如下：\n[\"卦卦\", \"瓜瓜\", \"刮刮\", \"呱呱\", \"卦象显示今天不错呀这个太长了\", \" 娃娃 \", \"卦卦\", 42, null, \"GUA\"]";
+  const v = parseWakeVariants(raw, "呱呱");
+  assert(JSON.stringify(v) === JSON.stringify(["卦卦", "卦", "瓜瓜", "瓜", "刮刮", "刮", "呱", "娃娃", "娃", "GUA"]), `候选解析：取 JSON 数组，去掉原词、过长和重复的，非字符串跳过；叠字候选各补一个单字版本 → ${JSON.stringify(v)}`);
+  assert(parseWakeVariants("", "呱呱").length === 0, "候选解析：空文本 → 空");
+  assert(parseWakeVariants("抱歉，我不知道有哪些写法", "呱呱").length === 0, "候选解析：自由文本的回复 → 空（解释不能被当成候选）");
+  assert(parseWakeVariatsBroken(), "候选解析：不是合法 JSON → 空");
+  const many = parseWakeVariants(JSON.stringify("甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉".split("").map((c) => c + "瓜")), "呱呱");
+  assert(many.length === 12, `候选解析：最多 12 个（实际 ${many.length}）`);
+
+  // 实测：DeepSeek 识别把“呱呱，描述统计当前表”写成了“卦描述统计当前表”。模型不一定会单独列出“卦”，
+  // 但会列出“卦卦”——解析时确定性地补上塌成单字的版本
+  const derived = parseWakeVariants('["瓜瓜", "刮刮", "卦卦", "瓜瓜啊", "卦卦嗯"]', "呱呱");
+  assert(JSON.stringify(derived) === JSON.stringify(["瓜瓜", "瓜", "刮刮", "刮", "卦卦", "卦", "瓜瓜啊", "卦卦嗯"]), `候选解析：叠字候选补单字版本，不带语气词的排前面 → ${JSON.stringify(derived)}`);
+  assert(matchWakeWord("卦描述统计当前表", "呱呱", derived) === "描述统计当前表", "候选解析：补出来的单字版本能对上（卦描述…）");
+  assert(matchWakeWord("刮描述统计当前表", "呱呱", derived) === "描述统计当前表", "候选解析：补出来的单字版本能对上（刮描述…）");
+  assert(matchWakeWord("卦象显示今天不错", "呱呱", derived) !== null, "候选解析（代价）：单字候选会把以这个字开头的话也算成唤醒——已知并接受");
+
+  // 原词不是叠字：单字候选面太宽，不要
+  const pair = parseWakeVariants('["小件", "小剪", "件", "剪", "晓", "见", "小件啊", "晓简"]', "小简");
+  assert(JSON.stringify(pair) === JSON.stringify(["小件", "小剪", "晓简", "小件啊"]), `候选解析：不是叠字的唤醒词不要单字候选 → ${JSON.stringify(pair)}`);
+  assert(matchWakeWord("见过这个吗", "小简", pair) === null, "候选解析：不是叠字的唤醒词，“见”开头的话不算唤醒");
+  assert(matchWakeWord("小件，描述统计当前表", "小简", pair) === "描述统计当前表", "候选解析：不是叠字的唤醒词，两字候选照常对上");
+
+  // 名额：不带语气词的先占，带语气词的排后面
+  const lots = parseWakeVariants(JSON.stringify([
+    ..."甲乙丙丁戊己庚辛壬癸子丑".split("").map((c) => c + c + c),      // 12 个三叠字 → 各补一个单字，共 24 个不带语气词的
+    "呱呱呱啊", "呱呱呱呀",
+  ]), "呱呱");
+  assert(lots.length === 12 && lots.every((s) => !/[啊呀嗯]$/.test(s)), `候选解析：超过 12 个时名额先给不带语气词的 → ${JSON.stringify(lots)}`);
+}
+function parseWakeVariatsBroken() { return parseWakeVariants("[\"卦卦\", \"瓜瓜\"", "呱呱").length === 0; }
 
 console.log(`\n===== 结果：${ok} 通过 / ${fail} 失败 =====`);
 process.exit(fail ? 1 : 0);
