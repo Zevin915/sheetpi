@@ -5,6 +5,12 @@ import { getSheetZoom, getViewportScroll } from "./repaint";
 const HEADER_W = 50;
 const HEADER_H = 24;
 
+/** 引擎 API：没初始化好就返回 null，不在渲染期抛错。
+ *  正式包没有 window.__SHEETX__ 调试钩子，跟随滚动 / 缩放必须显式把这个传给 repaint 的读取函数 */
+function safeAPI(): any {
+  try { return getAPI() as any; } catch { return null; }
+}
+
 function prefixSize(sheet: any, kind: "row" | "col", count: number): number {
   let n = 0;
   for (let i = 0; i < count; i++) {
@@ -46,7 +52,7 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
   const layerRef = useRef<HTMLDivElement>(null);
   const [, setSwitch] = useState(0);
   // 工作表的缩放比例：图层整体按它缩放（以前不跟随缩放，缩放后图片的位置和大小就对不上格子）
-  const [zoom, setZoom] = useState(() => getSheetZoom());
+  const [zoom, setZoom] = useState(() => getSheetZoom(safeAPI()));
   const zoomRef = useRef(zoom);
 
   // 只处理切换 sheet 的重渲染；滚动不进入 React
@@ -71,9 +77,10 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
       const el = layerRef.current;
       if (el) {
         try {
-          const z = getSheetZoom();
+          const a = safeAPI();
+          const z = getSheetZoom(a);
           if (z !== zoomRef.current) { zoomRef.current = z; setZoom(z); }
-          const vp = getViewportScroll();
+          const vp = getViewportScroll(a);
           if (vp) {
             if (cx == null || cy == null) { cx = vp.x; cy = vp.y; }
             else {

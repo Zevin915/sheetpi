@@ -5,6 +5,12 @@ import { IconArrowsMove } from "@tabler/icons-react";
 import { getSheetZoom, getViewportScroll } from "./repaint";
 import { chartRect, HEADER_H, HEADER_W, indexAt, snapRect, type SheetRect } from "./chartLayout";
 
+/** 引擎 API：没初始化好就返回 null，不在渲染期抛错（以前在这里直接取引擎曾把白屏引进来）。
+ *  正式包没有 window.__SHEETX__ 调试钩子，跟随滚动 / 缩放必须显式把这个传给 repaint 的读取函数 */
+function safeAPI(): any {
+  try { return getAPI() as any; } catch { return null; }
+}
+
 /** 拖动放下后图表的新位置：在哪一格、格内偏移多少像素；size 是它现在的大小（导入的“从哪格到哪格”的图挪动后改按大小记） */
 export type ChartDrop = { col: number; row: number; offX?: number; offY?: number; size?: { width: number; height: number } };
 
@@ -199,7 +205,7 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
   // 自动对齐的参考线（拖动中才有）
   const [guides, setGuides] = useState<Guides>(null);
   // 工作表的缩放比例：图层整体按它缩放（以前不跟随缩放，缩放后图的位置和大小就对不上格子）
-  const [zoom, setZoom] = useState(() => getSheetZoom());
+  const [zoom, setZoom] = useState(() => getSheetZoom(safeAPI()));
   const zoomRef = useRef(zoom);
   // 只在切换 sheet / 主题时重渲染，滚动不再触发 React 更新
   useEffect(() => {
@@ -234,9 +240,10 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
       const el = layerRef.current;
       if (el) {
         try {
-          const z = getSheetZoom();
+          const a = safeAPI();
+          const z = getSheetZoom(a);
           if (z !== zoomRef.current) { zoomRef.current = z; setZoom(z); }
-          const vp = getViewportScroll();
+          const vp = getViewportScroll(a);
           if (vp) {
             if (cx == null || cy == null) { cx = vp.x; cy = vp.y; }
             else {

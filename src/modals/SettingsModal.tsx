@@ -50,13 +50,15 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
               <div className="settings-pane">
                 {settingsTab === "features" && (
                   <>
-                    <div className="pane-hint">勾选的功能会显示在第二行工具栏；选择保存在本机。</div>
+                    {/* 开关有五十多个：分组标题 + 两列网格 + 可滚动面板（.settings-pane 已有 overflow），不再加折叠以保持实现简单 */}
+                    <div className="pane-hint">勾选的按钮 / 控件会显示在界面上，选择保存在本机；隐藏按钮不影响对应快捷键。</div>
                     {FEATURE_GROUPS.map((g) => (
                       <div className="settings-group" key={g.title}>
                         <div className="settings-group-title">{g.title}</div>
+                        {g.note && <div className="settings-group-note">{g.note}</div>}
                         <div className="settings-grid">
                           {g.items.map((f) => (
-                            <label key={f.key} className="settings-item">
+                            <label key={f.key} className={"settings-item" + (f.subOf ? " sub" : "")}>
                               <input type="checkbox" checked={has(f.key)} onChange={() => toggleFeature(f.key)} />
                               <span>{f.label}</span>
                             </label>

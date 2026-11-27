@@ -43,6 +43,31 @@ export function chartRect(anchor: ChartAnchor, sizeOf: SizeOf): SheetRect {
   };
 }
 
+/**
+ * 新建图表的默认大小（返回表上像素 = 100% 缩放时的逻辑像素）。
+ * 以前各处写死（AI 建图 720×420、界面向导 480×300、单独工作表 720×420）：用户屏幕偏小
+ * （表格可视区域约 1280×533），720×420 占了可视高度近八成，太大；换大屏又显得小。
+ * 规则：
+ *  1) 先算“屏幕上希望它占多大”：宽 = 可视宽 × 42%（其余留给数据区）、高 = 可视高 × 58%（图偏高一点好看），
+ *     并夹在 320×210 ~ 900×540 之间——可视区域特别小 / 特别大时不走极端；
+ *  2) 除以工作表缩放换算成表上像素：这样任何缩放比例下图在屏幕上占的比例都差不多；
+ *  3) 表上像素再夹在 240×160 ~ 1400×900：缩放很大时图不至于小到看不清里面的字，
+ *     缩放很小时也不至于盖住太多格子；四舍五入成整数。
+ * 入参不合法（宽高 ≤ 0、NaN、缩放 ≤ 0 或 NaN，比如量不到可视区域）时返回 640×380（保守的中间值）。
+ * 纯函数，可在 Node 里测；可视区域 / 缩放的取值在 chartWizard.visibleGridSize 和各调用点。
+ */
+export function defaultChartSize(viewW: number, viewH: number, zoom: number): { width: number; height: number } {
+  const ok = [viewW, viewH, zoom].every((n) => Number.isFinite(n)) && viewW > 0 && viewH > 0 && zoom > 0;
+  if (!ok) return { width: 640, height: 380 };
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const screenW = clamp(viewW * 0.42, 320, 900);   // 屏幕上希望占的宽
+  const screenH = clamp(viewH * 0.58, 210, 540);   // 屏幕上希望占的高
+  return {
+    width: Math.round(clamp(screenW / zoom, 240, 1400)),
+    height: Math.round(clamp(screenH / zoom, 160, 900)),
+  };
+}
+
 export function intersects(a: SheetRect, b: SheetRect): boolean {
   return a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
 }

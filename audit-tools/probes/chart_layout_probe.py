@@ -13,6 +13,8 @@
                      只改外观；换范围；聚合；导入的图；不带 id 改最近一张；找不到 id 报错；配色真的生效
     screenshot_zoom  task(screenshot) 的 zoom：缩小、放大、fit（装不下自动再降一档）；超出范围收到 0.4–2.5；看不懂的不缩放；
                      每次截完恢复原来的缩放和滚动（工具报错也恢复）；截出来的图不是空白，缩放时图表图层跟着比例走
+    no_hook_follow   模拟正式版（删掉 window.__SHEETX__ 调试钩子）：图表和图片仍跟随滚轮滚动（滚回原位）、
+                     缩放到 80% 时按 0.8 倍缩放且左上角仍压在原锚点上；结束时把钩子放回去
 """
 import os
 import sys
@@ -170,7 +172,9 @@ return { a: a.id, A: rect(a.id), B: rect("drag-b"), grid: { w: g.width, h: g.hei
     A1 = rect_of(a)
 
     # 2) 再拖到第一张的右边，故意差 3 像素：吸到“右边留 24 像素间距”；上下离任何参考线都远，不吸
-    target2 = {"l": A1["r"] + 24, "t": A1["t"] + 60}
+    # 上边取“离第一张图的顶边 84 像素”：离它的顶、底、中线都超过吸附距离（8 像素），也落在两行分界线的正中间，上下都不该吸。
+    # （原来取 60：第一张图是 540 高时，那里恰好是“和它垂直居中”的吸附点，会被正常地吸住）
+    target2 = {"l": A1["r"] + 24, "t": A1["t"] + 84}
     bx2, by2 = move_button()
     m.click(bx2, by2)
     time.sleep(0.2)
@@ -199,6 +203,22 @@ return { a: a.id, A: rect(a.id), B: rect("drag-b"), grid: { w: g.width, h: g.hei
     def near(x, y, tol=1.01):
         return x is not None and y is not None and abs(x - y) < tol
 
+    # 期望的落点按第一张图的实际位置算，不写死行号列号：新建图表的大小现在随窗口变（chartWizard.defaultChartSize），
+    # 写死的数字只在某种大小下成立。换算规则和应用里放下时的 cellAtPx 一致：列宽 88、行高 24、列头 50、行头 24
+    def cell_of(sheet_x, sheet_y):
+        x, y = round(sheet_x), round(sheet_y)
+        col = max(0, int((x - 50) // 88)) if x >= 50 else 0
+        row = max(0, int((y - 24) // 24)) if y >= 24 else 0
+        return {"col": col, "row": row, "offX": x - (50 + col * 88), "offY": y - (24 + row * 24)}
+
+    def same_cell(anchor, exp):
+        return all(anchor.get(k) == exp[k] for k in ("col", "row", "offX", "offY"))
+
+    # 第一段：吸到第一张图的正下方（左边对齐、下边留 24）；60% 缩放那一段落的是同一个位置
+    exp_below = cell_of(A["l"] - setup["grid"]["l"], (A["b"] - setup["grid"]["t"]) + 24)
+    # 第二段：吸到第一张图右边（右边留 24），上下不吸、停在鼠标带到的位置
+    exp_beside = cell_of((A1["r"] - setup["grid"]["l"]) + 24, target2["t"] - setup["grid"]["t"])
+
     # 4) 工作表缩放到 60% 再拖：鼠标在屏幕上移动的距离要换算回表上的像素，吸附结果和 100% 时一样
     ev(js("api.getActiveWorkbook().getActiveSheet().zoom(0.6); await sleep(900); return true;"))
     Az = rect_of(a)
@@ -207,7 +227,9 @@ return { a: a.id, A: rect(a.id), B: rect("drag-b"), grid: { w: g.width, h: g.hei
     bx4, by4 = move_button()
     m.click(bx4, by4)
     time.sleep(0.2)
-    m.drag(bx4, by4, targetZ["l"] + 3 - Bz["l"], targetZ["t"] + 3 - Bz["t"])
+    # 横向照例故意差 3 个屏幕像素；纵向只差 1 个：60% 缩放下 1 个屏幕像素 = 1.67 个表上像素，而“正下方留间距”的吸附点
+    # （第一张图底边 + 24）离下面最近的行线可能只有 12 个表上像素，差 3 个像素再算上鼠标坐标取整，就会离行线更近、被吸到行线上
+    m.drag(bx4, by4, targetZ["l"] + 3 - Bz["l"], targetZ["t"] + 1 - Bz["t"])
     time.sleep(0.3)
     s7 = state()
     m.click_here()
@@ -225,20 +247,20 @@ return { a: a.id, A: rect(a.id), B: rect("drag-b"), grid: { w: g.width, h: g.hei
         "nearPeer_snapsBelowWithGap24": near(s1["t"] - A["b"], 24),
         "snapped_showsGuides": "snapped" in s1["cls"] and near(s1["gv"], A["l"] - setup["grid"]["l"]) and near(s1["gh"], A["b"] - setup["grid"]["t"]),
         "click_dropsIt": "moving" not in s2["cls"] and s2["hint"] is False and s2["gv"] is None and s2["gh"] is None and near(s2["l"], s1["l"]) and near(s2["t"], s1["t"]),
-        "drop_updatesModelAnchor": mod1["anchorMoved"] is True and mod1["anchor"]["col"] == 5 and mod1["anchor"]["row"] == 18 and mod1["anchor"]["offX"] == 0 and mod1["anchor"]["offY"] == 12,
+        "drop_updatesModelAnchor": mod1["anchorMoved"] is True and same_cell(mod1["anchor"], exp_below),
         "drop_keepsChartCount": mod1["n"] == 2,
         "otherChartUntouched": mod1["aAnchor"] is False and near(A1["l"], A["l"]) and near(A1["t"], A["t"]),
         "besidePeer_snapsWithGap24": near(s3["l"] - A1["r"], 24) and near(s3["gv"], A1["r"] - setup["grid"]["l"]),
         "besidePeer_noVerticalGuide": s3["gh"] is None and near(s3["t"], target2["t"]),
         "besidePeer_dropped": "moving" not in s4["cls"] and near(s4["l"], s3["l"]) and near(s4["t"], s3["t"]),
-        "besidePeer_offsetInCellSaved": mod2["anchor"]["col"] == 13 and mod2["anchor"]["offX"] == 40 and mod2["anchor"]["row"] == 2 and mod2["anchor"]["offY"] == 12,
+        "besidePeer_offsetInCellSaved": same_cell(mod2["anchor"], exp_beside),
         "farFromEverything_doesNotSnap": "moving" in s5["cls"] and "snapped" not in s5["cls"] and s5["gv"] is None and s5["gh"] is None and near(s5["l"], s4["l"] - 200) and near(s5["t"], s4["t"] + 120),
         "escape_cancels": "moving" not in s6["cls"] and near(s6["l"], s4["l"]) and near(s6["t"], s4["t"]) and s6["hint"] is False,
         "escape_keepsModel": mod_after_escape["anchor"] == mod2["anchor"],
         "zoomed_snapsInSheetPixels": near(s7["l"], Az["l"]) and near(s7["t"] - Az["b"], 24 * 0.6) and "snapped" in s7["cls"] and near(s7["gv"], (Az["l"] - setup["grid"]["l"]) / 0.6),
         "zoomed_dropsAtSameCells": "moving" not in s8["cls"] and near(s8["l"], Az["l"]) and near(s8["t"] - Az2["b"], 24 * 0.6)
-                                   and mod3["anchor"]["col"] == 5 and mod3["anchor"]["row"] == 18 and mod3["anchor"]["offX"] == 0 and mod3["anchor"]["offY"] == 12,
-        "_s7": s7, "_s8": s8, "_model3": mod3, "_zoomTarget": targetZ,
+                                   and same_cell(mod3["anchor"], exp_below),
+        "_s7": s7, "_s8": s8, "_model3": mod3, "_zoomTarget": targetZ, "_expected": {"below": exp_below, "beside": exp_beside, "chartASize": [A["w"], A["h"]]},
     })
     return out
 
@@ -440,6 +462,111 @@ return {
           chart: { lay1, lay06, lay15, lay04, ink1: ic1, ink06: ic06, ink15: ic15, w: [ch1.width, ch06.width, ch15.width] }, fail: fail.ok ? "ok" : fail.e },
 };
 """
+
+
+# 1x1 的 PNG（透明），给“模拟正式版”探针放到快照 __images 里用
+TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+
+
+@probe("no_hook_follow")
+def _(send, ev):
+    """模拟正式构建：建好图 / 图后删掉 window.__SHEETX__（正式包没有它），图层也要跟随滚动和缩放。
+    钩子删掉后 harness 的 PRELUDE（const api = S.api）会抛错，所以这组里全部用不带 PRELUDE 的裸表达式。"""
+    # 1) 带钩子建图 + 放图：图锚在 E1（480x288），图片在它下方（E23 起），都在首屏里
+    setup = ev(js((DATA + r"""
+await S.loadSnapshot(mk(JSON.parse(JSON.stringify(base)), "模拟正式版", { sheetName: "数据", rows: 400, cols: 60 }), "模拟正式版.xlsx", null);
+await sleep(900);
+const c = await S.runTask("chart-create", { range: "A1:D8", kind: "bar", title: "跟随" });
+await sleep(900);
+const snap = await S.getSnapshot();
+const ch = snap.__charts.find((x) => x.id === c.id);
+ch.anchor = { col: 4, row: 0, colOff: 0, rowOff: 0, width: 480, height: 288 };
+snap.__images = [{ sheetId: "s1", base64: "__TINY_PNG__", extension: "png",
+  range: { tl: { nativeCol: 4, nativeColOff: 0, nativeRow: 22, nativeRowOff: 0 }, br: { nativeCol: 10, nativeColOff: 0, nativeRow: 34, nativeRowOff: 0 } } }];
+await S.loadSnapshot(snap, "模拟正式版.xlsx", null);
+await sleep(1400);
+const grid = document.querySelector(".grid-wrap").getBoundingClientRect();
+const rect = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+const cvs = [...document.querySelectorAll("#univer-container canvas")].map((x) => x.getBoundingClientRect()).filter((r) => r.width > 100 && r.height > 100).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+return { id: c.id, chart: rect(".chart-box"), image: rect(".sheet-image"), grid: { l: grid.left, t: grid.top }, canvas: { l: cvs.left, t: cvs.top, w: cvs.width, h: cvs.height }, zoom: api.getActiveWorkbook().getActiveSheet().getZoom() };
+""").replace("__TINY_PNG__", TINY_PNG)))
+    c0, i0, grid, cvs = setup["chart"], setup["image"], setup["grid"], setup["canvas"]
+    out = {"_setup": setup}
+
+    def rects():
+        return ev(r"""(() => {
+          const g = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, w: r.width, h: r.height }; };
+          return { chart: g(".chart-box"), image: g(".sheet-image") };
+        })()""")
+
+    def poll(expr, cond, timeout=8.0):
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            last = ev(expr)
+            if cond(last):
+                return True, last
+            time.sleep(0.2)
+        return False, last
+
+    def wheel(dy, n=8):
+        for _ in range(n):
+            send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": cvs["l"] + cvs["w"] / 2, "y": cvs["t"] + cvs["h"] / 2, "deltaX": 0, "deltaY": dy})
+            time.sleep(0.12)
+
+    def zoom_input(percent):
+        z = ev(r"""(() => { const i = [...document.querySelectorAll('.univer-container footer input')]; const r = i[i.length - 1].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()""")
+        for t in ("mousePressed", "mouseReleased"):
+            send("Input.dispatchMouseEvent", {"type": t, "x": z["x"], "y": z["y"], "button": "left", "buttons": 1, "clickCount": 3})
+        time.sleep(0.4)
+        send("Input.insertText", {"text": str(percent)})
+        time.sleep(0.2)
+        send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13})
+        send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13})
+
+    near = lambda a, b, tol=2.01: a is not None and b is not None and abs(a - b) <= tol
+
+    # 2) 删掉调试钩子（正式包里没有它），确认真的没了
+    ev("window.__SHEETX_BACKUP__ = window.__SHEETX__; delete window.__SHEETX__; true")
+    out["deleted_hook_isGone"] = ev("typeof window.__SHEETX__ === 'undefined'") is True
+
+    # 3) 滚轮往下滚：图表和图片跟着上移（left 基本不动），两者位移一致；滚回去回到原位（±2 像素）
+    wheel(240)
+    ok_down, rd = poll("(function(){ const g = document.querySelector('.chart-box'); return g ? g.getBoundingClientRect().top : null })()",
+                       lambda t: t is not None and t < c0["t"] - 50)
+    out["_afterDown"] = rd
+    r_down = rects()
+    out["chart_followsScrollDown"] = bool(ok_down and near(r_down["chart"]["l"], c0["l"]))
+    out["image_followsScrollDown"] = bool(i0 and r_down["image"] and r_down["image"]["t"] < i0["t"] - 50 and near(r_down["image"]["l"], i0["l"]))
+    out["chartAndImage_moveTogether"] = bool(ok_down and i0 and r_down["image"] and r_down["image"]["t"] < i0["t"] - 50 and near((c0["t"] - r_down["chart"]["t"]) - (i0["t"] - r_down["image"]["t"]), 0, 2.01))
+    wheel(-240)
+    ok_back, rt = poll("(function(){ const g = document.querySelector('.chart-box'); return g ? g.getBoundingClientRect().top : null })()",
+                       lambda t: t is not None and abs(t - c0["t"]) <= 2)
+    r_back = rects()
+    # 回到原位的断言以“滚下去时真的动过”为前提：没动过时“没动”不算通过
+    out["scrollBack_chartBackWithin2px"] = bool(ok_down and ok_back and near(r_back["chart"]["l"], c0["l"]) and near(r_back["chart"]["t"], c0["t"]))
+    out["scrollBack_imageBackWithin2px"] = bool(ok_down and i0 and r_back["image"] and near(r_back["image"]["t"], i0["t"]) and near(r_back["image"]["l"], i0["l"]))
+
+    # 4) 底栏缩放控件缩到 80%：宽高变 0.8 倍（±2 像素），左上角仍压在原锚点（相对表格原点的坐标也变 0.8 倍）
+    zoom_input(80)
+    ok_z, _ = poll("(function(){ const g = document.querySelector('.chart-box'); return g ? g.getBoundingClientRect().width : null })()",
+                   lambda w: w is not None and w < c0["w"] - 10)
+    r_z = rects()
+    out["_zoom80"] = r_z
+    cz, iz = r_z["chart"], r_z["image"]
+    out["zoom80_chartScalesTo8of10"] = bool(ok_z and near(cz["w"], c0["w"] * 0.8) and near(cz["h"], c0["h"] * 0.8))
+    out["zoom80_chartTopLeftOnAnchor"] = bool(near(cz["l"] - grid["l"], (c0["l"] - grid["l"]) * 0.8) and near(cz["t"] - grid["t"], (c0["t"] - grid["t"]) * 0.8))
+    out["zoom80_imageScalesTo8of10"] = bool(i0 and iz and near(iz["w"], i0["w"] * 0.8) and near(iz["h"], i0["h"] * 0.8))
+    out["zoom80_imageTopLeftOnAnchor"] = bool(i0 and iz and near(iz["l"] - grid["l"], (i0["l"] - grid["l"]) * 0.8) and near(iz["t"] - grid["t"], (i0["t"] - grid["t"]) * 0.8))
+
+    # 5) 缩回 100%，把钩子放回去
+    zoom_input(100)
+    ok_r, _ = poll("(function(){ const g = document.querySelector('.chart-box'); return g ? g.getBoundingClientRect().width : null })()",
+                   lambda w: w is not None and abs(w - c0["w"]) <= 2)
+    out["zoomBack_sizeRestored"] = bool(ok_z and ok_r)
+    ev("window.__SHEETX__ = window.__SHEETX_BACKUP__; delete window.__SHEETX_BACKUP__; true")
+    out["hook_restored"] = ev("typeof window.__SHEETX__ === 'object' && typeof window.__SHEETX__.api === 'object'") is True
+    return out
 
 
 class DialogGuard:

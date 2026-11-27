@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { chartRect, findFreeSpot } from "../chartLayout";
+import { chartRect, defaultChartSize, findFreeSpot } from "../chartLayout";
 import { getAPI } from "../univer";
 import { CHART_PALETTES } from "../chartView";
 import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues, type ChartStyle, type ChartValueFormat } from "../charts";
@@ -11,6 +11,17 @@ type SparseDoc = { path: string; sheet: string; rows: number; cols: number; load
 type NativeSummaryState = { headers: (string | null)[]; path: string; sheet: string; sourceName: string };
 type DataQueryState = { headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]>; sourceSheetName: string; sheets: { id: string; name: string; active?: boolean }[]; getSheetPreview: (id: string, name: string) => Promise<{ rows: any[][]; totalRows: number; totalCols: number }>; onInsert: (columns: string[], rows: any[][], opts: InsertOptions) => Promise<string | void> };
 type SumCfg = { rowFields: number[]; colFields: number[]; values: { field: number; agg: Agg }[]; unit: "yuan" | "wan" | "yi"; decimals: number; split: boolean };
+
+  /** 表格可视区域（逻辑像素）：新建图表的默认大小按它算（chartLayout.defaultChartSize）。
+   *  优先量 #univer-container，量不到退回 .grid-wrap，都没有（测试环境 / 页面还没挂载）用 1280×533——反馈“图太大”时的典型小屏 */
+function visibleGridSize(): { width: number; height: number } {
+  try {
+    const el = document.getElementById("univer-container") ?? document.querySelector(".grid-wrap");
+    const r = el?.getBoundingClientRect?.();
+    if (r && Number.isFinite(r.width) && Number.isFinite(r.height) && r.width > 0 && r.height > 0) return { width: r.width, height: r.height };
+  } catch { /* 没有 document（Node 测试）时走兜底 */ }
+  return { width: 1280, height: 533 };
+}
 
 export type ChartWizardCtx = {
   activeDocIsSparse: () => boolean;
@@ -293,8 +304,9 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
     const { model, requestedKind, rg, sheet } = buildAiChartModel(params);
     model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
     model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
-    // 图的大小（和界面里新建的图一致）
-    const CHART_W = 720, CHART_H = 420;
+    // 图的大小：按表格可视区域和当前缩放算（和界面里新建的图一致），不再写死 720×420
+    const view = visibleGridSize();
+    const { width: CHART_W, height: CHART_H } = defaultChartSize(view.width, view.height, sheet.getZoom?.() ?? 1);
     // 默认放数据区右侧。右侧剩下的列放不下一张图时（图会超出这张表的列数，往下滚也滚不到头），放到数据区下方
     const colsFor = (start: number) => {
       let n = 0, acc = 0;
@@ -544,10 +556,13 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
       if (!model) { showToast("请至少选择一个数值系列"); return; }
       model.series = model.series.map((s, i) => chartSeriesLabels[i]?.trim() ? { ...s, name: chartSeriesLabels[i].trim() } : s);
       model.style = chartStyle();
+      const view = visibleGridSize();
       // 新建（非编辑、非单独 Sheet）：避让同一张表上已有的图表；编辑时保留用户拖动的位置
       if (!editingChartId && !chartSeparateSheet) {
         const base = model.anchor ?? { col: rg.col + rg.cols + 1, row: rg.row, width: 480, height: 300 };
-        model.anchor = placeChartAnchor(sheet, { col: Number(base.col), row: Number(base.row) }, Number(base.width ?? 480), Number(base.height ?? 300));
+        // 大小按可视区域算（buildChartModel 里的 480×300 锚点在这里只当位置用，大小覆盖掉）
+        const size = defaultChartSize(view.width, view.height, sheet.getZoom?.() ?? 1);
+        model.anchor = placeChartAnchor(sheet, { col: Number(base.col), row: Number(base.row) }, size.width, size.height);
       }
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
@@ -571,7 +586,8 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
           sourceSheetId: model.sourceSheetId ?? old.sourceSheetId,
           sheetId: targetSheet ? targetSheet.getSheetId?.() ?? old.sheetId : old.sheetId,
           sheetName: targetSheet ? targetSheet.getSheetName?.() ?? old.sheetName : old.sheetName,
-          anchor: targetSheet ? { col: 0, row: 0, width: 720, height: 420 } : old.anchor,
+          // 移到单独工作表：大小也按可视区域算（新表的缩放通常是 100%，仍按它的 getZoom 取）
+          anchor: targetSheet ? { col: 0, row: 0, ...defaultChartSize(view.width, view.height, targetSheet.getZoom?.() ?? 1) } : old.anchor,
           edited: old.source === "imported" ? true : old.edited,
         };
         chartsRef.current[activeKey] = list.map((c) => c.id === editingChartId ? updated : c);
@@ -594,7 +610,9 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
         if (!target) { showToast("创建图表 Sheet 失败"); return; }
         model.sheetId = target.getSheetId?.() ?? model.sheetId;
         model.sheetName = name;
-        model.anchor = { col: 0, row: 0, width: 720, height: 420 };
+        // 放到单独工作表：大小按可视区域算（不再写死 720×420）
+        const sz = defaultChartSize(view.width, view.height, target.getZoom?.() ?? 1);
+        model.anchor = { col: 0, row: 0, width: sz.width, height: sz.height };
         try { target.setActiveRange?.(target.getRange(0, 0)); } catch { /* ignore */ }
         wb.setActiveSheet?.(target);
         hostInfo = `「${name}」`;

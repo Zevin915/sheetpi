@@ -2,7 +2,7 @@
 // 写法照 scripts/test-regressions.ts；跑法：pnpm exec tsx scripts/test-chart-wizards.ts
 import { buildChartModel, detectTitleRow } from "../src/charts";
 import { chartOption, CHART_PALETTES } from "../src/chartView";
-import { chartRect, findFreeSpot, indexAt, intersects, snapRect, spanCount, CHART_GAP_PX, type SheetRect } from "../src/chartLayout";
+import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, snapRect, spanCount, CHART_GAP_PX, type SheetRect } from "../src/chartLayout";
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
@@ -224,6 +224,34 @@ function testChartLayout() {
 }
 
 /**
+ * 新建图表的默认大小：随表格可视区域和缩放变（2026-11-27 用户反馈 720×420 在小屏上占了可视高度近八成）。
+ * 期望值是设计时定死的（1440×900 窗口可视区域约 1440×636 → 605×369）；夹在屏幕 320×210~900×540、表上 240×160~1400×900。
+ */
+function testDefaultChartSize() {
+  let r = defaultChartSize(1440, 636, 1);
+  assert(r.width === 605 && r.height === 369, `默认大小：1440×636 @100% → 605×369（实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(1280, 533, 1);
+  assert(r.width === 538 && r.height === 309, `默认大小：1280×533 @100% → 538×309（反馈时的小屏，实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(1920, 800, 1);
+  assert(r.width === 806 && r.height === 464, `默认大小：1920×800 @100% → 806×464（实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(960, 400, 1);
+  assert(r.width === 403 && r.height === 232, `默认大小：960×400 @100% → 403×232（实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(1280, 533, 2);
+  assert(r.width === 269 && r.height === 160, `默认大小：1280×533 @200% → 269×160（表上像素下限 160 生效，实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(1920, 800, 0.5);
+  assert(r.width === 1400 && r.height === 900, `默认大小：1920×800 @50% → 1400×900（表上像素上限生效，实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(0, 0, 1);
+  assert(r.width === 640 && r.height === 380, `默认大小：宽高 0 → 兜底 640×380（实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(Number.NaN, Number.NaN, Number.NaN);
+  assert(r.width === 640 && r.height === 380, `默认大小：NaN → 兜底 640×380（实际 ${r.width}×${r.height}）`);
+  // 屏幕尺寸的夹取：可视区域特别小 / 特别大时不到 42% / 58% 算出来的极端值
+  r = defaultChartSize(600, 300, 1);
+  assert(r.width === 320 && r.height === 210, `默认大小：可视区域很小（600×300）→ 屏幕下限 320×210（实际 ${r.width}×${r.height}）`);
+  r = defaultChartSize(3000, 1500, 1);
+  assert(r.width === 900 && r.height === 540, `默认大小：可视区域很大（3000×1500）→ 屏幕上限 900×540（实际 ${r.width}×${r.height}）`);
+}
+
+/**
  * 暖色系：最常用的前几个系列要分得开、看得见（真实模型核对截图时指出两条线颜色偏近）。
  * 原来是 珊瑚红 / 浅沙橙 / 芥末黄：前两色色差只有 25（ΔE76），芥末黄当折线画在白底上几乎看不见（对比度 1.67）。
  */
@@ -291,6 +319,7 @@ async function main() {
   testBuildChartModelTitleRow();
   testComboLabelLayout();
   testChartLayout();
+  testDefaultChartSize();
   testAggregateFuncs();
   testWarmPalette();
   await testChartAnchorRoundTrip();

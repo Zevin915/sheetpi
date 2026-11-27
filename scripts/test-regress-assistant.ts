@@ -298,9 +298,24 @@ function testChartTools() {
 
 function runnerSrc() { return src("../src/features/taskRunner.ts"); }
 
+/**
+ * 图表 / 图片图层跟随滚动和缩放（2026-11-27 正式构建缺陷）：repaint 的读取函数在没传 api 时退回
+ * window.__SHEETX__ 调试钩子，而正式包没有它——两个图层必须显式传 api（getAPI() 包一层不抛错的 safeAPI）。
+ */
+function testOverlayFollowSource() {
+  for (const [label, s] of [["图表图层", src("../src/ChartOverlay.tsx")], ["图片图层", src("../src/ImageOverlay.tsx")]] as const) {
+    assert(!s.includes("getSheetZoom()") && !s.includes("getViewportScroll()"), `${label}：不允许不带 api 调 getSheetZoom / getViewportScroll（正式包没有 __SHEETX__ 调试钩子，会永远读到 null / 1）`);
+    assert(s.includes("getSheetZoom(safeAPI())") && s.includes("getSheetZoom(a)") && s.includes("getViewportScroll(a)"), `${label}：初始缩放和每帧的滚动 / 缩放读取都显式传 api`);
+    assert(s.includes("function safeAPI()") && s.includes("try { return getAPI() as any; } catch { return null; }"), `${label}：safeAPI 包住 getAPI，引擎未初始化时返回 null，不在渲染期抛错`);
+  }
+  // repaint 的读取函数保留调试钩子退路（开发工具用）；App / toolRunner 的调用点本来就显式传 getAPI()
+  assert(src("../src/repaint.ts").includes("api ?? (window as any).__SHEETX__?.api"), "repaint：保留调试钩子退路给开发工具");
+}
+
 testWebSearch();
 testResizeAndLayout();
 testChartTools();
+testOverlayFollowSource();
 testTaskRisk();
 testUndoable();
 testToolWhitelist();

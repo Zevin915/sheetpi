@@ -3427,20 +3427,24 @@ export default function App() {
   const formulaConfirmModalCtx: FormulaConfirmModalCtx = { formulaConfirm: formulaConfirm!, formulaWriteValues, setFormulaConfirm, setFormulaWriteValues, showToast };
   const sheetsManagerPopoverCtx: SheetsManagerPopoverCtx = { closePop, pop: pop!, setSheetSel, setSheetTick, sheetMgr, sheetSel, sheetTick };
   return (
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "")}>
+    // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
+    // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
       <div className="topbar titlebar">
-        <button
-          className="logo"
-          title="点击全屏 / 再次点击还原"
-          onClick={() => {
-            if (document.fullscreenElement) document.exitFullscreen?.();
-            else document.documentElement.requestFullscreen?.().catch(() => showToast("当前环境不支持全屏"));
-          }}
-        >
-          <span className="logo-badge">X</span>
-          <span className="logo-name">SheetX</span>
-        </button>
+        {has("fullscreenBtn") && (
+          <button
+            className="logo"
+            title="点击全屏 / 再次点击还原"
+            onClick={() => {
+              if (document.fullscreenElement) document.exitFullscreen?.();
+              else document.documentElement.requestFullscreen?.().catch(() => showToast("当前环境不支持全屏"));
+            }}
+          >
+            <span className="logo-badge">X</span>
+            <span className="logo-name">SheetX</span>
+          </button>
+        )}
         <div className="doc-tabs">
           {docs.map((d) => (
             <div key={d.key} className={"doc-tab" + (d.key === activeKey ? " active" : "")} title={d.name}>
@@ -3461,15 +3465,18 @@ export default function App() {
           </label>
         )}
         {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
-        <button className="icon-btn minimal-btn"
-          title={uiPrefs.minimal ? "退出极简模式" : "极简模式：只保留工作簿标题，隐藏工具栏与公式栏"}
-          onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
-          <IconArrowBarUp size={18} stroke={1.7} />
-        </button>
+        {has("minimalBtn") && (
+          <button className="icon-btn minimal-btn"
+            title={uiPrefs.minimal ? "退出极简模式" : "极简模式：只保留工作簿标题，隐藏工具栏与公式栏"}
+            onClick={() => updateUiPrefs({ minimal: !uiPrefs.minimal })}>
+            <IconArrowBarUp size={18} stroke={1.7} />
+          </button>
+        )}
         {isTauri && has("native") && (
           <button className="icon-btn native-btn" title="原生只读窗口（大文件）" onClick={() => void openNativeData()}>原生</button>
         )}
-        {has("ai") && (
+        {/* meta/skills/pages 与 ai 同排：细分开关与 ai 取与，老用户关掉 ai 时整排仍然消失（行为不变） */}
+        {has("ai") && has("meta") && (
           <button className={"icon-btn meta-btn" + (showMeta ? " on" : "")} title="工作簿结构（元数据）"
             aria-label="打开工作簿结构" onClick={() => { logFeature(showMeta ? "meta.close" : "meta.open"); setShowMeta((v) => !v); setShowAgent(false); }}>
             <IconDatabase size={17} stroke={1.7} />
@@ -3481,26 +3488,28 @@ export default function App() {
             <IconRobot size={18} stroke={1.7} />
           </button>
         )}
-        {has("ai") && (
+        {has("ai") && has("skills") && (
           <button className="icon-btn" title="技能中心" aria-label="打开技能中心"
             onClick={() => { logFeature("skills.open"); setShowSkills(true); }}>
             <IconSparkles size={17} stroke={1.7} />
           </button>
         )}
-        {has("ai") && (
+        {has("ai") && has("pages") && (
           <button className="icon-btn" title="页面（HTML 演示）" aria-label="打开页面列表"
             onClick={() => { logFeature("pages.open"); setShowPages(true); }}>
             <IconLayoutDashboard size={17} stroke={1.7} />
           </button>
         )}
-        <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
-          title={helpMode ? "退出帮助模式" : "帮助中心"}
-          aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
-          onClick={() => {
-            logFeature(helpMode ? "help.mode.close" : "help.open");
-            if (helpMode) { setHelpMode(false); setHelpHover(null); }
-            else setShowHelp(true);
-          }}><IconHandStop size={17} stroke={1.7} /></button>
+        {has("helpBtn") && (
+          <button className={"icon-btn help-btn" + (helpMode ? " on" : "")}
+            title={helpMode ? "退出帮助模式" : "帮助中心"}
+            aria-label={helpMode ? "退出帮助模式" : "打开帮助中心"}
+            onClick={() => {
+              logFeature(helpMode ? "help.mode.close" : "help.open");
+              if (helpMode) { setHelpMode(false); setHelpHover(null); }
+              else setShowHelp(true);
+            }}><IconHandStop size={17} stroke={1.7} /></button>
+        )}
         <button className="icon-btn settings-gear" title="设置" onClick={() => { logFeature("settings.open"); setShowSettings(true); }}>
           <IconSettings size={18} stroke={1.7} />
         </button>
@@ -3526,17 +3535,23 @@ export default function App() {
         {has("open") && <button className="icon-btn" title="打开 xlsx / csv（⌘O）" onClick={onOpen}><Icon name="open" /></button>}
         {has("save") && <button className="icon-btn" title="保存（⌘S）" onClick={() => doSave()}><Icon name="save" /></button>}
         {has("saveAs") && <button className="icon-btn" title="另存为" onClick={onSaveAs}><Icon name="saveAs" /></button>}
-        {has("saveAs") && (
+        {/* 导出 CSV 有自己独立的开关。以前它嵌在“另存为”的判断里、跟着另存为显隐，那是代码位置造成的，不是设计：
+            设置里它显示成独立开关，开关开着按钮却不出现会让人摸不着头脑 */}
+        {has("exportCsv") && (
           <button className="icon-btn txt-btn" title="导出 CSV（当前工作表）" aria-label="导出 CSV" onClick={() => void onExportCsv()}>
             <span className="txt-icon">CSV</span>
           </button>
         )}
-        <button className="icon-btn daily-undo" title="撤销（⌘Z）" aria-label="撤销"
-          disabled={undoRedoCount.undos <= 0}
-          onClick={() => { try { void getAPI().undo(); } catch { /* 引擎未就绪 */ } }}><Icon name="undo" /></button>
-        <button className="icon-btn daily-redo" title="重做（⌘⇧Z）" aria-label="重做"
-          disabled={undoRedoCount.redos <= 0}
-          onClick={() => { try { void getAPI().redo(); } catch { /* 引擎未就绪 */ } }}><Icon name="redo" /></button>
+        {has("undo") && (
+          <button className="icon-btn daily-undo" title="撤销（⌘Z）" aria-label="撤销"
+            disabled={undoRedoCount.undos <= 0}
+            onClick={() => { try { void getAPI().undo(); } catch { /* 引擎未就绪 */ } }}><Icon name="undo" /></button>
+        )}
+        {has("redo") && (
+          <button className="icon-btn daily-redo" title="重做（⌘⇧Z）" aria-label="重做"
+            disabled={undoRedoCount.redos <= 0}
+            onClick={() => { try { void getAPI().redo(); } catch { /* 引擎未就绪 */ } }}><Icon name="redo" /></button>
+        )}
         {has("recents") && (
           <button className="icon-btn" title="最近打开"
             onMouseEnter={(e) => openPop("recents", e.currentTarget)}
@@ -3592,7 +3607,10 @@ export default function App() {
             onMouseEnter={(e) => openPop("dateTools", e.currentTarget)}
             onClick={(e) => (pop?.kind === "dateTools" ? closePop() : openPop("dateTools", e.currentTarget))}><Icon name="calendar" /></button>
         )}
+        {/* 格式栏：formatbar 是整条的总开关；里面再按视觉上独立的按钮组细分（fb* 开关）。
+            每个分组按钮只挂自己的 fb* 开关，同一按钮不出现在两个开关里；组间分隔线跟着后面的组走 */}
         {has("formatbar") && (<>
+        {has("fbFont") && (<>
         <span className="sep" />
         <select className="fb-select fb-font" title="字体" value={fmt.fontFamily}
           onChange={(e) => { applyFont(e.target.value); setFmt((p) => ({ ...p, fontFamily: e.target.value })); }}>
@@ -3602,23 +3620,33 @@ export default function App() {
           onChange={(e) => { const n = Number(e.target.value); applySize(n); setFmt((p) => ({ ...p, fontSize: n })); }}>
           {SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
+        </>)}
+        {has("fbStyles") && (<>
         <span className="fb-sep" />
         <button className={"fb-btn" + (fmt.bold ? " on" : "")} title="加粗" onClick={() => { applyBold(); setFmt((p) => ({ ...p, bold: !p.bold })); }}><span className="glyph glyph-b">B</span></button>
         <button className={"fb-btn" + (fmt.italic ? " on" : "")} title="斜体" onClick={() => { applyItalic(); setFmt((p) => ({ ...p, italic: !p.italic })); }}><span className="glyph glyph-i">I</span></button>
         <button className={"fb-btn" + (fmt.underline ? " on" : "")} title="下划线" onClick={() => { applyUnderline(); setFmt((p) => ({ ...p, underline: !p.underline })); }}><span className="glyph glyph-u">U</span></button>
-        <button className={"fb-btn" + (painterOn ? " on" : "")} title="格式刷：先选源单元格点此，再选目标区域" onClick={copyFormat}><Icon name="painter" /></button>
-        <button className="fb-color" title="字体颜色"
-          onMouseEnter={(e) => openPop("color", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "color" ? closePop() : openPop("color", e.currentTarget))}>
-          <span className="fb-color-a">A</span>
-          <span className="fb-color-bar" style={{ background: fmt.color }} />
-        </button>
-        <button className="fb-color" title="背景色"
-          onMouseEnter={(e) => openPop("bg", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "bg" ? closePop() : openPop("bg", e.currentTarget))}>
-          <Icon name="bgfill" />
-          <span className="fb-color-bar" style={{ background: fmt.bg }} />
-        </button>
+        </>)}
+        {has("fbPainter") && (
+          <button className={"fb-btn" + (painterOn ? " on" : "")} title="格式刷：先选源单元格点此，再选目标区域" onClick={copyFormat}><Icon name="painter" /></button>
+        )}
+        {has("fbTextColor") && (
+          <button className="fb-color" title="字体颜色"
+            onMouseEnter={(e) => openPop("color", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "color" ? closePop() : openPop("color", e.currentTarget))}>
+            <span className="fb-color-a">A</span>
+            <span className="fb-color-bar" style={{ background: fmt.color }} />
+          </button>
+        )}
+        {has("fbBgColor") && (
+          <button className="fb-color" title="背景色"
+            onMouseEnter={(e) => openPop("bg", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "bg" ? closePop() : openPop("bg", e.currentTarget))}>
+            <Icon name="bgfill" />
+            <span className="fb-color-bar" style={{ background: fmt.bg }} />
+          </button>
+        )}
+        {has("fbHAlign") && (<>
         <span className="fb-sep" />
         <button className="fb-btn"
           title={`水平对齐（当前：${fmt.hAlign === "center" ? "居中" : fmt.hAlign === "right" ? "右对齐" : "左对齐"}）`}
@@ -3626,22 +3654,35 @@ export default function App() {
           onClick={(e) => (pop?.kind === "align" ? closePop() : openPop("align", e.currentTarget))}>
           <Icon name={fmt.hAlign === "center" ? "alignCenter" : fmt.hAlign === "right" ? "alignRight" : "alignLeft"} />
         </button>
-        <button className="fb-btn" title={`垂直对齐（当前：${fmt.vAlign === "top" ? "顶端" : fmt.vAlign === "middle" ? "居中" : "底端"}）`}
-          onMouseEnter={(e) => openPop("valign", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "valign" ? closePop() : openPop("valign", e.currentTarget))}>
-          <Icon name={fmt.vAlign === "top" ? "valignTop" : fmt.vAlign === "middle" ? "valignMiddle" : "valignBottom"} />
-        </button>
-        <button className={"fb-btn" + (fmt.wrap ? " on" : "")} title="自动换行" onClick={() => { applyWrap(); setFmt((p) => ({ ...p, wrap: !p.wrap })); }}><Icon name="wrap" /></button>
-        <button className="fb-btn" title="合并 / 拆分（已合并时点击可拆分）" onClick={toggleMerge}><Icon name="merge" /></button>
-        <button className="fb-btn" title="边框：有边框时点击清除，无边框时添加" onClick={toggleBorder}><Icon name="border" /></button>
-        <button className="fb-btn" title="清除：内容 / 格式 / 全部"
-          onMouseEnter={(e) => openPop("clear", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "clear" ? closePop() : openPop("clear", e.currentTarget))}><Icon name="eraser" /></button>
-        <button className="fb-btn" title="数字格式"
-          onMouseEnter={(e) => openPop("numfmt", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "numfmt" ? closePop() : openPop("numfmt", e.currentTarget))}>
-          <span className="fb-numfmt-icon">0.0</span>
-        </button>
+        </>)}
+        {has("fbVAlign") && (
+          <button className="fb-btn" title={`垂直对齐（当前：${fmt.vAlign === "top" ? "顶端" : fmt.vAlign === "middle" ? "居中" : "底端"}）`}
+            onMouseEnter={(e) => openPop("valign", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "valign" ? closePop() : openPop("valign", e.currentTarget))}>
+            <Icon name={fmt.vAlign === "top" ? "valignTop" : fmt.vAlign === "middle" ? "valignMiddle" : "valignBottom"} />
+          </button>
+        )}
+        {has("fbWrap") && (
+          <button className={"fb-btn" + (fmt.wrap ? " on" : "")} title="自动换行" onClick={() => { applyWrap(); setFmt((p) => ({ ...p, wrap: !p.wrap })); }}><Icon name="wrap" /></button>
+        )}
+        {has("fbMerge") && (
+          <button className="fb-btn" title="合并 / 拆分（已合并时点击可拆分）" onClick={toggleMerge}><Icon name="merge" /></button>
+        )}
+        {has("fbBorder") && (
+          <button className="fb-btn" title="边框：有边框时点击清除，无边框时添加" onClick={toggleBorder}><Icon name="border" /></button>
+        )}
+        {has("fbClear") && (
+          <button className="fb-btn" title="清除：内容 / 格式 / 全部"
+            onMouseEnter={(e) => openPop("clear", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "clear" ? closePop() : openPop("clear", e.currentTarget))}><Icon name="eraser" /></button>
+        )}
+        {has("fbNumFmt") && (
+          <button className="fb-btn" title="数字格式"
+            onMouseEnter={(e) => openPop("numfmt", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "numfmt" ? closePop() : openPop("numfmt", e.currentTarget))}>
+            <span className="fb-numfmt-icon">0.0</span>
+          </button>
+        )}
         </>)}
         {has("freeze") && (
           <button className="fb-btn" title="冻结行/列"
@@ -3653,7 +3694,9 @@ export default function App() {
             onMouseEnter={(e) => openPop("group", e.currentTarget)}
             onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
         )}
-        <button className="fb-btn daily-size-btn" title="行高 / 列宽：批量设置选中的行或列" onClick={openSizeDialog}><Icon name="rowcolsize" /></button>
+        {has("rowColSize") && (
+          <button className="fb-btn daily-size-btn" title="行高 / 列宽：批量设置选中的行或列" onClick={openSizeDialog}><Icon name="rowcolsize" /></button>
+        )}
         {has("sheets") && (
           <button className="fb-btn" title="管理工作表：重命名 / 复制 / 排序 / 隐藏 / 删除"
             onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
@@ -3667,39 +3710,41 @@ export default function App() {
         )}
       </div>
 
-      {/* ---------- 第三行：公式栏（可展开） ---------- */}
-      <div className={"formulabar" + (formulaExpanded ? " expanded" : "")}>
-        <span className="fb-addr" title="当前单元格">{addr}</span>
-        <span className="fb-fx">fx</span>
-        <textarea
-          className="fb-formula-input"
-          rows={formulaExpanded ? Math.min(12, Math.max(2, formulaText.split("\n").length + 1)) : 1}
-          value={formulaText}
-          placeholder="输入内容或 =公式；⌘Enter 填满整个选区"
-          onFocus={() => setFormulaFocus(true)}
-          onBlur={() => setFormulaFocus(false)}
-          onChange={(e) => setFormulaText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !(e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              // 回车只提交到活动单元格（选区左上角），并让内核移动选区；填满整个选区只留给 ⌘Enter
-              commitFormula(false);
-              (e.target as HTMLTextAreaElement).blur(); return;
-            }
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              commitFormula(true);
-              showToast("正在填充整个选区");
-              return;
-            }
-            if (e.key === "Escape") { setFormulaFocus(false); refreshFmt(); }
-          }}
-        />
-        <button className="fb-expand" title={formulaExpanded ? "收起公式栏" : "展开公式栏（查看完整公式）"}
-          onClick={() => setFormulaExpanded((v) => !v)}>
-          {formulaExpanded ? <IconChevronUp size={14} stroke={1.9} /> : <IconChevronDown size={14} stroke={1.9} />}
-        </button>
-      </div>
+      {/* ---------- 第三行：公式栏（可展开；formulaBar 开关关掉时隐藏，单元格内仍可直接输入） ---------- */}
+      {has("formulaBar") && (
+        <div className={"formulabar" + (formulaExpanded ? " expanded" : "")}>
+          <span className="fb-addr" title="当前单元格">{addr}</span>
+          <span className="fb-fx">fx</span>
+          <textarea
+            className="fb-formula-input"
+            rows={formulaExpanded ? Math.min(12, Math.max(2, formulaText.split("\n").length + 1)) : 1}
+            value={formulaText}
+            placeholder="输入内容或 =公式；⌘Enter 填满整个选区"
+            onFocus={() => setFormulaFocus(true)}
+            onBlur={() => setFormulaFocus(false)}
+            onChange={(e) => setFormulaText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !(e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                // 回车只提交到活动单元格（选区左上角），并让内核移动选区；填满整个选区只留给 ⌘Enter
+                commitFormula(false);
+                (e.target as HTMLTextAreaElement).blur(); return;
+              }
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                commitFormula(true);
+                showToast("正在填充整个选区");
+                return;
+              }
+              if (e.key === "Escape") { setFormulaFocus(false); refreshFmt(); }
+            }}
+          />
+          <button className="fb-expand" title={formulaExpanded ? "收起公式栏" : "展开公式栏（查看完整公式）"}
+            onClick={() => setFormulaExpanded((v) => !v)}>
+            {formulaExpanded ? <IconChevronUp size={14} stroke={1.9} /> : <IconChevronDown size={14} stroke={1.9} />}
+          </button>
+        </div>
+      )}
 
       {backupOffer && (
         <div className="backup-banner">
@@ -3825,7 +3870,7 @@ export default function App() {
           groups={(groupsRef.current[activeKey] ?? []).filter((g) => g.kind === "row" && (!g.sheetId || g.sheetId === activeSheetId()))}
           onToggle={toggleGroup}
         />
-        <FooterSum info={sumInfo} onAutoSum={autoSumFromSelection} />
+        {has("footerSum") && <FooterSum info={sumInfo} onAutoSum={autoSumFromSelection} />}
         {!uiPrefs.minimal && (
           <DirectionBall
             showEdge={has("edgeNav")}
@@ -4021,7 +4066,8 @@ export default function App() {
       {/* AI 伴随浮条：独立浮动层，不改动现有布局；pageOpen 控制页面 iframe 的 300ms 轮询只在页面打开时存在 */}
       <CompanionLayer host={companionHostRef.current!} pageOpen={activePageId != null} />
 
-      {!showVoice && !showAgent && (
+      {/* 语音助手悬浮球：voice 开关只控制这个按钮显隐（不要与 navBall 方向盘混淆）；探针只检查它在不在 DOM，绝不点击它 */}
+      {!showVoice && !showAgent && has("voice") && (
         <button className={"siri-orb " + voiceStatus} title="语音助手" aria-label="打开语音助手"
           onClick={() => { setShowAgent(false); setShowVoice(true); }}>
           <span className="siri-orb-ring" />

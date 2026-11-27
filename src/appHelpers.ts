@@ -248,8 +248,12 @@ export const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
   { label: "货币", pattern: "¥#,##0.00" },
 ];
 
-/* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选） */
-export const FEATURE_GROUPS = [
+/* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选）。
+ * 约定：已有 key 永不改名/删除（用户偏好按 key 存在 localStorage，改名即失效）；
+ *       新 key 一律默认显示。带 subOf 的项是细分开关，宿主总开关（如 formatbar）关掉时它们整组不显示。 */
+export interface FeatureDef { key: string; label: string; subOf?: string }
+export interface FeatureGroup { title: string; note?: string; items: FeatureDef[] }
+export const FEATURE_GROUPS: FeatureGroup[] = [
   {
     title: "文件",
     items: [
@@ -257,7 +261,10 @@ export const FEATURE_GROUPS = [
       { key: "open", label: "打开" },
       { key: "save", label: "保存" },
       { key: "saveAs", label: "另存为" },
+      { key: "exportCsv", label: "导出 CSV（当前工作表）" },
       { key: "recents", label: "最近打开" },
+      { key: "undo", label: "撤销" },
+      { key: "redo", label: "重做" },
     ],
   },
   {
@@ -282,18 +289,54 @@ export const FEATURE_GROUPS = [
     ],
   },
   {
-    title: "界面",
+    title: "格式栏",
+    note: "总开关关闭时整条格式栏隐藏；细分开关只在总开关开启时生效",
     items: [
-      { key: "formatbar", label: "格式工具栏（字体/颜色/对齐等）" },
-      { key: "autosave", label: "显示自动保存开关" },
-      { key: "status", label: "显示保存状态" },
-      { key: "navBall", label: "右下角滚动方向盘" },
-      { key: "edgeNav", label: "右侧上一张/下一张工作表" },
-      { key: "ai", label: "智能助手按钮" },
+      // formatbar 是整条格式栏的总开关；下面的 fb* 细分开关只在它开启时生效（App.tsx 里按组接线）
+      { key: "formatbar", label: "格式栏总开关（字体/颜色/对齐等）" },
+      { key: "fbFont", label: "字体与字号", subOf: "formatbar" },
+      { key: "fbStyles", label: "加粗 / 斜体 / 下划线", subOf: "formatbar" },
+      { key: "fbPainter", label: "格式刷", subOf: "formatbar" },
+      { key: "fbTextColor", label: "字体颜色", subOf: "formatbar" },
+      { key: "fbBgColor", label: "填充颜色（背景色）", subOf: "formatbar" },
+      { key: "fbHAlign", label: "水平对齐", subOf: "formatbar" },
+      { key: "fbVAlign", label: "垂直对齐", subOf: "formatbar" },
+      { key: "fbWrap", label: "自动换行", subOf: "formatbar" },
+      { key: "fbMerge", label: "合并 / 拆分", subOf: "formatbar" },
+      { key: "fbBorder", label: "边框", subOf: "formatbar" },
+      { key: "fbClear", label: "清除（内容 / 格式）", subOf: "formatbar" },
+      { key: "fbNumFmt", label: "数字格式", subOf: "formatbar" },
+      // 行高/列宽在工具栏上位于格式按钮旁边，但不属于格式栏总开关管的一段（App.tsx 里它在 formatbar 包裹之外）
+      { key: "rowColSize", label: "行高 / 列宽" },
     ],
   },
-] as const;
-export const FEATURE_DEFS: { key: string; label: string }[] = FEATURE_GROUPS.flatMap((g) => [...g.items] as { key: string; label: string }[]);
+  {
+    title: "界面与顶栏",
+    note: "「工作簿结构 / 技能中心 / 页面」同时受「智能助手按钮」总开关控制；隐藏按钮不影响对应快捷键",
+    items: [
+      // meta/skills/pages 三个按钮与「智能助手按钮」同属一排：为兼容老偏好（关掉 ai 时整排消失），
+      // 它们各自的新开关与 ai 取与（App.tsx 里 has("ai") && has(key)），即 ai 仍是这排的总开关
+      { key: "ai", label: "智能助手按钮" },
+      { key: "meta", label: "工作簿结构（元数据）", subOf: "ai" },
+      { key: "skills", label: "技能中心", subOf: "ai" },
+      { key: "pages", label: "页面（HTML 演示）", subOf: "ai" },
+      // 语音助手是右下角独立的麦克风悬浮球（和滚动方向盘 navBall 是两个东西），有自己的开关
+      { key: "voice", label: "语音助手（右下角麦克风）" },
+      { key: "helpBtn", label: "帮助中心按钮" },
+      { key: "minimalBtn", label: "极简模式按钮（顶栏）" },
+      { key: "fullscreenBtn", label: "左上角 Logo（点击全屏）" },
+      { key: "formulaBar", label: "公式栏" },
+      { key: "autosave", label: "显示自动保存开关" },
+      { key: "status", label: "显示保存状态" },
+      { key: "footerSum", label: "底栏求和" },
+      { key: "zoomCtl", label: "底栏缩放控件" },
+      { key: "gridlineBtn", label: "底栏网格线开关" },
+      { key: "navBall", label: "右下角滚动方向盘" },
+      { key: "edgeNav", label: "右侧上一张/下一张工作表" },
+    ],
+  },
+];
+export const FEATURE_DEFS: FeatureDef[] = FEATURE_GROUPS.flatMap((g) => [...g.items]);
 export const DEFAULT_OFF = new Set<string>([]);
 export type FeatureKey = string;
 export const ALL_ON: Record<string, boolean> = Object.fromEntries(
