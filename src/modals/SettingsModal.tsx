@@ -2,7 +2,8 @@ import type { Dispatch, SetStateAction } from "react";
 import { AiSettings } from "../AiSettings";
 import { isTauri } from "../files";
 import { clearAllLogs, downloadLogs, getRingCount } from "../logger";
-import { FEATURE_GROUPS } from "../appHelpers";
+import { FEATURE_GROUPS, type FeatureDef } from "../appHelpers";
+import { featureBlocksOf } from "../featureToggles";
 import { type AiPrefs } from "../aiPrefs";
 import { HOVER_SPEEDS, ICON_SIZES, THEMES, type UiPrefs } from "../uiPrefs";
 
@@ -24,6 +25,15 @@ export type SettingsModalCtx = {
   updateAutoSave: (next: boolean) => void;
   updateUiPrefs: (patch: Partial<UiPrefs>) => void;
 };
+
+function FeatureCheckbox({ f, has, toggle }: { f: FeatureDef; has: (k: string) => boolean; toggle: (k: string) => void }) {
+  return (
+    <label className={"settings-item" + (f.subOf ? " sub" : "")}>
+      <input type="checkbox" checked={has(f.key)} onChange={() => toggle(f.key)} />
+      <span>{f.label}</span>
+    </label>
+  );
+}
 
 export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
   const { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs } = ctx;
@@ -50,18 +60,23 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
               <div className="settings-pane">
                 {settingsTab === "features" && (
                   <>
-                    {/* 开关有五十多个：分组标题 + 两列网格 + 可滚动面板（.settings-pane 已有 overflow），不再加折叠以保持实现简单 */}
+                    {/* 开关有五十多个：分组标题 + 两列网格 + 可滚动面板（.settings-pane 已有 overflow），不再加折叠以保持实现简单。
+                        带细分开关的（格式栏总开关、智能助手按钮）单独成一族占满一行：总开关在上，细分开关缩进排在正下方，左边一条竖线连着 */}
                     <div className="pane-hint">勾选的按钮 / 控件会显示在界面上，选择保存在本机；隐藏按钮不影响对应快捷键。</div>
                     {FEATURE_GROUPS.map((g) => (
                       <div className="settings-group" key={g.title}>
                         <div className="settings-group-title">{g.title}</div>
                         {g.note && <div className="settings-group-note">{g.note}</div>}
                         <div className="settings-grid">
-                          {g.items.map((f) => (
-                            <label key={f.key} className={"settings-item" + (f.subOf ? " sub" : "")}>
-                              <input type="checkbox" checked={has(f.key)} onChange={() => toggleFeature(f.key)} />
-                              <span>{f.label}</span>
-                            </label>
+                          {featureBlocksOf(g.items).map((b) => b.subs.length ? (
+                            <div key={b.item.key} className="settings-family">
+                              <FeatureCheckbox f={b.item} has={has} toggle={toggleFeature} />
+                              <div className="settings-family-subs">
+                                {b.subs.map((f) => <FeatureCheckbox key={f.key} f={f} has={has} toggle={toggleFeature} />)}
+                              </div>
+                            </div>
+                          ) : (
+                            <FeatureCheckbox key={b.item.key} f={b.item} has={has} toggle={toggleFeature} />
                           ))}
                         </div>
                       </div>

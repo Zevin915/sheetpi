@@ -312,7 +312,25 @@ function testOverlayFollowSource() {
   assert(src("../src/repaint.ts").includes("api ?? (window as any).__SHEETX__?.api"), "repaint：保留调试钩子退路给开发工具");
 }
 
+/**
+ * DeepSeek Key 的本地保存（2026-11-27 用户在桌面版遇到钥匙串提示）：桌面版不把 CryptoKey 存进 IndexedDB——
+ * WKWebView 会用系统钥匙串里的主密钥包住它，应用没有正式签名时每次启动读取都弹提示。纯逻辑很少，按源码断言把关；
+ * 行为由探针 audit-tools/probes/key_store_probe.py 验证。
+ */
+function testKeyStoreSource() {
+  const ks = src("../src/keystore.ts");
+  const count = (t: string) => ks.split(t).length - 1;
+  assert(ks.includes('"__TAURI_INTERNALS__" in window') && ks.includes("if (keyStoreIsDesktop()) return getLocalKey();"), "Key 保存：桌面版走不经过钥匙串的入口");
+  assert(count("idbGet<CryptoKey>(KEY_ID)") === 1 && count("generateKey(") === 1, "Key 保存：读持久化 CryptoKey、生成 CryptoKey 的代码各只剩一处，都在网页分支里");
+  const load = ks.slice(ks.indexOf("export async function loadApiKey"), ks.indexOf("export async function clearApiKey"));
+  assert(load.includes("await dropKeychainArchive()") && load.includes("const ck = await getCryptoKey();") && !load.includes("idbGet<CryptoKey>"), "Key 保存：读取时先丢掉旧的钥匙串版存档，再从同一个入口取密钥（探针曾抓到这里直接读了 CryptoKey 记录）");
+  assert(ks.includes('const LS_KEY_LOCAL = "sheetx.agent.key.v2"') && ks.includes('const SECRET_ID = "agent-key-secret"') && ks.includes("crypto.subtle.importKey(\"raw\", fromB64(b64)"), "Key 保存：桌面版的密钥是存在应用数据里的随机字节，用时才在内存里导入");
+  assert(ks.includes("await idbDelete(KEY_ID);") && ks.includes("await idbDelete(SECRET_ID);") && ks.includes("localStorage.removeItem(LS_KEY_LOCAL)"), "Key 保存：清除时两种存档都删干净");
+  assert(src("../src/AiSettings.tsx").includes("不经过系统钥匙串") && src("../src/help.ts").includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
+}
+
 testWebSearch();
+testKeyStoreSource();
 testResizeAndLayout();
 testChartTools();
 testOverlayFollowSource();

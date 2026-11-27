@@ -5,6 +5,7 @@
 //      注册表解析只认 FEATURE_GROUPS 块内的 { key, label } 字面量，不会误伤文件里其他 key/label 对象。
 // 运行：pnpm exec tsx scripts/test-feature-toggles.ts
 import { readFileSync } from "node:fs";
+import { featureBlocksOf } from "../src/featureToggles";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -128,6 +129,20 @@ assert(settings.includes("FEATURE_GROUPS.map"), "设置弹窗按 FEATURE_GROUPS 
 assert(settings.includes("settings-group-note") && settings.includes('"settings-item" + (f.subOf ? " sub" : "")'), "设置弹窗渲染分组说明与细分缩进");
 assert(app.includes("resetFeatures") && app.includes('localStorage.removeItem("sheetx.features")'), "恢复默认会清空本地开关偏好");
 assert(settings.includes("resetAllSettings"), "设置弹窗保留「恢复全部默认」入口");
+
+// 设置页的排法：细分开关跟着宿主总开关成一族（以前混排在两列里，缩进忽有忽无）
+const blocks = featureBlocksOf(items);
+const flat = blocks.flatMap((b) => [b.item.key, ...b.subs.map((f) => f.key)]);
+assert(blocks.length === 39 && flat.length === 54, `排成 39 块、54 个开关一个不少（实际 ${blocks.length} 块 / ${flat.length} 个）`);
+assert(new Set(flat).size === 54 && keys.every((k) => flat.includes(k)), "每个开关恰好出现在一块里");
+const subsOfBlock = (k: string) => blocks.find((b) => b.item.key === k)?.subs.map((f) => f.key) ?? null;
+assert(JSON.stringify(subsOfBlock("ai")) === JSON.stringify(["meta", "skills", "pages"]), "智能助手按钮这一族：工作簿结构、技能中心、页面");
+assert(subsOfBlock("formatbar")?.length === 12, "格式栏总开关这一族：12 个细分开关");
+// 宿主不在这一组里的孤儿细分开关照常显示；顺序不变
+const orphan = featureBlocksOf([{ key: "a", label: "甲" }, { key: "x", label: "孤", subOf: "nope" }, { key: "b", label: "乙" }]);
+assert(orphan.map((b) => b.item.key).join(",") === "a,b,x" && orphan[2].subs.length === 0, "孤儿细分开关不会丢");
+assert(settings.includes("featureBlocksOf(g.items)") && settings.includes("settings-family-subs"), "设置弹窗按族渲染细分开关");
+assert(css.includes(".settings-family { grid-column: 1 / -1; }") && css.includes("border-left: 2px solid var(--border)"), "一族占满一行，细分开关左侧有竖线连着");
 
 // 帮助里说明「隐藏按钮不影响快捷键」
 assert(src("../src/help.ts").includes("对应快捷键"), "帮助条目说明快捷键不受开关影响");

@@ -487,19 +487,29 @@ body {
   margin: -3px 0 6px 2px;
 }
 .settings-grid {
-  display: grid; grid-template-columns: 1fr 1fr;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 4px 8px;
 }
+.settings-grid > .settings-item { min-width: 0; }
+.settings-item span { overflow-wrap: anywhere; }
 .settings-item {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 10px; border-radius: var(--radius-s);
   cursor: pointer; color: var(--text-1); font-size: 13px;
   user-select: none;
 }
-/* 细分开关缩进一档，体现它与总开关的从属关系 */
-.settings-item.sub { padding-left: 24px; }
+/* 一族开关（总开关 + 它的细分开关）占满网格的一整行：总开关在上，细分开关在正下方的两列里，左边一条竖线连着。
+   以前细分开关和别的开关混排，缩进忽有忽无，看起来歪歪斜斜 */
+.settings-family { grid-column: 1 / -1; }
+.settings-family-subs {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px;
+  margin: 2px 0 6px 21px; padding-left: 10px;
+  border-left: 2px solid var(--border);
+}
+/* 缩进由外面那条竖线体现，细分开关自己不再另加左内边距 */
+.settings-item.sub { padding-left: 10px; }
 .settings-item:hover { background: var(--brand-soft); }
-.settings-item input { accent-color: var(--brand); width: 14px; height: 14px; }
+.settings-item input { accent-color: var(--brand); flex: none; width: 14px; height: 14px; margin: 0; }
 
 /* ================= 通用弹层 ================= */
 .popover {

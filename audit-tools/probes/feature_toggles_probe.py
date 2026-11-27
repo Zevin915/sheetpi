@@ -310,9 +310,36 @@ reset?.click();
 await sleep(500);
 const alignBack = !!document.querySelector('.formatbar button[title^="水平对齐"]');
 const checkedAfterReset = items.filter((el) => el.querySelector('input')?.checked).length;
+// 排法（2026-11-27 用户觉得“歪歪斜斜”之后）：细分开关跟着宿主总开关成一族——总开关单独一行，细分开关缩进在它正下方、左边一条竖线；
+// 一级开关在每组里只占两列，复选框左边缘对齐；面板不横向溢出
+const leftOf = (el) => Math.round(el.querySelector('input').getBoundingClientRect().left * 10) / 10;
+const families = [...(modal?.querySelectorAll('.settings-family') ?? [])].map((fam) => ({
+  parent: fam.querySelector(':scope > .settings-item')?.textContent.trim() ?? '',
+  subs: [...fam.querySelectorAll('.settings-family-subs > .settings-item.sub')].map((el) => el.textContent.trim()),
+  parentIsFirst: fam.firstElementChild?.classList.contains('settings-item') && !fam.firstElementChild?.classList.contains('sub'),
+}));
+const allSubs = [...(modal?.querySelectorAll('.settings-item.sub') ?? [])];
+const subsOutsideFamily = allSubs.filter((el) => !el.closest('.settings-family-subs')).length;
+// 每个分组里一级开关的复选框左边缘只能有两个取值（两列）
+const columnLefts = [...(modal?.querySelectorAll('.settings-group') ?? [])].map((grp) => {
+  const tops = [...grp.querySelectorAll('.settings-grid > .settings-item > input, .settings-grid > .settings-family > .settings-item > input')];
+  return [...new Set(tops.map((i) => Math.round(i.getBoundingClientRect().left * 10) / 10))];
+});
+// 细分开关在它的总开关右边（缩进），在族内排成至多两列；第一列落在总开关文字起点附近（实测在起点右侧约 11 像素）
+const familyIndentOk = [...(modal?.querySelectorAll('.settings-family') ?? [])].every((fam) => {
+  const p = leftOf(fam.querySelector(':scope > .settings-item'));
+  const subLefts = [...new Set([...fam.querySelectorAll('.settings-family-subs > .settings-item')].map(leftOf))].sort((a, b) => a - b);
+  const pText = fam.querySelector(':scope > .settings-item span')?.getBoundingClientRect().left ?? 0;
+  return subLefts.length >= 1 && subLefts.length <= 2 && subLefts[0] > p + 8 && subLefts[0] >= pText - 1.5 && subLefts[0] <= pText + 20;
+});
+const pane = modal?.querySelector('.settings-pane');
+const noHScroll = !!pane && pane.scrollWidth <= pane.clientWidth + 1;
+// 竖线要在弹窗关掉之前读（关掉后节点就没了）
+const guideLine = !!modal?.querySelector('.settings-family-subs') && getComputedStyle(modal.querySelector('.settings-family-subs')).borderLeftWidth === '2px';
 modal?.querySelector('.settings-close')?.click();
 await sleep(300);
-return { itemCount: items.length, groupTitles, notes, subItems, checkedCount, alignGone, alignBack, resetBtn: !!reset, checkedAfterReset };
+return { itemCount: items.length, groupTitles, notes, subItems, checkedCount, alignGone, alignBack, resetBtn: !!reset, checkedAfterReset,
+  families, subsOutsideFamily, columnLefts, familyIndentOk, noHScroll, guideLine };
 """))
     return {
         "itemCount_matches_registry": out.get("itemCount") == len(REGISTRY),
@@ -324,6 +351,15 @@ return { itemCount: items.length, groupTitles, notes, subItems, checkedCount, al
         "resetBtn_present": out.get("resetBtn") is True,
         "reset_restoresAlign": out.get("alignBack") is True,
         "reset_rechecksAll": out.get("checkedAfterReset") == len(REGISTRY),
+        "layout_twoFamilies": len(out.get("families") or []) == 2,
+        "layout_all15SubsInsideFamily": out.get("subsOutsideFamily") == 0 and sum(len(f.get("subs", [])) for f in out.get("families") or []) == 15,
+        "layout_familyParentFirst": all(f.get("parentIsFirst") for f in out.get("families") or []),
+        "layout_aiFamilyHasThree": any(f.get("parent", "").startswith("智能助手按钮") and len(f.get("subs", [])) == 3 for f in out.get("families") or []),
+        "layout_formatbarFamilyHas12": any(f.get("parent", "").startswith("格式栏总开关") and len(f.get("subs", [])) == 12 for f in out.get("families") or []),
+        "layout_topLevelInTwoColumns": all(1 <= len(c) <= 2 for c in out.get("columnLefts") or []),
+        "layout_subsIndentedUnderParent": out.get("familyIndentOk") is True,
+        "layout_noHorizontalOverflow": out.get("noHScroll") is True,
+        "layout_guideLineDrawn": out.get("guideLine") is True,
         "_raw": out,
     }
 

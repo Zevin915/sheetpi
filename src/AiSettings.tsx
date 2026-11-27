@@ -4,6 +4,7 @@ import { AGENT_SYSTEM_PROMPT } from "./agent";
 import { buildAiManual } from "./aiManual";
 import { setVoiceGatewayToken } from "./voiceGateway";
 import { FORMULA_NAMES } from "./formulaList";
+import { isTauri } from "./files";
 
 interface Props {
   prefs: AiPrefs;
@@ -57,7 +58,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             <input type="checkbox" checked={prefs.rememberKey} onChange={(e) => onChange({ rememberKey: e.target.checked })} />
             记住此设备（AES-GCM 加密保存）
           </label>
-          <span className="pref-note">关闭后只保存在当前页面内存；公共电脑请关闭。Key 不写日志、不进对话历史。</span>
+          <span className="pref-note">关闭后只保存在当前页面内存；公共电脑请关闭。Key 不写日志、不进对话历史。{isTauri && " 桌面版：加密密钥和密文都保存在应用自己的数据里，不经过系统钥匙串；填一次就一直记住，直到点“清除”。"}</span>
         </div>
       </div>
 
