@@ -69,6 +69,11 @@ pnpm tauri build
   mkdir -p dist-desktop && cp src-tauri/target/release/bundle/dmg/SheetX_*_aarch64.dmg dist-desktop/SheetX-v0.1.0-macOS-arm64.dmg
   ```
 - **版本号**：`0.1.0`，写在三处，改的时候一起改：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`。
+- **应用图标**：绿底、双色交叉的 X（2026-11-27 定的）。矢量母版是 `src-tauri/icons/logo.svg`，全套图标（macOS 的 `icon.icns`、Windows 的 `icon.ico`、各尺寸 png）都由它生成：
+  ```bash
+  python3 scripts/make-logo.py --icons   # 图形的几何和颜色只在这个脚本里定义，要改先改它
+  ```
+  标题栏左上角的标志和浏览器标签页图标用的是同一个图形（`src/assets/logo-mark.svg`，同一个脚本生成）。规范见《DESIGN-SPEC.md》§1.1。
 - **macOS（已跑通，2026-11-27）**：`pnpm tauri build` 首次约 6 分钟（要编译 DuckDB），产物在 `src-tauri/target/release/bundle/`：`macos/SheetX.app`（75 MB）和 `dmg/SheetX_<版本>_aarch64.dmg`（约 43 MB）。目前只有 Apple 芯片版本；要出 Intel 版或通用包，先 `rustup target add x86_64-apple-darwin`，再 `pnpm tauri build --target universal-apple-darwin`。
 - **Windows（待打）**：`tauri.conf.json` 的 `bundle.targets` 目前只有 `dmg`、`app`，要加上 `nsis`。`.msi` 和 `.exe` 都在 Windows 上打（官方文档：WiX 只能在 Windows 上运行，交叉编译只支持 NSIS 且是兜底方案），计划在 Windows 虚拟机里做。
 - **窗口**：宽高按逻辑像素配置（1360×880，最小 960×600），系统的显示缩放会自动换算。启动时窗口先不显示，等程序量好屏幕：放得下就居中；放不下（扣掉菜单栏、程序坞 / 任务栏后不够）就先缩到屏幕以内、贴到左边缘再最大化，然后才显示。窗口可以随意拖拽缩放。
@@ -232,7 +237,8 @@ src/
   formula.ts    公式相对引用平移（共享公式/排序/⌘D）
   sort.ts       选区排序（快照整行搬移）
   summary.ts    汇总表公式矩阵（精确条件）
-  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4199 行）
+  assets/logo-mark.svg  标志（和应用图标是同一个图形，方块占满画布）：标题栏左上角、浏览器标签页图标
+  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4247 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
   e2e.py        CDP 端到端（静音副本 325 项；原件另含 8 个会出声的语音用例，安静环境请用 audit-tools 的静音副本）
@@ -243,15 +249,17 @@ scripts/
   perf/         大文件/多工作簿压测（生成资产 + CDP 计时 + 堆观测）
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
   make-test-xlsx.ts 生成测试样例 test.xlsx
+  make-logo.py  生成标志：SVG 母版、应用内用的标志、1024 位图，--icons 再生成全套应用图标
 audit-tools/    审计与验收工具集：探针、验收脚本 verify_fixes.py、证据（说明见 audit-tools/README.md）
 src-tauri/src/native.rs  calamine + DuckDB 原生解析/查询
 src-tauri/src/sparse.rs 稀疏 sheet XML 窗口/保存 patch
 src-tauri/.cargo/config.toml  Cargo 国内镜像
 src-tauri/tauri.conf.json  窗口与打包配置（产品名 SheetX、版本号、启动时先不显示窗口）
 src-tauri/Info.plist  macOS 权限说明（麦克风；打包时合并进应用）
+src-tauri/icons/  应用图标（icon.icns / icon.ico / 各尺寸 png，由 make-logo.py 生成）和母版 logo.svg、logo-1024.png
 ```
 
-`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main；此后功能迭代又增长到 4199 行，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
+`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main；此后功能迭代又增长到 4247 行，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
 
 ## 交互约定
 
@@ -273,6 +281,8 @@ src-tauri/Info.plist  macOS 权限说明（麦克风；打包时合并进应用�
 ## 设计
 
 视觉系统见 [DESIGN-SPEC.md](./DESIGN-SPEC.md)；迭代记录见 [进度记录.md](./进度记录.md)。
+
+- 标志（Logo）：绿底、双色交叉的 X。规范见《DESIGN-SPEC.md》§1.1，源文件和重新生成的方法见上面「桌面版打包 → 应用图标」。
 
 - 动画与页面方案（评估与路线）：见 `动画与页面方案.md`
 

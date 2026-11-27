@@ -36,6 +36,7 @@ import { IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, Ic
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll, setViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
 import { CHART_PALETTES } from "./chartView";
+import logoMark from "./assets/logo-mark.svg";
 import type { ChartStyle, ChartValueFormat } from "./charts";
 import { DataQueryModal, type InsertOptions } from "./DataQueryModal";
 import { NativeDataModal } from "./NativeDataModal";
@@ -3441,7 +3442,8 @@ export default function App() {
               else document.documentElement.requestFullscreen?.().catch(() => showToast("当前环境不支持全屏"));
             }}
           >
-            <span className="logo-badge">X</span>
+            {/* 标志和应用图标是同一个图形（scripts/make-logo.py 生成）；名字在旁边，图片不重复读出来 */}
+            <img className="logo-badge" src={logoMark} alt="" draggable={false} />
             <span className="logo-name">SheetX</span>
           </button>
         )}

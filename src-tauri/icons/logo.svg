@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile-fill" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#2CBD82"/>
+      <stop offset="1" stop-color="#0C8C5A"/>
+    </linearGradient>
+    <linearGradient id="tile-shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="tile-shape">
+      <rect x="100" y="100" width="824" height="824" rx="186"/>
+    </clipPath>
+    <filter id="x-shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#064D31" flood-opacity="0.3"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile-fill)"/>
+  <rect width="1024" height="1024" fill="url(#tile-shine)" clip-path="url(#tile-shape)"/>
+  <g filter="url(#x-shadow)">
+    <rect x="262" y="434" width="500" height="156" rx="78" fill="#BDEED5" transform="rotate(45 512 512)"/>
+    <rect x="262" y="434" width="500" height="156" rx="78" fill="#FFFFFF" transform="rotate(-45 512 512)"/>
+  </g>
+</svg>
