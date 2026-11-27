@@ -1,6 +1,7 @@
 mod native;
 mod sparse;
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
@@ -79,6 +80,68 @@ fn sheetx_confirm_close(app: tauri::AppHandle, window: tauri::Window, guard: Sta
     }
 }
 
+/// 系统交来的“用 SheetX 打开这些文件”：访达的「打开方式」、双击关联文件、把文件拖到应用图标上。
+/// macOS 把它们作为文件 URL 交给 RunEvent::Opened；Windows / Linux 放在启动参数里。
+///
+/// 路径一律先排队，再由前端来取（`sheetx_take_open_paths`）：
+///   - 应用已经在运行：发 `sheetx://open-requested` 事件，前端收到后取走；
+///   - 冷启动：事件发出时前端还没在听，路径留在队列里，等前端启动完成后自己来取一次。
+/// 事件只做通知、不带路径；每条路径只经过队列一次，不会重复打开，也不会丢。
+#[derive(Default)]
+struct OpenQueue {
+    pending: Mutex<Vec<String>>,
+}
+
+impl OpenQueue {
+    fn push(&self, paths: impl IntoIterator<Item = String>) {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+    }
+
+    /// 取走全部待打开的路径（清空队列）
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// 事件名与前端约定（见 App.tsx 的 takeSystemOpenFiles）
+const OPEN_EVENT: &str = "sheetx://open-requested";
+
+/// 文件 URL → 路径；别的协议不处理
+fn file_paths_from_urls(urls: &[tauri::Url]) -> Vec<String> {
+    urls.iter()
+        .filter(|u| u.scheme() == "file")
+        .filter_map(|u| match u.to_file_path() {
+            Ok(path) => Some(path.to_string_lossy().into_owned()),
+            Err(()) => None,
+        })
+        .collect()
+}
+
+/// 启动参数里是现有文件的那些（跳过开关之类的参数）。exists 抽成参数是为了能单测
+fn file_paths_from_args<'a>(args: impl IntoIterator<Item = &'a str>, exists: impl Fn(&str) -> bool) -> Vec<String> {
+    args.into_iter()
+        .filter(|a| !a.starts_with('-') && exists(a))
+        .map(|a| a.to_string())
+        .collect()
+}
+
+/// 交来的路径排队，并通知前端
+fn enqueue_open_paths(app: &tauri::AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    app.state::<OpenQueue>().push(paths);
+    if let Some(webview) = app.get_webview_window("main") {
+        let _ = webview.emit(OPEN_EVENT, ());
+    }
+}
+
+/// 前端取走系统交来的文件路径（取过即清空）
+#[tauri::command]
+fn sheetx_take_open_paths(queue: State<'_, OpenQueue>) -> Vec<String> {
+    queue.take()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -87,6 +150,7 @@ pub fn run() {
         .manage(native::NativeCache::default())
         .manage(sparse::SparseCache::default())
         .manage(CloseGuard::default())
+        .manage(OpenQueue::default())
         .invoke_handler(tauri::generate_handler![
             native::native_xlsx_info,
             native::native_xlsx_query,
@@ -97,9 +161,14 @@ pub fn run() {
             sparse::sparse_range,
             sparse::sparse_save,
             sheetx_close_guard,
-            sheetx_confirm_close
+            sheetx_confirm_close,
+            sheetx_take_open_paths
         ])
         .setup(|app| {
+            // 冷启动时参数里带着文件（Windows / Linux 的文件关联；macOS 走的是下面的 RunEvent::Opened）
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let paths = file_paths_from_args(args.iter().map(String::as_str), |a| Path::new(a).is_file());
+            enqueue_open_paths(app.handle(), paths);
             // 上次异常退出留下的稀疏解压目录：后台清理，不拖慢启动
             std::thread::spawn(sparse::cleanup_stale);
             fit_main_window(app);
@@ -132,6 +201,9 @@ pub fn run() {
                 }
             }
         }
+        // 应用已经在运行时又交来文件（访达「打开方式」/ 双击 / 拖到图标上）
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Opened { urls } => enqueue_open_paths(app_handle, file_paths_from_urls(&urls)),
         tauri::RunEvent::Exit => sparse::release_all(app_handle),
         _ => {}
     });
@@ -306,5 +378,38 @@ mod tests {
         // 但显式注销会清掉
         g.set_armed(false);
         assert_eq!(g.action(), CloseAction::DestroyWindow);
+    }
+
+    #[test]
+    fn only_file_urls_become_paths() {
+        // 带空格和中文名的路径：经 URL 编码再解回来，要和原来一字不差
+        let file = std::env::temp_dir().join("sheetx open with 测试.xlsx");
+        let urls = vec![
+            tauri::Url::from_file_path(&file).unwrap(),
+            tauri::Url::parse("https://example.com/a.xlsx").unwrap(),
+            tauri::Url::parse("sheetx://open-requested").unwrap(),
+        ];
+        assert_eq!(file_paths_from_urls(&urls), vec![file.to_string_lossy().into_owned()]);
+        assert!(file_paths_from_urls(&[]).is_empty());
+    }
+
+    #[test]
+    fn startup_arguments_only_count_when_they_are_existing_files() {
+        let files = ["/tmp/a.xlsx", "/tmp/b.csv"];
+        let exists = |p: &str| files.contains(&p);
+        let args = ["/tmp/a.xlsx", "--verbose", "/tmp/missing.xlsx", "/tmp/b.csv"];
+        assert_eq!(file_paths_from_args(args, exists), vec!["/tmp/a.xlsx", "/tmp/b.csv"]);
+        // 开关参数即使碰巧同名也不算
+        assert!(file_paths_from_args(["--reset", "-v"], |_| true).is_empty());
+    }
+
+    #[test]
+    fn queued_paths_are_handed_out_exactly_once() {
+        let q = OpenQueue::default();
+        assert!(q.take().is_empty(), "冷启动时前端先来取一次：没有就什么都不打开");
+        q.push(["/tmp/a.xlsx".to_string()]);
+        q.push(["/tmp/b.csv".to_string()]);
+        assert_eq!(q.take(), vec!["/tmp/a.xlsx", "/tmp/b.csv"], "先交来的先打开");
+        assert!(q.take().is_empty(), "取过之后不能再给一遍，否则会重复打开");
     }
 }

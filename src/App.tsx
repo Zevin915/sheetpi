@@ -3,7 +3,7 @@ import { initUniver, getAPI } from "./univer";
 import { IUndoRedoService } from "@univerjs/presets";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
-  openFile, openRecent, writeFileRef, saveAsNew, openDroppedFilesAll, canWriteBack,
+  openFile, openRecent, writeFileRef, saveAsNew, openDroppedFilesAll, canWriteBack, openTauriPath,
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
   cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE,
@@ -1753,6 +1753,25 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [docs, activeKey, groupVersion, persistSession]);
 
+  /* 桌面版：系统交来的文件（访达「打开方式」/ 双击关联文件 / 拖到应用图标上）。路径在 Rust 里排队（src-tauri/src/lib.rs 的 OpenQueue），
+   *  这里只负责取：启动恢复完成后取一次（冷启动时 Rust 的事件发得早，前端还没在听），之后每收到一次 sheetx://open-requested 再取一次。
+   *  恢复完成之前不取——那时加进来的标签会被恢复出来的标签覆盖。 */
+  const openFromSystemRef = useRef<(paths: string[]) => Promise<void>>(async () => {});
+  const openingChainRef = useRef<Promise<void>>(Promise.resolve());
+  const takeSystemOpenFiles = useCallback(async () => {
+    if (!sessionReadyRef.current) return;
+    let paths: string[] = [];
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      paths = await invoke<string[]>("sheetx_take_open_paths");
+    } catch {
+      return; // 非桌面环境或接口不可用
+    }
+    if (!paths.length) return;
+    // 排队执行：启动时的那一次和事件触发的另一次撞在一起时，不交错打开
+    openingChainRef.current = openingChainRef.current.then(() => openFromSystemRef.current(paths)).catch(() => {});
+  }, []);
+
   /* 初始化 Univer */
   useEffect(() => {
     if (initedRef.current || !containerRef.current) return;
@@ -1787,7 +1806,9 @@ export default function App() {
       const target = restored.find((d) => d.name === sess.activeName) ?? restored[0];
       applyDoc(target);
       showToast(`已恢复上次打开的 ${restored.length} 个文件`);
-    }).catch(() => { sessionReadyRef.current = true; });
+    }).catch(() => { sessionReadyRef.current = true; })
+      // 上次的标签都恢复完了，再打开系统这次交来的文件（冷启动时它们已经在 Rust 里排着队）
+      .finally(() => { void takeSystemOpenFiles(); });
     refreshRecents();
     getBackup().then((b) => {
       if (!b) return;
@@ -1973,6 +1994,21 @@ export default function App() {
     return () => { disposed = true; unlisten?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* 桌面版：应用已经在运行时又用「打开方式」/ 双击交来文件，Rust 发 sheetx://open-requested（路径在 Rust 里排队，见 takeSystemOpenFiles） */
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlisten = await listen("sheetx://open-requested", () => { void takeSystemOpenFiles(); });
+        if (disposed) unlisten();
+      } catch { /* 非桌面环境或接口不可用时忽略 */ }
+    })();
+    return () => { disposed = true; unlisten?.(); };
+  }, [takeSystemOpenFiles]);
 
   /* 剪贴板兜底：Univer 在 iframe/无权限环境下 navigator.clipboard 不可用，
      这里用 copy/cut/paste 事件里的 clipboardData 直接读写（用户手势内一定可用） */
@@ -2330,8 +2366,12 @@ export default function App() {
 
   const beginOpening = async (title: string) => {
     setOpening({ title });
-    // 先让 spinner 完成一帧绘制，再进入同步较重的解析
-    await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 30)));
+    // 先让 spinner 完成一帧绘制，再进入同步较重的解析。
+    // 窗口被完全挡住或最小化时浏览器不触发动画帧（系统交来的文件可能就是这样打开的），所以最多等一小会儿就继续
+    await Promise.race([
+      new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 30))),
+      new Promise<void>((resolve) => setTimeout(resolve, 300)),
+    ]);
   };
 
   const onOpen = async () => {
@@ -2356,6 +2396,27 @@ export default function App() {
   };
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
+
+  /* 系统交来的文件（桌面版：访达「打开方式」/ 双击关联文件 / 拖到应用图标上）：和 onOpen 是同一套打开流程，只是路径由系统给 */
+  const openFromSystem = async (paths: string[]) => {
+    await beginOpening("正在打开文件…");
+    try {
+      for (const path of paths) {
+        try {
+          const r = await openTauriPath(path);
+          if (handleLargeOpen(r)) continue;
+          await addDoc(r.snapshot, r.name, r.ref);
+          await addRecent(r.name, r.ref);
+        } catch (e: any) {
+          showToast(`打开失败：${path.split("/").pop() || path}：${e?.message ?? e}`);
+        }
+      }
+      refreshRecents();
+    } finally {
+      setOpening(null);
+    }
+  };
+  openFromSystemRef.current = openFromSystem;
 
   /* 拖拽打开 */
   useEffect(() => {

@@ -406,6 +406,11 @@ export async function openFile(): Promise<OpenedFile | null> {
   return { name: file.name, ref: { name: file.name }, snapshot: await parseBuffer(file.name, buf) };
 }
 
+/** 桌面版：打开一个已知路径的文件（系统通过「打开方式」/ 双击关联文件 / 拖到应用图标上交来的），和对话框选中的走同一套读取 */
+export function openTauriPath(path: string): Promise<OpenedFile> {
+  return readTauriPath(path);
+}
+
 export async function openRecent(entry: RecentEntry): Promise<OpenedFile | null> {
   try {
     if (entry.ref.handle) {

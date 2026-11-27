@@ -33,6 +33,24 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["xlsx"],
+        "name": "Excel 工作簿",
+        "role": "Editor",
+        "rank": "Alternate",
+        "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "contentTypes": ["org.openxmlformats.spreadsheetml.sheet", "com.microsoft.excel.xlsx"]
+      },
+      {
+        "ext": ["csv"],
+        "name": "CSV 文件",
+        "role": "Editor",
+        "rank": "Alternate",
+        "mimeType": "text/csv",
+        "contentTypes": ["public.comma-separated-values-text", "text/csv"]
+      }
     ]
   }
 }

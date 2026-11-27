@@ -138,7 +138,7 @@ DeepSeek API 是 HTTPS 接口；AI 操作表格的执行者是 SheetX 自己的 
 
 ### 4.5.3 macOS/Windows 适配
 
-当前是 React/Vite + Tauri 2；已有 `isTauri` 文件分支，但 Tauri 只配置了 macOS `dmg/app`，Windows 需补 NSIS/MSI；fs scope 已收窄到表格文件、已配置 CSP（2026-11-24，只过了 Rust 测试，桌面壳未运行）；文件关联、签名/公证/更新仍待补。
+当前是 React/Vite + Tauri 2；已有 `isTauri` 文件分支，但 Tauri 只配置了 macOS `dmg/app`，Windows 需补 NSIS/MSI；fs scope 已收窄到表格文件、已配置 CSP（2026-11-24，只过了 Rust 测试，桌面壳未运行）；文件关联 2026-11-27 已补（macOS，xlsx / csv）；签名/公证/更新仍待补。
 
 结论：架构方向适配双平台，不需要重写；需要 `PlatformServices` 抽象 + 两平台打包/回归。桌面版优先承载 AI 操作与 Keychain/SQLite；Web 端先做只读问答/轻量模式。
 

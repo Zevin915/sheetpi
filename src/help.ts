@@ -50,7 +50,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     category: "文件",
     title: "打开",
     summary: "打开本地 xlsx 或 csv 文件。",
-    detail: "支持选择文件、拖拽进窗口、从最近打开中恢复。Chrome/Edge 支持写回原文件；不支持写入的环境会降级为下载。",
+    detail: "支持选择文件、拖拽进窗口、从最近打开中恢复。桌面版还可以在访达里右键文件 → 打开方式 → SheetX，或把文件拖到应用图标上。Chrome/Edge 支持写回原文件；不支持写入的环境会降级为下载。",
     shortcut: "⌘O / Ctrl+O",
     match: ["打开 xlsx"],
     keywords: ["文件", "导入", "csv", "xlsx"],
