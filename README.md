@@ -2,7 +2,7 @@
 
 基于 [Univer 开源版](https://github.com/dream-num/univer) 的本地表格预览与编辑工具（桌面 Web 版）。无协同、无账号、纯本地。
 
-> 定位（2026-11-26 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）待打包。最近一轮工作（2026-11-25 至 11-26）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复（含网关令牌默认强制），随后语音识别全部改走 DeepSeek（不再用浏览器自带的识别接口，审计 5.5 解决，见 [语音助手方案.md](语音助手方案.md) §13），记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
+> 定位（2026-11-27 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）：macOS 版（Apple 芯片）已能打出安装包，Windows 版待打。最近一轮工作（2026-11-25 至 11-27）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复（含网关令牌默认强制），随后语音识别全部改走 DeepSeek（不再用浏览器自带的识别接口，审计 5.5 解决，见 [语音助手方案.md](语音助手方案.md) §13），再做联网搜索（见 [AI能力设计.md](AI能力设计.md) §41）、图表四件事与暖色系配色调整（同文 §42）、`App.tsx` 架构拆分；2026-11-25 至 11-26 的记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
 
 ## 运行
 
@@ -36,7 +36,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 .venv/bin/python3 audit-tools/probes/visual_audit.py  # 视觉走查：6 个主题逐个界面量文字对比度、查布局问题、截图（约 7 分钟）
 ```
 
-桌面版打包（macOS dmg）暂缓，用户决定先不打包。
+桌面版安装包的打法和现状见下面「桌面版打包」一节。
 
 ## 桌面开发（Tauri）
 
@@ -48,7 +48,7 @@ pnpm tauri dev
 # 测试 1M/原生性能：用 release 开发模式（不要用 debug 测大数据）
 pnpm tauri dev --release
 
-# 最终安装包（暂不需要每次都跑）
+# 打安装包（见下面「桌面版打包」）
 pnpm tauri build
 ```
 
@@ -56,7 +56,21 @@ pnpm tauri build
 - debug 构建适合改 UI，但 1M 原生解析可能慢 10–20 倍；性能测试必须用 `--release`。
 - 桌面原生大数据：Tauri 菜单外的「原生」按钮（仅桌面显示）→ 选 xlsx → `native_open`/`native_page`/`native_xlsx_query`。
 - 原生命令已支持 1M：release 打开约 1.9s、首屏 0ms、`COUNT(*)` 约 0.5s（查询复用缓存；2026-11-25 用 `public/test-assets/perf-1000000x8.xlsx` 跑 `cargo test --release native_1m -- --ignored --nocapture` 实测）。
-- Windows/macOS 安装包、签名、文件关联和自动更新尚未接；当前是开发壳，不是发布包。
+
+### 桌面版打包
+
+- **产品名与文件名**：应用叫 `SheetX`——窗口标题、菜单栏、`SheetX.app` 都不再用中文名。对外发布的安装包统一命名为 `SheetX-v<版本号>-<平台>-<架构>`，例如 `SheetX-v0.1.0-macOS-arm64.dmg`；Windows 版计划叫 `SheetX-v<版本号>.exe`。Tauri 自己生成的名字是 `SheetX_0.1.0_aarch64.dmg`，打完后另存一份改名即可：
+  ```bash
+  pnpm tauri build
+  mkdir -p dist-desktop && cp src-tauri/target/release/bundle/dmg/SheetX_*_aarch64.dmg dist-desktop/SheetX-v0.1.0-macOS-arm64.dmg
+  ```
+- **版本号**：`0.1.0`，写在三处，改的时候一起改：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`。
+- **macOS（已跑通，2026-11-27）**：`pnpm tauri build` 首次约 6 分钟（要编译 DuckDB），产物在 `src-tauri/target/release/bundle/`：`macos/SheetX.app`（75 MB）和 `dmg/SheetX_<版本>_aarch64.dmg`（约 43 MB）。目前只有 Apple 芯片版本；要出 Intel 版或通用包，先 `rustup target add x86_64-apple-darwin`，再 `pnpm tauri build --target universal-apple-darwin`。
+- **Windows（待打）**：`tauri.conf.json` 的 `bundle.targets` 目前只有 `dmg`、`app`，要加上 `nsis`。`.msi` 和 `.exe` 都在 Windows 上打（官方文档：WiX 只能在 Windows 上运行，交叉编译只支持 NSIS 且是兜底方案），计划在 Windows 虚拟机里做。
+- **窗口**：宽高按逻辑像素配置（1360×880，最小 960×600），系统的显示缩放会自动换算。启动时窗口先不显示，等程序量好屏幕：放得下就居中；放不下（扣掉菜单栏、程序坞 / 任务栏后不够）就先缩到屏幕以内、贴到左边缘再最大化，然后才显示。窗口可以随意拖拽缩放。
+- **麦克风**：`src-tauri/Info.plist` 里写明了用途（打包时合并进应用的 Info.plist）。macOS 应用缺这一条，第一次申请麦克风就会被系统结束进程。
+- **签名**：没有 Apple 开发者证书，打出来的是本机临时签名。自己在这台机器上用没有影响；拷给别的 Mac 会被 Gatekeeper 拦下（未签名、未公证）。Windows 版没有代码签名证书时，安装会有 SmartScreen 提示。文件关联和自动更新没有做。
+- **验证到哪一步**：2026-11-27 在 13 英寸 MacBook Air（显示缩放“看起来像 1280×832”）上冒烟测试通过——能启动、没有崩溃报告、窗口位置和大小正确（占满菜单栏下方到程序坞上方）、界面完整加载、没有未保存改动时能正常退出。**还没有在桌面壳里验证**：打开 / 保存 / 另存为对话框、「原生」大数据窗口、稀疏模式、页面导出、语音（麦克风权限说明已写入，但没有用真实麦克风测过）。这些等人工试用。
 
 ## 预览部署
 
@@ -72,13 +86,13 @@ pnpm tauri build
 见 [待做功能清单.md](待做功能清单.md)（当前权威）；历史规划见 [下一步计划.md](下一步计划.md)（已标注过时）。路线中的重点（Phase 0 已完成初版）：
 
 - 百万行/多工作簿压测与稳定性基线（已完成初测，见 scripts/perf/README.md）
-- 帮助中心（? 按钮）、带索引的功能文档、帮助模式（已完成 v1）
+- 帮助中心（顶栏举手按钮）、带索引的功能文档、帮助模式（已完成 v1）
 - DeepSeek 智能助手（已实现：任务制读写，删除类操作始终确认，可撤销的任务能在侧栏撤销；调研见 [DeepSeek-API调研.md](DeepSeek-API调研.md)；方案见 [AI能力设计.md](AI能力设计.md)）
 - SQLite 本地数据缓存与只读窗口（已落地 MVP）；桌面端原生大数据查询用 DuckDB
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
-- 无 Python 用户的 AI 操作、macOS/Windows 桌面端适配评估
+- 无 Python 用户的 AI 操作；Windows 桌面版打包与桌面端适配（macOS 版已能打出安装包）
 
-计划文档区分“已实现”和“规划”。当前测试基线（12 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 203、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 62、查找替换 73、工作表面板 30、语音 88；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 33 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 6 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放与改图 83 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
+计划文档区分“已实现”和“规划”。当前测试基线（12 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 203、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 62、查找替换 73、工作表面板 30、语音 88；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 36 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 6 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放与改图 83 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行（2026-11-27 质量门）的记录见 [进度记录.md](进度记录.md) 的 2026-11-27 条目；此前各轮全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
 
 > 规模边界：<50 万格普通；50–100 万格普通+提示；≥100 万格 Tauri 稀疏窗口；SQL 索引 ≤20 万行。详见 [Univer大数据优化.md](Univer大数据优化.md)。
 
@@ -107,7 +121,7 @@ pnpm tauri build
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
 | 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetX 内可用，导出 Excel 前需转值，暂不再优化 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M：release 打开约 1.9s / 首屏 0ms / COUNT 约 0.5s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
-| 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，查询复用缓存；桌面版工具栏的「原生」按钮打开只读窗口（仅桌面显示）；1M release 打开约 1.9s、首屏 0ms。桌面端的改动只过了 Rust 测试，没有在桌面壳里运行验证 |
+| 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，查询复用缓存；桌面版工具栏的「原生」按钮打开只读窗口（仅桌面显示）；1M release 打开约 1.9s、首屏 0ms。桌面版 2026-11-27 起能在 macOS 上打出安装包并启动（见「桌面版打包」）；「原生」窗口本身还没有在桌面壳里逐项验证 |
 | 智能助手 | 顶栏机器人图标打开右侧侧栏（纯对话）：焦点工作表/选区即上下文，流式回复；任务制：模型只选任务（描述统计/汇总/筛选/排序/格式/公式/建图/改图/页面/版面自检/读区域等 49 个，见 `src/tasks.ts`），由应用执行；改图表走原地更新（类型 / 范围 / 系列 / 堆叠 / 聚合 / 外观都能改，位置和 id 不变，不删除重建）；权限三档（问答只读/审批/自主），其中删除类任务（删除工作表、图表、动画、页面，删除行列，去重后删除）和保存在任何一档下都要先确认，可撤销的任务能在侧栏撤销；“允许读取整表”默认关闭，此时 AI 读表只限选区范围；能截取表格和图表给模型看，截图时可按需缩放（比例由 AI 判断，或 fit 刚好装下已用区域；只影响这一次，截完恢复）；回答 Markdown 渲染（表格/代码可复制）；对话保存在 IndexedDB（可在设置里关掉；多会话/归档/切换）；技能中心（Markdown 技能、勾选注入、对话创建、/技能 @表 #表!区域 引用）；自动/手动压缩；底部状态栏显示今日 token/估算费用/余额/上下文占比；e2e 可用 `__SHEETX__.agentMock` 注入 mock |
 | AI 伴随 | 鼠标停在图表、图片、页面、数据区域、表头、功能按钮上达到设定时长（默认 2 秒，可设关 / 立即 / 2 秒 / 5 秒）后，旁边浮出一条小浮条给可点的建议；点一下等于替用户在侧栏发一条带引用的话，照常走权限确认、可撤销；“加入对话”只把引用放进输入框，“介绍这个功能”就地显示帮助文字；只是停留不调用模型、不产生费用；最近停留的对象可写进环境上下文和 `get_context`（开关“把停留位置告诉 AI”）；防打扰：离开后 60 秒内不再自动弹、点了建议 5 分钟、“不再提示”本次打开期间；设置在“设置 → 智能 → AI 伴随”，可整体关闭或按对象类型开关 |
 | 联网搜索 | 聊天输入框上方的「联网」按钮，或 设置 → 智能 → 联网搜索与阅读链接（默认关闭）。打开后遇到新闻、价格、版本这类时效性问题、或消息里有链接时，AI 自动联网搜索 / 打开链接再回答；回复上方显示搜了哪些关键词、来源链接（可点开）、搜索和打开次数、引用条数。搜索和抓取由 DeepSeek 服务端完成（`deepseek_web_search`、`deepseek_read_url`），不另收搜索费、只算 Token，打包成桌面端后同样可用；目前仅 deepseek-flash 支持。网络内容可能有误，写进表格后请核对来源和日期 |
@@ -155,7 +169,7 @@ pnpm tauri build
 - CSV 只支持单表写回；多表时请另存为 xlsx
 - 深色主题用 Univer `darkBlueTheme` 同步画布，并把表格默认文字改成浅色；四季主题画布保持默认
 - 格式刷已补数字格式/换行/四边一致边框；混合边框不复制
-- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetX 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手/语音/页面已实现（见 AI能力设计.md），桌面版（Tauri 打包）待接
+- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetX 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手/语音/页面已实现（见 AI能力设计.md）；桌面版 macOS 安装包已能打出（Apple 芯片、未签名），Windows 版待打
 - 会话恢复最多保留 50 个标签；所有标签的快照合计超过约 50 万格时，只跳过放不下的那个标签并提示是哪一个，其余照常保存；清除站点数据会丢失恢复记录
 - 排序是整表重建，排序后不能用 ⌘Z 撤销
 - 图表保存的是创建时的数据，单元格改了之后图不会自动更新
@@ -189,10 +203,11 @@ src/
   CompanionLayer.tsx AI 伴随浮条（独立浮动层，不抢焦点）
   search.ts     查找替换的匹配纯逻辑（默认 / 区分大小写 / 整个单元格 / 通配符）
   appHelpers.ts 纯函数与常量（A1 解析、工作表名校验、撤销分组、特性开关、文档规模判断等）
+  cellRef.ts    单元格地址纯函数（列字母、A1 区域、整行 / 整列写法；appHelpers 原样转发，Node 测试可直接导入）
   uiPrefs.ts    界面偏好（图标大小 / 风格）
   ui/           图标与小组件（icons、Popover、DirectionBall、FooterSum、大纲覆盖层、帮助示意图）
   agent/toolRunner.ts  AI 的 8 个工具（原 App.tsx 里的 runAgentTool）
-  features/     业务逻辑簇：chartWizard（图表 / 汇总向导、数据查询）、taskRunner（runTask 任务分发）、searchFeature（查找替换）、ops（格式与数据操作）、cmdCtx（命令上下文）
+  features/     业务逻辑簇：chartWizard（图表 / 汇总向导、数据查询）、taskRunner（runTask 任务分发）、searchFeature（查找替换）、ops（格式与数据操作）、cmdCtx（命令上下文）、layoutCheck（版面自检）
   modals/       弹窗与面板（图表、设置、汇总、查找、页面、帮助、行高列宽、公式确认）
   popovers/     弹出层（字段菜单、工作表面板）
   ChartOverlay.tsx 图表 ECharts 叠加层
@@ -210,23 +225,26 @@ src/
   formula.ts    公式相对引用平移（共享公式/排序/⌘D）
   sort.ts       选区排序（快照整行搬移）
   summary.ts    汇总表公式矩阵（精确条件）
-  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4107 行）
+  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4199 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（325 项；含会出声的语音用例，安静环境请用 audit-tools 的静音副本）
+  e2e.py        CDP 端到端（静音副本 325 项；原件另含 8 个会出声的语音用例，安静环境请用 audit-tools 的静音副本）
   test-convert.ts 转换回环
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   test-regress-markdown.tsx / test-regress-assistant.ts / test-regress-files-summary.ts  专项回归（AI 回答渲染、智能助手、文件读写与汇总）
   test-companion.ts / test-companion-prefs.ts / test-daily.ts / test-chart-wizards.ts / test-search.ts / test-sheets-panel.ts / test-voice.ts  专项回归（AI 伴随、日常小功能、图表向导、查找替换、工作表面板、语音）
   perf/         大文件/多工作簿压测（生成资产 + CDP 计时 + 堆观测）
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
+  make-test-xlsx.ts 生成测试样例 test.xlsx
 audit-tools/    审计与验收工具集：探针、验收脚本 verify_fixes.py、证据（说明见 audit-tools/README.md）
 src-tauri/src/native.rs  calamine + DuckDB 原生解析/查询
 src-tauri/src/sparse.rs 稀疏 sheet XML 窗口/保存 patch
 src-tauri/.cargo/config.toml  Cargo 国内镜像
+src-tauri/tauri.conf.json  窗口与打包配置（产品名 SheetX、版本号、启动时先不显示窗口）
+src-tauri/Info.plist  macOS 权限说明（麦克风；打包时合并进应用）
 ```
 
-`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
+`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main；此后功能迭代又增长到 4199 行，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
 
 ## 交互约定
 

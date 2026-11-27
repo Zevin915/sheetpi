@@ -99,9 +99,10 @@ pub fn run() {
             sheetx_close_guard,
             sheetx_confirm_close
         ])
-        .setup(|_app| {
+        .setup(|app| {
             // 上次异常退出留下的稀疏解压目录：后台清理，不拖慢启动
             std::thread::spawn(sparse::cleanup_stale);
+            fit_main_window(app);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -136,9 +137,100 @@ pub fn run() {
     });
 }
 
+/// 默认窗口放不进这块屏幕时要最大化。屏幕四周要留给系统的东西，否则窗口会被菜单栏 / 程序坞 / 任务栏挡住一截：
+/// 左右各留一点；上面是菜单栏（约 25）加窗口标题栏（约 28），下面是程序坞（约 70）或任务栏（约 48）。
+/// 窗口居中显示，所以上下留白各要够放这些，合计约 168。两个值都是逻辑像素（系统缩放 125% / 150% 时自动换算）。
+const SCREEN_MARGIN_X: f64 = 40.0;
+const SCREEN_MARGIN_Y: f64 = 168.0;
+
+/// (屏幕宽, 屏幕高)、(窗口宽, 窗口高) 都是逻辑像素
+fn should_maximize(screen: (f64, f64), window: (f64, f64)) -> bool {
+    screen.0 < window.0 + SCREEN_MARGIN_X || screen.1 < window.1 + SCREEN_MARGIN_Y
+}
+
+/// 最大化之前先把窗口安排成一个“取消最大化后也完整落在屏幕里”的样子：大小缩到屏幕以内，横向贴着左边缘，纵向居中。
+/// 返回 ((x, y), (宽, 高))，都是逻辑像素
+fn placement_within_screen(screen: (f64, f64), window: (f64, f64)) -> ((f64, f64), (f64, f64)) {
+    let size = (
+        window.0.min(screen.0 - SCREEN_MARGIN_X).max(1.0),
+        window.1.min(screen.1 - SCREEN_MARGIN_Y).max(1.0),
+    );
+    let position = (0.0, ((screen.1 - size.1) / 2.0).max(0.0));
+    (position, size)
+}
+
+/// 启动时让主窗口适配屏幕。窗口先按配置建好但不显示（tauri.conf.json 里 visible=false），等这里安排完再显示，
+/// 免得先闪一下再跳位：
+///   - 默认大小放得下：居中显示；
+///   - 放不下（比如 1366×768 的笔记本）：先缩到屏幕以内、贴到屏幕左边缘，再最大化。
+/// 不能直接对“比屏幕还宽”的窗口调用最大化：它只改大小和纵向位置，横向偏移会原样留下（实测窗口左边被切掉 40 像素）。
+/// 用户之后照常可以拖拽缩放。
+fn fit_main_window(app: &tauri::App) {
+    let Some(win) = app.get_webview_window("main") else { return };
+    let want = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .map(|w| (w.width, w.height))
+        .unwrap_or((1360.0, 880.0));
+    let screen = win.current_monitor().ok().flatten().map(|monitor| {
+        let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+        (size.width, size.height)
+    });
+    match screen {
+        Some(screen) if should_maximize(screen, want) => {
+            let (position, size) = placement_within_screen(screen, want);
+            let _ = win.set_size(tauri::LogicalSize::new(size.0, size.1));
+            let _ = win.set_position(tauri::LogicalPosition::new(position.0, position.1));
+            let _ = win.maximize();
+        }
+        Some(_) => {
+            let _ = win.center();
+        }
+        // 读不到屏幕信息（极少见）：保持配置里的样子
+        None => {}
+    }
+    let _ = win.show();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_screens_maximize_and_big_ones_keep_the_default_window() {
+        let win = (1360.0, 880.0);
+        // 13 / 14 英寸笔记本（1470×956、1512×982）、1366×768：扣掉菜单栏和程序坞放不下
+        assert!(should_maximize((1470.0, 956.0), win));
+        assert!(should_maximize((1512.0, 982.0), win));
+        assert!(should_maximize((1366.0, 768.0), win));
+        // 16 英寸（1728×1117）、1080p、外接大屏：放得下，保持默认大小
+        assert!(!should_maximize((1728.0, 1117.0), win));
+        assert!(!should_maximize((1920.0, 1080.0), win));
+        assert!(!should_maximize((2560.0, 1440.0), win));
+    }
+
+    #[test]
+    fn decision_uses_logical_pixels_so_display_scaling_is_already_handled() {
+        // 同一块 2880×1800 的屏：缩放 200% 时逻辑尺寸是 1440×900（放不下），缩放 100% 时是 2880×1800（放得下）。
+        // 这里只管拿到的逻辑尺寸，换算由系统完成
+        let win = (1360.0, 880.0);
+        assert!(should_maximize((1440.0, 900.0), win));
+        assert!(!should_maximize((2880.0, 1800.0), win));
+    }
+
+    #[test]
+    fn before_maximizing_the_window_is_shrunk_to_fit_and_parked_on_the_left_edge() {
+        // 13 英寸 MacBook Air 调成“看起来像 1280×832”：默认的 1360×880 比屏幕还大
+        let ((x, y), (w, h)) = placement_within_screen((1280.0, 832.0), (1360.0, 880.0));
+        assert_eq!((x, w), (0.0, 1240.0), "横向不超过屏幕（扣掉左右留白），并且贴着左边缘");
+        assert_eq!((y, h), (84.0, 664.0), "纵向居中，上下都不压到菜单栏和程序坞");
+        // 更小的屏幕：仍然完整落在屏幕里
+        let ((x, y), (w, h)) = placement_within_screen((1024.0, 700.0), (1360.0, 880.0));
+        assert!(x >= 0.0 && x + w <= 1024.0 && y >= 0.0 && y + h <= 700.0, "({x}, {y}) {w}×{h}");
+    }
 
     #[test]
     fn close_is_only_blocked_after_the_frontend_registers() {

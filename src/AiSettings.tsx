@@ -3,6 +3,7 @@ import { prefsPrompt, type AiPrefs } from "./aiPrefs";
 import { AGENT_SYSTEM_PROMPT } from "./agent";
 import { buildAiManual } from "./aiManual";
 import { setVoiceGatewayToken } from "./voiceGateway";
+import { FORMULA_NAMES } from "./formulaList";
 
 interface Props {
   prefs: AiPrefs;
@@ -125,7 +126,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
                 onClick={() => onChange({ voiceSensitivity: k })}>{label}</button>
             ))}
           </div>
-          <span className="pref-note">高=轻声也收；低=过滤远处/环境声。对录音识别与实时网关生效，浏览器实时识别由系统处理。</span>
+          <span className="pref-note">高=轻声也收；低=过滤远处/环境声。对录音识别与实时对话生效。</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">语音网关令牌</span>
@@ -312,7 +313,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <pre>{fullPrompt}</pre>
         </details>
         <div className="pref-note">
-          手册一次性装入全部能力（工具、元数据/字典、{528} 个公式、功能索引、设置项），约 1 万 tokens（按字符数估算），占 1M 上下文的 1% 左右；内容稳定可命中前缀缓存。
+          手册一次性装入全部能力（工具、元数据/字典、{FORMULA_NAMES.length} 个公式、功能索引、设置项），约 1 万 tokens（按字符数估算），占 1M 上下文的 1% 左右；内容稳定可命中前缀缓存。
         </div>
         <div className="pref-note" style={{ marginTop: 6 }}>
           元数据：<code>src/meta.ts</code>（get_context/read_range 读取）；接口文档：<code>src/commands.ts</code>（手册自动生成）；

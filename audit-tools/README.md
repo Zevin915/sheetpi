@@ -109,6 +109,7 @@ audit-tools/
 │   ├── renamechart.ts         工作表改名后图表丢失
 │   ├── chart_xml.ts           打印新建图表的 chart XML
 │   ├── inspect.ts             应用保存路径核对（定义名/批注/表名/颜色/CSV 文件名）
+│   ├── verify_fixes.ts        修复验收的 Node 侧纯逻辑检查（verify_fixes.py 第一步调用；也可单独 `pnpm tsx` 运行）
 │   ├── pkgcheck.ts            生成“典型导出文件”供架构校验
 │   └── mk-office-fixtures.ts  生成交给 WPS / LibreOffice 检查的文件
 ├── schema/

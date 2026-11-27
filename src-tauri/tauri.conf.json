@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "简表",
+  "productName": "SheetX",
   "version": "0.1.0",
   "identifier": "com.hz.sheetx",
   "build": {
@@ -12,7 +12,8 @@
   "app": {
     "windows": [
       {
-        "title": "简表",
+        "title": "SheetX",
+        "visible": false,
         "width": 1360,
         "height": 880,
         "minWidth": 960,
