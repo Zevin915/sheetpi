@@ -564,7 +564,8 @@ try:
     })()""")
     check(bool(r["open"]), "设置弹窗可打开")
     check(r["tabs"] == ["功能显示", "外观", "通用", "智能", "快捷键"], f"设置选项卡: {r['tabs']}")
-    check(r["groups"] == ["文件", "数据处理", "界面"], f"功能页分组: {r['groups']}")
+    # 2026-11-27 功能显示从 27 个开关补到 54 个：分组从三个变成四个（格式栏单独一组，界面和顶栏合并成一组）
+    check(r["groups"] == ["文件", "数据处理", "格式栏", "界面与顶栏"], f"功能页分组: {r['groups']}")
     check(r["after"] == r["before"] - 1, f"取消勾选后按钮隐藏: {r['before']}→{r['after']}")
     check(r["restored"] == r["before"], f"恢复默认: {r['restored']}")
     check(r.get("iconVar") == "19px" and r.get("fbBtnHeight") == 34, f"图标大小跟随: {r.get('iconVar')}/{r.get('fbBtnHeight')}")
