@@ -142,6 +142,54 @@ export function classifyVoiceConfirm(text: string): VoiceConfirmVerdict {
   return affirmative.test(t) ? "confirm" : "unclear";
 }
 
+/**
+ * 语音选择判定（纯函数，便于测试）：AI 给了几个选项（ask_user），用户用嘴说选哪个。
+ * 返回选中的选项原文；判断不了返回 null。
+ *
+ * 真人会怎么说（2026-11-30 用户实测“一直等待我选择”之后补的）：
+ *   “第二个”“2”“选 2”“选第二个”“我要第二个”“第二个吧”“就选第一个”
+ *   “按资产大类”“按资产大类汇总”“检查空值”（说选项里的几个字）
+ * 判定顺序：序号 → 整句一致 → 最长公共子串（用户的话和某个选项有 ≥2 个连续相同的字就算命中，
+ * 多个选项都命中取公共部分最长的）。不靠猜哪些是虚词，对中文口语最稳。
+ */
+export function matchVoiceOption(text: string, options: string[]): string | null {
+  if (!options?.length) return null;
+  const t = String(text ?? "").trim().replace(/[。！!.？?，,、；;：:\s]/g, "");
+  if (!t) return null;
+  const cn: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  // ① 序号：允许前后带口语。开头：就 / 那 / 这 / 选 / 我要 / 要 / 我想 / 想要 / 挑 / 用 / 走 / 就选 / 就要（可叠加）；
+  //    结尾：个 / 项 / 条 / 号 / 种 / 吧 / 啊 / 呢 / 呀 / 就行 / 就可以 / 好了
+  const head = "^(?:(?:就|那|这|我|想|要|选|挑|用|走))*";   // 零个或多个口语字
+  const m = t.match(new RegExp(head + "(?:第)?(10|[1-9]|一|二|两|三|四|五|六|七|八|九|十)(?:个|项|条|号|种)?(?:吧|啊|呢|呀|哦|就行|就可以|就可以了|好了)?$"));
+  if (m) {
+    const n = cn[m[1]] ?? Number(m[1]);
+    if (n >= 1 && n <= options.length) return options[n - 1];
+  }
+  const norm = (s: string) => s.replace(/\s+/g, "");
+  // ② 整句一致
+  const tt = norm(t);
+  const exact = options.find((o) => norm(o) === tt);
+  if (exact) return exact;
+  // ③ 最长公共子串（连续相同的字）：≥2 字算命中；取最长
+  const lcs = (a: string, b: string): number => {
+    if (!a.length || !b.length) return 0;
+    let best = 0; const prev = new Array(b.length + 1).fill(0);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [0];
+      for (let j = 1; j <= b.length; j++) cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : 0;
+      for (let j = 1; j <= b.length; j++) if (cur[j] > best) best = cur[j];
+      prev.splice(0, prev.length, ...cur);
+    }
+    return best;
+  };
+  let bestIdx = -1, bestLen = 0;
+  options.forEach((o, i) => {
+    const l = lcs(tt, norm(o));
+    if (l > bestLen) { bestLen = l; bestIdx = i; }
+  });
+  return bestLen >= 2 ? options[bestIdx] : null;
+}
+
 export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格助手。你只能选择**任务**（task）或**提问**（ask_user），不能自己拼底层工具。
 规则：
 1. 先调 get_context/describe_sheet 看元数据（工作表、字段、选区）；字段直接传列名或字母，不需要读原始数据。

@@ -1,6 +1,6 @@
 // 语音助手纯函数测试：确认判定（classifyVoiceConfirm，审计 5.1）+ 自动对话最低限度过滤（isVoiceNoise，审计 5.7/O3）
 // 运行：pnpm tsx scripts/test-voice.ts
-import { classifyVoiceConfirm } from "../src/agent";
+import { classifyVoiceConfirm, matchVoiceOption } from "../src/agent";
 import { isVoiceNoise, collapseRepeat, matchWakeWord, parseWakeVariants } from "../src/voiceGateway";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "../src/voiceSpeech";
 import { readFileSync } from "node:fs";
@@ -21,6 +21,27 @@ assert(classifyVoiceConfirm("好像不对") === "cancel", "取消：好像不对
 assert(classifyVoiceConfirm("再想想，不好说") === "cancel", "取消：再想想，不好说 → cancel");
 assert(classifyVoiceConfirm("今天中午吃什么") === "unclear", "无法判断：无关句子 → unclear");
 assert(classifyVoiceConfirm("") === "unclear", "无法判断：空 → unclear");
+
+// ---- 语音选择判定（matchVoiceOption，2026-11-30 用户实测“一直等待我选择”）----
+// 真人不会一字不差念整句选项：序号前后带口语（选 / 我要 / 就 / 吧），或者说选项里的关键片段。
+// 之前只认“2”“第二个”“第2个”这种裸序号，其他说法被静默吞掉（busy 期间 send 直接 return），界面一直停在“等待确认”。
+{
+  const opts = ["在这张 aging_831 表里补充列（如合计、占比等），我先说明口径", "按资产大类/账龄段汇总算好金额，填到新汇总表", "我手上有数据，要粘贴/导入到这张表", "检查表里哪些格子是空的，补上空值"];
+  const pick = (i: number | null) => (i == null ? null : opts[i - 1]);
+  const say = (t: string, want: number | null, why: string) => assert(matchVoiceOption(t, opts) === pick(want), `语音选择：${JSON.stringify(t)} → ${want == null ? "判断不了" : "第 " + want + " 项"}（${why}）`);
+  say("2", 2, "裸数字"); say("第二个", 2, "中文序号"); say("选第二个", 2, "带“选”"); say("我要第二个", 2, "带“我要”");
+  say("第二个吧", 2, "带语气词"); say("就第二个", 2, "带“就”"); say("选2", 2, "选+数字"); say("第2个", 2, "第+数字+个");
+  say("就选第一个", 1, "就选+第一"); say("用第二个", 2, "用+序号"); say("走第四个", 4, "走+序号"); say("四", 4, "单个中文数字");
+  say("第四个", 4, "第四项"); say("第一个", 1, "第一项"); say("两", 2, "“两”= 第二");
+  say("按资产大类", 2, "选项关键片段"); say("按资产大类汇总", 2, "片段+虚词"); say("资产大类账龄段汇总", 2, "去掉斜杠的片段");
+  say("按资产大类/账龄段汇总算好金额，填到新汇总表", 2, "整句");
+  say("我手上有数据", 3, "第三项开头"); say("导入数据", 3, "第三项片段"); say("我手上有数据要导入", 3, "第三项片段拼接");
+  say("检查空值", 4, "第四项片段"); say("哪些格子是空的", 4, "第四项片段"); say("补上空值", 4, "第四项结尾");
+  say("补充列", 1, "第一项片段"); say("合计占比", 1, "第一项括号里的词"); say("说明口径", 1, "第一项结尾");
+  say("最后一个", null, "没有这个说法 → 判断不了"); say("取消", null, "取消不是选项"); say("等一下", null, "犹豫不是选项");
+  say("嗯", null, "语气词"); say("你好", null, "无关的话");
+  assert(matchVoiceOption("1", []) === null, "语音选择：没有选项时返回 null");
+}
 
 // ---- O3：自动对话最低限度过滤 ----
 // 空白 / 纯标点

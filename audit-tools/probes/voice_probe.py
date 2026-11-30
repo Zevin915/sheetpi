@@ -1528,6 +1528,83 @@ def _():
     """
 
 
+@probe("V9d_ask_voice_pick")
+def _():
+    """V9d：实时对话开着，AI 给出几个选项（ask_user）时用嘴选（2026-11-30 用户实测“一直等待我选择”之后补的）。
+    选项是真实场景的长句（用户截图里的四条）。真人不会念整句：说“选第二个”“我要第二个吧”“按资产大类”。
+    修之前：序号正则只认裸的“2 / 第二个”，其他说法匹配不上；选项卡没有 ref，handleHeard 看不到它，
+    这句话被当新消息 send → busy 期间静默 return → 界面一直停在“等待确认”，没有任何提示。
+    现在判断不了时给提示“没听清是哪一项”，不当新消息发出去。"""
+    return r"""
+    const out = {};
+    mark(); VC.quiet(); VC.asrQueue.length = 0; VC.chatScripts.length = 0;
+    const OPTS = ["在这张 aging_831 表里补充列（如合计、占比等），我先说明口径", "按资产大类/账龄段汇总算好金额，填到新汇总表", "我手上有数据，要粘贴/导入到这张表", "检查表里哪些格子是空的，补上空值"];
+    const answered = []; let round = 0; let wantAsk = true;
+    // 每一轮：第一次调用发选项；第二次调用收 tool 回执（ask_user 的回答是 tool result，不是 user 消息）
+    setMock(async (o) => {
+      const msgs = o.messages || [];
+      const toolMsg = [...msgs].reverse().find((m) => m.role === "tool");
+      if (toolMsg) { try { answered.push(JSON.parse(String(toolMsg.content ?? "")).chosen ?? String(toolMsg.content)); } catch { answered.push(String(toolMsg.content)); } }
+      if (wantAsk) {
+        wantAsk = false; round++;
+        return { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "a" + round, type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "要填哪张表、填什么内容呢？", options: OPTS }) } }] } }] };
+      }
+      return { choices: [{ message: { role: "assistant", content: "好的，已记录。" } }] };
+    });
+    const userTexts = [];   // 记录真的进了 user 消息的（判断不了的话不该出现在这里）
+    const origSend = window.__SHEETX__.agentMock;
+    await openVoice(); await sleep(1200);
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 25; i++) { await sleep(200); if (VC.gumLive > 0) break; }
+    out.listening = VC.gumLive === 1;
+    const askOnce = async (trigger) => {
+      wantAsk = true; userTexts.push(trigger);
+      await sendViaInput(trigger);
+      for (let i = 0; i < 45; i++) { await sleep(200); if ([...document.querySelectorAll(".voice-btn")].some((b) => /^1\. /.test(b.textContent))) break; }
+      await sleep(500);
+      return [...document.querySelectorAll(".voice-btn")].some((b) => /^1\. /.test(b.textContent));
+    };
+    let modelCalls = 0;
+    const sayPick = async (phrase) => {
+      const a0 = asrCalls().length;
+      VC.asrQueue.push(phrase);
+      await say(900); await waitAsr(a0 + 1);
+      for (let i = 0; i < 45; i++) { await sleep(200); const still = [...document.querySelectorAll(".voice-btn")].some((b) => /^1\. /.test(b.textContent)); if (!still) break; }
+      await sleep(500);
+    };
+    const optionButtons = () => [...document.querySelectorAll(".voice-btn")].filter((b) => /^\d+\. /.test(b.textContent)).length;
+    // ① 裸序号（原来就能过）
+    out.askShown1 = await askOnce("帮我处理这张表");
+    await sayPick("2");
+    out.pick_bare = { answered: answered[0] === OPTS[1], cleared: optionButtons() === 0 };
+    // ② 带“选”字（修之前被吞）
+    out.askShown2 = await askOnce("再来一次");
+    await sayPick("选第二个");
+    out.pick_xuan = { answered: answered[1] === OPTS[1], cleared: optionButtons() === 0 };
+    // ③ “我要第二个吧”
+    out.askShown3 = await askOnce("再来一次");
+    await sayPick("我要第二个吧");
+    out.pick_woyao = { answered: answered[2] === OPTS[1], cleared: optionButtons() === 0 };
+    // ④ 说选项里的几个字
+    out.askShown4 = await askOnce("再来一次");
+    await sayPick("按资产大类");
+    out.pick_phrase = { answered: answered[3] === OPTS[1], cleared: optionButtons() === 0 };
+    // ⑤ 判断不了的话：不当新消息发出去，给提示，选项卡还在
+    out.askShown5 = await askOnce("再来一次");
+    const before = answered.length;
+    await sayPick("随便聊聊");
+    out.pick_unclear = { notSent: answered.length === before && !userTexts.includes("随便聊聊"), stillWaiting: optionButtons() > 0, hint: /没听清是哪一项/.test(document.querySelector(".voice-panel")?.textContent || "") };
+    // 收尾：点第一项关掉
+    [...document.querySelectorAll(".voice-btn")].find((b) => /^1\. /.test(b.textContent))?.click(); await sleep(500);
+    out._answered = answered; out._userTexts = userTexts;
+    toolBtn("实时对话")?.click(); await sleep(600);
+    out.released = VC.gumLive === 0;
+    delete window.__SHEETX__.agentMock;
+    await closeVoice();
+    return out;
+    """
+
+
 @probe("V9c_realtime_stream")
 def _():
     """V9c：实时对话的按句先播与忙时插话（聊天回复用页面里的 SSE 流式剧本，不经真实接口）。

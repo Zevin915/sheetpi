@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
+import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, matchVoiceOption, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk, taskUndoable } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
@@ -301,6 +301,8 @@ export function AgentSidebar(props: Props) {
   const createdRef = useRef(Date.now());
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
+  // 选项卡（ask_user）挂着时的选项列表：handleHeard 要在 busy 期间也能看到它，state 闭包会旧
+  const askOptionsRef = useRef<string[] | null>(null);
   const askRef = useRef<((v: string) => void) | null>(null);
   const lastTaskRef = useRef<{ task: string; sheet?: string; range?: string } | null>(null);
   const seqRef = useRef(1);
@@ -714,6 +716,14 @@ export function AgentSidebar(props: Props) {
     // 有待确认的操作挂着时只放行确认 / 取消，其余不当指令发
     if (confirmRef.current) {
       if (classifyVoiceConfirm(text) === "unclear") return;
+    } else if (askOptionsRef.current) {
+      // AI 在等用户选一项（ask_user）：说序号或选项里的字都算选；判断不了就提示，不能当新消息发出去
+      // （2026-11-30 用户实测：说“选第二个”被静默吞掉，界面一直停在“等待确认”）
+      const opts = askOptionsRef.current;
+      const hit = matchVoiceOption(text, opts);
+      if (hit) { void answerAsk(hit); return; }
+      if (!isVoiceNoise(text, wakeWord)) setError(`没听清是哪一项：请说序号（1–${opts.length}）或选项里的几个字，也可以直接点。`);
+      return;
     } else if (isVoiceNoise(text, wakeWord)) return;
     if (mode === "realtime" && busyRef.current && !waitingRef.current) {
       // AI 还在写回复、或在跑工具（这时没有出声）：先让它停下（和点「停止」一样），停了再发这一句
@@ -973,6 +983,7 @@ export function AgentSidebar(props: Props) {
   function askUser(question: string, options: string[]): Promise<string> {
     return new Promise((resolve) => {
       askRef.current = resolve;
+      askOptionsRef.current = options;
       setPendingAsk({ question, options });
     });
   }
@@ -980,6 +991,7 @@ export function AgentSidebar(props: Props) {
   function answerAsk(v: string) {
     askRef.current?.(v);
     askRef.current = null;
+    askOptionsRef.current = null;
     setPendingAsk(null);
   }
 
@@ -1369,18 +1381,9 @@ export function AgentSidebar(props: Props) {
       return false;
     }
     if (pendingAsk) {
-      const opts = pendingAsk.options;
-      const cn: Record<string, number> = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
-      const m = t.match(/^(?:第)?(10|[1-9]|一|二|三|四|五|六|七|八|九|十)(?:个|项|条|号)?$/);
-      if (m) {
-        const n = cn[m[1]] ?? Number(m[1]);
-        if (n >= 1 && n <= opts.length) { void answerAsk(opts[n - 1]); return true; }
-      }
-      const hit = opts.find((o) => t === o || t.includes(o) || o.includes(t));
+      // 序号 / 整句 / 选项里的字都算（判定逻辑在 matchVoiceOption，有单测）
+      const hit = matchVoiceOption(text, pendingAsk.options);
       if (hit) { void answerAsk(hit); return true; }
-      const zt = t.replace(/\s+/g, "");
-      const hit2 = opts.find((o) => o.replace(/\s+/g, "").includes(zt));
-      if (hit2) { void answerAsk(hit2); return true; }
     }
     return false;
   }
@@ -1671,6 +1674,8 @@ export function AgentSidebar(props: Props) {
     imageRef.current = [];
     setPending(null);
     setPendingAsk(null);
+    askRef.current = null;
+    askOptionsRef.current = null;
     setCompactInfo(null);
     lastTaskRef.current = null;
     setError("");
