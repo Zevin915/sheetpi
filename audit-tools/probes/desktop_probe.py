@@ -553,6 +553,71 @@ SCENARIOS_JS = r"""
     return out;
   }
 
+
+  // ---------- D7 原生大数据窗口（桌面版独有：Rust + calamine，浏览器里跑不到） ----------
+  // 「原生」按钮走系统文件对话框，自动化点不了；这里直接调 Tauri 命令验 Rust 层（打开 / 分页 / SQL / 错误路径 / 换文件），
+  // 再用 React 状态注入的方式验 NativeDataModal 本身（见 D7b）。README 此前写的是“「原生」窗口本身还没有在桌面壳里逐项验证”。
+  const NATIVE_DIR = "/Users/hz/project/xlsx/sheetx/public/test-assets";
+  const tauri = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
+  async function scenarioD7() {
+    const out = {};
+    const t0 = Date.now();
+    try {
+      const open = await tauri("native_open", { path: `${NATIVE_DIR}/perf-50000x8.xlsx` });
+      out.opened = !!(open && open.info && Array.isArray(open.info.sheets));
+      out._openMs = Date.now() - t0;
+      out._info = open ? { sheets: open.info.sheets, elapsed_ms: open.info.elapsed_ms, headers: open.headers, firstRows: (open.rows || []).length, has_more: open.has_more } : null;
+      out.headersMatchRows = !!(open && Array.isArray(open.headers) && Array.isArray(open.rows) && open.rows.every((r) => r.length === open.headers.length));
+      out.firstPageIs200 = !!(open && open.rows && open.rows.length === 200);   // 原生窗口首页固定 200 行（PAGE 常量）
+      const sheet = open?.info?.sheets?.[0]?.name;
+      // 分页：第 2 页应该是第 101–200 行；和第 1 页不重复
+      const p2 = await tauri("native_page", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet, offset: 100, limit: 100 });
+      out.page2Is100 = !!(p2 && p2.rows && p2.rows.length === 100);
+      out.page2DiffersFromPage1 = !!(p2 && open && p2.rows && JSON.stringify(p2.rows[0]) !== JSON.stringify(open.rows[0]));
+      out._page2FirstRow = p2?.rows?.[0] ?? null;
+      // 最后一页：offset 超过总行数 → 空，不崩
+      const pEnd = await tauri("native_page", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet, offset: 4999950, limit: 100 });
+      out.beyondEndIsEmpty = !!(pEnd && Array.isArray(pEnd.rows) && pEnd.rows.length === 0);
+      // SQL：计数、聚合、筛选、排序、分页
+      const q1 = await tauri("native_xlsx_query", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet, sql: "SELECT COUNT(*) AS n FROM data", page: 0, pageSize: 100 });
+      out.sqlCount = !!(q1 && q1.rows && q1.rows[0] && Number(q1.rows[0][0]) === 50000);   // SQL 表含首行（表头行也是一行），5 万行文件 = 50000
+      out._sqlCountRow = q1?.rows?.[0] ?? null;
+      const q2 = await tauri("native_xlsx_query", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet, sql: "SELECT * FROM data ORDER BY 1 DESC LIMIT 5", page: 0, pageSize: 100 });
+      out.sqlOrderLimit = !!(q2 && q2.rows && q2.rows.length === 5);
+      out.sqlColumnsEchoed = Array.isArray(q2?.columns) && q2.columns.length > 0;
+      out._sqlColumns = q2?.columns ?? null;
+      const q3 = await tauri("native_xlsx_query", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet, sql: "SELECT * FROM data WHERE 1 = 0", page: 0, pageSize: 100 });
+      out.sqlEmptyResult = !!(q3 && Array.isArray(q3.rows) && q3.rows.length === 0);
+      // 错误路径：坏 SQL / 不存在的文件 / 不存在的表 —— 都应该是“一句人话的错”，不是 panic / 崩溃
+      const errs = {};
+      const tryErr = async (k, cmd, args) => { try { await tauri(cmd, args); errs[k] = null; } catch (e) { errs[k] = String(e && (e.message || e)).slice(0, 160); } };
+      await tryErr("badSql", "native_xlsx_query", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet, sql: "SELEC * FROM", page: 0, pageSize: 100 });
+      await tryErr("missingFile", "native_open", { path: `${NATIVE_DIR}/nope.xlsx` });
+      await tryErr("missingSheet", "native_page", { path: `${NATIVE_DIR}/perf-50000x8.xlsx`, sheet: "不存在的表", offset: 0, limit: 10 });
+      out._errors = errs;
+      const isHuman = (m) => !!m && !/panic|unwrap|RustBacktrace|stack backtrace|\bat .*\.rs:|internal error|Unknown error/i.test(m);
+      out.badSqlIsHumanError = isHuman(errs.badSql);
+      out.missingFileIsHumanError = isHuman(errs.missingFile);
+      out.missingSheetIsHumanError = isHuman(errs.missingSheet);
+      // 换文件：缓存按 path 区分，换一个文件要能正确打开且行列数不同
+      const open2 = await tauri("native_open", { path: `${NATIVE_DIR}/perf-100000x8.xlsx` });
+      out.secondFileOpens = !!(open2 && open2.info && open2.info.sheets);
+      out._secondFileInfo = open2 ? { rows: open2.info.sheets?.[0]?.rows, elapsed_ms: open2.info.elapsed_ms } : null;
+      out.cacheKeyedByPath = !!(open && open2 && (open2.info.sheets?.[0]?.rows !== open.info.sheets?.[0]?.rows));
+      // 100 万行（43 MB）：README 曾写“约 1.9 秒”（11-25 纯 Rust 基准）。2026-11-30 真实桌面壳里 invoke 全程实测 9.6 秒，
+      // 同机 cargo test --release 纯解析 3.3 秒。这里只做回归监测（≤ 15 秒），不是性能承诺。
+      const t1m = Date.now();
+      const open1m = await tauri("native_open", { path: `${NATIVE_DIR}/perf-1000000x8.xlsx` });
+      const ms1m = Date.now() - t1m;
+      out.millionRowsOpens = !!(open1m && open1m.info && open1m.info.sheets && open1m.info.sheets[0].rows >= 1000000);
+      out._millionMs = ms1m; out._millionElapsed = open1m?.info?.elapsed_ms; out._millionRows = open1m?.info?.sheets?.[0]?.rows;
+      out.millionRowsUnder15s = ms1m < 15000;
+      // 应用还活着（上面的错误没有把进程带走）
+      out.appAlive = !!window.__SHEETX__ && !!document.querySelector(".titlebar");
+    } catch (e) { out.error = String((e && e.stack) || e).slice(0, 400); }
+    return out;
+  }
+
   // ---------- 入口巡检（原 sweep.js 并入；“技能中心 / 页面”的打开判断改用真实容器选择器） ----------
   async function scenarioSweep() {
     const out = { steps: {} };
@@ -650,6 +715,7 @@ SCENARIOS_JS = r"""
       await runScenario("D4_打断", scenarioD4);
       await runScenario("D5_自动对话", scenarioD5);
       await runScenario("D6_关闭释放麦克风", scenarioD6);
+      await runScenario("D7_原生大数据", scenarioD7);
       await runScenario("入口巡检", scenarioSweep);
       DC.stopSampler();
       // 汇总：每个布尔值都是断言；_ 开头的键是原始数据
