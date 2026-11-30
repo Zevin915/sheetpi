@@ -1424,6 +1424,19 @@ body { background: var(--bg); }
 .chart-check.disabled { opacity: .5; }
 .chart-range-row .seg-btn { flex: 0 0 auto; padding: 4px 7px; }
 
+/* 矮窗口（最小 960×600 这类）：弹窗再占高一点，类型按钮和页签收紧，给下面的字段选择区多留高度。
+   2026-11-30 布局矩阵探针发现：600 高时左栏滚动区只剩 149px，分类轴 / 数值系列的字段第一眼只看得到一半。 */
+@media (max-height: 700px) {
+  .chart-modal-wide { height: min(660px, 94vh); }
+  .chart-kind-grid.compact { gap: 4px; margin: 4px 0 2px; }
+  .chart-kind-grid.compact .chart-kind-btn { height: 30px; }
+  .chart-kind-grid.compact .chart-kind-btn svg { height: 20px; }
+  .chart-grouping-row { margin: 0 0 4px; min-height: 28px; }
+  .chart-tabs { margin-top: 2px; }
+  .chart-tab { padding: 4px 8px; }
+  .chart-tab-panel { padding-top: 6px; }
+}
+
 .chart-config-left { display: flex; flex-direction: column; overflow: hidden; }
 .chart-fixed-data { flex: 0 0 auto; }
 .chart-scroll-body { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
