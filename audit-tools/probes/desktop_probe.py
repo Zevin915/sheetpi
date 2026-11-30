@@ -136,11 +136,15 @@ SCENARIOS_JS = r"""
   } catch (e) {}
 
   // 麦克风释放的判定全部挂在原型上，不依赖轨道实例上的覆盖。
-  // 原因（2026-11-30 定论）：WebKit 里 DOM 对象的 JS 包装可能是弱缓存的，中间被回收再重建后，
-  // 实例上挂的 t.stop 覆盖就没了 —— 产品调的是原型上真正的 stop，轨道确实 ended，
-  // 但实例计数没减、探针自己的抽水 AudioContext 没被关，看起来像“没释放”。
-  // 现在：每创建一路轨道就在 trackInfo 里登记（sid / ctx），原型 stop 里查表完成
-  // 计数、gumLive 减一、关掉对应的抽水 AudioContext；并记录调用时拿到的对象是不是同一个。
+  // 原因（2026-11-30 定论，读法 B：测量手法的产物，不是产品缺陷）：
+  //   旧判据给每个轨道实例挂 t.stop 覆盖来计数、关抽水 AudioContext；5 次里 3 次失败。失败样本里产品对两路流
+  //   各调了一次真正的 stop（原型计数 +1、轨道 readyState 变 ended）、关面板后不再有识别请求 —— 产品行为是对的，
+  //   漏的是探针自己的计数和 ctx.close()：WebKit 里 DOM 对象的 JS 包装可能是弱缓存的，中间被回收再重建后，
+  //   实例上的覆盖就没了。
+  // 现在：每创建一路轨道就在 trackInfo 里登记（sid / ctx），原型 stop 里查表完成计数、gumLive 减一、
+  // 关掉对应的抽水 AudioContext；并记录调用时拿到的对象是不是同一个（identitySame，只作解释不作判据）。
+  // 验证：改后连跑 16 次（10 + 6 次旁路对照）77 项 × 16 全过，D6 零失败；旧手法作旁路在当前环境下也不漏计，
+  // 说明漏计是环境偶发（窗口被挡 / 页面被判不可见时 WebKit 回收包装），和启动方式与当时桌面状态有关。
   DC.trackInfo = new Map();      // track -> { sid, ctx, created, stops, lastReadyAfterStop }
   DC.tracksCreated = 0; DC.tracksEnded = 0;
   DC.trackIdentity = [];         // 每次 stop：{ sid, same: this === 创建时登记的对象 }
@@ -686,9 +690,10 @@ def hid_idle_seconds() -> float:
 def screen_locked() -> str:
     """只读判断屏幕是否锁定（IOConsoleUsers[0].CGSSessionScreenIsLocked）。返回 "locked" / "unlocked" / 说明文字。
 
-    锁屏时仍然拒绝启动（退出码 3）：锁屏时窗口不可见，定时器被压慢、断言容易超时；
-    但注意 2026-11-30 的"注入完全没反应"并不是锁屏造成的（解锁后同样复现），
-    真正原因是 `open --env` 的环境变量到不了进程 —— 见 main() 里的启动方式说明。
+    锁屏下探针**能**跑（2026-11-30 实测整套 77 项全过），只是定时器偏慢（10 次 100ms 约 2.7 秒）、
+    断言偶发超时不好判读，所以 main() 默认在锁屏时拒绝启动，SHEETX_PROBE_IGNORE_LOCK=1 可越过。
+    历史：2026-11-30 上午一度以为"锁屏时页面进程不执行注入"，那是误判——真正原因是 `open --env`
+    的环境变量到不了进程（见 main() 里的启动方式说明）。
     """
     try:
         out = sh("ioreg -n Root -d1 -a").stdout
@@ -849,9 +854,11 @@ def main():
 
     idle = wait_user_idle()
     lock = screen_locked()
-    if lock == "locked":
-        print(f"屏幕处于锁定状态（{screen_locked_since()} 锁上；用户停手 {idle.get('idleS')} 秒）。"
-              "锁屏时窗口不可见、定时器被压慢，断言容易超时，桌面探针不在锁屏下跑。请等屏幕解锁后再跑。")
+    if lock == "locked" and not os.environ.get("SHEETX_PROBE_IGNORE_LOCK"):
+        # 锁屏下能跑（2026-11-30 实测：直接执行主程序启动，D1 的定时器检查 2.7 秒 < 3 秒阈值，整套 77 项全过）。
+        # 之所以默认不在锁屏下跑，只是因为断言的超时在锁屏下偏紧、偶发超时不好判读；要跑就设 SHEETX_PROBE_IGNORE_LOCK=1。
+        print(f"提示：屏幕处于锁定状态（{screen_locked_since()} 锁上）。锁屏下定时器偏慢、断言偶发超时不好判读，默认不跑；"
+              "确认要在锁屏下跑就设 SHEETX_PROBE_IGNORE_LOCK=1。")
         shutil.rmtree(data_dir, ignore_errors=True)
         sys.exit(3)
     print(f"用户停手：{idle}；屏幕：{lock}；测试包主程序修改时间：{mtime}")

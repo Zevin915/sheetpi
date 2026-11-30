@@ -315,7 +315,7 @@ SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/pr
 
 **Node 版本（2026-11-30）**：Node 测试套件和质量门要用 Homebrew 的 Node 26（`/opt/homebrew/bin/node`）。如果在 WorkBuddy 里跑，它自带的 Node 22.22.2 会排在 PATH 最前，`test-regress-markdown.tsx` 会在 worker 里报 `Unknown file extension ".tsx"`（tsx 4.23 + Node 22 的已知问题），连带验收 1.10 失败。跑法：`WBFREE="$(echo "$PATH" | tr ':' '\n' | grep -v 'workbuddy/binaries' | paste -sd: -)"; env -u NODE_OPTIONS PATH="$WBFREE" …`。另外 WorkBuddy 的批量删除保护会拦下 Vite 的 `--emptyOutDir`（超过 50 个文件），跑质量门前先把 `audit-tools/.work/dist-prod*` 改名挪开。
 
-**桌面探针的启动方式和时机（2026-11-30）**：探针直接执行测试包主程序并显式传环境变量（不抢焦点）。**不要用 `open --env`**——在本机这条路的 `--env` 到不了进程，测试入口读不到脚本就静默返回。探针不在锁屏下跑（窗口不可见、定时器被压慢，断言容易超时），启动前会检查，锁屏直接退出（退出码 3）；结果文件 60 秒内不出现就提前结束并说明原因。
+**桌面探针的启动方式和时机（2026-11-30）**：探针直接执行测试包主程序并显式传环境变量（不抢焦点）。**不要用 `open --env`**——在本机这条路的 `--env` 到不了进程，测试入口读不到脚本就静默返回。锁屏下也能跑（实测 77 项全过），只是定时器偏慢、断言偶发超时不好判读，默认在锁屏时退出（退出码 3），`SHEETX_PROBE_IGNORE_LOCK=1` 可越过；结果文件 60 秒内不出现就提前结束并说明原因。D6「关闭面板后释放麦克风」的判定全走 `MediaStreamTrack.prototype.stop`、按轨道查表（不依赖实例覆盖，原因见脚本内注释），连跑 16 次零失败。
 | 探针 | 验什么 | 怎么跑 |
 |---|---|---|
 | `companion_probe.py` | AI 伴随全链路：真实鼠标悬停 → 浮条 → 点建议 → 侧栏投递（假模型数请求）；单元格命中校准（滚动 / 非整像素滚动 / 改行高列宽 / 隐藏行列 / 冻结 / 缩放 80% 与 150%，对照 Univer 自己的命中链，缩放另加真实点击对照）；抑制条件、设置开关、冷却分档、页面内浮条、对比度、Esc、轮询不常驻 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_probe.py`；`PROBE_ONLY=01_图表,06_…` 只跑部分 |

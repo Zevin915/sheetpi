@@ -90,6 +90,7 @@ fn make_test_window(app: tauri::AppHandle) {
 /// 用 `open --env …` 启动时环境变量可能到不了进程（2026-11-30 在本机复现，原因没查明），`install()` 读不到
 /// 脚本就静默返回，什么都不会发生。可靠的做法是直接执行主程序并显式传环境变量；
 /// `audit-tools/probes/desktop_probe.py` 默认就这么做，并把 stderr 留档以便看到“读不到测试脚本”的提示。
+/// 锁屏下探针也能跑（实测整套通过），只是定时器偏慢、断言偶发超时不好判读。
 #[cfg(target_os = "macos")]
 fn disable_hidden_page_throttling(win: &tauri::WebviewWindow) {
     use objc2::msg_send;
