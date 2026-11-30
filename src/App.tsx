@@ -1169,31 +1169,41 @@ export default function App() {
     return snap;
   };
 
-  /** 每个标签上次离开时的滚动位置（像素，含所在工作表名）；切回来时恢复，未修改的文档也一样 */
-  const scrollPosRef = useRef<Map<string, { sheet: string; x: number; y: number }>>(new Map());
+  /** 每个标签上次离开时的滚动位置（像素，含所在工作表名）和选区；切回来时恢复，未修改的文档也一样。
+   *  选区：切换标签走快照重载，不记的话切回来光标总在 A1（2026-11-30 多标签探针发现；Excel 是保留的）。 */
+  const scrollPosRef = useRef<Map<string, { sheet: string; x: number; y: number; sel?: string | null }>>(new Map());
   const captureScrollPos = (key: string) => {
     try {
       const sheet = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
       const p = getViewportScroll(getAPI() as any);
       if (!sheet || !p) return;
-      scrollPosRef.current.set(key, { sheet: String(sheet.getSheetName?.() ?? ""), x: p.x, y: p.y });
+      let sel: string | null = null;
+      try { sel = sheet.getSelection?.()?.getActiveRange?.()?.getA1Notation?.() ?? null; } catch { sel = null; }
+      scrollPosRef.current.set(key, { sheet: String(sheet.getSheetName?.() ?? ""), x: p.x, y: p.y, sel });
     } catch { /* ignore */ }
   };
   const restoreScrollPos = (key: string) => {
     const p = scrollPosRef.current.get(key);
-    if (!p || (!p.x && !p.y)) return;
+    if (!p || (!p.x && !p.y && !p.sel)) return;
     const tryScroll = () => {
       try {
         const api = getAPI() as any;
         const wb = api.getActiveWorkbook?.();
         const sheet = wb?.getActiveSheet?.();
         if (!sheet || String(sheet.getSheetName?.() ?? "") !== p.sheet) return; // 活动工作表变了就不强求原位
-        const rm = api._injector?.get?.(IRenderManagerService);
-        const render = rm?.getRenderUnitById?.(wb.getId?.());
-        const vp = render?.scene?.getViewport?.("viewMain");
-        if (!vp?.scrollToViewportPos) return;
-        vp.scrollToViewportPos({ viewportScrollX: p.x, viewportScrollY: p.y });
-        forceUniverRepaint(api);
+        if (p.sel) {
+          try {
+            const r = sheet.getRange?.(p.sel);
+            if (r) sheet.setActiveRange?.(r);
+          } catch { /* 选区恢复失败不影响滚动 */ }
+        }
+        if (p.x || p.y) {
+          const rm = api._injector?.get?.(IRenderManagerService);
+          const render = rm?.getRenderUnitById?.(wb.getId?.());
+          const vp = render?.scene?.getViewport?.("viewMain");
+          if (vp?.scrollToViewportPos) vp.scrollToViewportPos({ viewportScrollX: p.x, viewportScrollY: p.y });
+          forceUniverRepaint(api);
+        }
       } catch { /* ignore */ }
     };
     // 等内核完成建表/布局、滚动条可用之后再恢复
