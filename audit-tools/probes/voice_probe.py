@@ -1,29 +1,36 @@
 #!/usr/bin/env python3
 """SheetX 语音助手运行验证探针（2026-11-25 起，独立于 e2e.py）。
 
-静音与隐私（默认模式，15 项）：
+静音与隐私（默认模式）：
     - 浏览器一律经 audit-tools/probes/harness.py 的 launch_chrome（--mute-audio）启动；
       叠加 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream，
       凡是走到 getUserMedia 的测试都不碰真实麦克风。
     - 页面加载前注入 VOICE_STUB：假麦克风流（可按脚本“说话”：VC.say / VC.quiet）、
-      AudioContext/节点连接记录层、fetch 拦截（/v1/tools/tts、/v1/tools/asr、/user/balance 返回
-      假数据并记录请求；识别结果按 VC.asrQueue 依次返回）、speechSynthesis 记录层（不真念）、
-      能扣住授权请求和网关连接的开关（VC.gumHoldOn / VC.wsHoldOn，V18 用）。
+      AudioContext/节点连接记录层、fetch 拦截（/v1/tools/tts、/v1/tools/asr、/user/balance、
+      /chat/completions 返回假数据并记录请求；识别结果按 VC.asrQueue 依次返回；聊天回复可按
+      VC.chatScripts 里的剧本回放 SSE 流式响应）、speechSynthesis 记录层（不真念）、
+      能扣住授权请求的开关（VC.gumHoldOn / VC.gumRelease，V18 用）、能让播报“停住”的开关
+      （VC.flags.holdAudio + VC.endAudio()，打断用例用）。
     - 还留着一份假的 SpeechRecognition 构造器，只用来断言“页面从头到尾没有构造过它”
       （各探针的 noBrowserRecognition）：2026-11-26 起识别全部走 DeepSeek。
     - 绝不调用真实 DeepSeek 接口：Key 用假 Key（sk-voice-probe-fake…）+ fetch 拦截。
-      8787 端口的 WebSocket 一律在页面里打桩，绝不触碰。
-    - 清单：V10_e2e8（端到端里的语音用例）、S1_plant_key（种假 Key）、V1 进出面板、V2 异常提示、
+    - 2026-11-30 起实时对话不再经本机语音网关（voice-gateway、令牌、8787 全部删除），
+      「实时」和「自动」一样走页面内监听（麦克风 → 断句 → DeepSeek 识别），只是多了三件事：
+      播报期间不闭麦、能量超阈值即打断（barge-in）、模型还在写就按句先播。
+      清单：V10_e2e8（端到端里的语音用例）、S1_plant_key（种假 Key）、V1 进出面板、V2 异常提示、
       V3/V3b 录音识别与 120 秒上限、V4 提示音上下文、V5 语音确认、V6 唤醒词、V7 自动对话、
-      V8 播报、V9 网关前端、V11 状态灯、V12 主题对比度、V18 等麦克风授权期间被取消。
+      V8 播报、V9/V9b/V9c 实时对话（启动 / 打断与防自听 / 按句先播与忙时插话）、V11 状态灯、
+      V12 主题对比度、V18 等麦克风授权期间被取消。
 
-真实链路模式（V13–V17、V19，会出声、会花额度）：
+真实链路模式（V13–V17、V19，会花额度；V14/V19 的浏览器带 --mute-audio，不外放声音）：
     VOICE_PROBE_REAL=1 python3 voice_probe.py            # 默认跑 V13–V17、V19
-    自写启动器：去掉 --mute-audio、不注入静音桩（不改 harness.py）；仍不碰真实麦克风——
-    输入是 DeepSeek 合成的话音（V15–V17）或页面内的合成流（V13）。
+    自写启动器：V13 不注入静音桩（其余用 LIVE_STUB 只记录不拦截）；一律不碰真实麦克风——
+    输入是 DeepSeek 合成的话音（经 Chrome 的假麦克风播放音频文件）。
     Key 读 audit-tools/.work/real-model.env 的 SHEETX_TEST_API_KEY（不打印、不写证据）。
-    V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”）、V14 合成→识别环回（经本机网关）、
-    V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别、V19 实时对话走真实网关进程（临时端口，不占 8787）。"""
+    V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”）、
+    V14 合成 → 识别环回（合成话音经假麦克风 → 实时对话 → 真实识别 → 文字进助手）、
+    V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别、
+    V19 实时对话连续听两句话（两句合成话音先后识别、先后发送）。"""
 import base64
 import inspect
 import json
@@ -39,7 +46,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import harness  # noqa: E402
-from harness import probe  # noqa: E402
+from harness import failed_flags, probe  # noqa: E402
 
 URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
 SHOT_DIR = Path(os.environ.get("VOICE_SHOT") or HERE.parent / "evidence" / "screenshots" / "voice")
@@ -72,12 +79,21 @@ VOICE_STUB = r"""
     fetchCalls: [], wsCreated: [], gumCalls: [], tracksStopped: 0,
     // 识别接口的桩按这个队列依次返回；空了用 flags.asrText
     asrQueue: [],
+    // 聊天请求的流式剧本（按句先播 / 忙时插话用例）：排进去的请求按 SSE 回放，记入 chatReqs
+    chatScripts: [], chatReqs: [],
+    // 媒体播放：audioPauseCalls 记 pause 调用；holdAudio 打开时 play 不自动结束，由探针 endAudio() 放行
+    audioPauseCalls: 0, heldAudio: null,
+    endAudio() {
+      const a = this.heldAudio; if (!a) return false;
+      this.heldAudio = null;
+      try { a.onended && a.onended(); a.dispatchEvent(new Event("ended")); } catch (e) {}
+      return true;
+    },
     // 假麦克风的输出控制：scripted=false 时是连续单音（录音识别的用例用）；VC.say() 会切到按脚本发声
     mic: { scripted: false, level: 0 }, gumLive: 0,
-    // 模拟“授权弹窗还挂着 / 网关迟迟连不上”：gumHoldOn / wsHoldOn 打开时把请求扣住，等探针放行
-    gumHoldOn: false, gumHeld: 0, gumPending: [], wsHoldOn: false, wsPending: [],
+    // 模拟“授权弹窗还挂着”：gumHoldOn 打开时把请求扣住，等探针 gumRelease() 放行
+    gumHoldOn: false, gumHeld: 0, gumPending: [],
     gumRelease(n = 1) { for (let i = 0; i < n && this.gumPending.length; i++) this.gumPending.shift().res(); },
-    wsRelease(n = 1) { for (let i = 0; i < n && this.wsPending.length; i++) this.wsPending.shift()(); },
     flags: (() => { try { return JSON.parse(localStorage.getItem("__vc_flags") || "{}"); } catch (e) { return {}; } })(),
     snap() { return { ac: this.acCreated.length, acClosed: this.acClosed.length, osc: this.oscCreated,
       sr: this.srInstances.length, speak: this.speakCalls.length, synthCancel: this.synthCancel,
@@ -184,14 +200,18 @@ VOICE_STUB = r"""
     }
   } catch (e) {}
 
-  // ---- 媒体播放：harness 已把 play 换成 resolve；补一发 onended 让 TTS 路径能走完 ----
+  // ---- 媒体播放：harness 已把 play 换成 resolve；默认补一发 onended 让 TTS 路径能走完。
+  //      flags.holdAudio 打开时 play 不自动结束（播报“停住”，打断用例用），探针用 VC.endAudio() 放行 ----
   try {
     const op = HTMLMediaElement.prototype.play;
+    const opPause = HTMLMediaElement.prototype.pause;
     HTMLMediaElement.prototype.play = function () {
       const p = Promise.resolve(op.call(this));
-      p.then(() => setTimeout(() => { try { this.onended && this.onended(); this.dispatchEvent(new Event("ended")); } catch (e) {} }, 40));
+      if (VC.flags.holdAudio) { VC.heldAudio = this; return p; }
+      p.then(() => setTimeout(() => { if (VC.heldAudio === this) return; try { this.onended && this.onended(); this.dispatchEvent(new Event("ended")); } catch (e) {} }, 40));
       return p;
     };
+    HTMLMediaElement.prototype.pause = function () { VC.audioPauseCalls++; if (VC.heldAudio === this) VC.heldAudio = null; return opPause.call(this); };
   } catch (e) {}
 
   // ---- fetch 拦截：只动 api.deepseek.com；假数据；记录请求（不记完整 Key）----
@@ -242,49 +262,66 @@ VOICE_STUB = r"""
     }
     if (url.includes("api.deepseek.com")) {
       VC.fetchCalls.push(entry); entry.status = 200; entry.chat = url.includes("/chat/completions");
+      try { entry.chatBody = JSON.parse(init && init.body || "null"); } catch (e) {}
+      // VC.chatScripts 里排着流式剧本时按 SSE 回放（按句先播 / 忙时插话的用例）：
+      // 结构照真实接口（chat.completion.chunk 数据块），abort 时记录并停止放数据
+      const script = (VC.chatScripts || []).shift();
+      if (script && script.stream) {
+        entry.stream = true; VC.chatReqs.push(entry);
+        const lines = [];
+        const chunk = (delta, finish) => lines.push("data: " + JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: (entry.chatBody && entry.chatBody.model) || "deepseek-flash", choices: [{ index: 0, delta, finish_reason: finish ?? null }] }));
+        chunk({ role: "assistant", content: "" });
+        for (const piece of script.pieces) chunk({ content: piece });
+        chunk({}, "stop");
+        lines.push("data: [DONE]");
+        const gap = script.gapMs ?? 300;
+        const timers = [];
+        const stopTimers = () => { for (const t of timers.splice(0)) clearTimeout(t); };
+        let ctrl = null;
+        const stream = new ReadableStream({
+          start(c) {
+            ctrl = c;
+            const enc = new TextEncoder();
+            lines.forEach((l, i) => timers.push(setTimeout(() => { try { c.enqueue(enc.encode(l + "\n\n")); } catch (e) {} }, i * gap)));
+            timers.push(setTimeout(() => { entry.doneAt = Date.now(); try { c.close(); } catch (e) {} }, lines.length * gap + 30));
+          },
+          cancel() { entry.cancelled = true; stopTimers(); },
+        });
+        if (init && init.signal) {
+          // 模拟网络语义：请求被中止时响应体跟着出错（自己拼的 ReadableStream 不会自动这样）
+          const abortBody = () => { entry.aborted = true; entry.abortedAt = Date.now(); stopTimers(); try { ctrl && ctrl.error(new DOMException("The user aborted a request.", "AbortError")); } catch (e) {} };
+          if (init.signal.aborted) abortBody();
+          else init.signal.addEventListener("abort", abortBody, { once: true });
+        }
+        return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
       // flags.chatJson：让“列出唤醒词同音写法”这类小请求按脚本返回（给一个 JS 数组或字符串）
       const content = VC.flags.chatJson != null ? (typeof VC.flags.chatJson === "string" ? VC.flags.chatJson : JSON.stringify(VC.flags.chatJson))
         : "（拦截到未预期的 DeepSeek 请求）";
-      try { entry.chatBody = JSON.parse(init && init.body || "null"); } catch (e) {}
       return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }),
         { status: 200, headers: { "Content-Type": "application/json" } });
     }
     return realFetch(input, init);
   };
 
-  // ---- WebSocket：8787 一律打桩（绝不触碰真实 8787）；其它 URL（Vite HMR）走真构造器 ----
+  // ---- WebSocket：实时对话（2026-11-30 起）不再有任何连接。仍然包一层记录：
+  //      页面只要新建 WebSocket 就记下 URL（断言用）；dev server 的 HMR 走真构造器；
+  //      万一回归出 8787 之类的连接，一律打桩自灭，绝不外连 ----
   const RealWS = window.WebSocket;
   class FakeWS {
     constructor(url) {
-      this.url = String(url); this.readyState = 0; this.sent = []; this.binary = 0; this.closedByClient = 0;
-      this.onopen = null; this.onmessage = null; this.onerror = null; this.onclose = null;
-      VC.wsCreated.push(this);
-      const open = () => {
-        if (this.readyState !== 0) return;   // 等待期间已经被关掉了
-        if (VC.flags.wsFail) { this.readyState = 3; try { this.onerror && this.onerror(new Event("error")); } catch (e) {} return; }
-        this.readyState = 1; try { this.onopen && this.onopen({}); } catch (e) {}
-      };
-      // 模拟网关迟迟连不上：等探针放行（VC.wsRelease()）
-      if (VC.wsHoldOn) VC.wsPending.push(open); else setTimeout(open, 60);
+      this.url = String(url); this.readyState = 3;
+      setTimeout(() => { try { this.onerror && this.onerror(new Event("error")); this.onclose && this.onclose({}); } catch (e) {} }, 0);
     }
-    send(d) {
-      if (typeof d === "string") { try { this.sent.push(JSON.parse(d)); } catch (e) { this.sent.push(String(d)); } }
-      else this.binary++;
-    }
-    close() {
-      // 与真实的 WebSocket 一致：还在连接时就关，先触发 onerror 再触发 onclose
-      const wasConnecting = this.readyState === 0;
-      this.closedByClient++; this.readyState = 3;
-      if (wasConnecting) { try { this.onerror && this.onerror(new Event("error")); } catch (e) {} }
-      try { this.onclose && this.onclose({}); } catch (e) {}
-    }
+    send() {} close() {}
   }
   window.WebSocket = function (url, protos) {
     const u = String(url);
-    if (u.includes("127.0.0.1:8787")) return new FakeWS(u);
+    if (u.includes(":8787")) { const f = new FakeWS(u); VC.wsCreated.push(f); return f; }
+    VC.wsCreated.push({ url: u, hmr: true });     // 只记录（Vite HMR 等），不拦
     return new RealWS(u, protos);
   };
-  window.WebSocket.OPEN = 1;
+  window.WebSocket.OPEN = 1; window.WebSocket.CONNECTING = 0; window.WebSocket.CLOSING = 2; window.WebSocket.CLOSED = 3;
 
   // ---- getUserMedia 拦截 ----
   try {
@@ -390,7 +427,6 @@ const openVoice = async () => {
 };
 const closeVoice = async () => { q(".voice-head-actions .voice-icon-btn:last-child")?.click(); await sleep(400); return !q(".voice-panel"); };
 const toolBtn = (label) => qa(".voice-tools .voice-tool").find((b) => b.getAttribute("aria-label") === label);
-const latestSR = () => VC.srInstances[VC.srInstances.length - 1];
 // 页面内监听（DeepSeek 识别）相关：识别接口被调用的记录 / 往假麦克风里说一声 / 等到第 n 次识别
 const asrCalls = () => VC.fetchCalls.filter((c) => (c.url || "").includes("/v1/tools/asr"));
 const asrTexts = () => asrCalls().map((c) => c.reply);
@@ -419,10 +455,13 @@ const spyListener = async () => {
 const pauseLogSince = (t0) => (VC.pauseLog || []).filter((e) => e.t >= t0).map((e) => e.started ? `启动#${e.started}` : e.stopped != null ? `停止#${e.stopped}` : (e.p ? "暂停" : "恢复"));
 // 第 n 次识别送去的音频时长（秒）：WAV 44 字节头 + 16k 单声道 16 位
 const asrSeconds = (n) => { const sz = asrCalls()[n]?.form?.file?.size; return typeof sz === "number" ? Math.round((sz - 44) / 32000 * 100) / 100 : null; };
-const fireResult = (rec, text, final = true) => rec && rec.onresult && rec.onresult({
-  resultIndex: 0, length: 1,
-  results: { 0: { 0: { transcript: text }, isFinal: final, length: 1 }, length: 1 },
-});
+// 实时对话相关：合成请求 / 流式聊天请求 / 非 HMR 的 WebSocket（网关移除后应为 0）/ 状态灯
+const ttsCalls = () => VC.fetchCalls.filter((c) => (c.url || "").includes("/v1/tools/tts"));
+const chatReqs = () => VC.chatReqs || [];
+const voiceWs = () => VC.wsCreated.filter((w) => !w.hmr);
+const dotCls = () => q(".voice-dot")?.className ?? "";
+const dotIs = (s) => dotCls().includes(s);
+const waitDot = async (cls, want = true, tries = 50) => { for (let i = 0; i < tries; i++) { if (dotIs(cls) === want) return true; await sleep(150); } return dotIs(cls) === want; };
 const setMock = (fn) => { window.__SHEETX__.agentMock = fn; };
 const clearMock = () => { delete window.__SHEETX__.agentMock; };
 const tipsText = () => qa(".voice-tip").map((t) => t.textContent.trim()).join(" | ");
@@ -544,7 +583,7 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     only = [x for x in os.environ.get("PROBE_ONLY", "").split(",") if x] or args
     if REAL and not only:
-        only = ["V13_real_playback", "V14_tts_asr_loop", "V15_auto_real_asr", "V16_wake_real_asr", "V17_mic_real_asr", "V19_realtime_real_gateway"]   # 真实模式默认只跑真实链路探针
+        only = ["V13_real_playback", "V14_realtime_loop", "V15_auto_real_asr", "V16_wake_real_asr", "V17_mic_real_asr", "V19_realtime_two_phrases"]   # 真实模式默认只跑真实链路探针
     if not REAL and not only:
         only = [n for n in PROBES if not n.startswith(("V13", "V14", "V15", "V16", "V17", "V19"))]   # 静音模式不碰真实链路
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -582,6 +621,11 @@ def main():
         suffix = ".real.json" if REAL else ".json"
         (RESULTS_DIR / f"results{suffix}").write_text(json.dumps(results, ensure_ascii=False, indent=1))
         print(f"结果已保存：{RESULTS_DIR / f'results{suffix}'}")
+        bad, total = failed_flags(results)
+        print(f"\n===== {'真实链路' if REAL else '静音套件'}：{total} 项断言通过，{len(bad)} 项失败 =====")
+        for b in bad:
+            print("  ✗", b)
+        sys.exit(1 if bad else 0)
 
 
 # ---------------------------------------------------------------------------
@@ -735,7 +779,6 @@ def _(send, ev):
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const buf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, ck, new TextEncoder().encode("sk-voice-probe-fake-000000000000"));
       localStorage.setItem("sheetx.agent.key.v1", JSON.stringify({ v: 1, iv: b64(iv), data: b64(new Uint8Array(buf)), savedAt: Date.now() }));
-      localStorage.setItem("sheetx.voice.token", "test-token-123");
       return true;
     """))
     reload_and_wait(send, ev)
@@ -749,8 +792,9 @@ def _(send, ev):
 
 @probe("V1_panel_enter_exit")
 def _():
-    """V1（审计 5.2 相关）：进/出语音面板。进入不占麦克风（自动对话默认关）；
-    关闭面板后识别实例停、AudioContext 关、网关 WS 关、轨道停。"""
+    """V1（审计 5.2 相关）：进/出语音面板。进入不占麦克风（自动对话默认关、实时不开）；
+    实时对话不再有网关连接，开 / 关只是一路页面内监听的起停；自动与实时互斥；
+    关闭面板后监听停、AudioContext 关、轨道停。"""
     return r"""
     const out = {};
     mark();
@@ -766,23 +810,35 @@ def _():
       statusText: q(".voice-status span:nth-child(2)")?.textContent?.trim(),
     };
     out.onEnter = { srCreated: snap().sr - m0.sr, gumCalled: snap().gum - m0.gum,
-      autoBtnOn: toolBtn("自动对话")?.classList.contains("on") ?? false,
+      // 进入面板时「自动」默认关（与本探针头部注释一致；2026-11-30 前这个字段叫 autoBtnOn，
+      // 期望值写反了：断言“开着”但实际一直验证的是默认关，历次结果里都是 false）
+      autoBtnOff: toolBtn("自动对话")?.classList.contains("on") === false,
       noBrowserRecognition: VC.srInstances.length === 0 };
-    // 打开实时对话（假 WS + 假流）
+    // 打开实时对话（2026-11-30 起不再有网关：不建任何连接，只是一路页面内监听）
+    VC.quiet();
+    const ws0 = VC.wsCreated.length;
     toolBtn("实时对话")?.click();
     for (let i = 0; i < 25; i++) { await sleep(200); if (toolBtn("实时对话")?.classList.contains("on")) break; }
     out.realtimeOn = toolBtn("实时对话")?.classList.contains("on") ?? false;
     await sleep(900);
-    const ws = VC.wsCreated[VC.wsCreated.length - 1];
-    out.wsUrl = ws?.url;
-    out.wsUrlHasToken = (ws?.url ?? "").includes("token=") && (ws?.url ?? "").includes("test-token-123");
-    out.configMsg = ws?.sent?.find((s) => s.type === "config") ?? null;
-    out.wsBinaryFlowing = (ws?.binary ?? 0) > 0;
-    // 同时打开自动对话（页面内监听 + DeepSeek 识别），再关闭面板 → unmount 清理
+    out.realtime = { oneMic: VC.gumLive === 1, noNewWs: VC.wsCreated.length === ws0, noVoiceWs: voiceWs().length === 0 };
+    // 再点一下 = 关闭：麦克风放掉
+    const tr0 = VC.tracksStopped;
+    toolBtn("实时对话")?.click(); await sleep(600);
+    out.realtimeOff = { off: !(toolBtn("实时对话")?.classList.contains("on") ?? true),
+      micReleased: VC.gumLive === 0, tracksEnded: VC.tracksStopped > tr0 };
+    // 再开一次实时，然后打开自动对话（互斥，同一时刻只有一路监听），再关闭面板 → unmount 清理
     VC.quiet();
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 25; i++) { await sleep(200); if (toolBtn("实时对话")?.classList.contains("on")) break; }
+    const gum1 = VC.gumCalls.length;
     toolBtn("自动对话")?.click();
-    for (let i = 0; i < 25; i++) { await sleep(150); if (toolBtn("自动对话")?.classList.contains("on") && VC.gumLive >= 2) break; }
-    out.autoOpenedBeforeClose = VC.gumLive >= 2;
+    for (let i = 0; i < 25; i++) { await sleep(150); if (toolBtn("自动对话")?.classList.contains("on") && VC.gumLive >= 1) break; }
+    await sleep(700);
+    out.autoTakesOver = { autoOn: toolBtn("自动对话")?.classList.contains("on") ?? false,
+      oneStream: VC.gumLive === 1, newGumCalls: VC.gumCalls.length - gum1,
+      // 实时被自动取代后按钮要复位（2026-11-30 修复前这里只会亮着不灭，只是观察值不作断言）
+      realtimeBtnReset: (toolBtn("实时对话")?.classList.contains("on") ?? true) === false };
     const srCount = snap().sr;
     const acFrom = VC.acCreated.length;
     out.closed = await closeVoice();
@@ -792,7 +848,6 @@ def _():
       srStopped: VC.srInstances.slice(srCount).every((r) => r.stopCount >= 1 || r.abortCount >= 1),
       allMicReleased: VC.gumLive === 0,
       acClosed: VC.acCreated.slice(acFrom).every((c) => c.__vc && VC.acClosed.includes(c.__vc.id)),
-      wsClosed: ws ? ws.closedByClient >= 1 : null,
       tracksEnded: VC.tracksStopped >= 1,
     };
     return out;
@@ -859,7 +914,7 @@ def _():
     await sleep(800);
     const graphs = VC.acCreated.map((c) => c.__vc).filter((v) => v.conns.some((c) => c.src === "MediaStreamAudioSourceNode"));
     const graph = graphs.length ? graphs[graphs.length - 1].conns : [];
-    out.graph = graph;
+    out._graph = graph;      // 原始连接记录（下划线开头：不计断言；里面的 toDestination 是数据不是断言）
     out.gainZeroSink = graph.some((c) => c.src === "ScriptProcessorNode" && c.dest === "GainNode" && c.gain === 0);
     out.sinkToDestination = graph.some((c) => c.src === "GainNode" && c.toDestination);
     out.noDirectSpeaker = !graph.some((c) => c.src === "ScriptProcessorNode" && c.toDestination);
@@ -1055,16 +1110,27 @@ def _(send, ev):
       await sleep(400);
       const w = storedVariants();
       out.variantsSaved = !!w && w.word === "呱呱" && w.list.includes("卦") && !w.list.includes("呱呱");
-      out.variants = w?.list ?? null;
-      out.cases = {};
-      out.cases.noWake = await utter("今天天气不错适合出去走走");
-      out.cases.standard = await utter("呱呱，帮我冻结表头");
+      out._variants = w?.list ?? null;
+      // 每个用例的原始结果放 _cases（下划线开头不计断言——sent=false 本来就是 noWake / onlyWakeWord 的预期），
+      // 断言在下面单独列
+      out._cases = {};
+      out._cases.noWake = await utter("今天天气不错适合出去走走");
+      out._cases.standard = await utter("呱呱，帮我冻结表头");
       // 识别把唤醒词写错的三种情况（真实识别实测遇到过）
-      out.cases.homophoneCollapsed = await utter("卦描述统计当前表");
-      out.cases.collapsed = await utter("呱描述统计当前表");
-      out.cases.particle = await utter("呱呱啊！描述统计当前表");
-      out.cases.homophone = await utter("瓜瓜，帮我冻结表头");
-      out.cases.onlyWakeWord = await utter("呱呱");
+      out._cases.homophoneCollapsed = await utter("卦描述统计当前表");
+      out._cases.collapsed = await utter("呱描述统计当前表");
+      out._cases.particle = await utter("呱呱啊！描述统计当前表");
+      out._cases.homophone = await utter("瓜瓜，帮我冻结表头");
+      out._cases.onlyWakeWord = await utter("呱呱");
+      out.filtering = {
+        noWakeNotSent: out._cases.noWake.heard === true && out._cases.noWake.sent === false,
+        standardSent: out._cases.standard.heard === true && out._cases.standard.sent === true,
+        homophoneCollapsedSent: out._cases.homophoneCollapsed.heard === true && out._cases.homophoneCollapsed.sent === true,
+        collapsedSent: out._cases.collapsed.heard === true && out._cases.collapsed.sent === true,
+        particleSent: out._cases.particle.heard === true && out._cases.particle.sent === true,
+        homophoneSent: out._cases.homophone.heard === true && out._cases.homophone.sent === true,
+        onlyWakeWordNotSent: out._cases.onlyWakeWord.heard === true && out._cases.onlyWakeWord.sent === false,
+      };
       out.continuesListening = { asrTotal: asrCalls().length, stillOneStream: VC.gumLive === 1 && VC.gumCalls.length - g0 === 1 };
       out.timeline = [
         ...(VC.pauseLog || []).map((e) => ({ t: e.t - T0, ev: e.mockCall ? `模型被调用#${e.mockCall}` : e.started ? `启动#${e.started}` : e.stopped != null ? `停止#${e.stopped}` : (e.p ? "暂停" : "恢复") })),
@@ -1117,10 +1183,16 @@ def _(send, ev):
       for (let i = 0; i < 25; i++) { await sleep(150); if (VC.gumLive > 0) break; }
       for (let i = 0; i < 30; i++) { if (storedVariants()?.word === "哇哇") break; await sleep(200); }
       await sleep(400);
-      out.variants = storedVariants();
-      out.oldWord = await utter("呱呱，帮我冻结表头");
-      out.newWord = await utter("哇哇，帮我冻结表头");
-      out.newWordHomophone = await utter("娃娃，帮我冻结表头");
+      out._variants2 = storedVariants();
+      out._cases2 = {};
+      out._cases2.oldWord = await utter("呱呱，帮我冻结表头");
+      out._cases2.newWord = await utter("哇哇，帮我冻结表头");
+      out._cases2.newWordHomophone = await utter("娃娃，帮我冻结表头");
+      out.wordSwitch = {
+        oldWordNotSent: out._cases2.oldWord.heard === true && out._cases2.oldWord.sent === false,
+        newWordSent: out._cases2.newWord.heard === true && out._cases2.newWord.sent === true,
+        newWordHomophoneSent: out._cases2.newWordHomophone.heard === true && out._cases2.newWordHomophone.sent === true,
+      };
       const prefs = JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1") || "{}");
       prefs.wakeWord = "呱呱";
       delete prefs.wakeVariants;
@@ -1252,7 +1324,6 @@ def _():
     return r"""
     const out = {};
     mark();
-    const ttsCalls = () => VC.fetchCalls.filter((c) => (c.url || "").includes("/v1/tools/tts"));
     const tts0 = ttsCalls().length;      // 之前的探针在同一个页面里也触发过 TTS：全部用增量窗口
     const speak0 = VC.speakCalls.length;
     let mn = 0;
@@ -1263,7 +1334,8 @@ def _():
     await openVoice();
     await sleep(2000);
     const entry = ttsCalls()[tts0] ?? null;
-    out.entry = { body: entry?.body ?? null, voiceOk: entry?.body?.voice_id === "tide",
+    out._entryBody = entry?.body ?? null;      // 原始请求体（下划线开头：不计断言）
+    out.entry = { voiceOk: entry?.body?.voice_id === "tide",
       textOk: entry?.body?.text === "我在，请说。", formatOk: entry?.body?.format === "wav",
       filterMarkdownOk: entry?.body?.filter_markdown === true };
     out.noHistorySpeak = ttsCalls().length === tts0 + 1 && VC.speakCalls.length === speak0;
@@ -1272,8 +1344,8 @@ def _():
     for (let i = 0; i < 70; i++) { await sleep(250); if (ttsCalls().length >= tts0 + 2) break; }
     const replyCall = ttsCalls()[tts0 + 1] ?? null;
     const sumText = replyCall?.body?.text ?? "";
-    out.summary = { len: sumText.length, firstTwoOnly: sumText.includes("第二句") && !sumText.includes("第三句"),
-      lenOk: sumText.length <= 121, text: sumText.slice(0, 80) };
+    out.summary = { firstTwoOnly: sumText.includes("第二句") && !sumText.includes("第三句"),
+      lenOk: sumText.length <= 121, _len: sumText.length, _text: sumText.slice(0, 80) };
     // 失败回退（本条回复文本与上一条不同，不会被“同文本不重复播报”跳过）
     VC.flags.ttsFail = true;
     await sendViaInput("再来一条");
@@ -1308,87 +1380,257 @@ def _():
     """
 
 
-@probe("V9_gateway_fe")
+@probe("V9_realtime_basics")
 def _():
-    """V9 前端：网关未启动 → 4 秒内给启动命令提示；假 WS → config 含明文 Key（审计 5.4 现状）、
-    PCM 上传、{type:"asr"} 进助手流程、TTS 期间暂停上传、关闭即断。服务端行为在 test-server.mjs / V14。"""
+    """V9：实时对话的基本盘（2026-11-30 起不再经本机网关，与「自动」同样走页面内监听）。
+    启动不需要令牌、不创建任何 WebSocket；getUserMedia 只调一次且带回声消除 / 噪声抑制；
+    空闲时说话 → 识别 → 发送 → 回复播报；识别进行中监听暂停、其余时间持续聆听；
+    关闭后麦克风释放、之后说话不再送识别。"""
     return r"""
     const out = {};
-    mark();
-    const speak0 = VC.speakCalls.length;   // 增量窗口：之前的探针可能已产生过系统播报记录
-    const ws0 = VC.wsCreated.length;
-    const gum0 = VC.gumCalls.length;
-    let mn = 0;
-    setMock(async () => { mn += 1; return { choices: [{ message: { role: "assistant", content: `网关指令已执行-${mn}` } }] }; });
-    VC.flags.amplitude = 0.3;
+    mark(); VC.quiet(); VC.asrQueue.length = 0;
+    await spyListener();
+    const T0 = Date.now();
+    const sent = [];
+    setMock(async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
+      sent.push(String(typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "")).slice(0, 40));
+      return { choices: [{ message: { role: "assistant", content: "好的，已执行" + sent.length + "。" } }] }; });
     await openVoice();
     await sleep(1700);
-    // ⓪ O1：没配令牌 → 不占麦克风、不发 Key，直接提示去哪填
-    try { localStorage.removeItem("sheetx.voice.token"); } catch (e) {}
-    toolBtn("实时对话")?.click(); await sleep(700);
-    const noTokTip = tipsText();
-    out.noTokenGate = {
-      tipOk: noTokTip.includes("语音网关令牌"),
-      tip: noTokTip.slice(0, 190),
-      noMicGrabbed: VC.gumCalls.length === gum0,
-      noWs: VC.wsCreated.length === ws0,
-      notStuck: !(toolBtn("实时对话")?.classList.contains("on") ?? true),
-    };
-    localStorage.setItem("sheetx.voice.token", "test-token-123");
-    await sleep(300);
-    // ① 网关没启动
-    VC.flags.wsFail = true;
-    const t0 = Date.now();
-    toolBtn("实时对话")?.click();
-    let errTip = "";
-    for (let i = 0; i < 45; i++) { await sleep(250); errTip = tipsText(); if (errTip.includes("网关") && errTip.includes("server.mjs")) break; }
-    out.noGateway = { waitedMs: Date.now() - t0, tip: errTip.slice(0, 150),
-      tipOk: errTip.includes("node voice-gateway/server.mjs"),
-      notStuck: !(toolBtn("实时对话")?.classList.contains("on") ?? true) };
-    VC.flags.wsFail = false;
-    await sleep(400);
-    // ② 带令牌 + 假 WS 通
+    const g0 = VC.gumCalls.length, ws0 = VC.wsCreated.length;
+    // ① 启动：按钮亮、要一路麦克风（constraints 带回声消除 / 噪声抑制）、不建任何连接
     toolBtn("实时对话")?.click();
     for (let i = 0; i < 25; i++) { await sleep(200); if (toolBtn("实时对话")?.classList.contains("on")) break; }
-    out.realtimeOn = toolBtn("实时对话")?.classList.contains("on") ?? false;
-    await sleep(1100);
-    const ws = VC.wsCreated[VC.wsCreated.length - 1];
-    const cfg = ws?.sent?.find((s) => s.type === "config") ?? null;
-    out.wsUrlHasToken = (ws?.url ?? "").includes("token=test-token-123");
-    out.config = cfg ? { type: cfg.type, model: cfg.model, sensitivity: cfg.sensitivity,
-      apiKeyPlain: typeof cfg.apiKey === "string" && cfg.apiKey.length > 0 } : null;
-    out.pcmFlowing = (ws?.binary ?? 0) > 0;
-    // ③ asr 消息进助手流程
-    ws.onmessage && ws.onmessage({ data: JSON.stringify({ type: "asr", text: "帮我冻结表头" }) });
-    for (let i = 0; i < 45; i++) { await sleep(200); if (lastReply().includes("网关指令已执行-1")) break; }
-    await sleep(2500);   // 等上一条回复的播报彻底结束（TTS ended → 取消暂停）
-    out.asrIntoFlow = lastReply().includes("网关指令已执行-1");
-    // ④ TTS 期间暂停上传：本条回复文本不同（不会被防重复播报跳过），等回退播报真正开始再对比帧数
-    VC.flags.ttsFail = true;
-    const bBefore = ws?.binary ?? 0;
-    await sendViaInput("说一段话保持播报");
-    for (let i = 0; i < 70; i++) { await sleep(250); if (VC.speakCalls.length >= speak0 + 1) break; }
-    out.pauseDuringSpeak = { speakSeen: VC.speakCalls.length >= speak0 + 1,
-      framesBeforeSpeak: (ws?.binary ?? 0) - bBefore };
-    await sleep(400);    // 让 speak() 里的 setPaused(true) 生效
-    const bin0 = ws?.binary ?? 0;
-    await sleep(900);
-    const binDuring = ws?.binary ?? 0;
-    out.pauseDuringSpeak.framesDuringSpeak = binDuring - bin0;
-    VC.fireEnd(VC.utterances.length - 1);
-    await sleep(800);
-    const binAfter = ws?.binary ?? 0;
-    out.pauseDuringSpeak.paused = binDuring === bin0 || binAfter === binDuring;
-    out.pauseDuringSpeak.resumed = binAfter > binDuring;
-    VC.flags.ttsFail = false;
-    // ⑤ 关闭实时
-    toolBtn("实时对话")?.click(); await sleep(600);
-    out.stopRealtime = { wsClosed: ws.closedByClient >= 1,
-      btnOff: !(toolBtn("实时对话")?.classList.contains("on") ?? true) };
+    const gumEntry = VC.gumCalls[VC.gumCalls.length - 1]?.constraints ?? null;
+    out.start = { on: toolBtn("实时对话")?.classList.contains("on") ?? false,
+      gumCalledOnce: VC.gumCalls.length - g0 === 1,
+      echoCancellation: gumEntry?.audio?.echoCancellation === true,
+      noiseSuppression: gumEntry?.audio?.noiseSuppression === true,
+      noAutoGain: gumEntry?.audio?.autoGainControl === false || gumEntry?.audio?.autoGainControl == null,
+      noNewWs: VC.wsCreated.length === ws0, noVoiceWs: voiceWs().length === 0,
+      hint: (q(".voice-hint")?.textContent ?? "").slice(0, 60) };
+    out.start._constraints = gumEntry;
+    await sleep(500);
+    // ② 空闲时说话：识别 → 发送 → 回复播报
+    const a0 = asrCalls().length, t0 = ttsCalls().length;
+    VC.asrQueue.push("帮我冻结表头");
+    await say(1300);
+    await waitAsr(a0 + 1);
+    for (let i = 0; i < 40; i++) { await sleep(200); if (sent.length) break; }
+    out.idleSpeak = { heard: asrTexts()[a0] === "帮我冻结表头", sent: sent.length >= 1, sentText: sent[0] ?? null,
+      replyTts: ttsCalls().length > t0 };
+    // ③ 识别进行中监听暂停（一段时间不能收两句话）；监听器从头到尾只启动一次。
+    //    暂停可能记到两次（识别那次 + send 开头那次是同一个逻辑暂停），所以只断言“有暂停、有恢复”
+    await sleep(800);    // 等回复播报（自动结束）落定，暂停事件不再变化
+    const pl = (VC.pauseLog || []).filter((e) => e.t >= T0 && typeof e.p === "boolean");
+    out.pauseDuringAsr = { sawPause: pl.some((e) => e.p === true),
+      resumedAfter: pl.length >= 2 && pl[pl.length - 1].p === false,
+      startedOnce: (VC.startLog || []).filter((e) => e.t >= T0).length === 1,
+      log: pl.map((e) => (e.p ? "暂停" : "恢复")) };
+    // ④ 关闭：按钮灭、麦克风放掉、轨道停；之后说话不再送识别
+    const tr0 = VC.tracksStopped;
+    toolBtn("实时对话")?.click(); await sleep(700);
+    out.off = { off: !(toolBtn("实时对话")?.classList.contains("on") ?? true), micReleased: VC.gumLive === 0,
+      tracksEnded: VC.tracksStopped > tr0 };
+    VC.asrQueue.push("不该被听到的");
+    await say(1000); await sleep(800);
+    out.nothingAfterOff = asrCalls().length === a0 + 1 && sent.length === 1;
+    VC.asrQueue.length = 0;
     clearMock();
     await closeVoice();
+    return out;
+    """
+
+
+@probe("V9b_realtime_barge")
+def _():
+    """V9b：实时对话的打断（barge-in）与防自听。播报“停住”（play 桩不自动触发 ended）时
+    大声说话（超过打断阈值）→ 播报立刻停下（audio.pause、说话状态消失）、监听期间没有闭麦、
+    这句话照常收完识别发送；被打断那条回复不再有新的合成请求。
+    安静、或只有低于打断阈值的小声 → 不打断、播报正常结束；播报期间没触发打断的语音段按
+    扬声器漏音丢弃，不送识别；丢弃之后监听照常工作。"""
+    return r"""
+    const out = {};
+    mark(); VC.quiet(); VC.asrQueue.length = 0;
+    await spyListener();     // 观察点：监听的 暂停/恢复 事件（本探针单独跑时也要有）
+    const T0 = Date.now();
+    let mn = 0;
+    const sentTexts = [];
+    setMock(async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
+      sentTexts.push(String(typeof last?.content === "string" ? last.content : "").slice(0, 30)); mn += 1;
+      return { choices: [{ message: { role: "assistant", content: "第" + mn + "条回复：先念的第一句。后念的第二句。" } }] }; });
+    await openVoice();
+    await sleep(1700);
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 25; i++) { await sleep(200); if (toolBtn("实时对话")?.classList.contains("on")) break; }
     await sleep(600);
-    out.acClosedOnPanelClose = VC.acCreated.slice(-3).every((c) => VC.acClosed.includes(c.__vc.id));
+    const t0 = ttsCalls().length, p0 = VC.audioPauseCalls;
+    VC.flags.holdAudio = true;      // 让播报“停住”：play 桩不再自动触发 ended
+    // ① 播报进行中大声说话 → 打断
+    await sendViaInput("说一段会被打断的回复");
+    await waitDot("speaking", true, 50);
+    out.held = { speaking: dotIs("speaking"), ttsOnce: ttsCalls().length - t0 === 1 };
+    const a0 = asrCalls().length;
+    VC.asrQueue.push("打断，先听我说");
+    const tSpeak = Date.now();     // 播报（停住）期间：这一段里不应有任何“暂停”
+    const saying = say(1100, 0.3);    // 不 await：边说边观察停播
+    let pausedAt = null;
+    for (let i = 0; i < 40; i++) { await sleep(100); if (VC.audioPauseCalls > p0) { pausedAt = Date.now(); break; } }
+    await saying;
+    out.barge = { audioPaused: pausedAt != null, speakingGone: !dotIs("speaking") };
+    await waitAsr(a0 + 1);
+    for (let i = 0; i < 45; i++) { await sleep(200); if (mn >= 2) break; }
+    await sleep(1300);    // 等插话回复的合成（如果有）落定
+    out.barge.recognized = asrTexts()[a0] === "打断，先听我说";
+    out.barge.sent = mn >= 2 && (sentTexts[1] ?? "").includes("打断，先听我说");
+    // 播报期间监听没有闭麦（实时对话持续聆听）：从播报停住到用户开口之前没有任何“暂停”；
+    // 暂停只出现在这之后（送去识别的那一段；记两次也是同一个逻辑暂停）
+    const pl = (VC.pauseLog || []).filter((e) => e.t >= tSpeak && typeof e.p === "boolean");
+    const firstPauseIdx = pl.findIndex((e) => e.p === true);
+    out.barge.stayedListening = firstPauseIdx >= 0 && pl.slice(0, firstPauseIdx).every((e) => e.p === false)
+      && (pausedAt == null || pl[firstPauseIdx].t >= pausedAt);
+    // 被打断的回复不再有新合成：第一条 1 次 + 插话回复 1 次 = 共 2 次
+    out.barge.noMoreTts = ttsCalls().length - t0 === 2;
+    out.barge._ttsTexts = ttsCalls().slice(t0).map((c) => c.body?.text ?? "");
+    VC.flags.holdAudio = false; VC.endAudio(); await sleep(700);
+    await waitDot("speaking", false, 40); await sleep(900);
+    // ② 安静：不打断，播报正常结束
+    VC.quiet();
+    VC.flags.holdAudio = true;
+    await sendViaInput("安静播报测试");
+    await waitDot("speaking", true, 50);
+    const p1 = VC.audioPauseCalls, m1 = mn;    // 播报已停住：之后的窗口里 pause 不该再增（增 = 被打断）
+    await sleep(1600);
+    out.quietNoBarge = { stillSpeaking: dotIs("speaking"), noPause: VC.audioPauseCalls === p1 };
+    VC.flags.holdAudio = false; VC.endAudio();       // 正常结束
+    await waitDot("speaking", false, 40); await sleep(1100);
+    out.quietNoBarge.endsNormally = !dotIs("speaking") && mn === m1;
+    // ③ 小声（高于普通断句阈值 500、低于打断阈值 1000）：不打断；这段“漏音”丢弃不识别
+    VC.flags.holdAudio = true;
+    await sendViaInput("小声漏音测试");
+    await waitDot("speaking", true, 50);
+    const p2 = VC.audioPauseCalls;
+    const a1 = asrCalls().length;
+    await say(1200, 0.035);          // 平均幅度约 730：会断出一段、但不触发打断
+    await sleep(2300);               // 等这段在播报中被丢弃
+    out.quietish = { noBarge: VC.audioPauseCalls === p2, stillSpeaking: dotIs("speaking"),
+      echoDropped: asrCalls().length === a1 };
+    VC.flags.holdAudio = false; VC.endAudio(); await waitDot("speaking", false, 40); await sleep(1300);
+    // ④ 漏音丢弃之后监听照常：再说一句照常识别发送
+    const a2 = asrCalls().length, m2 = mn;
+    VC.asrQueue.push("漏音之后的一句话");
+    await say(1300); await waitAsr(a2 + 1);
+    for (let i = 0; i < 40; i++) { await sleep(200); if (mn > m2) break; }
+    out.resumedAfter = { heard: asrTexts()[a2] === "漏音之后的一句话", sent: mn > m2 };
+    clearMock(); VC.asrQueue.length = 0; VC.flags.holdAudio = false;
+    await closeVoice();
+    return out;
+    """
+
+
+@probe("V9c_realtime_stream")
+def _():
+    """V9c：实时对话的按句先播与忙时插话（聊天回复用页面里的 SSE 流式剧本，不经真实接口）。
+    模型还在写时第一个句末标点一出来就请求了第一句的合成（发生在流结束之前），第二句排队、
+    第三句和尾巴不念、回复写完不整段重念。AI 忙且没出声时说话 → 在写的请求被中止、忙碌结束、
+    这句话作为新消息发出去。确认卡挂着时说「取消 / 确定」照常生效。"""
+    return r"""
+    const out = {};
+    mark(); VC.quiet(); VC.asrQueue.length = 0; VC.chatScripts.length = 0;
+    await openVoice();
+    await sleep(1700);
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 25; i++) { await sleep(200); if (toolBtn("实时对话")?.classList.contains("on")) break; }
+    await sleep(500);
+    const t0 = ttsCalls().length;
+    VC.flags.holdAudio = true;
+    // ① 按句先播：流式剧本（350ms 一片，四个句子）
+    VC.chatScripts.push({ stream: true, gapMs: 350,
+      pieces: ["这是流式回复的第一句。", "跟着是排队等待的第二句话。", "第三句写出来但不念。", "尾巴也留在屏幕上。"] });
+    await sendViaInput("流式播报测试");
+    for (let i = 0; i < 60; i++) { await sleep(150); if (ttsCalls().length > t0) break; }
+    const chat1 = chatReqs()[chatReqs().length - 1] ?? null;
+    const tts1 = ttsCalls()[t0] ?? null;
+    out.firstSentenceEarly = { chatStarted: !!chat1, ttsFired: ttsCalls().length > t0,
+      firstIsSentence1: (tts1?.body?.text ?? "").includes("第一句"),
+      beforeStreamEnd: !!chat1 && chat1.doneAt == null && ttsCalls().length > t0,
+      ttsText: tts1?.body?.text ?? null };
+    // 第一句念完 → 排队的第二句接着合成
+    VC.endAudio();
+    for (let i = 0; i < 60; i++) { await sleep(150); if (ttsCalls().length >= t0 + 2) break; }
+    const tts2 = ttsCalls()[t0 + 1] ?? null;
+    out.secondQueued = { ttsFired: ttsCalls().length >= t0 + 2, isSentence2: (tts2?.body?.text ?? "").includes("第二句"),
+      ttsText: tts2?.body?.text ?? null };
+    VC.endAudio();
+    // 等流结束 + 收尾：第三句、尾巴不念；整条消息不再整段重念
+    for (let i = 0; i < 80; i++) { await sleep(200); if (chat1 && chat1.doneAt) break; }
+    await sleep(2600);
+    out.cap = { streamDone: !!chat1?.doneAt, ttsTotal: ttsCalls().length - t0,
+      onlyTwo: ttsCalls().length - t0 === 2,
+      replyShownWhole: lastReply().includes("第三句写出来但不念") && lastReply().includes("尾巴也留在屏幕上") };
+    VC.flags.holdAudio = false; VC.endAudio(); await sleep(700);
+    await waitDot("speaking", false, 40); await sleep(700);
+    // ② AI 忙、没出声时插话
+    VC.chatScripts.push({ stream: true, gapMs: 600,
+      pieces: ["这一段还没有句末标点", "继续写着还是没有", "依然没有结束的迹象"] });
+    VC.chatScripts.push({ stream: true, gapMs: 100, pieces: ["好的，停下来了。"] });
+    const t1 = ttsCalls().length;
+    const T2 = Date.now();
+    await sendViaInput("做个忙的任务");
+    let busySeen = false;
+    for (let i = 0; i < 60; i++) { await sleep(100); if (dotIs("working")) { busySeen = true; break; } }
+    const chat2 = chatReqs()[chatReqs().length - 1] ?? null;
+    const T3 = Date.now();
+    await sleep(800);
+    out.busyStart = { busySeen, chatStarted: !!chat2, staysSilent: !dotIs("speaking") && ttsCalls().length === t1 };
+    const a0 = asrCalls().length;
+    VC.asrQueue.push("先停一下，改做这个");
+    const T4 = Date.now();
+    await say(1000, 0.3);
+    const T5 = Date.now();
+    await waitAsr(a0 + 1);
+    const T6 = Date.now();
+    let chat3 = null;
+    const pollLog = [];
+    for (let i = 0; i < 90; i++) { await sleep(200);
+      pollLog.push({ t: Date.now() - T2, working: dotIs("working"), speaking: dotIs("speaking"), reqs: chatReqs().length });
+      if (chatReqs().length >= 3) { chat3 = chatReqs()[chatReqs().length - 1]; break; } }
+    await sleep(700);
+    // 原始数据（下划线开头：不计断言）：时间线和中断请求的最终状态。
+    // 2026-11-30 实测：插话句子被丢——abort 成功、忙碌结束，但 send 用的是旧渲染闭包里的 busy=true，
+    // 在“if (busy || busyRef.current) return”处静默返回（产品缺陷，见报告；修好后 newRequest / newTextSent 应转 true）
+    out._debug = { poll: pollLog.filter((e, i) => i % 5 === 0 || e.reqs >= 3),
+      chat2: { aborted: chat2?.aborted, abortedAt: chat2?.abortedAt != null ? chat2.abortedAt - T2 : null,
+        cancelled: chat2?.cancelled, doneAt: chat2?.doneAt != null ? chat2.doneAt - T2 : null, startedAt: chat2?.t != null ? chat2.t - T2 : null },
+      tips: tipsText().slice(0, 120), workingNow: dotIs("working"),
+      marks: { busySeen: T3 - T2, sayStart: T4 - T2, sayDone: T5 - T2, asrSeen: T6 - T2 },
+      lastAsrAt: (asrCalls()[asrCalls().length - 1]?.t ?? 0) - T2 };
+    const lastUser = (chat3?.chatBody?.messages ?? []).filter((m) => m.role === "user").pop();
+    out.busyInterrupt = { reqAborted: chat2?.aborted === true || chat2?.cancelled === true,
+      newRequest: !!chat3 && chat3 !== chat2,
+      newTextSent: String(typeof lastUser?.content === "string" ? lastUser.content : "").includes("先停一下，改做这个") };
+    await waitDot("speaking", false, 40); await sleep(800);
+    // ③ 确认卡挂着时说话：「取消」「确定」照常生效（实时对话在等待确认时也听着）
+    setMock(dangerMockFactory());
+    await sendViaInput("帮我删除工作表");
+    for (let i = 0; i < 45; i++) { await sleep(200); if (q(".voice-confirm")) break; }
+    out.confirmShown = !!q(".voice-confirm");
+    const a1 = asrCalls().length;
+    VC.asrQueue.push("取消");
+    await say(900); await waitAsr(a1 + 1);
+    for (let i = 0; i < 45; i++) { await sleep(200); if (!q(".voice-confirm")) break; }
+    await sleep(600);
+    out.voiceCancel = { heard: asrTexts()[a1] === "取消", cleared: !q(".voice-confirm") };
+    await sendViaInput("再删一次");
+    for (let i = 0; i < 45; i++) { await sleep(200); if (q(".voice-confirm")) break; }
+    const a2 = asrCalls().length;
+    VC.asrQueue.push("确定");
+    await say(900); await waitAsr(a2 + 1);
+    for (let i = 0; i < 50; i++) { await sleep(200); if (!q(".voice-confirm") && lastReply().includes("本轮结束")) break; }
+    await sleep(400);
+    out.voiceConfirm = { heard: asrTexts()[a2] === "确定", cleared: !q(".voice-confirm") };
+    clearMock(); VC.asrQueue.length = 0; VC.chatScripts.length = 0; VC.flags.holdAudio = false;
+    await closeVoice();
     return out;
     """
 
@@ -1528,8 +1770,10 @@ def _(send, ev):
 
 @probe("V18_cancel_while_asking")
 def _():
-    """V18：等麦克风授权 / 等网关连接的那几秒里被关掉（再点一下、关面板、切到别的模式、连点两下），
+    """V18：等麦克风授权的那几秒里被关掉（再点一下、关面板、切到别的模式、连点两下），
     之后不能留下占用着的麦克风，也不能冒出错误提示。五条路径：唤醒监听、麦克风按钮、自动对话、录音识别、实时对话。
+    （2026-11-30 网关移除后不再有“等网关连接”的场景；原来依赖连接的两个分支改成了实时对话与
+    唤醒监听 / 录音识别在授权阶段互斥切换的场景。）
     背景：复读代码时发现，启动途中被停掉的话，等授权通过后资源照样建起来，却已经没有人持有它（麦克风一直占着）。"""
     return r"""
     const out = {};
@@ -1543,8 +1787,6 @@ def _():
     const until = async (fn, tries = 20) => { for (let i = 0; i < tries; i++) { if (fn()) return true; await sleep(150); } return !!fn(); };
     VC.quiet(); VC.asrQueue.length = 0;
     setMock(mockReply("好的，已完成。"));
-    localStorage.setItem("sheetx.voice.token", "test-token-123");
-    VC.flags.wsFail = false;
     await openVoice();
     await sleep(1500);            // 等“我在”的播报结束，窗口里只剩本探针的动作
     const A0 = asrCalls().length;
@@ -1623,38 +1865,52 @@ def _():
         released: VC.gumLive === 0, ctxClosed: ctxsClosed(s), noError: noError() };
     }
 
-    // ⑤ 实时对话：授权还挂着时又点了一下（前一个客户端被后一个取代）
+    // ⑤ 实时对话：授权还挂着时再点一下 = 取消（授权这时才通过，也不建任何东西）；之后同一拍里
+    //    连点两下 = 前一个监听器被后一个取代，只留后一个（网关移除后不再有“等连接”，对应场景就这两条）
     {
       const s = snap0();
-      toolBtn("实时对话")?.click(); await sleep(300);
-      toolBtn("实时对话")?.click(); await sleep(300);
+      toolBtn("实时对话")?.click(); await sleep(400);
+      const asked = VC.gumHeld === 1;
+      const onWhileWaiting = on("实时对话");
+      toolBtn("实时对话")?.click(); await sleep(200);
+      VC.gumRelease(); await sleep(900);
+      out.realtimeOffWhileAsking = { asked, onWhileWaiting, gumCalls: VC.gumCalls.length - s.gum,
+        released: VC.gumLive === 0, nothingBuilt: VC.acCreated.length === s.ac, btnOff: !on("实时对话"),
+        noError: noError(), noAsr: asrCalls().length === A0 };
+      // 同一拍连点两下（中间不留渲染空隙）：两次授权先后到达，只留后一次
+      const s2 = snap0();
+      toolBtn("实时对话")?.click(); toolBtn("实时对话")?.click(); await sleep(300);
       const askedTwice = VC.gumHeld === 2;
       VC.gumRelease(); await sleep(500);
-      const firstCancelled = { live: VC.gumLive, ws: VC.wsCreated.length - s.ws };
+      const firstCancelled = { live: VC.gumLive };
       VC.gumRelease();
       const started = await until(() => on("实时对话"));
       await sleep(500);
-      const running = { live: VC.gumLive, ws: VC.wsCreated.length - s.ws };
+      const running = { live: VC.gumLive, ac: VC.acCreated.length - s2.ac };
       toolBtn("实时对话")?.click(); await sleep(600);
-      out.realtimeDoubleTapWhileAsking = { askedTwice, firstCancelledNoSocket: firstCancelled.ws === 0,
+      out.realtimeDoubleTapWhileAsking = { askedTwice,
         firstCancelledNoLeak: firstCancelled.live === 0,
-        started, oneStream: running.live === 1, oneSocket: running.ws === 1,
-        released: VC.gumLive === 0, ctxClosed: ctxsClosed(s), btnOff: !on("实时对话"), noError: noError() };
+        started, oneStream: running.live === 1, oneCtx: running.ac === 1,
+        released: VC.gumLive === 0, ctxClosed: ctxsClosed(s2), btnOff: !on("实时对话"), noError: noError() };
     }
 
-    // ⑥ 实时对话：麦克风有了、网关迟迟连不上 → 切到唤醒监听 → 连接这时才有结果：不算错误
+    // ⑥ 实时对话：授权还挂着 → 切到唤醒监听（它的授权也挂着）→ 一起放行：只留唤醒那一路，
+    //    实时那路拿到授权后自己收掉、按钮不复亮、也不报错（网关移除后不再有“连接迟迟不来”，
+    //    对应改成了授权在切换之后才到达的场景）
     {
-      VC.gumHoldOn = false; VC.wsHoldOn = true;
-      toolBtn("实时对话")?.click(); await sleep(500);
-      const micHeldWaitingGateway = VC.gumLive === 1 && VC.wsPending.length === 1;
-      toolBtn("唤醒监听")?.click(); await sleep(500);
-      VC.wsRelease(); await sleep(900);
-      const ws = VC.wsCreated[VC.wsCreated.length - 1];
-      out.realtimeSwitchedWhileConnecting = { micHeldWaitingGateway,
+      VC.gumHoldOn = true;
+      const s = snap0();
+      toolBtn("实时对话")?.click(); await sleep(300);
+      const rtAsked = VC.gumHeld === 1;
+      toolBtn("唤醒监听")?.click(); await sleep(300);
+      const bothAsked = VC.gumHeld === 2;
+      VC.gumHoldOn = false;
+      VC.gumRelease(2); await sleep(900);
+      out.realtimeSwitchedWhileAsking = { rtAsked, bothAsked,
         realtimeOff: !on("实时对话"), wakeOn: on("唤醒监听"), oneStream: VC.gumLive === 1,
-        socketClosed: !!ws && ws.closedByClient >= 1, noError: noError(), tip: tipsText().slice(0, 120) };
+        oneCtx: VC.acCreated.length - s.ac === 1, noVoiceWs: voiceWs().length === 0, noError: noError() };
       toolBtn("唤醒监听")?.click(); await sleep(600);
-      VC.wsHoldOn = false;
+      out.realtimeSwitchCleanup = { released: VC.gumLive === 0, ctxClosed: ctxsClosed(s) };
     }
 
     // ⑦ 关面板：麦克风按钮的授权还挂着 → 关面板 → 这时授权才通过
@@ -1666,23 +1922,23 @@ def _():
       await closeVoice();
       VC.gumRelease(); await sleep(900);
       const micCase = { asked, released: VC.gumLive === 0, nothingBuilt: VC.acCreated.length === s.ac };
-      // 关面板：录音识别的授权还挂着，切到实时对话（网关连不上）→ 录音那路这时才被放行 → 关面板 → 连接才有结果
+      // 关面板：录音识别的授权还挂着，切到实时对话（它的授权也挂着）→ 一起放行只留实时那路 → 关面板 → 全部释放
       await openVoice(); await sleep(1500);
       const s2 = snap0();
       toolBtn("录音识别")?.click(); await sleep(300);
       const recAsked = VC.gumHeld === 1;
-      VC.gumHoldOn = false; VC.wsHoldOn = true;
-      toolBtn("实时对话")?.click(); await sleep(400);
-      VC.gumRelease(); await sleep(600);          // 放行录音那路：它已被实时对话取代，要自己收掉
-      const recCancelled = { live: VC.gumLive, rec: recLabel(), ws: VC.wsPending.length };
+      toolBtn("实时对话")?.click(); await sleep(300);
+      const bothAsked = VC.gumHeld === 2;
+      VC.gumHoldOn = false;
+      VC.gumRelease(2);
+      const rtStarted = await until(() => on("实时对话"));
+      await sleep(600);
+      const after = { live: VC.gumLive, ac: VC.acCreated.length - s2.ac, rec: recLabel() };
       await closeVoice();
-      VC.wsRelease(); await sleep(900);
-      const ws = VC.wsCreated[VC.wsCreated.length - 1];
-      out.panelCloseWhileAsking = { micCase, recAsked,
-        recordCancelledNoLeak: recCancelled.live === 1, recordNotStarted: recCancelled.rec === "录音",
-        realtimeWaitingGateway: recCancelled.ws === 1,
-        released: VC.gumLive === 0, nothingBuilt: VC.acCreated.length === s2.ac, socketClosed: !!ws && ws.closedByClient >= 1 };
-      VC.wsHoldOn = false;
+      await sleep(800);
+      out.panelCloseWhileAsking = { micCase, recAsked, bothAsked, rtStarted,
+        recordCancelledNoLeak: after.rec === "录音", oneRealtimeStream: after.ac === 1 && rtStarted,
+        released: VC.gumLive === 0, ctxsAllClosed: ctxsClosed(s2) };
     }
 
     // ⑧ 麦克风按钮正在听（已经拿到麦克风）→ 从语音模式切回聊天模式（侧栏还在，只是语音面板收起）
@@ -1905,76 +2161,33 @@ def _(send, ev):
     return out
 
 
-@probe("V14_tts_asr_loop")
+@probe("V14_realtime_loop")
 def _(send, ev):
-    """V14：合成 → 识别环回（真实 DeepSeek 接口）。预算：TTS ≤1 次、ASR ≤1 次。
-    密钥经 real-model.env 读取（不打印）；识别走本机网关（测试端口）。PCM 16k 由页面导出。"""
+    """V14：合成 → 识别环回（真实 DeepSeek 接口，2026-11-30 起走实时对话路径，不再经本机网关）。
+    合成一句话（结果存证据目录，之后复用不再花合成调用）→ Chrome 的假麦克风循环播放 →
+    实时对话断句 → 真实识别 → 文字作为消息发进助手（模型用假的）。预算：ASR 每次 ≤3 次；合成只在缺缓存时 1 次。"""
     if not REAL:
         return {"skipped": "V14 只在 VOICE_PROBE_REAL=1 下运行"}
-    env = {}
-    f = HERE.parent / ".work" / "real-model.env"
-    if not f.exists():
-        f = Path("/Users/hz/project/xlsx/sheetx/audit-tools/.work/real-model.env")  # 原始副本里的同名文件
-    if not f.exists():
-        return {"error": "缺少 audit-tools/.work/real-model.env（V14 跳过）"}
-    for line in f.read_text(encoding="utf-8").splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            k, v = line.split("=", 1)
-            if v.strip():
-                env[k.strip()] = v.strip().strip('"').strip("'")
-    key = env.get("SHEETX_TEST_API_KEY")
+    key = real_key()
     if not key:
-        return {"error": "real-model.env 里 SHEETX_TEST_API_KEY 为空（V14 跳过）"}
+        return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（V14 跳过）"}
     phrase = "给表头换个样式"
-    ev("window.__TMP_KEY__ = " + json.dumps(key) + "; window.__VC_FLAGS__.fetchReal = true; true")
-    # 页面里用项目自己的 deepseekTTS 合成（真实接口，1 次）
-    tts_out = ev(vjs(r"""
-      const m = await import("/src/agent.ts");
-      const t0 = Date.now();
-      const blob = await m.deepseekTTS({ apiKey: window.__TMP_KEY__, text: "给表头换个样式", voice: "stella" });
-      const buf = new Uint8Array(await blob.arrayBuffer());
-      let s = "";
-      for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
-      return { b64: btoa(s), bytes: buf.length, ms: Date.now() - t0 };
-    """))
-    wav_bytes = base64.b64decode(tts_out["b64"])
-    wav_path = RESULTS_DIR / "v14-tts.wav"
-    wav_path.write_bytes(wav_bytes)
-    # 解析 WAV → 16k/16bit/单声道 PCM（纯 Python，无第三方）。
-    # DeepSeek 的 WAV 是流式头：RIFF/data 的长度字段是占位 0xFFFFFFFF，Python wave 模块解析不了，
-    # 这里按标准 44 字节头手工取 fmt 与 data。
-    import struct
-    if wav_bytes[:4] != b"RIFF" or wav_bytes[8:12] != b"WAVE":
-        return {"error": f"TTS 返回的不是 WAV（头 16 字节：{wav_bytes[:16].hex()}，共 {len(wav_bytes)} 字节）",
-                "saved": str(wav_path)}
-    ch = struct.unpack("<H", wav_bytes[22:24])[0]
-    sr = struct.unpack("<I", wav_bytes[24:28])[0]
-    bits = struct.unpack("<H", wav_bytes[34:36])[0]
-    if bits != 16:
-        return {"error": f"期望 16bit WAV，实际 {bits}bit", "saved": str(wav_path)}
-    raw = wav_bytes[44:]
-    nframes = len(raw) // (2 * ch)
-    samples = struct.unpack(f"<{nframes*ch}h", raw[:nframes*2*ch])
-    if ch > 1:
-        samples = [sum(samples[i*ch:(i+1)*ch]) // ch for i in range(nframes)]
-    ratio = sr / 16000
-    out_len = max(1, int(nframes / ratio))
-    pcm = bytearray(out_len * 2)
-    for i in range(out_len):
-        si = i * ratio
-        i0 = int(si); i1 = min(nframes - 1, i0 + 1); frac = si - i0
-        v = int(samples[i0] * (1 - frac) + samples[i1] * frac)
-        v = max(-32768, min(32767, v))
-        struct.pack_into("<h", pcm, i * 2, v)
-    pcm_path = RESULTS_DIR / "v14-loopback.pcm"
-    pcm_path.write_bytes(bytes(pcm))
-    tts_seconds = out_len / 16000
-    return {
-        "tts": { "bytes": len(wav_bytes), "ms": tts_out["ms"], "sampleRate": sr, "channels": ch, "bits": bits,
-                 "durationS": round(nframes / sr, 2), "pcm16kSeconds": round(tts_seconds, 2),
-                 "wavSaved": str(wav_path), "pcmSaved": str(pcm_path) },
-        "next": "用 voice-gateway/test-server.mjs loopback 模式把 PCM 发给本机网关（识别 1 次）",
+    src = RESULTS_DIR / "v14-tts.wav"
+    data = src.read_bytes() if src.exists() else tts_phrase(send, ev, key, phrase, "v14-tts.wav")
+    info = build_mic_wav(data, E2E_DIR / "V14_realtime_loop.mic.wav", lead_s=4.0, tail_s=4.0)
+    body = LIVE_BODY.replace("__ENTRY__", '"realtime"').replace("__MIN_SECONDS__", "1.6")
+    out = run_live(E2E_DIR / "V14_realtime_loop.mic.wav", "V14-realtime-loop", key, body)
+    out["phrase"] = phrase
+    out["audio"] = info
+    out["ttsSource"] = {"_reused": src.exists(), "file": src.name}
+    text = out.get("heard")
+    out["pass"] = {
+        "实时对话启动（按钮亮、一路麦克风、无浏览器识别）": bool(out.get("listenerStarted")) and out.get("srCreated") == 0,
+        "识别文字回到页面并送进助手（内容正确）": bool(text) and text.startswith(phrase),
+        "页面自己的识别接口就是那几段（无多余调用）": len(out.get("asr", [])) <= 3 and all((c.get("reply") or "").startswith(phrase) for c in out.get("asr", [])),
+        "关闭后麦克风释放": out.get("micReleased") is True,
     }
+    return out
 
 
 
@@ -2160,8 +2373,8 @@ LIVE_BODY = r"""
     await openVoice();
     await sleep(1500);
     await sleep(1200);   // 让“我在，请说”的进入播报结束
-    const entry = __ENTRY__;      // 'auto' | 'wake' | 'mic'
-    const label = entry === "auto" ? "自动对话" : entry === "wake" ? "唤醒监听" : "";
+    const entry = __ENTRY__;      // 'auto' | 'wake' | 'mic' | 'realtime'
+    const label = entry === "auto" ? "自动对话" : entry === "wake" ? "唤醒监听" : entry === "realtime" ? "实时对话" : "";
     const clickEntry = () => { if (entry === "mic") q(".voice-mic")?.click(); else toolBtn(label)?.click(); };
     clickEntry();
     for (let i = 0; i < 40; i++) { await sleep(150); if (VC.gumLive > 0) break; }
@@ -2205,7 +2418,7 @@ def _live_entry(name, phrase, entry, min_seconds, tts_name, reuse_v14=False, lea
         # 三句话的音频合成一次就存进证据目录，之后复用（每次运行不再花合成调用）；缺了才重新合成
         src = RESULTS_DIR / ("v14-tts.wav" if reuse_v14 else tts_name)
         data = src.read_bytes() if src.exists() else tts_phrase(send, ev, key, phrase, tts_name)
-        out_tts = {"reused": src.exists(), "file": src.name}
+        out_tts = {"_reused": src.exists(), "file": src.name}
         wav_path = E2E_DIR / f"{name}.mic.wav"
         info = build_mic_wav(data, wav_path, lead_s=lead_s, tail_s=tail_s)
         body = LIVE_BODY.replace("__ENTRY__", json.dumps(entry)).replace("__MIN_SECONDS__", str(min_seconds))
@@ -2223,94 +2436,94 @@ _live_entry("V16_wake_real_asr", "呱呱，描述统计当前表", "wake", 2.2, 
 _live_entry("V17_mic_real_asr", "帮我冻结表头", "mic", 1.6, "v17-mic-tts.wav", lead_s=4.0, tail_s=4.0)
 
 
-@probe("V19_realtime_real_gateway")
+@probe("V19_realtime_two_phrases")
 def _(send, ev):
-    """V19：「实时对话」在真实网关进程下的正常路径（2026-11-26 为核对实时网关客户端启动 / 停止的改动而加）。
-    本机起一个带令牌的真实网关（临时端口，不占 8787），页面里把网关地址改写到这个端口；
-    假麦克风播放合成的话音 → 网关断句 → 真实识别 → 文字回到页面并送进助手 → 关闭即释放麦克风和连接。
-    花费：识别 1 次；合成 2 次（进入播报 + 桩回复的占位文字，见 LIVE_BODY 的说明）。
+    """V19：实时对话连续听两句话（2026-11-30 起替换原来的“实时对话走真实网关进程”）。
+    两句话音（“描述统计当前表”、“给表头换个颜色”，各自合成一次存证据目录，之后复用）前后接静音
+    拼进同一个循环音频，Chrome 的假麦克风播放 → 实时对话先后断句 → 真实识别 → 两句话先后作为
+    消息发进助手（模型用假的）→ 关闭即释放麦克风。播报与识别重叠时靠打断 / 防自听规则也能走到同一结果。
+    花费：识别每次 ≤4 次；合成只在缺缓存时 2 次（进入播报与桩回复还会各有一次真实合成，见 LIVE_BODY 说明）。
     （带 send / ev 两个参数：框架据此判断本探针自己执行并返回结果，而不是返回一段页面脚本——与 V15–V17 相同）"""
     if not REAL:
         return {"skipped": "只在 VOICE_PROBE_REAL=1 下运行"}
     key = real_key()
     if not key:
         return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（跳过）"}
-    src = HERE.parent / "evidence" / "results" / "voice" / "v14-tts.wav"      # 仓库里已有的合成结果（“给表头换个样式”），不花调用
-    if not src.exists():
-        return {"error": "缺少 audit-tools/evidence/results/voice/v14-tts.wav"}
-    wav_path = E2E_DIR / "V19_realtime_real_gateway.mic.wav"
-    info = build_mic_wav(src.read_bytes(), wav_path, lead_s=0.8, tail_s=3.4)
-    sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
-    token = "probe-token-" + str(int(time.time() * 1000))
-    gw = subprocess.Popen(["node", "server.mjs", "--token", token], cwd=HERE.parent.parent / "voice-gateway",
-                          env=dict(os.environ, PORT=str(port)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        for _ in range(60):
-            try:
-                socket.create_connection(("127.0.0.1", port), timeout=0.5).close(); break
-            except OSError:
-                time.sleep(0.2)
-        else:
-            return {"error": "网关没有在临时端口上启动"}
-        body = LIVE_BODY.split("await openVoice();")[0].replace("__ENTRY__", '"mic"').replace("__MIN_SECONDS__", "1") + r"""
-    // 把网关地址改写到临时端口（客户端里写死的是 8787）；其余 WebSocket 原样
-    const RealWS = window.WebSocket; const socks = [];
-    window.WebSocket = function (u, p) {
-      const url = String(u).replace("127.0.0.1:8787", "127.0.0.1:__PORT__"); const ws = new RealWS(url, p);
-      if (url.includes("127.0.0.1:__PORT__")) { const it = { ws, url, binary: 0, texts: [], inLog: [], maxEnergy: 0 }; socks.push(it); const send0 = ws.send.bind(ws);
-        ws.addEventListener("message", (ev) => { const t = String(ev.data); let brief = t.slice(0, 160);
-          try { const m = JSON.parse(t); brief = m.type === "asr" ? "asr:" + m.text : m.type === "error" ? "error:" + m.message : m.type; } catch (e) {}
-          it.inLog.push(brief); });
-        ws.send = (d) => { if (typeof d === "string") { try { it.texts.push(JSON.parse(d)); } catch (e) {} } else { it.binary++;
-          // 抽查每 5 帧里的一帧：这段音频的平均幅度（和网关算能量的口径一样）
-          if (it.binary % 5 === 0) { const dv = new DataView(d); const n = Math.floor(dv.byteLength / 2); let e = 0; for (let i = 0; i < n; i++) e += Math.abs(dv.getInt16(i * 2, true)); e = n ? Math.round(e / n) : 0;
-            if (e > it.maxEnergy) it.maxEnergy = e; } }
-          return send0(d); }; }
-      return ws; };
-    window.WebSocket.OPEN = RealWS.OPEN; window.WebSocket.CONNECTING = RealWS.CONNECTING; window.WebSocket.CLOSING = RealWS.CLOSING; window.WebSocket.CLOSED = RealWS.CLOSED;
-    localStorage.setItem("sheetx.voice.token", "__TOKEN__");
-    await openVoice();
-    await sleep(2700);     // “我在，请说”的播报
-    const on = () => toolBtn("实时对话")?.classList.contains("on") ?? false;
+    phrases = ["描述统计当前表", "给表头换个颜色"]
+    wavs = []
+    for i, phrase in enumerate(phrases):
+        name = f"v19-phrase{i + 1}-tts.wav"
+        src = RESULTS_DIR / name
+        wavs.append(src.read_bytes() if src.exists() else tts_phrase(send, ev, key, phrase, name))
+    # 两句话拼进一段 48k 立体声循环音频：静音 → 句1 → 静音(3.2s) → 句2 → 静音(3.2s)
+    import struct
+    def wav_pcm16(data):
+        if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+            raise RuntimeError("TTS 返回的不是 WAV")
+        ch = struct.unpack("<H", data[22:24])[0]
+        sr = struct.unpack("<I", data[24:28])[0]
+        raw = data[44:]
+        nframes = len(raw) // (2 * ch)
+        samples = struct.unpack(f"<{nframes*ch}h", raw[:nframes * 2 * ch])
+        if ch > 1:
+            samples = [sum(samples[i * ch:(i + 1) * ch]) // ch for i in range(nframes)]
+        return samples, sr
+    gap_s = 3.2
+    pcm_parts, total = [], 0
+    for idx, w in enumerate(wavs):
+        samples, sr = wav_pcm16(w)
+        ratio = sr / 48000
+        out_len = int(len(samples) / ratio)
+        resampled = []
+        for i in range(out_len):
+            si = i * ratio
+            i0 = int(si); i1 = min(len(samples) - 1, i0 + 1); frac = si - i0
+            resampled.append(max(-32768, min(32767, int(samples[i0] * (1 - frac) + samples[i1] * frac))))
+        if idx == 0:
+            lead = [0] * int(1.2 * 48000); total += len(lead); pcm_parts.append(lead)
+        total += len(resampled); pcm_parts.append(resampled)
+        gap = [0] * int(gap_s * 48000); total += len(gap); pcm_parts.append(gap)
+    pcm = bytearray(total * 4)
+    off = 0
+    for part in pcm_parts:
+        for i, v in enumerate(part):
+            struct.pack_into("<hh", pcm, (off + i) * 4, v, v)
+        off += len(part)
+    hdr = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE" + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 2, 48000, 48000 * 4, 4, 16) + b"data" + struct.pack("<I", len(pcm))
+    wav_path = E2E_DIR / "V19_realtime_two_phrases.mic.wav"
+    wav_path.parent.mkdir(parents=True, exist_ok=True)
+    wav_path.write_bytes(hdr + bytes(pcm))
+    info = {"loopSeconds": round(total / 48000, 2), "gapSeconds": gap_s,
+            "ttsSources": [{"_reused": (RESULTS_DIR / f"v19-phrase{i + 1}-tts.wav").exists()} for i in range(2)]}
+    # 两句话都要完整识别（音频 ≥1.2s 的算完整一段）；等两条消息都发出去再收摊。
+    # LIVE_BODY 的等待循环遇到第一段就 break（V15–V17 的语义），这里换成自己的循环体
+    body = LIVE_BODY.split("const asr = () => VC.asr;")[0].replace("__ENTRY__", '"realtime"') + r"""const asr = () => VC.asr;
+    const startedAt = Date.now();
+    while (sent.length < 2 && Date.now() - startedAt < 60000) await sleep(300);
+    let full = asr().filter((c) => c.reply && c.wavBytes >= 44 + __MIN_SECONDS__ * 32000).pop() ?? null;
     toolBtn("实时对话")?.click();
-    for (let i = 0; i < 40; i++) { await sleep(150); if (on()) break; }
-    await sleep(400);
-    const s0 = socks[0];
-    out.started = { on: on(), oneMic: VC.gumLive === 1, oneSocket: socks.length === 1,
-      urlHasToken: (s0?.url ?? "").includes("token="), socketOpen: s0?.ws.readyState === 1,
-      configSent: !!s0?.texts.find((t) => t.type === "config") };   // 配置消息里有明文 Key：只记“发没发”，不输出内容
-    // 等识别结果经网关回到页面并送进助手
-    const t0 = Date.now();
-    while (Date.now() - t0 < 40000 && sent.length === 0) await sleep(300);
-    await sleep(600);
-    out.heard = { text: sent[0] ?? null, msToSent: sent.length ? Date.now() - t0 : null, pcmFrames: s0?.binary ?? 0,
-      pageAsrCalls: VC.asr.length };   // 识别是网关进程发起的，页面自己的识别调用应为 0
-    out.gatewayReplies = s0?.inLog ?? [];            // hello / ready / asr:… 或 error:…（不含 Key）
-    out.maxEnergy = s0?.maxEnergy ?? null;           // 抽查到的最大幅度：为 0 说明假麦克风是静音
-    toolBtn("实时对话")?.click(); await sleep(900);
-    out.stopped = { off: !on(), mic: VC.gumLive, socketState: s0?.ws.readyState };
-    out.noBrowserRecognition = VC.srCreated === 0;
+    await sleep(1200);
+    out.asr = asr().map((c) => ({ reply: c.reply ?? null, status: c.status, seconds: c.wavBytes ? Math.round((c.wavBytes - 44) / 32000 * 100) / 100 : null }));
+    out.heard = full?.reply ?? null;
+    out.heardSeconds = full ? Math.round((full.wavBytes - 44) / 32000 * 100) / 100 : null;
+    out.msToHeard = full ? full.t - startedAt : null;
+    out.sent = sent;
+    out.micReleased = VC.gumLive === 0;
+    out.srCreated = VC.srCreated;       // 应用构造浏览器识别接口的次数，应为 0
     out.ttsCalls = VC.tts;
+    delete window.__SHEETX__.agentMock;
+    if (q(".voice-panel")) await closeVoice();
     return out;
-    """
-        out = run_live(wav_path, "V19-realtime-", key, body.replace("__PORT__", str(port)).replace("__TOKEN__", token))
-    finally:
-        gw.terminate()
-        try:
-            gw.wait(5)
-        except Exception:
-            gw.kill()
+""".replace("__MIN_SECONDS__", "1.2")
+    out = run_live(wav_path, "V19-realtime-two-", key, body)
+    out["phrases"] = phrases
     out["audio"] = info
-    out["portIsNot8787"] = port != 8787
-    text = (out.get("heard") or {}).get("text")
+    sentTexts = out.get("sent") or []
     out["pass"] = {
-        "启动：按钮亮、一路麦克风、一路连接、带令牌、配置已发": all([
-            out["started"]["on"], out["started"]["oneMic"], out["started"]["oneSocket"], out["started"]["urlHasToken"], out["started"]["socketOpen"], out["started"]["configSent"]]),
-        "识别：网关收到人声、文字回到页面并送进助手、内容正确": (out["heard"]["pcmFrames"] > 0 and (out["maxEnergy"] or 0) > 0 and bool(text) and text.startswith("给表头换个样式")),
-        "页面的识别接口没被调用（识别由网关发起）": out["heard"]["pageAsrCalls"] == 0,
-        "关闭：按钮灭、麦克风释放、连接已关": out["stopped"]["off"] and out["stopped"]["mic"] == 0 and out["stopped"]["socketState"] == 3,
-        "没有构造浏览器识别接口": out["noBrowserRecognition"],
-        "网关用的是临时端口（没占 8787）": out["portIsNot8787"],
+        "实时对话启动（按钮亮、一路麦克风、无浏览器识别）": bool(out.get("listenerStarted")) and out.get("srCreated") == 0,
+        "两句话先后识别出来": all(any((c.get("reply") or "").startswith(p) for c in out.get("asr", [])) for p in phrases),
+        "两句话先后作为消息发进助手": len(sentTexts) >= 2 and sentTexts[0].startswith(phrases[0]) and sentTexts[1].startswith(phrases[1]),
+        "关闭后麦克风释放": out.get("micReleased") is True,
     }
     return out
 

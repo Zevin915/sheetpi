@@ -7,6 +7,10 @@ edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
+[features]
+# 只给自动化测试用：让测试脚本能注入主窗口并上报结果（src/test_hooks.rs）。正式构建不要开
+test-hooks = ["dep:objc2"]
+
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
@@ -22,6 +26,8 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
+# 只有 test-hooks 用到（macOS 上把测试窗口设成几乎透明、鼠标穿透）
+objc2 = { version = "0.6", optional = true }
 serde_json = "1"
 calamine = "0.38.0"
 duckdb = { version = "1.20000.2", features = ["bundled"] }

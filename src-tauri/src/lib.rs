@@ -1,5 +1,7 @@
 mod native;
 mod sparse;
+#[cfg(feature = "test-hooks")]
+mod test_hooks;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -142,6 +144,15 @@ fn sheetx_take_open_paths(queue: State<'_, OpenQueue>) -> Vec<String> {
     queue.take()
 }
 
+/// 测试脚本上报一条结果。只有带 `test-hooks` feature 的测试包会处理，正式包里什么都不做
+#[tauri::command]
+fn sheetx_test_event(payload: String) {
+    #[cfg(feature = "test-hooks")]
+    test_hooks::report(&payload);
+    #[cfg(not(feature = "test-hooks"))]
+    let _ = payload;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -162,7 +173,8 @@ pub fn run() {
             sparse::sparse_save,
             sheetx_close_guard,
             sheetx_confirm_close,
-            sheetx_take_open_paths
+            sheetx_take_open_paths,
+            sheetx_test_event
         ])
         .setup(|app| {
             // 冷启动时参数里带着文件（Windows / Linux 的文件关联；macOS 走的是下面的 RunEvent::Opened）
@@ -172,6 +184,9 @@ pub fn run() {
             // 上次异常退出留下的稀疏解压目录：后台清理，不拖慢启动
             std::thread::spawn(sparse::cleanup_stale);
             fit_main_window(app);
+            // 测试包：把测试脚本注入主窗口（没设环境变量时什么都不做）
+            #[cfg(feature = "test-hooks")]
+            test_hooks::install(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

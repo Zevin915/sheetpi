@@ -2,7 +2,7 @@
 
 基于 [Univer 开源版](https://github.com/dream-num/univer) 的本地表格预览与编辑工具（桌面 Web 版）。无协同、无账号、纯本地。
 
-> 定位（2026-11-27 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）：macOS 版（Apple 芯片）已能打出安装包，Windows 版待打。最近一轮工作（2026-11-25 至 11-27）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复（含网关令牌默认强制），随后语音识别全部改走 DeepSeek（不再用浏览器自带的识别接口，审计 5.5 解决，见 [语音助手方案.md](语音助手方案.md) §13），再做联网搜索（见 [AI能力设计.md](AI能力设计.md) §41）、图表四件事与暖色系配色调整（同文 §42）、`App.tsx` 架构拆分；2026-11-25 至 11-26 的记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
+> 定位（2026-11-30 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）：macOS 版（Apple 芯片）已能打出安装包，Windows 版待打。最近一轮工作（2026-11-25 至 11-27）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复，随后语音识别全部改走 DeepSeek（不再用浏览器自带的识别接口，审计 5.5 解决，见 [语音助手方案.md](语音助手方案.md) §13），再做联网搜索（见 [AI能力设计.md](AI能力设计.md) §41）、图表四件事与暖色系配色调整（同文 §42）、`App.tsx` 架构拆分；2026-11-30 实时对话改走页面内监听、可打断（本机语音网关移除），并加了桌面测试包（见 [语音助手方案.md](语音助手方案.md) §14）；2026-11-25 至 11-26 的记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
 
 ## 运行
 
@@ -27,8 +27,7 @@ pnpm tsx scripts/test-feature-toggles.ts       # 设置 → 功能显示：注�
 pnpm tsx scripts/test-chart-wizards.ts         # 图表/汇总向导：合并大标题不算表头；图表位置、摆放不重叠、拖动吸附与间距、聚合方式、挪动后存回 xlsx、暖色系前几色分得开且看得见、新建图表大小随可视区域变
 pnpm tsx scripts/test-search.ts                # 查找替换：匹配口径、三个选项、替换写回类型
 pnpm tsx scripts/test-sheets-panel.ts          # 工作表面板：重命名校验、副本名、上移/下移
-pnpm tsx scripts/test-voice.ts                 # 语音：确认词判定、噪声过滤、断句器、唤醒词匹配
-node voice-gateway/test-server.mjs             # 语音网关：协议/安全/VAD/环回（自起网关实例，不占 8787）
+pnpm tsx scripts/test-voice.ts                 # 语音：确认词判定、噪声过滤、断句器、唤醒词匹配、打断检测、朗读文本整理
 (cd src-tauri && cargo test)            # 原生 Rust/DuckDB/稀疏窗口/关闭前检查，另有 ignored 基准
 (cd src-tauri && cargo test --release native_1m -- --ignored --nocapture)  # 1M 原生基准
 pnpm tsx scripts/make-test-xlsx.ts # 生成测试样例 test.xlsx
@@ -66,8 +65,9 @@ pnpm tauri build
 - **产品名与文件名**：应用叫 `SheetX`——窗口标题、菜单栏、`SheetX.app` 都不再用中文名。对外发布的安装包统一命名为 `SheetX-v<版本号>-<平台>-<架构>`，例如 `SheetX-v0.1.0-macOS-arm64.dmg`；Windows 版计划叫 `SheetX-v<版本号>.exe`。Tauri 自己生成的名字是 `SheetX_0.1.0_aarch64.dmg`，打完后另存一份改名即可：
   ```bash
   pnpm tauri build
-  mkdir -p dist-desktop && cp src-tauri/target/release/bundle/dmg/SheetX_*_aarch64.dmg dist-desktop/SheetX-v0.1.0-macOS-arm64.dmg
+  mkdir -p dist-desktop && scripts/clean-dmg.sh src-tauri/target/release/bundle/dmg/SheetX_*_aarch64.dmg dist-desktop/SheetX-v0.1.0-macOS-arm64.dmg
   ```
+  最后一步是 `scripts/clean-dmg.sh`（2026-11-30 新增）：打包工具会在镜像里放一个卷图标文件 `.VolumeIcon.icns`，它本来是隐藏的，但访达开了「显示隐藏文件」时，镜像窗口里会多出一个灰色的图标。脚本把它和卷上的“自定义图标”标记去掉，窗口布局和「应用程序」快捷方式原样保留；代价是挂载后的磁盘显示通用的白色磁盘图标。
 - **版本号**：`0.1.0`，写在三处，改的时候一起改：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`。
 - **应用图标**：绿底、双色交叉的 X（2026-11-27 定的）。矢量母版是 `src-tauri/icons/logo.svg`，全套图标（macOS 的 `icon.icns`、Windows 的 `icon.ico`、各尺寸 png）都由它生成：
   ```bash
@@ -81,8 +81,20 @@ pnpm tauri build
 - **用 SheetX 打开（文件关联，2026-11-27）**：应用向系统声明了能打开 `.xlsx` 和 `.csv`（`tauri.conf.json` 的 `bundle.fileAssociations`）。`rank` 是 `Alternate`：SheetX 只出现在访达右键的「打开方式」里，**不会自动变成默认应用**；想设成默认，在访达的「显示简介 → 打开方式」里选 SheetX 再点「全部更改」。右键 → 打开方式 → SheetX、把文件拖到应用图标上，都会把文件交给应用：应用没开着就启动并打开它；已经开着就在原窗口里新开一个标签并切过去。系统交来的文件先在 Rust 里排队，前端恢复完上次的标签后取一次，之后每收到通知再取一次（`src-tauri/src/lib.rs` 的 `OpenQueue`、`App.tsx` 的 `takeSystemOpenFiles`），每条路径只打开一次。Windows 版的文件关联由安装包注册、文件路径从启动参数进来（代码已写，要等打了 Windows 包才能验证）。旧版 `.xls` 不在关联里。放在以点开头的目录（如 `.work/`）里的文件读不了，会提示「打开失败：forbidden path」——这是文件白名单的安全默认（隐藏目录不匹配），没有改。探针：`audit-tools/probes/open_with_probe.py`。真机上验证过（2026-11-27，另起一份构建目录里的应用、隔离数据）：应用没开着时把 xlsx 交给它会启动并打开，开着时再交来 csv 会在原窗口新开标签。
 - **DeepSeek Key 的保存**：桌面版不经过系统钥匙串。加密密钥和密文都存在应用自己的数据里（`~/Library/WebKit/com.hz.sheetx/`），填一次就一直有效，直到在设置里点「清除」。从更早的版本升级时需要重新填一次 Key（旧版留下的“钥匙串版”存档会在启动时删掉；钥匙串里那条「SheetX WebCrypto Master Key」不会再被访问，可以手动删掉）。能登录你这个 Mac 账户的人能还原出 Key。
 - **签名**：没有 Apple 开发者证书，打出来的是本机临时签名。自己在这台机器上用没有影响；拷给别的 Mac 会被 Gatekeeper 拦下（未签名、未公证）。Windows 版没有代码签名证书时，安装会有 SmartScreen 提示。自动更新没有做。
+- **自动更新（还没做；做法 2026-11-30 按官方文档核实）**：用 Tauri 官方的更新插件就能做到“启动后检查 → 有新版在界面上提示 → 点一下下载、校验、安装、重启”。要做的东西：
+  - 应用侧：加 `tauri-plugin-updater`（Rust）和 `@tauri-apps/plugin-updater`（前端），重启用 `@tauri-apps/plugin-process`；权限里加 `updater:default`。`tauri.conf.json` 里打开 `bundle.createUpdaterArtifacts`（打正式包时顺带产出更新包和签名文件），`plugins.updater` 里填公钥 `pubkey` 和检查地址 `endpoints`。
+  - 签名密钥：`pnpm tauri signer generate -w <私钥文件>` 生成一对；公钥写进应用，私钥只在打包机上、通过环境变量 `TAURI_SIGNING_PRIVATE_KEY`（和口令 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）在打包时使用。私钥丢了，已经装出去的应用就再也收不到更新。
+  - 放更新包的地方：任何能放静态文件的地址都行（自己的服务器、对象存储、GitHub Releases）；国内用户要选国内能顺畅访问的。每次发版更新一份 `latest.json`（版本号、更新说明、发布日期、各平台的下载地址和签名；平台键形如 `darwin-aarch64`、`windows-x86_64`）。
+  - 重启前要先处理没保存的文件（可以复用现在“关闭前检查”的那套握手）。
+  - Windows 的更新走安装程序（NSIS 或 MSI），默认 `passive` 模式只显示进度条；装给“当前用户”时不需要管理员权限。macOS 是原地替换 `.app`。
+  - 分发给别的机器之前，仍然要先有 Apple 开发者签名和公证（否则第一次打开就被 Gatekeeper 拦下，和更新无关）。
 - **验证到哪一步**：2026-11-27 在 13 英寸 MacBook Air（显示缩放“看起来像 1280×832”）上冒烟测试通过——能启动、没有崩溃报告、窗口位置和大小正确（占满菜单栏下方到程序坞上方）、界面完整加载、没有未保存改动时能正常退出。**还没有在桌面壳里验证**：打开 / 保存 / 另存为对话框、「原生」大数据窗口、稀疏模式、页面导出、语音（麦克风权限说明已写入，但没有用真实麦克风测过）。这些等人工试用。
 - **用户第一次试用后修掉的问题（2026-11-27）**：图表在正式构建里不跟随滚动和缩放（图层读引擎时走的是只在开发模式存在的调试入口），以及新建的图表太大。从这以后多了一条在**正式构建**上跑的探针 `prod_overlay_probe.py`（16 项：先确认页面里没有调试入口，再用真实键鼠键入数据、建图、滚动、缩放），开发模式下的探针再绿也不能代替它。
+- **桌面测试包（2026-11-30）**：打包后的桌面版用的是系统自带的 WebView（macOS 的 WKWebView），和在浏览器里跑的开发页面不是一回事，有些问题只有在真实的应用窗口里才看得出来。桌面测试包和正式包是同一条构建流程，只多两样：Rust 里的测试注入通道（`src-tauri/src/test_hooks.rs`，cargo feature `test-hooks`）和前端调试钩子 `window.__SHEETX__`（构建变量），正式包两者都没有：
+  ```bash
+  VITE_SHEETX_TEST_HOOKS=1 pnpm tauri build --features test-hooks
+  ```
+  用法：设置环境变量 `SHEETX_TEST_SCRIPT`（一个 JS 文件的路径）和 `SHEETX_TEST_OUT`（结果文件），配 `CFFIXED_USER_HOME=<临时目录>` 隔离数据、`open -g` 不抢焦点来启动；应用把脚本反复注入主窗口直到脚本上报 `started`，脚本用 `window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload })` 一行一条上报。启动后主窗口会变成“测试窗口”：1100×700、置顶、几乎透明、鼠标穿透（不抢焦点、不挡操作）；测试包还关掉了网页引擎“页面看不见时压慢定时器”的行为——窗口被挡住、甚至屏幕锁定、显示器关闭时，脚本照样正常跑（正式包里没有这两样，也不需要）。探针：`audit-tools/probes/desktop_probe.py`（进真实桌面窗口跑测试）。铁律：产品代码不得依赖调试钩子——图表图层曾经因为在正式包里依赖它而出问题；`scripts/test-voice.ts` 里有语音模块的源码断言。
 
 ## 预览部署
 
@@ -104,7 +116,7 @@ pnpm tauri build
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作；Windows 桌面版打包与桌面端适配（macOS 版已能打出安装包）
 
-计划文档区分“已实现”和“规划”。当前测试基线（13 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 216、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 72、功能显示开关 38、查找替换 73、工作表面板 30、语音 88；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 39 项；验收脚本 83 项；语音网关测试脚本 23 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 6 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放、改图与图层跟随 95 项、图表大小 17 项、正式构建图层跟随 16 项、功能显示开关 180 项（54 个开关逐个验证 + 排法）、Key 本地保存 12 项、「用 SheetX 打开」19 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行（2026-11-27 质量门）的记录见 [进度记录.md](进度记录.md) 的 2026-11-27 条目；此前各轮全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
+计划文档区分“已实现”和“规划”。当前测试基线（13 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 216、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 72、功能显示开关 38、查找替换 73、工作表面板 30、语音 121；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 39 项；验收脚本 83 项；另有独立探针（AI 伴随审核 140 项、语音静音 15 项 268 条断言 + 真实链路 6 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放、改图与图层跟随 95 项、图表大小 17 项、正式构建图层跟随 16 项、功能显示开关 180 项（54 个开关逐个验证 + 排法）、Key 本地保存 12 项、「用 SheetX 打开」19 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行（2026-11-27 质量门）的记录见 [进度记录.md](进度记录.md) 的 2026-11-27 条目；此前各轮全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。
 
 > 规模边界：<50 万格普通；50–100 万格普通+提示；≥100 万格 Tauri 稀疏窗口；SQL 索引 ≤20 万行。详见 [Univer大数据优化.md](Univer大数据优化.md)。
 
@@ -208,8 +220,9 @@ src/
   AnimationOverlay.tsx / animations.ts  动画浮层
   agent.ts      DeepSeek 工具协议与工具定义、system prompt、流式对话、TTS/ASR
   pages.ts / pageStore.ts / PageOverlay.tsx  HTML 页面文档、IndexedDB 持久化、页面浮层（导出/截图桥）
-  voiceGateway.ts 语音网关客户端（WebSocket + VAD ASR）、噪声过滤、唤醒词匹配
-  voiceListener.ts 页面内语音监听（麦克风 → 16k → 能量断句 → DeepSeek 识别；唤醒监听 / 自动对话 / 麦克风按钮用）
+  voiceGateway.ts 语音的文本处理纯逻辑（噪声过滤、唤醒词匹配；文件名是历史遗留，网关客户端已随本机网关移除）
+  voiceListener.ts 页面内语音监听（麦克风 → 16k → 能量断句 → DeepSeek 识别；唤醒监听 / 自动对话 / 实时对话 / 麦克风按钮用；实时对话的打断检测也在这里）
+  voiceSpeech.ts 朗读文本整理（去 Markdown/代码块、整段念摘要、实时对话按句先播的切句，纯逻辑）
   webSearch.ts  DeepSeek 服务端联网工具的声明、搜索过程整理（关键词 / 来源 / 打开的网页）、历史回传（纯逻辑）
   companion.ts  AI 伴随纯逻辑（悬停对象识别、单元格命中校准、冷却）
   CompanionLayer.tsx AI 伴随浮条（独立浮动层，不抢焦点）
@@ -239,7 +252,7 @@ src/
   sort.ts       选区排序（快照整行搬移）
   summary.ts    汇总表公式矩阵（精确条件）
   assets/logo-mark.svg  标志（和应用图标是同一个图形，方块占满画布）：标题栏左上角、浏览器标签页图标
-  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4304 行）
+  App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4309 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
   e2e.py        CDP 端到端（静音副本 325 项；原件另含 8 个会出声的语音用例，安静环境请用 audit-tools 的静音副本）
@@ -251,9 +264,11 @@ scripts/
   make-big-xlsx.ts 生成 20k 行 e2e 大文件
   make-test-xlsx.ts 生成测试样例 test.xlsx
   make-logo.py  生成标志：SVG 母版、应用内用的标志、1024 位图，--icons 再生成全套应用图标
+  clean-dmg.sh  安装镜像收拾干净：去掉卷图标文件（.VolumeIcon.icns）
 audit-tools/    审计与验收工具集：探针、验收脚本 verify_fixes.py、证据（说明见 audit-tools/README.md）
 src-tauri/src/native.rs  calamine + DuckDB 原生解析/查询
 src-tauri/src/sparse.rs 稀疏 sheet XML 窗口/保存 patch
+src-tauri/src/test_hooks.rs 桌面测试包的测试注入通道（cargo feature `test-hooks`，正式包不开）
 src-tauri/src/lib.rs  应用入口：窗口适配屏幕、关闭前握手、系统交来的文件排队（OpenQueue）
 src-tauri/.cargo/config.toml  Cargo 国内镜像
 src-tauri/tauri.conf.json  窗口与打包配置（产品名 SheetX、版本号、启动时先不显示窗口、文件关联 xlsx / csv）
@@ -261,7 +276,7 @@ src-tauri/Info.plist  macOS 权限说明（麦克风；打包时合并进应用�
 src-tauri/icons/  应用图标（icon.icns / icon.ico / 各尺寸 png，由 make-logo.py 生成）和母版 logo.svg、logo-1024.png
 ```
 
-`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main；此后功能迭代又增长到 4304 行，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
+`App.tsx` 在 2026-11-26 做过一轮拆分（9675 → 4107 行，只搬不改，四步逐步合入 main；此后功能迭代又增长到 4309 行，记录见《进度记录.md》）。约定：`App()` 在 `return (` 之前为每个模块构造一个依赖对象（每次渲染重建，等价于原来的闭包捕获），模块里的函数 / 组件开头用一条解构语句取出依赖，函数体和界面逐字保留；`App()` 原位置留一行同名转发（原来是 `useCallback` 的保留同样的依赖数组）。文档 / 会话 / 持久化那一块还在 `App.tsx` 里。拆分冒烟探针是 `audit-tools/probes/split_smoke.py` 和 `split3_smoke.py`。
 
 ## 交互约定
 
@@ -288,21 +303,6 @@ src-tauri/icons/  应用图标（icon.icns / icon.ico / 各尺寸 png，由 make
 
 - 动画与页面方案（评估与路线）：见 `动画与页面方案.md`
 
-## 语音网关（可选）
+## 实时对话（原来的「语音网关」已移除）
 
-```bash
-node voice-gateway/server.mjs                     # ws://127.0.0.1:8787，需 Node 18+
-node voice-gateway/server.mjs --token <一串随机字符>  # 也可用环境变量 SHEETX_VOICE_TOKEN 指定令牌
-```
-
-语音面板「实时对话：开」使用；仅做 VAD + DeepSeek ASR，LLM/工具仍走现有助手。
-
-**识别不依赖网关**：唤醒监听、自动对话、麦克风按钮、录音识别都在页面内直接调用 DeepSeek 识别（2026-11-26 起不再用浏览器自带的识别接口，为打包桌面端做准备，见 [语音助手方案.md](语音助手方案.md) §13）；网关只给「实时对话」用，是可选项。
-
-网关只监听本机回环地址，并且只接受来自本机页面（localhost / 127.0.0.1 / Tauri 壳）的连接。前端会把 DeepSeek Key 发给网关用于识别，所以不要把 `HOST` 改成对外地址。
-
-**令牌默认强制**（2026-11-26 起）：网关启动时如果没有拿到 `--token` / `SHEETX_VOICE_TOKEN`，会自动生成一个随机令牌，存到 `~/.sheetx/voice-gateway-token`（权限 0600，已存在就复用），并只在启动输出里打印一次；不带令牌或令牌不对的连接一律 401。前端没配令牌时不占麦克风、也不把 API Key 发出去。使用步骤（只需要做一次）：
-
-1. 终端运行 `node voice-gateway/server.mjs`；
-2. 把启动输出里的令牌填到 设置 → 智能 → 语音网关令牌（保存在本机 localStorage 的 `sheetx.voice.token`；也可构建时设置 `VITE_SHEETX_VOICE_TOKEN`）；
-3. 打开语音面板的「实时」。
+语音面板的「实时对话」不再依赖本机语音网关——原来的 `voice-gateway/`（Node 进程 + 令牌）已于 2026-11-30 移除，实时对话改走页面内监听（麦克风 → 能量断句 → DeepSeek 识别），持续聆听、可以随时插话，开「实时」只需要麦克风和 API Key。来龙去脉见 [语音助手方案.md](语音助手方案.md) §5、§14。

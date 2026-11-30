@@ -97,7 +97,8 @@ audit-tools/
 │   ├── open_with_probe.py            「用 SheetX 打开」：注入 __TAURI_INTERNALS__ 桩模拟桌面壳，验证系统交来的文件在冷启动、运行中都会打开且只打开一次，打不开时有提示（19 项，退出码自检）
 │   ├── search_probe.py               查找替换与三个查找选项
 │   ├── sheets_panel_probe.py         工作表面板：重命名/复制/上移/下移/护栏/快照回环/拖标签实测
-│   ├── voice_probe.py                语音助手运行验证（静音 15 项 268 条断言 + 真实链路 V13–V17、V19）
+│   ├── voice_probe.py                语音助手运行验证（静音套件：含实时对话 V9/V9b/V9c；真实链路 V13–V17、V19）
+│   ├── desktop_probe.py              桌面探针：真实桌面窗口（打包后的 WKWebView 测试包）里跑语音场景 D1–D6 和入口巡检
 │   ├── split_smoke.py                App.tsx 拆分冒烟（搬走的辅助代码仍工作）
 │   ├── split3_smoke.py               App.tsx 拆分冒烟（搬走的 10 个弹窗 / 面板能打开，主界面尺寸不变）
 │   └── verify_fixes.py        修复验收：一条命令跑完全部检查，逐条判定
@@ -121,8 +122,7 @@ audit-tools/
 │   ├── prepare_schemas.py     下载 ECMA-376 架构并做成 xmllint 可用的入口
 │   └── validate_xlsx.py       对 xlsx 各部件做架构校验
 ├── office/
-│   └── lo_csv.sh              LibreOffice 无头转 CSV（看真实软件读出的显示值）
-├── ../voice-gateway/test-server.mjs  语音网关的独立测试（协议/安全/VAD/环回 23 项；不在本目录，一并说明见下）
+│   └── lo_csv.sh              LibreOffice 无头转 CSV（看真实软件读出的显示）
 └── evidence/                  审计当时的输出（报告里引用的证据）
     ├── results/               8 轮探针、真实模型场景、公式、截图、大表任务、流式剧本的结果 JSON 与日志
     ├── logs/                  静音 e2e、cargo test、项目自带测试套件、工具搬迁后的全量重跑、崩溃重放、流式崩溃日志
@@ -330,16 +330,10 @@ SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/pr
 | `open_with_probe.py` | 「用 SheetX 打开」（2026-11-27，用户在访达的「打开方式」里找不到 SheetX——应用没有声明能打开 xlsx / csv）：用 CDP 预先注入 `window.__TAURI_INTERNALS__` 桩并刷新模拟桌面壳，桩只实现这条路上用到的调用（事件监听的登记、`sheetx_take_open_paths`、`plugin:fs` 的 stat / read_file）。验证：网页模式没有桌面壳、不受影响；冷启动——上次会话的标签先恢复，队列里的文件随后打开并成为当前标签，内容读得出来、进了最近打开；运行中——发 `sheetx://open-requested` 后新文件打开成当前标签，原有标签都在；文件打不开——出现「打开失败」提示、不新增标签；每条路径只交出一次、没有重复标签。探针第一版有 3 项失败是它自己的预期错了（以为新开页面时的空白「工作簿1」标签会消失），改成按基线标签数来数。真机上“访达 → 打开方式”这一段（系统把文件交给应用、Rust 收到事件）要另测 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/open_with_probe.py` |
 | `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
 | `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
-| `voice_probe.py` | 语音助手运行验证（静音 15 项 268 条断言，详见《语音助手方案.md》§12、§13）：静音全套（含 V18——等麦克风授权 / 等网关连接时被取消的九个场景）+ 真实链路 V13（真实播放 / 手势解锁）、V14（合成 → 识别环回）、V15–V17（自动对话 / 唤醒监听 / 麦克风按钮的真实识别）、V19（实时对话走真实网关进程：临时端口，不占 8787）。真实链路 Key 读 `audit-tools/.work/real-model.env`，不打印；输入是合成话音，不碰真实麦克风 | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`（默认 V13–V17） |
+| `voice_probe.py` | 语音助手运行验证（2026-11-30 起实时对话不再经本机网关，语音网关 / 令牌 / 8787 已删除）：静音全套——V9/V9b/V9c 实时对话（启动不要令牌不建连接、空闲说话、打断 barge-in 与防自听、按句先播、忙时插话、确认卡、关闭释放）、V18（等麦克风授权时被取消，含实时对话的双击 / 取消 / 切换）、V10 e2e 用例、V1–V8（进出面板、异常提示、录音识别与 120 秒上限、提示音、语音确认、唤醒词、自动对话、TTS）、V11 状态灯、V12 主题对比度 + 真实链路 V13（真实播放 / 手势解锁）、V14（合成 → 识别环回：合成话音经假麦克风 → 实时对话 → 真实识别）、V15–V17（自动对话 / 唤醒监听 / 麦克风按钮的真实识别）、V19（实时对话连续听两句话）。识别全部走页面内监听 + DeepSeek ASR，没有浏览器识别接口、没有网关连接。真实链路 Key 读 `audit-tools/.work/real-model.env`，不打印；输入是合成话音，不碰真实麦克风 | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`（默认 V13–V17、V19） |
+| `desktop_probe.py` | 桌面探针（2026-11-30）：在真实的桌面应用窗口里（打包后的 WKWebView 测试包 `src-tauri/target/release/bundle/macos/SheetX.app`，经测试注入通道跑页面脚本）顺序执行：D1 环境（安全上下文 / getUserMedia / AudioContext / speechSynthesis / 定时器不被压）、D2 键盘对话、D3 开「实时」（不要令牌、不连 WebSocket、真实 getUserMedia 一次都不调用、空闲说话全链路）、D4 打断（播报停住 → 停播 → 识别 → 发送）、D5 「自动对话」对照、D6 关闭后麦克风释放、入口巡检（主界面 / 侧栏键盘对话 / 语音面板 / 检测麦克风 / 设置五页签 / 工作簿结构 / 技能中心 / 页面 / 帮助中心，每步无 console.error、无失败提示、无原生对话框）。假 Key 按 keystore 桌面格式种入后 restart；每个布尔值都是断言，有 false 退出码 1 | `open -g -n --env CFFIXED_USER_HOME=<隔离数据目录> --env SHEETX_TEST_SCRIPT=<探针写的 JS> --env SHEETX_TEST_OUT=<结果文件> -a <测试包路径>`（启动器都封在探针里）：`.venv/bin/python3 audit-tools/probes/desktop_probe.py`；跑完自动 kill 测试实例（绝不碰 /Applications/SheetX.app）、删隔离数据目录 |
 | `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETX__` 钩子建图、控制台无新增报错） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py` |
 | `split3_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的汇总表弹窗、字段菜单、帮助中心、页面面板、公式确认框能打开和关闭，且开弹窗前后顶栏 / 格式栏 / 表格区尺寸不变 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split3_smoke.py` |
-
-`voice-gateway/test-server.mjs`（在仓库根的 `voice-gateway/` 下，不在本目录）是网关自己的测试脚本：自起 3 个网关实例（不占 8787），覆盖协议、令牌 401、来源校验、VAD 分段和环回，共 23 项：
-
-```bash
-node voice-gateway/test-server.mjs                        # 全套
-node voice-gateway/test-server.mjs loopback <16k-PCM 文件>  # 环回：把 PCM 按实时协议发给网关走真实 ASR（V14 第二阶段；需 SHEETX_FEED_KEY）
-```
 
 ## 真实模型与流式（2026-11-24 新增）
 
@@ -431,7 +425,7 @@ SHEETX_TEST_MODEL=deepseek-flash
 
 ## 注意事项
 
-**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API），并且没有打开语音面板的探针。语音助手本身在 2026-11-26 用 `voice_probe.py` 做了运行验证（默认模式同样静音；`VOICE_PROBE_REAL=1` 的 V13–V17、V19 六项真实链路不静音，会真实出声）。
+**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API）。语音助手本身在 2026-11-26 用 `voice_probe.py` 做了运行验证（默认模式同样静音；`VOICE_PROBE_REAL=1` 的真实链路里 V13 不静音、会真实出声，V14–V17、V19 带静音但会调用真实的识别 / 合成接口）。`desktop_probe.py` 在桌面窗口里全程不外放（播放桩）、不调真实接口。
 
 **WPS 会占屏幕**。`open -a wpsoffice <文件>` 会切到 WPS 窗口；检查完记得关掉打开的标签页。
 

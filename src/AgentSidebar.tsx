@@ -4,8 +4,8 @@ import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from
 import { taskRisk, taskUndoable } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
-import { matchWakeWord, parseWakeVariants } from "./voiceGateway";
-import { VoiceGatewayClient, isVoiceNoise } from "./voiceGateway";
+import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
+import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "./voiceSpeech";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import { loadAiPrefs, type PermissionMode } from "./aiPrefs";
 import type { CompanionAction } from "./companion";
@@ -221,6 +221,31 @@ function stripImages(msgs: AgentChatMessage[]): AgentChatMessage[] {
     : m));
 }
 
+/** 按句先播的队列：一条正在输出的回复里要念的句子。seq 是正在念那一句的编号，念完靠它找回自己的队列 */
+interface SpeakPlan {
+  seq: number;
+  sentences: string[];
+  /** 这条回复已经排了几句、几个字（上限和整段念一样） */
+  count: number;
+  chars: number;
+  speaking: boolean;
+  /** 这条回复的播报被打断了（用户插话 / 别的播报取代了它）：后面再写出来的句子不念 */
+  dead: boolean;
+}
+
+/** 一条回复在输出过程中的朗读进度 */
+interface StreamSpeech {
+  /** 已经检查到第几个字 */
+  cursor: number;
+  plan: SpeakPlan | null;
+}
+
+/** 实时对话里，停播之后这么短时间内收到的“语音段”多半是扬声器漏进来的 */
+const ECHO_TAIL_MS = 900;
+/** 播报看门狗：一句最多念这么久（按字数放宽；朗读大约每秒 3–4 个字），过了还没结束就当念完了 */
+const SPEAK_WATCHDOG_MIN_MS = 15000;
+const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
+
 export function AgentSidebar(props: Props) {
   const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
   // 设置项优先用 App 传入的 prop；未传时读本机偏好（效果与设置页一致）
@@ -289,14 +314,17 @@ export function AgentSidebar(props: Props) {
   const voiceSupported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   const [listening, setListening] = useState(false);
   const [voiceText, setVoiceText] = useState("");
-  /** 当前的页面内监听器；唤醒监听 / 自动对话 / 麦克风按钮三者互斥，同一时刻只有一个 */
+  /** 当前的页面内监听器；唤醒监听 / 自动对话 / 实时对话 / 麦克风按钮互斥，同一时刻只有一个 */
   const listenerRef = useRef<VoiceListener | null>(null);
-  const listenModeRef = useRef<null | "auto" | "wake" | "mic">(null);
+  const listenModeRef = useRef<null | "auto" | "wake" | "mic" | "realtime">(null);
   /** 刚听到的一段还在识别或处理：这期间暂停监听 */
   const hearingBusyRef = useRef(false);
   /** 监听器的回调是在它启动那一轮渲染里创建的；处理识别文字必须用最新一轮渲染的处理函数，
    *  否则看不到之后才弹出来的确认卡，语音说“确定 / 取消”会被当成普通消息丢掉 */
-  const handleHeardRef = useRef<(mode: "auto" | "wake" | "mic", text: string) => void>(() => {});
+  const handleHeardRef = useRef<(mode: "auto" | "wake" | "mic" | "realtime", text: string) => void>(() => {});
+  /** 最新一轮渲染的 send。等了一段时间之后（比如等 AI 收尾）再发消息必须用它：
+   *  旧闭包里的 busy 还是旧值，会在 send() 开头的忙碌检查处被静默挡掉 */
+  const sendRef = useRef<(text?: string, images?: string[]) => Promise<void>>(async () => {});
   const micTimerRef = useRef<number | null>(null);
   const lastSpokenRef = useRef("");
   const [wakeMode, setWakeMode] = useState(false);
@@ -320,7 +348,15 @@ export function AgentSidebar(props: Props) {
     micInfo,
     wakeMode ? `说“${wakeWord || "呱呱"}，描述统计当前表”` : "",
   ].filter(Boolean))).slice(0, 3);
-  const gatewayRef = useRef<VoiceGatewayClient | null>(null);
+  /** 用户开口打断了当前这条播报：他这句话由监听器接着收，收完送去识别 */
+  const bargeFiredRef = useRef(false);
+  /** 上一次播报是什么时候停的：刚停播的一小段里收到的“语音段”多半是扬声器漏进来的 */
+  const speakStoppedAtRef = useRef(0);
+  /** 按句先播的队列（实时对话）；整段念、或者被打断之后为空 */
+  const speakPlanRef = useRef<SpeakPlan | null>(null);
+  /** 这一句播报的看门狗：系统语音在某些环境里既不报开始也不报结束（没有可用音色时就是这样），
+   *  不兜底的话“说话中”会一直挂着，监听再也不恢复 */
+  const speakWatchdogRef = useRef<number | null>(null);
   const recMediaRef = useRef<{ stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[] } | null>(null);
   /** 录音启动的批次号：等麦克风授权期间被停掉时作废（stopRecordingSilently 会加一） */
   const recStartSeqRef = useRef(0);
@@ -373,23 +409,6 @@ export function AgentSidebar(props: Props) {
     } catch { /* ignore */ }
   }
 
-  function cleanForSpeech(text: string): string {
-    return String(text ?? "")
-      .replace(/```[\s\S]*?```/g, " 代码块 ")
-      .replace(/`([^`]*)`/g, "$1")
-      .replace(/\*\*([^*]+)\*\*/g, "$1")
-      .replace(/\*([^*]+)\*/g, "$1")
-      .replace(/^#{1,6}\s*/gm, "")
-      .replace(/^\s*[-*]\s+/gm, "")
-      .replace(/^\s*\d+\.\s+/gm, "")
-      .replace(/\|/g, " ")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/https?:\/\/\S+/g, "链接")
-      .replace(/[#>*_~|]/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-
   /** 播报结束后稍等一下再恢复监听（给音频设备一点释放时间） */
   function resumeAuto() {
     window.setTimeout(() => syncListenerPause(), 350);
@@ -412,6 +431,13 @@ export function AgentSidebar(props: Props) {
     const l = listenerRef.current;
     if (!l) return;
     if (listenModeRef.current === "mic") { l.setPaused(hearingBusyRef.current); return; }
+    if (listenModeRef.current === "realtime") {
+      // 实时对话：只在识别进行中暂停（同一段时间不能收两句话）。播报期间不闭麦，改为布防打断检测；
+      // AI 写回复、跑工具期间也听着——用户这时插话，识别出来再让它停下（见 handleHeard）
+      l.setPaused(hearingBusyRef.current);
+      l.setBargeGuard(speakingRef.current);
+      return;
+    }
     l.setPaused(hearingBusyRef.current || speakingRef.current || (busyRef.current && !waitingRef.current));
   }
 
@@ -423,18 +449,24 @@ export function AgentSidebar(props: Props) {
 
   const speakSeqRef = useRef(0);
 
+  /** 停掉当前播报：正在放的和队列里排着的都不要了，还在路上的合成请求回来时也会作废 */
   function stopSpeaking() {
+    clearSpeakWatchdog();
+    speakSeqRef.current += 1;
+    if (speakPlanRef.current) speakPlanRef.current.dead = true;
+    speakPlanRef.current = null;
     try { audioRef.current?.pause?.(); } catch { /* ignore */ }
     audioRef.current = null;
     try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
     setSpeaking(false);
     speakingRef.current = false;
+    speakStoppedAtRef.current = Date.now();
   }
 
   function fallbackSpeak(text: string, seq: number) {
     try {
       const synth = window.speechSynthesis;
-      if (!synth) { if (seq === speakSeqRef.current) { setSpeaking(false); speakingRef.current = false; } return; }
+      if (!synth) { if (seq === speakSeqRef.current) { speakPlanRef.current = null; finishSpeaking(); } return; }
       synth.cancel();
       const u = new SpeechSynthesisUtterance(text.slice(0, 200));
       u.lang = "zh-CN";
@@ -450,39 +482,62 @@ export function AgentSidebar(props: Props) {
       if (zh) u.voice = zh;
       u.onend = () => {
         if (seq !== speakSeqRef.current) return;
-        setSpeaking(false);
-        speakingRef.current = false;
-        gatewayRef.current?.setPaused(false);
-        resumeAuto();
+        if (!speakNextSentence(seq)) finishSpeaking();
       };
       u.onerror = () => {
         if (seq !== speakSeqRef.current) return;
-        setSpeaking(false);
-        speakingRef.current = false;
+        speakPlanRef.current = null;
+        finishSpeaking();
       };
       synth.speak(u);
     } catch {
-      if (seq === speakSeqRef.current) { setSpeaking(false); speakingRef.current = false; }
+      if (seq === speakSeqRef.current) { speakPlanRef.current = null; finishSpeaking(); }
     }
   }
 
-  async function speak(text: string) {
+  /** 播报结束：这条回复念完了 */
+  function finishSpeaking() {
+    clearSpeakWatchdog();
+    setSpeaking(false);
+    speakingRef.current = false;
+    resumeAuto();
+  }
+
+  function clearSpeakWatchdog() {
+    if (speakWatchdogRef.current !== null) { window.clearTimeout(speakWatchdogRef.current); speakWatchdogRef.current = null; }
+  }
+
+  /** 一句念完：队列里还有句子就接着念（同一条回复），返回 true；没有了返回 false */
+  function speakNextSentence(seq: number): boolean {
+    const plan = speakPlanRef.current;
+    if (!plan || plan.seq !== seq) return false;
+    const next = plan.sentences.shift();
+    if (next === undefined) { speakPlanRef.current = null; return false; }
+    void speakSentence(next, plan);
+    return true;
+  }
+
+  /** 念一句。plan 是这句所属的那条回复（按句先播时才有）：念完从它的队列里取下一句 */
+  async function speakSentence(text: string, plan: SpeakPlan | null) {
     const seq = ++speakSeqRef.current;
-    stopSpeaking();
-    let clean = cleanForSpeech(text);
-    // 只念摘要：取前两句，最多 120 字
-    const parts = clean.split(/(?<=[。！？!?；;])/).filter((x) => x.trim());
-    clean = parts.slice(0, 2).join("");
-    if (clean.length > 120) clean = clean.slice(0, 120) + "。";
-    if (!clean) return;
-    // 播报期间暂停监听（speaking 变化后 syncListenerPause 也会再确认一次）
-    listenerRef.current?.setPaused(true);
-    gatewayRef.current?.setPaused(true);
+    if (plan) plan.seq = seq;
+    clearSpeakWatchdog();
+    // 念完、念错了都会走 finishSpeaking；万一两者都不来（见 speakWatchdogRef），到点按“念完了”处理
+    speakWatchdogRef.current = window.setTimeout(() => {
+      if (seq !== speakSeqRef.current) return;
+      try { audioRef.current?.pause?.(); } catch { /* ignore */ }
+      audioRef.current = null;
+      try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
+      speakPlanRef.current = null;
+      finishSpeaking();
+    }, Math.max(SPEAK_WATCHDOG_MIN_MS, text.length * SPEAK_WATCHDOG_MS_PER_CHAR));
+    // 播报期间：自动对话暂停监听；实时对话不闭麦，改为布防打断检测（speaking 变化后 syncListenerPause 也会再确认一次）
     speakingRef.current = true;
     setSpeaking(true);
+    syncListenerPause();
     if (apiKey.trim()) {
       try {
-        const blob = await deepseekTTS({ apiKey: apiKey.trim(), text: clean, voice: ttsVoice ?? "stella" });
+        const blob = await deepseekTTS({ apiKey: apiKey.trim(), text, voice: ttsVoice ?? "stella" });
         if (seq !== speakSeqRef.current) return; // 已被更新的播报取代
         const url = URL.createObjectURL(blob);
         const audio = new Audio(url);
@@ -490,24 +545,63 @@ export function AgentSidebar(props: Props) {
         audio.onended = () => {
           URL.revokeObjectURL(url);
           if (seq !== speakSeqRef.current) return;
-          setSpeaking(false);
-          speakingRef.current = false;
-          gatewayRef.current?.setPaused(false);
-          resumeAuto();
+          if (!speakNextSentence(seq)) finishSpeaking();
         };
         audio.onerror = () => {
           URL.revokeObjectURL(url);
           if (seq !== speakSeqRef.current) return;
-          setSpeaking(false);
-          speakingRef.current = false;
-          fallbackSpeak(clean, seq);
+          fallbackSpeak(text, seq);
         };
         await audio.play();
         return;
       } catch { /* fallback */ }
     }
     if (seq !== speakSeqRef.current) return;
-    fallbackSpeak(clean, seq);
+    fallbackSpeak(text, seq);
+  }
+
+  /** 整段念一条已经写完的回复：只念前两句、最多 120 字 */
+  async function speak(text: string) {
+    stopSpeaking();
+    const summary = spokenSummary(text);
+    if (!summary) return;
+    await speakSentence(summary, null);
+  }
+
+  /** 实时对话按句先播：一句进队列。这条回复还没开始念就立刻念；正在念的，等它念完（speakNextSentence 会来取） */
+  function queueSpeech(plan: SpeakPlan, text: string) {
+    plan.count += 1;
+    plan.chars += text.length;
+    if (plan === speakPlanRef.current && plan.speaking) { plan.sentences.push(text); return; }
+    stopSpeaking();
+    bargeFiredRef.current = false; // 上一条播报的打断标记不带到这一条
+    speakPlanRef.current = plan;
+    plan.speaking = true;
+    beep("done");
+    void speakSentence(text, plan);
+  }
+
+  /** 实时对话：模型还在写，第一句一出来就先念。一条消息最多念两句、120 字（和整段念一样），超出的只留在屏幕上 */
+  function speakWhileStreaming(speech: StreamSpeech, text: string) {
+    if (speech.plan?.dead) return;
+    for (;;) {
+      const s = nextSpokenSentence(text, speech.cursor);
+      if (!s) return;
+      speech.cursor = s.end;
+      const plan = speech.plan ?? (speech.plan = { seq: 0, sentences: [], count: 0, chars: 0, speaking: false, dead: false });
+      if (plan.count >= SPEAK_MAX_SENTENCES || plan.chars + s.text.length > SPEAK_MAX_CHARS) { speech.cursor = text.length; return; }
+      queueSpeech(plan, s.text);
+    }
+  }
+
+  /** 实时对话：这条回复写完了，把没赶上句末标点的尾巴也念了 */
+  function finishStreamSpeech(speech: StreamSpeech, text: string) {
+    if (listenModeRef.current !== "realtime" || speech.plan?.dead) return;
+    const tail = cleanForSpeech(text.slice(speech.cursor));
+    if (!tail) return;
+    const plan = speech.plan ?? (speech.plan = { seq: 0, sentences: [], count: 0, chars: 0, speaking: false, dead: false });
+    if (plan.count >= SPEAK_MAX_SENTENCES || plan.chars + tail.length > SPEAK_MAX_CHARS) return;
+    queueSpeech(plan, tail);
   }
 
   // 进入语音模式：播报“我在”
@@ -521,6 +615,8 @@ export function AgentSidebar(props: Props) {
   /** 停掉当前的页面内监听器并释放麦克风 */
   function stopListener() {
     if (micTimerRef.current) { window.clearTimeout(micTimerRef.current); micTimerRef.current = null; }
+    // 被停掉的是实时对话时，按钮也要灭（比如从「实时」直接切到「自动」：那一路的启动会走到这里）
+    if (listenModeRef.current === "realtime") setRealtimeOn(false);
     listenModeRef.current = null;
     hearingBusyRef.current = false;
     const l = listenerRef.current;
@@ -530,15 +626,21 @@ export function AgentSidebar(props: Props) {
 
   /**
    * 启动页面内的语音监听（取代浏览器自带的识别接口）：每听到一段就去 DeepSeek 识别。
-   * mode：auto=自动对话（持续听）、wake=唤醒监听（持续听）、mic=麦克风按钮（只听一句）
+   * mode：auto=自动对话（持续听）、realtime=实时对话（持续听，播报期间可以插话）、wake=唤醒监听（持续听）、mic=麦克风按钮（只听一句）
    * 成功返回这个监听器；失败、或等麦克风授权的那段时间里被停掉 / 被别的模式取代，返回 null。
    */
-  async function startListening(mode: "auto" | "wake" | "mic"): Promise<VoiceListener | null> {
+  async function startListening(mode: "auto" | "wake" | "mic" | "realtime"): Promise<VoiceListener | null> {
     if (!voiceSupported) { setError("当前浏览器不支持麦克风 API，请用键盘输入"); return null; }
     if (!apiKey.trim()) { setError("语音识别需要先在 设置 → 智能 填 API Key（语音只发给 DeepSeek）"); return null; }
     stopListener();
     const listener = new VoiceListener(voiceSensitivity ?? "standard", {
       onSegment: (wav) => { void hearSegment(listener, mode, wav) },
+      // 只有实时对话会在播报期间布防：用户一开口就停播，他这句话由监听器接着收
+      onSpeechStart: () => {
+        if (listenerRef.current !== listener || mode !== "realtime") return;
+        bargeFiredRef.current = true;
+        stopSpeaking();
+      },
     });
     // 先登记再等授权：等待期间关面板 / 切模式时，stopListener 才找得到它
     listenerRef.current = listener;
@@ -555,15 +657,21 @@ export function AgentSidebar(props: Props) {
   }
 
   /** 一段语音结束 → 送去 DeepSeek 识别 → 交给对应入口的处理；这段时间暂停监听 */
-  async function hearSegment(listener: VoiceListener, mode: "auto" | "wake" | "mic", wav: Blob) {
+  async function hearSegment(listener: VoiceListener, mode: "auto" | "wake" | "mic" | "realtime", wav: Blob) {
     if (listenerRef.current !== listener) return; // 已经被停掉，或者换成了别的模式
+    if (mode === "realtime") {
+      const barged = bargeFiredRef.current;
+      bargeFiredRef.current = false;
+      // 没打断过、却在播报期间或刚停播时收到的“语音段”：多半是扬声器漏进来的，不送去识别
+      if (!barged && (speakingRef.current || Date.now() - speakStoppedAtRef.current < ECHO_TAIL_MS)) return;
+    }
     hearingBusyRef.current = true;
     syncListenerPause();
     if (micTimerRef.current) { window.clearTimeout(micTimerRef.current); micTimerRef.current = null; }
     try {
       const text = (await deepseekASR({ apiKey: apiKey.trim(), blob: wav })).trim();
       if (listenerRef.current !== listener) return;
-      if (text) handleHeardRef.current(mode, text);
+      if (text) void handleHeardRef.current(mode, text);
       else if (mode === "mic") { setError("没有识别到内容，请再说一次"); armMicTimer(); }
     } catch (e: any) {
       if (listenerRef.current !== listener) return;
@@ -588,7 +696,7 @@ export function AgentSidebar(props: Props) {
   }
 
   /** 各入口拿到识别文字后的处理（与原来用浏览器识别时一致）。每一轮渲染都把它记到 handleHeardRef */
-  function handleHeard(mode: "auto" | "wake" | "mic", text: string) {
+  async function handleHeard(mode: "auto" | "wake" | "mic" | "realtime", text: string) {
     if (mode === "mic") {
       setVoiceText("");
       stopListener();
@@ -607,7 +715,24 @@ export function AgentSidebar(props: Props) {
     if (confirmRef.current) {
       if (classifyVoiceConfirm(text) === "unclear") return;
     } else if (isVoiceNoise(text, wakeWord)) return;
+    if (mode === "realtime" && busyRef.current && !waitingRef.current) {
+      // AI 还在写回复、或在跑工具（这时没有出声）：先让它停下（和点「停止」一样），停了再发这一句
+      abortRef.current?.abort();
+      if (!(await waitIdle())) { setError("上一条还没处理完，这句话没有发出去；等它结束后再说一次。"); return; }
+      void sendRef.current(text);
+      return;
+    }
     void send(text);
+  }
+
+  /** 等 AI 把手头的活收尾：点了「停止」之后，在写的那段立刻停，正在跑的工具跑完才停 */
+  async function waitIdle(ms = 8000): Promise<boolean> {
+    const until = Date.now() + ms;
+    while (busyRef.current) {
+      if (Date.now() > until) return false;
+      await new Promise<void>((r) => window.setTimeout(r, 50));
+    }
+    return true;
   }
 
   function startAutoListen() {
@@ -639,11 +764,7 @@ export function AgentSidebar(props: Props) {
     stopListener();
     setListening(false);
     stopRecordingSilently();
-    if (gatewayRef.current) {
-      gatewayRef.current.stop();
-      gatewayRef.current = null;
-      setRealtimeOn(false);
-    }
+    setRealtimeOn(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceMode]);
 
@@ -751,6 +872,7 @@ export function AgentSidebar(props: Props) {
   }, [messages, busy, voiceMode]);
 
   handleHeardRef.current = handleHeard;
+  sendRef.current = send;
 
   const manualText = useMemo(() => buildAiManual(prefsSummary, customInstructions, maxToolRounds), [prefsSummary, customInstructions, maxToolRounds]);
   const usage = useMemo(() => {
@@ -1038,37 +1160,25 @@ export function AgentSidebar(props: Props) {
     }
   }
 
+  /** 实时对话：持续听，播报期间也不闭麦——用户一开口就停播，听他说完再处理；回复按句先播 */
   async function toggleRealtime() {
-    if (realtimeOn) {
-      gatewayRef.current?.stop();
-      gatewayRef.current = null;
-      setRealtimeOn(false);
-      return;
-    }
-    if (!apiKey.trim()) { setError("需要先在 设置 → 智能 填 API Key"); return; }
-    let started: VoiceGatewayClient | null = null;
-    try {
-      stopOtherVoiceModes("realtime");
-      const client = new VoiceGatewayClient(apiKey.trim(), model, voiceSensitivity ?? "standard", {
-        onAsr: (text) => { void send(text); },
-        onError: (msg) => setError(msg),
-      });
-      started = client;
-      // 先登记再等麦克风和网关：等待期间关面板 / 切模式 / 再点一下“实时”时才停得掉它。
-      // 上一次还没连完就被再点了一下的话，先收掉上一次
-      gatewayRef.current?.stop();
-      gatewayRef.current = client;
-      await client.start();
-      // 等待期间被停掉了（或被新点的那一个取代）：不提示，那是用户自己的操作
-      if (gatewayRef.current !== client) return;
-      setRealtimeOn(true);
-      setError("");
-    } catch (e: any) {
-      if (started && gatewayRef.current === started) {
-        gatewayRef.current = null;
-        setError(mediaErrorText(e));
-      }
-    }
+    if (realtimeOn) { stopRealtime(); return; }
+    // 开始听之前先停掉当前播报，免得把自己的声音听进去
+    stopSpeaking();
+    stopOtherVoiceModes("realtime");
+    setError("");
+    // 请求一发出就算打开：等麦克风授权的那几秒里按钮是“开”的，再点一下 = 关掉
+    setRealtimeOn(true);
+    const l = await startListening("realtime");
+    if (l) setRealtimeOn(true); // startListening 开头会走 stopListener，把上一次的“开”清掉
+    // 没启动成、而且不是被别的语音模式取代（等待期间用户又开了别的）：把开关拨回去
+    else if (!listenerRef.current) setRealtimeOn(false);
+  }
+
+  function stopRealtime() {
+    if (listenModeRef.current === "realtime") stopListener();
+    bargeFiredRef.current = false;
+    setRealtimeOn(false);
   }
 
   useEffect(() => {
@@ -1077,8 +1187,6 @@ export function AgentSidebar(props: Props) {
       stopWake();
       stopListener();
       stopRecordingSilently();
-      gatewayRef.current?.stop();
-      gatewayRef.current = null;
       try { audioRef.current?.pause?.(); } catch { /* ignore */ }
       try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
       try { void beepCtxRef.current?.close?.(); } catch { /* ignore */ }
@@ -1099,13 +1207,13 @@ export function AgentSidebar(props: Props) {
   }
 
   /** 切换语音模式时把其余的都停掉。判断一律看“现在有没有东西挂着”（ref），不看界面状态：
-   *  等麦克风授权 / 等网关连接的那几秒里，界面状态还没变，但东西已经在等了 */
+   *  等麦克风授权的那几秒里，界面状态还没变，但东西已经在等了 */
   function stopOtherVoiceModes(keep: "record" | "realtime" | "wake" | "auto" | "mic") {
     // 还没拿到麦克风的录音请求也在这里作废
     if (keep !== "record") stopRecordingSilently();
-    if (keep !== "realtime" && gatewayRef.current) {
-      gatewayRef.current.stop();
-      gatewayRef.current = null;
+    if (keep !== "realtime" && listenModeRef.current === "realtime") {
+      stopListener();
+      bargeFiredRef.current = false;
       setRealtimeOn(false);
     }
     if (keep !== "wake") stopWake();
@@ -1365,6 +1473,8 @@ export function AgentSidebar(props: Props) {
         }
         const streamId = nextId();
         let streamed = "";
+        // 实时对话：这条回复一边写一边按句念（见 speakWhileStreaming）
+        const speech: StreamSpeech = { cursor: 0, plan: null };
         setMessages((prev) => [...prev, { id: streamId, kind: "assistant", text: "" }]);
         let out: ModelOut;
         // 联网搜索的过程卡片：插在正在输出的这条回复前面。第一条搜索事件到来时建卡片，之后不断更新
@@ -1402,11 +1512,15 @@ export function AgentSidebar(props: Props) {
           out = await callModel(withManual, (t) => {
             streamed += t;
             setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: streamed } : m)));
+            if (voiceMode && listenModeRef.current === "realtime") speakWhileStreaming(speech, streamed);
           }, webOn, onServerTool);
         } catch (e) {
           setMessages((prev) => prev.filter((m) => m.id !== streamId));
           throw e;
         }
+        // 实时对话：这条回复写完了，没赶上句末标点的尾巴也念掉；按句念过的这条不再整段念一遍
+        finishStreamSpeech(speech, streamed);
+        if (speech.plan) lastSpokenRef.current = out.content || "（无文字回复）";
         if (out.usage) {
           addUsage(model, out.usage);
           setUsageToday(getTodayUsage());
@@ -1718,7 +1832,7 @@ export function AgentSidebar(props: Props) {
             </button>
           </div>
           <div className="voice-tools">
-            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label="实时对话" title="实时对话（需麦克风 + 网关）" onClick={() => void toggleRealtime()}>
+            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label="实时对话" title="实时对话（持续聆听，可以随时插话：你一开口，它就停下来听你说）" onClick={() => void toggleRealtime()}>
               <IconWaveSine size={14} /><span>实时</span>
             </button>
             <button className="voice-tool" aria-label="检测麦克风" title="检测麦克风" onClick={() => void checkMic()}>
@@ -1735,7 +1849,7 @@ export function AgentSidebar(props: Props) {
               <IconEar size={14} /><span>唤醒</span>
             </button>
           </div>
-          <div className="voice-hint">{voiceSupported ? "唤醒、自动、麦克风按钮直接用 DeepSeek 识别（需要 API Key）；实时对话另需本机语音网关" : "当前浏览器不支持麦克风，可用键盘输入"}</div>
+          <div className="voice-hint">{voiceSupported ? "唤醒、自动、实时、麦克风按钮都用 DeepSeek 识别（需要 API Key）；实时对话可以随时插话" : "当前浏览器不支持麦克风，可用键盘输入"}</div>
         </div>
       </div>
     );

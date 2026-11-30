@@ -5,8 +5,8 @@
  * 而 macOS / Windows 桌面端的 WebView 里没有这个接口。现在唤醒监听、自动对话、麦克风按钮都走这里，
  * 语音只发给用户自己配置的 DeepSeek。
  *
- * 断句规则沿用 voice-gateway/server.mjs 的 VAD：能量超过阈值算在说话，静音满 700ms 结束一段；
- * 敏感度三档（高 / 标准 / 低）的阈值也相同。
+ * 断句规则这套最早和本机语音网关一致（网关已移除）：能量超过阈值算在说话，静音满 700ms 结束一段；
+ * 敏感度三档（高 / 标准 / 低）的阈值也相同。播报期间不闭麦，由 BargeDetector 做打断检测（barge-in）。
  */
 export type VoiceSensitivity = "high" | "standard" | "low";
 
@@ -18,17 +18,21 @@ export const VAD_MAX_SEGMENT_MS = 15000;
 export const VAD_MIN_SPEECH_MS = 240;
 /** 只听一句时，等这么久还没有人说话就放弃 */
 export const MIC_ONE_SHOT_TIMEOUT_MS = 12000;
+/** 打断检测：播报期间麦克风连续这么久“响”才算用户开口 */
+export const BARGE_SUSTAIN_MS = 300;
+/** 打断判定的能量阈值是普通断句阈值的几倍（播报时扬声器难免漏进麦克风一点，抬高门槛少误判） */
+export const BARGE_THRESHOLD_GAIN = 2;
 /** 能量判定的小块长度（毫秒）：逐样本判定太敏感，一个响一点的采样就会触发 */
 const BLOCK_MS = 20;
 /** 开始说话前的预录（毫秒）：免得把第一个字削掉 */
 const PREROLL_MS = 120;
 
-/** 敏感度 → 能量阈值（16 位采样的平均绝对值），与网关一致 */
+/** 敏感度 → 能量阈值（16 位采样的平均绝对值） */
 export function vadThreshold(sensitivity: VoiceSensitivity): number {
   return sensitivity === "high" ? 300 : sensitivity === "low" ? 900 : 500;
 }
 
-/** 线性插值重采样（与 voiceGateway.ts 里的实现一致） */
+/** 线性插值重采样 */
 export function resampleLinear(input: Float32Array, from: number, to: number): Float32Array {
   if (from === to) return input;
   const ratio = from / to;
@@ -184,14 +188,68 @@ function concat(parts: Int16Array[], len: number): Int16Array {
   return out;
 }
 
+/**
+ * 打断检测（barge-in，纯逻辑，可在 Node 里测）。播报期间麦克风照常采集，用更高的能量门槛盯着：
+ * 连续 BARGE_SUSTAIN_MS 这么久都“响”才算用户在开口（扬声器漏进麦克风的是持续小声，短暂一声响不算）。
+ */
+export class BargeDetector {
+  private readonly threshold: number;
+  private readonly sustainMs: number;
+  /** 已布防 */
+  private armed = false;
+  /** 这一轮已经报过“用户开口”：报过之后要重新 arm 才会再报 */
+  private fired = false;
+  /** 累计连续响的时长（毫秒），中间出现一帧不响就清零 */
+  private loudMs = 0;
+
+  constructor(threshold: number, sustainMs: number = BARGE_SUSTAIN_MS) {
+    this.threshold = threshold;
+    this.sustainMs = sustainMs;
+  }
+
+  /** 已布防，而且这一轮还没报过 */
+  get active(): boolean { return this.armed && !this.fired; }
+
+  /** 开始盯着：清空连续响的计时和“已报过”标记 */
+  arm(): void {
+    this.armed = true;
+    this.fired = false;
+    this.loudMs = 0;
+  }
+
+  disarm(): void {
+    this.armed = false;
+    this.loudMs = 0;
+  }
+
+  /** 喂一帧 PCM；返回 true 表示这一帧判定“用户开口”（每次 arm 之后最多报一次） */
+  feed(pcm: Int16Array, sampleRate = 16000): boolean {
+    if (!this.armed || this.fired || !pcm.length || !(sampleRate > 0)) return false;
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) sum += Math.abs(pcm[i]);
+    if (sum / pcm.length <= this.threshold) {
+      // 一帧不响：连续计时清零
+      this.loudMs = 0;
+      return false;
+    }
+    this.loudMs += pcm.length / sampleRate * 1000;
+    if (this.loudMs < this.sustainMs) return false;
+    this.fired = true;
+    this.loudMs = 0;
+    return true;
+  }
+}
+
 export interface VoiceListenerHandlers {
   /** 一段语音结束，交给调用方去识别 */
   onSegment: (wav: Blob) => void;
+  /** 打断检测布防期间（播报中）检测到用户开口 */
+  onSpeechStart?: () => void;
 }
 
 /**
- * 麦克风监听器。start() 申请麦克风并开始断句；setPaused(true) 暂停（播报、处理期间避免听到自己）；
- * stop() 释放麦克风。
+ * 麦克风监听器。start() 申请麦克风并开始断句；setPaused(true) 暂停（处理期间避免听到自己）；
+ * setBargeGuard(true) 布防打断检测（播报期间不闭麦，用户开口即触发 onSpeechStart）；stop() 释放麦克风。
  */
 /** 启动途中被 stop() 打断时抛的错误：不是故障，界面不用提示 */
 export const VOICE_START_CANCELLED = "VOICE_START_CANCELLED";
@@ -201,6 +259,8 @@ export class VoiceListener {
   private stream: MediaStream | null = null;
   private proc: ScriptProcessorNode | null = null;
   private seg: VadSegmenter | null = null;
+  /** 打断检测：播报期间布防，阈值取普通断句的几倍，避免把扬声器漏音当成人声 */
+  private readonly barge: BargeDetector;
   private paused = false;
   private running = false;
   /** start() 完成之前被 stop() 调过：拿到麦克风后要自己收掉，不能留在占用状态 */
@@ -208,7 +268,9 @@ export class VoiceListener {
   /** 音频上下文还没被用户手势解锁时挂着的事件：点一下页面 / 按一下键就恢复 */
   private unlock: (() => void) | null = null;
 
-  constructor(private sensitivity: VoiceSensitivity, private handlers: VoiceListenerHandlers) {}
+  constructor(private sensitivity: VoiceSensitivity, private handlers: VoiceListenerHandlers) {
+    this.barge = new BargeDetector(vadThreshold(sensitivity) * BARGE_THRESHOLD_GAIN);
+  }
 
   get active(): boolean { return this.running; }
 
@@ -250,6 +312,7 @@ export class VoiceListener {
       for (let i = 0; i < out.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(out[i] * 32767)));
       const segPcm = seg.feed(pcm);
       if (segPcm) this.handlers.onSegment(encodeWav(segPcm, 16000));
+      if (this.barge.feed(pcm)) this.handlers.onSpeechStart?.();
     };
     // 录音节点不直接连扬声器（会听到自己的声音）；用零增益节点保证 ScriptProcessor 持续回调
     const sink = ctx.createGain();
@@ -267,6 +330,12 @@ export class VoiceListener {
   }
 
   get isPaused(): boolean { return this.paused; }
+
+  /** 打断检测布防 / 撤防：播报期间布防，检测到用户开口触发 onSpeechStart */
+  setBargeGuard(on: boolean): void {
+    if (on) this.barge.arm();
+    else this.barge.disarm();
+  }
 
   stop(): void {
     this.running = false;

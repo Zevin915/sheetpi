@@ -2,7 +2,9 @@
 // 运行：pnpm tsx scripts/test-voice.ts
 import { classifyVoiceConfirm } from "../src/agent";
 import { isVoiceNoise, collapseRepeat, matchWakeWord, parseWakeVariants } from "../src/voiceGateway";
-import { VadSegmenter, encodeWav, resampleLinear, vadThreshold, VAD_SILENCE_MS, VAD_MAX_SEGMENT_MS, VAD_MIN_SPEECH_MS } from "../src/voiceListener";
+import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "../src/voiceSpeech";
+import { readFileSync } from "node:fs";
+import { VadSegmenter, BargeDetector, encodeWav, resampleLinear, vadThreshold, VAD_SILENCE_MS, VAD_MAX_SEGMENT_MS, VAD_MIN_SPEECH_MS, BARGE_SUSTAIN_MS, BARGE_THRESHOLD_GAIN } from "../src/voiceListener";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -70,7 +72,7 @@ const run = (seg: VadSegmenter, parts: Int16Array[], frameMs = 40) => {
 };
 const mk = (opts: any = {}) => new VadSegmenter({ threshold: 500, ...opts });
 
-assert(vadThreshold("high") === 300 && vadThreshold("standard") === 500 && vadThreshold("low") === 900, "阈值：高 300 / 标准 500 / 低 900（与网关一致）");
+assert(vadThreshold("high") === 300 && vadThreshold("standard") === 500 && vadThreshold("low") === 900, "阈值：高 300 / 标准 500 / 低 900");
 assert(VAD_SILENCE_MS === 700 && VAD_MIN_SPEECH_MS === 240 && VAD_MAX_SEGMENT_MS === 15000, "断句参数：静音 700ms、最短 240ms、单段最长 15s");
 
 // 重采样
@@ -145,6 +147,52 @@ assert(VAD_SILENCE_MS === 700 && VAD_MIN_SPEECH_MS === 240 && VAD_MAX_SEGMENT_MS
   assert(run(new VadSegmenter({ threshold: vadThreshold("low") }), [speech(600), silence(900)]).length === 1, "低档：正常说话仍然能识别为说话"); }
 
 
+// ---- 打断检测（BargeDetector）：播报期间不闭麦，用户开口就停播（barge-in）----
+assert(BARGE_SUSTAIN_MS === 300 && BARGE_THRESHOLD_GAIN === 2, "打断参数：连续 300ms 才算开口、阈值是普通断句的 2 倍");
+
+// 静音帧从不报
+{ const d = new BargeDetector(500); d.arm();
+  const fired = Array.from({ length: 25 }, () => d.feed(silence(40))).some(Boolean);
+  assert(!fired && d.active, "静音帧：怎么喂都不报，布防保持"); }
+
+// 短促响声（不到 300ms）不报；中间来一帧安静，累计清零
+{ const d = new BargeDetector(500); d.arm();
+  assert(!Array.from({ length: 7 }, () => d.feed(speech(40))).some(Boolean), "短促响声 280ms（不到 300ms）：不报");
+  d.feed(silence(40));
+  assert(!Array.from({ length: 7 }, () => d.feed(speech(40))).some(Boolean), "安静一帧把累计清零：再来 280ms 还是不到 300ms，不报");
+  assert(d.feed(speech(40)) === true, "之后不中断地继续响（累计满 300ms）：报"); }
+
+// 连续响满 300ms 报一次；之后不再报，重新 arm 之后才能再报
+{ const d = new BargeDetector(500); d.arm();
+  let firedAt = -1;
+  for (let i = 0; i < 10; i++) if (d.feed(speech(40))) { firedAt = i; break; }
+  assert(firedAt === 7, `连续响：第 8 帧报（累计 320ms，实际第 ${firedAt + 1} 帧）`);
+  assert(!Array.from({ length: 10 }, () => d.feed(speech(400))).some(Boolean) && !d.active, "报过之后继续响不再报，active 变 false");
+  d.feed(silence(1000));
+  assert(d.feed(speech(1000)) === false, "报过之后即使隔了静音也不报（要重新 arm）");
+  d.arm();
+  assert(d.active, "重新 arm：恢复布防");
+  assert(Array.from({ length: 8 }, () => d.feed(speech(40))).filter(Boolean).length === 1, "重新 arm 后响满 300ms：恰好再报一次"); }
+
+// disarm 之后不报
+{ const d = new BargeDetector(500); d.arm();
+  for (let i = 0; i < 5; i++) d.feed(speech(40));
+  d.disarm();
+  assert(!d.active && !Array.from({ length: 10 }, () => d.feed(speech(40))).some(Boolean), "disarm：不布防，响多久都不报"); }
+
+// 阈值：响度在普通阈值和打断阈值之间时，打断检测不理会（扬声器漏音就是这个量级）
+{ const mid = pcm(40, 700); // 平均幅度 700：超过普通断句阈值 500，低于打断阈值 1000
+  const barge = new BargeDetector(vadThreshold("standard") * BARGE_THRESHOLD_GAIN); barge.arm();
+  const normal = new BargeDetector(500); normal.arm();
+  assert(!Array.from({ length: 15 }, () => barge.feed(mid)).some(Boolean), "响度 700 < 打断阈值 1000：喂 600ms 也不报");
+  assert(Array.from({ length: 8 }, () => normal.feed(mid)).filter(Boolean).length === 1, "同样的声音按普通阈值 500 照样报：差别只在阈值"); }
+
+// 空 PCM / 采样率不合法：不报
+{ const d = new BargeDetector(500); d.arm();
+  assert(d.feed(new Int16Array(0)) === false && d.active, "空 PCM：不报");
+  assert(d.feed(speech(40), 0) === false && d.feed(speech(40), -16000) === false, "采样率不是正数：不报"); }
+
+
 // ---- 唤醒词匹配（语音走 DeepSeek 识别后，唤醒词偶尔会被写错：同音字、叠字变一个字、多出语气词）----
 assert(collapseRepeat("呱呱") === "呱" && collapseRepeat("哇哇") === "哇", "叠字：呱呱 → 呱");
 assert(collapseRepeat("小简") === "" && collapseRepeat("A") === "", "叠字：不是叠字的词不收缩");
@@ -198,6 +246,34 @@ assert(matchWakeWord("", "呱呱") === null && matchWakeWord("呱呱", "") === n
   assert(lots.length === 12 && lots.every((s) => !/[啊呀嗯]$/.test(s)), `候选解析：超过 12 个时名额先给不带语气词的 → ${JSON.stringify(lots)}`);
 }
 function parseWakeVariatsBroken() { return parseWakeVariants("[\"卦卦\", \"瓜瓜\"", "呱呱").length === 0; }
+
+
+// ---- 朗读文本：整段念（回复写完之后）与按句先播（实时对话）共用“最多两句、120 字”----
+assert(SPEAK_MAX_SENTENCES === 2 && SPEAK_MAX_CHARS === 120, "朗读上限：一条消息最多两句、120 字");
+assert(cleanForSpeech("**加粗** 和 `代码`") === "加粗 和 代码", "朗读文本：去掉 Markdown 符号");
+assert(cleanForSpeech("```\nlet a = 1;\n```") === "代码块", "朗读文本：代码块只念“代码块”");
+assert(cleanForSpeech("见 [文档](https://x.y/z)") === "见 文档", "朗读文本：链接只念文字");
+assert(spokenSummary("第一句。第二句。第三句。") === "第一句。第二句。", "整段念：只念前两句");
+assert(spokenSummary("没有句号的回复") === "没有句号的回复", "整段念：没有句末标点也照念");
+assert(spokenSummary("```js\ncode\n```") === "代码块", "整段念：代码块");
+assert(spokenSummary("   ") === "", "整段念：没有可念的内容返回空串");
+assert(spokenSummary("字".repeat(200)) === "字".repeat(SPEAK_MAX_CHARS) + "。", "整段念：超过 120 字截断并补句号");
+assert(nextSpokenSentence("还没写完", 0) === null, "按句先播：句末标点还没出现，先不念");
+const first = nextSpokenSentence("我先看看。然后", 0);
+assert(first?.text === "我先看看。" && first.end === 5, `按句先播：第一句一出来就能念 → ${JSON.stringify(first)}`);
+assert(nextSpokenSentence("我先看看。然后", first!.end) === null, "按句先播：第二句还没写完");
+const second = nextSpokenSentence("我先看看。结果是这样！", first!.end);
+assert(second?.text === "结果是这样！" && second.end === 11, `按句先播：从上一句的末尾接着找 → ${JSON.stringify(second)}`);
+assert(nextSpokenSentence("第一行\n第二行", 0)?.text === "第一行", "按句先播：换行也算一句写完");
+const onlyMarks = nextSpokenSentence("**\n**好了。", 0);
+assert(onlyMarks?.text === "好了。" && onlyMarks.end === 8, `按句先播：洗完什么都不剩的一句跳过 → ${JSON.stringify(onlyMarks)}`);
+
+
+// ---- 语音模块不依赖调试钩子：正式包里没有 window.__SHEETX__，桌面测试包里却有，所以在这里守住 ----
+for (const f of ["voiceListener.ts", "voiceGateway.ts", "voiceSpeech.ts"]) {
+  const n = (readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8").match(/__SHEETX__/g) ?? []).length;
+  assert(n === 0, `调试钩子：${f} 不依赖 window.__SHEETX__（出现 ${n} 次）`);
+}
 
 console.log(`\n===== 结果：${ok} 通过 / ${fail} 失败 =====`);
 process.exit(fail ? 1 : 0);

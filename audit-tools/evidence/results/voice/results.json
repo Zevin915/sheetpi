@@ -129,26 +129,32 @@
     "唤醒监听"
    ],
    "micBtn": true,
-   "hint": "唤醒、自动、麦克风按钮直接用 DeepSeek 识别（需要 API Key）；实时对话另需本机语音网关",
+   "hint": "唤醒、自动、实时、麦克风按钮都用 DeepSeek 识别（需要 API Key）；实时对话可以随时插话",
    "statusText": "空闲"
   },
   "onEnter": {
    "srCreated": 0,
    "gumCalled": 0,
-   "autoBtnOn": false,
+   "autoBtnOff": true,
    "noBrowserRecognition": true
   },
   "realtimeOn": true,
-  "wsUrl": "ws://127.0.0.1:8787?token=test-token-123",
-  "wsUrlHasToken": true,
-  "configMsg": {
-   "type": "config",
-   "apiKey": "sk-voice-probe-fake-000000000000",
-   "model": "deepseek-flash",
-   "sensitivity": "standard"
+  "realtime": {
+   "oneMic": true,
+   "noNewWs": true,
+   "noVoiceWs": true
   },
-  "wsBinaryFlowing": true,
-  "autoOpenedBeforeClose": true,
+  "realtimeOff": {
+   "off": true,
+   "micReleased": true,
+   "tracksEnded": true
+  },
+  "autoTakesOver": {
+   "autoOn": true,
+   "oneStream": true,
+   "newGumCalls": 1,
+   "realtimeBtnReset": true
+  },
   "closed": true,
   "afterClose": {
    "panelGone": true,
@@ -156,7 +162,6 @@
    "srStopped": true,
    "allMicReleased": true,
    "acClosed": true,
-   "wsClosed": true,
    "tracksEnded": true
   }
  },
@@ -196,7 +201,7 @@
     "noiseSuppression": true
    }
   },
-  "graph": [
+  "_graph": [
    {
     "src": "MediaStreamAudioSourceNode",
     "dest": "ScriptProcessorNode",
@@ -238,7 +243,7 @@
  "V3b_record_cap_120s": {
   "started": true,
   "autoStopped": true,
-  "elapsedS": 120.5,
+  "elapsedS": 120.1,
   "tipAfterCap": "已到 120 秒上限，自动停止并识别",
   "capTipOk": true,
   "asrCalledAfterCap": true
@@ -326,7 +331,7 @@
    "micOpened": true,
    "noBrowserRecognition": true,
    "variantsSaved": true,
-   "variants": [
+   "_variants": [
     "卦卦",
     "卦",
     "瓜瓜",
@@ -336,7 +341,7 @@
     "挂挂",
     "挂"
    ],
-   "cases": {
+   "_cases": {
     "noWake": {
      "heard": true,
      "sent": false
@@ -366,45 +371,54 @@
      "sent": false
     }
    },
+   "filtering": {
+    "noWakeNotSent": true,
+    "standardSent": true,
+    "homophoneCollapsedSent": true,
+    "collapsedSent": true,
+    "particleSent": true,
+    "homophoneSent": true,
+    "onlyWakeWordNotSent": true
+   },
    "continuesListening": {
     "asrTotal": 16,
     "stillOneStream": true
    },
    "timeline": [
     {
-     "t": -160294,
+     "t": -159946,
      "ev": "识别#0:给表头换个样式"
     },
     {
-     "t": -34748,
+     "t": -34399,
      "ev": "识别#1:超时前的最后一句话"
     },
     {
-     "t": -22459,
+     "t": -22500,
      "ev": "识别#2:确定"
     },
     {
-     "t": -19201,
+     "t": -19231,
      "ev": "识别#3:不确定"
     },
     {
-     "t": -15943,
+     "t": -15962,
      "ev": "识别#4:不可以"
     },
     {
-     "t": -12673,
+     "t": -12693,
      "ev": "识别#5:好像不对"
     },
     {
-     "t": -9415,
+     "t": -9428,
      "ev": "识别#6:再想想，不好说"
     },
     {
-     "t": -6151,
+     "t": -6159,
      "ev": "识别#7:可以"
     },
     {
-     "t": -2887,
+     "t": -2895,
      "ev": "识别#8:今天中午吃什么"
     },
     {
@@ -412,87 +426,87 @@
      "ev": "启动#1"
     },
     {
-     "t": 1912,
+     "t": 1911,
      "ev": "恢复"
     },
     {
-     "t": 2457,
+     "t": 2459,
      "ev": "说话1300ms"
     },
     {
-     "t": 4642,
+     "t": 4640,
      "ev": "暂停"
     },
     {
-     "t": 4642,
+     "t": 4640,
      "ev": "识别#9:今天天气不错适合出去走走"
     },
     {
-     "t": 4943,
+     "t": 4942,
      "ev": "恢复"
     },
     {
-     "t": 13906,
+     "t": 13915,
      "ev": "说话1300ms"
     },
     {
-     "t": 16076,
+     "t": 16160,
      "ev": "暂停"
     },
     {
-     "t": 16076,
+     "t": 16160,
      "ev": "识别#10:呱呱，帮我冻结表头"
     },
     {
-     "t": 16378,
+     "t": 16462,
      "ev": "暂停"
     },
     {
-     "t": 16378,
+     "t": 16462,
      "ev": "模型被调用#1"
     },
     {
-     "t": 16378,
+     "t": 16463,
      "ev": "暂停"
     },
     {
-     "t": 16378,
+     "t": 16463,
      "ev": "恢复"
     },
     {
-     "t": 16380,
+     "t": 16467,
      "ev": "暂停"
     },
     {
-     "t": 16382,
+     "t": 16469,
      "ev": "暂停"
     },
     {
-     "t": 16424,
+     "t": 16513,
      "ev": "恢复"
     },
     {
-     "t": 16772,
+     "t": 16862,
      "ev": "恢复"
     },
     {
-     "t": 16772,
+     "t": 16862,
      "ev": "恢复"
     },
     {
-     "t": 17508,
+     "t": 17521,
      "ev": "说话1300ms"
     },
     {
-     "t": 19745,
+     "t": 19744,
      "ev": "暂停"
     },
     {
-     "t": 19745,
+     "t": 19744,
      "ev": "识别#11:卦描述统计当前表"
     },
     {
-     "t": 20047,
+     "t": 20046,
      "ev": "暂停"
     },
     {
@@ -504,95 +518,95 @@
      "ev": "暂停"
     },
     {
-     "t": 20048,
+     "t": 20047,
      "ev": "恢复"
     },
     {
-     "t": 21113,
+     "t": 21129,
      "ev": "说话1300ms"
     },
     {
-     "t": 23329,
+     "t": 23328,
      "ev": "暂停"
     },
     {
-     "t": 23329,
+     "t": 23328,
      "ev": "识别#12:呱描述统计当前表"
     },
     {
-     "t": 23631,
+     "t": 23628,
      "ev": "暂停"
     },
     {
-     "t": 23632,
+     "t": 23629,
      "ev": "模型被调用#3"
     },
     {
-     "t": 23632,
+     "t": 23629,
      "ev": "暂停"
     },
     {
-     "t": 23632,
+     "t": 23629,
      "ev": "恢复"
     },
     {
-     "t": 24719,
+     "t": 24733,
      "ev": "说话1300ms"
     },
     {
-     "t": 26913,
+     "t": 26912,
      "ev": "暂停"
     },
     {
-     "t": 26913,
+     "t": 26912,
      "ev": "识别#13:呱呱啊！描述统计当前表"
     },
     {
-     "t": 27218,
+     "t": 27213,
      "ev": "暂停"
     },
     {
-     "t": 27218,
+     "t": 27214,
      "ev": "模型被调用#4"
     },
     {
-     "t": 27218,
+     "t": 27214,
      "ev": "暂停"
     },
     {
-     "t": 27218,
+     "t": 27214,
      "ev": "恢复"
     },
     {
-     "t": 28323,
+     "t": 28340,
      "ev": "说话1300ms"
     },
     {
-     "t": 30497,
+     "t": 30581,
      "ev": "暂停"
     },
     {
-     "t": 30497,
+     "t": 30581,
      "ev": "识别#14:瓜瓜，帮我冻结表头"
     },
     {
-     "t": 30799,
+     "t": 30882,
      "ev": "暂停"
     },
     {
-     "t": 30799,
+     "t": 30882,
      "ev": "模型被调用#5"
     },
     {
-     "t": 30799,
+     "t": 30882,
      "ev": "暂停"
     },
     {
-     "t": 30799,
+     "t": 30882,
      "ev": "恢复"
     },
     {
-     "t": 31926,
+     "t": 31945,
      "ev": "说话1300ms"
     },
     {
@@ -600,11 +614,11 @@
      "ev": "暂停"
     },
     {
-     "t": 34162,
+     "t": 34161,
      "ev": "识别#15:呱呱"
     },
     {
-     "t": 34464,
+     "t": 34462,
      "ev": "恢复"
     }
    ],
@@ -620,7 +634,7 @@
    }
   },
   "part2": {
-   "variants": {
+   "_variants2": {
     "word": "哇哇",
     "list": [
      "娃娃",
@@ -629,17 +643,24 @@
      "蛙"
     ]
    },
-   "oldWord": {
-    "heard": true,
-    "sent": false
+   "_cases2": {
+    "oldWord": {
+     "heard": true,
+     "sent": false
+    },
+    "newWord": {
+     "heard": true,
+     "sent": true
+    },
+    "newWordHomophone": {
+     "heard": true,
+     "sent": true
+    }
    },
-   "newWord": {
-    "heard": true,
-    "sent": true
-   },
-   "newWordHomophone": {
-    "heard": true,
-    "sent": true
+   "wordSwitch": {
+    "oldWordNotSent": true,
+    "newWordSent": true,
+    "newWordHomophoneSent": true
    }
   }
  },
@@ -660,11 +681,11 @@
    ]
   },
   "finalSent": true,
-  "sentText": "帮我冻结表头\n\n[环境] 时间=2026-11-26 12:",
+  "sentText": "帮我冻结表头\n\n[环境] 时间=2026-11-30 08:",
   "audioSeconds": 2.12,
   "resumedAfterReply": {
    "sent": true,
-   "text": "描述统计当前表\n\n[环境] 时间=2026-11-26 12",
+   "text": "描述统计当前表\n\n[环境] 时间=2026-11-30 08",
    "stillOneStream": true
   },
   "pauseResumeEvents": {
@@ -732,83 +753,83 @@
   ],
   "pendingTimeline": [
    {
-    "t": 168,
+    "t": 6,
     "ev": "启动#2"
    },
    {
-    "t": 168,
+    "t": 6,
     "ev": "恢复"
    },
    {
-    "t": 780,
+    "t": 758,
     "ev": "暂停"
    },
    {
-    "t": 782,
+    "t": 759,
     "ev": "暂停"
    },
    {
-    "t": 793,
+    "t": 766,
     "ev": "恢复"
    },
    {
-    "t": 1284,
+    "t": 1260,
     "ev": "说话900ms@0.3"
    },
    {
-    "t": 3092,
+    "t": 3076,
     "ev": "暂停"
    },
    {
-    "t": 3092,
+    "t": 3076,
     "ev": "识别#4:今天中午吃什么"
    },
    {
-    "t": 3393,
+    "t": 3377,
     "ev": "恢复"
    },
    {
-    "t": 4189,
+    "t": 4162,
     "ev": "说话900ms@0.3"
    },
    {
-    "t": 5994,
+    "t": 5977,
     "ev": "暂停"
    },
    {
-    "t": 5994,
+    "t": 5977,
     "ev": "识别#5:不确定"
    },
    {
-    "t": 6297,
+    "t": 6279,
     "ev": "恢复"
    },
    {
-    "t": 6297,
+    "t": 6280,
     "ev": "恢复"
    },
    {
-    "t": 6300,
+    "t": 6281,
     "ev": "恢复"
    },
    {
-    "t": 6300,
+    "t": 6281,
     "ev": "暂停"
    },
    {
-    "t": 6544,
+    "t": 6286,
     "ev": "暂停"
    },
    {
-    "t": 6569,
+    "t": 6324,
     "ev": "恢复"
    },
    {
-    "t": 6919,
+    "t": 6674,
     "ev": "恢复"
    },
    {
-    "t": 6919,
+    "t": 6674,
     "ev": "恢复"
    }
   ],
@@ -817,13 +838,13 @@
   }
  },
  "V8_tts": {
+  "_entryBody": {
+   "text": "我在，请说。",
+   "voice_id": "tide",
+   "format": "wav",
+   "filter_markdown": true
+  },
   "entry": {
-   "body": {
-    "text": "我在，请说。",
-    "voice_id": "tide",
-    "format": "wav",
-    "filter_markdown": true
-   },
    "voiceOk": true,
    "textOk": true,
    "formatOk": true,
@@ -831,10 +852,10 @@
   },
   "noHistorySpeak": true,
   "summary": {
-   "len": 12,
    "firstTwoOnly": true,
    "lenOk": true,
-   "text": "这是第一句。这是第二句。"
+   "_len": 12,
+   "_text": "这是第一句。这是第二句。"
   },
   "fallback": {
    "spoke": true,
@@ -852,42 +873,148 @@
    "recording": true
   }
  },
- "V9_gateway_fe": {
-  "noTokenGate": {
-   "tipOk": true,
-   "tip": "录音失败：语音网关令牌未设置：网关启动时会自动生成并在终端打印（也写入 ~/.sheetx/voice-gateway-token），把它填到 设置 → 智能 → 语音网关令牌 后再开实时对话",
-   "noMicGrabbed": true,
-   "noWs": true,
-   "notStuck": true
+ "V9_realtime_basics": {
+  "start": {
+   "on": true,
+   "gumCalledOnce": true,
+   "echoCancellation": true,
+   "noiseSuppression": true,
+   "noAutoGain": true,
+   "noNewWs": true,
+   "noVoiceWs": true,
+   "hint": "唤醒、自动、实时、麦克风按钮都用 DeepSeek 识别（需要 API Key）；实时对话可以随时插话",
+   "_constraints": {
+    "audio": {
+     "echoCancellation": true,
+     "noiseSuppression": true
+    }
+   }
   },
-  "noGateway": {
-   "waitedMs": 254,
-   "tip": "录音失败：无法连接语音网关：请先在终端运行 node voice-gateway/server.mjs（网关令牌要与 设置 → 智能 → 语音网关令牌 一致）",
-   "tipOk": true,
-   "notStuck": true
+  "idleSpeak": {
+   "heard": true,
+   "sent": true,
+   "sentText": "帮我冻结表头\n\n[环境] 时间=2026-11-30 08:05；权限=自主（自",
+   "replyTts": true
   },
-  "realtimeOn": true,
-  "wsUrlHasToken": true,
-  "config": {
-   "type": "config",
-   "model": "deepseek-flash",
-   "sensitivity": "standard",
-   "apiKeyPlain": true
+  "pauseDuringAsr": {
+   "sawPause": true,
+   "resumedAfter": true,
+   "startedOnce": true,
+   "log": [
+    "恢复",
+    "暂停",
+    "暂停",
+    "恢复",
+    "恢复",
+    "恢复",
+    "恢复",
+    "恢复",
+    "恢复",
+    "恢复"
+   ]
   },
-  "pcmFlowing": true,
-  "asrIntoFlow": true,
-  "pauseDuringSpeak": {
-   "speakSeen": true,
-   "framesBeforeSpeak": 0,
-   "framesDuringSpeak": 0,
-   "paused": true,
-   "resumed": true
+  "off": {
+   "off": true,
+   "micReleased": true,
+   "tracksEnded": true
   },
-  "stopRealtime": {
-   "wsClosed": true,
-   "btnOff": true
+  "nothingAfterOff": true
+ },
+ "V9b_realtime_barge": {
+  "held": {
+   "speaking": true,
+   "ttsOnce": true
   },
-  "acClosedOnPanelClose": true
+  "barge": {
+   "audioPaused": true,
+   "speakingGone": true,
+   "recognized": true,
+   "sent": true,
+   "stayedListening": true,
+   "noMoreTts": true,
+   "_ttsTexts": [
+    "第1条回复：先念的第一句。后念的第二句。",
+    "第2条回复：先念的第一句。后念的第二句。"
+   ]
+  },
+  "quietNoBarge": {
+   "stillSpeaking": true,
+   "noPause": true,
+   "endsNormally": true
+  },
+  "quietish": {
+   "noBarge": true,
+   "stillSpeaking": true,
+   "echoDropped": true
+  },
+  "resumedAfter": {
+   "heard": true,
+   "sent": true
+  }
+ },
+ "V9c_realtime_stream": {
+  "firstSentenceEarly": {
+   "chatStarted": true,
+   "ttsFired": true,
+   "firstIsSentence1": true,
+   "beforeStreamEnd": true,
+   "ttsText": "这是流式回复的第一句。"
+  },
+  "secondQueued": {
+   "ttsFired": true,
+   "isSentence2": true,
+   "ttsText": "跟着是排队等待的第二句话。"
+  },
+  "cap": {
+   "streamDone": true,
+   "ttsTotal": 2,
+   "onlyTwo": true,
+   "replyShownWhole": true
+  },
+  "busyStart": {
+   "busySeen": true,
+   "chatStarted": true,
+   "staysSilent": true
+  },
+  "_debug": {
+   "poll": [
+    {
+     "t": 3513,
+     "working": true,
+     "speaking": false,
+     "reqs": 3
+    }
+   ],
+   "chat2": {
+    "aborted": true,
+    "abortedAt": 3438,
+    "doneAt": null,
+    "startedAt": 3
+   },
+   "tips": "",
+   "workingNow": false,
+   "marks": {
+    "busySeen": 408,
+    "sayStart": 1209,
+    "sayDone": 3312,
+    "asrSeen": 3312
+   },
+   "lastAsrAt": 3135
+  },
+  "busyInterrupt": {
+   "reqAborted": true,
+   "newRequest": true,
+   "newTextSent": true
+  },
+  "confirmShown": true,
+  "voiceCancel": {
+   "heard": true,
+   "cleared": true
+  },
+  "voiceConfirm": {
+   "heard": true,
+   "cleared": true
+  }
  },
  "V11_status_lights": {
   "panel": {
@@ -973,7 +1100,7 @@
     },
     {
      "sel": ".voice-hint",
-     "text": "唤醒、自动、麦克风按钮直",
+     "text": "唤醒、自动、实时、麦克风",
      "c": 6.74
     }
    ]
@@ -1036,7 +1163,7 @@
     },
     {
      "sel": ".voice-hint",
-     "text": "唤醒、自动、麦克风按钮直",
+     "text": "唤醒、自动、实时、麦克风",
      "c": 4.91
     }
    ]
@@ -1095,26 +1222,40 @@
    "ctxClosed": true,
    "noError": true
   },
+  "realtimeOffWhileAsking": {
+   "asked": true,
+   "onWhileWaiting": true,
+   "gumCalls": 1,
+   "released": true,
+   "nothingBuilt": true,
+   "btnOff": true,
+   "noError": true,
+   "noAsr": true
+  },
   "realtimeDoubleTapWhileAsking": {
    "askedTwice": true,
-   "firstCancelledNoSocket": true,
    "firstCancelledNoLeak": true,
    "started": true,
    "oneStream": true,
-   "oneSocket": true,
+   "oneCtx": true,
    "released": true,
    "ctxClosed": true,
    "btnOff": true,
    "noError": true
   },
-  "realtimeSwitchedWhileConnecting": {
-   "micHeldWaitingGateway": true,
+  "realtimeSwitchedWhileAsking": {
+   "rtAsked": true,
+   "bothAsked": true,
    "realtimeOff": true,
    "wakeOn": true,
    "oneStream": true,
-   "socketClosed": true,
-   "noError": true,
-   "tip": "说“呱呱，描述统计当前表”"
+   "oneCtx": true,
+   "noVoiceWs": true,
+   "noError": true
+  },
+  "realtimeSwitchCleanup": {
+   "released": true,
+   "ctxClosed": true
   },
   "panelCloseWhileAsking": {
    "micCase": {
@@ -1123,12 +1264,12 @@
     "nothingBuilt": true
    },
    "recAsked": true,
+   "bothAsked": true,
+   "rtStarted": true,
    "recordCancelledNoLeak": true,
-   "recordNotStarted": true,
-   "realtimeWaitingGateway": true,
+   "oneRealtimeStream": true,
    "released": true,
-   "nothingBuilt": true,
-   "socketClosed": true
+   "ctxsAllClosed": true
   },
   "micOnSwitchToChat": {
    "started": true,

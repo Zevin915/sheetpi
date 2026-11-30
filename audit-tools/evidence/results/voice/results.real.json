@@ -1,164 +1,16 @@
 {
- "V13_real_playback": {
-  "noGesture": {
-   "acState": "suspended",
-   "playErr": "NotAllowedError",
-   "policy": "user-gesture-required(no override in real mode)"
-  },
-  "afterGesture": {
-   "panel": true,
-   "acCount": 2,
-   "chimeStateBefore": "running",
-   "chimeStateAfterExplicitResume": "running",
-   "acSampleRate": 48000,
-   "mediaPlays": 1
-  },
-  "realWavPlayback": {
-   "playResolved": true,
-   "t0": 0,
-   "t1": 0.672241,
-   "timeAdvanced": true,
-   "ended": true,
-   "duration": 1
-  },
-  "speechSynthesis": {
-   "hasSynth": true,
-   "voiceCount": 199,
-   "voiceNames": [
-    "婷婷",
-    "Albert",
-    "Alice"
-   ],
-   "onstart": true,
-   "onend": true,
-   "onerror": null
-  },
-  "resumeAfterSpeak": {
-   "panelOpenedByRealClick": true,
-   "listenerStarted": true,
-   "replied": true,
-   "spoke": true,
-   "via": "DeepSeek 合成",
-   "pausedDuringSpeech": true,
-   "heardAfterSpeech": true,
-   "stillOneStream": true,
-   "asrCounts": {
-    "a0": 0,
-    "a1": 0,
-    "final": 1,
-    "replies": [
-     "恢复之后听到的一句"
-    ]
-   },
-   "timeline": [
-    {
-     "ms": 0,
-     "ev": "启动"
-    },
-    {
-     "ms": 0,
-     "ev": "暂停"
-    },
-    {
-     "ms": 612,
-     "ev": "暂停"
-    },
-    {
-     "ms": 616,
-     "ev": "暂停"
-    },
-    {
-     "ms": 616,
-     "ev": "暂停"
-    },
-    {
-     "ms": 621,
-     "ev": "暂停"
-    },
-    {
-     "ms": 622,
-     "ev": "暂停"
-    },
-    {
-     "ms": 9107,
-     "ev": "恢复"
-    },
-    {
-     "ms": 9457,
-     "ev": "恢复"
-    },
-    {
-     "ms": 11640,
-     "ev": "暂停"
-    },
-    {
-     "ms": 11640,
-     "ev": "识别:恢复之后听到的一句"
-    },
-    {
-     "ms": 11842,
-     "ev": "暂停"
-    },
-    {
-     "ms": 11848,
-     "ev": "暂停"
-    },
-    {
-     "ms": 11848,
-     "ev": "恢复"
-    },
-    {
-     "ms": 11864,
-     "ev": "暂停"
-    },
-    {
-     "ms": 11922,
-     "ev": "暂停"
-    }
-   ],
-   "pauseLog": [
-    "暂停",
-    "暂停",
-    "暂停",
-    "暂停",
-    "暂停",
-    "暂停",
-    "恢复",
-    "恢复",
-    "暂停",
-    "暂停",
-    "暂停",
-    "恢复",
-    "暂停",
-    "暂停"
-   ],
-   "micReleased": true
-  },
-  "unlockOnNextGesture": {
-   "panelOpenedByScript": true,
-   "listenerStarted": true,
-   "listenerCtxCount": 2,
-   "stateBeforeGesture": [
-    "suspended",
-    "suspended"
-   ],
-   "stateAfterGesture": "running",
-   "micReleased": true,
-   "ctxClosedAfterStop": true
-  }
- },
- "V15_auto_real_asr": {
+ "V14_realtime_loop": {
   "listenerStarted": true,
   "asr": [
    {
     "reply": "给表头换个样式。",
     "status": 200,
-    "seconds": 2.02
+    "seconds": 2.06
    }
   ],
   "heard": "给表头换个样式。",
-  "heardSeconds": 2.02,
-  "msToHeard": 3585,
+  "heardSeconds": 2.06,
+  "msToHeard": 7019,
   "sent": [
    "给表头换个样式。"
   ],
@@ -169,117 +21,18 @@
   "audio": {
    "ttsRate": 24000,
    "ttsChannels": 1,
-   "phraseSeconds": 1.72,
-   "loopSeconds": 5.92
-  },
-  "ttsSource": {
-   "reused": false,
-   "file": "v14-tts.wav"
-  }
- },
- "V16_wake_real_asr": {
-  "listenerStarted": true,
-  "asr": [
-   {
-    "reply": "呱呱，描述统计当前表。",
-    "status": 200,
-    "seconds": 3.18
-   }
-  ],
-  "heard": "呱呱，描述统计当前表。",
-  "heardSeconds": 3.18,
-  "msToHeard": 5805,
-  "sent": [
-   "描述统计当前表。"
-  ],
-  "micReleased": true,
-  "srCreated": 0,
-  "ttsCalls": 2,
-  "phrase": "呱呱，描述统计当前表",
-  "audio": {
-   "ttsRate": 24000,
-   "ttsChannels": 1,
-   "phraseSeconds": 2.88,
-   "loopSeconds": 7.08
-  },
-  "ttsSource": {
-   "reused": true,
-   "file": "v16-wake-tts.wav"
-  }
- },
- "V17_mic_real_asr": {
-  "listenerStarted": true,
-  "asr": [
-   {
-    "reply": "帮我冻结表头。",
-    "status": 200,
-    "seconds": 1.82
-   }
-  ],
-  "heard": "帮我冻结表头。",
-  "heardSeconds": 1.82,
-  "msToHeard": 6997,
-  "sent": [
-   "帮我冻结表头。"
-  ],
-  "micReleased": true,
-  "srCreated": 0,
-  "ttsCalls": 2,
-  "phrase": "帮我冻结表头",
-  "audio": {
-   "ttsRate": 24000,
-   "ttsChannels": 1,
-   "phraseSeconds": 1.52,
-   "loopSeconds": 9.52
-  },
-  "ttsSource": {
-   "reused": true,
-   "file": "v17-mic-tts.wav"
-  }
- },
- "_note": "2026-11-26 识别全部改走 DeepSeek 之后的真实链路结果：V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”），V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别，V19 实时对话走真实网关进程。V14（经本机网关的合成→识别环回）这一轮没有重跑，它的记录见同目录 v14-loopback.log（2026-11-26 上午）。输入都是合成话音，不碰真实麦克风；文件里不含 API Key。",
- "V19_realtime_real_gateway": {
-  "started": {
-   "on": true,
-   "oneMic": true,
-   "oneSocket": true,
-   "urlHasToken": true,
-   "socketOpen": true,
-   "configSent": true
-  },
-  "heard": {
-   "text": "给表头换个样式。",
-   "msToSent": 4214,
-   "pcmFrames": 45,
-   "pageAsrCalls": 0
-  },
-  "gatewayReplies": [
-   "hello",
-   "ready",
-   "asr:给表头换个样式。"
-  ],
-  "maxEnergy": 6615,
-  "stopped": {
-   "off": true,
-   "mic": 0,
-   "socketState": 3
-  },
-  "noBrowserRecognition": true,
-  "ttsCalls": 2,
-  "audio": {
-   "ttsRate": 24000,
-   "ttsChannels": 1,
    "phraseSeconds": 1.8,
-   "loopSeconds": 6.0
+   "loopSeconds": 9.8
   },
-  "portIsNot8787": true,
+  "ttsSource": {
+   "_reused": true,
+   "file": "v14-tts.wav"
+  },
   "pass": {
-   "启动：按钮亮、一路麦克风、一路连接、带令牌、配置已发": true,
-   "识别：网关收到人声、文字回到页面并送进助手、内容正确": true,
-   "页面的识别接口没被调用（识别由网关发起）": true,
-   "关闭：按钮灭、麦克风释放、连接已关": true,
-   "没有构造浏览器识别接口": true,
-   "网关用的是临时端口（没占 8787）": true
+   "实时对话启动（按钮亮、一路麦克风、无浏览器识别）": true,
+   "识别文字回到页面并送进助手（内容正确）": true,
+   "页面自己的识别接口就是那几段（无多余调用）": true,
+   "关闭后麦克风释放": true
   }
  }
 }

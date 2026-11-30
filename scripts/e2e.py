@@ -2647,7 +2647,7 @@ try:
     })()""")
     check(r.get("needKey"), f"录音识别无 Key 提示: {r}")
 
-    # 15.7d29 实时对话（语音网关）入口
+    # 15.7d29 实时对话入口
     r = evalexpr("""(async () => {
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 500));

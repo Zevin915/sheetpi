@@ -1857,8 +1857,9 @@ export default function App() {
       });
     }
 
-    // dev-only 调试钩子（自动化集成测试用）
-    if (import.meta.env.DEV) {
+    // dev-only 调试钩子（自动化集成测试用）。桌面测试包构建时带 VITE_SHEETX_TEST_HOOKS=1 也会创建：
+    // 那个包在真实的应用窗口里跑同一批测试脚本。产品代码不得依赖它（正式包里没有；scripts/test-voice.ts 有源码断言）
+    if (import.meta.env.DEV || import.meta.env.VITE_SHEETX_TEST_HOOKS === "1") {
       (window as any).__SHEETX__ = {
         api, getSnapshot, textToNumbers: () => runUndoGrouped(() => textToNumbers()), saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         setScroll: (x: number, y: number) => setViewportScroll(getAPI() as any, x, y),

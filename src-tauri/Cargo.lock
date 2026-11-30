@@ -3725,6 +3725,7 @@ version = "0.1.0"
 dependencies = [
  "calamine",
  "duckdb",
+ "objc2",
  "quick-xml",
  "regex",
  "serde",

@@ -800,7 +800,7 @@ const FAST = [
 | e2e（`scripts/e2e.py`） | 侧栏开关、上下文胶囊、选项卡选择、计划执行、确认模式、撤销、chip、面板 |
 | Mock provider | 固定返回 tool_call/文本，覆盖循环、错误、中止；不消耗真实 token |
 | 真实 API 冒烟 | 手动，1 条简单指令；检查流式/错误码 |
-| 回归 | 现行验收口径（基线见 §40.3）：静音端到端 325、`test-regressions.ts` 121、Markdown 渲染 47、智能助手 203、文件读写与汇总 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 62、查找替换 73、工作表面板 30、语音 88、Rust 36、验收脚本 83、语音网关 23，全部通过（智能助手 127→166→187→203、图表/汇总向导 28→62 的更新过程见 §39、§40.5、§41、§42） |
+| 回归 | 现行验收口径（基线见 §40.3）：静音端到端 325、`test-regressions.ts` 121、Markdown 渲染 47、智能助手 203、文件读写与汇总 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 62、查找替换 73、工作表面板 30、语音 121（2026-11-30 起，原 88）、Rust 36、验收脚本 83，全部通过（智能助手 127→166→187→203、图表/汇总向导 28→62 的更新过程见 §39、§40.5、§41、§42；语音网关测试脚本随网关移除，见 §38.8） |
 
 Mock 协议：`window.__SHEETX__.agentMock = (messages, tools) => Response`，e2e 注入。
 
@@ -1482,19 +1482,17 @@ e2e 311 全绿（当时基线；后续语音/页面能力见 §38。2026-11-25 �
 ### 38.7 DeepSeek 语音能力（2026-11-21）
 
 - TTS：`/v1/tools/tts`（stella/tide，wav，去 Markdown），设置可选音色；失败回退系统语音。
-- ASR：`/v1/tools/asr`（录音 PCM→16k WAV），语音面板“录音识别”按钮；需 API Key。2026-11-26 起唤醒监听、自动对话、麦克风按钮也走它（页面内按能量断句，见 §40.4）。
+- ASR：`/v1/tools/asr`（录音 PCM→16k WAV），语音面板“录音识别”按钮；需 API Key。2026-11-26 起唤醒监听、自动对话、麦克风按钮也走它（页面内按能量断句，见 §40.4）；2026-11-30 起「实时对话」同样（本机网关移除，见 §38.8、《语音助手方案.md》§14）。
 - 语音回复只念摘要（前两句/120 字）；语音模式系统提示要求 ≤80 字、口语化。
 - 唤醒词默认“呱呱”；“我在，请说。”进入播报。
 - 调研与路线见《语音助手方案.md》。
 
-### 38.8 语音网关（P2 MVP）
+### 38.8 语音网关（已移除，2026-11-30）
 
-- `voice-gateway/server.mjs`：WebSocket + VAD（能量/静音 700ms）+ DeepSeek ASR；
-- 前端 `src/voiceGateway.ts` + 语音面板「实时对话：开」；
-- ASR 文本直接调用现有助手（保留任务制/工具/审批）；TTS 播放时暂停上传；
-- 运行：`node voice-gateway/server.mjs`（只监听本机回环 ws://127.0.0.1:8787；校验来源（本机 dev server / Tauri 壳）；2026-11-24 起不再监听所有网卡，2026-11-26 起令牌默认强制——没拿到 `--token` / `SHEETX_VOICE_TOKEN` 时自动生成随机令牌存 `~/.sheetx/voice-gateway-token`（0600），不带令牌的连接一律 401，见 §39、§40）；
-- 未做：流式 TTS 播放、WebRTC（LiveKit/Pipecat）。采集已加 `echoCancellation` + `noiseSuppression`（浏览器本地实现，2026-11-26）。
-- 网关现在是可选的：只有「实时对话」用它；其余识别都在页面内直接调用 DeepSeek。
+原来的本机语音网关（`voice-gateway/server.mjs`：WebSocket + VAD（能量/静音 700ms）+ DeepSeek ASR，`ws://127.0.0.1:8787`，带来源校验和令牌默认强制）随实时对话改版整个移除：打包成桌面应用后没有人去启动这个 Node 进程，一开「实时」就报“语音网关令牌未设置”；识别全部改走 DeepSeek 之后（§40.4），页面内监听已有同一套断句，网关只是多绕一道。设置里的「语音网关令牌」、localStorage 键 `sheetx.voice.token`、构建变量 `VITE_SHEETX_VOICE_TOKEN` 一并删掉。「实时对话」现在也走页面内监听（`src/voiceListener.ts`），ASR 文本仍直接调用现有助手（保留任务制/工具/审批）。
+
+- 已做（2026-11-30）：持续聆听、播报期间可打断（打断检测，用户开口立刻停播）、防自听、AI 忙时插话先停当前轮、按句先播——详见《语音助手方案.md》§14；
+- 未做：流式 TTS 播放（DeepSeek 的 WebSocket TTS，现在还是一句合成完才开始播）、WebRTC（LiveKit/Pipecat）。采集已加 `echoCancellation` + `noiseSuppression`（浏览器本地实现，2026-11-26）。
 
 ### 38.9 限制
 
@@ -1535,7 +1533,7 @@ e2e 314 全绿（当时基线；现行验收口径见 §39、§40）。
 | AI 截图（2.30、2.31） | 截图把 Univer 多层画布按叠放顺序合成到白底（不再全黑）；图表选择器修正，`target=chart` 能截到图表，无图表时回退视口并说明 | `src/App.tsx`（screenshot） |
 | 公式验证（2.32、3.5） | 整列/整行引用优先交给公式引擎计算；返回的显示值与写进单元格的一致；临时格求值在撤销分组内完成，不留撤销步 | `src/App.tsx`（formula_op evaluate） |
 | 请求次数（3.22，只修了一部分） | 手册要求样式类自查最多截图 1 次、数据类用任务返回结果核对；这是提示词层面的约束，模型不一定每次遵守 | `src/aiManual.ts` |
-| 语音网关（5.4） | 只监听本机回环 127.0.0.1；校验来源（本机 dev server / Tauri 壳）；2026-11-26 起令牌默认强制：没有 `--token` / `SHEETX_VOICE_TOKEN` 时自动生成随机令牌存 `~/.sheetx/voice-gateway-token`（0600，已存在则复用，启动时打印一次），不带令牌或令牌不对的连接一律 401（2026-11-26 运行验证通过） | `voice-gateway/server.mjs` |
+| 语音网关（5.4） | 当时已收尾并运行验证（2026-11-26：只监听本机回环 127.0.0.1、校验来源、令牌默认强制，不带令牌或令牌不对的连接一律 401）；2026-11-30 网关整个移除（实时对话改走页面内监听，见 §38.8、《语音助手方案.md》§14），这一条不再适用 | 已删除 |
 | 语音确认判定（5.1） | 判定改为纯函数 `classifyVoiceConfirm`：否定/犹豫词优先判取消，整句明确确认词才执行；2026-11-26 已运行验证（“确定”执行，“不确定 / 不可以 / 好像不对 / 再想想，不好说”都取消） | `src/agent.ts` |
 
 测试现状（2026-11-25 下午，视觉走查之后，报告 §13.2、§14.4）：类型检查通过；验收脚本 83 项通过、未通过 0（另有明确暂缓 4 条：排序撤销、图表随数据更新、云端识别、自动对话；83 项里含文字对比度检查）；静音端到端（去掉 8 个语音用例的副本）325 项通过、0 失败；`scripts/test-regressions.ts` 121 项；新增 `test-regress-markdown.tsx` 47 项、`test-regress-assistant.ts` 127 项、`test-regress-files-summary.ts` 112 项；Rust `cargo test` 33 项。真实模型复测（deepseek-flash）：12 个场景 56 次请求 0 次崩溃，另抽查 4 个场景 23 次请求 0 次崩溃。（此为当时的口径；2026-11-26 之后的基线见 §40。）
@@ -1581,16 +1579,16 @@ e2e 314 全绿（当时基线；现行验收口径见 §39、§40）。
 
 **审计报告 §5 七条的现状**：5.1、5.2、5.3、5.6 已修复且运行验证通过；5.4 本轮补完（令牌默认强制）并验证；5.5（依赖浏览器厂商云端识别）当天晚些时候已解决（识别全部改走 DeepSeek，见 §40.4）；5.7 做了无争议的最低过滤，更激进的“是不是指令”判断待产品决定。
 
-**仍没验证的**：跨源页面直接打真实网关（只在服务端层验证了 403）。（原“真实 Chrome 的 Web Speech”一项已随识别改走 DeepSeek 而不再相关；语音现在的没验证项见 §40.4。）
+**仍没验证的**：跨源页面直接打真实网关（只在服务端层验证了 403；网关 2026-11-30 起移除，这一条不再适用）。（原“真实 Chrome 的 Web Speech”一项已随识别改走 DeepSeek 而不再相关；语音现在的没验证项见 §40.4。）
 
 **怎么复跑**（详见 `audit-tools/README.md` 与探针文件头注释）：
 
 ```bash
 SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/voice_probe.py            # 静音全套（15 项 268 条断言，含 V18）
-VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py   # 真实链路 V13–V17、V19：真实播放与手势解锁、合成→识别环回、三条路径的真实识别、实时对话走真实网关（会花额度，Key 读 audit-tools/.work/real-model.env）
-node voice-gateway/test-server.mjs                                                              # 网关协议/安全/VAD（23 项）
-node voice-gateway/test-server.mjs loopback <16k-PCM 文件>                                       # 环回第二阶段：把 PCM 发给本机网关走真实 ASR
+VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py   # 真实链路 V13–V17、V19：真实播放与手势解锁、合成→识别环回、三条路径的真实识别、实时对话的真实链路（会花额度，Key 读 audit-tools/.work/real-model.env）
 ```
+
+> 原来还有两条网关复跑命令（`node voice-gateway/test-server.mjs` 协议/安全/VAD 23 项、环回第二阶段）；网关 2026-11-30 起移除，这两条已删。
 
 ### 40.3 测试基线（2026-11-26）
 
