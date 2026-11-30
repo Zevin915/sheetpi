@@ -16,6 +16,16 @@ export function NativeDataModal({ path, onClose }: Props) {
   const [sql, setSql] = useState("");
   const [query, setQuery] = useState<NativeQuery | null>(null);
   const [busy, setBusy] = useState(false);
+  // 解析大文件要好几秒：显示已用秒数让用户知道还在跑、不是卡死（2026-11-30）
+  const [elapsedS, setElapsedS] = useState(0);
+
+  useEffect(() => {
+    if (phase !== "loading") return;
+    const t0 = Date.now();
+    setElapsedS(0);
+    const id = window.setInterval(() => setElapsedS((Date.now() - t0) / 1000), 100);
+    return () => window.clearInterval(id);
+  }, [phase]);
 
   useEffect(() => {
     (async () => {
@@ -62,6 +72,7 @@ export function NativeDataModal({ path, onClose }: Props) {
     finally { setBusy(false); }
   }
 
+  const fileName = path.split(/[\\/]/).pop() || path;
   const columns = query ? query.columns : headers.map((h, i) => h ?? `列${i + 1}`);
   const displayRows = query ? query.rows : rows;
   const more = query ? query.has_more : hasMore;
@@ -76,7 +87,18 @@ export function NativeDataModal({ path, onClose }: Props) {
           </div>
           <button className="settings-close" title="关闭" onClick={onClose}>×</button>
         </div>
-        {phase === "loading" && <div className="dq-loading"><div className="dq-spinner" />正在原生解析 xlsx…</div>}
+        {phase === "loading" && (
+          <div className="dq-loading">
+            <div className="dq-spinner" />
+            <div>
+              <div>正在原生解析 {fileName}…</div>
+              <div className="native-sub" style={{ marginTop: 6 }}>
+                已用 {elapsedS.toFixed(1)} 秒
+                {elapsedS > 2 ? " · 大文件首次打开要解析整个文件，之后翻页和查询都很快" : ""}
+              </div>
+            </div>
+          </div>
+        )}
         {phase === "error" && <div className="dq-error">{error}</div>}
         {phase === "ready" && info && (
           <>

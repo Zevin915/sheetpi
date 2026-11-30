@@ -606,9 +606,19 @@ SCENARIOS_JS = r"""
       out.cacheKeyedByPath = !!(open && open2 && (open2.info.sheets?.[0]?.rows !== open.info.sheets?.[0]?.rows));
       // 100 万行（43 MB）：README 曾写“约 1.9 秒”（11-25 纯 Rust 基准）。2026-11-30 真实桌面壳里 invoke 全程实测 9.6 秒，
       // 同机 cargo test --release 纯解析 3.3 秒。这里只做回归监测（≤ 15 秒），不是性能承诺。
+      // 关键不是总耗时，是解析期间**界面线程不被冻住**：同时跑一个 100ms 定时器数心跳。
+      // 2026-11-30 之前 native_open 是同步命令、在主线程解析 → 整个窗口冻住；现在放后台线程，心跳应该照常。
+      // 先换一个没缓存过的文件保证真的在解析（perf-300000x8 之前没打开过）。
+      const heartbeat = { ticks: 0, maxGapMs: 0 };
+      let lastTick = Date.now();
+      const hb = window.setInterval(() => { const n = Date.now(); heartbeat.maxGapMs = Math.max(heartbeat.maxGapMs, n - lastTick); lastTick = n; heartbeat.ticks++; }, 100);
       const t1m = Date.now();
       const open1m = await tauri("native_open", { path: `${NATIVE_DIR}/perf-1000000x8.xlsx` });
       const ms1m = Date.now() - t1m;
+      window.clearInterval(hb);
+      out._heartbeat = { ...heartbeat, duringMs: ms1m };
+      // 期望：解析多久就跳多少次（±20%），最大间隔远小于总耗时（冻住的话最大间隔 ≈ 总耗时、几乎不跳）
+      out.uiAliveDuringParse = heartbeat.ticks >= Math.floor(ms1m / 100 * 0.8) && heartbeat.maxGapMs < 1000;
       out.millionRowsOpens = !!(open1m && open1m.info && open1m.info.sheets && open1m.info.sheets[0].rows >= 1000000);
       out._millionMs = ms1m; out._millionElapsed = open1m?.info?.elapsed_ms; out._millionRows = open1m?.info?.sheets?.[0]?.rows;
       out.millionRowsUnder15s = ms1m < 15000;

@@ -308,7 +308,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 use calamine::Range;
-use tauri::{Manager, State};
+use tauri::Manager;
 
 /// 缓存的有效性凭据：路径之外再看“修改时间 + 大小”，文件被外部改动后重新解析。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,10 +401,23 @@ fn page_from_range(range: &Range<Data>, offset: usize, limit: usize) -> (Vec<Vec
 }
 
 /// 打开一次：原生解析并缓存所有工作表 Range；返回首屏（最多 200 行）。
+///
+/// 解析 100 万行要好几秒，是阻塞活，放到后台线程跑：命令本身立刻返回给事件循环，
+/// 弹窗和转圈动画照常刷新，界面不像卡住（2026-11-30 之前是同步命令，在主线程上解析，整个窗口冻住）。
 #[tauri::command]
-pub fn native_open(path: String, state: State<'_, NativeCache>) -> Result<NativeOpen, String> {
-    let mut guard = state.0.lock().map_err(|_| "原生缓存锁失败")?;
-    let book = ensure_book(&mut guard, &path)?;
+pub async fn native_open(app: tauri::AppHandle, path: String) -> Result<NativeOpen, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = app.state::<NativeCache>();
+        let mut guard = cache.0.lock().map_err(|_| "原生缓存锁失败")?;
+        open_locked(&mut guard, &path)
+    })
+    .await
+    .map_err(|e| format!("打开线程异常：{e}"))?
+}
+
+/// 同步实现（上面的命令把它放到后台线程里跑）。
+fn open_locked(cache: &mut HashMap<String, CachedBook>, path: &str) -> Result<NativeOpen, String> {
+    let book = ensure_book(cache, path)?;
     let first = book.info.sheets.first().ok_or("工作簿没有工作表")?;
     let range = book.ranges.get(&first.name).ok_or("工作表缓存缺失")?;
     let headers = range.rows().next()
@@ -415,11 +428,22 @@ pub fn native_open(path: String, state: State<'_, NativeCache>) -> Result<Native
 }
 
 /// 分页读取：文件没变时不重新解析 xlsx，只访问已缓存的 Range。
+/// 同样放后台线程：第一次分页时如果缓存失效要重新解析，不能让界面等。
 #[tauri::command]
-pub fn native_page(path: String, sheet: String, offset: usize, limit: usize, state: State<'_, NativeCache>) -> Result<NativePage, String> {
-    let mut guard = state.0.lock().map_err(|_| "原生缓存锁失败")?;
-    let book = ensure_book(&mut guard, &path)?;
-    let range = book.ranges.get(&sheet).ok_or("工作表不存在")?.as_ref();
+pub async fn native_page(app: tauri::AppHandle, path: String, sheet: String, offset: usize, limit: usize) -> Result<NativePage, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cache = app.state::<NativeCache>();
+        let mut guard = cache.0.lock().map_err(|_| "原生缓存锁失败")?;
+        page_locked(&mut guard, &path, &sheet, offset, limit)
+    })
+    .await
+    .map_err(|e| format!("读取线程异常：{e}"))?
+}
+
+/// 同步实现（上面的命令把它放到后台线程里跑）。
+fn page_locked(cache: &mut HashMap<String, CachedBook>, path: &str, sheet: &str, offset: usize, limit: usize) -> Result<NativePage, String> {
+    let book = ensure_book(cache, path)?;
+    let range = book.ranges.get(sheet).ok_or("工作表不存在")?.as_ref();
     let (rows, has_more) = page_from_range(range, offset, limit.min(1000));
     Ok(NativePage { rows, has_more })
 }
