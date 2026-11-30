@@ -82,9 +82,14 @@ fn make_test_window(app: tauri::AppHandle) {
     });
 }
 
-/// 窗口被挡住、或者屏幕锁定 / 显示器关闭时，系统把页面当成“看不见”，WebKit 会把页面里的定时器压到几乎不走
+/// 窗口被别的窗口挡住时，系统把页面当成“看不见”，WebKit 会把页面里的定时器压到几乎不走
 /// （测试脚本卡在某个 setTimeout 上，CPU 却是 0）。测试包关掉这个限制：用的是 WebKit 的私有设置，
 /// 系统版本不同可能没有这些方法——那就跳过，测试脚本自己要能看出页面是不是“看不见”。
+///
+/// 注意：这个限制只解决“窗口被挡住”。**启动方式很关键**：测试入口靠环境变量 `SHEETX_TEST_SCRIPT` 启用，
+/// 用 `open --env …` 启动时环境变量可能到不了进程（2026-11-30 在本机复现，原因没查明），`install()` 读不到
+/// 脚本就静默返回，什么都不会发生。可靠的做法是直接执行主程序并显式传环境变量；
+/// `audit-tools/probes/desktop_probe.py` 默认就这么做，并把 stderr 留档以便看到“读不到测试脚本”的提示。
 #[cfg(target_os = "macos")]
 fn disable_hidden_page_throttling(win: &tauri::WebviewWindow) {
     use objc2::msg_send;

@@ -5,9 +5,9 @@
     src-tauri/target/release/bundle/macos/SheetX.app
 不要自己重新构建；产品代码改动后由协调者重建并告知。
 
-启动方式（每条都用这一条命令的形态，-g = 不抢到最前）：
-    open -g -n --env CFFIXED_USER_HOME=<隔离数据目录> --env SHEETX_TEST_SCRIPT=<JS 文件> \
-        --env SHEETX_TEST_OUT=<结果文件> -a <测试包路径>
+启动方式（脚本自己启动；默认直接执行测试包主程序并显式传环境变量，不抢焦点）：
+    SHEETX_TEST_SCRIPT=<JS 文件> SHEETX_TEST_OUT=<结果文件> CFFIXED_USER_HOME=<隔离数据目录> <测试包>/Contents/MacOS/sheetx
+    （备选 SHEETX_PROBE_LAUNCH=open 走 `open -g -n --env …`；2026-11-30 起这条路的 --env 在本机不生效，见 main() 里的说明）
 注入通道约定（src-tauri/src/test_hooks.rs）：应用每 400ms 把脚本注入主窗口一次，直到脚本上报
 {"type":"started"}；上报经 window.__TAURI_INTERNALS__.invoke("sheetx_test_event", {payload})，
 每条追加成结果文件里的一行；脚本自己防重复（window.__SHEETX_TEST_RUNNING__）并自己等界面就绪；
@@ -135,13 +135,38 @@ SCENARIOS_JS = r"""
     };
   } catch (e) {}
 
-  // 原型级 stop / getTracks 记录：分清「产品没调 stop」还是「调了但实例计数没减」。
-  // tracksStopped 只记我们包住的那个轨道实例；protoStopCalls 记任何轨道上的 stop；
-  // release() 跑过的话 getTracksLog 会有对应的一次调用（n=1、st=live/ended）
+  // 麦克风释放的判定全部挂在原型上，不依赖轨道实例上的覆盖。
+  // 原因（2026-11-30 定论）：WebKit 里 DOM 对象的 JS 包装可能是弱缓存的，中间被回收再重建后，
+  // 实例上挂的 t.stop 覆盖就没了 —— 产品调的是原型上真正的 stop，轨道确实 ended，
+  // 但实例计数没减、探针自己的抽水 AudioContext 没被关，看起来像“没释放”。
+  // 现在：每创建一路轨道就在 trackInfo 里登记（sid / ctx），原型 stop 里查表完成
+  // 计数、gumLive 减一、关掉对应的抽水 AudioContext；并记录调用时拿到的对象是不是同一个。
+  DC.trackInfo = new Map();      // track -> { sid, ctx, created, stops, lastReadyAfterStop }
+  DC.tracksCreated = 0; DC.tracksEnded = 0;
+  DC.trackIdentity = [];         // 每次 stop：{ sid, same: this === 创建时登记的对象 }
   try {
-    DC.protoStopCalls = 0;
     const pStop = MediaStreamTrack.prototype.stop;
-    MediaStreamTrack.prototype.stop = function () { DC.protoStopCalls++; return pStop.call(this); };
+    MediaStreamTrack.prototype.stop = function () {
+      DC.protoStopCalls++;
+      const info = DC.trackInfo.get(this);
+      if (info) {
+        info.stops++;
+        // 只在第一次 stop 时减 live / 关 ctx；重复 stop 不重复计数
+        if (info.stops === 1) {
+          DC.gumLive = Math.max(0, DC.gumLive - 1);
+          DC.tracksStopped++;
+          (DC.stopLog = DC.stopLog || []).push({ stream: info.sid, t: Date.now(), ready: this.readyState });
+          try { info.ctx.close(); } catch (e) {}
+        }
+        DC.trackIdentity.push({ sid: info.sid, same: true, stops: info.stops });
+      } else {
+        // 没查到：不是假麦克风造出来的轨道（不该发生），记下来
+        DC.trackIdentity.push({ sid: -1, same: false, stops: -1 });
+      }
+      const r = pStop.call(this);
+      if (info && info.stops === 1) { try { DC.tracksEnded += this.readyState === "ended" ? 1 : 0; } catch (e) {} }
+      return r;
+    };
   } catch (e) {}
   try {
     const pGT = MediaStream.prototype.getTracks;
@@ -174,10 +199,8 @@ SCENARIOS_JS = r"""
       const stream = dest.stream;
       const sid = (DC.streamSeq = (DC.streamSeq || 0) + 1);
       DC.liveStream = stream; DC.liveCtx = ctx; DC.liveSid = sid;
-      for (const t of stream.getTracks()) { const os = t.stop.bind(t);
-        t.stop = () => { DC.tracksStopped++; DC.gumLive = Math.max(0, DC.gumLive - 1);
-          (DC.stopLog = DC.stopLog || []).push({ stream: sid, t: Date.now() });
-          try { ctx.close(); } catch (e) {} os(); }; }
+      // 不再往轨道实例上挂覆盖（见上面原型 stop 的说明）；只登记。getTracks 用原型上的原件，避开探针的日志包装
+      for (const t of DC.protoGetTracks.call(stream)) { DC.tracksCreated++; DC.trackInfo.set(t, { sid, ctx, created: Date.now(), stops: 0 }); }
       return stream;
     };
     DC.micLevel = 0;
@@ -460,6 +483,7 @@ SCENARIOS_JS = r"""
   async function scenarioD6() {
     const out = {};
     const tr0 = DC.tracksStopped, p0 = DC.protoStopCalls, a0 = asrCalls().length;
+    const cr0 = DC.tracksCreated, en0 = DC.tracksEnded;
     DC.quiet();
     out._panelWasOpen = !!q(".voice-panel");
     out._buttons = qa(".voice-head-actions .voice-icon-btn").map((b) => b.title);
@@ -475,11 +499,12 @@ SCENARIOS_JS = r"""
     out._panelGone = !q(".voice-panel");
     // 「关闭」点击后侧栏是否整体卸载（.agent-sidebar 也在 = 卸载了；还在 = 走的是切回聊天模式）
     out._sidebarAfterClose = !!q(".agent-sidebar");
-    // ① 抽水是否停止（ctx 被 close / 采集断掉 → onaudioprocess 不再来 = 采集管线真的断了）
+    // ① 抽水是否停止（原型 stop 里 ctx.close() 被调过 → onaudioprocess 不再来 = 采集管线真的断了）
+    await sleep(1500);
     const pm1 = DC.pumpCount;
     await sleep(1500);
     out.pumpStopped = DC.pumpCount === pm1;
-    out._pumpDeltaAfterClose = DC.pumpCount - pm1;
+    out._pumpDeltaAfterClose = DC.pumpCount - pm0;
     // ② 行为判断：关掉之后大声说话——产品还在听就会再发识别请求（会 = 真还在采集，缺陷；不会 = 已不听了）
     DC.asrQueue.push("关面板之后不该被听到");
     await DC.say(1000, 0.3);
@@ -500,13 +525,26 @@ SCENARIOS_JS = r"""
       }
     }
     const released = await until(() => DC.gumLive === 0, 5000);
+    // 释放判定（互相印证，全部走原型 stop，不依赖实例覆盖）：
+    //   micReleased   = 每一路创建出来的轨道都被 stop 过一次（gumLive 在原型 stop 里减到 0）
+    //   tracksStopped = 关闭之后确实有原型 stop 发生
+    //   tracksEnded   = 被产品 stop 过的轨道，readyState 现在真的是 ended
+    //   pumpStopped   = 抽水泵不再出帧（对应的 AudioContext 已关）
+    //   identitySame  = 产品调 stop 时拿到的轨道对象和创建时登记的是同一个（false = 包装被回收重建过；
+    //                   不影响上面四条，只是解释旧判据为什么漏计）
     out.micReleased = DC.gumLive === 0;
     out.tracksStopped = DC.tracksStopped > tr0;
+    out.tracksEnded = [...DC.trackInfo.values()].filter((i) => i.stops >= 1).length > 0
+      && [...DC.trackInfo.entries()].filter(([t, i]) => i.stops >= 1).every(([t]) => t.readyState === "ended");
+    out.pumpStoppedFinal = DC.pumpCount === pm1;
     out.protoStops = DC.protoStopCalls - p0;
+    out.identitySame = DC.trackIdentity.slice(-8).every((x) => x.same === true);
     out.realGumStillZero = DC.realGumCalls === 0;
     out._releaseWait = released !== null;
     out._gumLiveFinal = DC.gumLive;
+    out._tracksDelta = { created: DC.tracksCreated - cr0, ended: DC.tracksEnded - en0, stopped: DC.tracksStopped - tr0, proto: DC.protoStopCalls - p0 };
     out._stopLog = (DC.stopLog || []).slice(-4);
+    out._identityLog = DC.trackIdentity.slice(-8);
     out._getTracksTail = (DC.getTracksLog || []).slice(-6);
     return out;
   }
@@ -646,7 +684,12 @@ def hid_idle_seconds() -> float:
 
 
 def screen_locked() -> str:
-    """只读判断屏幕是否锁定（IOConsoleUsers[0].CGSSessionScreenIsLocked）。"""
+    """只读判断屏幕是否锁定（IOConsoleUsers[0].CGSSessionScreenIsLocked）。返回 "locked" / "unlocked" / 说明文字。
+
+    锁屏时仍然拒绝启动（退出码 3）：锁屏时窗口不可见，定时器被压慢、断言容易超时；
+    但注意 2026-11-30 的"注入完全没反应"并不是锁屏造成的（解锁后同样复现），
+    真正原因是 `open --env` 的环境变量到不了进程 —— 见 main() 里的启动方式说明。
+    """
     try:
         out = sh("ioreg -n Root -d1 -a").stdout
         if "CGSSessionScreenIsLocked" not in out:
@@ -662,6 +705,16 @@ def screen_locked() -> str:
         return "locked" if m.group(2) == "1" else "unlocked"
     except Exception as e:
         return f"unknown: {e}"
+
+
+def screen_locked_since() -> str:
+    """锁定发生的时刻（CGSSessionScreenLockedTime，Unix 秒）；读不到返回 "?"。"""
+    try:
+        out = sh("ioreg -n Root -d1 -a").stdout
+        m = re.search(r"<key>CGSSessionScreenLockedTime</key>\s*<integer>(\d+)</integer>", out)
+        return time.strftime("%H:%M:%S", time.localtime(int(m.group(1)))) if m else "?"
+    except Exception:
+        return "?"
 
 
 def wait_user_idle(min_idle_s=15.0, max_wait_s=600.0):
@@ -703,13 +756,24 @@ def kill_test_instance(timeout=15):
 
 
 def parse_out_file(path: Path, timeout_s=300):
-    """轮询结果文件，直到 done / error；返回 (records, 结束原因)。"""
+    """轮询结果文件，直到 done / error；返回 (records, 结束原因)。
+
+    结束原因：done / error / no-file（超时内结果文件始终没出现 = 注入没生效）/ timeout（文件有了但没等到结束）。
+    结果文件 60 秒还没出现就提前放弃：应用每 400ms 注入一次、脚本第一行就上报 started，
+    文件不存在只可能是页面进程没在执行脚本（锁屏）或测试包没带测试通道。
+    """
     deadline = time.time() + timeout_s
+    no_file_deadline = time.time() + 60
     records = []
     end = None
     while time.time() < deadline:
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            if time.time() >= no_file_deadline:
+                return [], "no-file"
+            time.sleep(1)
+            continue
         except Exception:
             lines = []
         records = []
@@ -729,6 +793,8 @@ def parse_out_file(path: Path, timeout_s=300):
             end = "error"
             break
         time.sleep(1)
+    if end is None:
+        end = "timeout"
     return records, end
 
 
@@ -783,19 +849,50 @@ def main():
 
     idle = wait_user_idle()
     lock = screen_locked()
+    if lock == "locked":
+        print(f"屏幕处于锁定状态（{screen_locked_since()} 锁上；用户停手 {idle.get('idleS')} 秒）。"
+              "锁屏时窗口不可见、定时器被压慢，断言容易超时，桌面探针不在锁屏下跑。请等屏幕解锁后再跑。")
+        shutil.rmtree(data_dir, ignore_errors=True)
+        sys.exit(3)
     print(f"用户停手：{idle}；屏幕：{lock}；测试包主程序修改时间：{mtime}")
 
-    cmd = ["open", "-g", "-n",
-           "--env", f"CFFIXED_USER_HOME={data_dir}",
-           "--env", f"SHEETX_TEST_SCRIPT={script_path}",
-           "--env", f"SHEETX_TEST_OUT={out_path}",
-           "-a", str(APP)]
+    # 启动方式：直接执行测试包的主程序（不用 `open --env`）。
+    # 2026-11-30 实测：`open -g -n --env …` 启动的实例起来了，但 --env / --stderr 全都没生效（环境变量到不了进程，
+    # test_hooks 的 install() 读不到脚本就直接返回），同一台机器上 08:30 之前还能用、之后就不行，原因没查明；
+    # 直接执行二进制并显式传环境变量则稳定可用（stderr 也能留档）。
+    # 不抢焦点：应用自身没有任何激活窗口的代码（窗口 visible:false、测试窗口置顶 + 几乎透明 + 鼠标穿透），
+    # 和 `open -g` 的效果一样。需要退回 open 时设 SHEETX_PROBE_LAUNCH=open。
+    binary = APP / "Contents/MacOS/sheetx"
+    env = dict(os.environ)
+    env.update({
+        "CFFIXED_USER_HOME": str(data_dir),
+        "SHEETX_TEST_SCRIPT": str(script_path),
+        "SHEETX_TEST_OUT": str(out_path),
+    })
     launched = time.time()
-    subprocess.run(cmd, check=True, timeout=60)
-    print(f"已启动（open -g -n），等应用上报结果（最多 5 分钟）…")
+    proc = None
+    if os.environ.get("SHEETX_PROBE_LAUNCH") == "open":
+        cmd = ["open", "-g", "-n",
+               "--env", f"CFFIXED_USER_HOME={data_dir}",
+               "--env", f"SHEETX_TEST_SCRIPT={script_path}",
+               "--env", f"SHEETX_TEST_OUT={out_path}",
+               "-a", str(APP)]
+        subprocess.run(cmd, check=True, timeout=60)
+        print("已启动（open -g -n --env），等应用上报结果（最多 5 分钟）…")
+    else:
+        stderr_path = WORK / f"stderr-{int(launched)}.log"
+        proc = subprocess.Popen([str(binary)], env=env, cwd=str(APP / "Contents/MacOS"),
+                                stdout=subprocess.DEVNULL, stderr=open(stderr_path, "wb"),
+                                start_new_session=True)
+        print(f"已启动（直接执行主程序，pid {proc.pid}），等应用上报结果（最多 5 分钟）…")
 
     records, end = parse_out_file(out_path, timeout_s=330)
     kill_info = kill_test_instance()
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
     shutil.rmtree(data_dir, ignore_errors=True)
 
     scenarios = [r for r in records if r.get("type") == "scenario"]
@@ -816,15 +913,19 @@ def main():
         "_records": records,
     }
     bad, total = failed_flags(results)
-    if end is None:
+    if end == "no-file":
+        bad.append("结果文件始终没出现：注入没有生效（启动后屏幕被锁 / 测试包没带测试通道 / 脚本有运行时错误 / "
+                   "环境变量没到进程——看 stderr-*.log 里有没有 [test-hooks] 读不到测试脚本）")
+    elif end is None or end == "timeout":
         bad.append(f"超时：{round(time.time() - launched)} 秒内没有收到 done/error")
     if kill_info.get("leftover"):
         bad.append(f"残留测试进程：{kill_info['leftover']}")
     (RESULTS_DIR / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=1))
-    shutil.copy(out_path, RESULTS_DIR / "report.jsonl")
-    if bad:
-        # 有失败时把这一次的原始上报单独留一份，避免被下一次运行覆盖（D6 偶发不释放之类要留证据）
-        shutil.copy(out_path, RESULTS_DIR / f"report-failed-{time.strftime('%H%M%S')}.jsonl")
+    if out_path.exists():
+        shutil.copy(out_path, RESULTS_DIR / "report.jsonl")
+        if bad:
+            # 有失败时把这一次的原始上报单独留一份，避免被下一次运行覆盖（D6 偶发不释放之类要留证据）
+            shutil.copy(out_path, RESULTS_DIR / f"report-failed-{time.strftime('%H%M%S')}.jsonl")
     for name, res in results.items():
         if name.startswith("_"):
             continue

@@ -94,7 +94,7 @@ pnpm tauri build
   ```bash
   VITE_SHEETX_TEST_HOOKS=1 pnpm tauri build --features test-hooks
   ```
-  用法：设置环境变量 `SHEETX_TEST_SCRIPT`（一个 JS 文件的路径）和 `SHEETX_TEST_OUT`（结果文件），配 `CFFIXED_USER_HOME=<临时目录>` 隔离数据、`open -g` 不抢焦点来启动；应用把脚本反复注入主窗口直到脚本上报 `started`，脚本用 `window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload })` 一行一条上报。启动后主窗口会变成“测试窗口”：1100×700、置顶、几乎透明、鼠标穿透（不抢焦点、不挡操作）；测试包还关掉了网页引擎“页面看不见时压慢定时器”的行为——窗口被挡住、甚至屏幕锁定、显示器关闭时，脚本照样正常跑（正式包里没有这两样，也不需要）。探针：`audit-tools/probes/desktop_probe.py`（进真实桌面窗口跑测试）。铁律：产品代码不得依赖调试钩子——图表图层曾经因为在正式包里依赖它而出问题；`scripts/test-voice.ts` 里有语音模块的源码断言。
+  用法：设置环境变量 `SHEETX_TEST_SCRIPT`（一个 JS 文件的路径）和 `SHEETX_TEST_OUT`（结果文件），配 `CFFIXED_USER_HOME=<临时目录>` 隔离数据，直接执行测试包的主程序启动（不抢焦点）；应用把脚本反复注入主窗口直到脚本上报 `started`，脚本用 `window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload })` 一行一条上报。启动后主窗口会变成“测试窗口”：1100×700、置顶、几乎透明、鼠标穿透（不抢焦点、不挡操作）；测试包还关掉了网页引擎“页面看不见时压慢定时器”的行为，所以窗口被别的窗口挡住时脚本照样正常跑（正式包里没有这两样，也不需要）。**不要用 `open --env` 启动**：2026-11-30 起在本机这条路的 `--env` 到不了进程（测试入口读不到脚本，什么都不会发生；原因没查明），直接执行主程序并显式传环境变量才可靠。探针不在锁屏下跑（窗口不可见、定时器被压慢，断言容易超时），启动前会检查，锁屏直接退出（退出码 3）。探针：`audit-tools/probes/desktop_probe.py`（进真实桌面窗口跑测试；结果文件 60 秒内不出现就提前结束并说明原因）。铁律：产品代码不得依赖调试钩子——图表图层曾经因为在正式包里依赖它而出问题；`scripts/test-voice.ts` 里有语音模块的源码断言。
 
 ## 预览部署
 
