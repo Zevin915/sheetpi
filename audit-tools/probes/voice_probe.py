@@ -2230,7 +2230,41 @@ LIVE_STUB = r"""
     const md = navigator.mediaDevices;
     if (md && md.getUserMedia) {
       const og = md.getUserMedia.bind(md);
-      md.getUserMedia = async (c) => { const st = await og(c); VC.gumLive++;
+      VC.gumCalls = 0; VC.gumErrors = [];
+      // 页面内 PCM 假麦克风：把一段 16k 单声道 16bit wav 按时间喂进 MediaStream（AudioContext 抽水，不碰音频设备）。
+      // 锁屏时无头 Chrome 的 --use-fake-device-for-media-stream 拿不到音频（getUserMedia 挂起，2026-11-30 实测），
+      // 真实链路就用这条路：麦克风是合成的，识别仍是真实 DeepSeek。
+      VC.pcmMic = (wavB64, leadMs) => {
+        const bin = atob(wavB64); const buf = new ArrayBuffer(bin.length); const u8 = new Uint8Array(buf);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        const dv = new DataView(buf); let off = 44;
+        while (off + 8 <= buf.length) { const id = String.fromCharCode(...u8.slice(off, off + 4)); const sz = dv.getUint32(off + 4, true);
+          if (id === "data") { off += 8; break; } off += 8 + sz + (sz & 1); }
+        const n = Math.floor((buf.length - off) / 2); const pcm = new Float32Array(n);
+        for (let i = 0; i < n; i++) pcm[i] = dv.getInt16(off + i * 2, true) / 32768;
+        const RealAC = window.AudioContext || window.webkitAudioContext; const ctx = new RealAC();
+        const dest = ctx.createMediaStreamDestination(); const sr = ctx.sampleRate; const srcRate = 16000;
+        const proc = ctx.createScriptProcessor(4096, 1, 1); const lead = Math.round((leadMs || 0) / 1000 * sr);
+        let pos = -lead, done = false;
+        VC.pcmTicks = 0;
+        proc.onaudioprocess = (e) => { VC.pcmTicks++; const out = e.outputBuffer.getChannelData(0);
+          for (let i = 0; i < out.length; i++, pos++) {
+            if (pos < 0) { out[i] = 0; continue; }
+            const j = pos * srcRate / sr; const k = Math.floor(j); const f = j - k;
+            out[i] = k + 1 < n ? pcm[k] * (1 - f) + pcm[k + 1] * f : (k < n ? pcm[k] : 0); }
+          if (pos >= n * sr / srcRate + sr * 0.5) done = true; VC.pcmDone = done; };
+        proc.connect(dest);
+        const sink = ctx.createGain(); sink.gain.value = 0; proc.connect(sink); sink.connect(ctx.destination);
+        if (ctx.state === "suspended" && ctx.resume) ctx.resume();
+        const stream = dest.stream; VC.pcmCtx = ctx; VC.gumLive++;
+        const pStop = MediaStreamTrack.prototype.stop;
+        for (const t of stream.getTracks()) { t.stop = () => { VC.gumLive = Math.max(0, VC.gumLive - 1); try { ctx.close(); } catch (e) {} pStop.call(t); }; }
+        return stream;
+      };
+      VC.pageMic = (wavB64, leadMs) => { navigator.mediaDevices.getUserMedia = async () => { VC.gumCalls++; return VC.pcmMic(wavB64, leadMs); }; };
+      md.getUserMedia = async (c) => { VC.gumCalls++;
+        let st; try { st = await og(c); } catch (e) { VC.gumErrors.push(String(e && e.name || e).slice(0, 80)); throw e; }
+        VC.gumLive++;
         for (const tr of st.getTracks()) { const os = tr.stop.bind(tr); tr.stop = () => { VC.gumLive = Math.max(0, VC.gumLive - 1); os(); }; }
         return st; };
     }
@@ -2341,10 +2375,26 @@ def build_mic_wav(tts_wav, out_path, lead_s=0.6, tail_s=3.6):
     return {"ttsRate": sr, "ttsChannels": ch, "phraseSeconds": round(nframes / sr, 2), "loopSeconds": round((lead + out_len + tail) / 48000, 2)}
 
 
+def screen_locked() -> bool:
+    """只读判断屏幕是否锁定（IOConsoleUsers[0].CGSSessionScreenIsLocked）。"""
+    try:
+        out = subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, text=True, timeout=30).stdout
+        return "CGSSessionScreenIsLocked" in out
+    except Exception:
+        return False
+
+
 def run_live(wav_path, prefix, key, body):
-    """自己的 Chrome（假麦克风播放 wav 文件）打开应用、种入真实 Key（与 S1 同样的 keystore 逻辑），执行 body。"""
+    """自己的 Chrome（假麦克风播放 wav 文件）打开应用、种入真实 Key（与 S1 同样的 keystore 逻辑），执行 body。
+
+    屏幕锁定时无头 Chrome 的假麦克风设备拿不到音频（getUserMedia 挂起，2026-11-30 实测），
+    这时改用页面内的 PCM 假麦克风：wav 以 base64 注入页面，由 AudioContext 抽水喂给 MediaStream。
+    麦克风是合成的，识别仍是真实 DeepSeek。显式指定：VOICE_PROBE_PAGE_MIC=1 / =0。"""
     extra = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
-             f"--use-file-for-fake-audio-capture={wav_path}"]
+             f"--use-file-for-fake-audio-capture={wav_path}",
+             # 锁屏 / 后台时 Chrome 会把页面的定时器和音频回调压慢（ScriptProcessor 几乎不出帧），这四个开关关掉它
+             "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+             "--disable-backgrounding-occluded-windows", "--disable-features=IntensiveWakeUpThrottling"]
     chrome, sess = harness.launch_chrome(prefix=prefix, extra_args=extra)
     try:
         sess.send("Page.enable")
@@ -2357,7 +2407,19 @@ def run_live(wav_path, prefix, key, body):
         sess.ev("window.__TMP_KEY__ = " + json.dumps(key) + "; true")
         sess.ev(vjs(PLANT_KEY_JS))
         reload_and_wait(sess.send, sess.ev)
-        return sess.ev(vjs(body))
+        use_page_mic = os.environ.get("VOICE_PROBE_PAGE_MIC")
+        use_page_mic = screen_locked() if use_page_mic is None else use_page_mic == "1"
+        if use_page_mic:
+            import base64
+            b64 = base64.b64encode(Path(wav_path).read_bytes()).decode("ascii")
+            sess.ev("window.__MIC_WAV_B64__ = " + json.dumps(b64) + "; true")
+        try:
+            out = sess.ev(vjs(body))
+        finally:
+            pass
+        if isinstance(out, dict):
+            out["micSource"] = "页面内 PCM 假麦克风（锁屏）" if use_page_mic else "Chrome 假麦克风设备"
+        return out
     finally:
         harness.dispose(sess)
 
@@ -2370,15 +2432,21 @@ LIVE_BODY = r"""
       return { choices: [{ message: { role: "assistant", content: "" } }] }; };
     // 回复留空。注意：应用会把空回复显示成“（无文字回复）”，语音模式下照样念出来（多 1 次合成调用）。
     // 这是桩造成的；真实回复每次只合成 1 次（2026-11-26 用桩逐次记录合成请求核对过）
-    await openVoice();
+    if (window.__MIC_WAV_B64__) VC.pageMic(window.__MIC_WAV_B64__, window.__MIC_LEAD_MS__ ?? 0);
+    out.panelOpened = await openVoice();
     await sleep(1500);
     await sleep(1200);   // 让“我在，请说”的进入播报结束
     const entry = __ENTRY__;      // 'auto' | 'wake' | 'mic' | 'realtime'
     const label = entry === "auto" ? "自动对话" : entry === "wake" ? "唤醒监听" : entry === "realtime" ? "实时对话" : "";
     const clickEntry = () => { if (entry === "mic") q(".voice-mic")?.click(); else toolBtn(label)?.click(); };
+    out._tools = [...document.querySelectorAll(".voice-tools .voice-tool")].map((b) => ({ l: b.getAttribute("aria-label"), on: b.getAttribute("aria-pressed"), dis: b.disabled }));
+    out._btnFound = !!(entry === "mic" ? q(".voice-mic") : toolBtn(label));
     clickEntry();
     for (let i = 0; i < 40; i++) { await sleep(150); if (VC.gumLive > 0) break; }
     out.listenerStarted = VC.gumLive === 1;
+    out._pcm = { ctxState: VC.pcmCtx ? VC.pcmCtx.state : null, done: VC.pcmDone ?? null, sampleRate: VC.pcmCtx ? VC.pcmCtx.sampleRate : null, ticks: VC.pcmTicks ?? null };
+    out._diag = { gumLive: VC.gumLive, gumCalls: VC.gumCalls ?? null, gumErrors: VC.gumErrors ?? null,       btnOn: entry === "mic" ? null : toolBtn(label)?.getAttribute("aria-pressed"), tip: q(".voice-hint, .voice-tip, .voice-status")?.textContent?.slice(0, 120) ?? null,
+      last: q(".voice-last")?.textContent?.slice(0, 80) ?? null, vis: document.visibilityState };
     const asr = () => VC.asr;
     const startedAt = Date.now();
     // 假麦克风在循环播放“静音 → 一句话 → 静音”。监听可能在一句话说到一半时才开始，
