@@ -23,6 +23,7 @@
     "exceljs": "^4.4.0",
     "html2canvas": "^1.4.1",
     "jszip": "3.10.2",
+    "pinyin-pro": "^3.29.5",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "sql.js": "^1.16.0",

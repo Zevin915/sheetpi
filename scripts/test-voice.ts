@@ -2,6 +2,7 @@
 // 运行：pnpm tsx scripts/test-voice.ts
 import { classifyVoiceConfirm, matchVoiceOption } from "../src/agent";
 import { isVoiceNoise, collapseRepeat, matchWakeWord, parseWakeVariants } from "../src/voiceGateway";
+import { matchByPinyin, correctByPinyin } from "../src/homophone";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "../src/voiceSpeech";
 import { readFileSync } from "node:fs";
 import { VadSegmenter, BargeDetector, encodeWav, resampleLinear, vadThreshold, VAD_SILENCE_MS, VAD_MAX_SEGMENT_MS, VAD_MIN_SPEECH_MS, BARGE_SUSTAIN_MS, BARGE_THRESHOLD_GAIN } from "../src/voiceListener";
@@ -41,6 +42,27 @@ assert(classifyVoiceConfirm("") === "unclear", "无法判断：空 → unclear")
   say("最后一个", null, "没有这个说法 → 判断不了"); say("取消", null, "取消不是选项"); say("等一下", null, "犹豫不是选项");
   say("嗯", null, "语气词"); say("你好", null, "无关的话");
   assert(matchVoiceOption("1", []) === null, "语音选择：没有选项时返回 null");
+}
+
+// ---- 近音纠正（matchByPinyin / correctByPinyin，2026-12-03 用户实测：语音把“账龄段”写成“藏林段 / 降临段”）----
+{
+  const cols = ["账龄段", "资产大类", "本金", "余额", "利率", "逾期天数", "客户名称"];
+  const top = (q: string) => matchByPinyin(q, cols)[0]?.name ?? null;
+  assert(top("藏林段") === "账龄段", "近音：藏林段 → 账龄段（声母 zh/c、韵母 ang/ang…）");
+  assert(top("降临段") === "账龄段", "近音：降临段 → 账龄段（zh↔j、ang↔iang、in↔ing）");
+  assert(top("账零段") === "账龄段", "近音：账零段 → 账龄段（ling↔ling 同音不同字）");
+  assert(top("资重大类") === "资产大类", "近音：资重大类 → 资产大类（chan↔zha）");
+  assert(top("本金") === "本金" && matchByPinyin("本金", cols)[0].score === 1, "近音：本来就对的也命中，满分");
+  assert(top("客户") === "客户名称", "近音：说短了（客户）也能对上客户名称");
+  assert(matchByPinyin("你好", cols).length === 0, "近音：无关词不乱命中");
+  assert(matchByPinyin("北京", cols).length === 0, "近音：北京 不命中任何字段");
+  assert(matchByPinyin("逾期天书", cols)[0]?.name === "逾期天数", "近音：逾期天书 → 逾期天数（shu 同音）");
+  const c1 = correctByPinyin("把藏林段按余额汇总", cols);
+  assert(c1.text === "把账龄段按余额汇总" && c1.fixes.length === 1, "近音：整句纠正 藏林段→账龄段，其余不动");
+  const c2 = correctByPinyin("按账龄段汇总", cols);
+  assert(c2.text === "按账龄段汇总" && c2.fixes.length === 0, "近音：本来就对的不改");
+  const c3 = correctByPinyin("降临段的余额", cols);
+  assert(c3.text === "账龄段的余额", "近音：整句纠正 降临段→账龄段");
 }
 
 // ---- O3：自动对话最低限度过滤 ----

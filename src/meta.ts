@@ -9,6 +9,7 @@
  *
  * 详细的方案见 AI能力设计.md §6。
  */
+import { matchByPinyin } from "./homophone";
 import { getAPI } from "./univer";
 
 export type ColumnType = "text" | "number" | "date" | "bool" | "mixed" | "empty";
@@ -196,6 +197,14 @@ export function resolveColumn(sheet: SheetMeta | null, query: string): ResolveRe
   const fuzzy = cols.filter((c) => c.name && (normalizeName(c.name).includes(normalizeName(q)) || normalizeName(q).includes(normalizeName(c.name))));
   if (fuzzy.length === 1) return { value: fuzzy[0], candidates: fuzzy, confidence: 0.6 };
   if (fuzzy.length > 1) return { value: null, candidates: fuzzy, confidence: 0.4 };
+  // 近音（2026-12-03 V2）：语音识别把“账龄段”写成“藏林段 / 降临段”——字不对但读音对。用表头当词典按拼音比
+  if (cols.length <= 200) {
+    const homo = matchByPinyin(q, cols.map((c) => String(c.name ?? "")).filter(Boolean));
+    if (homo.length === 1) {
+      const hit = cols.find((c) => c.name === homo[0].name) ?? null;
+      if (hit) return { value: hit, candidates: [hit], confidence: 0.55, homophone: true, heard: q, corrected: homo[0].name } as any;
+    }
+  }
   return { value: null, candidates: [], confidence: 0 };
 }
 

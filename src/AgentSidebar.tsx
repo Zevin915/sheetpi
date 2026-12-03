@@ -1,3 +1,5 @@
+import { TASKS } from "./tasks";
+import { correctByPinyin } from "./homophone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, matchVoiceOption, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
@@ -570,6 +572,21 @@ export function AgentSidebar(props: Props) {
     await speakSentence(summary, null);
   }
 
+  /** 进度播报（“正在汇总。”）：不等它念完、不占 speaking 状态；念的时候麦克风照常听着 */
+  function speakProgress(text: string) {
+    try {
+      if (!voiceMode || speakingRef.current) return;   // 正在念别的就不抢
+      const synth = window.speechSynthesis;
+      if (!synth) return;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "zh-CN"; u.rate = (voiceRate ?? 1) * 1.05;
+      const voices = synth.getVoices();
+      const zh = voices.find((v) => /zh|中文|Chinese/i.test(v.lang + v.name) && (v as SpeechSynthesisVoice).localService !== false);
+      if (zh) u.voice = zh;
+      synth.speak(u);
+    } catch { /* ignore */ }
+  }
+
   /** 实时对话按句先播：一句进队列。这条回复还没开始念就立刻念；正在念的，等它念完（speakNextSentence 会来取） */
   function queueSpeech(plan: SpeakPlan, text: string) {
     plan.count += 1;
@@ -698,7 +715,31 @@ export function AgentSidebar(props: Props) {
   }
 
   /** 各入口拿到识别文字后的处理（与原来用浏览器识别时一致）。每一轮渲染都把它记到 handleHeardRef */
+  /** 语音近音纠正：只纠正有把握的（唯一命中），返回纠正后的文本；有改动时把说明留给 send 用 */
+  const heardFixRef = useRef<string | null>(null);
+  /** 最近一次发出的指令（去重用） */
+  const lastSendRef = useRef<{ key: string; at: number } | null>(null);
+  /** 本轮对话里已经跑过的工具数（进度播报用） */
+  const toolCountRef = useRef(0);
+  function correctHeard(text: string): string {
+    heardFixRef.current = null;
+    try {
+      const ctx = getContext();
+      const names = [...(ctx.fields ?? []), ...(ctx.sheetNames ?? [])].filter((n) => n && n.length >= 2);
+      if (!names.length) return text;
+      const r = correctByPinyin(text, names);
+      if (r.fixes.length) {
+        heardFixRef.current = r.fixes.map((f) => `“${f.from}”我理解为“${f.to}”`).join("，");
+        logEvent?.({ type: "ai.voiceFix", actor: "user", action: "近音纠正", detail: r.fixes.map((f) => `${f.from}→${f.to}`).join(" ") });
+      }
+      return r.text;
+    } catch { return text; }
+  }
+
   async function handleHeard(mode: "auto" | "wake" | "mic" | "realtime", text: string) {
+    // 近音纠正（2026-12-03 V2）：语音识别把字段名写成同音字（“账龄段”→“藏林段 / 降临段”）。
+    // 用当前表的字段名 + 表名当词典按拼音纠正；改了就记一笔，发出去时附一句“我理解为 X”，回复里也会念出来
+    text = correctHeard(text);
     if (mode === "mic") {
       setVoiceText("");
       stopListener();
@@ -1395,6 +1436,31 @@ export function AgentSidebar(props: Props) {
     if (handleVoiceCommand(text)) return;
     if (busy || busyRef.current) return;
     if (!textOverride) setInput("");
+    // 重复指令去重（2026-12-03 V11）：同一句话短时间内说了两遍（语音识别重复 / 用户以为没听到），
+    // 不重复执行——上一条还在跑就忽略；刚跑完（8 秒内）就回一句“已经做过了，要再做一次请说‘重做’”
+    {
+      const norm = (t: string) => t.replace(/[\s，。！？,.!?、]/g, "").toLowerCase();
+      const key = norm(text);
+      const now = Date.now();
+      const last = lastSendRef.current;
+      if (key.length >= 2 && last && last.key === key) {
+        if (now - last.at < 8000 && (busyRef.current || now - last.at < 8000)) {
+          if (busyRef.current) return;   // 还在跑：静默忽略
+          if (!/^重做|再来一次|再执行/.test(text)) {
+            add({ id: nextId(), kind: "status", text: "这一句刚才已经做过了。要再做一次，说“重做”。" });
+            if (voiceMode) void speak("这一句刚才已经做过了。要再做一次，说重做。");
+            return;
+          }
+        }
+      }
+      if (key !== norm("重做") && !/^再来一次$/.test(text)) lastSendRef.current = { key, at: now };
+    }
+    // 近音纠正的说明（correctHeard 记下的）：语音模式下念一句“我理解为…”，并作为一条提示显示在对话里
+    const fixNote = heardFixRef.current; heardFixRef.current = null;
+    if (fixNote) {
+      add({ id: nextId(), kind: "status", text: fixNote });
+      if (voiceMode) void speak(fixNote);
+    }
     const fast = matchFastRule(text);
     if (fast && mode === "ask") {
       add({ id: nextId(), kind: "user", text });
@@ -1461,6 +1527,7 @@ export function AgentSidebar(props: Props) {
     let list: AgentChatMessage[] = sanitizeToolHistory([...historyRef.current, { role: "user", content: userContent }]);
     historyRef.current = list;
     try {
+      toolCountRef.current = 0;   // 每轮对话重新数（进度播报：第一个任务不念，之后每个都念）
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
       for (let round = 0; round < roundLimit; round++) {
         const reqAt = Date.now();
@@ -1598,7 +1665,17 @@ export function AgentSidebar(props: Props) {
                   throw new Error(`未知技能操作：${action}`);
                 }
               } else if (name === "task") {
-                out = await runTask(String(args.task ?? ""), args.params ?? {});
+                // 长任务进度播报（2026-12-03 V7）：语音模式下每个任务开始前念一句“正在…”，
+                // 多步任务才念（这一轮已经跑过至少一个工具）——用户不会觉得“怎么不说话了”
+                const taskId = String(args.task ?? "");
+                if (voiceMode && round > 0 || (voiceMode && toolCountRef.current > 0)) {
+                  const label = TASKS.find((t) => t.id === taskId)?.label ?? taskId;
+                  const say = `正在${label}。`;
+                  add({ id: nextId(), kind: "status", text: say });
+                  void speakProgress(say);
+                }
+                toolCountRef.current += 1;
+                out = await runTask(taskId, args.params ?? {});
                 if (out && typeof out === "object" && !out.error) {
                   const target = {
                     task: String(args.task ?? ""),
