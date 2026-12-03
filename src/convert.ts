@@ -2,6 +2,7 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { shiftFormula } from "./formula";
+import { parseAutoFilterXml } from "./features/sheetFilter";
 import { parseXlsxCharts, parseChartSheets, reattachChartSheets, reattachCharts } from "./charts";
 
 import type { Worksheet } from "exceljs";
@@ -184,6 +185,59 @@ function parseSheetPaths(wbXml: string, relsXml: string): Map<string, string> {
 }
 
 /** 在生成的 xlsx 里写入 Excel 原生内部超链接（location 而非外链） */
+/**
+ * 把筛选条件写进 xlsx（2026-12-03）。exceljs 的工作表级 autoFilter 只会写一个空的 <autoFilter ref="A1:C6"/>，
+ * 不支持 filterColumn —— 所以 sheet.autoFilter 里的条件要在保存后直接改 XML：
+ *   <autoFilter ref="A1:C6"><filterColumn colId="0"><filters><filter val="上海"/></filters></filterColumn>…</autoFilter>
+ * 并把被筛掉的行标 hidden="1"，Excel / WPS 打开就是筛选后的样子（否则条件在、行却全显示）。
+ * sd.autoFilter 的形状由 features/sheetFilter.ts 的 serializeFilter 产生；从 xlsx 读进来的也是这个形状。
+ */
+async function addFilterColumns(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const sheets: any[] = Array.isArray(snapshot.sheets) ? snapshot.sheets : Object.values(snapshot.sheets ?? {});
+  const wanted = sheets.filter((sd: any) => sd?.autoFilter && Array.isArray(sd.autoFilter.filterColumn) && sd.autoFilter.filterColumn.length);
+  if (!wanted.length) return buffer;
+  const zip = await JSZip.loadAsync(buffer);
+  const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+  const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+  if (!wbXml || !relsXml) return buffer;
+  const sheetPath = parseSheetPaths(wbXml, relsXml);
+  for (const sd of wanted) {
+    const path = sheetPath.get(sd.name);
+    if (!path) continue;
+    let xml = await zip.file(path)?.async("string");
+    if (!xml) continue;
+    const af = sd.autoFilter;
+    const cols: string[] = [];
+    for (const fc of af.filterColumn) {
+      if (!fc || fc.colId == null) continue;
+      const vals = Array.isArray(fc.filters?.filter) ? fc.filters.filter.map(String) : [];
+      const inner: string[] = [];
+      if (vals.length) inner.push(`<filters>${vals.map((v: string) => `<filter val="${xmlEscape(v)}"/>`).join("")}</filters>`);
+      if (fc.filters?.blank && !vals.length) inner.push(`<filters blank="1"/>`);
+      if (!inner.length) continue;
+      cols.push(`<filterColumn colId="${Number(fc.colId)}">${inner.join("")}</filterColumn>`);
+    }
+    if (!cols.length) continue;
+    // 替换 exceljs 写出的空 autoFilter（自闭合或成对都处理）；没有就插在 sheetData 之后
+    const full = `<autoFilter ref="${xmlEscape(String(af.ref))}">${cols.join("")}</autoFilter>`;
+    if (/<autoFilter\b[^>]*\/>/.test(xml)) xml = xml.replace(/<autoFilter\b[^>]*\/>/, full);
+    else if (/<autoFilter\b[^>]*>[\s\S]*?<\/autoFilter>/.test(xml)) xml = xml.replace(/<autoFilter\b[^>]*>[\s\S]*?<\/autoFilter>/, full);
+    else xml = xml.replace(/<\/sheetData>/, (m) => `${m}${full}`);
+    // 被筛掉的行标 hidden="1"（行号 0 起 → XML 的 r 是 1 起）
+    const hidden = new Set<number>(Array.isArray(af.hiddenRows) ? af.hiddenRows.map((n: any) => Number(n) + 1) : []);
+    if (hidden.size) {
+      xml = xml.replace(/<row\b([^>]*)>/g, (m, attrs: string) => {
+        const r = Number((attrs.match(/\br="(\d+)"/) || [])[1]);
+        if (!hidden.has(r)) return m;
+        if (/\bhidden="/.test(attrs)) return m.replace(/\bhidden="[^"]*"/, 'hidden="1"');
+        return `<row${attrs} hidden="1">`;
+      });
+    }
+    zip.file(path, xml);
+  }
+  return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+}
+
 async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
   // 新格式：__tocs / __searchLinksAll 按工作表 id 存全部目录表/查找结果表；
   // 旧格式 __toc / __searchLinks 只存最新一张，作为兼容回退（两者都在时以新格式为准，避免重复写）。
@@ -538,6 +592,26 @@ const V_ALIGN: Record<string, number> = { top: 1, middle: 2, bottom: 3 };
 
 /* ---------- xlsx -> Univer 快照 ---------- */
 
+async function readAutoFiltersFromXml(buffer: ArrayBuffer): Promise<Map<string, any> | null> {
+  // exceljs 读 xlsx 时工作表级 autoFilter 只保留 ref、丢掉 filterColumn；这里自己从 XML 解析出完整条件，
+  // 按工作表名返回，xlsxToSnapshot 再覆盖到 sheet.autoFilter（2026-12-03：之前打开带筛选的文件条件全丢）
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+    if (!wbXml || !relsXml) return null;
+    const sheetPath = parseSheetPaths(wbXml, relsXml);
+    const out = new Map<string, any>();
+    for (const [name, path] of sheetPath) {
+      const xml = await zip.file(path)?.async("string");
+      if (!xml) continue;
+      const af = parseAutoFilterXml(xml);
+      if (af) out.set(name, af);
+    }
+    return out;
+  } catch { return null; }
+}
+
 export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   // 加密的 xlsx 是 OLE 复合文档（不是 zip），exceljs 会报 "Can't find end of central directory"。
   // 这里先按文件头识别，给出和 files.ts 打开路径一致的中文提示。
@@ -654,6 +728,16 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
     statRows = Math.max(statRows, rows);
     statCols = Math.max(statCols, cols);
   });
+  // 筛选条件：exceljs 只给 ref，这里用自己从 XML 解析出来的完整条件（含 filterColumn / 隐藏行）覆盖
+  try {
+    const fromXml = await readAutoFiltersFromXml(buffer);
+    if (fromXml) {
+      for (const sd of sheets) {
+        const af = fromXml.get(sd.name);
+        if (af) sd.autoFilter = af;
+      }
+    }
+  } catch { /* 解析失败不影响打开 */ }
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   const result: any = {
     id: uid,
@@ -1080,7 +1164,13 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
     (ws as any).state = sd.hidden === 2 ? "veryHidden" : sd.hidden === 1 && anyVisible ? "hidden" : "visible";
     writeSheet(ws, sd, snapshot.styles ?? {});
     if (sd.autoFilter) {
-      try { (ws as any).autoFilter = sd.autoFilter; } catch { /* ignore */ }
+      // exceljs 的工作表级 autoFilter 只认范围字符串（写出空的 <autoFilter ref="…"/>）；
+      // 条件（filterColumn）和隐藏行由保存后的 addFilterColumns 直接改 XML 写入
+      try {
+        const af: any = sd.autoFilter;
+        const ref = typeof af === "string" ? af : af.ref;
+        if (typeof ref === "string" && ref) (ws as any).autoFilter = ref;
+      } catch { /* ignore */ }
     }
     if (Array.isArray(sd.conditionalFormattings) && sd.conditionalFormattings.length) {
       try { (ws as any).conditionalFormattings = sd.conditionalFormattings; } catch { /* ignore */ }
@@ -1135,7 +1225,8 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   }
   const out = await wb.xlsx.writeBuffer();
   const linked = await addInternalHyperlinks(snapshot, out as ArrayBuffer);
-  const charts = await reattachCharts(snapshot, linked);
+  const filtered = await addFilterColumns(snapshot, linked);
+  const charts = await reattachCharts(snapshot, filtered);
   const withCharts = await reattachChartSheets(snapshot, charts);
   return await reattachPivotParts(snapshot, withCharts);
 }

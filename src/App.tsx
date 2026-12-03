@@ -13,6 +13,7 @@ import { loadSearchOptions, saveSearchOptions, type SearchOptions, type Replacem
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
+import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
 import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith, jumpToHitLightWith, jumpToHitWith, makeSearchSheetWith, nextHitIndexWith, readLiveCellWith, replaceAllHitsWith, replaceOneWith, runSearchWith, searchLinkJumpWith, snapshotCellOfWith, snapshotCellWriteWith, writeLiveReplacementWith, nextSearchWith, type SearchFeatureCtx } from "./features/searchFeature";
 import { agentContextInfoWith, applyCanvasTextToneWith, applyFormulaTextWith, applyPainterWith, beautifyHeaderWith, buildTocWith, clearColorScaleWith, colorScaleWith, describeSelectionWith, extractDateColumnWith, markDuplicatesWith, refreshFmtWith, savePagesNowWith, sheetMgrWith, shiftGroupsForMutationWith, updateUiPrefsWith, type OpsCtx } from "./features/ops";
 import { buildCmdCtx } from "./features/cmdCtx";
@@ -1126,6 +1127,8 @@ export default function App() {
     const key = activeKeyRef.current;
     try {
       const snap = await wb.save();
+      // 筛选条件只在引擎内存里，快照里没有：保存前序列化进 sheet.autoFilter（2026-12-03 之前保存后筛选条件全丢）
+      captureSheetFilters(api, snap);
       // 把应用内的分组写进快照，保存时由转换层写入 Excel outline
       snap.__groups = groupsRef.current[key] ?? [];
       // 目录 / 查找结果表的跳转映射也随会话快照保存，刷新后可继续点击
@@ -1308,6 +1311,8 @@ export default function App() {
     setGroupVersion((v) => v + 1);
     markLoading(true);
     api.createWorkbook(normalized);
+    // 从快照还原筛选条件（createWorkbook 不会还原筛选；用户自己建的筛选和从 xlsx 读进来的都在 sheet.autoFilter 里）
+    try { restoreSheetFilters(api, doc.snapshot); } catch { /* 还原失败不影响打开 */ }
     // 深色主题下新建/导入/恢复的文档也要用浅色字（浅色主题下会清掉快照里残留的深色默认字）
     applyCanvasTextTone(themeRef.current === "dark");
     restoreScrollPos(doc.key);

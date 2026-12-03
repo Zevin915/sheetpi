@@ -1,6 +1,7 @@
 // 转换层回环测试: xlsx -> snapshot -> xlsx, 校验数值/公式/样式/合并/冻结/列宽
 import ExcelJS from "exceljs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { serializeFilter, deserializeFilter, parseAutoFilterXml, refA1 } from "../src/features/sheetFilter";
 
 async function main() {
   // 1) 构造测试 xlsx
@@ -65,6 +66,33 @@ async function main() {
   assert(ws2.views?.[0]?.state === "frozen" && ws2.views[0].ySplit === 1, "回读冻结");
   const merges = ws2.model.merges as string[];
   assert(merges?.includes("A5:B6"), "回读合并 " + merges);
+  // ---- 筛选条件回环（2026-12-03：保存后 WPS / Excel 打开条件全没）----
+  // exceljs 的工作表级 autoFilter 只写 / 读一个 ref，条件（filterColumn）由保存后改 XML 写入、打开时自己解析 XML 读回
+  {
+    const snap: any = {
+      id: "f", name: "f", sheetOrder: ["s1"], styles: {},
+      sheets: [{ id: "s1", name: "筛选", rowCount: 20, columnCount: 4, cellData: {
+        0: { 0: { v: "城市" }, 1: { v: "金额" }, 2: { v: "状态" } },
+        1: { 0: { v: "上海" }, 1: { v: 100 }, 2: { v: "完成" } },
+        2: { 0: { v: "北京" }, 1: { v: 200 }, 2: { v: "完成" } },
+        3: { 0: { v: "上海" }, 1: { v: 300 }, 2: { v: "进行中" } },
+      }, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } }],
+    };
+    snap.sheets[0].autoFilter = { ref: "A1:C4", filterColumn: [{ colId: 0, filters: { filter: ["上海"] } }, { colId: 2, filters: { filter: ["完成"] } }], hiddenRows: [2] };
+    const buf = await snapshotToXlsx(snap);
+    const back = await xlsxToSnapshot(buf);
+    const af = back.sheets[0].autoFilter;
+    assert(af?.ref === "A1:C4", "筛选：回读范围 " + af?.ref);
+    assert(Array.isArray(af?.filterColumn) && af.filterColumn.length === 2, "筛选：回读 filterColumn 数量");
+    assert(af?.filterColumn?.[0]?.filters?.filter?.join() === "上海", "筛选：回读第 0 列条件");
+    assert(af?.filterColumn?.[1]?.colId === 2 && af?.filterColumn?.[1]?.filters?.filter?.join() === "完成", "筛选：回读第 2 列条件");
+    assert(JSON.stringify(af?.hiddenRows) === "[2]", "筛选：回读被筛掉的行 " + JSON.stringify(af?.hiddenRows));
+    // 没有条件的 autoFilter 不该凭空造出 filterColumn
+    const plain: any = { ...snap, sheets: [{ ...snap.sheets[0], autoFilter: "A1:C4" }] };
+    const back2 = await xlsxToSnapshot(await snapshotToXlsx(plain));
+    assert(back2.sheets[0].autoFilter?.ref === "A1:C4" && !back2.sheets[0].autoFilter?.filterColumn, "筛选：无条件时不造 filterColumn");
+  }
+
   console.log("\n完成：回环测试结束");
 }
 
