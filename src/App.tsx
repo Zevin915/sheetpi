@@ -2581,6 +2581,54 @@ export default function App() {
     }
   }, [activeRange, showToast]);
 
+  /* ---------- 2026-12-03 第一批：接给 AI 的几个已有能力（不弹提示，返回结构化结果） ---------- */
+  /** 导出当前表为 CSV：走同一个保存对话框（位置由用户选，AI 不替用户决定往哪写） */
+  const exportCsvForAI = useCallback(async (): Promise<{ name: string } | null> => {
+    try {
+      const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+      const sheetName = String(sheet?.getSheetName?.() ?? "");
+      const snap = await getSnapshot();
+      if (!snap) throw new Error("无法读取当前工作簿");
+      const base = (docsRef.current.find((d) => d.key === activeKeyRef.current)?.name ?? "工作表").replace(/\.(csv|xlsx)$/i, "");
+      const r = await exportCsvFile(sheetToCsv(snap, sheetName || undefined), snapshotSheetCount(snap) > 1 ? `${base}-${sheetName || "当前表"}.csv` : `${base}.csv`);
+      if (!r) return null;
+      logEvent({ type: "file.exportCsv", actor: "ai", action: "导出 CSV" });
+      return { name: r.name };
+    } catch (e: any) { throw new Error(`导出 CSV 失败：${e?.message ?? e}`); }
+  }, [getSnapshot]);
+
+  /** 自动求和（AI 版）：同 autoSumFromSelection，但不弹提示，返回写了哪些格子 */
+  const autoSumForAI = useCallback((): { written: number; cells: string[] } | { written: 0 } => {
+    const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+    const ir = activeRange()?.getRange?.();
+    if (!sheet || !ir) return { written: 0 };
+    const occupied = (row: number, col: number) => { try { const v = sheet.getRange(row, col)?.getValue?.(); return v !== null && v !== undefined && v !== ""; } catch { return true; } };
+    const targets = autoSumTargets(ir, occupied);
+    if (!targets || !targets.length) return { written: 0 };
+    runUndoGrouped(() => { for (const t of targets) sheet.getRange(t.row, t.col)?.setFormula?.(t.formula); });
+    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    const cl = (n: number) => { let s = ""; n += 1; while (n > 0) { s = String.fromCharCode(65 + ((n - 1) % 26)) + s; n = Math.floor((n - 1) / 26); } return s; };
+    return { written: targets.length, cells: targets.map((t) => `${cl(t.col)}${t.row + 1}`) };
+  }, [activeRange]);
+
+  /** 缩放到选区：按选区尺寸算一个让它刚好装进可视区域的比例（0.5–3），设上去并滚到位 */
+  const zoomToSelectionForAI = useCallback((): { ratio: number } | null => {
+    const api = getAPI() as any;
+    const sheet = api.getActiveWorkbook()?.getActiveSheet?.();
+    const ir = activeRange()?.getRange?.();
+    if (!sheet || !ir) return null;
+    const rows = ir.endRow - ir.startRow + 1, cols = ir.endColumn - ir.startColumn + 1;
+    if (rows * cols <= 1) return null;
+    // Univer 默认行高 20 / 列宽 88；可视区域按窗口估算（去掉工具栏等约 260px 高、侧栏约 360px 宽）
+    const vh = Math.max(240, (window.innerHeight || 800) - 260), vw = Math.max(320, (window.innerWidth || 1280) - 360);
+    const fit = Math.min(vh / (rows * 20), vw / (cols * 88));
+    const ratio = Math.max(0.5, Math.min(3, Math.round(fit * 100) / 100));
+    sheet.zoom?.(ratio);
+    const a1 = `${String.fromCharCode(65 + (ir.startColumn % 26))}${ir.startRow + 1}`;
+    void runTaskRef.current?.("scroll-to", { range: a1 }).catch(() => {});
+    return { ratio };
+  }, [activeRange]);
+
   /* ---------- 行高 / 列宽对话框（走 resize 任务的同一条实现，见 runTask 的 "resize"） ---------- */
 
   /** 从当前选区推断行/列模式、区间文本和当前尺寸。
@@ -3490,7 +3538,8 @@ export default function App() {
   };
 
   const chartWizardCtx: ChartWizardCtx = { activeDocIsSparse, activeKey, activeKeyRef, aiCreateChart, chartAggregate, chartCategoryCol, chartComboSwap, chartGrouping, chartHorizontal, chartKind, chartRangeObj, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartSourceSheetName, chartStyle, chartTitle, chartValueCols, chartsRef, computeExpandedChartRange, dirtyRef, docsRef, editingChartId, ensureSummarySelection, insertQueryResult, markUserEdited, placeChartAnchor, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartFields, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeObj, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSourceSheetName, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setChartVersion, setDataQuery, setDirty, setEditingChartId, setNativeSummary, setShowChart, setShowSummary, setStatus, setSumCfg, setSummaryFieldTypes, setSummaryFieldsState, setSummaryHeaderLooksData, setSummarySourceData, setTypeOverrides, showToast, sparseRef, sumCfg, summaryColEstimate };
-  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup };
+  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
+    exportCsv: exportCsvForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
   const opsCtx: OpsCtx = { DARK_CANVAS_TEXT, activeKey, activeKeyRef, activePageId, activeRange, aiPrefs, canvasTextOriginalsRef, closePop, colorScaleMarkRef, companionCtlRef, dirtyRef, docsRef, formulaFocus, groupRangeLabel, groupsRef, headerPrevRef, isDarkCanvasText, pagesRef, painterOn, painterRef, persistPages, persistSession, selectionNumeric, setAddr, setDirty, setFmt, setFormulaText, setGroupVersion, setPainterOn, setSheetSel, setSheetTick, setStatus, setUiPrefs, sheetSel, showToast, suspendFmtRef, themeStyleApplyingRef, tocRef, uiPrefs };
   /* 各弹窗 / 面板的依赖：每次渲染重建，等价于原来的闭包捕获 */

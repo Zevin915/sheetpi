@@ -286,6 +286,7 @@ function buildAiChartModel(params: any) {
       subtitle: params.subtitle ? String(params.subtitle) : undefined,
     };
     applyPalette(style, params.palette || "office");
+    applyAxisStyle(style, params);
     model.style = style;
     if (params.smooth || params.dashed || params.area) {
       for (const s of model.series) {
@@ -349,6 +350,25 @@ const STRUCTURAL_KEYS = ["kind", "range", "categoryCol", "valueCols", "stack", "
    * 以前这个任务只能改标题 / 图例 / 配色，模型想改类型或数据只能删除重建（删除还不可撤销、要确认）。
    * 没给的项沿用原图的设置：只改类型时，原来的堆叠 / 平滑 / 配色都还在。
    */
+/** AI 给的轴参数 → 图表 style（2026-12-03 第一批：轴标题 / 轴单位 / 图例边框 / 系列名）。建图和改图共用 */
+export function applyAxisStyle(style: any, p: any): void {
+  if (p.xAxisTitle != null) { style.axisX = String(p.xAxisTitle); style.showAxisXTitle = !!p.xAxisTitle; }
+  if (p.yAxisTitle != null) { style.axisY = String(p.yAxisTitle); style.showAxisYTitle = !!p.yAxisTitle; }
+  if (p.yAxis2Title != null) { style.axisY2 = String(p.yAxis2Title); style.showAxisY2Title = !!p.yAxis2Title; }
+  if (p.axisTitles === false) style.showAxisTitles = false;
+  if (p.axisTitles === true) style.showAxisTitles = true;
+  // 轴单位：口语（元 / 万 / 万元 / 亿 / 百分比）或枚举（raw / wan / yi / percent）
+  if (p.axisUnit != null) {
+    const u = String(p.axisUnit).toLowerCase().replace(/\s+/g, "");
+    const map: Record<string, ChartValueFormat> = { raw: "raw", 元: "raw", "": "raw", wan: "wan", 万: "wan", 万元: "wan", "万 ": "wan", yi: "yi", 亿: "yi", 亿元: "yi", percent: "percent", "%": "percent", 百分比: "percent", 百分数: "percent" };
+    const key = Object.keys(map).find((k) => k === u) ?? (u.includes("万") ? "万" : u.includes("亿") ? "亿" : u.includes("%") || u.includes("百分") ? "%" : "");
+    if (map[key] != null) { style.axisFormat = map[key]; if (p.axisDecimals != null) style.axisDecimals = Number(p.axisDecimals); }
+  }
+  if (p.axisDecimals != null && Number.isFinite(Number(p.axisDecimals))) style.axisDecimals = Number(p.axisDecimals);
+  if (typeof p.legendBorder === "boolean") style.legendBorder = p.legendBorder;
+  if (Array.isArray(p.seriesNames)) style.seriesNames = p.seriesNames.map((x: any) => String(x));
+}
+
 export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
   const { activeKey, chartsRef, markUserEdited, setChartVersion } = ctx;
   const list = chartsRef.current[activeKey] ?? [];
@@ -363,6 +383,7 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
   if (p.legend) style.legend = String(p.legend);
   if (typeof p.dataLabels === "boolean") style.dataLabels = p.dataLabels;
   if (p.subtitle) style.subtitle = String(p.subtitle);
+  applyAxisStyle(style, p);
   let next: any;
   let built: ReturnType<typeof buildAiChartModel> | null = null;
   if (given.some((k) => STRUCTURAL_KEYS.includes(k))) {

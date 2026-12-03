@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
+import { IUndoRedoService } from "@univerjs/presets";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
@@ -36,11 +37,20 @@ export type TaskRunnerCtx = {
   setAnimVersion: Dispatch<SetStateAction<number>>;
   setPagesVersion: Dispatch<SetStateAction<number>>;
   toggleGroup: (id: string) => void;
+  /** 2026-12-03 第一批：把界面已有的能力接给 AI */
+  /** 导出当前工作表为 CSV：会弹系统保存对话框，用户选位置；取消返回 null */
+  exportCsv: () => Promise<{ name: string } | null>;
+  /** 把所有图表整理到「图表集合」表（每行两张、480×300） */
+  collectCharts: () => any;
+  /** 自动求和：在选区下方（放不下时右侧）写入 =SUM()，返回写了几个 */
+  autoSum: () => { written: number; cells: string[] } | { written: 0 };
+  /** 缩放到选区：把选区放大到刚好装满可视区域并滚到位 */
+  zoomToSelection: () => { ratio: number } | null;
 };
 
   /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
 export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: any): Promise<any> {
-  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup } = ctx;
+  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, collectCharts, autoSum, zoomToSelection } = ctx;
 
     const p = params ?? {};
     switch (taskId) {
@@ -242,6 +252,38 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         return { deleted: id };
       }
       case "scroll-to": return aiScrollTo(p);
+      // ---- 2026-12-03 第一批：接上界面已有、AI 之前调不到的能力 ----
+      case "undo": {
+        // 和工具栏撤销按钮同一条路（Univer 撤销栈）。只能撤一步，且撤的是最近一步——不一定是 AI 的操作
+        const api = getAPI() as any;
+        const svc = api._injector?.get?.(IUndoRedoService);
+        const st = svc?.undoRedoStatus$?.value;
+        if (st && Number(st.undos ?? 0) <= 0) return { undone: false, note: "没有可撤销的操作" };
+        api.undo?.();
+        return { undone: true };
+      }
+      case "redo": { (getAPI() as any).redo?.(); return { redone: true }; }
+      case "export-csv": {
+        const r = await exportCsv();
+        if (!r) return { exported: false, note: "用户取消了保存对话框" };
+        return { exported: true, name: r.name };
+      }
+      case "chart-collection": return collectCharts();
+      case "auto-sum": {
+        const r = autoSum();
+        if (!r.written) return { written: 0, note: "选区里没有可求和的数值列，或下方 / 右侧没有空位" };
+        return r;
+      }
+      case "zoom-to-selection": {
+        const r = zoomToSelection();
+        if (!r) return { zoomed: false, note: "没有选区" };
+        return { zoomed: true, ratio: r.ratio };
+      }
+      case "sheet-copy": return runAgentTool("sheet_op", { action: "copy", name: p.name, to: p.to });
+      case "sheet-move": return runAgentTool("sheet_op", { action: "move", name: p.name, position: p.position, before: p.before, after: p.after, toFirst: p.toFirst, toLast: p.toLast });
+      case "sheet-hide": return runAgentTool("sheet_op", { action: p.show ? "show" : "hide", name: p.name });
+      case "delete-sheets": return runAgentTool("sheet_op", { action: "delete-many", names: p.names });
+      case "unmerge": return runAgentTool("format_op", { action: "unmerge", sheet: p.sheet, range: p.range });
       default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
     }
 }

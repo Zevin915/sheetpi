@@ -1,3 +1,4 @@
+import { normalizeNumberFormat, expandBorder, BORDER_TYPE, borderStyleNum } from "../features/formatHelpers";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
 import { executeCommand, resolveColumnIndex, resolveTarget, targetA1, type CommandCtx } from "../commands";
@@ -238,6 +239,59 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       wb.setActiveSheet?.(sh); invalidateMeta();
       return { active: hit.value.name };
     }
+    if (action === "copy") {
+      // 复制工作表（整表连同公式样式一起）：2026-12-03 第一批
+      const hit = resolveSheet(getMeta(), String(args.name ?? ""));
+      if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+      const src = wb.getSheetByName?.(hit.value.name);
+      if (!src || typeof wb.duplicateSheet !== "function") throw new Error("当前版本不支持复制工作表");
+      const names0 = sheetNames();
+      const copy = wb.duplicateSheet(src);
+      const created = copy ?? (wb.getSheets?.() ?? []).find((x: any) => !names0.includes(String(x.getSheetName?.() ?? ""))) ?? null;
+      if (!created) throw new Error("复制工作表失败");
+      const autoName = String(created.getSheetName?.() ?? "");
+      const want = args.to != null ? String(args.to).trim() : "";
+      if (want && want !== autoName) {
+        // 和 rename 一样的两步：有的版本是 setSheetName，有的是 setName（2026-12-03 实测这张表只有 setName）
+        const target = validateSheetName(want, sheetNames().filter((n: string) => n !== autoName), autoName);
+        try { (created as any).setSheetName?.(target); } catch { /* ignore */ }
+        if (!wb.getSheetByName?.(target)) { try { (created as any).setName?.(target); } catch { /* 名字冲突时保留自动名 */ } }
+      }
+      wb.setActiveSheet?.(created); mark(); invalidateMeta();
+      return { copied: hit.value.name, name: String(created.getSheetName?.() ?? autoName) };
+    }
+    if (action === "move") {
+      // 移动工作表到某个位置：position 是 0 起的下标；或给 before/after 表名
+      const hit = resolveSheet(getMeta(), String(args.name ?? ""));
+      if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+      const sh = wb.getSheetByName?.(hit.value.name);
+      if (!sh || typeof wb.moveSheet !== "function") throw new Error("当前版本不支持移动工作表");
+      const order = (wb.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
+      let pos = Number.isFinite(Number(args.position)) ? Number(args.position) : NaN;
+      if (!Number.isFinite(pos) && args.before) pos = order.indexOf(String(args.before));
+      if (!Number.isFinite(pos) && args.after) pos = order.indexOf(String(args.after)) + 1;
+      if (args.toFirst) pos = 0;
+      if (args.toLast) pos = order.length - 1;
+      if (!Number.isFinite(pos) || pos < 0) throw new Error("需要 position（0 起）或 before/after 表名");
+      wb.moveSheet(sh, Math.min(pos, order.length - 1)); mark(); invalidateMeta();
+      return { moved: hit.value.name, position: Math.min(pos, order.length - 1), order: (wb.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? "")) };
+    }
+    if (action === "delete-many") {
+      // 批量删除：names 数组；至少留一张可见表；删前把名单回给确认卡
+      const names: string[] = Array.isArray(args.names) ? args.names.map((x: any) => String(x)) : [];
+      if (!names.length) throw new Error("需要 names 数组");
+      const resolved = names.map((n) => { const h = resolveSheet(getMeta(), n); if (!h.value) throw new Error(`找不到工作表「${n}」`); return h.value.name; });
+      const left = (wb.getSheets?.() ?? []).filter((x: any) => !resolved.includes(String(x.getSheetName?.() ?? "")));
+      if (!left.length) throw new Error("至少保留一个工作表");
+      const done: string[] = [];
+      for (const n of resolved) {
+        const sh = wb.getSheetByName?.(n);
+        if (!sh || typeof wb.deleteSheet !== "function") { if (!done.length) throw new Error("当前版本不支持删除工作表"); break; }
+        wb.deleteSheet(sh); done.push(n);
+      }
+      mark(); invalidateMeta();
+      return { deleted: done };
+    }
     if (action === "hide" || action === "show") {
       const nm = String(args.name ?? "").trim();
       const sh = wb.getSheetByName?.(nm);
@@ -389,20 +443,38 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           for (let ci = 0; ci < cols; ci++) {
             const cell = t.sheet.getRange(t.bounds.r1 + ri, t.bounds.c1 + ci, 1, 1);
             const cs = cell.getCellStyle?.() ?? {};
+            // 原始样式在 _style 下：边框 bd.{t,r,b,l}.{s,cl}、删除线 st.s、下划线 ul.s（2026-12-03 探针核对的形状）
+            const raw = cs._style ?? cs;
+            const lineOn = (x: any) => !!(x && (x.s === 1 || x.s === true));
             before.push({
               r: t.bounds.r1 + ri, c: t.bounds.c1 + ci,
-              bold: !!cs.bold, italic: !!cs.italic, underline: !!cs.underline,
+              bold: !!cs.bold, italic: !!cs.italic, underline: lineOn(raw.ul), strike: lineOn(raw.st),
               fontSize: cs.fontSize ?? null, color: hex(cs.color), bg: hex(cs.background),
               align: cell.getHorizontalAlignment?.() ?? null, valign: cell.getVerticalAlignment?.() ?? null,
               wrap: !!cs.wrap,
+              fontFamily: cs.ff ?? cs.fontFamily ?? cell.getFontFamily?.() ?? null,
+              numberFormat: cell.getNumberFormat?.() ?? null,
+              // 四边边框样式（none / thin / medium / thick …），按 上右下左 记
+              border: (() => { const b = raw.bd ?? {}; const one = (e: any) => (e && e.s && e.s !== 0 ? { s: Number(e.s), cl: e.cl?.rgb ?? null } : null); return { t: one(b.t), r: one(b.r), b: one(b.b), l: one(b.l) }; })(),
             });
           }
         }
       }
       if (typeof st.bold === "boolean") r.setFontWeight?.(st.bold ? "bold" : "normal");
       if (typeof st.italic === "boolean") r.setFontStyle?.(st.italic ? "italic" : "normal");
-      if (typeof st.underline === "boolean") r.setFontLine?.(st.underline ? "underline" : "none");
+      // 删除线。setFontLine 只接受 'underline' | 'line-through' | 'none' | null，一次只能有一种线：
+      // 下划线和删除线同时要时，后给的那个生效；只给一个时另一个关掉
+      if (typeof st.strike === "boolean" || typeof st.underline === "boolean") {
+        const wantStrike = typeof st.strike === "boolean" ? st.strike : false;
+        const wantUl = typeof st.underline === "boolean" ? st.underline : false;
+        r.setFontLine?.(wantStrike ? "line-through" : wantUl ? "underline" : "none");
+      }
+      if (st.fontFamily) r.setFontFamily?.(String(st.fontFamily));
       if (st.fontSize) r.setFontSize?.(Number(st.fontSize));
+      // 数字格式：百分比 / 千分位 / 日期 这类口语 → Excel 格式码；直接给格式码也认
+      if (st.numberFormat) r.setNumberFormat?.(normalizeNumberFormat(String(st.numberFormat)));
+      // 边框：border=true 四边细线 / false 清除；{all|t|r|b|l: true|false|样式} 逐边；style 给线型，color 给颜色
+      if (st.border != null) applyBorder(r, st.border, st.borderStyle, st.borderColor);
       // 颜色先归一化：模型常给 "red"、"light blue" 这类名字，直接写会得到非法色值
       if (st.color) r.setFontColor?.(requireColor(st.color, "color"));
       if (st.bg) r.setBackgroundColor?.(requireColor(st.bg, "bg"));
@@ -415,13 +487,16 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
             const cell = t.sheet.getRange(b.r, b.c, 1, 1);
             cell.setFontWeight?.(b.bold ? "bold" : "normal");
             cell.setFontStyle?.(b.italic ? "italic" : "normal");
-            cell.setFontLine?.(b.underline ? "underline" : "none");
+            cell.setFontLine?.(b.strike ? "line-through" : b.underline ? "underline" : "none");
             if (b.fontSize) cell.setFontSize?.(b.fontSize);
             cell.setFontColor?.(b.color);
             cell.setBackgroundColor?.(b.bg);
             if (b.align === "left" || b.align === "center" || b.align === "right") cell.setHorizontalAlignment?.(b.align);
             if (b.valign === "top" || b.valign === "middle" || b.valign === "bottom") cell.setVerticalAlignment?.(b.valign);
             cell.setWrap?.(!!b.wrap);
+            cell.setFontFamily?.(b.fontFamily ?? null);
+            cell.setNumberFormat?.(b.numberFormat ?? "");
+            restoreBorder(cell, b.border);
           }
           mark();
         };
@@ -1430,4 +1505,25 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     return { saved: true };
   }
   throw new Error("未知工具：" + name);
+}
+
+
+/** 给区域设边框（AI 设格式的 border 参数）。逐边调 setBorder；线型为 none 的边清除 */
+function applyBorder(r: any, spec: any, style: any, color: any) {
+  const edges = expandBorder(spec, style);
+  const col = color ? requireColor(color, "borderColor") : "#000000";
+  for (const k of ["t", "r", "b", "l"] as const) {
+    const st = edges[k];
+    if (st === null) r.setBorder?.(BORDER_TYPE[k], 0 as any, col as any);
+    else r.setBorder?.(BORDER_TYPE[k], borderStyleNum(st) as any, col as any);
+  }
+}
+
+/** 撤销：按快照里的四边 {s, cl} 恢复（null = 无边框） */
+function restoreBorder(cell: any, b: any) {
+  if (!b) return;
+  for (const k of ["t", "r", "b", "l"] as const) {
+    const e = b[k];
+    cell.setBorder?.(BORDER_TYPE[k], (e ? Number(e.s) : 0) as any, (e?.cl ?? "#000000") as any);
+  }
 }

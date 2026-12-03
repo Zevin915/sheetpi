@@ -39,7 +39,7 @@ export const TASKS: TaskDef[] = [
   { id: "freeze", label: "冻结行列", description: "冻结前 N 行/前 N 列；mode=none 取消。", params: "rows? cols? mode? sheet?", examples: ["冻结第一列和第三行"], risk: "write" },
   { id: "sort", label: "排序", description: "按区域首列升序/降序排列整行。", params: "direction=asc|desc sheet? range?", examples: ["按金额降序"], risk: "write" },
   { id: "text2num", label: "文本转数值", description: "把选中的文本数字批量转成数值。", params: "sheet? range?", examples: ["把金额列转成数值"], risk: "write" },
-  { id: "format-style", label: "设置格式", description: "设置区域样式：加粗/斜体/字号/字色/背景/对齐/换行。", params: "range style{bold,italic,fontSize,color,bg,align,valign,wrap} sheet?", examples: ["把 A1 加粗，背景浅灰"], risk: "write" },
+  { id: "format-style", label: "设置格式", description: "设单元格样式。numberFormat 口语可说：百分比 / 百分比2位 / 千分位 / 千分位两位 / 万元 / 货币 / 日期 / 年月 / 整数 / 文本，或直接给格式码。border：true 四边细线、false 清除，或 {t,r,b,l: 线型}；borderStyle 给线型（thin/medium/thick/dashed/dotted），borderColor 给颜色。strike 删除线；fontFamily 字体。", params: "range style{bold,italic,underline,strike,fontSize,fontFamily,color,bg,align,valign,wrap,numberFormat,border,borderStyle,borderColor} sheet?", examples: ["把 C 列改成百分比，保留两位小数", "金额列加千分位", "给表头加粗黑边框", "A2 加删除线", "这张表统一用微软雅黑"], risk: "write" },
   { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "write" },
   { id: "resize", label: "列宽行高", description: "调整列宽/行高，支持批量。按 range 的写法自动判断改行还是改列：行写 17:17、3:5，列写 A:AN、C:C。size=固定像素；auto=true 按内容自适应（行高、列宽都能用）。注意：行高固定之后再写入更长的文字，行不会自动变高，写完用 layout-check 核对。", params: "range（17:17 / A:AN / A17:C17 / all）target=row|col（A1 写法和 all 时必填）index? size? auto? sheet?", examples: ["把 A:AN 列宽设为 6", "49:200 行高 20", "第 38 行按内容自适应"], risk: "write" },
   { id: "write-range", label: "写入数据", description: "把二维数组写入指定区域。左上角优先用 range（A1 写法，如 A10、B3）；用 startRow / startCol 时注意是从 0 开始（0 = 第 1 行 / A 列）。返回值里的 range 是实际写入的区域，核对一下位置对不对。", params: "values[][] 必填；range（左上角，A1 写法，推荐）或 startRow/startCol（0 基）sheet?", examples: ["在 A10 写两行数据"], risk: "write" },
@@ -47,7 +47,7 @@ export const TASKS: TaskDef[] = [
   { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },
   { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
 
-  { id: "chart-create", label: "创建图表", description: "按选区创建图表：kind=bar|line|area|pie|doughnut|scatter|combo|heatmap|bubble；可加 smooth 平滑、dashed 虚线、area 面积、stack 堆叠、secondaryAxis 双轴、dataLabels 数据标签、legend 图例位置（top|bottom|right|leftTop|rightTop|none）、palette 配色（office|warm|cool|mono）。建完会自动切到图所在的表、滚到图的位置（图会避开表上的数据）。图是否存在以返回值和 chart-list 为准，不要用视口截图判断。", params: "range 必填；kind；title/subtitle；categoryCol；valueCols；aggregate（true 或 sum|count|avg|min|max）；smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette；sheet?", examples: ["用 A/B 列画平滑虚线预测图（双轴）"], risk: "write" },
+  { id: "chart-create", label: "创建图表", description: "按选区创建图表：kind=bar|line|area|pie|doughnut|scatter|combo|heatmap|bubble；可加 smooth 平滑、dashed 虚线、area 面积、stack 堆叠、secondaryAxis 双轴、dataLabels 数据标签、legend 图例位置（top|bottom|right|leftTop|rightTop|none）、palette 配色（office|warm|cool|mono）。建完会自动切到图所在的表、滚到图的位置（图会避开表上的数据）。图是否存在以返回值和 chart-list 为准，不要用视口截图判断。", params: "range 必填；kind；title/subtitle；categoryCol；valueCols；aggregate（true 或 sum|count|avg|min|max）；smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette；xAxisTitle/yAxisTitle/yAxis2Title（轴标题）axisUnit（元/万/万元/亿/百分比）axisDecimals seriesNames；sheet?", examples: ["用 A/B 列画平滑虚线预测图（双轴）", "横轴写账龄段，纵轴写金额，单位万元"], risk: "write" },
   { id: "scroll-to", label: "滚动到区域", description: "把表格视野滚动到指定区域/单元格（不改数据），让用户直接看到结果。", params: "range 必填（如 A1:H20）sheet?", examples: ["带我看 A1:H20", "定位到总计行"], risk: "read" },
   { id: "animate-create", label: "创建动画", description: "在工作表上创建参数化动画浮层（不写代码）：kind=sine（正弦曲线，params A/omega/speed）、ellipse（椭圆，a/b/rotate）、orbit（天体轨道，bodies:[{r,speed}]）。用于演示函数与天体运行。", params: "kind=sine|ellipse|orbit title? params? col? row? width? height?", examples: ["演示正弦函数", "演示天体运行"], risk: "write" },
   { id: "page-create", label: "创建页面", description: "创建一个 HTML 页面（与表格并列，iframe 沙箱渲染）。html 必须自包含（内联 CSS/JS，不联网），可写 canvas/requestAnimationFrame；适合任意动画、演示、交互报告。", params: "title html", examples: ["做一个太阳系演示页"], risk: "write" },
@@ -65,12 +65,24 @@ export const TASKS: TaskDef[] = [
   { id: "view", label: "视图设置", description: "缩放/主题/极简/网格线：action=zoom（ratio 0.4–2.5）、theme（light|dark）、minimal（true|false）、gridlines（on:true|false）。", params: "action=zoom|theme|minimal|gridlines ratio? theme? minimal? on?", examples: ["放大到 150%"], risk: "write" },
   { id: "conditional-format", label: "条件格式", description: "给数值区域上色阶：action=highRed（越大越红）、highGreen（越小越红）、clear（清除底色）。", params: "action=highRed|highGreen|clear range? sheet?", examples: ["金额列越大越红"], risk: "write" },
   { id: "toc-create", label: "生成目录", description: "生成“目录”工作表：列出所有工作表、数据行列、可见状态，点击“打开”跳转；目录放在最前。", params: "无", examples: ["生成工作表目录"], risk: "write" },
-  { id: "chart-update", label: "更新图表", description: "原地修改图表，位置和 id 不变，不删除重建。能改：类型 kind、数据范围 range、分类列 categoryCol、数值列 valueCols、堆叠 stack、横向 horizontal、平滑 smooth、虚线 dashed、面积 area、双轴 secondaryAxis、聚合 aggregate，以及标题 title / 副标题 subtitle / 图例 legend / 数据标签 dataLabels / 配色 palette。没给的项沿用原图的设置（只改类型时，原来的堆叠、平滑、配色都还在）。改图表一律先用它。", params: "id?（省略=最近创建的那张）kind? range? sheet? categoryCol? valueCols? stack? horizontal? smooth? dashed? area? secondaryAxis? aggregate? title? subtitle? legend? dataLabels? palette?", examples: ["把这张图改成折线图", "换成堆叠柱形图，标题改为月度趋势"], risk: "write" },
+  { id: "chart-update", label: "更新图表", description: "原地修改图表，位置和 id 不变，不删除重建。能改：类型 kind、数据范围 range、分类列 categoryCol、数值列 valueCols、堆叠 stack、横向 horizontal、平滑 smooth、虚线 dashed、面积 area、双轴 secondaryAxis、聚合 aggregate，以及标题 title / 副标题 subtitle / 图例 legend / 数据标签 dataLabels / 配色 palette。没给的项沿用原图的设置（只改类型时，原来的堆叠、平滑、配色都还在）。改图表一律先用它。", params: "id?（省略=最近创建的那张）kind? range? sheet? categoryCol? valueCols? stack? horizontal? smooth? dashed? area? secondaryAxis? aggregate? title? subtitle? legend? dataLabels? palette? xAxisTitle? yAxisTitle? axisUnit? axisDecimals? legendBorder? seriesNames?", examples: ["把这张图改成折线图", "纵轴单位换成万元", "换成堆叠柱形图，标题改为月度趋势"], risk: "write" },
   { id: "chart-delete", label: "删除图表", description: "按 id 删除图表（不可撤销）。只在用户明确要删掉这张图时用；要修改图表用 chart-update，不要删除重建。", params: "id 必填", examples: ["删除刚才的图"], risk: "danger" },
 
   // 危险
   { id: "delete-sheet", label: "删除工作表", description: "删除指定工作表（不可撤销）。", params: "name 必填", examples: ["删除临时表"], risk: "danger" },
   { id: "save", label: "保存", description: "保存当前工作簿（可能覆盖原文件）。", params: "无", examples: ["保存"], risk: "danger" },
+  // ---- 2026-12-03 第一批：界面早就有、AI 之前调不到的能力 ----
+  { id: "undo", label: "撤销", description: "撤销最近一步（和工具栏撤销按钮同一条撤销栈，不一定是 AI 的操作；AI 自己的上一步可以用侧栏的撤销）。", params: "无", examples: ["撤销刚才那步", "撤回"], risk: "write" },
+  { id: "redo", label: "重做", description: "重做被撤销的那一步。", params: "无", examples: ["重做"], risk: "write" },
+  { id: "export-csv", label: "导出 CSV", description: "把当前工作表导出成 CSV。会弹出系统保存对话框让用户选位置——要告诉用户去选；用户取消时不会导出。多表工作簿只导出当前表。", params: "无", examples: ["把这张表导出成 csv"], risk: "write" },
+  { id: "unmerge", label: "拆分单元格", description: "取消区域的合并。", params: "range 必填 sheet?", examples: ["把 A1:C1 拆开"], risk: "write" },
+  { id: "sheet-copy", label: "复制工作表", description: "整张表连同公式、样式一起复制一份。", params: "name 必填（源表）to?（新表名，省略时自动叫「xx （副本）」）", examples: ["复制一份销售表，叫销售-备份"], risk: "write" },
+  { id: "sheet-move", label: "移动工作表", description: "调整工作表的先后顺序。", params: "name 必填；position（0 起）或 before/after（某表名）或 toFirst/toLast", examples: ["把汇总表移到第一个", "把明细表放到汇总表后面"], risk: "write" },
+  { id: "sheet-hide", label: "隐藏/显示工作表", description: "隐藏某张表（至少留一张可见），或把它重新显示。", params: "name 必填 show?（true=显示）", examples: ["把草稿表藏起来", "显示草稿表"], risk: "write" },
+  { id: "delete-sheets", label: "批量删除工作表", description: "一次删除多张工作表（删除类操作，执行前会先确认）。至少保留一张。", params: "names[] 必填（表名数组）", examples: ["把临时表和草稿表都删了"], risk: "danger" },
+  { id: "chart-collection", label: "图表集合", description: "把当前工作簿里的所有图表整理到一张「图表集合」表：同表每行两张、统一 480×300。", params: "无", examples: ["把图都收到一起"], risk: "write" },
+  { id: "auto-sum", label: "自动求和", description: "对当前选区的每列在下方（放不下时右侧）写入 =SUM() 公式，和底栏 Σ 按钮一样。先用 range 选中再调。", params: "无（用当前选区）", examples: ["给这几列加个合计"], risk: "write" },
+  { id: "zoom-to-selection", label: "缩放到选区", description: "把当前选区放大 / 缩小到刚好装满屏幕，并滚到位（“带我看合计那行”）。", params: "无（用当前选区）", examples: ["带我看合计那行"], risk: "read" },
 ];
 
 export function taskById(id: string): TaskDef | null {
