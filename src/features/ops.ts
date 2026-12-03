@@ -677,7 +677,7 @@ export function updateUiPrefsWith(ctx: OpsCtx, patch: Partial<UiPrefs>) {
 
     const next = { ...uiPrefs, ...patch };
     setUiPrefs(next);
-    try { localStorage.setItem("sheetx.ui", JSON.stringify(next)); }
+    try { localStorage.setItem("sheetpi.ui", JSON.stringify(next)); }
     catch { /* 配额/隐私模式失败不影响当前界面状态 */ }
 }
 

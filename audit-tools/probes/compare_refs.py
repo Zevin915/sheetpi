@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """对照：dev 与生产构建下，智能侧栏的 @ / # / / 自动补全与引用解析是否一致。
 
-背景：AgentSidebar 的 parseRefs / updateSuggest 读取 window.__SHEETX__，
+背景：AgentSidebar 的 parseRefs / updateSuggest 读取 window.__SHEETPI__，
 而该钩子只在 dev 构建挂载 → 生产包里 @工作表 / @工作簿 的补全和引用标签失效。
 
-运行（sheetx 目录下）：
+运行（sheetpi 目录下）：
     # 1) 起一个生产包静态服务（构建到临时目录，不动项目 dist/）
     pnpm exec vite build --outDir audit-tools/.work/dist-prod --emptyOutDir
     python3 -m http.server 5199 --bind 127.0.0.1 --directory audit-tools/.work/dist-prod &
@@ -19,7 +19,7 @@ from harness import launch_chrome, dispose
 
 FLOW = r"""(async () => {
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-  const res = { url: location.origin, hasDebugHook: typeof window.__SHEETX__ === 'object' };
+  const res = { url: location.origin, hasDebugHook: typeof window.__SHEETPI__ === 'object' };
   const dt = new DataTransfer();
   dt.items.add(new File(['区域,金额\n华东,100\n华南,200'], '销售数据.csv', { type: 'text/csv' }));
   window.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));

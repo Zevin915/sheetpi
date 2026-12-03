@@ -4,7 +4,7 @@
  * - PIVOT / WHERE 的字段名、聚合方式、操作符、文本值自动补双引号
  * - 保留区域引用、数字、TRUE/FALSE、嵌套公式
  *
- * 只修 SheetX 自定义函数，避免误改 SUM/IF 等标准公式的参数语义。
+ * 只修 SheetPi 自定义函数，避免误改 SUM/IF 等标准公式的参数语义。
  */
 
 export interface FormulaFix {

@@ -31,7 +31,7 @@ from harness import WORK, dispose, launch_chrome  # noqa: E402
 OUT = WORK / "out" / "tabs_undo_probe"
 
 BODY = r"""
-const S = window.__SHEETX__; const api = S.api; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const S = window.__SHEETPI__; const api = S.api; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const errors = []; const origErr = console.error.bind(console);
 console.error = (...a) => { errors.push(String(a.map((x) => (x && x.stack) || x).join(' ')).slice(0, 300)); origErr(...a); };
 window.addEventListener('error', (e) => errors.push('onerror: ' + String(e.message || e)));

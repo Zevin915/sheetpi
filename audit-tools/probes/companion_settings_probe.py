@@ -3,7 +3,7 @@
 
 验证「设置 → 智能 → AI 伴随」分组：
   1. 分组渲染在「交互」之后、「上下文」之前；四个触发时机分段按钮、六个对象复选框、tellAi 复选框都在；
-  2. 点击分段按钮 / 复选框后，localStorage 里 sheetx.ai.prefs.v1 的 companion 字段跟着变；
+  2. 点击分段按钮 / 复选框后，localStorage 里 sheetpi.ai.prefs.v1 的 companion 字段跟着变；
   3. 刷新页面后设置保持（持久化生效）；
   4. 浅色 / 深色主题各截一张图存证据。
 
@@ -41,7 +41,7 @@ GROUP_STATE = r"""
   const idx = titles.indexOf('AI 伴随');
   const group = idx >= 0 ? groups[idx] : null;
   if (!group) return { found: false, titles };
-  const ls = localStorage.getItem('sheetx.ai.prefs.v1');
+  const ls = localStorage.getItem('sheetpi.ai.prefs.v1');
   let companion = null;
   try { companion = JSON.parse(ls || 'null')?.companion ?? null; } catch { companion = null; }
   return {
@@ -68,7 +68,7 @@ INTERACT = r"""
     .find((g) => g.querySelector('.settings-group-title')?.textContent?.trim() === 'AI 伴随');
   if (!group) return { error: 'group missing' };
   const ls = () => {
-    try { return JSON.parse(localStorage.getItem('sheetx.ai.prefs.v1') || 'null')?.companion ?? null; }
+    try { return JSON.parse(localStorage.getItem('sheetpi.ai.prefs.v1') || 'null')?.companion ?? null; }
     catch { return null; }
   };
   const clickSeg = (txt) => {

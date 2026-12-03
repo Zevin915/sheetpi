@@ -5,7 +5,7 @@ from websocket import create_connection
 
 URL = "http://localhost:5188/"
 _s = socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.close()
-profile = tempfile.mkdtemp(prefix="sheetx-manual-")
+profile = tempfile.mkdtemp(prefix="sheetpi-manual-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900",
@@ -37,11 +37,11 @@ try:
     for _ in range(40):
         time.sleep(0.4)
         try:
-            if ev("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api"): break
+            if ev("typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api"): break
         except Exception: pass
 
     print(ev("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       let captured = null;
       S.agentMock = async (opts) => { captured = opts.messages; return { choices: [{ message: { role: 'assistant', content: '好的。' } }] }; };
       document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
@@ -58,7 +58,7 @@ try:
       delete S.agentMock;
       return {
         count: (captured ?? []).length,
-        hasManual: sys.some(x => x.includes('SheetX 能力手册') && x.includes('元数据在哪里') && x.includes('接口与文档在哪里')),
+        hasManual: sys.some(x => x.includes('SheetPi 能力手册') && x.includes('元数据在哪里') && x.includes('接口与文档在哪里')),
         hasCommands: sys.some(x => x.includes('range.select') || x.includes('format.set')),
         hasPrefs: user.includes('[环境]') && user.includes('偏好='),
         env: user.slice(user.indexOf('[环境]')).slice(0, 160),
@@ -70,6 +70,6 @@ finally:
         chrome.wait(timeout=5)
     except subprocess.TimeoutExpired:
         chrome.kill(); chrome.wait()
-    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
-    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETPI_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETPI_KEEP_PROFILE"):
         shutil.rmtree(profile, ignore_errors=True)

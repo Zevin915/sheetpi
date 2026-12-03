@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """第 8 轮探针 · 真实导入路径的文件在深色主题下是否可读。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_round8.py              # 全部
     .venv/bin/python3 audit-tools/probes/probe_round8.py W01_dark_readability_imported_file   # 只跑指定探针
 
 说明：
-- 探针通过 dev 构建才有的 window.__SHEETX__ 钩子驱动应用；生产包上不能跑。
+- 探针通过 dev 构建才有的 window.__SHEETPI__ 钩子驱动应用；生产包上不能跑。
 - 多数探针会 loadSnapshot 新开标签页（每次 +1 个标签），属正常现象。
 - 某些探针用 S.agentMock 注入假模型，不调用真实 API、不消耗额度。
 - 结果写入 audit-tools/.work/out/probe_round8/results.json；审计当时的输出见 audit-tools/evidence/results/。

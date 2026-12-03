@@ -1,5 +1,5 @@
 /**
- * SheetX 使用日志：记录启动/关闭、文件操作、功能使用、AI 调用与错误。
+ * SheetPi 使用日志：记录启动/关闭、文件操作、功能使用、AI 调用与错误。
  *
  * 目标：产品分析 + 问题诊断。
  * 隐私：不记录单元格内容、用户输入原文、API Key；detail 只放区域/数量/键名/错误码。
@@ -19,7 +19,7 @@ export interface LogEvent {
   sessionId: string;
 }
 
-const DB_NAME = "sheetx-logs";
+const DB_NAME = "sheetpi-logs";
 const DB_STORE = "events";
 const KEEP_MS = 7 * 24 * 3600 * 1000;
 const RING = 500;
@@ -165,7 +165,7 @@ export async function clearAllLogs(): Promise<void> {
 export async function downloadLogs(): Promise<number> {
   const events = await getAllLogs();
   const payload = {
-    app: "SheetX",
+    app: "SheetPi",
     exportedAt: new Date().toISOString(),
     sessionId,
     count: events.length,
@@ -175,7 +175,7 @@ export async function downloadLogs(): Promise<number> {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `sheetx-log-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `sheetpi-log-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   return events.length;

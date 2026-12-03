@@ -1,8 +1,32 @@
-# 简表 SheetX
+# 简表 SheetPi
 
 基于 [Univer 开源版](https://github.com/dream-num/univer) 的本地表格预览与编辑工具（桌面 Web 版）。无协同、无账号、纯本地。
 
 > 定位（2026-11-30 更新）：桌面 Web 优先；AI 助手/AI 伴随/语音/页面已实现；桌面版（Tauri）：macOS 版（Apple 芯片）已能打出安装包，Windows 版待打。最近一轮工作（2026-11-25 至 11-27）：新增 AI 伴随、查找替换、导出 CSV 等一批日常功能，语音助手完成第一轮运行验证并修复，随后语音识别全部改走 DeepSeek（不再用浏览器自带的识别接口，审计 5.5 解决，见 [语音助手方案.md](语音助手方案.md) §13），再做联网搜索（见 [AI能力设计.md](AI能力设计.md) §41）、图表四件事与暖色系配色调整（同文 §42）、`App.tsx` 架构拆分；2026-11-30 实时对话改走页面内监听、可打断（本机语音网关移除），并加了桌面测试包（见 [语音助手方案.md](语音助手方案.md) §14）；2026-11-25 至 11-26 的记录见 [独立审计报告-2026-11-23.md](独立审计报告-2026-11-23.md) 的 §13–§15；此前按独立审计报告做的修复与验收见同文 §13、§14。
+
+## 改名说明（2026-12-03：SheetX → SheetPi）
+
+品牌改名。**用户看得见的名字全部改了**：窗口标题、Dock / 访达里的应用名（`SheetPi.app`）、徽标、语音面板、帮助中心、确认框、AI 自称、手册标题、`.dmg` 文件名。
+
+**内部标识也一并改了**（用户说“以后更麻烦”，所以不留尾巴）：
+
+| 标识 | 旧 | 新 |
+|---|---|---|
+| bundle id | `com.hz.sheetx` | `com.hz.sheetpi` |
+| localStorage 键前缀 | `sheetx.*` | `sheetpi.*` |
+| IndexedDB 库名 | `sheetx-secrets` / `sheetx-chat` / `sheetx-pages` / `sheetx-logs` / `sheetx` | `sheetpi-…` / `sheetpi` |
+| 调试钩子 | `window.__SHEETX__` | `window.__SHEETPI__` |
+| 环境变量 | `SHEETX_URL` / `SHEETX_TEST_*` / … | `SHEETPI_URL` / `SHEETPI_TEST_*` / … |
+| Tauri 命令 / 事件 | `sheetx_close_guard`、`sheetx://open-requested` … | `sheetpi_close_guard`、`sheetpi://open-requested` … |
+| Rust crate / lib | `sheetx` / `sheetx_lib` | `sheetpi` / `sheetpi_lib` |
+
+**数据不丢**——两道迁移：
+1. **应用内**（`src/storageMigrate.ts`，启动时在渲染前跑）：把 `sheetx.*` 的 localStorage 键和 5 个旧 IndexedDB 库搬到新名字下，搬完删旧的。新名字下已有数据时不覆盖。
+2. **系统层**（bundle id 变了，WebView 数据目录也变）：安装新版时把 `~/Library/WebKit/com.hz.sheetx` 等三个目录拷到 `com.hz.sheetpi`。见 `scripts/migrate-app-data.sh`。
+
+**故意保留旧名的地方**（批量改名不要再动它们）：`storageMigrate.ts` 里的源名字；`aiPrefs.ts` 里旧默认唤醒词 `"你好 SheetX"` 的迁移判断。
+
+**没改的**：项目目录仍叫 `sheetx/`、Tauri 目录仍叫 `src-tauri/`——纯内部路径，对用户不可见；改它要停掉正在跑的东西、重装 `.venv` 路径，收益为零。历史文档（交接文档、进度记录、审计报告）只在顶部加了一句改名说明，正文不动。
 
 ## 运行
 
@@ -62,7 +86,7 @@ pnpm tauri build
 
 ### 桌面版打包
 
-- **产品名与文件名**：应用叫 `SheetX`——窗口标题、菜单栏、`SheetX.app` 都不再用中文名。对外发布的安装包统一命名为 `SheetX-v<版本号>-<平台>-<架构>`，例如 `SheetX-v0.1.0-macOS-arm64.dmg`；Windows 版计划叫 `SheetX-v<版本号>.exe`。Tauri 自己生成的名字是 `SheetX_0.1.0_aarch64.dmg`，打完后另存一份改名即可：
+- **产品名与文件名**：应用叫 `SheetPi`——窗口标题、菜单栏、`SheetX.app` 都不再用中文名。对外发布的安装包统一命名为 `SheetX-v<版本号>-<平台>-<架构>`，例如 `SheetX-v0.1.0-macOS-arm64.dmg`；Windows 版计划叫 `SheetX-v<版本号>.exe`。Tauri 自己生成的名字是 `SheetX_0.1.0_aarch64.dmg`，打完后另存一份改名即可：
   ```bash
   pnpm tauri build
   mkdir -p dist-desktop && scripts/clean-dmg.sh src-tauri/target/release/bundle/dmg/SheetX_*_aarch64.dmg dist-desktop/SheetX-v0.1.0-macOS-arm64.dmg
@@ -80,8 +104,8 @@ pnpm tauri build
 - **Windows（待打）**：`tauri.conf.json` 的 `bundle.targets` 目前只有 `dmg`、`app`，要加上 `nsis`。`.msi` 和 `.exe` 都在 Windows 上打（官方文档：WiX 只能在 Windows 上运行，交叉编译只支持 NSIS 且是兜底方案），计划在 Windows 虚拟机里做。
 - **窗口**：宽高按逻辑像素配置（1360×880，最小 960×600），系统的显示缩放会自动换算。启动时窗口先不显示，等程序量好屏幕：放得下就居中；放不下（扣掉菜单栏、程序坞 / 任务栏后不够）就先缩到屏幕以内、贴到左边缘再最大化，然后才显示。窗口可以随意拖拽缩放。
 - **麦克风**：`src-tauri/Info.plist` 里写明了用途（打包时合并进应用的 Info.plist）。macOS 应用缺这一条，第一次申请麦克风就会被系统结束进程。
-- **用 SheetX 打开（文件关联，2026-11-27）**：应用向系统声明了能打开 `.xlsx` 和 `.csv`（`tauri.conf.json` 的 `bundle.fileAssociations`）。`rank` 是 `Alternate`：SheetX 只出现在访达右键的「打开方式」里，**不会自动变成默认应用**；想设成默认，在访达的「显示简介 → 打开方式」里选 SheetX 再点「全部更改」。右键 → 打开方式 → SheetX、把文件拖到应用图标上，都会把文件交给应用：应用没开着就启动并打开它；已经开着就在原窗口里新开一个标签并切过去。系统交来的文件先在 Rust 里排队，前端恢复完上次的标签后取一次，之后每收到通知再取一次（`src-tauri/src/lib.rs` 的 `OpenQueue`、`App.tsx` 的 `takeSystemOpenFiles`），每条路径只打开一次。Windows 版的文件关联由安装包注册、文件路径从启动参数进来（代码已写，要等打了 Windows 包才能验证）。旧版 `.xls` 不在关联里。放在以点开头的目录（如 `.work/`）里的文件读不了，会提示「打开失败：forbidden path」——这是文件白名单的安全默认（隐藏目录不匹配），没有改。探针：`audit-tools/probes/open_with_probe.py`。真机上验证过（2026-11-27，另起一份构建目录里的应用、隔离数据）：应用没开着时把 xlsx 交给它会启动并打开，开着时再交来 csv 会在原窗口新开标签。
-- **DeepSeek Key 的保存**：桌面版不经过系统钥匙串。加密密钥和密文都存在应用自己的数据里（`~/Library/WebKit/com.hz.sheetx/`），填一次就一直有效，直到在设置里点「清除」。从更早的版本升级时需要重新填一次 Key（旧版留下的“钥匙串版”存档会在启动时删掉；钥匙串里那条「SheetX WebCrypto Master Key」不会再被访问，可以手动删掉）。能登录你这个 Mac 账户的人能还原出 Key。
+- **用 SheetPi 打开（文件关联，2026-11-27）**：应用向系统声明了能打开 `.xlsx` 和 `.csv`（`tauri.conf.json` 的 `bundle.fileAssociations`）。`rank` 是 `Alternate`：SheetPi 只出现在访达右键的「打开方式」里，**不会自动变成默认应用**；想设成默认，在访达的「显示简介 → 打开方式」里选 SheetPi 再点「全部更改」。右键 → 打开方式 → SheetPi、把文件拖到应用图标上，都会把文件交给应用：应用没开着就启动并打开它；已经开着就在原窗口里新开一个标签并切过去。系统交来的文件先在 Rust 里排队，前端恢复完上次的标签后取一次，之后每收到通知再取一次（`src-tauri/src/lib.rs` 的 `OpenQueue`、`App.tsx` 的 `takeSystemOpenFiles`），每条路径只打开一次。Windows 版的文件关联由安装包注册、文件路径从启动参数进来（代码已写，要等打了 Windows 包才能验证）。旧版 `.xls` 不在关联里。放在以点开头的目录（如 `.work/`）里的文件读不了，会提示「打开失败：forbidden path」——这是文件白名单的安全默认（隐藏目录不匹配），没有改。探针：`audit-tools/probes/open_with_probe.py`。真机上验证过（2026-11-27，另起一份构建目录里的应用、隔离数据）：应用没开着时把 xlsx 交给它会启动并打开，开着时再交来 csv 会在原窗口新开标签。
+- **DeepSeek Key 的保存**：桌面版不经过系统钥匙串。加密密钥和密文都存在应用自己的数据里（`~/Library/WebKit/com.hz.sheetx/`），填一次就一直有效，直到在设置里点「清除」。从更早的版本升级时需要重新填一次 Key（旧版留下的“钥匙串版”存档会在启动时删掉；钥匙串里那条「SheetPi WebCrypto Master Key」不会再被访问，可以手动删掉）。能登录你这个 Mac 账户的人能还原出 Key。
 - **签名**：没有 Apple 开发者证书，打出来的是本机临时签名。自己在这台机器上用没有影响；拷给别的 Mac 会被 Gatekeeper 拦下（未签名、未公证）。Windows 版没有代码签名证书时，安装会有 SmartScreen 提示。自动更新没有做。
 - **自动更新（还没做；做法 2026-11-30 按官方文档核实）**：用 Tauri 官方的更新插件就能做到“启动后检查 → 有新版在界面上提示 → 点一下下载、校验、安装、重启”。要做的东西：
   - 应用侧：加 `tauri-plugin-updater`（Rust）和 `@tauri-apps/plugin-updater`（前端），重启用 `@tauri-apps/plugin-process`；权限里加 `updater:default`。`tauri.conf.json` 里打开 `bundle.createUpdaterArtifacts`（打正式包时顺带产出更新包和签名文件），`plugins.updater` 里填公钥 `pubkey` 和检查地址 `endpoints`。
@@ -118,7 +142,7 @@ pnpm tauri build
 - 透视表兼容边界（当前不做完整透视引擎，优先汇总/AI 替代）
 - 无 Python 用户的 AI 操作；Windows 桌面版打包与桌面端适配（macOS 版已能打出安装包）
 
-计划文档区分“已实现”和“规划”。当前测试基线（13 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 216、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 72、功能显示开关 38、查找替换 73、工作表面板 30、语音 121；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 39 项；验收脚本 83 项；另有独立探针（AI 伴随审核 140 项、语音静音 17 项 311 条断言 + 真实链路 6 项、桌面探针 95 项（真实桌面窗口、假麦克风；含原生大数据 D7）、布局矩阵 80 组合、边缘输入 88 项、多标签与撤销边界 7 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放、改图与图层跟随 95 项、图表大小 17 项、正式构建图层跟随 16 项、功能显示开关 180 项（54 个开关逐个验证 + 排法）、Key 本地保存 12 项、「用 SheetX 打开」19 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行（2026-11-30 质量门）的记录见 [进度记录.md](进度记录.md) 的 2026-11-30 条目；此前各轮全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。**跑 Node 测试套件和质量门要用 Homebrew 的 Node 26**（WorkBuddy 自带的 Node 22 会让 `test-regress-markdown.tsx` 全挂，见 `audit-tools/README.md`）。
+计划文档区分“已实现”和“规划”。当前测试基线（13 套 Node 测试）：转换回环 `test-convert.ts`；数据回归 `test-regressions.ts` 121 项；专项套件 Markdown 渲染 47、智能助手 216、文件读写 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 72、功能显示开关 38、查找替换 73、工作表面板 30、语音 121；浏览器端到端 325 项（用静音副本跑，语音用例 8 项未执行）；Rust 测试 39 项；验收脚本 83 项；另有独立探针（AI 伴随审核 140 项、语音静音 17 项 311 条断言 + 真实链路 6 项、桌面探针 95 项（真实桌面窗口、假麦克风；含原生大数据 D7）、布局矩阵 80 组合、边缘输入 88 项、多标签与撤销边界 7 项、AI 工具反馈 66 项、联网搜索 32 项、图表摆放、改图与图层跟随 95 项、图表大小 17 项、正式构建图层跟随 16 项、功能显示开关 180 项（54 个开关逐个验证 + 排法）、Key 本地保存 12 项、「用 SheetPi 打开」19 项、拆分冒烟 8 项等，见 `audit-tools/README.md`）。最后一次全量运行（2026-11-30 质量门）的记录见 [进度记录.md](进度记录.md) 的 2026-11-30 条目；此前各轮全量运行的记录见 `独立审计报告-2026-11-23.md` 的 §13、§14、§15。**跑 Node 测试套件和质量门要用 Homebrew 的 Node 26**（WorkBuddy 自带的 Node 22 会让 `test-regress-markdown.tsx` 全挂，见 `audit-tools/README.md`）。
 
 > 规模边界：<50 万格普通；50–100 万格普通+提示；≥100 万格 Tauri 稀疏窗口；SQL 索引 ≤20 万行。详见 [Univer大数据优化.md](Univer大数据优化.md)。
 
@@ -145,7 +169,7 @@ pnpm tauri build
 | 格式 | 字体字号、B/I/U、颜色/背景（含「无」）、水平/垂直对齐、换行、合并切换、边框切换、数字格式；行高 / 列宽对话框按像素精确设置（行高 10–400、列宽 20–800） |
 | 主题 | 浅色、深色、**春·青芽 / 夏·碧波 / 秋·琥珀 / 冬·雪松**；外壳（标题/工具栏/公式栏/底栏）同步换色；深色主题下画布是深底浅字，侧栏、输入框等原生控件同步深色 |
 | 极简模式 | 标题栏按钮：只保留工作簿标题，隐藏工具栏、公式栏、右侧工作表按钮、方向舵；状态持久化 |
-| 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetX 内可用，导出 Excel 前需转值，暂不再优化 |
+| 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetPi 内可用，导出 Excel 前需转值，暂不再优化 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M：桌面应用里打开约 3.5s、解析期间界面不冻；5 万行 0.5s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，查询复用缓存；桌面版工具栏的「原生」按钮打开只读窗口（仅桌面显示）；5 万行约 0.5s、1M 约 3.5s（桌面应用内实测；解析放后台线程，期间界面不冻）。桌面版 2026-11-27 起能在 macOS 上打出安装包并启动（见「桌面版打包」）；Rust 层（打开 / 分页 / SQL / 错误路径 / 换文件 / 1M）已于 2026-11-30 在真实桌面壳里验证（桌面探针 D7，16 项）；弹窗界面的渲染没有在桌面壳里看过（它靠系统文件对话框拿路径，自动化点不了） |
 | 智能助手 | 顶栏机器人图标打开右侧侧栏（纯对话）：焦点工作表/选区即上下文，流式回复；任务制：模型只选任务（描述统计/汇总/筛选/排序/格式/公式/建图/改图/页面/版面自检/读区域等 49 个，见 `src/tasks.ts`），由应用执行；改图表走原地更新（类型 / 范围 / 系列 / 堆叠 / 聚合 / 外观都能改，位置和 id 不变，不删除重建）；权限三档（问答只读/审批/自主），其中删除类任务（删除工作表、图表、动画、页面，删除行列，去重后删除）和保存在任何一档下都要先确认，可撤销的任务能在侧栏撤销；“允许读取整表”默认关闭，此时 AI 读表只限选区范围；能截取表格和图表给模型看，截图时可按需缩放（比例由 AI 判断，或 fit 刚好装下已用区域；只影响这一次，截完恢复）；回答 Markdown 渲染（表格/代码可复制）；对话保存在 IndexedDB（可在设置里关掉；多会话/归档/切换）；技能中心（Markdown 技能、勾选注入、对话创建、/技能 @表 #表!区域 引用）；自动/手动压缩；底部状态栏显示今日 token/估算费用/余额/上下文占比；e2e 可用 `__SHEETX__.agentMock` 注入 mock |
@@ -165,7 +189,7 @@ pnpm tauri build
 ## 界面布局（三行 · 现代简约）
 
 ```
-第 1 行：SheetX 徽标 | 多工作簿标签 + ➕ | …… 自动保存开关 [状态] 🗕极简 ⚙设置
+第 1 行：SheetPi 徽标 | 多工作簿标签 + ➕ | …… 自动保存开关 [状态] 🗕极简 ⚙设置
 第 2 行：全部功能按钮（文件、筛选、数字、排序、汇总、目录、查找、工作表管理、日期、数据工具、格式）
 第 3 行：名称框 + fx 公式栏（可展开）
 下方：表格画布 + 底部状态栏（选区求和胶囊）
@@ -195,7 +219,7 @@ pnpm tauri build
 - CSV 只支持单表写回；多表时请另存为 xlsx
 - 深色主题用 Univer `darkBlueTheme` 同步画布，并把表格默认文字改成浅色；四季主题画布保持默认
 - 格式刷已补数字格式/换行/四边一致边框；混合边框不复制
-- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetX 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手/语音/页面已实现（见 AI能力设计.md）；桌面版 macOS 安装包已能打出（Apple 芯片、未签名），Windows 版待打
+- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetPi 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手/语音/页面已实现（见 AI能力设计.md）；桌面版 macOS 安装包已能打出（Apple 芯片、未签名），Windows 版待打
 - 会话恢复最多保留 50 个标签；所有标签的快照合计超过约 50 万格时，只跳过放不下的那个标签并提示是哪一个，其余照常保存；清除站点数据会丢失恢复记录
 - 排序是整表重建，排序后不能用 ⌘Z 撤销
 - 图表保存的是创建时的数据，单元格改了之后图不会自动更新
@@ -274,7 +298,7 @@ src-tauri/src/sparse.rs 稀疏 sheet XML 窗口/保存 patch
 src-tauri/src/test_hooks.rs 桌面测试包的测试注入通道（cargo feature `test-hooks`，正式包不开）
 src-tauri/src/lib.rs  应用入口：窗口适配屏幕、关闭前握手、系统交来的文件排队（OpenQueue）
 src-tauri/.cargo/config.toml  Cargo 国内镜像
-src-tauri/tauri.conf.json  窗口与打包配置（产品名 SheetX、版本号、启动时先不显示窗口、文件关联 xlsx / csv）
+src-tauri/tauri.conf.json  窗口与打包配置（产品名 SheetPi、版本号、启动时先不显示窗口、文件关联 xlsx / csv）
 src-tauri/Info.plist  macOS 权限说明（麦克风；打包时合并进应用）
 src-tauri/icons/  应用图标（icon.icns / icon.ico / 各尺寸 png，由 make-logo.py 生成）和母版 logo.svg、logo-1024.png
 ```

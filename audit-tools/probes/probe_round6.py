@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """第 6 轮探针 · 公式列在选区内的排序、AI 图表参数、深色主题截图。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_round6.py              # 全部
     .venv/bin/python3 audit-tools/probes/probe_round6.py U01_sort_when_formula_column_is_inside_selection U02_ai_chart_params   # 只跑指定探针
 
 说明：
-- 探针通过 dev 构建才有的 window.__SHEETX__ 钩子驱动应用；生产包上不能跑。
+- 探针通过 dev 构建才有的 window.__SHEETPI__ 钩子驱动应用；生产包上不能跑。
 - 多数探针会 loadSnapshot 新开标签页（每次 +1 个标签），属正常现象。
 - 某些探针用 S.agentMock 注入假模型，不调用真实 API、不消耗额度。
 - 结果写入 audit-tools/.work/out/probe_round6/results.json；审计当时的输出见 audit-tools/evidence/results/。

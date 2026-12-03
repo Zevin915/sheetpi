@@ -10,7 +10,7 @@
   2. Chrome 启动参数加 --mute-audio。
   3. 页面加载前注入音频拦截（speechSynthesis.speak / AudioContext.createOscillator / 媒体播放）作为双保险。
 
-运行（sheetx 目录下）：
+运行（sheetpi 目录下）：
     python3 audit-tools/probes/make_e2e_muted.py
     .venv/bin/python3 audit-tools/.work/e2e_muted.py          # 需要 dev server 在运行
 输出副本：audit-tools/.work/e2e_muted.py（生成物，不进版本库）。
@@ -19,7 +19,7 @@ import ast, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent       # audit-tools
-PROJ = ROOT.parent                                  # sheetx
+PROJ = ROOT.parent                                  # sheetpi
 SRC = PROJ / "scripts" / "e2e.py"
 OUT = ROOT / ".work" / "e2e_muted.py"
 

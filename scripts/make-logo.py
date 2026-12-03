@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SheetX 的标志：绿底、双色交叉的 X（2026-11-27，用户从五个候选里选的）。
+"""SheetPi 的标志：绿底、双色交叉的 X（2026-11-27，用户从五个候选里选的）。
 
 图形只在这个文件里定义，要改就改下面的参数再重新生成，不要手改生成物：
   src-tauri/icons/logo.svg          应用图标母版：1024 画布，824 的圆角方块居中（macOS 图标规范，四周留 100）
@@ -24,7 +24,7 @@ ICONS = ROOT / "src-tauri" / "icons"
 MASTER = ICONS / "logo.svg"
 MARK = ROOT / "src" / "assets" / "logo-mark.svg"
 PNG = ICONS / "logo-1024.png"
-CHROME = os.environ.get("SHEETX_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+CHROME = os.environ.get("SHEETPI_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
 # ---------- 几何与颜色（单位：母版画布上的像素） ----------
 W = 1024                    # 画布
@@ -70,7 +70,7 @@ def svg(view_box: str, size: int) -> str:
 
 def render() -> None:
     """无头 Chrome 打开母版，截一张 1024×1024、背景透明的图"""
-    profile = tempfile.mkdtemp(prefix="sheetx-logo-chrome-")
+    profile = tempfile.mkdtemp(prefix="sheetpi-logo-chrome-")
     try:
         subprocess.run(
             [CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={profile}",
@@ -85,7 +85,7 @@ def render() -> None:
 
 def make_icons() -> None:
     """`pnpm tauri icon` 会连带生成 ios / android 目录（这个项目用不到），所以先生成到临时目录，再只拷原有的文件名"""
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="sheetx-icons-"))
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="sheetpi-icons-"))
     try:
         subprocess.run(["pnpm", "tauri", "icon", str(PNG), "-o", str(tmp)], check=True, cwd=ROOT, capture_output=True, timeout=120)
         copied = 0

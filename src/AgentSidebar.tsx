@@ -18,7 +18,7 @@ import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCit
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
-/** 当前工作簿的名字目录：由 App 传入（生产包没有 window.__SHEETX__ 调试钩子） */
+/** 当前工作簿的名字目录：由 App 传入（生产包没有 window.__SHEETPI__ 调试钩子） */
 export interface AgentCatalog {
   sheets: string[];
   workbooks: string[];
@@ -131,7 +131,7 @@ export function matchFastRule(text: string) {
   return FAST_RULES.find((r) => r.re.test(t)) || null;
 }
 
-/** 名字来源：优先用 App 传入的 catalog（生产包也能用），缺省退回 window.__SHEETX__ 调试钩子（仅开发版） */
+/** 名字来源：优先用 App 传入的 catalog（生产包也能用），缺省退回 window.__SHEETPI__ 调试钩子（仅开发版） */
 function nameSources(catalog?: AgentCatalog, activeSheet?: string): {
   sheetNames: string[]; docNames: string[]; chartNames: string[]; pageNames: string[]; active: string;
 } {
@@ -145,7 +145,7 @@ function nameSources(catalog?: AgentCatalog, activeSheet?: string): {
       active: String(activeSheet ?? sheetNames[0] ?? ""),
     };
   }
-  const S = (window as any).__SHEETX__;
+  const S = (window as any).__SHEETPI__;
   const wb = S?.api?.getActiveWorkbook?.();
   const sheetNames: string[] = (wb?.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
   return {
@@ -1022,10 +1022,10 @@ export function AgentSidebar(props: Props) {
     return risk === "danger"; // 自主：仅会丢数据的操作确认
   }
 
-  /** 统一模型调用：真实流式；e2e 可注入 __SHEETX__.agentMock（非流式） */
+  /** 统一模型调用：真实流式；e2e 可注入 __SHEETPI__.agentMock（非流式） */
   type ModelOut = { content: string; tool_calls: any[] | null; usage?: UsageInfo; server_tool_calls?: any[]; annotations?: any[] };
   async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void, web = false, onServerTool?: (ev: ServerToolEvent) => void): Promise<ModelOut> {
-    const mock = (window as any).__SHEETX__?.agentMock;
+    const mock = (window as any).__SHEETPI__?.agentMock;
     if (mock) {
       const res = await mock({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, webSearch: web });
       const msg = res?.choices?.[0]?.message ?? {};
@@ -1415,7 +1415,7 @@ export function AgentSidebar(props: Props) {
       }
       return;
     }
-    const hasMock = !!(window as any).__SHEETX__?.agentMock;
+    const hasMock = !!(window as any).__SHEETPI__?.agentMock;
     if (!apiKey.trim() && !hasMock) { setError("未连接：请到 设置 → 智能 填 API Key"); return; }
     setInput("");
     setError("");
@@ -1733,7 +1733,7 @@ export function AgentSidebar(props: Props) {
   }
 
   async function compactHistory(manual = false): Promise<boolean> {
-    const hasMock = !!(window as any).__SHEETX__?.summarizeMock;
+    const hasMock = !!(window as any).__SHEETPI__?.summarizeMock;
     if (!apiKey.trim() && !hasMock) {
       if (manual) setError("未连接：无法生成摘要");
       return false;
@@ -1748,7 +1748,7 @@ export function AgentSidebar(props: Props) {
     const contentText = (c: any) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p?.type === "text" ? p.text : "[截图]")).join(" ") : String(c ?? ""));
     const text = historyRef.current.map((m) => `${m.role}: ${contentText(m.content).slice(0, 1200)}`).join("\n").slice(-120000);
     try {
-      const summarize = (window as any).__SHEETX__?.summarizeMock ?? deepseekSummarize;
+      const summarize = (window as any).__SHEETPI__?.summarizeMock ?? deepseekSummarize;
       const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars })).trim();
       if (!summary) throw new Error("摘要为空");
       const finalSummary = summary.slice(0, summaryMaxChars);
@@ -1784,7 +1784,7 @@ export function AgentSidebar(props: Props) {
       <div className="voice-assistant" aria-label="语音助手">
         <div className="voice-panel">
           <div className="voice-head">
-            <span className="voice-title">SheetX 语音</span>
+            <span className="voice-title">SheetPi 语音</span>
             <div className="voice-head-actions">
               <button className="voice-icon-btn" title="展开侧栏" onClick={() => onSwitchMode?.(false)}>☰</button>
               <button className="voice-icon-btn" title="关闭" onClick={onClose}>×</button>
@@ -1865,7 +1865,7 @@ export function AgentSidebar(props: Props) {
       <div className="agent-sidebar-head">
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">
-          <div className="agent-name">SheetX 智能 <span className="agent-model-chip">{model}</span></div>
+          <div className="agent-name">SheetPi 智能 <span className="agent-model-chip">{model}</span></div>
           <button className="agent-conv-title" onClick={() => setHistoryOpen((v) => !v)} title="切换对话">
             🗂 {currentTitle} · {connected ? "已连接" : "未连接"}
           </button>

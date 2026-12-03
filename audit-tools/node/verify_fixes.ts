@@ -60,8 +60,8 @@ const blank = (name: string, cellData: any = { 0: { 0: { v: 1, t: 2 } } }, style
     const a = await dv(src);
     let b = "", err = "";
     try { b = await dv(await snapshotToXlsx(await xlsxToSnapshot(src))); } catch (e: any) { err = String(e?.message ?? e); }
-    console.log("2.9 原始 XML（去掉 formula 节点）:\n  源: " + a + "\n  SheetX 后: " + b);
-    check("2.9", "空白格上的数据校验往返后保留", !err && a === b && a.includes("D5") && a.includes('sqref="B2'), err ? "导出抛错: " + err.slice(0, 120) : `源文件和经 SheetX 往返后的 <dataValidations> 完全一致（${a.length} 字符，含空白格 D5 和空白区域 B2）`);
+    console.log("2.9 原始 XML（去掉 formula 节点）:\n  源: " + a + "\n  SheetPi 后: " + b);
+    check("2.9", "空白格上的数据校验往返后保留", !err && a === b && a.includes("D5") && a.includes('sqref="B2'), err ? "导出抛错: " + err.slice(0, 120) : `源文件和经 SheetPi 往返后的 <dataValidations> 完全一致（${a.length} 字符，含空白格 D5 和空白区域 B2）`);
   }
   // ---- 2.10 工作表名 ----
   {

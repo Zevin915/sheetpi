@@ -23,7 +23,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
     const blob = new Blob([JSON.stringify(skills, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "sheetx-skills.json";
+    a.download = "sheetpi-skills.json";
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -112,7 +112,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
         model,
         temperature: 0.4,
         messages: [
-          { role: "system", content: "你是 SheetX 表格助手技能编辑器。技能会被注入助手系统提示词，指导它完成某类表格任务。请检查技能并给出改进建议：1) 简介是否说清适用场景；2) 正文步骤是否可执行、是否引用正确任务；3) 是否缺验收标准。只输出建议（要点，≤300 字），不要重写全文。" },
+          { role: "system", content: "你是 SheetPi 表格助手技能编辑器。技能会被注入助手系统提示词，指导它完成某类表格任务。请检查技能并给出改进建议：1) 简介是否说清适用场景；2) 正文步骤是否可执行、是否引用正确任务；3) 是否缺验收标准。只输出建议（要点，≤300 字），不要重写全文。" },
           { role: "user", content: `名称：${target.name}\n简介：${target.summary}\n正文：\n${target.body.slice(0, 6000)}` },
         ],
       });

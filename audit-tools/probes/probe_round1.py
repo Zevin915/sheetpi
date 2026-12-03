@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """第 1 轮探针 · 核心数据链路（日期/保存路径/关闭标签/公式栏/填充/图表丢失/排序撤销/汇总表/重命名/颜色/页面沙箱/权限/滚动/SQL/复制/加密文件/公式求值）。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_round1.py              # 全部
     .venv/bin/python3 audit-tools/probes/probe_round1.py P1_date_in_univer P2_app_path_snapshot   # 只跑指定探针
 
 说明：
-- 探针通过 dev 构建才有的 window.__SHEETX__ 钩子驱动应用；生产包上不能跑。
+- 探针通过 dev 构建才有的 window.__SHEETPI__ 钩子驱动应用；生产包上不能跑。
 - 多数探针会 loadSnapshot 新开标签页（每次 +1 个标签），属正常现象。
 - 某些探针用 S.agentMock 注入假模型，不调用真实 API、不消耗额度。
 - 结果写入 audit-tools/.work/out/probe_round1/results.json；审计当时的输出见 audit-tools/evidence/results/。
@@ -228,7 +228,7 @@ return { error: err, styleIds: Object.keys(snap.styles || {}), styles: snap.styl
 def _():
     return r"""
 await load({ 0: { 0: C('本机数据-不应被页面读到') } }, 'PageHost');
-const html = '<!doctype html><html><body><script>try{var wb=parent.__SHEETX__.api.getActiveWorkbook();parent.__pwned={parentTitle:parent.document.title,readParentLocalStorage:parent.localStorage.getItem("sheetx.ui"),hasIndexedDB:typeof parent.indexedDB,hasTauriInternals:("__TAURI_INTERNALS__" in parent),readCellA1:wb.getActiveSheet().getRange("A1").getDisplayValue(),docTabs:parent.document.querySelectorAll(".doc-tab").length}}catch(e){parent.__pwned={err:String(e)}}<\/script></body></html>';
+const html = '<!doctype html><html><body><script>try{var wb=parent.__SHEETPI__.api.getActiveWorkbook();parent.__pwned={parentTitle:parent.document.title,readParentLocalStorage:parent.localStorage.getItem("sheetpi.ui"),hasIndexedDB:typeof parent.indexedDB,hasTauriInternals:("__TAURI_INTERNALS__" in parent),readCellA1:wb.getActiveSheet().getRange("A1").getDisplayValue(),docTabs:parent.document.querySelectorAll(".doc-tab").length}}catch(e){parent.__pwned={err:String(e)}}<\/script></body></html>';
 const r = await S.runTask('page-create', { title: 'escape-test', html });
 await S.runTask('page-open', { id: r.id }); await sleep(900);
 const sandbox = document.querySelector('.page-frame')?.getAttribute('sandbox') ?? null;

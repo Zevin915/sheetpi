@@ -1,7 +1,7 @@
 // 【公式平移改坏表名】
 //  a) shiftFormula 单元验证：未加引号、长得像单元格的工作表名（Q1 / v1）会被当成引用一起平移
 //  b) 真实 Excel 形态：表“Q1”为数据源，“汇总”里一条往下填充的共享公式 =Q1!A1*10 → 导入时从属格被改成 Q2/Q3
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/sharedq1.ts
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/sharedq1.ts
 import JSZip from "jszip";
 import ExcelJS from "exceljs";
 import { xlsxToSnapshot } from "../../src/convert";

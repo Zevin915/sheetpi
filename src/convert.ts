@@ -93,7 +93,7 @@ function rgbToArgb(rgb?: string): string | undefined {
   if (!/^(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/.test(c)) {
     if (!invalidColorWarned) {
       invalidColorWarned = true;
-      console.warn(`[SheetX] 忽略不合法的颜色值：${rgb}（支持 #RRGGBB / #AARRGGBB）`);
+      console.warn(`[SheetPi] 忽略不合法的颜色值：${rgb}（支持 #RRGGBB / #AARRGGBB）`);
     }
     return undefined;
   }
@@ -617,7 +617,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   // 这里先按文件头识别，给出和 files.ts 打开路径一致的中文提示。
   const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
   const head = new Uint8Array(buffer, 0, Math.min(8, buffer.byteLength));
-  if (head.length === 8 && OLE_MAGIC.every((x, i) => head[i] === x)) throw new Error("这个文件受密码保护，SheetX 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。");
+  if (head.length === 8 && OLE_MAGIC.every((x, i) => head[i] === x)) throw new Error("这个文件受密码保护，SheetPi 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。");
   const wb = new ExcelJS.Workbook();
   const safe = await stripChartDrawings(buffer);
   await wb.xlsx.load(safe.buffer);

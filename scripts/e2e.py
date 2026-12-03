@@ -3,14 +3,14 @@
 import json, os, shutil, subprocess, time, urllib.request, sys, socket, tempfile
 from websocket import create_connection
 
-URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
+URL = os.environ.get("SHEETPI_URL", "http://localhost:5188/")
 
 # 每次使用全新浏览器配置与随机端口：避免上次会话恢复拖慢/污染测试
 _sock = socket.socket()
 _sock.bind(("127.0.0.1", 0))
 port = _sock.getsockname()[1]
 _sock.close()
-profile = tempfile.mkdtemp(prefix="sheetx-e2e-")
+profile = tempfile.mkdtemp(prefix="sheetpi-e2e-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900", f"--remote-debugging-port={port}",
@@ -57,13 +57,13 @@ try:
     for _ in range(40):
         time.sleep(0.5)
         try:
-            if evalexpr("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api", False):
+            if evalexpr("typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api", False):
                 ready = True
                 break
         except Exception:
             pass
     if not ready:
-        print("页面未就绪（__SHEETX__ 未出现，URL=" + URL + "）")
+        print("页面未就绪（__SHEETPI__ 未出现，URL=" + URL + "）")
         sys.exit(2)
 
     ok, fail = [], []
@@ -74,12 +74,12 @@ try:
         return bool(evalexpr(f"!!document.querySelector('{sel}')", False))
 
     # 1. Univer 已初始化
-    check(evalexpr("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api", False), "调试钩子存在")
+    check(evalexpr("typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api", False), "调试钩子存在")
 
     # 2. 加载测试 xlsx
     r = evalexpr("""(async () => {
-      const S0 = window.__SHEETX__;
-      const S = window.__SHEETX__;
+      const S0 = window.__SHEETPI__;
+      const S = window.__SHEETPI__;
       const buf = await fetch('/test-assets/test.xlsx').then(r => r.arrayBuffer());
       const snap = await S.xlsxToSnapshot(buf);
       window.__IMPORT_SNAP__ = snap;
@@ -92,8 +92,8 @@ try:
 
     # 3. 校验快照内容（值/样式/冻结）
     r = evalexpr("""(async () => {
-      const S0 = window.__SHEETX__;
-      const S = window.__SHEETX__;
+      const S0 = window.__SHEETPI__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       const sheet = Array.isArray(snap.sheets) ? snap.sheets[0] : Object.values(snap.sheets)[0];
       return {
@@ -146,7 +146,7 @@ try:
 
     # 3.55 渲染级：Univer 里这些样式是否真的生效（导入后不丢格式的关键）
     r = evalexpr("""(async () => {
-      const sheet = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet();
+      const sheet = window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet();
       const g1 = sheet.getRange(0, 6).getCellStyle() || {};
       const g4 = sheet.getRange(3, 6).getCellStyle() || {};
       return {
@@ -166,7 +166,7 @@ try:
 
     # 3.6 保存再导入：格式/公式/冻结必须仍在
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const conv = await import('/src/convert.ts');
       const buf = await conv.snapshotToXlsx(window.__IMPORT_SNAP__);
       const snap2 = await conv.xlsxToSnapshot(buf);
@@ -191,8 +191,8 @@ try:
 
     # 4. 设置选区 B2:B5（sheet 级 API）并执行真实 textToNumbers
     r = evalexpr("""(async () => {
-      const S0 = window.__SHEETX__;
-      const S = window.__SHEETX__;
+      const S0 = window.__SHEETPI__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook(); // loadSnapshot 之后重新获取
       const sheet = wb.getActiveSheet();
       const range = sheet.getRange(1, 1, 4, 1); // B2:B5
@@ -210,7 +210,7 @@ try:
 
     # 4.5 崩溃恢复备份：写入备份 -> 读取校验 -> 恢复加载
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       await S.saveBackup(snap, '备份测试.xlsx');
       const b = await S.getBackup();
@@ -221,14 +221,14 @@ try:
 
     # 5. 保存链路：getSnapshot -> snapshotToXlsx -> exceljs 重载校验（全部在浏览器内）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       const conv = await import('/src/convert.ts');
       const buf = await conv.snapshotToXlsx(snap);
       const ExcelJS = (await import('/node_modules/.vite/deps/exceljs.js?v=' + Object.keys(window.__vite_plugin_react_preamble_installed__ ? {} : {}))).default;
       return { size: buf.byteLength };
     })()""") if False else evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       const conv = await import('/src/convert.ts');
       const buf = await conv.snapshotToXlsx(snap);
@@ -244,7 +244,7 @@ try:
 
     # 8. 选区统计（Univer footer 原生 statisticBar，E2:E5 = 10/20/30/40 → "求和: 100"）
     evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getActiveSheet();
       sheet.setActiveRange(sheet.getRange(1, 4, 4, 1));
@@ -260,7 +260,7 @@ try:
     check(not document_exists(".statusbar"), "自制状态栏已移除（复用 Univer 原生）")
     # 文本选区 → 计数
     evalexpr("""(async () => {
-      const wb = window.__SHEETX__.api.getActiveWorkbook();
+      const wb = window.__SHEETPI__.api.getActiveWorkbook();
       const sheet = wb.getActiveSheet();
       sheet.setActiveRange(sheet.getRange(1, 0, 4, 1)); // A2:A5 纯文本
       await new Promise(r => setTimeout(r, 900));
@@ -274,7 +274,7 @@ try:
 
     # 9. 汇总表（行=名称，列=城市，值=金额求和）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getActiveSheet();
       sheet.setActiveRange(sheet.getRange(0, 0, 5, 5));
@@ -302,7 +302,7 @@ try:
 
     # 10. 公式联动：改源数据 E2 10→100，北京/总计应 +90
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       wb.getSheetByName('测试').getRange(1, 4, 1, 1).setValue(100);
       await new Promise(r => setTimeout(r, 1000));
@@ -317,7 +317,7 @@ try:
 
     # 11. 排序：选 E1:E5（单列，应自动扩展整行），点击降序按钮（真实 DOM 点击）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getSheetByName('测试');
       sheet.activate();
@@ -328,7 +328,7 @@ try:
       if (!btn) return { error: '降序按钮未找到' };
       btn.click();
       await new Promise(r => setTimeout(r, 1400));
-      const sheet2 = window.__SHEETX__.api.getActiveWorkbook().getSheetByName('测试');
+      const sheet2 = window.__SHEETPI__.api.getActiveWorkbook().getSheetByName('测试');
       const vals = sheet2.getRange(1, 0, 4, 5).getValues();
       return { rows: vals.map(row => row.map(c => (c && typeof c === 'object') ? c.v : c)) };
     })()""")
@@ -344,7 +344,7 @@ try:
     # 12. 排序后汇总表公式仍正确（SUMIFS 按值匹配，与行序无关）
     r = evalexpr("""(async () => {
       await new Promise(r => setTimeout(r, 600));
-      const wb = window.__SHEETX__.api.getActiveWorkbook();
+      const wb = window.__SHEETPI__.api.getActiveWorkbook();
       const sum = wb.getSheetByName('汇总表');
       return { b6: String(sum.getRange('B6').getDisplayValue()), d6: String(sum.getRange('D6').getDisplayValue()) };
     })()""")
@@ -353,7 +353,7 @@ try:
 
     # 13. 升序（API 直调）：按 C 列数值升序
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getSheetByName('测试');
       sheet.activate();
@@ -372,7 +372,7 @@ try:
 
     # 14. 汇总表弹窗（真实 DOM：打开 → 校验下拉默认值 → 生成）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getSheetByName('测试');
       sheet.setActiveRange(sheet.getRange(0, 0, 5, 5));
@@ -417,7 +417,7 @@ try:
 
     # 15. 无列字段 + 计数聚合（API）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getSheetByName('测试');
       sheet.activate();
@@ -440,7 +440,7 @@ try:
 
     # 15.5 精简格式栏：加粗 / 居中 / 边框 / 数字格式 / 冻结切换
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.setActiveRange(sheet.getRange(1, 1, 2, 2));
       await new Promise(r => setTimeout(r, 1400));
@@ -492,7 +492,7 @@ try:
 
     # 15.6 多文件标签：新建 → 切换 → 关闭
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const before = S.docs().length;
       const add = document.querySelector('.tab-add'); add?.click();
       await new Promise(r => setTimeout(r, 1200));
@@ -575,7 +575,7 @@ try:
     check(bool(r.get("hasDefaultOpen")), "通用页含默认打开选项")
     check(r.get("shortcuts", 0) >= 6, f"快捷键页条目: {r.get('shortcuts')}")
     check(bool(r["closed"]), "完成按钮关闭弹窗")
-    evalexpr("""(() => { localStorage.removeItem('sheetx.ui'); return true; })()""")
+    evalexpr("""(() => { localStorage.removeItem('sheetpi.ui'); return true; })()""")
 
     # 15.7b 帮助中心 / 索引搜索 / 帮助模式
     r = evalexpr("""(async () => {
@@ -649,7 +649,7 @@ try:
 
     # 15.7c 透视表导入提示
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       await S.loadSnapshot({ ...snap, __pivots: { count: 2, sheets: ['PivotTable', 'PivotChart'] } }, '透视提示.xlsx', null);
       await new Promise(r => setTimeout(r, 500));
@@ -663,7 +663,7 @@ try:
 
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       await S.loadSnapshot({ ...snap, __stats: { cells: 600000, rows: 100000, cols: 8 } }, '大文件提示.xlsx', null);
       await new Promise(r => setTimeout(r, 450));
@@ -679,7 +679,7 @@ try:
 
     # 15.7d2 智能侧边栏（不是弹窗；焦点上下文 + 连接状态 + 关闭）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 350));
       const side = !!document.querySelector('.agent-sidebar');
@@ -717,7 +717,7 @@ try:
 
     # 15.7d3 AI 侧栏：mock provider 跑通「工具调用 → 确认 → 执行 → 撤销」
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       // 默认“自主”不弹确认；本测试切到“审批”验证确认卡
       document.querySelector('button[title="设置"]')?.click();
       await new Promise(r => setTimeout(r, 300));
@@ -776,7 +776,7 @@ try:
 
     # 15.7d4 Markdown 渲染 + 表格/消息复制
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       S.agentMock = async () => ({ choices: [{ message: { role: 'assistant', content: ['**完成**', '', '| 区域 | 金额 |', '| --- | --- |', '| 华东 | 100 |', '| 华南 | 200 |', '', '- 第一项', '', '`=SUM(A1:A2)`'].join(String.fromCharCode(10)) } }] });
       document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 350));
@@ -805,7 +805,7 @@ try:
 
     # 15.7d5 图表任务：创建 / 列表
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('图表测试', 200, 6);
       t.getRange(0, 0, 4, 2).setValues([['类别', '值'], ['A', 10], ['B', 20], ['C', 30]]);
@@ -819,7 +819,7 @@ try:
 
     # 15.7d6 滚动到区域任务
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sh = wb.getSheetByName('图表测试') || wb.getActiveSheet();
       const data = [['行号', '值']];
@@ -834,14 +834,14 @@ try:
 
     # 15.7d7 技能中心：打开/列表/启用
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       document.querySelector('button[aria-label="打开技能中心"]')?.click();
       await new Promise(r => setTimeout(r, 400));
       const open = !!document.querySelector('.skill-modal');
       const items = document.querySelectorAll('.skill-item').length;
       document.querySelector('.skill-check')?.click();
       await new Promise(r => setTimeout(r, 200));
-      const saved = JSON.parse(localStorage.getItem('sheetx.skills.v1') || '[]');
+      const saved = JSON.parse(localStorage.getItem('sheetpi.skills.v1') || '[]');
       const enabled = saved.filter(s => s.enabled).length;
       document.querySelector('.skill-head-actions button:last-child')?.click();
       await new Promise(r => setTimeout(r, 200));
@@ -851,7 +851,7 @@ try:
 
     # 15.7d8 引用解析：/技能 @工作表 #表!区域
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; let cap = null;
+      const S = window.__SHEETPI__; let cap = null;
       S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: 'ok' } }] }; };
       document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
       await new Promise(r => setTimeout(r, 300));
@@ -872,7 +872,7 @@ try:
 
     # 15.7d9 对话创建技能
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; let round = 0; let tool = null;
+      const S = window.__SHEETPI__; let round = 0; let tool = null;
       S.agentMock = async (o) => {
         round++;
         if (round === 1) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 's1', type: 'function', function: { name: 'skill_op', arguments: JSON.stringify({ action: 'create', name: '测试技能', summary: '测试', body: '步骤' }) } }] } }] };
@@ -890,7 +890,7 @@ try:
       document.querySelector('.agent-composer .agent-btn.primary')?.click();
       for (let i = 0; i < 40 && !tool; i++) await new Promise(r => setTimeout(r, 100));
       delete S.agentMock;
-      const saved = JSON.parse(localStorage.getItem('sheetx.skills.v1') || '[]');
+      const saved = JSON.parse(localStorage.getItem('sheetpi.skills.v1') || '[]');
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
       await new Promise(r => setTimeout(r, 200));
       return { has: saved.some(s => s.name === '测试技能'), created: String(tool?.content || '').includes('created') };
@@ -899,7 +899,7 @@ try:
 
     # 15.7d10 批量列宽/行高
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('尺寸测试', 200, 10);
       wb.setActiveSheet(t);
@@ -912,7 +912,7 @@ try:
 
     # 15.7e SQLite 只读数据窗口
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('SQL测试', 20, 4);
       t.getRange(0, 0, 4, 3).setValues([['名称', '数量', '金额'], ['a', 1, 10], ['b', 2, 20], ['c', 3, 30]]);
@@ -998,7 +998,7 @@ try:
 
     # 15.7f 自定义公式 PIVOT / WHERE
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('公式测试', 20, 10);
       t.getRange(0, 0, 4, 3).setValues([
@@ -1023,7 +1023,7 @@ try:
 
     # 15.7g 公式自动修正 / Ctrl+A 扩展数据区
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       // 清理可能残留的侧栏/弹窗，避免遮挡公式栏
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
       document.querySelector('.skill-head-actions button:last-child')?.click();
@@ -1080,7 +1080,7 @@ try:
 
     # 15.8 命名递增 / 最近打开弹层（Portal 不被裁剪）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       document.querySelector('.tab-add')?.click();
       await new Promise(r => setTimeout(r, 900));
       const clock = [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').includes('最近'));
@@ -1095,7 +1095,7 @@ try:
 
     # 15.9 合并/边框/冻结/色板/剪贴板/填充/美化表头/清除
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       const fb = (prefix) => [...document.querySelectorAll('.formatbar button[title]')]
         .find(b => b.getAttribute('title').startsWith(prefix));
@@ -1193,7 +1193,7 @@ try:
     check(r["clearContent"] == "", f"清除内容: {r['clearContent']!r}")
 
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.getRange(3, 4).setValue('全部清除');
       sheet.getRange(3, 4).setFontWeight('bold');
@@ -1209,7 +1209,7 @@ try:
 
     # 15.10 数据工具：条件格式 / 重复标记 / 描述统计 / 格式刷
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.getRange(0, 0, 5, 2).setValues([['名称', '值'], ['a', 10], ['b', 20], ['a', 30], ['c', 5]]);
       await new Promise(r => setTimeout(r, 400));
@@ -1249,11 +1249,11 @@ try:
     check(bool(r.get("stats")) and r["stats"][0][0] == "列" and r["stats"][1][0] == "名称", f"描述统计表: {r.get('stats', [])[:1]}")
     check(bool(r["painter"]["bold"]) and str(r["painter"]["bg"]).endswith("ff0000"), f"格式刷: {r['painter']}")
     # 恢复默认界面设置，避免影响后续
-    evalexpr("""(() => { localStorage.removeItem('sheetx.ui'); return true; })()""")
+    evalexpr("""(() => { localStorage.removeItem('sheetpi.ui'); return true; })()""")
 
     # 15.11 汇总表多字段分组（行/列多选）与弹窗多选 UI
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sheet = wb.getActiveSheet();
       sheet.getRange(0, 0, 5, 3).setValues([
@@ -1300,7 +1300,7 @@ try:
 
     # 15.12 标签命名唯一 + 弹层自动关闭
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       for (let i = 0; i < 2; i++) { document.querySelector('.tab-add')?.click(); await new Promise(r => setTimeout(r, 500)); }
       const names = S.docs().map(d => d.name);
       out.unique = new Set(names).size === names.length;
@@ -1350,7 +1350,7 @@ try:
       out.items = [...document.querySelectorAll('.popover-item')].map(e => e.textContent);
       [...document.querySelectorAll('.popover-item')].find(e => e.textContent.includes('居中'))?.click();
       await new Promise(r => setTimeout(r, 500));
-      out.halign = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(0, 0).getHorizontalAlignment?.();
+      out.halign = window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet().getRange(0, 0).getHorizontalAlignment?.();
       return out;
     })()""")
     check(r["swatches"] >= 20, f"悬停字体颜色直接弹出色板: {r['swatches']} 色")
@@ -1361,7 +1361,7 @@ try:
 
     # 15.14 三行布局 / 多选输入回车填充 / 美化切换 / 背景色“无” / 公式栏展开
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       out.rows = {
         titlebar: !!document.querySelector('.titlebar'),
         actionbar: !!document.querySelector('.actionbar'),
@@ -1387,11 +1387,11 @@ try:
     send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     time.sleep(0.8)
-    r = evalexpr("[1,2,3].map(r=>window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
+    r = evalexpr("[1,2,3].map(r=>window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
     # 1.5 修复后：普通回车只提交活动单元格（选区左上角），不再把整段文本填满选区
     check(r[0] == "888" and r[1] != "888" and r[2] != "888", f"回车只提交活动单元格（不再填满选区）: {r}")
     # 填满整个选区改用 ⌘Enter
-    evalexpr("(()=>{const s=window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(1,0,3,1)); return true;})()")
+    evalexpr("(()=>{const s=window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(1,0,3,1)); return true;})()")
     time.sleep(0.4)
     for _ in range(3):
         send("Input.dispatchKeyEvent", {"type": "keyDown", "text": "8", "unmodifiedText": "8", "key": "8", "code": "Digit8", "windowsVirtualKeyCode": 56})
@@ -1400,11 +1400,11 @@ try:
     send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "modifiers": 4, "windowsVirtualKeyCode": 13})
     send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "modifiers": 4, "windowsVirtualKeyCode": 13})
     time.sleep(0.8)
-    r2 = evalexpr("[1,2,3].map(r=>window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
+    r2 = evalexpr("[1,2,3].map(r=>window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet().getRange(r,0).getDisplayValue())")
     check(r2 == ["888", "888", "888"], f"⌘Enter 填满整个选区: {r2}")
 
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       // 美化表头 → 再点还原
       sheet.setActiveRange(sheet.getRange(0, 0, 4, 3));
@@ -1442,7 +1442,7 @@ try:
 
     # 15.15 冻结到当前列/行列 + 数据分组（持久分组，可折叠/展开/删除）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       const openFreeze = () => {
         const b = [...document.querySelectorAll('.formatbar button[title]')].find(x => x.getAttribute('title').startsWith('冻结'));
@@ -1501,7 +1501,7 @@ try:
 
     # 15.16 分组写入标准 xlsx outline（Excel/WPS 兼容）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.setActiveRange(sheet.getRange(1, 0, 2, 1));
       await new Promise(r => setTimeout(r, 300));
@@ -1528,7 +1528,7 @@ try:
 
     # 15.17 ± 覆盖层 / 描述统计新列与唯一命名 / 选区求和 pill / 汇总表单位与拆分
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.setActiveRange(sheet.getRange(1, 0, 2, 1));
       await new Promise(r => setTimeout(r, 300));
@@ -1594,7 +1594,7 @@ try:
     check(bool(r.get("sumPill")) and ("万元" in r["sumPill"] or "元" in r["sumPill"]) and "." in r["sumPill"], f"底部求和 pill: {r.get('sumPill')}")
 
     ru = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.getRange(0, 3, 4, 1).setValues([[12345], [67890], [100000000], [1]]);
       sheet.setActiveRange(sheet.getRange(0, 3, 2, 1));
@@ -1612,7 +1612,7 @@ try:
 
     # 15.18 列分组 ± 覆盖层
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const out = {};
+      const S = window.__SHEETPI__; const out = {};
       const sheet = S.api.getActiveWorkbook().getActiveSheet();
       sheet.setActiveRange(sheet.getRange(0, 1, 1, 2)); // B:C
       await new Promise(r => setTimeout(r, 300));
@@ -1634,7 +1634,7 @@ try:
 
     # 15.19 关闭最后一个标签：命名稳定，不再 1/2 来回跳
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       window.confirm = () => true; // 测试环境跳过未保存确认
       const out = [];
       // 关到只剩一个标签
@@ -1659,7 +1659,7 @@ try:
     check(r[-1] == 1 and r[-2] == "工作簿1.xlsx", f"关闭最后一个标签名称稳定: {r[-3:]}")
 
     r2 = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('计数测试', 20, 5);
       t.getRange(0, 0, 5, 2).setValues([['名称', '数量'], ['a', 1], ['b', 2], ['c', 3], ['d', 4]]);
@@ -1681,7 +1681,7 @@ try:
 
     # 15.20 字段云菜单：点字段选角色/聚合
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.getActiveSheet();
       t.getRange(0, 0, 3, 2).setValues([['名称', '金额'], ['a', 1], ['b', 2]]);
@@ -1705,7 +1705,7 @@ try:
 
     # 15.21 已选字段顺序可调（行字段上移）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.getActiveSheet();
       t.getRange(0, 0, 3, 3).setValues([['名称', '城市', '金额'], ['a', '北京', 1], ['b', '上海', 2]]);
@@ -1733,7 +1733,7 @@ try:
 
     # 15.22 类型识别：纯整数编号=文本，带千分位/小数的金额=数值
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('类型测试', 12, 5);
       t.getRange(0, 0, 4, 3).setValues([
@@ -1758,7 +1758,7 @@ try:
 
     # 15.23 字段菜单：悬停自动弹出、不因移开字段而消失、点选项应用
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('悬停菜单测试', 10, 3);
       t.getRange(0, 0, 3, 2).setValues([['名称', '金额'], ['a', 1], ['b', 2]]);
@@ -1782,7 +1782,7 @@ try:
 
     # 15.24 汇总表列宽：金额列不被 #### 截断，备注不影响第一列宽度
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('列宽测试', 12, 4);
       t.getRange(0, 0, 4, 2).setValues([
@@ -1810,7 +1810,7 @@ try:
 
     # 15.25 右下角悬浮方向球：小球展开、靠边加快、移出缩回、到边界停
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('方向球测试', 260, 6);
       const rows = []; for (let i = 0; i < 220; i++) rows.push([i, 'r' + i]);
@@ -1862,7 +1862,7 @@ try:
 
     # 15.26 工作表管理：批量隐藏 / 取消隐藏 / 删除
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook();
       wb.insertSheet('管理A'); wb.insertSheet('管理B');
       await new Promise(r => setTimeout(r, 500));
       [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('管理工作表'))?.click();
@@ -1905,7 +1905,7 @@ try:
 
     # 15.27 工作表弹层内部滚动：列表可滚、弹层不消失、页面不跟着滚
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook();
       for (let i = 0; i < 14; i++) wb.insertSheet('滚动测试' + i);
       await new Promise(r => setTimeout(r, 700));
       [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('管理工作表'))?.click();
@@ -1928,7 +1928,7 @@ try:
 
     # 15.28 一键目录 + 首/末工作表按钮
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook();
       wb.insertSheet('目录测试A'); wb.insertSheet('目录测试B');
       await new Promise(r => setTimeout(r, 600));
       [...document.querySelectorAll('button[title]')].find(b => b.getAttribute('title').startsWith('一键生成目录'))?.click();
@@ -1970,7 +1970,7 @@ try:
 
     # 15.29 小球四角三角键 + 右侧居中首/末表按钮
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook();
       wb.insertSheet('末尾表');
       const s = wb.create('三角测试', 100, 50);
       const rows = []; for (let i = 0; i < 80; i++) { const rr = []; for (let c = 0; c < 40; c++) rr.push(i * 10 + c); rows.push(rr); }
@@ -2011,7 +2011,7 @@ try:
 
     # 15.30 状态栏求和：公式单元格按显示值参与求和
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('公式求和测试', 20, 4);
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook(); const s = wb.create('公式求和测试', 20, 4);
       s.getRange(0, 0, 3, 1).setFormulas([['=1+1'], ['=2+3'], ['=10*2']]);
       await new Promise(r2 => setTimeout(r2, 900));
       s.setActiveRange(s.getRange(0, 0, 3, 1));
@@ -2031,7 +2031,7 @@ try:
 
     # 15.31 查找：内容/公式、查找全部、结果表与跳转、重名编号
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook();
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook();
       const s = wb.getActiveSheet();
       s.getRange(0, 0).setValue('SEARCHMARK-苹果');
       s.getRange(1, 1).setValue('另一处 SEARCHMARK');
@@ -2116,7 +2116,7 @@ try:
 
     # 15.32 查找会话：上一个/下一个/取消浮标，定位留出上下文
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('查找导航测试', 60, 20);
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook(); const s = wb.create('查找导航测试', 60, 20);
       s.getRange(10, 4).setValue('NAVMARK A');
       s.getRange(20, 6).setValue('NAVMARK B');
       s.getRange(30, 8).setValue('NAVMARK C');
@@ -2149,7 +2149,7 @@ try:
 
     # 15.33 查找跳转：目标行被隐藏/折叠时先展开再定位
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('隐藏行查找', 80, 10);
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook(); const s = wb.create('隐藏行查找', 80, 10);
       s.getRange(8, 0).setValue('HIDDENJUMP');
       await new Promise(r2 => setTimeout(r2, 400));
       s.hideRows(5, 6);
@@ -2217,7 +2217,7 @@ try:
 
     # 15.35 日期提取：年 / 年月，右侧插入 / 最后一列，非日期提示
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; const wb = S.api.getActiveWorkbook(); const s = wb.create('日期提取测试', 50, 20);
+      const S = window.__SHEETPI__; const wb = S.api.getActiveWorkbook(); const s = wb.create('日期提取测试', 50, 20);
       wb.setActiveSheet(s);
       s.getRange(0, 0, 4, 2).setValues([['日期', '原有列'], ['2026-01-15', 'a'], ['2026/02/20', 'b'], ['2026年3月5日', 'c']]);
       await new Promise(r2 => setTimeout(r2, 400));
@@ -2273,7 +2273,7 @@ try:
 
     # 16. 大文件全选（原生统计在 footer，此处验证加载与选区操作不卡死）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const t0 = performance.now();
       const buf = await fetch('/test-assets/big.xlsx').then(r => r.arrayBuffer());
       const snap = await S.xlsxToSnapshot(buf);
@@ -2300,7 +2300,7 @@ try:
       window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true }));
       await new Promise(r => setTimeout(r, 800));
       const overlayGone = !document.querySelector('.drop-overlay');
-      const wb = window.__SHEETX__.api.getActiveWorkbook();
+      const wb = window.__SHEETPI__.api.getActiveWorkbook();
       const sheet = wb.getActiveSheet();
       const a1 = sheet.getRange('A1').getDisplayValue();
       const b3 = sheet.getRange('B3').getDisplayValue();
@@ -2315,7 +2315,7 @@ try:
 
     # 最近打开已写入
     r = evalexpr("""(async () => {
-      const list = await window.__SHEETX__.listRecents();
+      const list = await window.__SHEETPI__.listRecents();
       return list.map(e => e.name);
     })()""")
     check(isinstance(r, list) and any("拖拽测试.csv" in n for n in r), f"最近打开记录: {r}")
@@ -2326,14 +2326,14 @@ try:
       dt.items.add(new File(['x'], 'readme.txt', { type: 'text/plain' }));
       window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true }));
       await new Promise(r => setTimeout(r, 400));
-      return { toast: document.querySelector('.toast')?.textContent ?? '(无)', a1: window.__SHEETX__.api.getActiveWorkbook().getActiveSheet().getRange('A1').getDisplayValue() };
+      return { toast: document.querySelector('.toast')?.textContent ?? '(无)', a1: window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet().getRange('A1').getDisplayValue() };
     })()""")
     check(r["toast"] == "只支持 .xlsx / .csv 文件", f"非表格文件提示: {r['toast']!r}")
     check(r["a1"] == "名字", "非表格文件不影响当前内容")
 
     # 19. 刷新恢复会话：重载页面后标签自动回来
     before = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const docs = S.docs().map(d => d.name);
       await new Promise(r => setTimeout(r, 5000)); // 等会话落盘
       return { names: docs, details: S.docs() };
@@ -2342,7 +2342,7 @@ try:
     time.sleep(9)
     after = evalexpr("""(() => ({
       tabs: [...document.querySelectorAll('.doc-tab .doc-name')].map(n => n.textContent.trim()),
-      count: window.__SHEETX__?.api?.getActiveWorkbook ? 1 : 0,
+      count: window.__SHEETPI__?.api?.getActiveWorkbook ? 1 : 0,
       status: document.querySelector('.status')?.textContent ?? '',
     }))()""")
     before_names = (before or {}).get("names", []) if isinstance(before, dict) else (before or [])
@@ -2355,7 +2355,7 @@ try:
 
     # 19.5 多工作簿 LRU：加载超过阈值后释放非活动快照，再切换回来
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const snap = await S.getSnapshot();
       for (let i = 0; i < 6; i++) {
         await S.loadSnapshot(snap, 'lru-' + i + '.xlsx', null);
@@ -2375,7 +2375,7 @@ try:
 
     # 15.7d11 动画浮层（参数化）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const a = await S.runTask('animate-create', { kind: 'sine', title: '正弦测试', params: { A: 1, omega: 2 }, col: 2, row: 2 });
       const list = await S.runTask('animate-list', {});
       await new Promise(r => setTimeout(r, 500));
@@ -2387,7 +2387,7 @@ try:
 
     # 15.7d12 HTML 页面（iframe sandbox）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const html = '<!doctype html><html><body style="margin:0;background:#0b1220"><canvas id="c"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");function f(){c.width=innerWidth;c.height=innerHeight;x.fillStyle="#0b1220";x.fillRect(0,0,c.width,c.height);x.fillStyle="#fbbf24";x.beginPath();x.arc(c.width/2,c.height/2,10,0,7);x.fill();requestAnimationFrame(f)}f();<\\/script></body></html>';
       const p = await S.runTask('page-create', { title: '页面测试', html });
       const list = await S.runTask('page-list', {});
@@ -2401,7 +2401,7 @@ try:
 
     # 15.7d13 图表样式 / 条件格式 / 视图 / 目录
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.getSheetByName('图表测试') || wb.create('功能测试', 50, 10);
       wb.setActiveSheet(t);
@@ -2443,7 +2443,7 @@ try:
 
     # 15.7d33 语音序号选择 ask 选项（busy 时也要处理）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       let n = 0;
       S.agentMock = async () => {
         n++;
@@ -2476,7 +2476,7 @@ try:
 
     # 15.7d32 ask_user 选项序号（侧栏）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       let n = 0;
       S.agentMock = async () => {
         n++;
@@ -2506,7 +2506,7 @@ try:
 
     # 15.7d34 环境注入当前工作簿（切换后跟着变）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; let cap = null;
+      const S = window.__SHEETPI__; let cap = null;
       S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: '好' } }] }; };
       if (!document.querySelector('.agent-sidebar')) {
         document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
@@ -2531,7 +2531,7 @@ try:
 
     # 15.7d39 图表增强参数（平滑/虚线/双轴/标签）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('图表增强测试', 40, 4);
       t.getRange(0, 0, 4, 2).setValues([['月份', '值'], ['M1', 1], ['M2', 2], ['M3', 3]]);
@@ -2544,7 +2544,7 @@ try:
 
     # 15.7d37 无图表时 screenshot 回退视口
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       // 确保当前没有图表
       for (const c of (S.charts?.() ?? [])) { try { await S.runTask('chart-delete', { id: c.id }); } catch {} }
       await new Promise(r => setTimeout(r, 300));
@@ -2555,7 +2555,7 @@ try:
 
     # 15.7d38 页面截图（canvas 页面）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const html = '<!doctype html><html><body style="margin:0"><canvas id="c" width="240" height="140"></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");x.fillStyle="#334155";x.fillRect(0,0,240,140);<\\/script></body></html>';
       const pg = await S.runTask('page-create', { title: '画布测试', html });
       await S.runTask('page-open', { id: pg.id });
@@ -2577,7 +2577,7 @@ try:
 
     # 15.7d36 助手读取页面图片（vision）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const c = document.createElement('canvas'); c.width = 120; c.height = 80;
       const x = c.getContext('2d'); x.fillStyle = '#0891b2'; x.fillRect(0, 0, 120, 80);
       const dataUrl = c.toDataURL('image/png');
@@ -2599,7 +2599,7 @@ try:
 
     # 15.7d35 表格区域粘贴截图 → 图片页面
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const before = S.pages().length;
       const c = document.createElement('canvas'); c.width = 40; c.height = 30;
       const x = c.getContext('2d'); x.fillStyle = '#e11d48'; x.fillRect(0, 0, 40, 30);
@@ -2619,7 +2619,7 @@ try:
 
     # 15.7d31 新建/切换工作簿（AI 任务）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const before = document.querySelectorAll('.doc-tab').length;
       await S.runTask('new-workbook');
       await new Promise(r => setTimeout(r, 600));
@@ -2673,7 +2673,7 @@ try:
 
     # 15.7d27 语音模式系统提示（口语化）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; let cap = null;
+      const S = window.__SHEETPI__; let cap = null;
       S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: '好' } }] }; };
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 500));
@@ -2726,7 +2726,7 @@ try:
 
     # 15.7d24 上传附件
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__; let cap = null;
+      const S = window.__SHEETPI__; let cap = null;
       S.agentMock = async (o) => { cap = o.messages; return { choices: [{ message: { role: 'assistant', content: '收到附件。' } }] }; };
       if (!document.querySelector('.agent-sidebar')) {
         document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
@@ -2769,7 +2769,7 @@ try:
 
     # 15.7d21 语音助手面板（与侧栏互斥）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       S.agentMock = async () => ({ choices: [{ message: { role: 'assistant', content: '语音回复' } }] });
       document.querySelector('button[aria-label="打开语音助手"]')?.click();
       await new Promise(r => setTimeout(r, 400));
@@ -2806,7 +2806,7 @@ try:
 
     # 15.7d19 SQL 查询任务
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('SQL任务测试', 30, 4);
       t.getRange(0, 0, 4, 2).setValues([['城市', '金额'], ['上海', 10], ['北京', 20], ['上海', 30]]);
@@ -2819,11 +2819,11 @@ try:
 
     # 15.7d18 页面写回表格（confirm 允许）
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const sh = wb.getActiveSheet();
       window.confirm = () => true;
-      const html = '<!doctype html><html><body><script>setTimeout(function(){parent.postMessage({type:"sheetx:setRange",range:"C3",values:[["Y"]]},"*")},400);<\\/script></body></html>';
+      const html = '<!doctype html><html><body><script>setTimeout(function(){parent.postMessage({type:"sheetpi:setRange",range:"C3",values:[["Y"]]},"*")},400);<\\/script></body></html>';
       const p = await S.runTask('page-create', { title: '写回测试页', html });
       await S.runTask('page-open', { id: p.id });
       await new Promise(r => setTimeout(r, 1200));
@@ -2835,7 +2835,7 @@ try:
 
     # 15.7d17 行列/去重/格式刷/分组/网格线
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
       const t = wb.create('操作测试', 60, 12);
       wb.setActiveSheet(t);
@@ -2855,7 +2855,7 @@ try:
 
     # 15.7d16 页面画廊
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const a = await S.runTask('page-create', { title: '画廊A', html: '<!doctype html><html><body>a</body></html>' });
       const b = await S.runTask('page-create', { title: '画廊B', html: '<!doctype html><html><body>b</body></html>' });
       await new Promise(r => setTimeout(r, 300));
@@ -2872,7 +2872,7 @@ try:
 
     # 15.7d15 页面兜底/保存/重命名
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const p = await S.runTask('page-create', { title: '保存页' });
       await new Promise(r => setTimeout(r, 800));
       const list = await S.runTask('page-list', {});
@@ -2886,7 +2886,7 @@ try:
 
     # 15.7d14 页面上下文：当前页面 + page-update
     r = evalexpr("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const p = await S.runTask('page-create', { title: '上下文页', html: '<!doctype html><html><body style="background:#111"></body></html>' });
       await S.runTask('page-open', { id: p.id });
       await new Promise(r => setTimeout(r, 500));
@@ -2901,9 +2901,9 @@ try:
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64
-    with open("/tmp/sheetx-e2e.png", "wb") as f:
+    with open("/tmp/sheetpi-e2e.png", "wb") as f:
         f.write(base64.b64decode(shot["data"]))
-    print("screenshot: /tmp/sheetx-e2e.png")
+    print("screenshot: /tmp/sheetpi-e2e.png")
 
     print(f"\n结果: {len(ok)} ok, {len(fail)} FAIL")
     sys.exit(1 if fail else 0)
@@ -2913,6 +2913,6 @@ finally:
         chrome.wait(timeout=5)
     except subprocess.TimeoutExpired:
         chrome.kill(); chrome.wait()
-    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
-    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETPI_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETPI_KEEP_PROFILE"):
         shutil.rmtree(profile, ignore_errors=True)

@@ -2,11 +2,11 @@
 """「设置 → 功能显示」每个开关的界面探针：注册表里每个 key 都要有对应的界面元素，关掉消失、打开重现。
 
 运行（dev server 在 5188；浏览器经静音 harness 启动）：
-    SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/feature_toggles_probe.py
+    SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/feature_toggles_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 或 PROBE_ERROR 时退出码为 1。以 _ 开头的键是原始数据。
 
 做法：注册表直接从 src/appHelpers.ts 解析（单一事实来源）；每个开关单独验证，不一次性全关——
-    loadFeatures() 在应用挂载时读 localStorage["sheetx.features"]（App.tsx: useState(loadFeatures)），
+    loadFeatures() 在应用挂载时读 localStorage["sheetpi.features"]（App.tsx: useState(loadFeatures)），
     所以直接写 localStorage 再刷新即可生效；每个 key 走「默认可见 → 只关它 → 只开它」三轮检查。
     语音助手开关只判断 .siri-orb 按钮元素在不在 DOM，【绝不点击它】（会出声）。
 
@@ -119,7 +119,7 @@ SELECTORS = {
 # 浏览器里预期「默认也不可见」的 key（桌面版专属控件）
 EXPECT_ON_DEFAULT = {k: (False if k == "native" else True) for (k, _l, _s) in REGISTRY}
 
-READY = ("!!document.querySelector('.settings-gear') && (() => { try { return !!window.__SHEETX__.api.getActiveWorkbook(); } "
+READY = ("!!document.querySelector('.settings-gear') && (() => { try { return !!window.__SHEETPI__.api.getActiveWorkbook(); } "
          "catch (e) { return false; } })()")
 # 往当前工作表写 3 个数并选中（footerSum 的求和胶囊要有 ≥2 个数值单元格才渲染；对其他 key 无副作用）。
 # 刚刷新完时引擎可能还没就绪、setValues 会静默失败，所以在页面里重试到胶囊出现为止（约最多 8 秒）
@@ -164,7 +164,7 @@ def _(send, ev):
         pass
 
     def jsset(feature, on):
-        ev("localStorage.setItem('sheetx.features', JSON.stringify({ %s: %s })); true"
+        ev("localStorage.setItem('sheetpi.features', JSON.stringify({ %s: %s })); true"
            % (json.dumps(feature), "true" if on else "false"))
 
     def js_sleep(sec):
@@ -271,7 +271,7 @@ def _(send, ev):
 
     # 收尾：清掉本次写入的偏好，页面回到默认全开
     try:
-        ev("localStorage.removeItem('sheetx.features'); true")
+        ev("localStorage.removeItem('sheetpi.features'); true")
     except Exception:
         pass
 

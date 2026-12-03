@@ -1,4 +1,4 @@
-// 【P1】日期时区探针：真实 Excel 文件里的日期（数值序列号 + 日期格式）经 SheetX 导入后的值，以及导出后的序列号
+// 【P1】日期时区探针：真实 Excel 文件里的日期（数值序列号 + 日期格式）经 SheetPi 导入后的值，以及导出后的序列号
 // 背景：exceljs 4.4.0 的 excelToDate/dateToExcel 是纯 epoch（与时区无关），而 convert.ts 的 excelDateToSerial 用本地时间取值
 //      → 东八区下每个日期/日期时间被整体 +8 小时，保存回写后偏移固化
 import { xlsxToSnapshot, snapshotToXlsx } from "../../src/convert";
@@ -22,14 +22,14 @@ const ab = (b: any): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + 
   for (const [addr] of cases) { const v: any = raw.getWorksheet("D")!.getCell(addr).value; console.log("  ", addr, "=>", v instanceof Date ? v.toISOString() : v); }
   const snap: any = await xlsxToSnapshot(buf);
   const cd = snap.sheets[0].cellData;
-  console.log("— SheetX xlsxToSnapshot 结果 —");
+  console.log("— SheetPi xlsxToSnapshot 结果 —");
   for (let i = 0; i < cases.length; i++) {
     const cell = cd[i]?.[0]; const delta = typeof cell?.v === "number" ? cell.v - cases[i][1] : NaN;
     console.log(`   ${cases[i][0]}: 原始序列号 ${cases[i][1]} -> 导入为 ${cell?.v}  (差 ${(delta * 24).toFixed(2)} 小时)`);
   }
   const out = await snapshotToXlsx(snap);
   const wb2 = new ExcelJS.Workbook(); await wb2.xlsx.load(out);
-  console.log("— SheetX 导出后 exceljs 读回 —");
+  console.log("— SheetPi 导出后 exceljs 读回 —");
   for (const [addr, orig] of cases) {
     const v: any = wb2.getWorksheet("D")!.getCell(addr).value;
     console.log(`   ${addr}: 序列号 ${v instanceof Date ? 25569 + v.getTime() / 86400000 : v} (原始 ${orig})`);

@@ -3,13 +3,13 @@
 import base64, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 from websocket import create_connection
 
-URL = sys.argv[1] if len(sys.argv) > 1 else "file:///Users/hz/project/xlsx/sheetx/prototype/ai-sidebar.html"
-OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/sheetx-ai-sidebar.png"
+URL = sys.argv[1] if len(sys.argv) > 1 else "file:///Users/hz/project/xlsx/sheetpi/prototype/ai-sidebar.html"
+OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp/sheetpi-ai-sidebar.png"
 JS = sys.argv[3] if len(sys.argv) > 3 else ""
 W, H = 1440, 900
 
 _s = socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.close()
-profile = tempfile.mkdtemp(prefix="sheetx-shot-")
+profile = tempfile.mkdtemp(prefix="sheetpi-shot-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "--headless=new", "--no-sandbox", "--disable-gpu", f"--window-size={W},{H}",
@@ -58,6 +58,6 @@ finally:
         chrome.wait(timeout=5)
     except subprocess.TimeoutExpired:
         chrome.kill(); chrome.wait()
-    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
-    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETPI_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETPI_KEEP_PROFILE"):
         shutil.rmtree(profile, ignore_errors=True)

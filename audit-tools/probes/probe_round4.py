@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """第 4 轮探针 · 权限模型矩阵（文件选择器打桩）、排序引用对照、重复值判定运行时日志。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_round4.py              # 全部
     .venv/bin/python3 audit-tools/probes/probe_round4.py S01_permission_model_matrix S02_sort_unquoted_sheet_ref_numeric   # 只跑指定探针
 
 说明：
-- 探针通过 dev 构建才有的 window.__SHEETX__ 钩子驱动应用；生产包上不能跑。
+- 探针通过 dev 构建才有的 window.__SHEETPI__ 钩子驱动应用；生产包上不能跑。
 - 多数探针会 loadSnapshot 新开标签页（每次 +1 个标签），属正常现象。
 - 某些探针用 S.agentMock 注入假模型，不调用真实 API、不消耗额度。
 - 结果写入 audit-tools/.work/out/probe_round4/results.json；审计当时的输出见 audit-tools/evidence/results/。
@@ -31,7 +31,7 @@ def poll(send, ev, start_expr, var, max_s=200):
 def _(send, ev):
     start = r"""
 (async () => {
-const S = window.__SHEETX__; const sleep = (ms) => new Promise(r => setTimeout(r, ms)); const api = S.api;
+const S = window.__SHEETPI__; const sleep = (ms) => new Promise(r => setTimeout(r, ms)); const api = S.api;
 const C = (v) => typeof v === 'number' ? { v, t: 2 } : { v, t: 1 };
 window.__s01 = undefined; const steps = []; window.__s01steps = steps;
 // 文件选择器打桩：模拟用户取消（避免原生对话框卡住无头页面）

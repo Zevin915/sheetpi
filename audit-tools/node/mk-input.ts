@@ -1,5 +1,5 @@
 // 生成探针输入：带“真实 Excel 常见特征”的 xlsx（数值序列号形式的日期、定义名、批注、超链接、筛选、条件格式、大纲+隐藏行）
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/mk-input.ts
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/mk-input.ts
 // 产物：audit-tools/.work/node/input.xlsx 与 input.b64（浏览器探针 harness 会自动把 input.b64 注入页面）
 import { fileURLToPath } from "node:url";
 import path from "node:path";

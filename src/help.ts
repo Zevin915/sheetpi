@@ -20,7 +20,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     id: "intro",
     category: "开始",
     title: "快速开始",
-    summary: "用 SheetX 打开 xlsx / csv，直接编辑，保存回原文件。",
+    summary: "用 SheetPi 打开 xlsx / csv，直接编辑，保存回原文件。",
     detail: "点击左上角打开文件，或把文件拖进窗口。表格画布与主流电子表格一致：双击编辑、拖拽填充、⌘S 保存。不使用智能助手时，数据只在本机处理；使用时只发送你指定的选区内容到 DeepSeek。",
     example: "拖入一个 xlsx → 双击单元格修改 → ⌘S 保存；若浏览器没有写回权限，会引导你另存为。",
     keywords: ["开始", "入门", "打开", "保存", "拖拽"],
@@ -50,7 +50,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
     category: "文件",
     title: "打开",
     summary: "打开本地 xlsx 或 csv 文件。",
-    detail: "支持选择文件、拖拽进窗口、从最近打开中恢复。桌面版还可以在访达里右键文件 → 打开方式 → SheetX，或把文件拖到应用图标上。Chrome/Edge 支持写回原文件；不支持写入的环境会降级为下载。",
+    detail: "支持选择文件、拖拽进窗口、从最近打开中恢复。桌面版还可以在访达里右键文件 → 打开方式 → SheetPi，或把文件拖到应用图标上。Chrome/Edge 支持写回原文件；不支持写入的环境会降级为下载。",
     shortcut: "⌘O / Ctrl+O",
     match: ["打开 xlsx"],
     keywords: ["文件", "导入", "csv", "xlsx"],
@@ -465,7 +465,7 @@ export function helpForElement(title: string, text = "", id?: string): HelpEntry
     category: "设置",
     title: raw || "界面功能",
     summary: "这个按钮的详细说明。",
-    detail: "这是 SheetX 的界面功能。将鼠标移到按钮上查看原生提示；帮助模式会显示该控件的用途、注意事项和相关功能。",
+    detail: "这是 SheetPi 的界面功能。将鼠标移到按钮上查看原生提示；帮助模式会显示该控件的用途、注意事项和相关功能。",
     keywords: [raw],
   };
 }

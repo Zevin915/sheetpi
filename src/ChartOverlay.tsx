@@ -6,7 +6,7 @@ import { getSheetZoom, getViewportScroll } from "./repaint";
 import { chartRect, HEADER_H, HEADER_W, indexAt, snapRect, type SheetRect } from "./chartLayout";
 
 /** 引擎 API：没初始化好就返回 null，不在渲染期抛错（以前在这里直接取引擎曾把白屏引进来）。
- *  正式包没有 window.__SHEETX__ 调试钩子，跟随滚动 / 缩放必须显式把这个传给 repaint 的读取函数 */
+ *  正式包没有 window.__SHEETPI__ 调试钩子，跟随滚动 / 缩放必须显式把这个传给 repaint 的读取函数 */
 function safeAPI(): any {
   try { return getAPI() as any; } catch { return null; }
 }

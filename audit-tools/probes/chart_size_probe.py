@@ -2,7 +2,7 @@
 """新建图表默认大小随表格可视区域变化的探针（2026-11-27 用户反馈：新建图太大，720×420 占了小屏可视高度近八成）。
 
 运行（dev server 在 5188；主浏览器 1440×900，另起一个 1900×1100 的窗口做对比）：
-    SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/chart_size_probe.py
+    SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/chart_size_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 或 PROBE_ERROR 时退出码为 1。以 _ 开头的键是原始数据。
 
 覆盖：

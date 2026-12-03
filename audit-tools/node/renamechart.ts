@@ -1,5 +1,5 @@
 // 【工作表改名后图表丢失】应用内改名只改 sheet.name，__chartRaw / __charts 里的 sheetName 不随之更新 → 导出时图表无法回填。
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/renamechart.ts
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/renamechart.ts
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

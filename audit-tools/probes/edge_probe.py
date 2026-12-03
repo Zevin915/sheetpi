@@ -27,7 +27,7 @@ from harness import WORK, dispose, launch_chrome  # noqa: E402
 OUT = WORK / "out" / "edge_probe"
 
 BODY = r"""
-const S = window.__SHEETX__; const api = S.api; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const S = window.__SHEETPI__; const api = S.api; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const out = { E1: [], E2: [], E3: [], E4: [], E5: [], crashes: [] };
 const errors = []; const origErr = console.error.bind(console);
 console.error = (...a) => { errors.push(String(a.map((x) => (x && x.stack) || x).join(' ')).slice(0, 300)); origErr(...a); };
@@ -159,7 +159,7 @@ KNOWN = {"-1e999": "负无穷溢出→null", "-1e309": "负无穷溢出→null",
 
 def type_edge_cases(sess):
     send, ev = sess.send, sess.ev
-    ev(r"""(async () => { const S = window.__SHEETX__; await S.loadSnapshot({ id: 'p1', name: 'x.xlsx', sheetOrder: ['s1'], sheets: { s1: { id: 's1', name: 'Sheet1', rowCount: 100, columnCount: 20, cellData: {} } }, styles: {} }, 'x.xlsx', null); return true; })()""")
+    ev(r"""(async () => { const S = window.__SHEETPI__; await S.loadSnapshot({ id: 'p1', name: 'x.xlsx', sheetOrder: ['s1'], sheets: { s1: { id: 's1', name: 'Sheet1', rowCount: 100, columnCount: 20, cellData: {} } }, styles: {} }, 'x.xlsx', null); return true; })()""")
     time.sleep(1.0)
 
     def click(x, y):
@@ -188,8 +188,8 @@ def type_edge_cases(sess):
     for i, (text, _) in enumerate(cases):
         click_cell(0, i); send("Input.insertText", {"text": text}); time.sleep(0.1); enter(); time.sleep(0.25)
     time.sleep(0.4)
-    snap = ev(r"""(async () => { const wb = window.__SHEETX__.api.getActiveWorkbook(); const s = await wb.save(); const sd = Object.values(s.sheets)[0]; return Object.fromEntries(Object.entries(sd.cellData || {}).map(([r, row]) => [String(Number(r) + 1), row[0] ?? null])); })()""")
-    disp = ev("""(() => { const sh = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); return %s.map((r) => sh.getRange(r, 0).getDisplayValue()); })()""" % json.dumps(list(range(len(cases)))))
+    snap = ev(r"""(async () => { const wb = window.__SHEETPI__.api.getActiveWorkbook(); const s = await wb.save(); const sd = Object.values(s.sheets)[0]; return Object.fromEntries(Object.entries(sd.cellData || {}).map(([r, row]) => [String(Number(r) + 1), row[0] ?? null])); })()""")
+    disp = ev("""(() => { const sh = window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); return %s.map((r) => sh.getRange(r, 0).getDisplayValue()); })()""" % json.dumps(list(range(len(cases)))))
     for i, (text, (kind, expect)) in enumerate(cases):
         cell = (snap or {}).get(str(i + 1)) or {}
         v, f, t = cell.get("v"), cell.get("f"), cell.get("t")

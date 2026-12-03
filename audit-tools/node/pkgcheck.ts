@@ -1,7 +1,7 @@
 // 生成一个“典型导出文件”供 schema/validate_xlsx.py 做整包架构校验：
 // 在应用保存路径得到的快照上再加一张带内部超链接的「目录」表（目录/定义名/批注/超链接/筛选/条件格式/大纲）。
 // 前置：先跑 probe_round1.py P2_app_path_snapshot
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/pkgcheck.ts
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/pkgcheck.ts
 // 之后：python3 audit-tools/schema/validate_xlsx.py audit-tools/.work/pkg/Typical.xlsx
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";

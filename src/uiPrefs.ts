@@ -28,7 +28,7 @@ export const HOVER_SPEEDS: { key: HoverSpeed; label: string }[] = [
 export const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal", hideNavWhenAgent: true, logEnabled: true };
 export function loadUiPrefs(): UiPrefs {
   try {
-    const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetx.ui") ?? "{}") };
+    const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetpi.ui") ?? "{}") };
     if (!THEME_KEYS.includes(prefs.theme)) prefs.theme = "light";
     if (!["slow", "normal", "fast"].includes(prefs.hoverSpeed)) prefs.hoverSpeed = "normal";
     return prefs;

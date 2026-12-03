@@ -15,7 +15,7 @@ export interface Skill {
   history?: { summary: string; body: string; updatedAt: number }[];
 }
 
-const KEY = "sheetx.skills.v1";
+const KEY = "sheetpi.skills.v1";
 
 const SEEDS: Omit<Skill, "id" | "createdAt" | "updatedAt">[] = [
   {

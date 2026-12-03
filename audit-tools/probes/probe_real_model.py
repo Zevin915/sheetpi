@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""真实模型探针 · 让 SheetX 用真实的 DeepSeek 接口完成 AI 助手任务（会消耗额度）。
+"""真实模型探针 · 让 SheetPi 用真实的 DeepSeek 接口完成 AI 助手任务（会消耗额度）。
 
 与其它探针的区别：不注入 S.agentMock，模型是真的；密钥通过应用自己的“设置 → 智能”界面保存。
-密钥来源：audit-tools/.work/real-model.env（已被 git 忽略；SHEETX_TEST_API_KEY / SHEETX_TEST_MODEL）。
+密钥来源：audit-tools/.work/real-model.env（已被 git 忽略；SHEETPI_TEST_API_KEY / SHEETPI_TEST_MODEL）。
 脚本不会打印密钥；记录网络请求时只记路径、模型名、消息条数、工具调用和用量，不记请求头。
 
 每个场景都是真实对话：在侧栏输入框里打字、点发送、等模型跑完。模型反问（ask_user）时探针替用户选
 第一个选项；弹出确认框时记录后点“取消”，不真的删表或保存。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_real_model.py                 # 全部（十几个场景，几十次模型请求）
     .venv/bin/python3 audit-tools/probe_real_model.py RM05_formula_profit    # 只跑指定场景
     .venv/bin/python3 audit-tools/probe_real_model.py R00_setup R99_usage    # 只验证连接，不调用模型
@@ -31,8 +31,8 @@ def load_env():
             k, v = line.split("=", 1)
             if v.strip():
                 env[k.strip()] = v.strip().strip('"').strip("'")
-    if not env.get("SHEETX_TEST_API_KEY"):
-        sys.exit("real-model.env 里 SHEETX_TEST_API_KEY 是空的")
+    if not env.get("SHEETPI_TEST_API_KEY"):
+        sys.exit("real-model.env 里 SHEETPI_TEST_API_KEY 是空的")
     return env
 
 
@@ -225,7 +225,7 @@ def _r00(send, ev):
     while time.time() < deadline:
         time.sleep(0.5)
         try:
-            if ev("typeof window.__SHEETX__==='object' && !!window.__SHEETX__.api && typeof window.__SHEETX__.runTask==='function' && Array.isArray(window.__NET_LOG__)"):
+            if ev("typeof window.__SHEETPI__==='object' && !!window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask==='function' && Array.isArray(window.__NET_LOG__)"):
                 ready = True
                 break
         except Exception:
@@ -239,22 +239,22 @@ def _r00(send, ev):
     for kind in ("mousePressed", "mouseReleased"):                  # 用真实鼠标点开设置（界面走查时验证过的做法）
         send("Input.dispatchMouseEvent", {"type": kind, "x": rect["x"], "y": rect["y"], "button": "left", "clickCount": 1})
     time.sleep(0.8)
-    ev("window.__TMP_KEY__ = " + json.dumps(env["SHEETX_TEST_API_KEY"]) + "; window.__TMP_MODEL__ = " + json.dumps(env.get("SHEETX_TEST_MODEL", "deepseek-flash")) + "; true")
+    ev("window.__TMP_KEY__ = " + json.dumps(env["SHEETPI_TEST_API_KEY"]) + "; window.__TMP_MODEL__ = " + json.dumps(env.get("SHEETPI_TEST_MODEL", "deepseek-flash")) + "; true")
     try:
         return ev(full(r"""
 const tabs = [...document.querySelectorAll('.settings-tab')].map((b) => b.textContent.trim());
 [...document.querySelectorAll('.settings-tab')].find((b) => b.textContent.trim() === '智能')?.click(); await sleep(500);
 const inp = document.querySelector('input.agent-key-input');
 if (!inp) return { error: '找不到密钥输入框', tabs, settingsOpen: !!document.querySelector('.ai-settings') };
-const savedBefore = !!localStorage.getItem('sheetx.agent.key.v1');
+const savedBefore = !!localStorage.getItem('sheetpi.agent.key.v1');
 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, window.__TMP_KEY__);
 inp.dispatchEvent(new Event('input', { bubbles: true }));
 let conn = null;
-for (let i = 0; i < 30; i++) { await sleep(200); conn = document.querySelector('.ai-conn')?.textContent.trim() || null; if (document.querySelector('.ai-conn.on') && localStorage.getItem('sheetx.agent.key.v1')) break; }
+for (let i = 0; i < 30; i++) { await sleep(200); conn = document.querySelector('.ai-conn')?.textContent.trim() || null; if (document.querySelector('.ai-conn.on') && localStorage.getItem('sheetpi.agent.key.v1')) break; }
 const seg = [...document.querySelectorAll('.seg-btn')].find((b) => b.textContent.trim() === window.__TMP_MODEL__); seg?.click(); await sleep(400);
-const prefs = JSON.parse(localStorage.getItem('sheetx.ai.prefs.v1') || '{}');
+const prefs = JSON.parse(localStorage.getItem('sheetpi.ai.prefs.v1') || '{}');
 const res = {
-  tabs, connected: conn, savedEncrypted: !!localStorage.getItem('sheetx.agent.key.v1') && !savedBefore,
+  tabs, connected: conn, savedEncrypted: !!localStorage.getItem('sheetpi.agent.key.v1') && !savedBefore,
   plaintextKeyInLocalStorage: Object.keys(localStorage).some((k) => (localStorage.getItem(k) || '').includes(window.__TMP_KEY__)),
   inputTypeAfterSave: document.querySelector('input.agent-key-input')?.type,
   model: document.querySelector('.seg-btn.on')?.textContent.trim() || null, prefsModel: prefs.model,
@@ -465,7 +465,7 @@ return { taskResult: res, rowsBefore: before.length, dataBefore: before.slice(1)
 @probe("R99_usage")
 def _():
     return jsr(r"""
-const u = JSON.parse(localStorage.getItem('sheetx.ai.usage.v1') || '[]'); const d = new Date();
+const u = JSON.parse(localStorage.getItem('sheetpi.ai.usage.v1') || '[]'); const d = new Date();
 const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 let delta = null, bal = null;
 try { const a = await import('/src/agent.ts'); const k = await (await import('/src/keystore.ts')).loadApiKey(); const b = await a.fetchBalance(k); bal = b ? { available: b.available, currency: b.currency } : null; if (b && Number.isFinite(window.__BAL0__)) delta = +(window.__BAL0__ - Number(b.total)).toFixed(4); } catch (e) { bal = { error: String((e && e.message) || e) }; }

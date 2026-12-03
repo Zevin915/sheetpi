@@ -9,7 +9,7 @@ CPU 后消失。单独重放那 13 步工具调用不会崩溃，所以触发点
 伪造的 SSE 数据；应用的流式解析、逐字渲染、工具调用分发走的都是它自己的真实代码。密钥用一串占位符
 （只为了让应用认为“已连接”，不会发出去）。外部监控页面进程的 CPU/内存，并订阅浏览器的页面崩溃事件。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
     .venv/bin/python3 audit-tools/probes/probe_stream_crash.py            # 全部剧本，每个剧本一个独立浏览器
     .venv/bin/python3 audit-tools/probes/probe_stream_crash.py S1 S4      # 指定剧本
 输出：audit-tools/.work/out/probe_stream_crash/<剧本>/ 下的 log.txt、monitor.csv、result.json

@@ -15,7 +15,7 @@ export interface UsageRow {
   cost: number; // ¥
 }
 
-const KEY = "sheetx.ai.usage.v1";
+const KEY = "sheetpi.ai.usage.v1";
 const RATE = 7.2;
 
 const PRICE: Record<string, { miss: number; hit: number; out: number }> = {

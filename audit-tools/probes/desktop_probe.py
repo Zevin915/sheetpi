@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""SheetX 桌面探针：在真实的桌面应用窗口（打包后的 WKWebView）里跑语音场景与入口巡检。
+"""SheetPi 桌面探针：在真实的桌面应用窗口（打包后的 WKWebView）里跑语音场景与入口巡检。
 
-被测对象是“桌面测试包”（比正式包多两样：测试注入通道 + 前端调试钩子 window.__SHEETX__）：
-    src-tauri/target/release/bundle/macos/SheetX.app
+被测对象是“桌面测试包”（比正式包多两样：测试注入通道 + 前端调试钩子 window.__SHEETPI__）：
+    src-tauri/target/release/bundle/macos/SheetPi.app
 不要自己重新构建；产品代码改动后由协调者重建并告知。
 
 启动方式（脚本自己启动；默认直接执行测试包主程序并显式传环境变量，不抢焦点）：
-    SHEETX_TEST_SCRIPT=<JS 文件> SHEETX_TEST_OUT=<结果文件> CFFIXED_USER_HOME=<隔离数据目录> <测试包>/Contents/MacOS/sheetx
-    （备选 SHEETX_PROBE_LAUNCH=open 走 `open -g -n --env …`；2026-11-30 起这条路的 --env 在本机不生效，见 main() 里的说明）
+    SHEETPI_TEST_SCRIPT=<JS 文件> SHEETPI_TEST_OUT=<结果文件> CFFIXED_USER_HOME=<隔离数据目录> <测试包>/Contents/MacOS/sheetpi
+    （备选 SHEETPI_PROBE_LAUNCH=open 走 `open -g -n --env …`；2026-11-30 起这条路的 --env 在本机不生效，见 main() 里的说明）
 注入通道约定（src-tauri/src/test_hooks.rs）：应用每 400ms 把脚本注入主窗口一次，直到脚本上报
-{"type":"started"}；上报经 window.__TAURI_INTERNALS__.invoke("sheetx_test_event", {payload})，
-每条追加成结果文件里的一行；脚本自己防重复（window.__SHEETX_TEST_RUNNING__）并自己等界面就绪；
+{"type":"started"}；上报经 window.__TAURI_INTERNALS__.invoke("sheetpi_test_event", {payload})，
+每条追加成结果文件里的一行；脚本自己防重复（window.__SHEETPI_TEST_RUNNING__）并自己等界面就绪；
 上报 {"type":"restart"} 让注入重新开始（种 Key 之后 location.reload() 用）。
 
 场景（一次启动里顺序跑完，不 restart；每个场景单独上报、单独可读）：
@@ -34,7 +34,7 @@
     2. 桌面运行绝不调用真实的 DeepSeek 接口：fetch 全部拦截（假 Key / 假识别 / 假合成）。
     3. 只用 open -g；启动前等用户停手（HIDIdleTime ≥ 15 秒，最多等 10 分钟，等不到照常跑并记录）。
     4. 取完结果立刻 kill 这一个测试实例（pgrep 只匹配 release/bundle 下的主程序，
-       绝不动 /Applications/SheetX.app），结束时确认没有残留。
+       绝不动 /Applications/SheetPi.app），结束时确认没有残留。
     5. 窗口可能被挡住 / 屏幕可能锁着：等待一律用 setTimeout 轮询、超时放宽（30–60 秒），不用 rAF。
     6. 每次运行用新的隔离数据目录（CFFIXED_USER_HOME），跑完删掉。
     7. 页面里的原生对话框（confirm / alert / prompt）会卡住整页：脚本开头换成“记录并自动应答”的桩。
@@ -55,19 +55,19 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJ = HERE.parent.parent
-APP = Path(os.environ.get("SHEETX_APP") or str(PROJ / "src-tauri/target/release/bundle/macos/SheetX.app"))
+APP = Path(os.environ.get("SHEETPI_APP") or str(PROJ / "src-tauri/target/release/bundle/macos/SheetPi.app"))
 RESULTS_DIR = Path(os.environ.get("DESKTOP_PROBE_OUT") or HERE.parent / "evidence" / "results" / "desktop")
 WORK = HERE.parent / ".work" / "desktop-probe"
-BIN_PATTERN = r"release/bundle/macos/SheetX\.app/Contents/MacOS/sheetx"
+BIN_PATTERN = r"release/bundle/macos/SheetPi\.app/Contents/MacOS/sheetpi"   # 产物目录名随 productName；二进制名来自 Rust crate 名，仍是 sheetpi
 # 测试包的最低构建时间（协调者 2026-11-30 第三次重建，含播报看门狗；更早的包不能用）
-BUILD_FLOOR = os.environ.get("SHEETX_DESKTOP_BUILD_FLOOR", "2026-11-30 08:22:22")
+BUILD_FLOOR = os.environ.get("SHEETPI_DESKTOP_BUILD_FLOOR", "2026-11-30 08:22:22")
 FAKE_KEY = "sk-desktop-probe-fake-000000000000"
 
 SCENARIOS_JS = r"""
 (() => {
-  if (window.__SHEETX_TEST_RUNNING__) return;
-  window.__SHEETX_TEST_RUNNING__ = true;
-  const report = (o) => { try { window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload: JSON.stringify(o) }); } catch (e) {} };
+  if (window.__SHEETPI_TEST_RUNNING__) return;
+  window.__SHEETPI_TEST_RUNNING__ = true;
+  const report = (o) => { try { window.__TAURI_INTERNALS__.invoke("sheetpi_test_event", { payload: JSON.stringify(o) }); } catch (e) {} };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (fn, ms = 30000, step = 120) => { const t = Date.now(); while (Date.now() - t < ms) { try { const v = fn(); if (v) return v; } catch (e) {} await sleep(step); } return null; };
   const q = (s) => document.querySelector(s);
@@ -358,7 +358,7 @@ SCENARIOS_JS = r"""
 
   async function scenarioD1() {
     const out = {};
-    out.appReady = typeof window.__SHEETX__ === "object" && !!window.__SHEETX__.api;
+    out.appReady = typeof window.__SHEETPI__ === "object" && !!window.__SHEETPI__.api;
     out.isSecureContext = window.isSecureContext === true;
     out.tauriOrigin = location.protocol === "tauri:";
     out.mainUiPresent = !!q(".titlebar") && !!q("canvas");
@@ -378,7 +378,7 @@ SCENARIOS_JS = r"""
 
   async function scenarioD2() {
     const out = {};
-    window.__SHEETX__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
+    window.__SHEETPI__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
       DC.agentMockSends.push(String(typeof last?.content === "string" ? last.content : "").slice(0, 40));
       return { choices: [{ message: { role: "assistant", content: "桌面测试：收到。" } }] }; };
     out.panelOpened = await openVoice();
@@ -405,7 +405,7 @@ SCENARIOS_JS = r"""
     toolBtn("实时对话")?.click();
     await until(() => on("实时对话"), 15000);
     out.realtimeOn = on("实时对话");
-    out.noTokenNeeded = localStorage.getItem("sheetx.voice.token") === null;
+    out.noTokenNeeded = localStorage.getItem("sheetpi.voice.token") === null;
     await sleep(800);
     const gum = DC.gumCalls[gum0] ?? null;
     out.fakeMicUsed = DC.gumCalls.length - gum0 === 1;
@@ -431,7 +431,7 @@ SCENARIOS_JS = r"""
     const out = {};
     // 换一个每条都不同的 mock：回复文本和上一条相同会被「不重复播报」跳过，打断就没得打了
     let dn = 0;
-    window.__SHEETX__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
+    window.__SHEETPI__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
       DC.agentMockSends.push(String(typeof last?.content === "string" ? last.content : "").slice(0, 40)); dn += 1;
       return { choices: [{ message: { role: "assistant", content: "打断测试第" + dn + "条：先念的第一句。后念的第二句。" } }] }; };
     DC.quiet(); DC.asrQueue.length = 0;
@@ -557,7 +557,7 @@ SCENARIOS_JS = r"""
   // ---------- D7 原生大数据窗口（桌面版独有：Rust + calamine，浏览器里跑不到） ----------
   // 「原生」按钮走系统文件对话框，自动化点不了；这里直接调 Tauri 命令验 Rust 层（打开 / 分页 / SQL / 错误路径 / 换文件），
   // 再用 React 状态注入的方式验 NativeDataModal 本身（见 D7b）。README 此前写的是“「原生」窗口本身还没有在桌面壳里逐项验证”。
-  const NATIVE_DIR = "/Users/hz/project/xlsx/sheetx/public/test-assets";
+  const NATIVE_DIR = "/Users/hz/project/xlsx/sheetpi/public/test-assets";
   const tauri = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   async function scenarioD7() {
     const out = {};
@@ -623,7 +623,7 @@ SCENARIOS_JS = r"""
       out._millionMs = ms1m; out._millionElapsed = open1m?.info?.elapsed_ms; out._millionRows = open1m?.info?.sheets?.[0]?.rows;
       out.millionRowsUnder15s = ms1m < 15000;
       // 应用还活着（上面的错误没有把进程带走）
-      out.appAlive = !!window.__SHEETX__ && !!document.querySelector(".titlebar");
+      out.appAlive = !!window.__SHEETPI__ && !!document.querySelector(".titlebar");
     } catch (e) { out.error = String((e && e.stack) || e).slice(0, 400); }
     return out;
   }
@@ -644,7 +644,7 @@ SCENARIOS_JS = r"""
     await step("主界面", () => { const img = q("img.logo-badge");
       return { titlebar: !!q(".titlebar"), canvas: !!q("canvas"), toolbarButtons: document.querySelectorAll(".actionbar button").length,
         logo: !!img && img.naturalWidth > 0, tabs: document.querySelectorAll(".doc-tab").length }; });
-    window.__SHEETX__.agentMock = async () => ({ choices: [{ message: { role: "assistant", content: "桌面测试：收到。" } }] });
+    window.__SHEETPI__.agentMock = async () => ({ choices: [{ message: { role: "assistant", content: "桌面测试：收到。" } }] });
     await step("智能侧栏键盘对话", async () => {
       q('button[aria-label="打开智能侧边栏"]')?.click();
       const ta = await until(() => q(".agent-inputbox textarea"), 15000); if (!ta) return false;
@@ -716,7 +716,7 @@ SCENARIOS_JS = r"""
   (async () => {
     try {
       // 等应用就绪（注入可能落在页面加载早期）
-      await until(() => typeof window.__SHEETX__ === "object" && !!window.__SHEETX__.api, 60000);
+      await until(() => typeof window.__SHEETPI__ === "object" && !!window.__SHEETPI__.api, 60000);
       await sleep(1500);
       await runScenario("D1_环境", scenarioD1);
       await runScenario("D2_键盘对话", scenarioD2);
@@ -767,7 +767,7 @@ def screen_locked() -> str:
     """只读判断屏幕是否锁定（IOConsoleUsers[0].CGSSessionScreenIsLocked）。返回 "locked" / "unlocked" / 说明文字。
 
     锁屏下探针**能**跑（2026-11-30 实测整套 77 项全过），只是定时器偏慢（10 次 100ms 约 2.7 秒）、
-    断言偶发超时不好判读，所以 main() 默认在锁屏时拒绝启动，SHEETX_PROBE_IGNORE_LOCK=1 可越过。
+    断言偶发超时不好判读，所以 main() 默认在锁屏时拒绝启动，SHEETPI_PROBE_IGNORE_LOCK=1 可越过。
     历史：2026-11-30 上午一度以为"锁屏时页面进程不执行注入"，那是误判——真正原因是 `open --env`
     的环境变量到不了进程（见 main() 里的启动方式说明）。
     """
@@ -915,7 +915,7 @@ def main():
     if not APP.exists():
         print(f"找不到桌面测试包：{APP}")
         sys.exit(2)
-    binary = APP / "Contents/MacOS/sheetx"
+    binary = APP / "Contents/MacOS/sheetpi"
     mtime = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(binary.stat().st_mtime))
     if mtime < BUILD_FLOOR:
         print(f"测试包太旧（主程序修改时间 {mtime}，需要 ≥ {BUILD_FLOOR}）：请先让协调者重建")
@@ -925,16 +925,16 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     script_path = WORK / "scenarios.js"
     out_path = WORK / f"report-{int(time.time())}.jsonl"
-    data_dir = Path(tempfile.mkdtemp(prefix="sheetx-desktop-probe-"))
+    data_dir = Path(tempfile.mkdtemp(prefix="sheetpi-desktop-probe-"))
     script_path.write_text(SCENARIOS_JS, encoding="utf-8")
 
     idle = wait_user_idle()
     lock = screen_locked()
-    if lock == "locked" and not os.environ.get("SHEETX_PROBE_IGNORE_LOCK"):
+    if lock == "locked" and not os.environ.get("SHEETPI_PROBE_IGNORE_LOCK"):
         # 锁屏下能跑（2026-11-30 实测：直接执行主程序启动，D1 的定时器检查 2.7 秒 < 3 秒阈值，整套 77 项全过）。
-        # 之所以默认不在锁屏下跑，只是因为断言的超时在锁屏下偏紧、偶发超时不好判读；要跑就设 SHEETX_PROBE_IGNORE_LOCK=1。
+        # 之所以默认不在锁屏下跑，只是因为断言的超时在锁屏下偏紧、偶发超时不好判读；要跑就设 SHEETPI_PROBE_IGNORE_LOCK=1。
         print(f"提示：屏幕处于锁定状态（{screen_locked_since()} 锁上）。锁屏下定时器偏慢、断言偶发超时不好判读，默认不跑；"
-              "确认要在锁屏下跑就设 SHEETX_PROBE_IGNORE_LOCK=1。")
+              "确认要在锁屏下跑就设 SHEETPI_PROBE_IGNORE_LOCK=1。")
         shutil.rmtree(data_dir, ignore_errors=True)
         sys.exit(3)
     print(f"用户停手：{idle}；屏幕：{lock}；测试包主程序修改时间：{mtime}")
@@ -944,21 +944,21 @@ def main():
     # test_hooks 的 install() 读不到脚本就直接返回），同一台机器上 08:30 之前还能用、之后就不行，原因没查明；
     # 直接执行二进制并显式传环境变量则稳定可用（stderr 也能留档）。
     # 不抢焦点：应用自身没有任何激活窗口的代码（窗口 visible:false、测试窗口置顶 + 几乎透明 + 鼠标穿透），
-    # 和 `open -g` 的效果一样。需要退回 open 时设 SHEETX_PROBE_LAUNCH=open。
-    binary = APP / "Contents/MacOS/sheetx"
+    # 和 `open -g` 的效果一样。需要退回 open 时设 SHEETPI_PROBE_LAUNCH=open。
+    binary = APP / "Contents/MacOS/sheetpi"
     env = dict(os.environ)
     env.update({
         "CFFIXED_USER_HOME": str(data_dir),
-        "SHEETX_TEST_SCRIPT": str(script_path),
-        "SHEETX_TEST_OUT": str(out_path),
+        "SHEETPI_TEST_SCRIPT": str(script_path),
+        "SHEETPI_TEST_OUT": str(out_path),
     })
     launched = time.time()
     proc = None
-    if os.environ.get("SHEETX_PROBE_LAUNCH") == "open":
+    if os.environ.get("SHEETPI_PROBE_LAUNCH") == "open":
         cmd = ["open", "-g", "-n",
                "--env", f"CFFIXED_USER_HOME={data_dir}",
-               "--env", f"SHEETX_TEST_SCRIPT={script_path}",
-               "--env", f"SHEETX_TEST_OUT={out_path}",
+               "--env", f"SHEETPI_TEST_SCRIPT={script_path}",
+               "--env", f"SHEETPI_TEST_OUT={out_path}",
                "-a", str(APP)]
         subprocess.run(cmd, check=True, timeout=60)
         print("已启动（open -g -n --env），等应用上报结果（最多 5 分钟）…")

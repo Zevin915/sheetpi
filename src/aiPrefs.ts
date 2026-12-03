@@ -3,7 +3,7 @@
  *
  * 存放：localStorage（不含 Key；Key 由 keystore 单独加密保存）。
  * 用途：设置页读写 + 注入 system prompt（回答风格/语言/确认级别）。
- * 迁移：首次加载读取旧键 sheetx.agent.model / mode / remember，之后以本结构为准。
+ * 迁移：首次加载读取旧键 sheetpi.agent.model / mode / remember，之后以本结构为准。
  */
 export type AiConfirmMode = "confirm" | "danger" | "silent";
 export type PermissionMode = "ask" | "approve" | "auto";
@@ -87,7 +87,7 @@ export const DEFAULT_COMPANION: CompanionPrefs = {
   tellAi: true,
 };
 
-const LS_KEY = "sheetx.ai.prefs.v1";
+const LS_KEY = "sheetpi.ai.prefs.v1";
 
 export const DEFAULT_AI_PREFS: AiPrefs = {
   enabled: true,
@@ -157,6 +157,7 @@ export function loadAiPrefs(): AiPrefs {
   }
   if (!stored || Number(stored.__v ?? 0) < 5) {
     // 旧默认唤醒词不好发音，改为“呱呱”
+    // 旧品牌的默认唤醒词（改名前存的）→ 换成“呱呱”。这个字符串故意保留旧名，批量改名不要动
     if (!prefs.wakeWord || prefs.wakeWord === "你好 SheetX") prefs.wakeWord = "呱呱";
   }
   prefs.__v = 4;
@@ -165,9 +166,9 @@ export function loadAiPrefs(): AiPrefs {
   }
   // 旧键迁移（2026-11 之前）
   try {
-    const oldModel = localStorage.getItem("sheetx.agent.model");
-    const oldMode = localStorage.getItem("sheetx.agent.mode");
-    const oldRemember = localStorage.getItem("sheetx.agent.remember");
+    const oldModel = localStorage.getItem("sheetpi.agent.model");
+    const oldMode = localStorage.getItem("sheetpi.agent.mode");
+    const oldRemember = localStorage.getItem("sheetpi.agent.remember");
     if (!localStorage.getItem(LS_KEY)) {
       if (oldModel) prefs.model = oldModel;
       if (oldMode === "confirm" || oldMode === "danger" || oldMode === "silent") prefs.confirmMode = oldMode;

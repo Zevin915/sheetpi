@@ -204,14 +204,14 @@ async function testWriteConflict() {
   assert(wrote === true && state.content === "新内容", "文件没被改过时正常写回", state.content);
   assert(!!ref.stamp && ref.stamp.mtime === state.mtime, "写回成功后刷新身份戳", ref.stamp);
 
-  // 别的程序改了文件（在 SheetX 之外保存）：不覆盖，并给出明确提示
+  // 别的程序改了文件（在 SheetPi 之外保存）：不覆盖，并给出明确提示
   state.mtime += 5000;
   state.content = "WPS 保存的内容";
   const before = state.content;
-  const msg = await rejects(() => writeFileRef(ref, oneSheet("SheetX 旧内容")));
+  const msg = await rejects(() => writeFileRef(ref, oneSheet("SheetPi 旧内容")));
   assert(msg === FILE_CHANGED_MESSAGE, "文件被别的程序改过 → 抛出明确的冲突提示", msg);
   let code = "";
-  try { await writeFileRef(ref, oneSheet("SheetX 旧内容")); } catch (e: any) { code = String(e?.code ?? ""); }
+  try { await writeFileRef(ref, oneSheet("SheetPi 旧内容")); } catch (e: any) { code = String(e?.code ?? ""); }
   assert(code === "FILE_CHANGED", "冲突错误带 FILE_CHANGED code，方便上层区分并询问是否覆盖", code);
   assert(state.content === before, "冲突时不覆盖文件", state.content);
   assert(/其他程序|其它程序/.test(FILE_CHANGED_MESSAGE) && /保存/.test(FILE_CHANGED_MESSAGE), "提示里说清是文件被改过、保存已取消");

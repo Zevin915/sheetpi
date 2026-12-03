@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DeepSeek Key 的本地保存（2026-11-27，用户在打包的桌面版里遇到「SheetX 想要使用你储存在钥匙串的…」系统提示之后）。
+"""DeepSeek Key 的本地保存（2026-11-27，用户在打包的桌面版里遇到「SheetPi 想要使用你储存在钥匙串的…」系统提示之后）。
 
 背景：网页版把加密密钥做成不可导出的 CryptoKey 存进 IndexedDB。WKWebView 会把持久化的 CryptoKey 用一把放在
 系统钥匙串里的主密钥包起来；应用没有正式签名时每次重新打包签名都会变，系统认不出是同一个应用，于是每次启动
@@ -12,7 +12,7 @@ CryptoKey，全程不碰钥匙串；旧版留下的“钥匙串版”存档启�
 （拦截 IDBObjectStore.prototype.get，记录被读取的键名）。
 
 运行（dev server 在 5188）：
-    SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/key_store_probe.py
+    SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/key_store_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 时退出码为 1。以 _ 开头的键是原始数据。
 """
 import json
@@ -25,8 +25,8 @@ from harness import URL, failed_flags, launch_chrome, dispose  # noqa: E402
 
 WEB_KEY = "sk-web-test-0000000001"
 DESK_KEY = "sk-desktop-test-0000002"
-V1 = "sheetx.agent.key.v1"      # 网页版的密文
-V2 = "sheetx.agent.key.v2"      # 桌面版的密文
+V1 = "sheetpi.agent.key.v1"      # 网页版的密文
+V2 = "sheetpi.agent.key.v2"      # 桌面版的密文
 
 # 模拟桌面壳：只要页面上有 __TAURI_INTERNALS__，应用就按桌面版处理（与 src/files.ts 的 isTauri 同一个判据）
 TAURI_STUB = (
@@ -38,10 +38,10 @@ TAURI_STUB = (
     " }; })();"
 )
 
-# 直接读写 IndexedDB 的 sheetx-secrets / crypto（绕开 keystore 模块），用来布置和核对底层记录
+# 直接读写 IndexedDB 的 sheetpi-secrets / crypto（绕开 keystore 模块），用来布置和核对底层记录
 IDB = r"""
 const idb = (op, key, value) => new Promise((resolve, reject) => {
-  const r = indexedDB.open("sheetx-secrets", 1);
+  const r = indexedDB.open("sheetpi-secrets", 1);
   r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("crypto")) r.result.createObjectStore("crypto"); };
   r.onerror = () => reject(r.error);
   r.onsuccess = () => {
@@ -54,7 +54,7 @@ const idb = (op, key, value) => new Promise((resolve, reject) => {
   };
 });
 const idbKeys = () => new Promise((resolve, reject) => {
-  const r = indexedDB.open("sheetx-secrets", 1);
+  const r = indexedDB.open("sheetpi-secrets", 1);
   r.onsuccess = () => { const db = r.result; const tx = db.transaction("crypto", "readonly"); const q = tx.objectStore("crypto").getAllKeys();
     tx.oncomplete = () => { db.close(); resolve([...q.result].map(String)); }; tx.onerror = () => { db.close(); reject(tx.error); }; };
   r.onerror = () => reject(r.error);
@@ -87,7 +87,7 @@ def reload_until(send, ev, ready, timeout=40.0):
     return False
 
 
-READY_WEB = "typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api"
+READY_WEB = "typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api"
 # 模拟桌面壳时应用可能因为桩不支持某些调用而不完整，只要主界面渲染出来、keystore 模块能导入就够
 READY_DESK = "!!document.querySelector('.titlebar')"
 
@@ -127,7 +127,7 @@ def main():
             b = ev("(async () => {\n" + IDB + """
               const ks = await import("/src/keystore.ts");
               return { isDesktop: ks.keyStoreIsDesktop(), hasTauri: "__TAURI_INTERNALS__" in window,
-                       legacyBlobGone: localStorage.getItem("sheetx.agent.key.v1") === null,
+                       legacyBlobGone: localStorage.getItem("sheetpi.agent.key.v1") === null,
                        legacyRecordGone: (await idb("get", "agent-key")) === null,
                        loadIsNull: (await ks.loadApiKey()) === null };
             """ + "\n})()")
@@ -176,7 +176,7 @@ def main():
               const before = await ks.loadApiKey();
               await ks.clearApiKey();
               return { before, after: await ks.loadApiKey(), hasSaved: ks.hasSavedApiKey(), keys: await idbKeys(),
-                       v1: localStorage.getItem("sheetx.agent.key.v1"), v2: localStorage.getItem("sheetx.agent.key.v2") };
+                       v1: localStorage.getItem("sheetpi.agent.key.v1"), v2: localStorage.getItem("sheetpi.agent.key.v2") };
             """ + "\n})()")
             out["desktop_survivesRestart"] = e["before"] == DESK_KEY
             out["desktop_clearRemovesEverything"] = e["after"] is None and e["hasSaved"] is False and e["keys"] == [] and e["v1"] is None and e["v2"] is None

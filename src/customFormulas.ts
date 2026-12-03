@@ -1,5 +1,5 @@
 /**
- * SheetX 自定义公式：PIVOT / WHERE
+ * SheetPi 自定义公式：PIVOT / WHERE
  *
  * 公式签名：
  *   =PIVOT(data, rowField, colField, valueField, agg, asNumber)
@@ -228,7 +228,7 @@ export function evaluateCustomFormula(formula: string, resolveRange: (ref: strin
 }
 
 /** 在 Univer 初始化后调用一次。 */
-export function registerSheetXFormulas(api: any): boolean {
+export function registerSheetPiFormulas(api: any): boolean {
   try {
     const formula = api?.getFormula?.();
     if (!formula?.registerFunction) return false;
@@ -236,7 +236,7 @@ export function registerSheetXFormulas(api: any): boolean {
     formula.registerFunction("WHERE", (...args: any[]) => whereFormula(...args), "WHERE(data,field,operator,value,asNumber)：筛选数据");
     return true;
   } catch (e) {
-    console.warn("[SheetX] 自定义公式注册失败", e);
+    console.warn("[SheetPi] 自定义公式注册失败", e);
     return false;
   }
 }

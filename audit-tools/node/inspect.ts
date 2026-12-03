@@ -4,7 +4,7 @@
 //   P13 AI 传入未校验的颜色名（red / light blue）会写出什么样的颜色值
 //   另：CSV 文件名里的 [ ] : * ? / \ 会变成工作表名 → 另存为 xlsx 失败
 // 前置：先跑 pnpm tsx audit-tools/node/mk-input.ts 和 .venv/bin/python3 audit-tools/probes/probe_round1.py P2_app_path_snapshot P12_rename_invalid_sheet_name P13_format_set_unvalidated_color
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/inspect.ts
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/inspect.ts
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

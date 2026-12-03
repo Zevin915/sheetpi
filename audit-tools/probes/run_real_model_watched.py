@@ -9,7 +9,7 @@
   - 提前开启 CPU 采样：页面正常结束或中途还能响应时，取回采样并列出自身耗时最高的函数。
   - 页面卡死时用调试器“暂停”打断脚本、抓调用栈（probe_stream_crash.py 里有同样的做法）。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；调用模型的场景会花额度）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；调用模型的场景会花额度）：
     .venv/bin/python3 audit-tools/probes/run_real_model_watched.py RM11_summary_date
     .venv/bin/python3 audit-tools/probes/run_real_model_watched.py RM13_dedup_remove_undo_steps     # 不调用模型，不需要 Key
 输出：audit-tools/.work/out/real_model_watched/<场景>/ 下的 timeline.log、result.json、profile.cpuprofile

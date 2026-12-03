@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """第 2 轮探针 · 测试方法改进后的复核（初始标签页关闭、公式栏过期内容、汇总表日期键、权限矩阵、快速指令、撤销粒度、图表静态、分组、查找、日期提取、页面归属、排序引用、真实剪贴板）。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_round2.py              # 全部
     .venv/bin/python3 audit-tools/probes/probe_round2.py Q01_initial_blank_tab_close_no_confirm Q02_close_after_search_detaches_snapshot   # 只跑指定探针
 
 说明：
-- 探针通过 dev 构建才有的 window.__SHEETX__ 钩子驱动应用；生产包上不能跑。
+- 探针通过 dev 构建才有的 window.__SHEETPI__ 钩子驱动应用；生产包上不能跑。
 - 多数探针会 loadSnapshot 新开标签页（每次 +1 个标签），属正常现象。
 - 某些探针用 S.agentMock 注入假模型，不调用真实 API、不消耗额度。
 - 结果写入 audit-tools/.work/out/probe_round2/results.json；审计当时的输出见 audit-tools/evidence/results/。
@@ -267,13 +267,13 @@ return true;
     rect = ev("(()=>{const cs=[...document.querySelectorAll('.univer-container canvas')];const c=cs.sort((a,b)=>b.getBoundingClientRect().width-a.getBoundingClientRect().width)[0];const r=c.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];})()")
     send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": rect[0], "y": rect[1], "button": "left", "clickCount": 1})
     send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": rect[0], "y": rect[1], "button": "left", "clickCount": 1})
-    ev("(()=>{const s=window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0,0,2,2)); return true;})()")
+    ev("(()=>{const s=window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0,0,2,2)); return true;})()")
     time.sleep(0.3)
     for t in ("keyDown", "keyUp"):
         send("Input.dispatchKeyEvent", {"type": t, "key": "c", "code": "KeyC", "modifiers": 4, "commands": ["copy"], "windowsVirtualKeyCode": 67, "nativeVirtualKeyCode": 67})
     time.sleep(0.5)
     clip = ev("navigator.clipboard.readText().then(t => t).catch(e => 'ERR:' + e)")
-    ev("(()=>{const s=window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(6,0)); return true;})()")
+    ev("(()=>{const s=window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(6,0)); return true;})()")
     time.sleep(0.3)
     for t in ("keyDown", "keyUp"):
         send("Input.dispatchKeyEvent", {"type": t, "key": "v", "code": "KeyV", "modifiers": 4, "commands": ["paste"], "windowsVirtualKeyCode": 86, "nativeVirtualKeyCode": 86})

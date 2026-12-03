@@ -10,10 +10,10 @@ import type { PageDoc } from "./pages";
  * 序列化规则：去掉 script/iframe/object/embed/noscript；canvas 换成 data:image 的 img；blob: 图片尽量转 data:。
  */
 const CAPTURE_BRIDGE = `<script>(function(){
-window.addEventListener('message',function(e){var d=e.data||{};if(!d||d.type!=='sheetx:capture')return;
+window.addEventListener('message',function(e){var d=e.data||{};if(!d||d.type!=='sheetpi:capture')return;
 var to=e.source;
 function reply(p){try{if(to)to.postMessage(p,'*');}catch(_){}}
-function fail(err){reply({type:'sheetx:capture-dom',ok:false,error:String((err&&err.message)||err||'页面导出失败')});}
+function fail(err){reply({type:'sheetpi:capture-dom',ok:false,error:String((err&&err.message)||err||'页面导出失败')});}
 function readAsDataUrl(blob){return new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result||''));};r.onerror=function(){rej(r.error||new Error('读取失败'));};r.readAsDataURL(blob);});}
 function isTransparent(c){return !c||c==='transparent'||c==='rgba(0, 0, 0, 0)';}
 try{
@@ -50,7 +50,7 @@ Promise.all(jobs).then(function(){
   try{bg=getComputedStyle(body).backgroundColor||'';}catch(_){}
   if(isTransparent(bg)){try{bg=getComputedStyle(de).backgroundColor||'';}catch(_){}}
   if(isTransparent(bg))bg='#ffffff';
-  reply({type:'sheetx:capture-dom',ok:true,html:'<!doctype html>'+clone.outerHTML,width:Math.max(1,Math.round(w)),height:Math.max(1,Math.round(h)),background:bg});
+  reply({type:'sheetpi:capture-dom',ok:true,html:'<!doctype html>'+clone.outerHTML,width:Math.max(1,Math.round(w)),height:Math.max(1,Math.round(h)),background:bg});
 });
 }catch(err){fail(err);}
 });})();<\/script>`;
@@ -82,14 +82,14 @@ export async function capturePageToPng(frame: HTMLIFrameElement): Promise<string
       const onMsg = (e: MessageEvent) => {
         if (e.source !== win) return;
         const d: any = e.data || {};
-        if (d.type !== "sheetx:capture-dom") return;
+        if (d.type !== "sheetpi:capture-dom") return;
         if (!d.ok || typeof d.html !== "string" || !d.html) reject(new Error(String(d.error || "页面导出失败")));
         else resolve(d);
       };
       const off = () => window.removeEventListener("message", onMsg);
       cleanups.push(off);
       window.addEventListener("message", onMsg);
-      try { win.postMessage({ type: "sheetx:capture" }, "*"); } catch (e: any) { off(); reject(e); }
+      try { win.postMessage({ type: "sheetpi:capture" }, "*"); } catch (e: any) { off(); reject(e); }
     });
 
     const rect = frame.getBoundingClientRect();
@@ -164,20 +164,20 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
       const reply = (payload: any) => {
         try { (e.source as WindowProxy | null)?.postMessage(payload, "*"); } catch { /* ignore */ }
       };
-      if (d.type === "sheetx:getSelection") {
-        reply({ type: "sheetx:selection", requestId: d.requestId, data: getSelection?.() ?? null });
-      } else if (d.type === "sheetx:getRange") {
-        reply({ type: "sheetx:range", requestId: d.requestId, data: getRange?.(String(d.range ?? "")) ?? null });
-      } else if (d.type === "sheetx:setRange") {
+      if (d.type === "sheetpi:getSelection") {
+        reply({ type: "sheetpi:selection", requestId: d.requestId, data: getSelection?.() ?? null });
+      } else if (d.type === "sheetpi:getRange") {
+        reply({ type: "sheetpi:range", requestId: d.requestId, data: getRange?.(String(d.range ?? "")) ?? null });
+      } else if (d.type === "sheetpi:setRange") {
         const range = String(d.range ?? "");
         const values = Array.isArray(d.values) ? d.values : [];
         if (!range || !values.length) {
-          reply({ type: "sheetx:setRangeResult", requestId: d.requestId, ok: false, reason: "参数为空" });
+          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: "参数为空" });
         } else if (!window.confirm(`页面请求写入表格 ${range}（${values.length} 行）。允许吗？`)) {
-          reply({ type: "sheetx:setRangeResult", requestId: d.requestId, ok: false, reason: "用户拒绝" });
+          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: "用户拒绝" });
         } else {
           const res = setRange?.(range, values);
-          reply({ type: "sheetx:setRangeResult", requestId: d.requestId, ok: !!res, res });
+          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: !!res, res });
         }
       }
     };

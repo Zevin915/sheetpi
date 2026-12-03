@@ -15,7 +15,7 @@
 不看的地方：画布里的单元格文字（不是 DOM，深色主题的画布对比度由 verify_fixes.py 的 2.22 用截图取样）、
 页面 iframe 里的内容（页面自己的样式）、语音助手面板（按要求不打开）、桌面端才有的窗口。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不出声）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不出声）：
     .venv/bin/python3 audit-tools/probes/visual_audit.py                      # 全部主题
     .venv/bin/python3 audit-tools/probes/visual_audit.py --themes light dark  # 只跑这些主题
     .venv/bin/python3 audit-tools/visual_audit.py --no-shots                  # 不截图，只量
@@ -45,7 +45,7 @@ THEMES = [("light", "浅色"), ("dark", "深色"), ("spring", "春"), ("summer",
 BLOCK = r"语音|麦克风|录音|实时|唤醒|打开|保存|另存|导出|下载|智能|助手|原生|朗读|极简|新建|页面"
 
 SAMPLE = r"""(async () => {
-  const S = window.__SHEETX__; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const S = window.__SHEETPI__; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const N = (v, s) => ({ v, t: 2, ...(s ? { s } : {}) }), T = (v, s) => ({ v, t: 1, ...(s ? { s } : {}) });
   const cats = ['华东', '华南', '华北', '西南', '华中'];
   const rows = [
@@ -346,7 +346,7 @@ class Runner:
         if full:
             # 带表格、列表、代码的对话；一张工具调用卡；一张删除类确认卡
             self.ev(r"""(() => {
-              const S = window.__SHEETX__; let n = 0;
+              const S = window.__SHEETPI__; let n = 0;
               const reply = '## 处理结果\n\n已把 **异常值** 标出来，共 3 处。`完成率` 低于 60% 的有两行。\n\n| 区域 | 销售额 | 完成率 |\n|---|---:|---:|\n| 华东 | 120,000.00 | 62.0% |\n| 华南 | 155,750.00 | 63.7% |\n| 华北 | 191,500.00 | 65.4% |\n\n- 华东低于均值\n- 华南是重点客户\n\n```js\nconst total = rows.reduce((a, b) => a + b[3], 0);\nconsole.log(total);\n```\n\n> 提示：数据只统计了前 18 行。\n\n需要我继续按省份拆分吗？';
               S.agentMock = async () => { n++; if (n === 1) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_context', arguments: '{}' } }] } }] };
                 if (n === 2) return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'task', arguments: JSON.stringify({ task: 'format-style', params: { range: 'A1:B2', bold: true } }) } }] } }] };
@@ -364,7 +364,7 @@ class Runner:
             self.audit(t, "侧栏-对话", ".agent-sidebar", do_shot=True)
             # 删除类确认卡：上一条里的“保存”如果还在等确认，就在这里；没有就单独触发一张
             if not self.ev("!!document.querySelector('.agent-confirm')"):
-                self.ev(r"""(() => { const S = window.__SHEETX__; let n = 0; S.agentMock = async () => ({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c9', type: 'function', function: { name: 'task', arguments: JSON.stringify({ task: 'delete-sheet', params: { name: '销售明细' } }) } }] } }] }); return true; })()""")
+                self.ev(r"""(() => { const S = window.__SHEETPI__; let n = 0; S.agentMock = async () => ({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c9', type: 'function', function: { name: 'task', arguments: JSON.stringify({ task: 'delete-sheet', params: { name: '销售明细' } }) } }] } }] }); return true; })()""")
                 self.ev(r"""(async () => { const sleep = (ms) => new Promise(r => setTimeout(r, ms)); const ta = document.querySelector('.agent-inputbox textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(ta, '删除临时表'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(150); document.querySelector('.agent-composer .agent-btn.primary')?.click(); await sleep(1600); return true; })()""")
             if self.ev("!!document.querySelector('.agent-confirm')"):
                 self.audit(t, "侧栏-删除确认卡", ".agent-sidebar", do_shot=True)
@@ -373,7 +373,7 @@ class Runner:
             # @ 补全
             self.ev(r"""(() => { const ta = document.querySelector('.agent-inputbox textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(ta, '汇总 @'); ta.dispatchEvent(new Event('input', { bubbles: true })); return true; })()""")
             self.audit(t, "侧栏-@补全", ".agent-sidebar", do_shot=True)
-            self.ev("delete window.__SHEETX__.agentMock; true")
+            self.ev("delete window.__SHEETPI__.agentMock; true")
         self.sidebar(False)
         # 设置：各个页签
         self.click("document.querySelector('button.settings-gear')", 0.7)
@@ -398,13 +398,13 @@ class Runner:
             self.ev(CLOSE_ALL)
             time.sleep(0.3)
         # 汇总表弹窗
-        self.ev("(async () => { const s = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0, 0, 8, 4)); return true; })()")
+        self.ev("(async () => { const s = window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0, 0, 8, 4)); return true; })()")
         time.sleep(0.3)
         self.click("[...document.querySelectorAll('button')].find(b => b.title.startsWith('汇总表'))", 0.9)
         self.audit(t, "汇总表弹窗", ".summary-modal", do_shot=full)
         self.click("document.querySelector('.summary-modal')?.closest('.modal-mask')", 0.5)
         # 插入图表弹窗的各个标签页
-        self.ev("(async () => { const s = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0, 0, 8, 4)); return true; })()")
+        self.ev("(async () => { const s = window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0, 0, 8, 4)); return true; })()")
         time.sleep(0.3)
         self.click("[...document.querySelectorAll('button')].find(b => b.title.startsWith('插入图表'))", 1.0)
         self.audit(t, "图表弹窗", ".chart-modal", do_shot=full)
@@ -437,7 +437,7 @@ class Runner:
                 self.results["leftover"].append({"theme": t, "button": b["title"], "left": left})
                 self.click("document.querySelector('.settings-close')", 0.3)
         # 页面浮层（只量浮层自己的工具栏和标签，不量 iframe 里的内容）
-        self.ev(r"""(async () => { const S = window.__SHEETX__; try { const p = await S.runTask('page-create', { title: '数据说明', html: '<!doctype html><html><body style="font-family:sans-serif"><h1>说明</h1><p>这是一个示例页面。</p></body></html>' }); await S.runTask('page-open', { id: p.id }); } catch (e) { return String(e); } return true; })()""")
+        self.ev(r"""(async () => { const S = window.__SHEETPI__; try { const p = await S.runTask('page-create', { title: '数据说明', html: '<!doctype html><html><body style="font-family:sans-serif"><h1>说明</h1><p>这是一个示例页面。</p></body></html>' }); await S.runTask('page-open', { id: p.id }); } catch (e) { return String(e); } return true; })()""")
         time.sleep(0.9)
         if self.ev("!!document.querySelector('.page-overlay')"):
             self.audit(t, "页面浮层", ".page-overlay", do_shot=full)
@@ -460,7 +460,7 @@ class Runner:
                 self.shot(f"{t}__右键菜单")
             self.ev(CLOSE_ALL)
             time.sleep(0.3)
-        self.ev("delete window.__SHEETX__.agentMock; true")
+        self.ev("delete window.__SHEETPI__.agentMock; true")
 
 
 def summarize(results, out: Path):

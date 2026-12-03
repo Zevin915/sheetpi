@@ -318,7 +318,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
             id: `${sd.id}-chart${ci++}`,
             sheetId: sd.id,
             sheetName: sp.name,
-            // offX / offY：格内的像素偏移（EMU 换算成像素）。SheetX 自己存的文件用它保留拖动对齐的位置
+            // offX / offY：格内的像素偏移（EMU 换算成像素）。SheetPi 自己存的文件用它保留拖动对齐的位置
             anchor: { col, row, colOff, rowOff, toCol, toRow, width, height, offX: Math.round(colOff / 9525), offY: Math.round(rowOff / 9525) },
             rawPath: chart.path,
             source: "imported",

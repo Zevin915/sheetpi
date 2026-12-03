@@ -15,7 +15,7 @@ export interface StoredConversation {
   history: any[];
 }
 
-const DB_NAME = "sheetx-chat";
+const DB_NAME = "sheetpi-chat";
 const STORE = "conversations";
 
 function openDb(): Promise<IDBDatabase> {

@@ -1,6 +1,6 @@
-// 打印 SheetX 新建图表时生成的 chart XML 片段，并（可选）与一份样例图表对比元素出现顺序。
+// 打印 SheetPi 新建图表时生成的 chart XML 片段，并（可选）与一份样例图表对比元素出现顺序。
 // 合规性判定请用 schema/validate_xlsx.py（对整个 xlsx 做架构校验），本脚本只负责“看”。
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/chart_xml.ts [样例.xlsx]
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/chart_xml.ts [样例.xlsx]
 import { readFileSync } from "node:fs";
 import JSZip from "jszip";
 import { buildChartXml } from "../../src/chartWrite";
@@ -20,7 +20,7 @@ const order = (block: string) => {
 };
 
 const xml = buildChartXml(base);
-for (const tag of ["ser", "catAx", "valAx"]) console.log(`=== SheetX 新建柱图：<c:${tag}> ===\n${pretty(grab(xml, tag))}\n`);
+for (const tag of ["ser", "catAx", "valAx"]) console.log(`=== SheetPi 新建柱图：<c:${tag}> ===\n${pretty(grab(xml, tag))}\n`);
 console.log(`=== 开启数据标签后的 <c:dLbls> ===\n${pretty(grab(buildChartXml({ ...base, style: { dataLabels: true, dataLabelPosition: "top" } }), "dLbls"))}\n`);
 
 const sample = process.argv[2];

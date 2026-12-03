@@ -233,7 +233,7 @@ export default function App() {
     else if (tr.left < br.left) bar.scrollLeft -= br.left - tr.left + 8;
   }, [activeKey, docs.length]);
   const [autoSave, setAutoSave] = useState(() => {
-    try { const v = localStorage.getItem("sheetx.autosave"); return v === null ? canWriteBack : v === "1"; }
+    try { const v = localStorage.getItem("sheetpi.autosave"); return v === null ? canWriteBack : v === "1"; }
     catch { return canWriteBack; }
   });
   const [recents, setRecents] = useState<RecentEntry[]>([]);
@@ -404,21 +404,21 @@ export default function App() {
   const toggleFeature = (k: FeatureKey) => {
     const next = { ...features, [k]: !features[k] };
     setFeatures(next);
-    try { localStorage.setItem("sheetx.features", JSON.stringify(next)); }
+    try { localStorage.setItem("sheetpi.features", JSON.stringify(next)); }
     catch { /* 配额/隐私模式失败不影响当前界面状态 */ }
   };
   const updateAutoSave = (next: boolean) => {
     setAutoSave(next);
-    try { localStorage.setItem("sheetx.autosave", next ? "1" : "0"); } catch { /* ignore */ }
+    try { localStorage.setItem("sheetpi.autosave", next ? "1" : "0"); } catch { /* ignore */ }
   };
   const resetFeatures = () => {
     setFeatures({ ...ALL_ON });
-    localStorage.removeItem("sheetx.features");
+    localStorage.removeItem("sheetpi.features");
   };
   const resetAllSettings = () => {
     resetFeatures();
     setUiPrefs({ ...DEFAULT_UI });
-    try { localStorage.removeItem("sheetx.ui"); localStorage.removeItem("sheetx.autosave"); } catch { /* ignore */ }
+    try { localStorage.removeItem("sheetpi.ui"); localStorage.removeItem("sheetpi.autosave"); } catch { /* ignore */ }
     updateAutoSave(canWriteBack);
     setAiPrefs({ ...DEFAULT_AI_PREFS });
     saveAiPrefs({ ...DEFAULT_AI_PREFS });
@@ -540,7 +540,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [showSettings, showSummary, showSearch]);
 
-  /* 查找选项持久化（sheetx.search.opts.v1，刷新后保持）；选项变了旧结果不再可靠，清空 */
+  /* 查找选项持久化（sheetpi.search.opts.v1，刷新后保持）；选项变了旧结果不再可靠，清空 */
   useEffect(() => {
     saveSearchOptions(searchOpts);
     setSearchResults([]);
@@ -1049,7 +1049,7 @@ export default function App() {
     if (ok && identity) pagesIdentityRef.current.set(key, identity);
     return ok;
   };
-  /** 文件在 SheetX 里保存后大小/内容变了：把页面索引换到新身份上，并清掉旧身份 */
+  /** 文件在 SheetPi 里保存后大小/内容变了：把页面索引换到新身份上，并清掉旧身份 */
   const indexPagesForSavedFile = async (key: string, snap: any, oldIdentity: string | null) => {
     try {
       const doc = docsRef.current.find((d) => d.key === key);
@@ -1587,7 +1587,7 @@ export default function App() {
     if (!count || preserve) return true;
     if (silent) return false;
     return window.confirm(
-      `当前文件包含 ${count} 个数据透视表。\n\nSheetX 不支持刷新/编辑透视表；保存或导出后 pivot 定义与缓存会丢失，只保留静态结果。\n\n仍要继续保存吗？`
+      `当前文件包含 ${count} 个数据透视表。\n\nSheetPi 不支持刷新/编辑透视表；保存或导出后 pivot 定义与缓存会丢失，只保留静态结果。\n\n仍要继续保存吗？`
     );
   };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
@@ -1617,7 +1617,7 @@ export default function App() {
     saveBlockedRef.current.add(key);
     const reason = err?.message ?? "文件已被其它程序修改。";
     showToast(`保存已取消：${reason}`);
-    if (!window.confirm(`${reason}\n\n是否仍用 SheetX 里的内容覆盖文件？`)) {
+    if (!window.confirm(`${reason}\n\n是否仍用 SheetPi 里的内容覆盖文件？`)) {
       setStatus("未保存");
       return "cancelled";
     }
@@ -1769,7 +1769,7 @@ export default function App() {
   }, [docs, activeKey, groupVersion, persistSession]);
 
   /* 桌面版：系统交来的文件（访达「打开方式」/ 双击关联文件 / 拖到应用图标上）。路径在 Rust 里排队（src-tauri/src/lib.rs 的 OpenQueue），
-   *  这里只负责取：启动恢复完成后取一次（冷启动时 Rust 的事件发得早，前端还没在听），之后每收到一次 sheetx://open-requested 再取一次。
+   *  这里只负责取：启动恢复完成后取一次（冷启动时 Rust 的事件发得早，前端还没在听），之后每收到一次 sheetpi://open-requested 再取一次。
    *  恢复完成之前不取——那时加进来的标签会被恢复出来的标签覆盖。 */
   const openFromSystemRef = useRef<(paths: string[]) => Promise<void>>(async () => {});
   const openingChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -1778,7 +1778,7 @@ export default function App() {
     let paths: string[] = [];
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      paths = await invoke<string[]>("sheetx_take_open_paths");
+      paths = await invoke<string[]>("sheetpi_take_open_paths");
     } catch {
       return; // 非桌面环境或接口不可用
     }
@@ -1872,10 +1872,10 @@ export default function App() {
       });
     }
 
-    // dev-only 调试钩子（自动化集成测试用）。桌面测试包构建时带 VITE_SHEETX_TEST_HOOKS=1 也会创建：
+    // dev-only 调试钩子（自动化集成测试用）。桌面测试包构建时带 VITE_SHEETPI_TEST_HOOKS=1 也会创建：
     // 那个包在真实的应用窗口里跑同一批测试脚本。产品代码不得依赖它（正式包里没有；scripts/test-voice.ts 有源码断言）
-    if (import.meta.env.DEV || import.meta.env.VITE_SHEETX_TEST_HOOKS === "1") {
-      (window as any).__SHEETX__ = {
+    if (import.meta.env.DEV || import.meta.env.VITE_SHEETPI_TEST_HOOKS === "1") {
+      (window as any).__SHEETPI__ = {
         api, getSnapshot, textToNumbers: () => runUndoGrouped(() => textToNumbers()), saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         setScroll: (x: number, y: number) => setViewportScroll(getAPI() as any, x, y),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
@@ -1911,14 +1911,14 @@ export default function App() {
           reset: () => companionCtlRef.current.reset?.(),
         },
       };
-      import("./convert").then((m) => { (window as any).__SHEETX__.xlsxToSnapshot = m.xlsxToSnapshot; });
-      import("./sort").then((m) => { (window as any).__SHEETX__.sortSelection = m.sortSelection; });
-      import("./summary").then((m) => { (window as any).__SHEETX__.buildSummary = m.buildSummary; });
+      import("./convert").then((m) => { (window as any).__SHEETPI__.xlsxToSnapshot = m.xlsxToSnapshot; });
+      import("./sort").then((m) => { (window as any).__SHEETPI__.sortSelection = m.sortSelection; });
+      import("./summary").then((m) => { (window as any).__SHEETPI__.buildSummary = m.buildSummary; });
     }
 
-    // daily 功能调试钩子（自动化探针用；独立对象，不动现有 __SHEETX__）
+    // daily 功能调试钩子（自动化探针用；独立对象，不动现有 __SHEETPI__）
     if (import.meta.env.DEV) {
-      (window as any).__SHEETX_DAILY__ = {
+      (window as any).__SHEETPI_DAILY__ = {
         /** 当前工作簿的撤销/重做步数（引擎 UndoRedoService，与工具栏按钮同源） */
         undoRedoStatus: () => {
           try {
@@ -1930,9 +1930,9 @@ export default function App() {
         },
       };
     }
-    // 图表 / 汇总向导的探针调试钩子（独立于 __SHEETX__，浏览器探针 audit-tools/probes/chart_wizards_probe.py 用）
+    // 图表 / 汇总向导的探针调试钩子（独立于 __SHEETPI__，浏览器探针 audit-tools/probes/chart_wizards_probe.py 用）
     if (import.meta.env.DEV) {
-      (window as any).__SHEETX_CHART__ = {
+      (window as any).__SHEETPI_CHART__ = {
         // 汇总向导弹层里显示的字段名（summaryFields 的实时结果）
         summaryFields: () => summaryFields(),
         // 当前工作表所有图表的完整模型数据（标题 / 分类 / 系列），供探针读模型核对
@@ -1966,7 +1966,7 @@ export default function App() {
     return () => clearInterval(t);
   }, [doSave, getSnapshot]);
 
-  /* 桌面端：关闭窗口 / 退出应用前处理未保存内容（Rust 侧拦截后发 sheetx://close-requested） */
+  /* 桌面端：关闭窗口 / 退出应用前处理未保存内容（Rust 侧拦截后发 sheetpi://close-requested） */
   useEffect(() => {
     if (!isTauri) return;
     let disposed = false;
@@ -1977,7 +1977,7 @@ export default function App() {
           import("@tauri-apps/api/event"),
           import("@tauri-apps/api/core"),
         ]);
-        unlisten = await listen("sheetx://close-requested", async () => {
+        unlisten = await listen("sheetpi://close-requested", async () => {
           // 先把表格引擎里的当前内容存回文档快照，避免只留在内存里
           await captureActive();
           const dirtyDocs = docsRef.current.filter((d) => !!d.dirty);
@@ -2000,18 +2000,18 @@ export default function App() {
             }
           }
           // 已保存或用户确认放弃：让 Rust 真正销毁窗口 / 退出应用（窗口会在命令执行中销毁，吞掉错误）
-          await invoke("sheetx_confirm_close").catch(() => {});
+          await invoke("sheetpi_confirm_close").catch(() => {});
         });
         if (disposed) { unlisten?.(); return; }
         // 监听成功后才注册关闭前检查；注册失败时保持旧行为
-        await invoke("sheetx_close_guard", { armed: true });
+        await invoke("sheetpi_close_guard", { armed: true });
       } catch { /* 非桌面环境或接口不可用时保持旧行为 */ }
     })();
     return () => { disposed = true; unlisten?.(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* 桌面版：应用已经在运行时又用「打开方式」/ 双击交来文件，Rust 发 sheetx://open-requested（路径在 Rust 里排队，见 takeSystemOpenFiles） */
+  /* 桌面版：应用已经在运行时又用「打开方式」/ 双击交来文件，Rust 发 sheetpi://open-requested（路径在 Rust 里排队，见 takeSystemOpenFiles） */
   useEffect(() => {
     if (!isTauri) return;
     let disposed = false;
@@ -2019,7 +2019,7 @@ export default function App() {
     (async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event");
-        unlisten = await listen("sheetx://open-requested", () => { void takeSystemOpenFiles(); });
+        unlisten = await listen("sheetpi://open-requested", () => { void takeSystemOpenFiles(); });
         if (disposed) unlisten();
       } catch { /* 非桌面环境或接口不可用时忽略 */ }
     })();
@@ -2377,7 +2377,7 @@ export default function App() {
   }, [doSave, painterOn, showAgent]);
 
   useEffect(() => {
-    document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · 简表 SheetX`;
+    document.title = `${dirty ? "● " : ""}${docs.find((d) => d.key === activeKey)?.name ?? ""} · 简表 SheetPi`;
   }, [docs, activeKey, dirty]);
 
   const beginOpening = async (title: string) => {
@@ -3521,7 +3521,7 @@ export default function App() {
           >
             {/* 标志和应用图标是同一个图形（scripts/make-logo.py 生成）；名字在旁边，图片不重复读出来 */}
             <img className="logo-badge" src={logoMark} alt="" draggable={false} />
-            <span className="logo-name">SheetX</span>
+            <span className="logo-name">SheetPi</span>
           </button>
         )}
         <div className="doc-tabs">
@@ -3603,7 +3603,7 @@ export default function App() {
       )}
       {pivotNotice && (
         <div className="pivot-notice">
-          <span>⚠ 检测到 {pivotNotice.count} 个数据透视表{pivotNotice.sheets.length ? `（${pivotNotice.sheets.join("、")}）` : ""}：SheetX 只能显示静态结果；未编辑时保存会保留 pivot 部件，编辑后保存/导出会丢失 pivot 定义与缓存。</span>
+          <span>⚠ 检测到 {pivotNotice.count} 个数据透视表{pivotNotice.sheets.length ? `（${pivotNotice.sheets.join("、")}）` : ""}：SheetPi 只能显示静态结果；未编辑时保存会保留 pivot 部件，编辑后保存/导出会丢失 pivot 定义与缓存。</span>
           <button onClick={() => setPivotNotice(null)} title="关闭提示">×</button>
         </div>
       )}
@@ -4073,7 +4073,7 @@ export default function App() {
           summaryMaxChars={aiPrefs.summaryMaxChars}
           maxToolRounds={aiPrefs.maxToolRounds}
           compactKeep={aiPrefs.compactKeep}
-          // 引用/补全用的名字目录：直接读应用状态，生产包（没有 __SHEETX__ 调试钩子）也能用
+          // 引用/补全用的名字目录：直接读应用状态，生产包（没有 __SHEETPI__ 调试钩子）也能用
           catalog={{
             sheets: (() => {
               try {

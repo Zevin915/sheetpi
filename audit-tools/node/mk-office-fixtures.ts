@@ -1,8 +1,8 @@
 // 生成“交给真实办公软件检查”用的文件（全部走项目自己的导出代码路径）：
-//   T1_SheetX新建图表.xlsx            应用内新建的 5 种图表（柱/带标签柱/双轴组合/饼/折线）——用 WPS 打开看渲染是否与预览一致
+//   T1_SheetPi新建图表.xlsx            应用内新建的 5 种图表（柱/带标签柱/双轴组合/饼/折线）——用 WPS 打开看渲染是否与预览一致
 //   T2_dates_原始文件.xlsx            真实 Excel 形态的日期（数值序列号 + 日期格式）
-//   T2_dates_经SheetX打开再保存.xlsx  上面这份经 SheetX 导入再导出——用 LibreOffice/WPS 看日期是否被移动
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/mk-office-fixtures.ts
+//   T2_dates_经SheetPi打开再保存.xlsx  上面这份经 SheetPi 导入再导出——用 LibreOffice/WPS 看日期是否被移动
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/mk-office-fixtures.ts
 // 之后：office/lo_csv.sh <文件>（LibreOffice 无头转 CSV 看显示值）；WPS 用 open -a wpsoffice <文件> 人工看
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -24,7 +24,7 @@ const save = (name: string, buf: ArrayBuffer) => { writeFileSync(path.join(OUT, 
   for (const [addr, serial, fmt] of cases) { const c = ws.getCell(addr); c.value = serial; c.numFmt = fmt; }
   const orig = ab(await wb.xlsx.writeBuffer());
   save("T2_dates_原始文件.xlsx", orig);
-  save("T2_dates_经SheetX打开再保存.xlsx", await snapshotToXlsx(await xlsxToSnapshot(orig)));
+  save("T2_dates_经SheetPi打开再保存.xlsx", await snapshotToXlsx(await xlsxToSnapshot(orig)));
 
   // ---- T1：应用内新建图表 ----
   const wb2 = new ExcelJS.Workbook();
@@ -49,6 +49,6 @@ const save = (name: string, buf: ArrayBuffer) => { writeFileSync(path.join(OUT, 
       [{ name: "收入", categories: cats, values: [100, 120, 90], type: "pie" }], { col: 4, row: 48, width: 480, height: 300 }),
     mk("c-line", "折线图", "line", { grouping: "standard" }, [{ name: "收入", categories: cats, values: [100, 120, 90], type: "line" }], { col: 4, row: 64, width: 480, height: 300 }),
   ];
-  save("T1_SheetX新建图表.xlsx", await snapshotToXlsx(s2));
+  save("T1_SheetPi新建图表.xlsx", await snapshotToXlsx(s2));
 
 })();

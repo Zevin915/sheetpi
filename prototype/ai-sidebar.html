@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>SheetX AI 侧边栏 · 交互原型</title>
+<title>SheetPi AI 侧边栏 · 交互原型</title>
 <style>
   :root{
     --bg:#f5f6f8; --surface:#fff; --surface-2:#f1f2f4; --surface-3:#e9ebee;
@@ -259,7 +259,7 @@
 <div class="app">
   <!-- 标题栏 -->
   <div class="titlebar">
-    <div class="logo"><span class="badge">X</span><span class="name">SheetX</span></div>
+    <div class="logo"><span class="badge">X</span><span class="name">SheetPi</span></div>
     <div class="doc-tabs">
       <div class="doc-tab active">销售明细.xlsx <span class="x">×</span></div>
       <div class="doc-tab">汇总_2026Q3.xlsx <span class="x">×</span></div>
@@ -334,7 +334,7 @@
       <div class="ai-head">
         <div class="ai-orb">✦</div>
         <div>
-          <div class="ai-name">SheetX AI <span class="ai-model">deepseek-flash</span></div>
+          <div class="ai-name">SheetPi AI <span class="ai-model">deepseek-flash</span></div>
           <div class="ai-sub">可以读取和修改当前工作簿</div>
         </div>
         <div class="ai-head-actions">
@@ -375,7 +375,7 @@
         <div class="msg ai">
           <div class="av">✦</div>
           <div class="bubble">
-            <div class="who">SheetX AI</div>
+            <div class="who">SheetPi AI</div>
             <p>这张表里有 <strong>两个</strong>看起来像标题的位置，我不想猜错：</p>
             <div class="ask-card">
               <div class="ask-head">要改的是哪一行？</div>
@@ -581,7 +581,7 @@ function showPlan(n, target) {
   el.innerHTML = `
     <div class="av">✦</div>
     <div class="bubble">
-      <div class="who">SheetX AI</div>
+      <div class="who">SheetPi AI</div>
       <p>好的。这是一个<strong>格式写入</strong>操作，我会先预览再执行：</p>
       <div class="plan-card">
         <div class="plan-head">
@@ -689,7 +689,7 @@ function sendMsg() {
   setTimeout(() => {
     const el = document.createElement('div');
     el.className = 'msg ai';
-    el.innerHTML = `<div class="av">✦</div><div class="bubble"><div class="who">SheetX AI</div><p>收到。这是原型演示——真实版本会在这里给出<strong>预览 / 选项 / 计划</strong>，并把焦点上下文（销售明细 · ${document.getElementById('ctxRange').textContent}）一起发给模型。</p></div>`;
+    el.innerHTML = `<div class="av">✦</div><div class="bubble"><div class="who">SheetPi AI</div><p>收到。这是原型演示——真实版本会在这里给出<strong>预览 / 选项 / 计划</strong>，并把焦点上下文（销售明细 · ${document.getElementById('ctxRange').textContent}）一起发给模型。</p></div>`;
     document.getElementById('dynamic').appendChild(el);
     scrollMsgs();
   }, 300);

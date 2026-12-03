@@ -5,7 +5,7 @@ from websocket import create_connection
 
 URL = "http://localhost:5188/"
 _s = socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.close()
-profile = tempfile.mkdtemp(prefix="sheetx-ui-")
+profile = tempfile.mkdtemp(prefix="sheetpi-ui-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900",
@@ -41,11 +41,11 @@ try:
     for _ in range(40):
         time.sleep(0.4)
         try:
-            if ev("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api"): break
+            if ev("typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api"): break
         except Exception: pass
 
     print("load:", ev("""(async () => {
-      const S = window.__SHEETX__;
+      const S = window.__SHEETPI__;
       const buf = await fetch('/test-assets/test.xlsx').then(r => r.arrayBuffer());
       const snap = await S.xlsxToSnapshot(buf);
       await S.loadSnapshot(snap, 'test.xlsx', null);
@@ -82,6 +82,6 @@ finally:
         chrome.wait(timeout=5)
     except subprocess.TimeoutExpired:
         chrome.kill(); chrome.wait()
-    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
-    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETPI_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETPI_KEEP_PROFILE"):
         shutil.rmtree(profile, ignore_errors=True)

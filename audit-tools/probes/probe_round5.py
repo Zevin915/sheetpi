@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """第 5 轮探针 · 状态栏双求和、图表向导表头识别、表名像单元格引用时的排序。
 
-运行（在 sheetx 目录下；需要 dev server 已启动）：
+运行（在 sheetpi 目录下；需要 dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/probe_round5.py              # 全部
     .venv/bin/python3 audit-tools/probes/probe_round5.py T01_status_bar_two_sums T02_chart_wizard_header_detection_with_date_column   # 只跑指定探针
 
 说明：
-- 探针通过 dev 构建才有的 window.__SHEETX__ 钩子驱动应用；生产包上不能跑。
+- 探针通过 dev 构建才有的 window.__SHEETPI__ 钩子驱动应用；生产包上不能跑。
 - 多数探针会 loadSnapshot 新开标签页（每次 +1 个标签），属正常现象。
 - 某些探针用 S.agentMock 注入假模型，不调用真实 API、不消耗额度。
 - 结果写入 audit-tools/.work/out/probe_round5/results.json；审计当时的输出见 audit-tools/evidence/results/。
@@ -23,7 +23,7 @@ def _():
 const sh = await load({ 0: { 0: C('日期'), 1: C('金额') }, 1: { 0: C(45292.3333, { s: 'd' }), 1: C(100) }, 2: { 0: C(45293.3333, { s: 'd' }), 1: C(200) }, 3: { 0: C(45294.3333, { s: 'd' }), 1: C(300) } }, 'SumBar', { styles: { d: { n: { pattern: 'yyyy-mm-dd' } } } });
 sh.setActiveRange(sh.getRange(1, 0, 3, 2)); await sleep(2200);
 const footer = document.querySelector('.univer-container footer');
-const spans = [...footer.querySelectorAll('span')].filter(sp => /求和|计数|平均|最小|最大/.test(sp.textContent)).map(sp => ({ text: sp.textContent.trim(), children: sp.children.length, display: getComputedStyle(sp).display, hiddenBySheetX: sp.getAttribute('data-sheetx-sum') }));
+const spans = [...footer.querySelectorAll('span')].filter(sp => /求和|计数|平均|最小|最大/.test(sp.textContent)).map(sp => ({ text: sp.textContent.trim(), children: sp.children.length, display: getComputedStyle(sp).display, hiddenBySheetPi: sp.getAttribute('data-sheetpi-sum') }));
 const pill = document.querySelector('.footer-sum');
 const pillParentText = pill?.parentElement?.textContent?.trim().slice(0, 80);
 return { nativeStatSpans: spans, pillText: pill?.textContent?.trim() ?? null, pillClass: pill?.className ?? null, pillParentKind: pill ? (pill.parentElement?.querySelector('input, [class*=zoom], [class*=slider]') ? '缩放区' : '统计区') : null, pillParentText, footerText: footer.textContent.replace(/\s+/g, ' ').trim().slice(0, 140) };

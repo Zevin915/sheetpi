@@ -8,7 +8,7 @@
 （搜索事件 server_tool_event、最后的 server_tool_calls 与 annotations），同时记下每次请求的请求体。
 
 运行（dev server 在跑；浏览器经静音 harness 启动；解释器用主仓库的 .venv）：
-    SHEETX_URL=http://localhost:5190/ /Users/hz/project/xlsx/sheetx/.venv/bin/python3 audit-tools/probes/web_search_probe.py
+    SHEETPI_URL=http://localhost:5190/ /Users/hz/project/xlsx/sheetpi/.venv/bin/python3 audit-tools/probes/web_search_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 或 PROBE_ERROR 时退出码为 1。以 _ 开头的键是原始数据。
 
 覆盖：
@@ -102,7 +102,7 @@ HELPERS = r"""
 const WS = window.__WS__;
 const q = (s) => document.querySelector(s);
 const qa = (s) => [...document.querySelectorAll(s)];
-const prefs = () => { try { return JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1") || "{}"); } catch { return {}; } };
+const prefs = () => { try { return JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1") || "{}"); } catch { return {}; } };
 const serverTypes = (body) => (body.tools || []).map((t) => t.type).filter((t) => t !== "function");
 const fnToolNames = (body) => (body.tools || []).filter((t) => t.type === "function").map((t) => t.function?.name);
 const openSidebar = async () => {
@@ -214,14 +214,14 @@ def prepare(send, ev, patch_prefs):
 @probe("web_search_flow")
 def _(send, ev):
     """开关打开 → 搜索过程卡片 → 多轮回传 → 按钮关闭 → 设置页开关 → 函数调用那一轮"""
-    prepare(send, ev, r"""const p0 = JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1")); p0.webSearch = true; localStorage.setItem("sheetx.ai.prefs.v1", JSON.stringify(p0));""")
+    prepare(send, ev, r"""const p0 = JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1")); p0.webSearch = true; localStorage.setItem("sheetpi.ai.prefs.v1", JSON.stringify(p0));""")
     return ev(js(STUB + HELPERS + FLOW))
 
 
 @probe("web_search_unsupported_model")
 def _(send, ev):
     """deepseek-v4-pro 不声明服务端工具；按钮提示不支持；手册按“未开启”说明"""
-    prepare(send, ev, r"""const p0 = JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1")); p0.webSearch = true; p0.model = "deepseek-v4-pro"; localStorage.setItem("sheetx.ai.prefs.v1", JSON.stringify(p0));""")
+    prepare(send, ev, r"""const p0 = JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1")); p0.webSearch = true; p0.model = "deepseek-v4-pro"; localStorage.setItem("sheetpi.ai.prefs.v1", JSON.stringify(p0));""")
     return ev(js(STUB + HELPERS + r"""
 const out = {};
 out.opened = await openSidebar();

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SheetX 语音助手运行验证探针（2026-11-25 起，独立于 e2e.py）。
+"""SheetPi 语音助手运行验证探针（2026-11-25 起，独立于 e2e.py）。
 
 静音与隐私（默认模式）：
     - 浏览器一律经 audit-tools/probes/harness.py 的 launch_chrome（--mute-audio）启动；
@@ -26,7 +26,7 @@
     VOICE_PROBE_REAL=1 python3 voice_probe.py            # 默认跑 V13–V17、V19
     自写启动器：V13 不注入静音桩（其余用 LIVE_STUB 只记录不拦截）；一律不碰真实麦克风——
     输入是 DeepSeek 合成的话音（经 Chrome 的假麦克风播放音频文件）。
-    Key 读 audit-tools/.work/real-model.env 的 SHEETX_TEST_API_KEY（不打印、不写证据）。
+    Key 读 audit-tools/.work/real-model.env 的 SHEETPI_TEST_API_KEY（不打印、不写证据）。
     V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”）、
     V14 合成 → 识别环回（合成话音经假麦克风 → 实时对话 → 真实识别 → 文字进助手）、
     V15 自动对话 / V16 唤醒监听 / V17 麦克风按钮 的真实识别、
@@ -48,7 +48,7 @@ sys.path.insert(0, str(HERE))
 import harness  # noqa: E402
 from harness import failed_flags, probe  # noqa: E402
 
-URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
+URL = os.environ.get("SHEETPI_URL", "http://localhost:5188/")
 SHOT_DIR = Path(os.environ.get("VOICE_SHOT") or HERE.parent / "evidence" / "screenshots" / "voice")
 RESULTS_DIR = Path(os.environ.get("PROBE_OUT") or HERE.parent / "evidence" / "results" / "voice")
 REAL = os.environ.get("VOICE_PROBE_REAL") == "1"
@@ -462,8 +462,8 @@ const voiceWs = () => VC.wsCreated.filter((w) => !w.hmr);
 const dotCls = () => q(".voice-dot")?.className ?? "";
 const dotIs = (s) => dotCls().includes(s);
 const waitDot = async (cls, want = true, tries = 50) => { for (let i = 0; i < tries; i++) { if (dotIs(cls) === want) return true; await sleep(150); } return dotIs(cls) === want; };
-const setMock = (fn) => { window.__SHEETX__.agentMock = fn; };
-const clearMock = () => { delete window.__SHEETX__.agentMock; };
+const setMock = (fn) => { window.__SHEETPI__.agentMock = fn; };
+const clearMock = () => { delete window.__SHEETPI__.agentMock; };
 const tipsText = () => qa(".voice-tip").map((t) => t.textContent.trim()).join(" | ");
 const lastReply = () => q(".voice-last")?.textContent?.trim() || "";
 const mockReply = (text = "好的，已完成。") => async () => ({ choices: [{ message: { role: "assistant", content: text } }] });
@@ -498,7 +498,7 @@ def launch_muted(prefix):
 def launch_real(prefix):
     """真实链路（V13/V14）：无 --mute-audio、无 autoplay 限制；仍带假麦克风参数。不改 harness.py。"""
     sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
-    profile = tempfile.mkdtemp(prefix=f"sheetx-{prefix}-")
+    profile = tempfile.mkdtemp(prefix=f"sheetpi-{prefix}-")
     chrome = subprocess.Popen([
         CHROME, "--headless=new", "--no-sandbox", "--disable-gpu",
         "--window-size=1440,900",
@@ -638,7 +638,7 @@ def _():
     断言搬进静音探针。在种 Key 之前跑（d23/d30 需要“无 Key”状态）。"""
     return r"""
     const out = {};
-    out.ready = typeof S === "object" && !!S.api && !localStorage.getItem("sheetx.agent.key.v1");
+    out.ready = typeof S === "object" && !!S.api && !localStorage.getItem("sheetpi.agent.key.v1");
     setMock(() => ({ choices: [{ message: { role: "assistant", content: "语音回复" } }] }));
     const closeAll = async () => {
       if (q(".voice-panel")) await closeVoice();
@@ -755,14 +755,14 @@ def _():
 def _(send, ev):
     """种入假 API Key（keystore 同款 AES-GCM 逻辑）+ 语音偏好（tide/1.2/0.8/呱呱/standard），刷新生效。"""
     ev(vjs(r"""
-      localStorage.setItem("sheetx.ai.prefs.v1", JSON.stringify({
+      localStorage.setItem("sheetpi.ai.prefs.v1", JSON.stringify({
         enabled: true, model: "deepseek-flash", permissionMode: "auto", rememberKey: false, nickname: "探针",
         replyStyle: "concise", language: "auto", showToolCalls: true, contextScope: "selection",
         allowWholeSheet: false, keepHistory: false, autoCompact: false, compactPercent: 65, summaryMaxChars: 3000,
         wakeWord: "呱呱", voiceName: "", voiceRate: 1.2, voicePitch: 0.8, ttsVoice: "tide",
         voiceSensitivity: "standard", maxToolRounds: 30, compactKeep: 10, customInstructions: "", __v: 5
       }));
-      const db = await new Promise((res, rej) => { const r = indexedDB.open("sheetx-secrets", 1);
+      const db = await new Promise((res, rej) => { const r = indexedDB.open("sheetpi-secrets", 1);
         r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("crypto")) r.result.createObjectStore("crypto"); };
         r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
       let ck = await new Promise((res, rej) => { const tx = db.transaction("crypto", "readonly");
@@ -770,7 +770,7 @@ def _(send, ev):
         rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); tx.oncomplete = () => db.close(); });
       if (!ck) {
         ck = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-        const db2 = await new Promise((res, rej) => { const r = indexedDB.open("sheetx-secrets", 1);
+        const db2 = await new Promise((res, rej) => { const r = indexedDB.open("sheetpi-secrets", 1);
           r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
         await new Promise((res, rej) => { const tx = db2.transaction("crypto", "readwrite");
           tx.objectStore("crypto").put(ck, "agent-key"); tx.oncomplete = () => { db2.close(); res(); }; tx.onerror = () => rej(tx.error); });
@@ -778,7 +778,7 @@ def _(send, ev):
       const b64 = (bytes) => { let s = ""; bytes.forEach((b) => { s += String.fromCharCode(b); }); return btoa(s); };
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const buf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, ck, new TextEncoder().encode("sk-voice-probe-fake-000000000000"));
-      localStorage.setItem("sheetx.agent.key.v1", JSON.stringify({ v: 1, iv: b64(iv), data: b64(new Uint8Array(buf)), savedAt: Date.now() }));
+      localStorage.setItem("sheetpi.agent.key.v1", JSON.stringify({ v: 1, iv: b64(iv), data: b64(new Uint8Array(buf)), savedAt: Date.now() }));
       return true;
     """))
     reload_and_wait(send, ev)
@@ -786,7 +786,7 @@ def _(send, ev):
       q('button[aria-label="打开智能侧边栏"]')?.click(); await sleep(400);
       const emptyConnect = !!q(".agent-empty-connect");
       q('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click(); await sleep(300);
-      return { keyPlanted: !!localStorage.getItem("sheetx.agent.key.v1"), emptyConnectGone: !emptyConnect };
+      return { keyPlanted: !!localStorage.getItem("sheetpi.agent.key.v1"), emptyConnectGone: !emptyConnect };
     """))
 
 
@@ -1084,7 +1084,7 @@ def _(send, ev):
       setMock(async () => { sends++; VC.pauseLog.push({ t: Date.now(), mockCall: sends }); return { choices: [{ message: { role: "assistant", content: "已收到唤醒指令。" } }] }; });
       // 应用启动唤醒监听时会让模型列一次“唤醒词可能被识别成哪些写法”，这里让小请求的桩返回一个数组
       VC.flags.chatJson = ["卦卦", "瓜瓜", "刮刮", "挂挂", "卦"];
-      const storedVariants = () => { try { return JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1") || "{}").wakeVariants ?? null; } catch (e) { return null; } };
+      const storedVariants = () => { try { return JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1") || "{}").wakeVariants ?? null; } catch (e) { return null; } };
       const idle = async () => {
         for (let i = 0; i < 45; i++) { const d = q(".voice-dot"); if (d && !d.classList.contains("working") && !d.classList.contains("speaking")) break; await sleep(200); }
         await sleep(1000);     // 播报结束后的恢复有 350ms 延时
@@ -1151,9 +1151,9 @@ def _(send, ev):
       await closeVoice();
       clearMock();
       // 改唤醒词 → 刷新
-      const prefs = JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1") || "{}");
+      const prefs = JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1") || "{}");
       prefs.wakeWord = "哇哇";
-      localStorage.setItem("sheetx.ai.prefs.v1", JSON.stringify(prefs));
+      localStorage.setItem("sheetpi.ai.prefs.v1", JSON.stringify(prefs));
       VC.flags.chatJson = ["娃娃", "蛙蛙"]; saveFlags();
       return out;
     """))
@@ -1164,7 +1164,7 @@ def _(send, ev):
       VC.quiet(); VC.asrQueue.length = 0;
       let sends = 0;
       setMock(async () => { sends++; return { choices: [{ message: { role: "assistant", content: "新唤醒词生效。" } }] }; });
-      const storedVariants = () => { try { return JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1") || "{}").wakeVariants ?? null; } catch (e) { return null; } };
+      const storedVariants = () => { try { return JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1") || "{}").wakeVariants ?? null; } catch (e) { return null; } };
       const idle = async () => {
         for (let i = 0; i < 45; i++) { const d = q(".voice-dot"); if (d && !d.classList.contains("working") && !d.classList.contains("speaking")) break; await sleep(200); }
         await sleep(1000);
@@ -1193,10 +1193,10 @@ def _(send, ev):
         newWordSent: out._cases2.newWord.heard === true && out._cases2.newWord.sent === true,
         newWordHomophoneSent: out._cases2.newWordHomophone.heard === true && out._cases2.newWordHomophone.sent === true,
       };
-      const prefs = JSON.parse(localStorage.getItem("sheetx.ai.prefs.v1") || "{}");
+      const prefs = JSON.parse(localStorage.getItem("sheetpi.ai.prefs.v1") || "{}");
       prefs.wakeWord = "呱呱";
       delete prefs.wakeVariants;
-      localStorage.setItem("sheetx.ai.prefs.v1", JSON.stringify(prefs));
+      localStorage.setItem("sheetpi.ai.prefs.v1", JSON.stringify(prefs));
       VC.flags.chatJson = null; saveFlags();
       clearMock();
       await closeVoice();
@@ -1552,7 +1552,7 @@ def _():
       return { choices: [{ message: { role: "assistant", content: "好的，已记录。" } }] };
     });
     const userTexts = [];   // 记录真的进了 user 消息的（判断不了的话不该出现在这里）
-    const origSend = window.__SHEETX__.agentMock;
+    const origSend = window.__SHEETPI__.agentMock;
     await openVoice(); await sleep(1200);
     toolBtn("实时对话")?.click();
     for (let i = 0; i < 25; i++) { await sleep(200); if (VC.gumLive > 0) break; }
@@ -1599,7 +1599,7 @@ def _():
     out._answered = answered; out._userTexts = userTexts;
     toolBtn("实时对话")?.click(); await sleep(600);
     out.released = VC.gumLive === 0;
-    delete window.__SHEETX__.agentMock;
+    delete window.__SHEETPI__.agentMock;
     await closeVoice();
     return out;
     """
@@ -1822,8 +1822,8 @@ def _(send, ev):
         (SHOT_DIR / f"theme-{name}.png").write_bytes(b64.b64decode(data))
     out = {}
     ev(r"""
-      (() => { const ui = JSON.parse(localStorage.getItem("sheetx.ui") || "{}"); ui.theme = "dark";
-        localStorage.setItem("sheetx.ui", JSON.stringify(ui)); return true; })()
+      (() => { const ui = JSON.parse(localStorage.getItem("sheetpi.ui") || "{}"); ui.theme = "dark";
+        localStorage.setItem("sheetpi.ui", JSON.stringify(ui)); return true; })()
     """)
     reload_and_wait(send, ev)
     out["dark"] = analyze(ev(vjs(r"""
@@ -1831,8 +1831,8 @@ def _(send, ev):
       """ + scan_js)))
     shot("dark")
     ev(r"""
-      (() => { const ui = JSON.parse(localStorage.getItem("sheetx.ui") || "{}"); ui.theme = "light";
-        localStorage.setItem("sheetx.ui", JSON.stringify(ui)); return true; })()
+      (() => { const ui = JSON.parse(localStorage.getItem("sheetpi.ui") || "{}"); ui.theme = "light";
+        localStorage.setItem("sheetpi.ui", JSON.stringify(ui)); return true; })()
     """)
     reload_and_wait(send, ev)
     out["light"] = analyze(ev(vjs(r"""
@@ -2148,7 +2148,7 @@ def _(send, ev):
       // 不用 Chrome 的假麦克风设备（默认是提示音）：换成页面内的合成流，好按需“说话”
       navigator.mediaDevices.getUserMedia = async () => VC.fakeMic();
       await spyListener();
-      window.__SHEETX__.agentMock = async () => ({ choices: [{ message: { role: "assistant", content: "这是真实播报恢复测试的回复，编号" + Date.now() + "。" } }] });
+      window.__SHEETPI__.agentMock = async () => ({ choices: [{ message: { role: "assistant", content: "这是真实播报恢复测试的回复，编号" + Date.now() + "。" } }] });
       for (let i = 0; i < 25; i++) { await sleep(200); if (q(".voice-panel")) break; }
       res.panelOpenedByRealClick = !!q(".voice-panel");
       await sleep(1800);     // 进入播报“我在，请说”
@@ -2194,7 +2194,7 @@ def _(send, ev):
       res.pauseLog = (VC.pauseLog || []).slice(-14).map((e) => e.started ? "启动" : e.stopped != null ? "停止" : (e.p ? "暂停" : "恢复"));
       btnOf("自动对话")?.click(); await sleep(400);
       res.micReleased = VC.gumLive === 0;
-      delete window.__SHEETX__.agentMock;
+      delete window.__SHEETPI__.agentMock;
       return res;
     """))
     # ⑥ 音频上下文没被用户手势解锁时的补救。刷新后不做任何真实点击，用脚本打开面板和唤醒监听：
@@ -2247,7 +2247,7 @@ def _(send, ev):
         return {"skipped": "V14 只在 VOICE_PROBE_REAL=1 下运行"}
     key = real_key()
     if not key:
-        return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（V14 跳过）"}
+        return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETPI_TEST_API_KEY（V14 跳过）"}
     phrase = "给表头换个样式"
     src = RESULTS_DIR / "v14-tts.wav"
     data = src.read_bytes() if src.exists() else tts_phrase(send, ev, key, phrase, "v14-tts.wav")
@@ -2365,44 +2365,44 @@ E2E_DIR = Path(os.environ.get("VOICE_E2E_DIR") or harness.WORK / "voice-e2e")   
 
 
 def real_key():
-    """读 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（不打印）；没有返回 None。"""
+    """读 audit-tools/.work/real-model.env 里的 SHEETPI_TEST_API_KEY（不打印）；没有返回 None。"""
     f = HERE.parent / ".work" / "real-model.env"
     if not f.exists():
-        f = Path("/Users/hz/project/xlsx/sheetx/audit-tools/.work/real-model.env")
+        f = Path("/Users/hz/project/xlsx/sheetpi/audit-tools/.work/real-model.env")
     if not f.exists():
         return None
     for line in f.read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             k, v = line.split("=", 1)
-            if k.strip() == "SHEETX_TEST_API_KEY" and v.strip():
+            if k.strip() == "SHEETPI_TEST_API_KEY" and v.strip():
                 return v.strip().strip('"').strip("'")
     return None
 
 
 PLANT_KEY_JS = r"""
           const key = window.__TMP_KEY__;
-          localStorage.setItem("sheetx.ai.prefs.v1", JSON.stringify({
+          localStorage.setItem("sheetpi.ai.prefs.v1", JSON.stringify({
             enabled: true, model: "deepseek-flash", permissionMode: "auto", rememberKey: false, nickname: "探针",
             replyStyle: "concise", language: "auto", showToolCalls: true, contextScope: "selection",
             allowWholeSheet: false, keepHistory: false, autoCompact: false, compactPercent: 65, summaryMaxChars: 3000,
             wakeWord: "呱呱", voiceName: "", voiceRate: 1.2, voicePitch: 0.8, ttsVoice: "tide",
             voiceSensitivity: "standard", maxToolRounds: 30, compactKeep: 10, customInstructions: "", __v: 5
           }));
-          const db = await new Promise((res, rej) => { const r = indexedDB.open("sheetx-secrets", 1);
+          const db = await new Promise((res, rej) => { const r = indexedDB.open("sheetpi-secrets", 1);
             r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains("crypto")) r.result.createObjectStore("crypto"); };
             r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
           let ck = await new Promise((res, rej) => { const tx = db.transaction("crypto", "readonly");
             const rq = tx.objectStore("crypto").get("agent-key"); rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); tx.oncomplete = () => db.close(); });
           if (!ck) {
             ck = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-            const db2 = await new Promise((res, rej) => { const r = indexedDB.open("sheetx-secrets", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+            const db2 = await new Promise((res, rej) => { const r = indexedDB.open("sheetpi-secrets", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
             await new Promise((res, rej) => { const tx = db2.transaction("crypto", "readwrite");
               tx.objectStore("crypto").put(ck, "agent-key"); tx.oncomplete = () => { db2.close(); res(); }; tx.onerror = () => rej(tx.error); });
           }
           const b64 = (bytes) => { let s = ""; bytes.forEach((b) => { s += String.fromCharCode(b); }); return btoa(s); };
           const iv = crypto.getRandomValues(new Uint8Array(12));
           const buf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, ck, new TextEncoder().encode(key));
-          localStorage.setItem("sheetx.agent.key.v1", JSON.stringify({ v: 1, iv: b64(iv), data: b64(new Uint8Array(buf)), savedAt: Date.now() }));
+          localStorage.setItem("sheetpi.agent.key.v1", JSON.stringify({ v: 1, iv: b64(iv), data: b64(new Uint8Array(buf)), savedAt: Date.now() }));
           return true;
 """
 
@@ -2504,7 +2504,7 @@ def run_live(wav_path, prefix, key, body):
 LIVE_BODY = r"""
     const out = {};
     const sent = [];
-    window.__SHEETX__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
+    window.__SHEETPI__.agentMock = async (o) => { const last = (o.messages || []).filter((m) => m.role === "user").pop();
       sent.push(String(last?.content ?? "").split("\n\n")[0].trim());
       return { choices: [{ message: { role: "assistant", content: "" } }] }; };
     // 回复留空。注意：应用会把空回复显示成“（无文字回复）”，语音模式下照样念出来（多 1 次合成调用）。
@@ -2545,7 +2545,7 @@ LIVE_BODY = r"""
     out.micReleased = VC.gumLive === 0;
     out.srCreated = VC.srCreated;       // 应用构造浏览器识别接口的次数，应为 0
     out.ttsCalls = VC.tts;
-    delete window.__SHEETX__.agentMock;
+    delete window.__SHEETPI__.agentMock;
     if (q(".voice-panel")) await closeVoice();
     return out;
 """
@@ -2559,7 +2559,7 @@ def _live_entry(name, phrase, entry, min_seconds, tts_name, reuse_v14=False, lea
             return {"skipped": f"{name} 只在 VOICE_PROBE_REAL=1 下运行"}
         key = real_key()
         if not key:
-            return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（跳过）"}
+            return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETPI_TEST_API_KEY（跳过）"}
         # 三句话的音频合成一次就存进证据目录，之后复用（每次运行不再花合成调用）；缺了才重新合成
         src = RESULTS_DIR / ("v14-tts.wav" if reuse_v14 else tts_name)
         data = src.read_bytes() if src.exists() else tts_phrase(send, ev, key, phrase, tts_name)
@@ -2593,7 +2593,7 @@ def _(send, ev):
         return {"skipped": "只在 VOICE_PROBE_REAL=1 下运行"}
     key = real_key()
     if not key:
-        return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETX_TEST_API_KEY（跳过）"}
+        return {"error": "缺少 audit-tools/.work/real-model.env 里的 SHEETPI_TEST_API_KEY（跳过）"}
     phrases = ["描述统计当前表", "给表头换个颜色"]
     wavs = []
     for i, phrase in enumerate(phrases):
@@ -2656,7 +2656,7 @@ def _(send, ev):
     out.micReleased = VC.gumLive === 0;
     out.srCreated = VC.srCreated;       // 应用构造浏览器识别接口的次数，应为 0
     out.ttsCalls = VC.tts;
-    delete window.__SHEETX__.agentMock;
+    delete window.__SHEETPI__.agentMock;
     if (q(".voice-panel")) await closeVoice();
     return out;
 """.replace("__MIN_SECONDS__", "1.2")

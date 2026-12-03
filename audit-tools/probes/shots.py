@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """UI 走查截图（静音；不打开语音助手面板）。
 
-运行（sheetx 目录下，dev server 已启动）：
+运行（sheetpi 目录下，dev server 已启动）：
     .venv/bin/python3 audit-tools/probes/shots.py
 输出：audit-tools/.work/shots/*.png
 
@@ -17,7 +17,7 @@ SHOTS = WORK / "shots"
 SHOTS.mkdir(parents=True, exist_ok=True)
 
 SAMPLE = r"""(async () => {
-  const S = window.__SHEETX__; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const S = window.__SHEETPI__; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const N = (v, s) => ({ v, t: 2, ...(s ? { s } : {}) }), T = (v, s) => ({ v, t: 1, ...(s ? { s } : {}) });
   const cats = ['华东', '华南', '华北', '西南', '华中'];
   const rows = [
@@ -79,10 +79,10 @@ def main():
         ev("[...document.querySelectorAll('.settings-tab')].find(b => b.textContent === '智能')?.click(); true"); time.sleep(0.6); shot("06_settings_ai")
         ev("[...document.querySelectorAll('.settings-tab')].find(b => b.textContent === '通用')?.click(); true"); time.sleep(0.4); shot("07_settings_general")
         click("document.querySelector('.settings-close')"); time.sleep(0.4)
-        ev("(()=>{const s=window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0,0,8,4)); return true;})()"); time.sleep(0.4)
+        ev("(()=>{const s=window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0,0,8,4)); return true;})()"); time.sleep(0.4)
         ev("[...document.querySelectorAll('button')].find(b => b.title.startsWith('插入图表'))?.click(); true"); time.sleep(0.9); shot("08_chart_modal")
         click("document.querySelector('.chart-modal')?.closest('.modal-mask')"); time.sleep(0.4)
-        ev("(()=>{const s=window.__SHEETX__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0,0,8,4)); return true;})()"); time.sleep(0.4)
+        ev("(()=>{const s=window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet(); s.setActiveRange(s.getRange(0,0,8,4)); return true;})()"); time.sleep(0.4)
         ev("[...document.querySelectorAll('button')].find(b => b.title.startsWith('汇总表'))?.click(); true"); time.sleep(0.8); shot("09_summary_modal")
         click("document.querySelector('.summary-modal')?.closest('.modal-mask')"); time.sleep(0.4)
         click("document.querySelector('.help-btn')"); time.sleep(0.7); shot("10_help")
@@ -93,10 +93,10 @@ def main():
         metrics_min = ev(METRICS)
         sess.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False}); time.sleep(0.6)
         # 多标签
-        ev(r"""(async () => { const S = window.__SHEETX__; for (const n of ['2026年1月财务报表汇总.xlsx','客户回款跟踪表-最终版.xlsx','库存盘点表.xlsx','预算执行情况分析.xlsx']) { const id = 'x' + Math.random().toString(36).slice(2,7); await S.loadSnapshot({ id, name: id, sheetOrder: [id], styles: {}, sheets: { [id]: { id, name: 'Sheet1', rowCount: 100, columnCount: 20, cellData: { 0: { 0: { v: n, t: 1 } } }, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } } } }, n, null); await new Promise(r => setTimeout(r, 500)); } return true; })()""")
+        ev(r"""(async () => { const S = window.__SHEETPI__; for (const n of ['2026年1月财务报表汇总.xlsx','客户回款跟踪表-最终版.xlsx','库存盘点表.xlsx','预算执行情况分析.xlsx']) { const id = 'x' + Math.random().toString(36).slice(2,7); await S.loadSnapshot({ id, name: id, sheetOrder: [id], styles: {}, sheets: { [id]: { id, name: 'Sheet1', rowCount: 100, columnCount: 20, cellData: { 0: { 0: { v: n, t: 1 } } }, freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 } } } }, n, null); await new Promise(r => setTimeout(r, 500)); } return true; })()""")
         time.sleep(0.8); shot("14_many_tabs")
         # 深色 / 春季（必须通过设置界面切换：直接改 localStorage 不会实时生效）；先切回样例文档
-        ev("(async () => { const S = window.__SHEETX__; const d = S.docs().find(x => x.name === '区域销售月报.xlsx'); if (d) await S.switchDoc(d.key); return true; })()")
+        ev("(async () => { const S = window.__SHEETPI__; const d = S.docs().find(x => x.name === '区域销售月报.xlsx'); if (d) await S.switchDoc(d.key); return true; })()")
         time.sleep(1.0)
         theme('深色'); shot("22_dark_main")
         click("document.querySelector('button[aria-label=\"打开智能侧边栏\"]')"); time.sleep(0.9); shot("23_dark_sidebar")

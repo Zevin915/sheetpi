@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """拆分冒烟探针（refactor/app-split 第三轮：App.tsx 拆出 10 个弹窗/面板组件 + ui/Popover）。
 
-静音 harness；针对 SHEETX_URL（默认 http://localhost:5188/；在别的工作副本里跑要显式传）。逐个打开被搬走的弹窗 /
+静音 harness；针对 SHEETPI_URL（默认 http://localhost:5188/；在别的工作副本里跑要显式传）。逐个打开被搬走的弹窗 /
 面板 / 弹出层，确认最外层元素存在、类名与搬之前一致；并验证主界面三块（顶栏、格式栏、
 表格区）的尺寸在开弹窗前后一致（弹窗都是 fixed 覆盖层，不应影响布局）：
   1. 主界面关键尺寸基线（.titlebar / .formatbar / #univer-container）；
@@ -24,12 +24,12 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import dispose, js, launch_chrome  # noqa: E402
 
-URL = os.environ.get("SHEETX_URL", "http://localhost:5188/")
+URL = os.environ.get("SHEETPI_URL", "http://localhost:5188/")
 OUT = Path(__file__).resolve().parent.parent / ".work" / "out" / "split3_smoke"
 
 
 def wait_ready(sess, timeout_s=30):
-    expr = "typeof window.__SHEETX__==='object' && !!window.__SHEETX__.api && typeof window.__SHEETX__.runTask==='function'"
+    expr = "typeof window.__SHEETPI__==='object' && !!window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask==='function'"
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         try:

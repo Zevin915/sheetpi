@@ -2,10 +2,10 @@
 """AI 伴随 · 协调者的独立审核探针（2026-11-25）。
 
 按契约写、不看实现：只认 .companion-strip / .companion-chip / .companion-mute / .companion-close
-和 dev 钩子 __SHEETX__.companion（state / cellAt / probe / cooldown / focus / reset）。
+和 dev 钩子 __SHEETPI__.companion（state / cellAt / probe / cooldown / focus / reset）。
 全部用真实的鼠标事件（CDP Input.dispatchMouseEvent）；合成的 dispatchEvent 不经过 elementFromPoint，测不了悬停。
 单元格的“标准答案”取自 Univer 自己的渲染骨架（getRowHeight / getColWidth + 主视口滚动量），不经过被测代码。
-模型一律用假模型 __SHEETX__.agentMock，并在里面数请求次数、留消息原文。
+模型一律用假模型 __SHEETPI__.agentMock，并在里面数请求次数、留消息原文。
 
 静音：经 harness.launch_chrome 启动；不打开语音面板。
 用法：.venv/bin/python3 audit-tools/probes/companion_review.py [步骤名...]
@@ -43,7 +43,7 @@ window.__rv = {
   chip(label) { const b = [...document.querySelectorAll('.companion-strip .companion-chip')].find((e) => e.textContent.trim() === label); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; },
   ctl(sel, dx = 0, dy = 0) { const b = document.querySelector(sel); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2 + dx, y: r.top + r.height / 2 + dy, l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; },
   mock(how) {
-    window.__SHEETX__.agentMock = async (req) => {
+    window.__SHEETPI__.agentMock = async (req) => {
       window.__rv.reqs.push(req);
       if (how === 'hang') return new Promise((res) => { window.__rv._resolve = res; });
       return { choices: [{ message: { role: 'assistant', content: '（假模型）好的' } }] };
@@ -70,7 +70,7 @@ window.__rv = {
   },
   async univer() {
     if (window.__rv._u) return window.__rv._u;
-    const api = window.__SHEETX__.api;
+    const api = window.__SHEETPI__.api;
     let IRenderManagerService, SheetSkeletonManagerService;
     try {
       IRenderManagerService = (await window.__rv.mod(/@univerjs_engine-render\.js/)).IRenderManagerService;
@@ -89,7 +89,7 @@ window.__rv = {
     // 不用骨架的 getDistanceFromTopLeft（带冻结偏移，不是纯表格坐标）：按累计行高/列宽自己算。
     // 骨架的累计数组是“表内像素”，屏幕上要乘缩放；冻结区里的行列紧贴标题条，主区从冻结区右下方开始
     const { render, token } = await window.__rv.univer();
-    const sheet = window.__SHEETX__.api.getActiveWorkbook().getActiveSheet();
+    const sheet = window.__SHEETPI__.api.getActiveWorkbook().getActiveSheet();
     const sk = render.with(token).getCurrentSkeleton();
     const vp = render.scene.getViewport('viewMain');
     const cv = [...document.querySelectorAll('#univer-container canvas')].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 2).sort((a, b) => b.width * b.height - a.width * a.height)[0];
@@ -112,7 +112,7 @@ window.__rv = {
   async blank() {
     for (const [rr, cc] of [[20, 1], [22, 3], [25, 2], [18, 0], [26, 5], [17, 12]]) {
       const p = await window.__rv.truth(rr, cc);
-      if (window.__rv.inView(p) && !(await window.__SHEETX__.companion.probe(p.x, p.y))) return p;
+      if (window.__rv.inView(p) && !(await window.__SHEETPI__.companion.probe(p.x, p.y))) return p;
     }
     return null;
   },
@@ -128,7 +128,7 @@ window.__rv = {
       // 单元格里取三个点：中心 + 两个内部的随机点
       for (const [dx, dy] of [[0, 0], [(rnd() - 0.5) * p.w * 0.7, (rnd() - 0.5) * p.h * 0.7], [(rnd() - 0.5) * p.w * 0.8, (rnd() - 0.5) * p.h * 0.8]]) {
         out.n++;
-        const got = window.__SHEETX__.companion.cellAt(p.x + dx, p.y + dy);
+        const got = window.__SHEETPI__.companion.cellAt(p.x + dx, p.y + dy);
         if (!got || got.row !== row || got.col !== col) out.bad.push({ want: [row, col], got, x: Math.round(p.x + dx), y: Math.round(p.y + dy) });
       }
     }
@@ -222,7 +222,7 @@ class Rig:
             deadline = time.time() + 70
             while time.time() < deadline:
                 try:
-                    if self.ev("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api"):
+                    if self.ev("typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api"):
                         time.sleep(1.5)
                         return True
                 except Exception:
@@ -236,7 +236,7 @@ class Rig:
             sess.ws.settimeout(old)
 
     def reset(self):
-        self.j("window.__SHEETX__.companion.reset(); true")
+        self.j("window.__SHEETPI__.companion.reset(); true")
 
     def shot(self, name):
         import base64
@@ -289,7 +289,7 @@ def s_prepare(r):
         return orig.call(this, fn, delay, ...rest); };
       return true; })()""")
     r.j("window.__rv.mock('ok'); true")
-    prefs = r.j("JSON.parse(localStorage.getItem('sheetx.ai.prefs.v1') || '{}').companion ?? null")
+    prefs = r.j("JSON.parse(localStorage.getItem('sheetpi.ai.prefs.v1') || '{}').companion ?? null")
     r.check("全新环境：AI 伴随用的是默认值（停留 2 秒、六个对象全开、告诉 AI）",
             prefs == {"trigger": "2s", "objects": {"chart": True, "image": True, "page": True, "range": True, "header": True, "button": True}, "tellAi": True}, prefs)
     box = r.j(r"""(async () => {
@@ -305,7 +305,7 @@ def s_prepare(r):
     })()""")
     r.check("样例文档已加载、图表已创建", box is not None, box)
     r.check("图表在窗口内，且打开侧栏后也不会被侧栏盖住", box and box["l"] > 0 and box["r"] < box["vw"] - 400 and box["b"] < box["vh"], box)
-    r.check("调试钩子 __SHEETX__.companion 存在", r.j("typeof window.__SHEETX__.companion?.state === 'function' && typeof window.__SHEETX__.companion?.cellAt === 'function'"))
+    r.check("调试钩子 __SHEETPI__.companion 存在", r.j("typeof window.__SHEETPI__.companion?.state === 'function' && typeof window.__SHEETPI__.companion?.cellAt === 'function'"))
     r.check("默认设置下初始没有浮条", r.strip() is None)
     r.j("window.__rv.t300 = 0; true")
     time.sleep(1.6)
@@ -329,12 +329,12 @@ def s_chart(r):
     r.mv(blank["x"], blank["y"])
     time.sleep(0.45)
     r.check("鼠标移开：浮条消失", r.strip() is None, r.strip())
-    keys = r.j("JSON.stringify(window.__SHEETX__.companion.cooldown())")
+    keys = r.j("JSON.stringify(window.__SHEETPI__.companion.cooldown())")
     r.check("显示过的图表进入了冷却", any(k.startswith("chart:") for k in json.loads(keys)), keys)
     r.park(p)
     time.sleep(3.3)
     r.check("冷却期内同一张图表不再出现", r.strip() is None, r.strip())
-    r.check("冷却期内环境里仍记得停留位置（指针离开后保留）", "销售趋势" in (r.j("window.__SHEETX__.companion.focus()") or ""), r.j("window.__SHEETX__.companion.focus()"))
+    r.check("冷却期内环境里仍记得停留位置（指针离开后保留）", "销售趋势" in (r.j("window.__SHEETPI__.companion.focus()") or ""), r.j("window.__SHEETPI__.companion.focus()"))
 
 
 @step("指针移到浮条上")
@@ -426,7 +426,7 @@ def s_mute(r):
     r.park(p)
     time.sleep(3.3)
     r.check("“不再提示”之后，同一张图表不再出现", r.strip() is None, r.strip())
-    keys = json.loads(r.j("JSON.stringify(window.__SHEETX__.companion.cooldown())"))
+    keys = json.loads(r.j("JSON.stringify(window.__SHEETPI__.companion.cooldown())"))
     r.check("静音记录在钩子里可查", any(k.startswith("chart:") for k in keys), keys)
     r.reset()
     r.park(p)
@@ -447,7 +447,7 @@ def s_range(r):
     s = r.strip()
     r.check("停在数据单元格上：识别为数据区域", bool(s) and s["kind"] == "range", s)
     r.check("数据区域的四个建议文案正确", bool(s) and s["chips"] == ["总结这块数据", "生成图表", "查找异常", "加入对话"], s and s["chips"])
-    t = r.j(f"window.__SHEETX__.companion.probe({p['x']}, {p['y']})")
+    t = r.j(f"window.__SHEETPI__.companion.probe({p['x']}, {p['y']})")
     r.check("数据块推断为 A1:D13", t and t["label"] == "Sheet1!A1:D13", t)
     r.shot("数据区域_浅色")
     r.j("window.__rv.reqReset(); true")
@@ -533,7 +533,7 @@ def s_calib(r):
         out = r.j("(async () => window.__rv.calib(30))()")
         r.check(f"冻结之后：{out['n']} 个点全部命中（含冻结区内的点）", out["n"] >= 60 and not out["bad"], {k: out[k] for k in ("n", "bad", "err") if k in out})
         # 冻结区内的点单独看
-        out2 = r.j("(async () => { const pts = []; for (let rr = 0; rr < 3; rr++) for (let c = 0; c < 2; c++) { const p = await window.__rv.truth(rr, c); const got = S.api && window.__SHEETX__.companion.cellAt(p.x, p.y); pts.push({ want: [rr, c], got }); } return pts; })()")
+        out2 = r.j("(async () => { const pts = []; for (let rr = 0; rr < 3; rr++) for (let c = 0; c < 2; c++) { const p = await window.__rv.truth(rr, c); const got = S.api && window.__SHEETPI__.companion.cellAt(p.x, p.y); pts.push({ want: [rr, c], got }); } return pts; })()")
         r.check("冻结区内的 6 个单元格都命中", all(p["got"] and p["got"]["row"] == p["want"][0] and p["got"]["col"] == p["want"][1] for p in out2), out2)
     # 缩放不是 100% 时（底栏的缩放滑块）：先用量具自检确认标准答案在缩放下也可信，再比命中结果
     for pct, ratio in ((150, 1.5), (75, 0.75)):
@@ -751,7 +751,7 @@ def s_settings(r):
     r.close_settings()
 
     def stored():
-        return r.j("JSON.parse(localStorage.getItem('sheetx.ai.prefs.v1') || '{}').companion ?? null")
+        return r.j("JSON.parse(localStorage.getItem('sheetpi.ai.prefs.v1') || '{}').companion ?? null")
 
     if set_("seg", "关"):
         r.reset()
@@ -795,7 +795,7 @@ def s_settings(r):
                 time.sleep(1.6)
                 txt = r.j("window.__rv.lastUser()")
                 r.check("关掉“把停留位置告诉 AI”：环境里不再有停留位置，但点出来的引用还在", "鼠标最近停留=" not in txt and "@销售趋势" in txt, txt[-300:])
-                gc = r.j("(async () => JSON.stringify(await window.__SHEETX__.agentRun('get_context', {})))()")
+                gc = r.j("(async () => JSON.stringify(await window.__SHEETPI__.agentRun('get_context', {})))()")
                 r.check("get_context 里也没有停留位置", "鼠标最近停留" not in gc and '"focus":null' in gc.replace(" ", ""), gc[:300])
             else:
                 r.check("（前置）浮条出现", False, r.strip())
@@ -851,7 +851,7 @@ def s_persist(r):
     r.j("window.__rv.reqReset(); true")
     r.check("页面刷新完成", r.reload())
     r.j(HELPERS)
-    c = r.j("JSON.parse(localStorage.getItem('sheetx.ai.prefs.v1') || '{}').companion ?? null")
+    c = r.j("JSON.parse(localStorage.getItem('sheetpi.ai.prefs.v1') || '{}').companion ?? null")
     r.check("刷新后设置还在（停留 2 秒、图表开、告诉 AI 开）", c and c.get("trigger") == "2s" and c.get("objects", {}).get("chart") is True and c.get("tellAi") is True, c)
 
 

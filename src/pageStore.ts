@@ -5,7 +5,7 @@
  *  内存文档（没有 ref / 身份）只按 key 存，不会按身份认领，因此同名的新文档不会串页面。 */
 import type { PageDoc } from "./pages";
 
-const DB_NAME = "sheetx-pages";
+const DB_NAME = "sheetpi-pages";
 const STORE = "pages";
 const IDENTITY_STORE = "pagesByIdentity";
 
@@ -79,7 +79,7 @@ export async function loadPagesForIdentity(identity: string): Promise<PageDoc[]>
   }
 }
 
-/** 文件在 SheetX 里保存后内容/大小变了：旧身份索引要清掉，避免留下过期页面 */
+/** 文件在 SheetPi 里保存后内容/大小变了：旧身份索引要清掉，避免留下过期页面 */
 export async function deletePagesByIdentity(identity: string): Promise<void> {
   if (!identity) return;
   try {

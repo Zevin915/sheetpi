@@ -7,7 +7,7 @@
 - 只用 audit-tools/probes/harness.py 起浏览器（静音）。绝不打开语音面板。
 - 悬停一律 CDP Input.dispatchMouseEvent 发真实鼠标移动（合成的 dispatchEvent 不经过
   elementFromPoint，测不了悬停）。
-- 假模型：window.__SHEETX__.agentMock = async () => ({choices:[{message:{...}}]})，并在里面数请求。
+- 假模型：window.__SHEETPI__.agentMock = async () => ({choices:[{message:{...}}]})，并在里面数请求。
 - 探针体必须 return。
 
 用法：
@@ -89,7 +89,7 @@ def reload(send, ev, timeout=40):
     while time.time() < deadline:
         time.sleep(0.5)
         try:
-            ok = ev("typeof window.__SHEETX__==='object' && !!window.__SHEETX__.api && typeof window.__SHEETX__.runTask==='function' && !!document.querySelector('#univer-container canvas')")
+            ok = ev("typeof window.__SHEETPI__==='object' && !!window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask==='function' && !!document.querySelector('#univer-container canvas')")
             if ok:
                 time.sleep(1.2)
                 if not stubbed:
@@ -107,9 +107,9 @@ def reload(send, ev, timeout=40):
 def set_prefs(trigger, tell_ai=True):
     return js(f"""
 (() => {{
-  const raw = JSON.parse(localStorage.getItem('sheetx.ai.prefs.v1') || '{{}}');
+  const raw = JSON.parse(localStorage.getItem('sheetpi.ai.prefs.v1') || '{{}}');
   raw.companion = {{ trigger: {json.dumps(trigger)}, objects: {{ chart: true, image: true, page: true, range: true, header: true, button: true }}, tellAi: {str(bool(tell_ai)).lower()} }};
-  localStorage.setItem('sheetx.ai.prefs.v1', JSON.stringify(raw));
+  localStorage.setItem('sheetpi.ai.prefs.v1', JSON.stringify(raw));
   return true;
 }})()
 """)
@@ -157,7 +157,7 @@ const stripState = () => {
 };
 const armMock = (hangMs = 40) => {
   window.__requests = [];
-  window.__SHEETX__.agentMock = async (req) => {
+  window.__SHEETPI__.agentMock = async (req) => {
     window.__requests.push({ at: Date.now(), messages: JSON.parse(JSON.stringify(req.messages || [])) });
     await new Promise((r) => setTimeout(r, hangMs));
     return { choices: [{ message: { role: 'assistant', content: '好的，已收到。' } }] };

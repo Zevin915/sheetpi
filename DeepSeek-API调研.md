@@ -1,3 +1,5 @@
+> **2026-12-03 起项目改名为 SheetPi**（原 SheetX）。本文是历史记录，正文里的 SheetX 指的就是现在的 SheetPi；代码内部标识（`__SHEETX__`、`com.hz.sheetx`、`sheetx.*` 存储键等）没有改，原因见 README「改名说明」。
+
 # DeepSeek API 调研项目（2026-11-18）
 
 > 独立调研项目，不属于已实现功能。目标是为 SheetX 的 AI 助手/语音/截图/操作能力做技术、安全、缓存与成本验证。

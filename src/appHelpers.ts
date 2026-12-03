@@ -132,19 +132,19 @@ export function formulaRefHasFormat(formulaText: string, currentSheet: any, wb: 
 }
 
 /** 把一段连续的下发操作合并成一步撤销（Univer 撤销分组）；不支持时照常执行 */
-export function beginSheetxUndoGroup(): { dispose: () => void } {
+export function beginSheetpiUndoGroup(): { dispose: () => void } {
   try {
     const unitId = String(((getAPI() as any)?.getActiveWorkbook?.()?.getId?.()) ?? "");
     const svc = (getAPI() as any)?._injector?.get?.(IUndoRedoService);
     if (unitId && svc?.beginUndoRedoGroup) {
-      return svc.beginUndoRedoGroup(unitId, `sheetx-op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, "append");
+      return svc.beginUndoRedoGroup(unitId, `sheetpi-op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, "append");
     }
   } catch { /* ignore */ }
   return { dispose: () => { /* noop */ } };
 }
 
 export function runUndoGrouped<T>(fn: () => T): T {
-  const token = beginSheetxUndoGroup();
+  const token = beginSheetpiUndoGroup();
   try {
     return fn();
   } finally {
@@ -153,7 +153,7 @@ export function runUndoGrouped<T>(fn: () => T): T {
 }
 
 export async function runUndoGroupedAsync<T>(fn: () => Promise<T>): Promise<T> {
-  const token = beginSheetxUndoGroup();
+  const token = beginSheetpiUndoGroup();
   try {
     return await fn();
   } finally {
@@ -345,7 +345,7 @@ export const ALL_ON: Record<string, boolean> = Object.fromEntries(
 
 export function loadFeatures(): Record<string, boolean> {
   try {
-    return { ...ALL_ON, ...JSON.parse(localStorage.getItem("sheetx.features") ?? "{}") };
+    return { ...ALL_ON, ...JSON.parse(localStorage.getItem("sheetpi.features") ?? "{}") };
   } catch {
     return { ...ALL_ON };
   }
@@ -416,7 +416,7 @@ export const DUP_KEY_SEP = "\u0001";
 
 /** 文件内容指纹：文件名/大小相同但内容不同的两个文件要区分开。
  *  只按“非空单元格的值”做稳定采样（忽略行列数、样式、__stats 等 xlsx 往返会变化的字段），
- *  这样“在 SheetX 里保存后重新打开”仍能认出是同一份文件。 */
+ *  这样“在 SheetPi 里保存后重新打开”仍能认出是同一份文件。 */
 export function snapshotFingerprint(snap: any): string {
   let h = 0x811c9dc5;
   const push = (s: string) => { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } };

@@ -300,16 +300,16 @@ function runnerSrc() { return src("../src/features/taskRunner.ts"); }
 
 /**
  * 图表 / 图片图层跟随滚动和缩放（2026-11-27 正式构建缺陷）：repaint 的读取函数在没传 api 时退回
- * window.__SHEETX__ 调试钩子，而正式包没有它——两个图层必须显式传 api（getAPI() 包一层不抛错的 safeAPI）。
+ * window.__SHEETPI__ 调试钩子，而正式包没有它——两个图层必须显式传 api（getAPI() 包一层不抛错的 safeAPI）。
  */
 function testOverlayFollowSource() {
   for (const [label, s] of [["图表图层", src("../src/ChartOverlay.tsx")], ["图片图层", src("../src/ImageOverlay.tsx")]] as const) {
-    assert(!s.includes("getSheetZoom()") && !s.includes("getViewportScroll()"), `${label}：不允许不带 api 调 getSheetZoom / getViewportScroll（正式包没有 __SHEETX__ 调试钩子，会永远读到 null / 1）`);
+    assert(!s.includes("getSheetZoom()") && !s.includes("getViewportScroll()"), `${label}：不允许不带 api 调 getSheetZoom / getViewportScroll（正式包没有 __SHEETPI__ 调试钩子，会永远读到 null / 1）`);
     assert(s.includes("getSheetZoom(safeAPI())") && s.includes("getSheetZoom(a)") && s.includes("getViewportScroll(a)"), `${label}：初始缩放和每帧的滚动 / 缩放读取都显式传 api`);
     assert(s.includes("function safeAPI()") && s.includes("try { return getAPI() as any; } catch { return null; }"), `${label}：safeAPI 包住 getAPI，引擎未初始化时返回 null，不在渲染期抛错`);
   }
   // repaint 的读取函数保留调试钩子退路（开发工具用）；App / toolRunner 的调用点本来就显式传 getAPI()
-  assert(src("../src/repaint.ts").includes("api ?? (window as any).__SHEETX__?.api"), "repaint：保留调试钩子退路给开发工具");
+  assert(src("../src/repaint.ts").includes("api ?? (window as any).__SHEETPI__?.api"), "repaint：保留调试钩子退路给开发工具");
 }
 
 /**
@@ -324,7 +324,7 @@ function testKeyStoreSource() {
   assert(count("idbGet<CryptoKey>(KEY_ID)") === 1 && count("generateKey(") === 1, "Key 保存：读持久化 CryptoKey、生成 CryptoKey 的代码各只剩一处，都在网页分支里");
   const load = ks.slice(ks.indexOf("export async function loadApiKey"), ks.indexOf("export async function clearApiKey"));
   assert(load.includes("await dropKeychainArchive()") && load.includes("const ck = await getCryptoKey();") && !load.includes("idbGet<CryptoKey>"), "Key 保存：读取时先丢掉旧的钥匙串版存档，再从同一个入口取密钥（探针曾抓到这里直接读了 CryptoKey 记录）");
-  assert(ks.includes('const LS_KEY_LOCAL = "sheetx.agent.key.v2"') && ks.includes('const SECRET_ID = "agent-key-secret"') && ks.includes("crypto.subtle.importKey(\"raw\", fromB64(b64)"), "Key 保存：桌面版的密钥是存在应用数据里的随机字节，用时才在内存里导入");
+  assert(ks.includes('const LS_KEY_LOCAL = "sheetpi.agent.key.v2"') && ks.includes('const SECRET_ID = "agent-key-secret"') && ks.includes("crypto.subtle.importKey(\"raw\", fromB64(b64)"), "Key 保存：桌面版的密钥是存在应用数据里的随机字节，用时才在内存里导入");
   assert(ks.includes("await idbDelete(KEY_ID);") && ks.includes("await idbDelete(SECRET_ID);") && ks.includes("localStorage.removeItem(LS_KEY_LOCAL)"), "Key 保存：清除时两种存档都删干净");
   assert(src("../src/AiSettings.tsx").includes("不经过系统钥匙串") && src("../src/help.ts").includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
 }

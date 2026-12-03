@@ -40,7 +40,7 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
       [...(footer?.querySelectorAll('span') ?? [])].forEach((sp) => {
         if (sp.children.length === 0 && /^求和[:：]/.test(sp.textContent.trim())) {
           sp.style.display = 'none';
-          sp.setAttribute('data-sheetx-sum', '1');
+          sp.setAttribute('data-sheetpi-sum', '1');
         }
       });
     };
@@ -51,9 +51,9 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
     return () => {
       window.clearInterval(t);
       mo.disconnect();
-      [...(document.querySelectorAll('.univer-container footer span[data-sheetx-sum="1"]'))].forEach((sp) => {
+      [...(document.querySelectorAll('.univer-container footer span[data-sheetpi-sum="1"]'))].forEach((sp) => {
         (sp as HTMLElement).style.display = '';
-        sp.removeAttribute('data-sheetx-sum');
+        sp.removeAttribute('data-sheetpi-sum');
       });
     };
   }, [host, info, hostKind]);

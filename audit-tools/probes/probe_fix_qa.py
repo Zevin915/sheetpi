@@ -2,7 +2,7 @@
 """修复轮验收探针 · QA 复核发现的问题（QA 第一轮的 4 个问题、真实模型测试时发现的“连续建图不重叠”、
 QA 第二轮、第三轮发现的 3 个“多弹确认”）。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不出声）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不出声）：
     .venv/bin/python3 audit-tools/probe_fix_qa.py            # 全部 11 个
     .venv/bin/python3 audit-tools/probes/probe_fix_qa.py Fix1_session_partial_save   # 只跑指定探针
 
@@ -49,7 +49,7 @@ def fixture_b64():
 # 在 IndexedDB 里直接看页面身份索引：每条身份对应哪些页面
 IDENTITY_ROWS = r"""
 const identityRows = async () => {
-  const db = await new Promise((res, rej) => { const q = indexedDB.open('sheetx-pages'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  const db = await new Promise((res, rej) => { const q = indexedDB.open('sheetpi-pages'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
   try {
     return await new Promise((res, rej) => {
       const q = db.transaction('pagesByIdentity', 'readonly').objectStore('pagesByIdentity').getAll();
@@ -114,7 +114,7 @@ return {
 @probe("Fix2_pages_survive_save_reopen")
 def _(send, ev):
     return ev(r"""(async () => { const __FIXTURE_B64__ = %s; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const S = window.__SHEETX__, api = S.api;
+const S = window.__SHEETPI__, api = S.api;
 %s
 %s
 try {
@@ -298,7 +298,7 @@ return {
 @probe("Fix7_pages_survive_save_as")
 def _(send, ev):
     return ev(r"""(async () => { const __FIXTURE_B64__ = %s; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const S = window.__SHEETX__;
+const S = window.__SHEETPI__;
 %s
 %s
 try {
@@ -363,7 +363,7 @@ return {
 @probe("Fix8_pages_follow_moved_path_doc")
 def _(send, ev):
     return ev(r"""(async () => { const __FIXTURE_B64__ = %s; const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const S = window.__SHEETX__;
+const S = window.__SHEETPI__;
 try {
 const conv = await import('/src/convert.ts');
 // 桌面端（按路径打开）：同一个文件换了目录，路径变了、标签 key 也变了，页面要按“文件身份”找回。
@@ -463,7 +463,7 @@ def _wait_ready(ev, timeout=40):
     while time.time() < deadline:
         time.sleep(0.6)
         try:
-            if ev("!!(window.__SHEETX__ && window.__SHEETX__.api && typeof window.__SHEETX__.runTask === 'function')"):
+            if ev("!!(window.__SHEETPI__ && window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask === 'function')"):
                 return True
         except Exception:
             pass
@@ -499,7 +499,7 @@ return { session: (sess?.docs ?? []).map((d) => ({ name: d.name, dirty: !!d.dirt
     for _ in range(30):
         time.sleep(0.6)
         try:
-            cur = ev("JSON.stringify(window.__SHEETX__.docs().map((d) => d.name))")
+            cur = ev("JSON.stringify(window.__SHEETPI__.docs().map((d) => d.name))")
         except Exception:
             continue
         if cur and cur == last and "RefreshPages2.xlsx" in cur:

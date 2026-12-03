@@ -47,7 +47,7 @@
 
 这比“把 8M 格塞进 Univer”高一个维度：**Univer 只是视口渲染器，数据由 sidecar 按窗口提供。**
 
-## 4. SheetX 应该怎么做
+## 4. SheetPi 应该怎么做
 
 ### Phase A：大文件稀疏窗口（已落地 MVP）
 
@@ -88,7 +88,7 @@ Tauri 文件
 - 或 Rust/WASM sidecar；
 - 不做全量 Univer 快照。
 
-## 4.5 SheetX 的规模边界（统一定义）
+## 4.5 SheetPi 的规模边界（统一定义）
 
 以 **单元格数（行 × 列）** 判定，不看文件 MB 数：
 
@@ -134,7 +134,7 @@ Tauri 文件
 
 ## 6. 结论
 
-- 8M 格不适合进入 Univer 的完整数据模型；这不是 SheetX 参数问题。
+- 8M 格不适合进入 Univer 的完整数据模型；这不是 SheetPi 参数问题。
 - 不要再尝试“全量加载 + 更多优化”；方向应是 **Univer 视口 + Rust 稀疏 sidecar**。
 - 最接近的成熟参考是 genoffice 的 256-row chunk/visible-range 架构。
 - 下一步应实现 Phase A 只读稀疏窗口，先让这个 90,744×88 文件秒开、可滚动，再讨论编辑。

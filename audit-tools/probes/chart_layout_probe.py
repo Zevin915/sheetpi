@@ -2,7 +2,7 @@
 """图表四件事的探针（2026-11-26 用户实测）：第二张图压在第一张上 / 拖动不会自动对齐 / 助手改图只会删除重建 / 截图不会缩放。
 
 运行（dev server 在 5188；浏览器经静音 harness 启动，窗口开得大一些，屏幕下方的图也要拖得到）：
-    SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/chart_layout_probe.py
+    SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/chart_layout_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 或 PROBE_ERROR 时退出码为 1。以 _ 开头的键是原始数据。
 
 覆盖：
@@ -13,7 +13,7 @@
                      只改外观；换范围；聚合；导入的图；不带 id 改最近一张；找不到 id 报错；配色真的生效
     screenshot_zoom  task(screenshot) 的 zoom：缩小、放大、fit（装不下自动再降一档）；超出范围收到 0.4–2.5；看不懂的不缩放；
                      每次截完恢复原来的缩放和滚动（工具报错也恢复）；截出来的图不是空白，缩放时图表图层跟着比例走
-    no_hook_follow   模拟正式版（删掉 window.__SHEETX__ 调试钩子）：图表和图片仍跟随滚轮滚动（滚回原位）、
+    no_hook_follow   模拟正式版（删掉 window.__SHEETPI__ 调试钩子）：图表和图片仍跟随滚轮滚动（滚回原位）、
                      缩放到 80% 时按 0.8 倍缩放且左上角仍压在原锚点上；结束时把钩子放回去
 """
 import os
@@ -470,7 +470,7 @@ TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYA
 
 @probe("no_hook_follow")
 def _(send, ev):
-    """模拟正式构建：建好图 / 图后删掉 window.__SHEETX__（正式包没有它），图层也要跟随滚动和缩放。
+    """模拟正式构建：建好图 / 图后删掉 window.__SHEETPI__（正式包没有它），图层也要跟随滚动和缩放。
     钩子删掉后 harness 的 PRELUDE（const api = S.api）会抛错，所以这组里全部用不带 PRELUDE 的裸表达式。"""
     # 1) 带钩子建图 + 放图：图锚在 E1（480x288），图片在它下方（E23 起），都在首屏里
     setup = ev(js((DATA + r"""
@@ -527,8 +527,8 @@ return { id: c.id, chart: rect(".chart-box"), image: rect(".sheet-image"), grid:
     near = lambda a, b, tol=2.01: a is not None and b is not None and abs(a - b) <= tol
 
     # 2) 删掉调试钩子（正式包里没有它），确认真的没了
-    ev("window.__SHEETX_BACKUP__ = window.__SHEETX__; delete window.__SHEETX__; true")
-    out["deleted_hook_isGone"] = ev("typeof window.__SHEETX__ === 'undefined'") is True
+    ev("window.__SHEETPI_BACKUP__ = window.__SHEETPI__; delete window.__SHEETPI__; true")
+    out["deleted_hook_isGone"] = ev("typeof window.__SHEETPI__ === 'undefined'") is True
 
     # 3) 滚轮往下滚：图表和图片跟着上移（left 基本不动），两者位移一致；滚回去回到原位（±2 像素）
     wheel(240)
@@ -564,8 +564,8 @@ return { id: c.id, chart: rect(".chart-box"), image: rect(".sheet-image"), grid:
     ok_r, _ = poll("(function(){ const g = document.querySelector('.chart-box'); return g ? g.getBoundingClientRect().width : null })()",
                    lambda w: w is not None and abs(w - c0["w"]) <= 2)
     out["zoomBack_sizeRestored"] = bool(ok_z and ok_r)
-    ev("window.__SHEETX__ = window.__SHEETX_BACKUP__; delete window.__SHEETX_BACKUP__; true")
-    out["hook_restored"] = ev("typeof window.__SHEETX__ === 'object' && typeof window.__SHEETX__.api === 'object'") is True
+    ev("window.__SHEETPI__ = window.__SHEETPI_BACKUP__; delete window.__SHEETPI_BACKUP__; true")
+    out["hook_restored"] = ev("typeof window.__SHEETPI__ === 'object' && typeof window.__SHEETPI__.api === 'object'") is True
     return out
 
 

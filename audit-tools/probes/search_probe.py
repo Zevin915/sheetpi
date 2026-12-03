@@ -6,7 +6,7 @@
 通配符三个选项；公式单元格替换后仍是公式；范围=所有工作簿的多文档替换与撤销；
 替换后快照往返数据还在；刷新后选项保持；浅色/深色主题截图与文字对比度。
 
-用法：SHEETX_URL=http://localhost:5191/ 主仓库 .venv 的 python3 search_probe.py
+用法：SHEETPI_URL=http://localhost:5191/ 主仓库 .venv 的 python3 search_probe.py
 探针体只 return；浏览器一律经静音 harness.py 启动，不碰语音功能。
 """
 import base64
@@ -535,13 +535,13 @@ def _():
 
 @probe("opts_persist_reload")
 def _(send, ev):
-    # 打开「区分大小写」和「通配符」（会写入 sheetx.search.opts.v1），整页刷新后验证保持
+    # 打开「区分大小写」和「通配符」（会写入 sheetpi.search.opts.v1），整页刷新后验证保持
     ev(js(HELPERS + r'''
       await load({ 0: { 0: C("abc") } }, "optpersist");
       await openFind();
       await toggleCheckbox('区分大小写');
       await toggleCheckbox('通配符');
-      return { stored: localStorage.getItem('sheetx.search.opts.v1') };
+      return { stored: localStorage.getItem('sheetpi.search.opts.v1') };
     '''))
     send("Page.navigate", {"url": URL})
     deadline = time.time() + 40
@@ -564,14 +564,14 @@ def _(send, ev):
         return l ? l.querySelector('input').checked : null;
       };
       return {
-        stored: localStorage.getItem('sheetx.search.opts.v1'),
+        stored: localStorage.getItem('sheetpi.search.opts.v1'),
         caseChecked: on('区分大小写'),
         wildcardChecked: on('通配符'),
         wholeChecked: on('整个单元格匹配'),
       };
     '''))
     # 还原默认选项（直接改 localStorage，绕开应用状态）
-    ev("(() => { try { localStorage.setItem('sheetx.search.opts.v1', '{}'); } catch (e) {} return true; })()")
+    ev("(() => { try { localStorage.setItem('sheetpi.search.opts.v1', '{}'); } catch (e) {} return true; })()")
     return out
 
 
@@ -609,7 +609,7 @@ def _(send, ev):
     results = {}
     shots = {}
     for theme in ("light", "dark"):
-        ev("(() => { try { localStorage.setItem('sheetx.ui', JSON.stringify({...JSON.parse(localStorage.getItem('sheetx.ui')||'{}'), theme:'%s'})); } catch (e) {} return true; })()" % theme)
+        ev("(() => { try { localStorage.setItem('sheetpi.ui', JSON.stringify({...JSON.parse(localStorage.getItem('sheetpi.ui')||'{}'), theme:'%s'})); } catch (e) {} return true; })()" % theme)
         send("Page.navigate", {"url": URL})
         deadline = time.time() + 40
         ready = False

@@ -7,7 +7,7 @@
 做法：造 4 行数据并创建一张图表 → 列出页面上所有画布 → 分别以 viewport / chart 为目标截图 →
 保存图片；再对工具挑中的那张表格画布采样像素的透明度（透明背景导出成 JPEG 会变黑）。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
     .venv/bin/python3 audit-tools/probes/probe_screenshot.py
 输出：audit-tools/.work/out/probe_screenshot/ 下的 result.json、viewport.jpg、chart_target.jpg
 """

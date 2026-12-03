@@ -8,9 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
 
-/// 关闭窗口前的握手状态。前端用 `sheetx_close_guard(true)` 注册“关闭前检查”，
-/// 之后窗口关闭 / 应用退出（Cmd+Q、菜单退出）都会被拦下来、改发 `sheetx://close-requested` 事件给前端；
-/// 前端处理完（保存/放弃）再调用 `sheetx_confirm_close`：关窗口就 destroy，退出应用就 exit。
+/// 关闭窗口前的握手状态。前端用 `sheetpi_close_guard(true)` 注册“关闭前检查”，
+/// 之后窗口关闭 / 应用退出（Cmd+Q、菜单退出）都会被拦下来、改发 `sheetpi://close-requested` 事件给前端；
+/// 前端处理完（保存/放弃）再调用 `sheetpi_confirm_close`：关窗口就 destroy，退出应用就 exit。
 ///
 /// 状态机：
 ///   armed=false                → 什么都不拦（旧行为）
@@ -64,17 +64,17 @@ impl CloseGuard {
 fn should_block_close(armed: bool, allowed: bool) -> bool { armed && !allowed }
 
 /// 把关闭前检查交给前端（事件名与前端约定，见汇报）。
-const CLOSE_EVENT: &str = "sheetx://close-requested";
+const CLOSE_EVENT: &str = "sheetpi://close-requested";
 
 /// 注册/注销关闭前检查（前端有未保存内容要处理时传 true）。
 #[tauri::command]
-fn sheetx_close_guard(armed: bool, guard: State<'_, CloseGuard>) { guard.set_armed(armed); }
+fn sheetpi_close_guard(armed: bool, guard: State<'_, CloseGuard>) { guard.set_armed(armed); }
 
 /// 前端处理完关闭前的事情（保存或明确放弃）：现在真正关窗或退出应用。
 /// 关窗口用 destroy 而不是 close：绕过这次拦截，避免又收到一次 CloseRequested；
 /// 退出应用用 app.exit(0)：会再走一次 ExitRequested，但此时 allowed 已置位，不会再被拦。
 #[tauri::command]
-fn sheetx_confirm_close(app: tauri::AppHandle, window: tauri::Window, guard: State<'_, CloseGuard>) -> Result<(), String> {
+fn sheetpi_confirm_close(app: tauri::AppHandle, window: tauri::Window, guard: State<'_, CloseGuard>) -> Result<(), String> {
     guard.allow();
     match guard.action() {
         CloseAction::ExitApp => { app.exit(0); Ok(()) }
@@ -82,11 +82,11 @@ fn sheetx_confirm_close(app: tauri::AppHandle, window: tauri::Window, guard: Sta
     }
 }
 
-/// 系统交来的“用 SheetX 打开这些文件”：访达的「打开方式」、双击关联文件、把文件拖到应用图标上。
+/// 系统交来的“用 SheetPi 打开这些文件”：访达的「打开方式」、双击关联文件、把文件拖到应用图标上。
 /// macOS 把它们作为文件 URL 交给 RunEvent::Opened；Windows / Linux 放在启动参数里。
 ///
-/// 路径一律先排队，再由前端来取（`sheetx_take_open_paths`）：
-///   - 应用已经在运行：发 `sheetx://open-requested` 事件，前端收到后取走；
+/// 路径一律先排队，再由前端来取（`sheetpi_take_open_paths`）：
+///   - 应用已经在运行：发 `sheetpi://open-requested` 事件，前端收到后取走；
 ///   - 冷启动：事件发出时前端还没在听，路径留在队列里，等前端启动完成后自己来取一次。
 /// 事件只做通知、不带路径；每条路径只经过队列一次，不会重复打开，也不会丢。
 #[derive(Default)]
@@ -106,7 +106,7 @@ impl OpenQueue {
 }
 
 /// 事件名与前端约定（见 App.tsx 的 takeSystemOpenFiles）
-const OPEN_EVENT: &str = "sheetx://open-requested";
+const OPEN_EVENT: &str = "sheetpi://open-requested";
 
 /// 文件 URL → 路径；别的协议不处理
 fn file_paths_from_urls(urls: &[tauri::Url]) -> Vec<String> {
@@ -140,13 +140,13 @@ fn enqueue_open_paths(app: &tauri::AppHandle, paths: Vec<String>) {
 
 /// 前端取走系统交来的文件路径（取过即清空）
 #[tauri::command]
-fn sheetx_take_open_paths(queue: State<'_, OpenQueue>) -> Vec<String> {
+fn sheetpi_take_open_paths(queue: State<'_, OpenQueue>) -> Vec<String> {
     queue.take()
 }
 
 /// 测试脚本上报一条结果。只有带 `test-hooks` feature 的测试包会处理，正式包里什么都不做
 #[tauri::command]
-fn sheetx_test_event(payload: String) {
+fn sheetpi_test_event(payload: String) {
     #[cfg(feature = "test-hooks")]
     test_hooks::report(&payload);
     #[cfg(not(feature = "test-hooks"))]
@@ -171,10 +171,10 @@ pub fn run() {
             sparse::sparse_open,
             sparse::sparse_range,
             sparse::sparse_save,
-            sheetx_close_guard,
-            sheetx_confirm_close,
-            sheetx_take_open_paths,
-            sheetx_test_event
+            sheetpi_close_guard,
+            sheetpi_confirm_close,
+            sheetpi_take_open_paths,
+            sheetpi_test_event
         ])
         .setup(|app| {
             // 冷启动时参数里带着文件（Windows / Linux 的文件关联；macOS 走的是下面的 RunEvent::Opened）
@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn re_registering_during_handling_keeps_the_pending_intent() {
-        // 前端处理事件时可能又会调 sheetx_close_guard(true)：不能把“退出”意图冲成“关窗口”
+        // 前端处理事件时可能又会调 sheetpi_close_guard(true)：不能把“退出”意图冲成“关窗口”
         let g = CloseGuard::default();
         g.set_armed(true);
         g.mark_request(CloseAction::ExitApp);
@@ -398,11 +398,11 @@ mod tests {
     #[test]
     fn only_file_urls_become_paths() {
         // 带空格和中文名的路径：经 URL 编码再解回来，要和原来一字不差
-        let file = std::env::temp_dir().join("sheetx open with 测试.xlsx");
+        let file = std::env::temp_dir().join("sheetpi open with 测试.xlsx");
         let urls = vec![
             tauri::Url::from_file_path(&file).unwrap(),
             tauri::Url::parse("https://example.com/a.xlsx").unwrap(),
-            tauri::Url::parse("sheetx://open-requested").unwrap(),
+            tauri::Url::parse("sheetpi://open-requested").unwrap(),
         ];
         assert_eq!(file_paths_from_urls(&urls), vec![file.to_string_lossy().into_owned()]);
         assert!(file_paths_from_urls(&[]).is_empty());

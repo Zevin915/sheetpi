@@ -4,14 +4,14 @@
 //! 有的接口在里面不存在，有的依赖打包后没人去启动。这些问题只有在真实的应用窗口里才看得出来，
 //! 所以留一个让测试脚本进到真实窗口里跑的通道：
 //!
-//!   - 启动时如果设置了环境变量 `SHEETX_TEST_SCRIPT`（一个 JS 文件的路径），就反复把脚本注入主窗口，
+//!   - 启动时如果设置了环境变量 `SHEETPI_TEST_SCRIPT`（一个 JS 文件的路径），就反复把脚本注入主窗口，
 //!     直到脚本自己上报 `{"type":"started"}`（早于页面上下文的注入会随页面加载丢掉，所以要反复试）；
-//!   - 脚本里用 `window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload })` 上报，
-//!     每一条追加成 `SHEETX_TEST_OUT` 指向的文件里的一行；
+//!   - 脚本里用 `window.__TAURI_INTERNALS__.invoke("sheetpi_test_event", { payload })` 上报，
+//!     每一条追加成 `SHEETPI_TEST_OUT` 指向的文件里的一行；
 //!   - 上报 `{"type":"restart"}` 会重新开始注入（脚本让页面刷新之后还要接着跑）；
 //!   - 主窗口会被改成“测试窗口”：置顶、几乎透明、鼠标穿透（原因见 make_test_window）。
 //!
-//! 没设 `SHEETX_TEST_SCRIPT` 时什么都不做。正式构建不要带这个 feature。
+//! 没设 `SHEETPI_TEST_SCRIPT` 时什么都不做。正式构建不要带这个 feature。
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,9 +26,9 @@ const INJECT_INTERVAL: Duration = Duration::from_millis(400);
 /// 脚本已经开始跑了（之后不再注入；它上报 restart 时清掉）
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// 在 setup 里调用。没有 `SHEETX_TEST_SCRIPT` 时直接返回
+/// 在 setup 里调用。没有 `SHEETPI_TEST_SCRIPT` 时直接返回
 pub fn install(app: tauri::AppHandle) {
-    let script_path = match std::env::var("SHEETX_TEST_SCRIPT") {
+    let script_path = match std::env::var("SHEETPI_TEST_SCRIPT") {
         Ok(p) if !p.trim().is_empty() => p,
         _ => return,
     };
@@ -58,7 +58,7 @@ pub fn install(app: tauri::AppHandle) {
 /// （配合 `open -g` 启动，不抢焦点）。窗口改动必须在主线程做。
 fn make_test_window(app: tauri::AppHandle) {
     // 透明度可以用环境变量改（排查“窗口要多不透明，系统才认为它露在外面”）
-    let alpha = std::env::var("SHEETX_TEST_WINDOW_ALPHA").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.02);
+    let alpha = std::env::var("SHEETPI_TEST_WINDOW_ALPHA").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.02);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(win) = handle.get_webview_window("main") else { return };
@@ -86,7 +86,7 @@ fn make_test_window(app: tauri::AppHandle) {
 /// （测试脚本卡在某个 setTimeout 上，CPU 却是 0）。测试包关掉这个限制：用的是 WebKit 的私有设置，
 /// 系统版本不同可能没有这些方法——那就跳过，测试脚本自己要能看出页面是不是“看不见”。
 ///
-/// 注意：这个限制只解决“窗口被挡住”。**启动方式很关键**：测试入口靠环境变量 `SHEETX_TEST_SCRIPT` 启用，
+/// 注意：这个限制只解决“窗口被挡住”。**启动方式很关键**：测试入口靠环境变量 `SHEETPI_TEST_SCRIPT` 启用，
 /// 用 `open --env …` 启动时环境变量可能到不了进程（2026-11-30 在本机复现，原因没查明），`install()` 读不到
 /// 脚本就静默返回，什么都不会发生。可靠的做法是直接执行主程序并显式传环境变量；
 /// `audit-tools/probes/desktop_probe.py` 默认就这么做，并把 stderr 留档以便看到“读不到测试脚本”的提示。
@@ -122,7 +122,7 @@ fn disable_hidden_page_throttling(win: &tauri::WebviewWindow) {
     });
 }
 
-/// 测试脚本的一条上报：写进 `SHEETX_TEST_OUT`（一行一条）。
+/// 测试脚本的一条上报：写进 `SHEETPI_TEST_OUT`（一行一条）。
 /// 返回它是不是“脚本已经开始跑了”
 pub fn report(payload: &str) -> bool {
     let kind = serde_json::from_str::<serde_json::Value>(payload)
@@ -133,7 +133,7 @@ pub fn report(payload: &str) -> bool {
         Some("restart") => STARTED.store(false, Ordering::SeqCst),
         _ => {}
     }
-    if let Ok(path) = std::env::var("SHEETX_TEST_OUT") {
+    if let Ok(path) = std::env::var("SHEETPI_TEST_OUT") {
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(file, "{payload}");
         }

@@ -1,6 +1,6 @@
-// 【数据校验丢失】数据校验（下拉列表）加在空白格/空白区域上时，经 SheetX 导入再导出后整段消失；
+// 【数据校验丢失】数据校验（下拉列表）加在空白格/空白区域上时，经 SheetPi 导入再导出后整段消失；
 // 只有加在“有值的单元格”上的校验才保留（现有回归测试恰好只覆盖了后一种）。
-// 运行（sheetx 目录下）：pnpm tsx audit-tools/node/dv2.ts
+// 运行（sheetpi 目录下）：pnpm tsx audit-tools/node/dv2.ts
 import JSZip from "jszip";
 import ExcelJS from "exceljs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../../src/convert";
@@ -23,6 +23,6 @@ const dvOf = async (buf: ArrayBuffer) => {
     const src = ab(await wb.xlsx.writeBuffer());
     const out = await snapshotToXlsx(await xlsxToSnapshot(src));
     const a = await dvOf(src), b = await dvOf(out);
-    console.log(`— ${label}\n   源文件:    ${a}\n   SheetX 后: ${b}\n   结论: ${a === b ? "保留" : "丢失"}`);
+    console.log(`— ${label}\n   源文件:    ${a}\n   SheetPi 后: ${b}\n   结论: ${a === b ? "保留" : "丢失"}`);
   }
 })();

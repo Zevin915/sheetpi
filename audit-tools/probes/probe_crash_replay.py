@@ -10,7 +10,7 @@
   - 浏览器的页面崩溃事件：第二条调试连接上的 Inspector.targetCrashed；
   - 每步之后发一条最简单的求值，确认页面还响应。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
     .venv/bin/python3 audit-tools/probes/probe_crash_replay.py            # 全部步骤
     .venv/bin/python3 audit-tools/probes/probe_crash_replay.py 7 8 9      # 只重放第 7–9 步（前面按需保留 load）
 输出：audit-tools/.work/out/probe_crash_replay/ 下的 steps.log、monitor.csv
@@ -117,7 +117,7 @@ class CrashWatcher(threading.Thread):
 
 
 def step_js(expr):
-    return ("(async () => {\n" + "const S = window.__SHEETX__; const api = S.api; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n" +
+    return ("(async () => {\n" + "const S = window.__SHEETPI__; const api = S.api; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n" +
             "const t0 = performance.now(); let r;\ntry { r = await (" + expr + "); } catch (e) { r = { error: String((e && e.message) || e).slice(0, 300) }; }\n"
             "const ms = Math.round(performance.now() - t0);\nconst s = JSON.stringify(r, (k, v) => (typeof v === 'string' && v.length > 220 ? v.slice(0, 220) + '…' : v));\n"
             "let heap = null; try { heap = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null; } catch (e) {}\n"

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """AI 工具反馈探针：行高列宽 / 版面自检 / 建图可见性（2026-11-26 用户实测暴露的三类问题）。
 
-背景（都是 SheetX 工具侧的问题，不是模型的）：
+背景（都是 SheetPi 工具侧的问题，不是模型的）：
     - 模型用 range=17:17 调第 17 行，工具没收到 target 就默认按列处理，把 A–C 的列宽改了还回“成功”；
     - 模型先把行设成固定高度、再写入长文本，文字被裁，没有任何一步发现；工具里的 auto 只是按第一列字数粗估；
     - 模型靠视口截图判断图在不在；图建在别的表上、或落在屏幕范围之外时截不到，于是反复删了重建。
 
 运行（dev server 在 5188；浏览器经静音 harness 启动，不开语音）：
-    SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/ai_tools_probe.py
+    SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/ai_tools_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 或 PROBE_ERROR 时退出码为 1。以 _ 开头的键是原始数据。
 
 覆盖：

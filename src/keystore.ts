@@ -8,7 +8,7 @@
  *
  * 桌面版（Tauri）：同样是 AES-GCM-256、密文存 localStorage，但不把 CryptoKey 存进 IndexedDB。
  * WKWebView 会把存进 IndexedDB 的 CryptoKey 用一把放在系统钥匙串里的主密钥包起来（钥匙串里的条目叫
- * “SheetX WebCrypto Master Key”）。应用没有正式签名、每次重新打包签名都会变，系统认不出是同一个应用，
+ * “SheetPi WebCrypto Master Key”）。应用没有正式签名、每次重新打包签名都会变，系统认不出是同一个应用，
  * 每次启动读取保存的 Key 都会弹“想要使用钥匙串”的系统提示；用户一拒绝，保存的 Key 就读不出来（2026-11-27 用户实测）。
  * 所以桌面版把加密密钥的原始字节（32 字节随机数）当普通数据存进 IndexedDB，用时再导入成只在本页内存里的 CryptoKey，
  * 全程不碰系统钥匙串：配置一次后一直有效，直到在设置里点“清除”。
@@ -17,12 +17,12 @@
  *
  * 接口失败一律静默降级为"不保存"，不影响正常使用。
  */
-const DB_NAME = "sheetx-secrets";
+const DB_NAME = "sheetpi-secrets";
 const DB_STORE = "crypto";
 const KEY_ID = "agent-key";                    // Web：持久化的 CryptoKey
 const SECRET_ID = "agent-key-secret";          // 桌面版：32 字节随机密钥的 base64（普通字符串，不是 CryptoKey）
-const LS_KEY = "sheetx.agent.key.v1";          // Web：密文
-const LS_KEY_LOCAL = "sheetx.agent.key.v2";    // 桌面版：密文
+const LS_KEY = "sheetpi.agent.key.v1";          // Web：密文
+const LS_KEY_LOCAL = "sheetpi.agent.key.v2";    // 桌面版：密文
 
 interface CipherBlob {
   v: 1;

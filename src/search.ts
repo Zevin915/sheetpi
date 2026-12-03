@@ -15,7 +15,7 @@ export interface SearchOptions {
 
 export const DEFAULT_SEARCH_OPTIONS: SearchOptions = { caseSensitive: false, wholeCell: false, wildcard: false };
 
-export const SEARCH_OPTS_KEY = "sheetx.search.opts.v1";
+export const SEARCH_OPTS_KEY = "sheetpi.search.opts.v1";
 
 /** 命中数上限（按单元格计）；全部替换按这个上限执行，达到时提示可能还有没替换到的 */
 export const SEARCH_HIT_LIMIT = 2000;

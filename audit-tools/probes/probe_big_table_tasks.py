@@ -5,7 +5,7 @@
 模型走哪条路有随机性，所以这里不依赖模型：用 S.runTask（与侧栏调用的是同一个函数）把任务目录里
 可能落在一张大表上的任务逐个执行并计时。哪个任务让探针“连接超时”，问题就在它的实现里。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
     PROBE_WS_TIMEOUT=90 .venv/bin/python3 audit-tools/probes/probe_big_table_tasks.py            # 全部
     PROBE_WS_TIMEOUT=90 .venv/bin/python3 audit-tools/probe_big_table_tasks.py T03_summary        # 单个
 每个任务应当单独在一个浏览器会话里跑（循环调用本脚本、每次传一个任务名）：页面一旦卡死，

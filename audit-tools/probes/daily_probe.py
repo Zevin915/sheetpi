@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """daily_probe.py · 2026-11 日常小功能探针（撤销/重做按钮 · 导出 CSV · 底栏 Σ · 行高/列宽对话框）
 
-前置：工作副本自己的 dev server 已在运行（本次验证用 http://localhost:5192/，见 SHEETX_URL）。
-用法：cd audit-tools/probes && SHEETX_URL=http://localhost:5192/ <主仓库 .venv 的 python3> daily_probe.py
+前置：工作副本自己的 dev server 已在运行（本次验证用 http://localhost:5192/，见 SHEETPI_URL）。
+用法：cd audit-tools/probes && SHEETPI_URL=http://localhost:5192/ <主仓库 .venv 的 python3> daily_probe.py
 只跑部分探针：... daily_probe.py undo_redo export_csv
 截图落在 audit-tools/evidence/screenshots/daily/（浅色/深色 × 主界面/尺寸对话框）。
 说明：@probe 的 JS 体由 harness.js() 包成 async IIFE 并注入 PRELUDE（S/api/mk/load 等），体末必须 return。
@@ -14,13 +14,13 @@ from pathlib import Path
 from harness import probe, run, PRELUDE, PROBES, URL  # noqa: F401
 
 DAILY_SHOTS = Path(__file__).resolve().parent.parent / "evidence" / "screenshots" / "daily"
-READY = "typeof window.__SHEETX__==='object' && !!window.__SHEETX__.api && typeof window.__SHEETX__.runTask==='function'"
+READY = "typeof window.__SHEETPI__==='object' && !!window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask==='function'"
 
 # 各探针 JS 体共用的断言小工具（PRELUDE 之后拼接；S/api/mk/load 来自 PRELUDE）
 ASSERT = r"""
 const __logs = [];
 const A = (cond, msg) => { __logs.push((cond ? "ok: " : "FAIL: ") + msg); return cond; };
-const D = window.__SHEETX_DAILY__;
+const D = window.__SHEETPI_DAILY__;
 const btnUndo = () => document.querySelector(".daily-undo");
 const btnRedo = () => document.querySelector(".daily-redo");
 const dailyStatus = () => D?.undoRedoStatus?.() ?? null;
@@ -293,7 +293,7 @@ def _themes(send, ev_):
     out = {}
     DAILY_SHOTS.mkdir(parents=True, exist_ok=True)
     for theme in ("light", "dark"):
-        ev_(f'localStorage.setItem("sheetx.ui", JSON.stringify({{"theme":"{theme}"}})); true')
+        ev_(f'localStorage.setItem("sheetpi.ui", JSON.stringify({{"theme":"{theme}"}})); true')
         send("Page.navigate", {"url": URL})
         deadline = time.time() + 60
         ready = False

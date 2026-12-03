@@ -3,8 +3,8 @@
 
 运行（先在工作副本里起 dev server：pnpm dev --port 5194；解释器用主仓库的 .venv；
 浏览器只会经静音的 harness.py 启动，不开语音、不播音）：
-    cd /Users/hz/project/xlsx/sheetx-wt-sheets
-    SHEETX_URL=http://localhost:5194/ /Users/hz/project/xlsx/sheetx/.venv/bin/python3 audit-tools/probes/sheets_panel_probe.py
+    cd /Users/hz/project/xlsx/sheetpi-wt-sheets
+    SHEETPI_URL=http://localhost:5194/ /Users/hz/project/xlsx/sheetpi/.venv/bin/python3 audit-tools/probes/sheets_panel_probe.py
 
 覆盖：
     setup_smoke      三张表（甲/乙/丙）+ 跨表公式 + 图表 + 页面；面板打开、按钮齐全、提示语在
@@ -393,7 +393,7 @@ true;
 """)
     if len(tabs) < 2:
         return {"tabs": tabs, "error": "找不到底部工作表标签"}
-    order_before = ev("window.__SHEETX__.meta(true).sheets.map((s) => s.name)")
+    order_before = ev("window.__SHEETPI__.meta(true).sheets.map((s) => s.name)")
     sx, sy = tabs[0]["x"], tabs[0]["y"]
     tx, ty = tabs[1]["x"], tabs[1]["y"]
     # CDP Input 派发真实鼠标序列：按下 → 分步移动 → 松开
@@ -406,7 +406,7 @@ true;
         send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": nx, "y": ny, "button": "left", "buttons": 1})
     send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": tx, "y": ty, "button": "left", "clickCount": 1})
     time.sleep(1.0)
-    order_after = ev("window.__SHEETX__.meta(true).sheets.map((s) => s.name)")
+    order_after = ev("window.__SHEETPI__.meta(true).sheets.map((s) => s.name)")
     return {
         "tabs": tabs,
         "order_before": order_before,
@@ -474,14 +474,14 @@ true;
 
     out["light"] = shoot("light")
     # 深色：写偏好 → 刷新 → 重建文档再打开面板
-    ev("localStorage.setItem('sheetx.ui', JSON.stringify({ theme: 'dark' })); true")
+    ev("localStorage.setItem('sheetpi.ui', JSON.stringify({ theme: 'dark' })); true")
     ev("location.reload()")
     deadline = time.time() + 40
     ready = False
     while time.time() < deadline:
         time.sleep(0.5)
         try:
-            if ev("typeof window.__SHEETX__==='object' && !!window.__SHEETX__.api && typeof window.__SHEETX__.runTask==='function'"):
+            if ev("typeof window.__SHEETPI__==='object' && !!window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask==='function'"):
                 ready = True
                 break
         except Exception:
@@ -490,7 +490,7 @@ true;
     time.sleep(2.5)
     out["dark"] = shoot("dark") if ready else {"error": "页面未就绪"}
     # 还原浅色，避免影响其它探针/会话
-    ev("localStorage.setItem('sheetx.ui', JSON.stringify({ theme: 'light' })); true")
+    ev("localStorage.setItem('sheetpi.ui', JSON.stringify({ theme: 'light' })); true")
     return out
 
 

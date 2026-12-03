@@ -6,7 +6,7 @@ export interface BalanceCache {
   updatedAt: number;
 }
 
-const KEY = "sheetx.ai.balance.v1";
+const KEY = "sheetpi.ai.balance.v1";
 
 export function loadBalanceCache(): BalanceCache | null {
   try {

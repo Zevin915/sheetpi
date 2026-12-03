@@ -74,7 +74,7 @@ assert(!!defOff && defOff[1].trim() === "", "DEFAULT_OFF 是空集（所有开�
 /* ---------- 3) loadFeatures() 合并语义：旧偏好不吞掉新开关 ---------- */
 
 // 展开顺序必须是 ALL_ON 在前、localStorage 在后：旧 JSON 只存了旧 key，新 key 才能保持默认的 true
-const loadSrc = helpers.match(/return\s*\{\s*\.\.\.ALL_ON,\s*\.\.\.JSON\.parse\(localStorage\.getItem\("sheetx\.features"\) \?\? "\{\}"\)\s*\};/);
+const loadSrc = helpers.match(/return\s*\{\s*\.\.\.ALL_ON,\s*\.\.\.JSON\.parse\(localStorage\.getItem\("sheetpi\.features"\) \?\? "\{\}"\)\s*\};/);
 assert(!!loadSrc, "loadFeatures() 先铺 ALL_ON 再合并本地偏好（旧偏好只覆盖它存过的 key）");
 // 用解析出的 key 模拟同一合并：旧偏好只关掉 ai 时，新 key（voice 等）必须仍是显示
 {
@@ -127,7 +127,7 @@ assert(app.includes('{has("exportCsv") && (') && !app.includes('has("saveAs") &&
 // 设置弹窗按注册表渲染（分组 + note + 细分缩进），且保留恢复默认按钮
 assert(settings.includes("FEATURE_GROUPS.map"), "设置弹窗按 FEATURE_GROUPS 渲染");
 assert(settings.includes("settings-group-note") && settings.includes('"settings-item" + (f.subOf ? " sub" : "")'), "设置弹窗渲染分组说明与细分缩进");
-assert(app.includes("resetFeatures") && app.includes('localStorage.removeItem("sheetx.features")'), "恢复默认会清空本地开关偏好");
+assert(app.includes("resetFeatures") && app.includes('localStorage.removeItem("sheetpi.features")'), "恢复默认会清空本地开关偏好");
 assert(settings.includes("resetAllSettings"), "设置弹窗保留「恢复全部默认」入口");
 
 // 设置页的排法：细分开关跟着宿主总开关成一族（以前混排在两列里，缩进忽有忽无）

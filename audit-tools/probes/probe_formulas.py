@@ -8,7 +8,7 @@
   1. formula-evaluate 任务（AI 自查用的就是它，在空白格临时计算）；
   2. 用 formula-write 任务写进单元格后读取计算值（用户自己输入公式后的表现）。
 
-运行（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
+运行（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不消耗额度）：
     .venv/bin/python3 audit-tools/probes/probe_formulas.py
 """
 import json, os, sys

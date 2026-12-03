@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""正式构建（没有 window.__SHEETX__ 调试钩子）上的图表图层跟随验证（2026-11-27）。
+"""正式构建（没有 window.__SHEETPI__ 调试钩子）上的图表图层跟随验证（2026-11-27）。
 
-背景：图表 / 图片图层曾依赖 window.__SHEETX__.api 读滚动和缩放，而调试钩子只在 dev 构建创建，
+背景：图表 / 图片图层曾依赖 window.__SHEETPI__.api 读滚动和缩放，而调试钩子只在 dev 构建创建，
 正式包（打包的桌面版、pnpm build 产物）里两个函数永远返回 null / 1，图钉在原地不动。
 这个探针在真正的正式构建上用真实输入（键盘 / 滚轮 / 缩放控件）验证：建图 → 滚动图跟着走、缩放图按比例缩。
 
 运行步骤（先构建 + 起静态服务，再跑探针；不要跑 pnpm build，不要动 dist/）：
     pnpm exec vite build --outDir audit-tools/.work/dist-prod-overlay --emptyOutDir
     python3 -m http.server 5197 --bind 127.0.0.1 --directory audit-tools/.work/dist-prod-overlay   # 后台，跑完关掉
-    SHEETX_URL=http://127.0.0.1:5197/ .venv/bin/python3 audit-tools/probes/prod_overlay_probe.py
+    SHEETPI_URL=http://127.0.0.1:5197/ .venv/bin/python3 audit-tools/probes/prod_overlay_probe.py
 
 和 dev 探针的区别：正式包没有调试钩子，数据全靠真实输入——点单元格、CDP Input.insertText / Enter 键入、
 对画布发 mouseWheel、用右下角缩放控件（点百分比输入框 → 输 80 → 回车）。
@@ -22,7 +22,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from harness import launch_chrome, dispose, failed_flags  # noqa: E402
 
-URL = os.environ.get("SHEETX_URL", "http://127.0.0.1:5197/")
+URL = os.environ.get("SHEETPI_URL", "http://127.0.0.1:5197/")
 READY = '!!document.querySelector(\'button[title^="插入图表"]\') && !!document.querySelector("#univer-container canvas") && !!document.querySelector(".fb-formula-input")'
 
 DATA_ROWS = 7      # 数据行数（另加 1 行表头）
@@ -69,7 +69,7 @@ def main():
         addr = lambda: ev("(function(){ return document.querySelector('.fb-addr') ? document.querySelector('.fb-addr').textContent : null })()")
 
         # ---- 0) 确认真的在测正式包：没有调试钩子 ----
-        out["prod_build_noDebugHook"] = ev("typeof window.__SHEETX__ === 'undefined'") is True
+        out["prod_build_noDebugHook"] = ev("typeof window.__SHEETPI__ === 'undefined'") is True
 
         # ---- 1) 真实输入键入一张 8 行 × 4 列的数据表（点单元格 → insertText → Enter，回车后选区自动下移）----
         canvas = ev(r"""(() => { const cs = [...document.querySelectorAll('#univer-container canvas')].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 100 && r.height > 100).sort((a, b) => b.width * b.height - a.width * a.height);

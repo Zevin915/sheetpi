@@ -4,7 +4,7 @@
 //
 // 说明：aiPrefs.ts 直接用浏览器的 localStorage；Node 里先挂一个内存版再动态 import。
 // 运行：pnpm tsx scripts/test-companion-prefs.ts
-const LS_KEY = "sheetx.ai.prefs.v1";
+const LS_KEY = "sheetpi.ai.prefs.v1";
 const KINDS = ["chart", "image", "page", "range", "header", "button"] as const;
 
 let ok = 0, fail = 0;
@@ -170,7 +170,7 @@ async function main() {
   saveAiPrefs(p);
   const saved = companionOf(localStorage.getItem(LS_KEY));
   assert(saved?.trigger === "5s" && saved?.objects && typeof saved?.tellAi === "boolean",
-    "落盘：companion 完整写进 sheetx.ai.prefs.v1", saved);
+    "落盘：companion 完整写进 sheetpi.ai.prefs.v1", saved);
 
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);

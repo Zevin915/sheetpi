@@ -57,7 +57,7 @@ function extFilter() {
 
 function idb(): Promise<IDBDatabase> {
   return new Promise((res, rej) => {
-    const req = indexedDB.open("sheetx", 4);
+    const req = indexedDB.open("sheetpi", 4);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains("recents")) db.createObjectStore("recents", { keyPath: "name" });
@@ -318,7 +318,7 @@ export function isOleCompound(buf: ArrayBuffer | Uint8Array | null | undefined):
 }
 
 export const ENCRYPTED_FILE_MESSAGE =
-  "这个文件受密码保护，SheetX 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。";
+  "这个文件受密码保护，SheetPi 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。";
 
 /** 打开前的检查：把 OLE 容器直接交给 xlsx 解析只会得到 “Can't find end of central directory” 这类英文报错 */
 export function assertReadableWorkbook(buf: ArrayBuffer | Uint8Array): void {
@@ -522,7 +522,7 @@ export async function writeFileRef(ref: FileRef, snapshot: any, options: { force
   if (ref.path) {
     const fs = await tauriMod("plugin-fs");
     // 非原子覆盖：先写同目录临时文件，再 rename，写坏时保留原文件
-    const tmp = `${ref.path}.sheetx.tmp`;
+    const tmp = `${ref.path}.sheetpi.tmp`;
     try {
       await fs.writeFile(tmp, bytes);
       await fs.rename(tmp, ref.path);
@@ -626,7 +626,7 @@ export async function exportCsvFile(csvText: string, suggestedName = "工作表.
     const name = path.split("/").pop() || suggestedName;
     const fs = await tauriMod("plugin-fs");
     // 与 writeFileRef 相同的非原子覆盖：先写临时文件，再 rename，写坏时保留原文件
-    const tmp = `${path}.sheetx.tmp`;
+    const tmp = `${path}.sheetpi.tmp`;
     try {
       await fs.writeFile(tmp, bytes);
       await fs.rename(tmp, path);

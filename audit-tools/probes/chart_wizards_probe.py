@@ -5,14 +5,14 @@
   1. 带合并大标题的选区：chart-create 建出的图表分类是真表头、系列数正确、标题取大标题（读模型数据核对）。
   2. 同样数据去掉标题行：建出的图表与改动前一致（回归，对比 before/after 两次运行的结果）。
   3. 日期格式列做分类的默认行为没变（分类是显示日期、数值列是销售额）。
-  4. 汇总表向导：字段名是真表头名（读弹层 DOM + __SHEETX_CHART__ 钩子）。
+  4. 汇总表向导：字段名是真表头名（读弹层 DOM + __SHEETPI_CHART__ 钩子）。
   5. 汇总表向导的类型徽标与「第一行不是表头」警告也跳过标题行（summary_type_flags）。
   6. 截图：带标题行的默认图表、组合图（柱 + 线都开数据标签）。
 
 运行（dev server 已在本工作副本 5193 端口启动）：
-    CHART_WIZARDS_PHASE=before SHEETX_URL=http://localhost:5193/ \
+    CHART_WIZARDS_PHASE=before SHEETPI_URL=http://localhost:5193/ \
         PROBE_OUT=audit-tools/.work/out/chart-wizards-before \
-        /Users/hz/project/xlsx/sheetx/.venv/bin/python3 audit-tools/probes/chart_wizards_probe.py
+        /Users/hz/project/xlsx/sheetpi/.venv/bin/python3 audit-tools/probes/chart_wizards_probe.py
     CHART_WIZARDS_PHASE=after  ... 同上（源码改完、Vite 刷新后）
 """
 import base64
@@ -161,7 +161,7 @@ await sleep(400);
 [...document.querySelectorAll('button')].find(b => (b.title || '').startsWith('汇总表'))?.click();
 await sleep(900);
 const chips = [...document.querySelectorAll('.summary-modal .field-chip-btn')].map(b => ({ text: b.textContent.trim(), title: b.title }));
-const hookHeaders = window.__SHEETX_CHART__?.summaryFields?.()?.headers ?? null;
+const hookHeaders = window.__SHEETPI_CHART__?.summaryFields?.()?.headers ?? null;
 document.querySelector('.summary-modal')?.closest('.modal-mask')?.click();
 await sleep(400);
 return { chips, hookHeaders };

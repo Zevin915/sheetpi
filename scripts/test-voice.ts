@@ -290,10 +290,10 @@ const onlyMarks = nextSpokenSentence("**\n**好了。", 0);
 assert(onlyMarks?.text === "好了。" && onlyMarks.end === 8, `按句先播：洗完什么都不剩的一句跳过 → ${JSON.stringify(onlyMarks)}`);
 
 
-// ---- 语音模块不依赖调试钩子：正式包里没有 window.__SHEETX__，桌面测试包里却有，所以在这里守住 ----
+// ---- 语音模块不依赖调试钩子：正式包里没有 window.__SHEETPI__，桌面测试包里却有，所以在这里守住 ----
 for (const f of ["voiceListener.ts", "voiceGateway.ts", "voiceSpeech.ts"]) {
-  const n = (readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8").match(/__SHEETX__/g) ?? []).length;
-  assert(n === 0, `调试钩子：${f} 不依赖 window.__SHEETX__（出现 ${n} 次）`);
+  const n = (readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8").match(/__SHEETPI__/g) ?? []).length;
+  assert(n === 0, `调试钩子：${f} 不依赖 window.__SHEETPI__（出现 ${n} 次）`);
 }
 
 console.log(`\n===== 结果：${ok} 通过 / ${fail} 失败 =====`);

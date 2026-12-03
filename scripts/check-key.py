@@ -5,7 +5,7 @@ from websocket import create_connection
 
 URL = "http://localhost:5188/"
 _s = socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.close()
-profile = tempfile.mkdtemp(prefix="sheetx-key-")
+profile = tempfile.mkdtemp(prefix="sheetpi-key-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900",
@@ -38,7 +38,7 @@ try:
         for _ in range(40):
             time.sleep(0.4)
             try:
-                if ev("typeof window.__SHEETX__ === 'object' && !!window.__SHEETX__.api"): return
+                if ev("typeof window.__SHEETPI__ === 'object' && !!window.__SHEETPI__.api"): return
             except Exception: pass
     send("Page.enable")
     boot()
@@ -53,7 +53,7 @@ try:
       setter.call(inp, 'sk-test-1234567890');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 900));
-      const raw = localStorage.getItem('sheetx.agent.key.v1');
+      const raw = localStorage.getItem('sheetpi.agent.key.v1');
       return { stored: !!raw, plain: raw ? raw.includes('sk-test') : null, remember: !!document.querySelector('.ai-key-row') };
     })()"""))
 
@@ -71,7 +71,7 @@ try:
     print("clear:", ev("""(async () => {
       [...document.querySelectorAll('.ai-eye')].find(b => b.textContent === '清除')?.click();
       await new Promise(r => setTimeout(r, 300));
-      return { stored: !!localStorage.getItem('sheetx.agent.key.v1'), value: document.querySelector('.agent-key-input')?.value ?? '' };
+      return { stored: !!localStorage.getItem('sheetpi.agent.key.v1'), value: document.querySelector('.agent-key-input')?.value ?? '' };
     })()"""))
 finally:
     chrome.terminate()
@@ -79,6 +79,6 @@ finally:
         chrome.wait(timeout=5)
     except subprocess.TimeoutExpired:
         chrome.kill(); chrome.wait()
-    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETX_KEEP_PROFILE=1 保留
-    if not os.environ.get("SHEETX_KEEP_PROFILE"):
+    # 只删本次自己建的浏览器配置目录（异常退出也走这里）；调试时 SHEETPI_KEEP_PROFILE=1 保留
+    if not os.environ.get("SHEETPI_KEEP_PROFILE"):
         shutil.rmtree(profile, ignore_errors=True)

@@ -1,5 +1,5 @@
 /**
- * SheetX 命令层：UI 按钮与 AI 工具共用的操作入口。
+ * SheetPi 命令层：UI 按钮与 AI 工具共用的操作入口。
  *
  * 为什么需要这一层：现有操作都是 App.tsx 里的 React 闭包，依赖当前选区、
  * 格式栏状态和弹窗状态。AI 若直接调 Univer API，会绕过工具栏同步、dirty
@@ -44,7 +44,7 @@ export interface CommandParam {
   enum?: string[];
 }
 
-export interface SheetXCommand {
+export interface SheetPiCommand {
   id: string;
   title: string;
   category: CommandCategory;
@@ -63,19 +63,19 @@ export interface AuditEntry {
   ms: number;
 }
 
-const registry = new Map<string, SheetXCommand>();
+const registry = new Map<string, SheetPiCommand>();
 const audit: AuditEntry[] = [];
 const AUDIT_LIMIT = 500;
 
-export function registerCommand(cmd: SheetXCommand): void {
+export function registerCommand(cmd: SheetPiCommand): void {
   registry.set(cmd.id, cmd);
 }
 
-export function getCommand(id: string): SheetXCommand | null {
+export function getCommand(id: string): SheetPiCommand | null {
   return registry.get(id) ?? null;
 }
 
-export function listCommands(): SheetXCommand[] {
+export function listCommands(): SheetPiCommand[] {
   return [...registry.values()];
 }
 

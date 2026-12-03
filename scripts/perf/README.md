@@ -1,4 +1,4 @@
-# SheetX 压测工具
+# SheetPi 压测工具
 
 用于验证大文件与多工作簿的内存/加载边界，不进入主 e2e 回归。
 
@@ -14,7 +14,7 @@ python3 scripts/perf/make-large-xlsx.py --rows 100000 --cols 8
 
 ```bash
 # dev server 需运行；如服务器只监听 IPv6，可用 http://[::1]:5188/
-SHEETX_URL=http://localhost:5188/ .venv/bin/python3 scripts/perf/stress.py \
+SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 scripts/perf/stress.py \
   --rows 100000 --cols 8 --docs 3
 ```
 
@@ -22,9 +22,9 @@ SHEETX_URL=http://localhost:5188/ .venv/bin/python3 scripts/perf/stress.py \
 
 - `--rows` / `--cols`：对应生成的资产
 - `--docs`：连续加载几个工作簿
-- `--out`：结果 JSON 路径（默认 `/tmp/sheetx-perf-*.json`）
+- `--out`：结果 JSON 路径（默认 `/tmp/sheetpi-perf-*.json`）
 
-脚本运行结束后会清理自己创建的 Chrome 配置目录（2026-11-24 起，对应审计 2.27）；审计时发现的旧 `sheetx-*` 目录没有动。
+脚本运行结束后会清理自己创建的 Chrome 配置目录（2026-11-24 起，对应审计 2.27）；审计时发现的旧 `sheetpi-*` 目录没有动。
 
 ## 2026-11-19 基线（macOS / headless Chrome 1440×900）
 

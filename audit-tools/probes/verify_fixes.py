@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """修复验收：一条命令跑完报告里各条问题对应的检查，逐条列出通过还是没通过。
 
-用法（在 sheetx 目录下；需要 dev server 已启动；不调用模型、不消耗额度、不出声）：
+用法（在 sheetpi 目录下；需要 dev server 已启动；不调用模型、不消耗额度、不出声）：
     .venv/bin/python3 audit-tools/probes/verify_fixes.py               # 全部
     .venv/bin/python3 audit-tools/probes/verify_fixes.py 1.1 1.2 2.4   # 只跑这些条目（按条目号前缀匹配）
     .venv/bin/python3 audit-tools/probes/verify_fixes.py --list        # 只列出有哪些检查，不运行
@@ -18,7 +18,7 @@ import json, os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent          # audit-tools
-PROJ = ROOT.parent                                     # sheetx
+PROJ = ROOT.parent                                     # sheetpi
 PY = str(PROJ / ".venv/bin/python3")
 OUT = ROOT / ".work" / "out" / "verify"
 DEFERRED = {"2.2", "2.20", "5.5", "5.7"}               # 本轮明确暂缓的条目（原因见报告的修复记录）；对应的检查不计入
@@ -97,7 +97,7 @@ def schema_checks(selected):
         add("2.1", "导出的图表文件通过 OOXML 架构校验", False, "缺少架构文件，先运行 python3 audit-tools/schema/prepare_schemas.py"); return
     for gen in ("audit-tools/node/mk-office-fixtures.ts", "audit-tools/node/pkgcheck.ts"):
         run(["pnpm", "tsx", gen], timeout=120)
-    files = [ROOT / ".work/office/in/T1_SheetX新建图表.xlsx", ROOT / ".work/pkg/Typical.xlsx"]
+    files = [ROOT / ".work/office/in/T1_SheetPi新建图表.xlsx", ROOT / ".work/pkg/Typical.xlsx"]
     code, out = run([PY, "audit-tools/schema/validate_xlsx.py", *map(str, files)], timeout=180)
     summary = next((l for l in reversed(out.splitlines()) if l.startswith("汇总")), tail(out))
     add("2.1", "导出的图表文件通过 OOXML 架构校验", code == 0, summary)

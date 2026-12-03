@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn native_query_reuses_parse_cache_until_file_changes() {
         let dir = std::env::temp_dir().join(format!(
-            "sheetx-native-cache-{}-{}",
+            "sheetpi-native-cache-{}-{}",
             std::process::id(),
             SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos()
         ));
@@ -268,7 +268,7 @@ mod tests {
             std::io::copy(&mut entry, &mut zout).unwrap();
         }
         let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-        zout.start_file("sheetx-cache-test.txt", stored).unwrap();
+        zout.start_file("sheetpi-cache-test.txt", stored).unwrap();
         std::io::Write::write_all(&mut zout, &vec![b'x'; 4096]).unwrap();
         zout.finish().unwrap();
     }

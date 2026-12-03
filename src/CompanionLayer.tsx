@@ -68,7 +68,7 @@ export interface CompanionHost {
 /** 读当前表格画布布局；内部对象经 _injector 取，失败退回公开接口，再失败返回 null（不出浮条） */
 export function companionLayout(api?: any): CompanionLayout | null {
   try {
-    const a = api ?? (window as any).__SHEETX__?.api;
+    const a = api ?? (window as any).__SHEETPI__?.api;
     const wb = a?.getActiveWorkbook?.();
     const sheet = wb?.getActiveSheet?.();
     if (!wb || !sheet) return null;

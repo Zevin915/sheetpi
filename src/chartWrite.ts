@@ -186,7 +186,7 @@ function encodeStyle(style: any): string {
 function styleExtension(style: any, kind?: string, aggregateFunc?: string, seriesAxes?: string[]): string {
   const b64 = encodeStyle({ __style: style ?? {}, __kind: kind, __aggregateFunc: aggregateFunc, __seriesAxes: seriesAxes });
   if (!b64) return "";
-  return `<c:extLst><c:ext uri="urn:sheetx:chart-style:1"><sx:style xmlns:sx="urn:sheetx:chart-style:1">${b64}</sx:style></c:ext></c:extLst>`;
+  return `<c:extLst><c:ext uri="urn:sheetpi:chart-style:1"><sx:style xmlns:sx="urn:sheetpi:chart-style:1">${b64}</sx:style></c:ext></c:extLst>`;
 }
 
 export function buildChartXml(model: ChartModel): string {

@@ -3,7 +3,7 @@ import { IRenderManagerService } from "@univerjs/engine-render";
 
 export function forceUniverRepaint(api?: any) {
   try {
-    const a = api ?? (window as any).__SHEETX__?.api;
+    const a = api ?? (window as any).__SHEETPI__?.api;
     const wb = a?.getActiveWorkbook?.();
     const unitId = wb?.getId?.();
     const injector = a?._injector;
@@ -21,7 +21,7 @@ export function forceUniverRepaint(api?: any) {
 
 export function viewportScrollDebug(api?: any) {
   try {
-    const a = api ?? (window as any).__SHEETX__?.api;
+    const a = api ?? (window as any).__SHEETPI__?.api;
     const wb = a?.getActiveWorkbook?.();
     const unitId = wb?.getId?.();
     const rm = a?._injector?.get(IRenderManagerService);
@@ -52,7 +52,7 @@ export function viewportScrollDebug(api?: any) {
  */
 export function getViewportScroll(api?: any): { x: number; y: number } | null {
   try {
-    const a = api ?? (window as any).__SHEETX__?.api;
+    const a = api ?? (window as any).__SHEETPI__?.api;
     const unitId = a?.getActiveWorkbook?.()?.getId?.();
     if (!unitId || !a?._injector) return null;
     const rm = a._injector.get(IRenderManagerService);
@@ -66,7 +66,7 @@ export function getViewportScroll(api?: any): { x: number; y: number } | null {
 /** 当前工作表的缩放比例（0.4–2.5）。图表 / 图片图层按它整体缩放：滚动值是按 100% 记的像素，不随缩放变 */
 export function getSheetZoom(api?: any): number {
   try {
-    const a = api ?? (window as any).__SHEETX__?.api;
+    const a = api ?? (window as any).__SHEETPI__?.api;
     const z = Number(a?.getActiveWorkbook?.()?.getActiveSheet?.()?.getZoom?.() ?? 1);
     return Number.isFinite(z) && z > 0 ? z : 1;
   } catch { return 1; }

@@ -16,9 +16,9 @@ use tauri::State;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 /// 稀疏模式的解压文件统一放在这个目录下（系统临时目录里应用专属的一层）；
-/// 每本书一个子目录，名为 sheetx-sparse-<pid>-<随机数>，启动时按 pid 清掉上次异常退出留下的。
-const TEMP_ROOT: &str = "sheetx-sparse";
-const TEMP_PREFIX: &str = "sheetx-sparse-";
+/// 每本书一个子目录，名为 sheetpi-sparse-<pid>-<随机数>，启动时按 pid 清掉上次异常退出留下的。
+const TEMP_ROOT: &str = "sheetpi-sparse";
+const TEMP_PREFIX: &str = "sheetpi-sparse-";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SparseSheet { pub name: String, pub rows: u64, pub cols: u64 }
@@ -299,7 +299,7 @@ fn build_offsets(path: &Path) -> Vec<(u32, u64, u64)> {
 /// 解压根目录：系统临时目录下应用专属的一层。
 fn temp_root() -> PathBuf { std::env::temp_dir().join(TEMP_ROOT) }
 
-/// 给一本书在 `root` 下新建解压目录（sheetx-sparse-<pid>-<随机数>）。
+/// 给一本书在 `root` 下新建解压目录（sheetpi-sparse-<pid>-<随机数>）。
 fn make_temp_dir_in(root: &Path) -> Result<PathBuf, String> {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let name = format!("{TEMP_PREFIX}{}-{nonce}", std::process::id());
@@ -346,7 +346,7 @@ fn load_book_into(path: &str, temp_dir: &Path) -> Result<SparseBook, String> {
     Ok(SparseBook { sheets, files, members, offsets, shared, temp_dir: temp_dir.to_path_buf() })
 }
 
-/// 清掉异常退出留下的解压目录。只动 `dir` 下名为 sheetx-sparse-<pid>-… 的目录，
+/// 清掉异常退出留下的解压目录。只动 `dir` 下名为 sheetpi-sparse-<pid>-… 的目录，
 /// 且那个进程必须已经不在；其它名字、还在运行的进程（包括自己）的一律不碰。
 /// `dir` 传解压根目录；旧版本直接建在系统临时目录下，所以那里也要扫一遍。
 pub fn cleanup_stale_in(dir: &Path) {
@@ -887,7 +887,7 @@ fn save_patched(path: &str, sheet: &str, edits: Vec<SparseEdit>, output: &str, b
     let written: Vec<SparseEdit> = by_row.values().flatten().cloned().collect();
     update_dimension(&patch_file, &written, || used_range(&source, &offs, &b.shared))?;
     // 生成新 zip：目标 worksheet 替换，其他条目原样复制
-    let tmp = format!("{}.sheetx.tmp", output);
+    let tmp = format!("{}.sheetpi.tmp", output);
     let staged = (|| -> Result<(), String> {
         let mut zin = ZipArchive::new(File::open(path).map_err(|e| format!("open source zip {path}: {e}"))?).map_err(|e| format!("read source zip {path}: {e}"))?;
         let mut zout = ZipWriter::new(File::create(&tmp).map_err(|e| format!("create tmp {tmp}: {e}"))?);
@@ -925,9 +925,9 @@ mod tests {
     fn fixture() -> PathBuf { PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../public/test-assets/big.xlsx") }
 
     #[test]
-    #[ignore = "手动：SHEETX_SPARSE_FILE=/path/to.xlsx cargo test sparse_external -- --ignored --nocapture"]
+    #[ignore = "手动：SHEETPI_SPARSE_FILE=/path/to.xlsx cargo test sparse_external -- --ignored --nocapture"]
     fn sparse_external() {
-        let p = std::env::var("SHEETX_SPARSE_FILE").expect("设置 SHEETX_SPARSE_FILE");
+        let p = std::env::var("SHEETPI_SPARSE_FILE").expect("设置 SHEETPI_SPARSE_FILE");
         let t = Instant::now();
         let b = load_book(&p).expect("sparse load");
         eprintln!("sparse open: {:?} in {}ms", b.sheets, t.elapsed().as_millis());
@@ -948,7 +948,7 @@ mod tests {
         use calamine::{open_workbook_auto, Reader};
         let p = fixture().to_string_lossy().to_string();
         let b = load_book(&p).expect("load");
-        let out = std::env::temp_dir().join("sheetx-sparse-save-test.xlsx");
+        let out = std::env::temp_dir().join("sheetpi-sparse-save-test.xlsx");
         save_patched(&p, "大数据", vec![SparseEdit { row: 2, col: 1, value: Some("项目X".into()) }], out.to_string_lossy().as_ref(), &b).expect("save");
         let mut wb = open_workbook_auto(&out).expect("open saved");
         let range = wb.worksheet_range("大数据").expect("sheet");
@@ -982,7 +982,7 @@ mod tests {
     impl TestDir {
         fn new(tag: &str) -> Self {
             let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-            let p = std::env::temp_dir().join(format!("sheetx-sparse-test-{tag}-{}-{nonce}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("sheetpi-sparse-test-{tag}-{}-{nonce}", std::process::id()));
             fs::create_dir_all(&p).unwrap();
             Self(p)
         }
@@ -1275,7 +1275,7 @@ mod tests {
         let dir = TestDir::new("tempdir");
         let root = dir.join("root");
         // 打开失败不留目录
-        assert!(load_book_in("/nonexistent/sheetx-missing.xlsx", &root).is_err());
+        assert!(load_book_in("/nonexistent/sheetpi-missing.xlsx", &root).is_err());
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         let b = load_book_in(&fixture().to_string_lossy(), &root).expect("load");
         // 真实文件：行索引一条不多、一条不少（每条都指着一个 <row）
@@ -1290,13 +1290,13 @@ mod tests {
         assert!(!temp.exists(), "书被丢弃后解压目录应被删除");
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         // 应用里实际用的根目录：系统临时目录下应用专属的一层
-        assert_eq!(temp_root(), std::env::temp_dir().join("sheetx-sparse"));
+        assert_eq!(temp_root(), std::env::temp_dir().join("sheetpi-sparse"));
     }
 
     #[test]
     fn cleanup_ignores_names_it_does_not_own() {
         let dir = TestDir::new("stale-names");
-        let keep = ["sheetx-sparse", "sheetx-sparse-test-x", "sheetx-sparse-abc-1", "sheetx-sparse-12", "other"];
+        let keep = ["sheetpi-sparse", "sheetpi-sparse-test-x", "sheetpi-sparse-abc-1", "sheetpi-sparse-12", "other"];
         for name in keep {
             fs::create_dir_all(dir.join(name)).unwrap();
             fs::write(dir.join(name).join("sheet0.xml"), b"x").unwrap();

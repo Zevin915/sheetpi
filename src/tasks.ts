@@ -1,5 +1,5 @@
 /**
- * SheetX 任务目录（Task Registry）。
+ * SheetPi 任务目录（Task Registry）。
  *
  * 原则：模型只选任务 + 填参数；宿主负责把任务组装成已有函数/命令并执行。
  * 原子工具不再暴露给模型，避免它自己拼 formula_op/range_op 等。

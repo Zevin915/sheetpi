@@ -1,4 +1,4 @@
-/** DeepSeek OpenAI-compatible client + SheetX tool definitions.
+/** DeepSeek OpenAI-compatible client + SheetPi tool definitions.
  * 原则：模型只看到任务（task）与少量只读工具；原子工具不暴露，避免自行拼凑。 */
 import { TASKS } from "./tasks";
 import { DEEPSEEK_SERVER_TOOLS, type ServerToolEvent } from "./webSearch";
@@ -36,7 +36,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "task",
-      description: "执行一个 SheetX 任务（唯一修改入口）。任务目录覆盖的必须用 task；不要试图调用底层工具或公式拼凑。参数用列名/区域，见任务目录。",
+      description: "执行一个 SheetPi 任务（唯一修改入口）。任务目录覆盖的必须用 task；不要试图调用底层工具或公式拼凑。参数用列名/区域，见任务目录。",
       parameters: {
         type: "object",
         properties: {
@@ -190,7 +190,7 @@ export function matchVoiceOption(text: string, options: string[]): string | null
   return bestLen >= 2 ? options[bestIdx] : null;
 }
 
-export const AGENT_SYSTEM_PROMPT = `你是 SheetX 的表格助手。你只能选择**任务**（task）或**提问**（ask_user），不能自己拼底层工具。
+export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。你只能选择**任务**（task）或**提问**（ask_user），不能自己拼底层工具。
 规则：
 1. 先调 get_context/describe_sheet 看元数据（工作表、字段、选区）；字段直接传列名或字母，不需要读原始数据。
 1b. 当前工作簿/工作表以每轮 [环境] 与 get_context 为准；历史对话里其他工作簿的表名/数据不要当成当前工作簿。
