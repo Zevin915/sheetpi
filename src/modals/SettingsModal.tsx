@@ -6,7 +6,7 @@ import { FEATURE_GROUPS, type FeatureDef } from "../appHelpers";
 import { featureBlocksOf } from "../featureToggles";
 import { type AiPrefs } from "../aiPrefs";
 import { HOVER_SPEEDS, ICON_SIZES, THEMES, type UiPrefs } from "../uiPrefs";
-import { useT } from "../i18n";
+import { useT, LANGS, setLangPref, getLangPref } from "../i18n";
 
 export type SettingsModalCtx = {
   agentKey: string;
@@ -39,6 +39,7 @@ function FeatureCheckbox({ f, has, toggle }: { f: FeatureDef; has: (k: string) =
 export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
   const { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs } = ctx;
   const { t, tf } = useT();
+  const langPref = getLangPref();   // useT() 已经订阅了语言变化，切换后这里会重新渲染
   return (
         <div className="modal-mask" onClick={() => setShowSettings(false)}>
           <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
@@ -127,7 +128,21 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
 
                 {settingsTab === "general" && (
                   <>
-                    <div className="pane-hint">默认行为、自动保存和启动选项。</div>
+                    {/* 语言：放在最前面，切换立即生效（整个界面 + 引擎自带菜单 + AI 输出都跟着变） */}
+                    <div className="pref-row">
+                      <span className="pref-label">{t("settings.langLabel")}</span>
+                      <div className="seg">
+                        {LANGS.map((l) => (
+                          <button key={l.key}
+                            className={"seg-btn" + (langPref === l.key ? " on" : "")}
+                            onClick={() => setLangPref(l.key)}>{l.native}</button>
+                        ))}
+                        <button className={"seg-btn" + (langPref === "system" ? " on" : "")}
+                          onClick={() => setLangPref("system")}>{t("settings.langSystem")}</button>
+                      </div>
+                      <span className="pref-note">{t("settings.langHint")}</span>
+                    </div>
+                    <div className="pane-hint">{t("settings.generalHint")}</div>
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={autoSave} onChange={(e) => updateAutoSave(e.target.checked)} />

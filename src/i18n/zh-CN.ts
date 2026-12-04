@@ -1325,8 +1325,10 @@ export const zhCN = {
   },
   settings: {
     close: "关闭",
+    generalHint: "默认行为、自动保存和启动选项。",
     lang: "语言",
     langHint: "切换立即生效，不用重启。",
+    langLabel: "语言",
     langSystem: "跟随系统",
     logCleared: "日志已清空",
     logExported: "已导出 {n} 条日志",
@@ -1431,8 +1433,6 @@ export const zhCN = {
     valueLabel: "{agg}·{h}",
     valueLabelCount: "计数·{h}",
   },
-  testArr: ["甲", "乙"],
-  testStr: "测试",
   theme: {
     autumn: "秋·琥珀",
     dark: "深色",

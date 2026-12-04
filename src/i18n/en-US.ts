@@ -1330,8 +1330,10 @@ export const enUS: MessageTree = {
   },
   settings: {
     close: "Close",
+    generalHint: "Default behavior, auto save and startup options.",
     lang: "Language",
     langHint: "Takes effect immediately. No restart needed.",
+    langLabel: "Language",
     langSystem: "Follow system",
     logCleared: "Logs cleared",
     logExported: "Exported {n} log entries",
@@ -1436,8 +1438,6 @@ export const enUS: MessageTree = {
     valueLabel: "{agg} · {h}",
     valueLabelCount: "Count · {h}",
   },
-  testArr: ["A", "B"],
-  testStr: "Test",
   theme: {
     autumn: "Autumn · Amber",
     dark: "Dark",

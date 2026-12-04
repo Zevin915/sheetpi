@@ -166,6 +166,18 @@ export function matchVoiceOption(text: string, options: string[]): string | null
     const n = cn[m[1]] ?? Number(m[1]);
     if (n >= 1 && n <= options.length) return options[n - 1];
   }
+  // ①b 英文序号：second / the second one / option two / number 3（英文用户用嘴选选项）
+  //     中文分支保持原样；这里只在英文界面上补一条并行的识别路径。
+  const en: Record<string, number> = {
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+    first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10,
+  };
+  const low = t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const mEn = low.match(/^(?:(?:the|option|number|choice|pick|select|choose|go|with|i|want|take|use))*(?:the)?(10|[1-9]|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?:one|option|choice)?$/);
+  if (mEn) {
+    const n = en[mEn[1]] ?? Number(mEn[1]);
+    if (n >= 1 && n <= options.length) return options[n - 1];
+  }
   const norm = (s: string) => s.replace(/\s+/g, "");
   // ② 整句一致
   const tt = norm(t);

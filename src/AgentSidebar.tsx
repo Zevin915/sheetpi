@@ -17,7 +17,7 @@ import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
 import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
 import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
-import { t, tf, useT, type MessageKey } from "./i18n";
+import { t, tf, useT, getLang, type MessageKey } from "./i18n";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -480,7 +480,7 @@ export function AgentSidebar(props: Props) {
       if (!synth) { if (seq === speakSeqRef.current) { speakPlanRef.current = null; finishSpeaking(); } return; }
       synth.cancel();
       const u = new SpeechSynthesisUtterance(text.slice(0, 200));
-      u.lang = "zh-CN";
+      u.lang = getLang();          // 播报语言跟界面语言：中文 zh-CN、英文 en-US
       u.rate = voiceRate ?? 1;
       u.pitch = voicePitch ?? 1;
       // 只用系统本地的声音：浏览器给的声音列表里有一部分要联网（桌面 WebView 里也没有），
@@ -586,10 +586,12 @@ export function AgentSidebar(props: Props) {
       const synth = window.speechSynthesis;
       if (!synth) return;
       const u = new SpeechSynthesisUtterance(text);
-      u.lang = "zh-CN"; u.rate = (voiceRate ?? 1) * 1.05;
+      u.lang = getLang(); u.rate = (voiceRate ?? 1) * 1.05;
       const voices = synth.getVoices();
-      const zh = voices.find((v) => /zh|中文|Chinese/i.test(v.lang + v.name) && (v as SpeechSynthesisVoice).localService !== false);
-      if (zh) u.voice = zh;
+      // 按界面语言挑本地声音：中文 /zh|中文|Chinese/，英文 /^en|English/
+      const want = getLang() === "en-US" ? /^en|English/i : /zh|中文|Chinese/i;
+      const hit = voices.find((v) => want.test(v.lang + v.name) && (v as SpeechSynthesisVoice).localService !== false);
+      if (hit) u.voice = hit;
       synth.speak(u);
     } catch { /* ignore */ }
   }
