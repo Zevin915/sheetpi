@@ -438,7 +438,7 @@ meta.register({
 ### 8.2 接口
 
 ```ts
-interface SheetXCommand<P = any, R = any> {
+interface SheetPiCommand<P = any, R = any> {
   id: string;                    // "format.bold"
   title: string;                 // "加粗"
   category: "file"|"sheet"|"range"|"format"|"data"|"summary"|"chart"|"app"|"meta";
@@ -699,7 +699,7 @@ interface SelectionRef {
 - 本地 ring buffer（最近 500 条）：时间、工具、参数、影响范围、结果、耗时、token。
 - 不含单元格内容（只含范围与摘要）。
 - 支持导出 JSON。
-- 审计环在 `src/commands.ts`（最近 500 条，`__SHEETX__.audit` 读取）；面向用户的操作日志见《日志与本地数据.md》（侧栏“操作记录”页签未做）。
+- 审计环在 `src/commands.ts`（最近 500 条，`__SHEETPI__.audit` 读取）；面向用户的操作日志见《日志与本地数据.md》（侧栏“操作记录”页签未做）。
 
 ---
 
@@ -802,7 +802,7 @@ const FAST = [
 | 真实 API 冒烟 | 手动，1 条简单指令；检查流式/错误码 |
 | 回归 | 现行验收口径（基线见 §40.3）：静音端到端 325、`test-regressions.ts` 121、Markdown 渲染 47、智能助手 203、文件读写与汇总 112、AI 伴随 102、AI 伴随设置 35、日常小功能 46、图表/汇总向导 62、查找替换 73、工作表面板 30、语音 121（2026-11-30 起，原 88）、Rust 36、验收脚本 83，全部通过（智能助手 127→166→187→203、图表/汇总向导 28→62 的更新过程见 §39、§40.5、§41、§42；语音网关测试脚本随网关移除，见 §38.8） |
 
-Mock 协议：`window.__SHEETX__.agentMock = (messages, tools) => Response`，e2e 注入。
+Mock 协议：`window.__SHEETPI__.agentMock = (messages, tools) => Response`，e2e 注入。
 
 ---
 
@@ -926,13 +926,13 @@ open prototype/ai-sidebar.html
 | 模块 | 文件 | 说明 |
 |---|---|---|
 | 元数据索引 | `src/meta.ts` | 区域级 `RegionMeta`/`ColumnMeta`；表头推断（置信度）；列类型（text/number/date/bool/mixed/empty）；样本与非空率；`resolveSheet`/`resolveColumn`（精确→字母→序号→模糊，重名返回候选）；`parseA1`/`toA1`；TTL 400ms 缓存 + `invalidateMeta()` |
-| 命令层 | `src/commands.ts` | `SheetXCommand` 注册表、风险等级、`executeCommand`、审计环（500 条）、`resolveTarget`（名称→sheet/选区）、`resolveColumnIndex` |
+| 命令层 | `src/commands.ts` | `SheetPiCommand` 注册表、风险等级、`executeCommand`、审计环（500 条）、`resolveTarget`（名称→sheet/选区）、`resolveColumnIndex` |
 | 命令注册 | `src/App.tsx` | P0 命令：`range.select`、`range.expandToData`、`range.write`、`range.clear`、`format.set`、`format.merge`、`format.beautifyHeader`、`data.sort`、`data.text2num`、`sheet.activate`、`sheet.create`、`sheet.delete`、`summary.create`、`file.save` |
 | AI 侧边栏 | `src/AgentSidebar.tsx` | 右侧 dock（392px），表格自动让位；上下文胶囊（焦点工作表 + 选区，600ms 刷新）；流式输出；三档确认（每次/仅危险/后台）；确认卡（执行/定位/取消）；工具消息 + 撤销；mock provider 钩子 |
 | 元数据面板 | `src/MetaPanel.tsx` | 结构/字段/AI 视角三个页签；工作表切换；在表格中定位；700ms 自动刷新；只读 |
 | 流式客户端 | `src/agent.ts` | `deepseekChatStream`：SSE 解析、增量文本回调、工具调用按 index 累积 |
 | 上下文注入 | `src/AgentSidebar.tsx` | 每轮 user 消息末尾追加 `[环境] 焦点工作表/选区/行列/字段/metaVersion` |
-| 调试钩子 | `src/App.tsx` | `__SHEETX__.meta/metaInvalidate/resolveSheet/resolveColumn/runCommand/audit` |
+| 调试钩子 | `src/App.tsx` | `__SHEETPI__.meta/metaInvalidate/resolveSheet/resolveColumn/runCommand/audit` |
 | Key 存储 | `src/keystore.ts` | AES-GCM-256；Web 不可导出 CryptoKey 存 IndexedDB，桌面版把密钥的原始字节当普通数据存 IndexedDB（不经过系统钥匙串，见上表 API Key 一行）；密文存 localStorage；启动自动恢复；可一键清除；无明文、不进日志/对话历史 |
 | 账号登录 | 调研结论 | DeepSeek 没有公开的第三方 OAuth 文档；`@deepseek-ai/dsh-deepseek-account-platform` 是 DeepSeek Harness 的浏览器 PKCE 授权插件（依赖 dsh credentials/authorization/webserver），且提供的是账号资料/余额，不等同于 API 调用凭据。因此暂不做“扫码登录”，等官方开放 OAuth 再评估 |
 
@@ -1492,7 +1492,7 @@ e2e 311 全绿（当时基线；后续语音/页面能力见 §38。2026-11-25 �
 
 ### 38.8 语音网关（已移除，2026-11-30）
 
-原来的本机语音网关（`voice-gateway/server.mjs`：WebSocket + VAD（能量/静音 700ms）+ DeepSeek ASR，`ws://127.0.0.1:8787`，带来源校验和令牌默认强制）随实时对话改版整个移除：打包成桌面应用后没有人去启动这个 Node 进程，一开「实时」就报“语音网关令牌未设置”；识别全部改走 DeepSeek 之后（§40.4），页面内监听已有同一套断句，网关只是多绕一道。设置里的「语音网关令牌」、localStorage 键 `sheetx.voice.token`、构建变量 `VITE_SHEETX_VOICE_TOKEN` 一并删掉。「实时对话」现在也走页面内监听（`src/voiceListener.ts`），ASR 文本仍直接调用现有助手（保留任务制/工具/审批）。
+原来的本机语音网关（`voice-gateway/server.mjs`：WebSocket + VAD（能量/静音 700ms）+ DeepSeek ASR，`ws://127.0.0.1:8787`，带来源校验和令牌默认强制）随实时对话改版整个移除：打包成桌面应用后没有人去启动这个 Node 进程，一开「实时」就报“语音网关令牌未设置”；识别全部改走 DeepSeek 之后（§40.4），页面内监听已有同一套断句，网关只是多绕一道。设置里的「语音网关令牌」、localStorage 键 `sheetx.voice.token`、构建变量 `VITE_SHEETPI_VOICE_TOKEN` 一并删掉。「实时对话」现在也走页面内监听（`src/voiceListener.ts`），ASR 文本仍直接调用现有助手（保留任务制/工具/审批）。
 
 - 已做（2026-11-30）：持续聆听、播报期间可打断（打断检测，用户开口立刻停播）、防自听、AI 忙时插话先停当前轮、按句先播——详见《语音助手方案.md》§14；
 - 未做：流式 TTS 播放（DeepSeek 的 WebSocket TTS，现在还是一句合成完才开始播）、WebRTC（LiveKit/Pipecat）。采集已加 `echoCancellation` + `noiseSuppression`（浏览器本地实现，2026-11-26）。
@@ -1587,8 +1587,8 @@ e2e 314 全绿（当时基线；现行验收口径见 §39、§40）。
 **怎么复跑**（详见 `audit-tools/README.md` 与探针文件头注释）：
 
 ```bash
-SHEETX_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/voice_probe.py            # 静音全套（15 项 268 条断言，含 V18）
-VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py   # 真实链路 V13–V17、V19：真实播放与手势解锁、合成→识别环回、三条路径的真实识别、实时对话的真实链路（会花额度，Key 读 audit-tools/.work/real-model.env）
+SHEETPI_URL=http://localhost:5188/ .venv/bin/python3 audit-tools/probes/voice_probe.py            # 静音全套（15 项 268 条断言，含 V18）
+VOICE_PROBE_REAL=1 SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py   # 真实链路 V13–V17、V19：真实播放与手势解锁、合成→识别环回、三条路径的真实识别、实时对话的真实链路（会花额度，Key 读 audit-tools/.work/real-model.env）
 ```
 
 > 原来还有两条网关复跑命令（`node voice-gateway/test-server.mjs` 协议/安全/VAD 23 项、环回第二阶段）；网关 2026-11-30 起移除，这两条已删。
@@ -1725,8 +1725,8 @@ VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_pro
 
 **2026-11-27 续：用户试用打包出来的桌面版后（图表两件事，另见《进度记录.md》同日条目里的功能显示）**
 
-- **正式构建里图表和图片不跟随滚动、不跟随缩放**。两个图层每帧读滚动位置和缩放比例时，走的是 `window.__SHEETX__`——它只在开发模式下创建。开发模式下一切正常（所有探针都在这里跑），正式构建（打包的桌面版、`pnpm build` 的产物）里读到的是空值，图层从不更新。这个缺陷在正式包里一直存在，上一轮加的缩放跟随也照抄了同一条路；它能活到用户面前，是因为我把桌面包交出去之前只在桌面壳里验证了“能启动、界面加载”，一项功能都没在正式包里试过。改法：两个图层显式传引擎（`getAPI()` 包一层，没初始化好返回 null，不在渲染期抛错）；排查了源码里其余依赖调试入口的地方，只有这两个图层影响正式构建。新增两道守护：开发模式下「删掉调试入口」的模拟组（图表探针第 5 组，12 项）和真正在正式构建上跑的探针 `prod_overlay_probe.py`（16 项：先断言页面里没有调试入口，再用真实键鼠键入数据、建图、滚动、缩放）。去掉修复时分别失败 10 项和 8 项。
+- **正式构建里图表和图片不跟随滚动、不跟随缩放**。两个图层每帧读滚动位置和缩放比例时，走的是 `window.__SHEETPI__`——它只在开发模式下创建。开发模式下一切正常（所有探针都在这里跑），正式构建（打包的桌面版、`pnpm build` 的产物）里读到的是空值，图层从不更新。这个缺陷在正式包里一直存在，上一轮加的缩放跟随也照抄了同一条路；它能活到用户面前，是因为我把桌面包交出去之前只在桌面壳里验证了“能启动、界面加载”，一项功能都没在正式包里试过。改法：两个图层显式传引擎（`getAPI()` 包一层，没初始化好返回 null，不在渲染期抛错）；排查了源码里其余依赖调试入口的地方，只有这两个图层影响正式构建。新增两道守护：开发模式下「删掉调试入口」的模拟组（图表探针第 5 组，12 项）和真正在正式构建上跑的探针 `prod_overlay_probe.py`（16 项：先断言页面里没有调试入口，再用真实键鼠键入数据、建图、滚动、缩放）。去掉修复时分别失败 10 项和 8 项。
 - **新建图表的大小随表格可视区域变**（`chartLayout.defaultChartSize`）。以前写死（AI 720×420、界面向导 480×300、单独工作表 720×420），在 1280×533 的可视区域里占近八成高度。现在：屏幕上占可视宽 42%、高 58%，夹在 320×210 到 900×540 之间；再除以工作表缩放换算成表上像素（任何缩放下屏幕上占的比例一致），夹在 240×160 到 1400×900 之间；量不到可视区域时 640×380。1440×636 → 605×369，1280×533 → 538×309，1900×836 → 798×485。三条新建路径（AI、界面向导、单独工作表）都用它；已有图表和「图表集合」的陈列（统一 480×300）不变。单测 62 → 72，探针 `chart_size_probe.py` 17 项。
 
-**给以后的我**：开发模式下探针全绿，不代表正式构建没问题。凡是读运行时状态的代码，取引擎和状态只能走正式路径，`window.__SHEETX__` 只给探针用；图层、浮层、截图这类“看得见”的改动，交付前在正式构建上跑一次 `prod_overlay_probe.py`。
+**给以后的我**：开发模式下探针全绿，不代表正式构建没问题。凡是读运行时状态的代码，取引擎和状态只能走正式路径，`window.__SHEETPI__` 只给探针用；图层、浮层、截图这类“看得见”的改动，交付前在正式构建上跑一次 `prod_overlay_probe.py`。
 

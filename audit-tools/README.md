@@ -15,10 +15,10 @@
 
 | 需要 | 说明 |
 |---|---|
-| dev server | `pnpm dev`（默认 5188）。浏览器类工具都依赖 dev 构建才有的 `window.__SHEETX__` 调试钩子 |
+| dev server | `pnpm dev`（默认 5188）。浏览器类工具都依赖 dev 构建才有的 `window.__SHEETPI__` 调试钩子 |
 | Python 依赖 | 项目的 `.venv`（需要 `websocket-client`） |
 | Node 侧 | `pnpm tsx`（项目自带） |
-| Chrome | 默认路径 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，可用 `SHEETX_CHROME` 改 |
+| Chrome | 默认路径 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，可用 `SHEETPI_CHROME` 改 |
 | xmllint | macOS 自带（架构校验用） |
 | LibreOffice | 可选，用于让真实表格软件读导出文件 |
 | 网络 | 仅 `schema/prepare_schemas.py` 首次下载架构文件时需要（要走代理时设 `AUDIT_PROXY`） |
@@ -97,7 +97,8 @@ audit-tools/
 │   ├── open_with_probe.py            「用 SheetPi 打开」：注入 __TAURI_INTERNALS__ 桩模拟桌面壳，验证系统交来的文件在冷启动、运行中都会打开且只打开一次，打不开时有提示（19 项，退出码自检）
 │   ├── search_probe.py               查找替换与三个查找选项
 │   ├── sheets_panel_probe.py         工作表面板：重命名/复制/上移/下移/护栏/快照回环/拖标签实测
-│   ├── voice_probe.py                语音助手运行验证（静音套件：含实时对话 V9/V9b/V9c、语音选项 V9d；真实链路 V13–V17、V19）
+│   ├── voice_probe.py                语音助手运行验证（静音套件：含实时对话 V9/V9b/V9c、语音选项 V9d、近音纠正 V9e、重复指令 V9f；真实链路 V13–V17、V19）
+│   ├── storage_migration/            改名后的存储迁移端到端（真实桌面测试包，两次启动）：mig_e2e.py + mig1.js（种旧数据）+ mig2.js（核对）
 │   ├── desktop_probe.py              桌面探针：真实桌面窗口（打包后的 WKWebView 测试包）里跑语音场景 D1–D6 和入口巡检
 │   ├── layout_matrix_probe.py       布局矩阵：2 主题 × 5 尺寸 × 8 界面状态，查出窗 / 重叠 / 工具栏溢出 / 关键按钮不见 / 图表弹窗挤压
 │   ├── edge_probe.py                边缘输入：空表逐个点工具栏按钮、怪字符、真实键入、数值边界、求和、一行表 / 全空列
@@ -310,41 +311,42 @@ python3 audit-tools/node/pick_colors.py                                   # 各�
 
 ## 日常功能批次探针（2026-11-25 至 11-26 新增）
 
-这一批探针跟着 11-25/26 的功能走，每个文件一条命令。**跑之前显式传 `SHEETX_URL` 指向存活的 dev server**（部分脚本有默认端口，但端口不一定和你的一致）；跑全套时建议前面加 `caffeinate -i`，防止机器休眠把浏览器探针打断。浏览器一律经静音 `harness.py` 启动，不打开语音面板（`voice_probe.py` 的真实链路几项除外）。
+这一批探针跟着 11-25/26 的功能走，每个文件一条命令。**跑之前显式传 `SHEETPI_URL` 指向存活的 dev server**（部分脚本有默认端口，但端口不一定和你的一致）；跑全套时建议前面加 `caffeinate -i`，防止机器休眠把浏览器探针打断。浏览器一律经静音 `harness.py` 启动，不打开语音面板（`voice_probe.py` 的真实链路几项除外）。
 
 ```bash
-SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/probes/…
+SHEETPI_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/probes/…
 ```
 
 **Node 版本（2026-11-30）**：Node 测试套件和质量门要用 Homebrew 的 Node 26（`/opt/homebrew/bin/node`）。如果在 WorkBuddy 里跑，它自带的 Node 22.22.2 会排在 PATH 最前，`test-regress-markdown.tsx` 会在 worker 里报 `Unknown file extension ".tsx"`（tsx 4.23 + Node 22 的已知问题），连带验收 1.10 失败。跑法：`WBFREE="$(echo "$PATH" | tr ':' '\n' | grep -v 'workbuddy/binaries' | paste -sd: -)"; env -u NODE_OPTIONS PATH="$WBFREE" …`。另外 WorkBuddy 的批量删除保护会拦下 Vite 的 `--emptyOutDir`（超过 50 个文件），跑质量门前先把 `audit-tools/.work/dist-prod*` 改名挪开。
 
-**桌面探针的启动方式和时机（2026-11-30）**：探针直接执行测试包主程序并显式传环境变量（不抢焦点）。**不要用 `open --env`**——在本机这条路的 `--env` 到不了进程，测试入口读不到脚本就静默返回。锁屏下也能跑（实测 77 项全过），只是定时器偏慢、断言偶发超时不好判读，默认在锁屏时退出（退出码 3），`SHEETX_PROBE_IGNORE_LOCK=1` 可越过；结果文件 60 秒内不出现就提前结束并说明原因。D6「关闭面板后释放麦克风」的判定全走 `MediaStreamTrack.prototype.stop`、按轨道查表（不依赖实例覆盖，原因见脚本内注释），连跑 16 次零失败。
+**桌面探针的启动方式和时机（2026-11-30）**：探针直接执行测试包主程序并显式传环境变量（不抢焦点）。**不要用 `open --env`**——在本机这条路的 `--env` 到不了进程，测试入口读不到脚本就静默返回。锁屏下也能跑（实测 77 项全过），只是定时器偏慢、断言偶发超时不好判读，默认在锁屏时退出（退出码 3），`SHEETPI_PROBE_IGNORE_LOCK=1` 可越过；结果文件 60 秒内不出现就提前结束并说明原因。D6「关闭面板后释放麦克风」的判定全走 `MediaStreamTrack.prototype.stop`、按轨道查表（不依赖实例覆盖，原因见脚本内注释），连跑 16 次零失败。
 
 **浏览器语音探针（`voice_probe.py`，无头 Chrome）要在屏幕解锁时跑**：锁屏下 Chrome 假麦克风设备的 `getUserMedia` 挂起、页面内 AudioContext 的音频回调几乎不触发（30 秒 1 次，反节流开关无效）。真实链路（`VOICE_PROBE_REAL=1`，V13–V17、V19）锁屏下必然失败；`run_live` 检测到锁屏会自动改用页面内 PCM 假麦克风，但也只能让监听器启动。**用 `PROBE_ONLY` 跑子集时要带上 `S1_plant_key`**，否则语音按钮因无 Key 不启动。
 | 探针 | 验什么 | 怎么跑 |
 |---|---|---|
-| `companion_probe.py` | AI 伴随全链路：真实鼠标悬停 → 浮条 → 点建议 → 侧栏投递（假模型数请求）；单元格命中校准（滚动 / 非整像素滚动 / 改行高列宽 / 隐藏行列 / 冻结 / 缩放 80% 与 150%，对照 Univer 自己的命中链，缩放另加真实点击对照）；抑制条件、设置开关、冷却分档、页面内浮条、对比度、Esc、轮询不常驻 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_probe.py`；`PROBE_ONLY=01_图表,06_…` 只跑部分 |
-| `companion_review.py` | AI 伴随的独立审核（140 项）：按契约写、不看实现，只认 `.companion-strip` 等选择器和 `__SHEETX__.companion` 钩子；全部用 CDP 真实鼠标事件 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_review.py [步骤名…]`；输出 `ok:` / `FAIL:` 行，截图在 `evidence/results/companion_review/` |
-| `companion_settings_probe.py` | 「设置 → 智能 → AI 伴随」分组：位置（“交互”之后、“上下文”之前）、触发时机分段按钮、六类对象复选框、tellAi 开关；点击后 `sheetx.ai.prefs.v1` 的 `companion` 字段跟着变、刷新后保持；深浅主题截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/companion_settings_probe.py` |
-| `daily_probe.py` | 日常小功能：撤销 / 重做按钮（置灰与撤销栈）、导出 CSV（内容与 BOM）、底栏 Σ 写入位置推断、行高 / 列宽对话框；浅 / 深色截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/daily_probe.py`；只跑部分：末尾跟 `undo_redo export_csv` 等名字 |
-| `chart_wizards_probe.py` | 图表 / 汇总向导识别标题行：带合并大标题的选区建出的图分类是真表头、标题取大标题；去掉标题行与改动前一致（回归对照）；日期列默认行为不变；汇总表字段名与类型徽标跳过标题行；组合图双数据标签截图 | 改代码前后各跑一遍对照：`CHART_WIZARDS_PHASE=before SHEETX_URL=… PROBE_OUT=… .venv/bin/python3 audit-tools/probes/chart_wizards_probe.py`，改完 `CHART_WIZARDS_PHASE=after` 再跑 |
-| `ai_tools_probe.py` | AI 工具反馈（2026-11-26）：行高列宽不传 target 也按写法判断行 / 列、`auto` 按内容自适应、版面自检 `layout-check` 只读且报得出被裁的行 / 被截的列、建图不压数据（右侧放不下就放数据下方）、建在别的表上自动切过去、落在屏幕外自动滚到图、`chart-create` / `chart-list` 按图框实际占比报告可见性、`screenshot` 按 id 截指定的图；写入的左上角支持 A1 写法并回实际写入的区域、新增只读的 `read-range`、建图遇到第一行不是表头时报错带第一行的实际值。结果里每个布尔值都是断言，有 false 时退出码为 1 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/ai_tools_probe.py` |
-| `web_search_probe.py` | 联网搜索（2026-11-26）：页面里拦下 `/chat/completions`，按真实接口录下的结构回放流式响应（`server_tool_event`、最后的 `server_tool_calls` 与 `annotations`）。核对开关打开时请求里确有 `deepseek_web_search`、`deepseek_read_url` 两项且与函数工具并存、能力手册说明“已开启”；回复前的过程卡片（关键词、来源链接新标签页打开、次数、引用条数）；下一轮请求的历史带着搜索记录（含 signature）和引用，函数调用那一轮同样带上；输入框上方按钮关闭后偏好落盘、不再声明、手册改口；设置页开关与按钮同步；deepseek-v4-pro 不声明；普通回答不出卡片。不调真实接口 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/web_search_probe.py` |
-| `chart_layout_probe.py` | 图表四件事（2026-11-26）：八种建图顺序（AI 建 / 界面向导建 / 导入的两格锚定图）后一张不压前一张、上下排留间距；用 CDP 真实鼠标拖动图表——靠近别的图表吸到边、紧挨着放留 24 像素间距、出现参考线、离得远不吸、Esc 取消、放下后格子位置和格内偏移写进模型，工作表缩放到 60% 再来一遍；`task(chart-update)` 原地改图（只改类型时堆叠 / 平滑 / 数值列 / 外观都在，取消堆叠，换范围，聚合 avg / sum / 关，导入的图，不带 id 改最近一张，找不到 id 报错，配色真的换颜色，空区域建图报错）；`screenshot` 的 `zoom`（缩小、放大、fit 装不下自动降档、上下限 0.4 / 2.5、看不懂的不缩放、每次截完精确恢复缩放和滚动，工具报错也恢复）；图表图层在 40% / 60% / 150% 下都压在同样的格子上。运行中弹出对话框会被记下并关闭（计入失败）。探针里的 Esc 在页面内派发（无头 Chrome 经 CDP 收到 Esc 后动画帧不再触发） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/chart_layout_probe.py`；2026-11-27 加第 5 组 `no_hook_follow`（12 项）：建好图表和图片后删掉 `window.__SHEETX__` 模拟正式构建，用真实滚轮和缩放控件验证图层仍跟随——正式包里图层曾因为读引擎时走调试入口而钉在原地 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/chart_layout_probe.py` |
-| `chart_size_probe.py` | 新建图表大小（2026-11-27）：AI 建图和界面向导建图的大小都等于“可视宽 42% × 可视高 58%（屏幕上夹 320×210 ~ 900×540）÷ 缩放，再夹 240×160 ~ 1400×900”（公式在探针里独立实现一份）；1440×900 窗口约 605×369，50% 缩放时表上大小翻倍、屏幕比例不变，1900×1100 窗口约 798×485；建出来的图完整落在可视区域里。另开一个 1900×1100 的浏览器对比 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/chart_size_probe.py` |
-| `prod_overlay_probe.py` | **正式构建**上的冒烟（2026-11-27，用户试用打包的桌面版后发现图表不跟随滚动 / 缩放）：页面里没有 `window.__SHEETX__`（先断言这一点），数据靠真实键入（点单元格、`Input.insertText`、Enter），点工具栏「插入图表」和弹窗按钮建图，对画布发滚轮事件，用右下角缩放控件缩到 80%。断言图表跟着滚动、滚回原位（±2 像素）、宽高变成 0.8 倍、左上角仍压在锚点上、缩回后恢复。去掉修复时 16 项里 8 项失败 | 先 `pnpm exec vite build --outDir audit-tools/.work/dist-prod-overlay --emptyOutDir` 并 `python3 -m http.server 5197 --bind 127.0.0.1 --directory audit-tools/.work/dist-prod-overlay`（跑完停掉），再 `SHEETX_URL=http://127.0.0.1:5197/ .venv/bin/python3 audit-tools/probes/prod_overlay_probe.py` |
-| `feature_toggles_probe.py` | 设置 → 功能显示（2026-11-27，开关从 27 个补到 54 个）：注册表里每个开关都有对应的界面选择器，逐个验证三相——默认可见、只关它（对应元素消失）、只开它（重新出现），54 个全部通过；另验证设置页本身：复选框与注册表一一对应、默认全选、分组标题和组说明正确、细分项缩进；在设置里点掉「水平对齐」按钮立即消失，「恢复全部默认」后回来。全程不点语音助手的麦克风 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/feature_toggles_probe.py`；2026-11-27 又补排法断言（9 项）：带细分开关的成一族——总开关单独一行，细分开关缩进在正下方并有竖线连着，15 个细分开关都在族里，一级开关在每组里只占两列，面板不横向溢出 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/feature_toggles_probe.py` |
-| `key_store_probe.py` | DeepSeek Key 的本地保存（2026-11-27，用户在桌面版遇到「想要使用钥匙串」的系统提示之后）。先用网页模式验证原路径没变（v1 密文 + 持久化的 CryptoKey，读写得回）；再用 CDP 预先注入 `window.__TAURI_INTERNALS__` 桩并刷新模拟桌面壳：能识别桌面模式；启动时把上一步留下的“钥匙串版”存档丢掉；再布置一次旧存档，读取时不读那条 CryptoKey 记录（拦截 `IDBObjectStore.prototype.get` 记录被读取的键名——Chromium 里没有钥匙串，用这个代表“不碰钥匙串”）；桌面路径保存、读取得回，密钥是普通字符串、不产生 CryptoKey 记录；localStorage 和 IndexedDB 里都没有明文；刷新后仍在；清除后全部删光。探针第一版就抓到一个真问题：`loadApiKey` 里取密钥的那一行还是直接读 CryptoKey 记录 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/key_store_probe.py` |
-| `open_with_probe.py` | 「用 SheetPi 打开」（2026-11-27，用户在访达的「打开方式」里找不到 SheetPi——应用没有声明能打开 xlsx / csv）：用 CDP 预先注入 `window.__TAURI_INTERNALS__` 桩并刷新模拟桌面壳，桩只实现这条路上用到的调用（事件监听的登记、`sheetx_take_open_paths`、`plugin:fs` 的 stat / read_file）。验证：网页模式没有桌面壳、不受影响；冷启动——上次会话的标签先恢复，队列里的文件随后打开并成为当前标签，内容读得出来、进了最近打开；运行中——发 `sheetx://open-requested` 后新文件打开成当前标签，原有标签都在；文件打不开——出现「打开失败」提示、不新增标签；每条路径只交出一次、没有重复标签。探针第一版有 3 项失败是它自己的预期错了（以为新开页面时的空白「工作簿1」标签会消失），改成按基线标签数来数。真机上“访达 → 打开方式”这一段（系统把文件交给应用、Rust 收到事件）要另测 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/open_with_probe.py` |
-| `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
-| `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
-| `voice_probe.py` | 语音助手运行验证（2026-11-30 起实时对话不再经本机网关，语音网关 / 令牌 / 8787 已删除）：静音全套——V9/V9b/V9c 实时对话（启动不要令牌不建连接、空闲说话、打断 barge-in 与防自听、按句先播、忙时插话、确认卡、关闭释放）、V9d（AI 给出选项时用嘴选：说“2 / 选第二个 / 我要第二个吧 / 按资产大类”都选中对应项，判断不了的话不当新消息发出去而是提示——2026-11-30 用户实测后补）、V18（等麦克风授权时被取消，含实时对话的双击 / 取消 / 切换）、V10 e2e 用例、V1–V8（进出面板、异常提示、录音识别与 120 秒上限、提示音、语音确认、唤醒词、自动对话、TTS）、V11 状态灯、V12 主题对比度 + 真实链路 V13（真实播放 / 手势解锁）、V14（合成 → 识别环回：合成话音经假麦克风 → 实时对话 → 真实识别）、V15–V17（自动对话 / 唤醒监听 / 麦克风按钮的真实识别）、V19（实时对话连续听两句话）。识别全部走页面内监听 + DeepSeek ASR，没有浏览器识别接口、没有网关连接。真实链路 Key 读 `audit-tools/.work/real-model.env`，不打印；输入是合成话音，不碰真实麦克风 | 静音全套：`SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETX_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`（默认 V13–V17、V19） |
-| `desktop_probe.py` | 桌面探针（2026-11-30）：在真实的桌面应用窗口里（打包后的 WKWebView 测试包 `src-tauri/target/release/bundle/macos/SheetPi.app`，经测试注入通道跑页面脚本）顺序执行：D1 环境（安全上下文 / getUserMedia / AudioContext / speechSynthesis / 定时器不被压）、D2 键盘对话、D3 开「实时」（不要令牌、不连 WebSocket、真实 getUserMedia 一次都不调用、空闲说话全链路）、D4 打断（播报停住 → 停播 → 识别 → 发送）、D5 「自动对话」对照、D6 关闭后麦克风释放、入口巡检（主界面 / 侧栏键盘对话 / 语音面板 / 检测麦克风 / 设置五页签 / 工作簿结构 / 技能中心 / 页面 / 帮助中心，每步无 console.error、无失败提示、无原生对话框）。假 Key 按 keystore 桌面格式种入后 restart；每个布尔值都是断言，有 false 退出码 1 | `.venv/bin/python3 audit-tools/probes/desktop_probe.py`（探针自己直接执行测试包主程序并显式传环境变量，不抢焦点；锁屏默认退出码 3，`SHEETX_PROBE_IGNORE_LOCK=1` 越过）；跑完自动结束测试实例（绝不碰 /Applications/SheetPi.app）、删隔离数据目录。D7 直接调 Tauri 命令验原生大数据（5 万 / 10 万 / 100 万行、分页、SQL、错误路径、换文件），共 95 项 |
-| `layout_matrix_probe.py` | 布局矩阵（2026-11-30）：尺寸 960×600 / 1100×700 / 1280×800 / 1440×900 / 1920×1080 × 浅色 / 深色 × 8 个界面状态（主界面、侧栏、设置、结构、帮助、图表弹窗、页面列表、技能中心）= 80 组合，每组合量出窗 / 重叠 / 工具栏溢出 / 关键按钮不见 / 图表弹窗左栏挤压（滚动区 ≥200px 且分类轴字段过半可见），并截图。基线：硬问题 0。第一次跑就抓到 960×600 下图表弹窗字段只看得到一半（人眼看截图发现的，机器当时判 0） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/layout_matrix_probe.py`；`--sizes 960x600,1280x800 --themes 浅色 --states 图表弹窗 --no-shots` 可缩范围 |
-| `edge_probe.py` | 边缘输入与空状态（2026-11-30）：E1 空表上真实点击 29 个工具栏 / 格式栏按钮（0 崩溃 0 console.error 0 技术性提示；静默无操作与 Excel 一致）；E2 18 种怪字符写入读回；E3b CDP 真实键入 21 种（`=1/0`→#DIV/0!、`=1e400`→#NUM!、`'123`→文本、全角→数、`@SUM` 不执行、`+5/-5`→数、±1e308）；E4 求和摘要 5 种；E5 一行表 / 全空列上的排序汇总统计。已知项（不判失败）：键入 `-1e999 / -1e309 / -Infinity` 存成数字类型值 null，保存后变空格 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/edge_probe.py`（`-v` 看通过项的原始数据） |
-| `tabs_undo_probe.py` | 多标签隔离 + 撤销重做边界（2026-11-30）：两标签间内容 / 选区 / 撤销栈各自独立（切回标签选区保留——修前会回到 A1）；撤销到底 / 重做到底按钮正确置灰且再按无害；撤销后新写入清空重做栈；新标签撤销栈为空。7 项 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/tabs_undo_probe.py` |
-| `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETX__` 钩子建图、控制台无新增报错） | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py` |
-| `split3_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的汇总表弹窗、字段菜单、帮助中心、页面面板、公式确认框能打开和关闭，且开弹窗前后顶栏 / 格式栏 / 表格区尺寸不变 | `SHEETX_URL=… .venv/bin/python3 audit-tools/probes/split3_smoke.py` |
+| `companion_probe.py` | AI 伴随全链路：真实鼠标悬停 → 浮条 → 点建议 → 侧栏投递（假模型数请求）；单元格命中校准（滚动 / 非整像素滚动 / 改行高列宽 / 隐藏行列 / 冻结 / 缩放 80% 与 150%，对照 Univer 自己的命中链，缩放另加真实点击对照）；抑制条件、设置开关、冷却分档、页面内浮条、对比度、Esc、轮询不常驻 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/companion_probe.py`；`PROBE_ONLY=01_图表,06_…` 只跑部分 |
+| `companion_review.py` | AI 伴随的独立审核（140 项）：按契约写、不看实现，只认 `.companion-strip` 等选择器和 `__SHEETPI__.companion` 钩子；全部用 CDP 真实鼠标事件 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/companion_review.py [步骤名…]`；输出 `ok:` / `FAIL:` 行，截图在 `evidence/results/companion_review/` |
+| `companion_settings_probe.py` | 「设置 → 智能 → AI 伴随」分组：位置（“交互”之后、“上下文”之前）、触发时机分段按钮、六类对象复选框、tellAi 开关；点击后 `sheetx.ai.prefs.v1` 的 `companion` 字段跟着变、刷新后保持；深浅主题截图 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/companion_settings_probe.py` |
+| `daily_probe.py` | 日常小功能：撤销 / 重做按钮（置灰与撤销栈）、导出 CSV（内容与 BOM）、底栏 Σ 写入位置推断、行高 / 列宽对话框；浅 / 深色截图 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/daily_probe.py`；只跑部分：末尾跟 `undo_redo export_csv` 等名字 |
+| `chart_wizards_probe.py` | 图表 / 汇总向导识别标题行：带合并大标题的选区建出的图分类是真表头、标题取大标题；去掉标题行与改动前一致（回归对照）；日期列默认行为不变；汇总表字段名与类型徽标跳过标题行；组合图双数据标签截图 | 改代码前后各跑一遍对照：`CHART_WIZARDS_PHASE=before SHEETPI_URL=… PROBE_OUT=… .venv/bin/python3 audit-tools/probes/chart_wizards_probe.py`，改完 `CHART_WIZARDS_PHASE=after` 再跑 |
+| `ai_tools_probe.py` | AI 工具反馈（2026-11-26）：行高列宽不传 target 也按写法判断行 / 列、`auto` 按内容自适应、版面自检 `layout-check` 只读且报得出被裁的行 / 被截的列、建图不压数据（右侧放不下就放数据下方）、建在别的表上自动切过去、落在屏幕外自动滚到图、`chart-create` / `chart-list` 按图框实际占比报告可见性、`screenshot` 按 id 截指定的图；写入的左上角支持 A1 写法并回实际写入的区域、新增只读的 `read-range`、建图遇到第一行不是表头时报错带第一行的实际值。结果里每个布尔值都是断言，有 false 时退出码为 1 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/ai_tools_probe.py` |
+| `web_search_probe.py` | 联网搜索（2026-11-26）：页面里拦下 `/chat/completions`，按真实接口录下的结构回放流式响应（`server_tool_event`、最后的 `server_tool_calls` 与 `annotations`）。核对开关打开时请求里确有 `deepseek_web_search`、`deepseek_read_url` 两项且与函数工具并存、能力手册说明“已开启”；回复前的过程卡片（关键词、来源链接新标签页打开、次数、引用条数）；下一轮请求的历史带着搜索记录（含 signature）和引用，函数调用那一轮同样带上；输入框上方按钮关闭后偏好落盘、不再声明、手册改口；设置页开关与按钮同步；deepseek-v4-pro 不声明；普通回答不出卡片。不调真实接口 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/web_search_probe.py` |
+| `chart_layout_probe.py` | 图表四件事（2026-11-26）：八种建图顺序（AI 建 / 界面向导建 / 导入的两格锚定图）后一张不压前一张、上下排留间距；用 CDP 真实鼠标拖动图表——靠近别的图表吸到边、紧挨着放留 24 像素间距、出现参考线、离得远不吸、Esc 取消、放下后格子位置和格内偏移写进模型，工作表缩放到 60% 再来一遍；`task(chart-update)` 原地改图（只改类型时堆叠 / 平滑 / 数值列 / 外观都在，取消堆叠，换范围，聚合 avg / sum / 关，导入的图，不带 id 改最近一张，找不到 id 报错，配色真的换颜色，空区域建图报错）；`screenshot` 的 `zoom`（缩小、放大、fit 装不下自动降档、上下限 0.4 / 2.5、看不懂的不缩放、每次截完精确恢复缩放和滚动，工具报错也恢复）；图表图层在 40% / 60% / 150% 下都压在同样的格子上。运行中弹出对话框会被记下并关闭（计入失败）。探针里的 Esc 在页面内派发（无头 Chrome 经 CDP 收到 Esc 后动画帧不再触发） | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/chart_layout_probe.py`；2026-11-27 加第 5 组 `no_hook_follow`（12 项）：建好图表和图片后删掉 `window.__SHEETPI__` 模拟正式构建，用真实滚轮和缩放控件验证图层仍跟随——正式包里图层曾因为读引擎时走调试入口而钉在原地 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/chart_layout_probe.py` |
+| `chart_size_probe.py` | 新建图表大小（2026-11-27）：AI 建图和界面向导建图的大小都等于“可视宽 42% × 可视高 58%（屏幕上夹 320×210 ~ 900×540）÷ 缩放，再夹 240×160 ~ 1400×900”（公式在探针里独立实现一份）；1440×900 窗口约 605×369，50% 缩放时表上大小翻倍、屏幕比例不变，1900×1100 窗口约 798×485；建出来的图完整落在可视区域里。另开一个 1900×1100 的浏览器对比 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/chart_size_probe.py` |
+| `prod_overlay_probe.py` | **正式构建**上的冒烟（2026-11-27，用户试用打包的桌面版后发现图表不跟随滚动 / 缩放）：页面里没有 `window.__SHEETPI__`（先断言这一点），数据靠真实键入（点单元格、`Input.insertText`、Enter），点工具栏「插入图表」和弹窗按钮建图，对画布发滚轮事件，用右下角缩放控件缩到 80%。断言图表跟着滚动、滚回原位（±2 像素）、宽高变成 0.8 倍、左上角仍压在锚点上、缩回后恢复。去掉修复时 16 项里 8 项失败 | 先 `pnpm exec vite build --outDir audit-tools/.work/dist-prod-overlay --emptyOutDir` 并 `python3 -m http.server 5197 --bind 127.0.0.1 --directory audit-tools/.work/dist-prod-overlay`（跑完停掉），再 `SHEETPI_URL=http://127.0.0.1:5197/ .venv/bin/python3 audit-tools/probes/prod_overlay_probe.py` |
+| `feature_toggles_probe.py` | 设置 → 功能显示（2026-11-27，开关从 27 个补到 54 个）：注册表里每个开关都有对应的界面选择器，逐个验证三相——默认可见、只关它（对应元素消失）、只开它（重新出现），54 个全部通过；另验证设置页本身：复选框与注册表一一对应、默认全选、分组标题和组说明正确、细分项缩进；在设置里点掉「水平对齐」按钮立即消失，「恢复全部默认」后回来。全程不点语音助手的麦克风 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/feature_toggles_probe.py`；2026-11-27 又补排法断言（9 项）：带细分开关的成一族——总开关单独一行，细分开关缩进在正下方并有竖线连着，15 个细分开关都在族里，一级开关在每组里只占两列，面板不横向溢出 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/feature_toggles_probe.py` |
+| `key_store_probe.py` | DeepSeek Key 的本地保存（2026-11-27，用户在桌面版遇到「想要使用钥匙串」的系统提示之后）。先用网页模式验证原路径没变（v1 密文 + 持久化的 CryptoKey，读写得回）；再用 CDP 预先注入 `window.__TAURI_INTERNALS__` 桩并刷新模拟桌面壳：能识别桌面模式；启动时把上一步留下的“钥匙串版”存档丢掉；再布置一次旧存档，读取时不读那条 CryptoKey 记录（拦截 `IDBObjectStore.prototype.get` 记录被读取的键名——Chromium 里没有钥匙串，用这个代表“不碰钥匙串”）；桌面路径保存、读取得回，密钥是普通字符串、不产生 CryptoKey 记录；localStorage 和 IndexedDB 里都没有明文；刷新后仍在；清除后全部删光。探针第一版就抓到一个真问题：`loadApiKey` 里取密钥的那一行还是直接读 CryptoKey 记录 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/key_store_probe.py` |
+| `open_with_probe.py` | 「用 SheetPi 打开」（2026-11-27，用户在访达的「打开方式」里找不到 SheetPi——应用没有声明能打开 xlsx / csv）：用 CDP 预先注入 `window.__TAURI_INTERNALS__` 桩并刷新模拟桌面壳，桩只实现这条路上用到的调用（事件监听的登记、`sheetx_take_open_paths`、`plugin:fs` 的 stat / read_file）。验证：网页模式没有桌面壳、不受影响；冷启动——上次会话的标签先恢复，队列里的文件随后打开并成为当前标签，内容读得出来、进了最近打开；运行中——发 `sheetx://open-requested` 后新文件打开成当前标签，原有标签都在；文件打不开——出现「打开失败」提示、不新增标签；每条路径只交出一次、没有重复标签。探针第一版有 3 项失败是它自己的预期错了（以为新开页面时的空白「工作簿1」标签会消失），改成按基线标签数来数。真机上“访达 → 打开方式”这一段（系统把文件交给应用、Rust 收到事件）要另测 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/open_with_probe.py` |
+| `search_probe.py` | 查找替换：查找弹窗、命中口径、「下一个」定位；替换一处（值 / 类型 / 样式，⌘Z 一次恢复）；全部替换（确认框、一次撤销全部、取消不执行）；区分大小写 / 整个单元格 / 通配符；公式单元格替换后仍是公式；跨工作簿替换与撤销；刷新后选项保持；对比度截图 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/search_probe.py` |
+| `sheets_panel_probe.py` | 工作表面板：重命名（含重名 / 非法字符拒绝）、复制（副本名与归属）、上移 / 下移、只剩一张表时的护栏、快照保存回环、真实鼠标拖拽底部标签实测能否排序、改名后图表记录的表名按 sheetId 对齐（含跨表图表与老记录兜底）、对比度截图 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py` |
+| `voice_probe.py` | 语音助手运行验证（2026-11-30 起实时对话不再经本机网关，语音网关 / 令牌 / 8787 已删除）：静音全套——V9/V9b/V9c 实时对话（启动不要令牌不建连接、空闲说话、打断 barge-in 与防自听、按句先播、忙时插话、确认卡、关闭释放）、V9d（AI 给出选项时用嘴选：说“2 / 选第二个 / 我要第二个吧 / 按资产大类”都选中对应项，判断不了的话不当新消息发出去而是提示——2026-11-30 用户实测后补）、V9e（近音纠正：说“藏林段 / 降临段”发出去的是“账龄段”，面板里显示“我理解为…”，本来就对的不动）、V9f（重复指令去重：同一句 8 秒内说两遍不重跑、说“重做”才重跑、键盘输入同样的句子不被拦）、V18（等麦克风授权时被取消，含实时对话的双击 / 取消 / 切换）、V10 e2e 用例、V1–V8（进出面板、异常提示、录音识别与 120 秒上限、提示音、语音确认、唤醒词、自动对话、TTS）、V11 状态灯、V12 主题对比度 + 真实链路 V13（真实播放 / 手势解锁）、V14（合成 → 识别环回：合成话音经假麦克风 → 实时对话 → 真实识别）、V15–V17（自动对话 / 唤醒监听 / 麦克风按钮的真实识别）、V19（实时对话连续听两句话）。识别全部走页面内监听 + DeepSeek ASR，没有浏览器识别接口、没有网关连接。真实链路 Key 读 `audit-tools/.work/real-model.env`，不打印；输入是合成话音，不碰真实麦克风 | 静音全套：`SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`；真实链路：`VOICE_PROBE_REAL=1 SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/voice_probe.py`（默认 V13–V17、V19） |
+| `storage_migration/mig_e2e.py` | 存储迁移端到端（2026-12-04）：在**桌面测试包**里（WKWebView，origin `tauri://localhost`，和正式包同条件）第 1 次启动种旧品牌数据（`sheetx.*` 键 + 旧 IndexedDB 库）→ 退出 → 第 2 次启动核对新键有值、旧键已删、旧库记录合并进新库、旧库已删、不再凭空建旧空库。隔离目录，不碰用户数据。先打测试钩子包再跑。浏览器 dev 页面里验不出这层（origin 不同、IndexedDB 行为不同）|
+| `desktop_probe.py` | 桌面探针（2026-11-30）：在真实的桌面应用窗口里（打包后的 WKWebView 测试包 `src-tauri/target/release/bundle/macos/SheetPi.app`，经测试注入通道跑页面脚本）顺序执行：D1 环境（安全上下文 / getUserMedia / AudioContext / speechSynthesis / 定时器不被压）、D2 键盘对话、D3 开「实时」（不要令牌、不连 WebSocket、真实 getUserMedia 一次都不调用、空闲说话全链路）、D4 打断（播报停住 → 停播 → 识别 → 发送）、D5 「自动对话」对照、D6 关闭后麦克风释放、入口巡检（主界面 / 侧栏键盘对话 / 语音面板 / 检测麦克风 / 设置五页签 / 工作簿结构 / 技能中心 / 页面 / 帮助中心，每步无 console.error、无失败提示、无原生对话框）。假 Key 按 keystore 桌面格式种入后 restart；每个布尔值都是断言，有 false 退出码 1 | `.venv/bin/python3 audit-tools/probes/desktop_probe.py`（探针自己直接执行测试包主程序并显式传环境变量，不抢焦点；锁屏默认退出码 3，`SHEETPI_PROBE_IGNORE_LOCK=1` 越过）；跑完自动结束测试实例（绝不碰 /Applications/SheetPi.app）、删隔离数据目录。D7 直接调 Tauri 命令验原生大数据（5 万 / 10 万 / 100 万行、分页、SQL、错误路径、换文件），共 95 项 |
+| `layout_matrix_probe.py` | 布局矩阵（2026-11-30）：尺寸 960×600 / 1100×700 / 1280×800 / 1440×900 / 1920×1080 × 浅色 / 深色 × 8 个界面状态（主界面、侧栏、设置、结构、帮助、图表弹窗、页面列表、技能中心）= 80 组合，每组合量出窗 / 重叠 / 工具栏溢出 / 关键按钮不见 / 图表弹窗左栏挤压（滚动区 ≥200px 且分类轴字段过半可见），并截图。基线：硬问题 0。第一次跑就抓到 960×600 下图表弹窗字段只看得到一半（人眼看截图发现的，机器当时判 0） | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/layout_matrix_probe.py`；`--sizes 960x600,1280x800 --themes 浅色 --states 图表弹窗 --no-shots` 可缩范围 |
+| `edge_probe.py` | 边缘输入与空状态（2026-11-30）：E1 空表上真实点击 29 个工具栏 / 格式栏按钮（0 崩溃 0 console.error 0 技术性提示；静默无操作与 Excel 一致）；E2 18 种怪字符写入读回；E3b CDP 真实键入 21 种（`=1/0`→#DIV/0!、`=1e400`→#NUM!、`'123`→文本、全角→数、`@SUM` 不执行、`+5/-5`→数、±1e308）；E4 求和摘要 5 种；E5 一行表 / 全空列上的排序汇总统计。已知项（不判失败）：键入 `-1e999 / -1e309 / -Infinity` 存成数字类型值 null，保存后变空格 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/edge_probe.py`（`-v` 看通过项的原始数据） |
+| `tabs_undo_probe.py` | 多标签隔离 + 撤销重做边界（2026-11-30）：两标签间内容 / 选区 / 撤销栈各自独立（切回标签选区保留——修前会回到 A1）；撤销到底 / 重做到底按钮正确置灰且再按无害；撤销后新写入清空重做栈；新标签撤销栈为空。7 项 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/tabs_undo_probe.py` |
+| `split_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的辅助代码在页面上仍工作（SVG 图标、界面偏好、底栏求和胶囊、弹出层、帮助示意图、`__SHEETPI__` 钩子建图、控制台无新增报错） | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/split_smoke.py` |
+| `split3_smoke.py` | `App.tsx` 架构拆分冒烟（8 项）：搬走的汇总表弹窗、字段菜单、帮助中心、页面面板、公式确认框能打开和关闭，且开弹窗前后顶栏 / 格式栏 / 表格区尺寸不变 | `SHEETPI_URL=… .venv/bin/python3 audit-tools/probes/split3_smoke.py` |
 
 ## 真实模型与流式（2026-11-24 新增）
 
@@ -365,8 +367,8 @@ SHEETX_URL=http://localhost:5188/ caffeinate -i .venv/bin/python3 audit-tools/pr
 Key 放在 `audit-tools/.work/real-model.env`（已被 git 忽略），两行：
 
 ```
-SHEETX_TEST_API_KEY=...
-SHEETX_TEST_MODEL=deepseek-flash
+SHEETPI_TEST_API_KEY=...
+SHEETPI_TEST_MODEL=deepseek-flash
 ```
 
 ```bash
@@ -477,7 +479,7 @@ from harness import probe, PROBES, run, js
 def _():
     return r"""
 const sh = await load({ 0: { 0: C('a'), 1: C(1) } }, 'Demo');   // loadSnapshot 并返回活动工作表
-// ...用 S（= window.__SHEETX__）、api 操作应用...
+// ...用 S（= window.__SHEETPI__）、api 操作应用...
 return { 结果: sh.getRange('A1').getDisplayValue() };
 """
 

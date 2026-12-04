@@ -40,8 +40,8 @@ CARGO_TARGET_DIR="$PWD/src-tauri/target-release" pnpm tauri build --bundles app 
 | bundle id | `com.hz.sheetx` | `com.hz.sheetpi` |
 | localStorage 键前缀 | `sheetx.*` | `sheetpi.*` |
 | IndexedDB 库名 | `sheetx-secrets` / `sheetx-chat` / `sheetx-pages` / `sheetx-logs` / `sheetx` | `sheetpi-…` / `sheetpi` |
-| 调试钩子 | `window.__SHEETX__` | `window.__SHEETPI__` |
-| 环境变量 | `SHEETX_URL` / `SHEETX_TEST_*` / … | `SHEETPI_URL` / `SHEETPI_TEST_*` / … |
+| 调试钩子 | `window.__SHEETPI__` | `window.__SHEETPI__` |
+| 环境变量 | `SHEETPI_URL` / `SHEETPI_TEST_*` / … | `SHEETPI_URL` / `SHEETPI_TEST_*` / … |
 | Tauri 命令 / 事件 | `sheetx_close_guard`、`sheetx://open-requested` … | `sheetpi_close_guard`、`sheetpi://open-requested` … |
 | Rust crate / lib | `sheetx` / `sheetx_lib` | `sheetpi` / `sheetpi_lib` |
 
@@ -93,7 +93,7 @@ pnpm tsx scripts/make-big-xlsx.ts  # 生成 e2e 大文件 big.xlsx
 .venv/bin/python3 audit-tools/probes/visual_audit.py  # 视觉走查：6 个主题逐个界面量文字对比度、查布局问题、截图（约 7 分钟）
 # 正式构建上的冒烟（没有调试入口，用真实键鼠建图、滚动、缩放，验证图表跟随）：先打包到临时目录并起静态服务，跑完把服务停掉
 pnpm exec vite build --outDir audit-tools/.work/dist-prod-overlay --emptyOutDir && (python3 -m http.server 5197 --bind 127.0.0.1 --directory audit-tools/.work/dist-prod-overlay &)
-SHEETX_URL=http://127.0.0.1:5197/ .venv/bin/python3 audit-tools/probes/prod_overlay_probe.py
+SHEETPI_URL=http://127.0.0.1:5197/ .venv/bin/python3 audit-tools/probes/prod_overlay_probe.py
 ```
 
 桌面版安装包的打法和现状见下面「桌面版打包」一节。
@@ -119,26 +119,26 @@ pnpm tauri build
 
 ### 桌面版打包
 
-- **产品名与文件名**：应用叫 `SheetPi`——窗口标题、菜单栏、`SheetX.app` 都不再用中文名。对外发布的安装包统一命名为 `SheetX-v<版本号>-<平台>-<架构>`，例如 `SheetX-v0.1.0-macOS-arm64.dmg`；Windows 版计划叫 `SheetX-v<版本号>.exe`。Tauri 自己生成的名字是 `SheetX_0.1.0_aarch64.dmg`，打完后另存一份改名即可：
+- **产品名与文件名**：应用叫 `SheetPi`——窗口标题、菜单栏、`SheetPi.app` 都不再用中文名。对外发布的安装包统一命名为 `SheetPi-v<版本号>-<平台>-<架构>`，例如 `SheetPi-v0.1.0-macOS-arm64.dmg`；Windows 版计划叫 `SheetPi-v<版本号>.exe`。Tauri 自己生成的名字是 `SheetX_0.1.0_aarch64.dmg`，打完后另存一份改名即可：
   ```bash
   pnpm tauri build
-  mkdir -p dist-desktop && scripts/clean-dmg.sh src-tauri/target/release/bundle/dmg/SheetX_*_aarch64.dmg dist-desktop/SheetX-v0.1.0-macOS-arm64.dmg
+  mkdir -p dist-desktop && scripts/clean-dmg.sh src-tauri/target/release/bundle/dmg/SheetPi_*_aarch64.dmg dist-desktop/SheetPi-v0.1.0-macOS-arm64.dmg
   ```
   最后一步是 `scripts/clean-dmg.sh`（2026-11-30 新增）：打包工具会在镜像里放一个卷图标文件 `.VolumeIcon.icns`，它本来是隐藏的，但访达开了「显示隐藏文件」时，镜像窗口里会多出一个灰色的图标。脚本把它和卷上的“自定义图标”标记去掉，窗口布局和「应用程序」快捷方式原样保留；代价是挂载后的磁盘显示通用的白色磁盘图标。
 - **版本号**：`0.1.0`，写在三处，改的时候一起改：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`。
-- **应用图标**：绿底、双色交叉的 X（2026-11-27 定的）。矢量母版是 `src-tauri/icons/logo.svg`，全套图标（macOS 的 `icon.icns`、Windows 的 `icon.ico`、各尺寸 png）都由它生成：
+- **应用图标**：绿圆角方块 + 白色 π（2026-12-04 起与官网同一套；之前是绿底双色 X）。矢量母版是 `src-tauri/icons/logo.svg`，全套图标（macOS 的 `icon.icns`、Windows 的 `icon.ico`、各尺寸 png）都由它生成：
   ```bash
   python3 scripts/make-logo.py --icons   # 图形的几何和颜色只在这个脚本里定义，要改先改它
   ```
   标题栏左上角的标志和浏览器标签页图标用的是同一个图形（`src/assets/logo-mark.svg`，同一个脚本生成）。规范见《DESIGN-SPEC.md》§1.1。
-- **macOS（已跑通，2026-11-27）**：`pnpm tauri build` 首次约 6 分钟（要编译 DuckDB），产物在 `src-tauri/target/release/bundle/`：`macos/SheetX.app`（75 MB）和 `dmg/SheetX_<版本>_aarch64.dmg`（约 43 MB）。目前只有 Apple 芯片版本；要出 Intel 版或通用包，先 `rustup target add x86_64-apple-darwin`，再 `pnpm tauri build --target universal-apple-darwin`。
-  - **在用户自己的终端里跑，不要在 WorkBuddy 里跑（2026-11-30）**：`.dmg` 这一步在 WorkBuddy 里打不出来——它给每个 bash 子进程注入的 `BASH_ENV` 会把沙箱的 `grep` shim 放回 PATH 最前，`bundle_dmg.sh` 找中间镜像就失败；绕过之后又卡在 Finder 的 AppleScript（没有“控制 Finder”的自动化权限，报 -10004）。`SheetX.app` 本身能打出来。另外 WorkBuddy 自带的 Node 22 也不对，见上面「测试基线」。
+- **macOS（已跑通，2026-11-27）**：`pnpm tauri build` 首次约 6 分钟（要编译 DuckDB），产物在 `src-tauri/target/release/bundle/`：`macos/SheetPi.app`（75 MB）和 `dmg/SheetX_<版本>_aarch64.dmg`（约 43 MB）。目前只有 Apple 芯片版本；要出 Intel 版或通用包，先 `rustup target add x86_64-apple-darwin`，再 `pnpm tauri build --target universal-apple-darwin`。
+  - **在用户自己的终端里跑，不要在 WorkBuddy 里跑（2026-11-30）**：`.dmg` 这一步在 WorkBuddy 里打不出来——它给每个 bash 子进程注入的 `BASH_ENV` 会把沙箱的 `grep` shim 放回 PATH 最前，`bundle_dmg.sh` 找中间镜像就失败；绕过之后又卡在 Finder 的 AppleScript（没有“控制 Finder”的自动化权限，报 -10004）。`SheetPi.app` 本身能打出来。另外 WorkBuddy 自带的 Node 22 也不对，见上面「测试基线」。
   - **想同时保留测试包**：给正式包用独立的 target 目录——`CARGO_TARGET_DIR="$PWD/src-tauri/target-release" pnpm tauri build`，产物在 `src-tauri/target-release/release/bundle/`，不会覆盖 `target/release/bundle/macos/` 里的桌面测试包（首次要全量编译 Rust，约 9 分钟）。
 - **Windows（待打）**：`tauri.conf.json` 的 `bundle.targets` 目前只有 `dmg`、`app`，要加上 `nsis`。`.msi` 和 `.exe` 都在 Windows 上打（官方文档：WiX 只能在 Windows 上运行，交叉编译只支持 NSIS 且是兜底方案），计划在 Windows 虚拟机里做。
 - **窗口**：宽高按逻辑像素配置（1360×880，最小 960×600），系统的显示缩放会自动换算。启动时窗口先不显示，等程序量好屏幕：放得下就居中；放不下（扣掉菜单栏、程序坞 / 任务栏后不够）就先缩到屏幕以内、贴到左边缘再最大化，然后才显示。窗口可以随意拖拽缩放。
 - **麦克风**：`src-tauri/Info.plist` 里写明了用途（打包时合并进应用的 Info.plist）。macOS 应用缺这一条，第一次申请麦克风就会被系统结束进程。
 - **用 SheetPi 打开（文件关联，2026-11-27）**：应用向系统声明了能打开 `.xlsx` 和 `.csv`（`tauri.conf.json` 的 `bundle.fileAssociations`）。`rank` 是 `Alternate`：SheetPi 只出现在访达右键的「打开方式」里，**不会自动变成默认应用**；想设成默认，在访达的「显示简介 → 打开方式」里选 SheetPi 再点「全部更改」。右键 → 打开方式 → SheetPi、把文件拖到应用图标上，都会把文件交给应用：应用没开着就启动并打开它；已经开着就在原窗口里新开一个标签并切过去。系统交来的文件先在 Rust 里排队，前端恢复完上次的标签后取一次，之后每收到通知再取一次（`src-tauri/src/lib.rs` 的 `OpenQueue`、`App.tsx` 的 `takeSystemOpenFiles`），每条路径只打开一次。Windows 版的文件关联由安装包注册、文件路径从启动参数进来（代码已写，要等打了 Windows 包才能验证）。旧版 `.xls` 不在关联里。放在以点开头的目录（如 `.work/`）里的文件读不了，会提示「打开失败：forbidden path」——这是文件白名单的安全默认（隐藏目录不匹配），没有改。探针：`audit-tools/probes/open_with_probe.py`。真机上验证过（2026-11-27，另起一份构建目录里的应用、隔离数据）：应用没开着时把 xlsx 交给它会启动并打开，开着时再交来 csv 会在原窗口新开标签。
-- **DeepSeek Key 的保存**：桌面版不经过系统钥匙串。加密密钥和密文都存在应用自己的数据里（`~/Library/WebKit/com.hz.sheetx/`），填一次就一直有效，直到在设置里点「清除」。从更早的版本升级时需要重新填一次 Key（旧版留下的“钥匙串版”存档会在启动时删掉；钥匙串里那条「SheetPi WebCrypto Master Key」不会再被访问，可以手动删掉）。能登录你这个 Mac 账户的人能还原出 Key。
+- **DeepSeek Key 的保存**：桌面版不经过系统钥匙串。加密密钥和密文都存在应用自己的数据里（`~/Library/WebKit/sheetpi/`），填一次就一直有效，直到在设置里点「清除」。从更早的版本升级时需要重新填一次 Key（旧版留下的“钥匙串版”存档会在启动时删掉；钥匙串里那条「SheetPi WebCrypto Master Key」不会再被访问，可以手动删掉）。能登录你这个 Mac 账户的人能还原出 Key。
 - **签名**：没有 Apple 开发者证书，打出来的是本机临时签名。自己在这台机器上用没有影响；拷给别的 Mac 会被 Gatekeeper 拦下（未签名、未公证）。Windows 版没有代码签名证书时，安装会有 SmartScreen 提示。自动更新没有做。
 - **自动更新（还没做；做法 2026-11-30 按官方文档核实）**：用 Tauri 官方的更新插件就能做到“启动后检查 → 有新版在界面上提示 → 点一下下载、校验、安装、重启”。要做的东西：
   - 应用侧：加 `tauri-plugin-updater`（Rust）和 `@tauri-apps/plugin-updater`（前端），重启用 `@tauri-apps/plugin-process`；权限里加 `updater:default`。`tauri.conf.json` 里打开 `bundle.createUpdaterArtifacts`（打正式包时顺带产出更新包和签名文件），`plugins.updater` 里填公钥 `pubkey` 和检查地址 `endpoints`。
@@ -149,11 +149,11 @@ pnpm tauri build
   - 分发给别的机器之前，仍然要先有 Apple 开发者签名和公证（否则第一次打开就被 Gatekeeper 拦下，和更新无关）。
 - **验证到哪一步**：2026-11-27 在 13 英寸 MacBook Air（显示缩放“看起来像 1280×832”）上冒烟测试通过——能启动、没有崩溃报告、窗口位置和大小正确（占满菜单栏下方到程序坞上方）、界面完整加载、没有未保存改动时能正常退出。**还没有在桌面壳里验证**：打开 / 保存 / 另存为对话框、「原生」大数据窗口、稀疏模式、页面导出、语音（麦克风权限说明已写入，但没有用真实麦克风测过）。这些等人工试用。
 - **用户第一次试用后修掉的问题（2026-11-27）**：图表在正式构建里不跟随滚动和缩放（图层读引擎时走的是只在开发模式存在的调试入口），以及新建的图表太大。从这以后多了一条在**正式构建**上跑的探针 `prod_overlay_probe.py`（16 项：先确认页面里没有调试入口，再用真实键鼠键入数据、建图、滚动、缩放），开发模式下的探针再绿也不能代替它。
-- **桌面测试包（2026-11-30）**：打包后的桌面版用的是系统自带的 WebView（macOS 的 WKWebView），和在浏览器里跑的开发页面不是一回事，有些问题只有在真实的应用窗口里才看得出来。桌面测试包和正式包是同一条构建流程，只多两样：Rust 里的测试注入通道（`src-tauri/src/test_hooks.rs`，cargo feature `test-hooks`）和前端调试钩子 `window.__SHEETX__`（构建变量），正式包两者都没有：
+- **桌面测试包（2026-11-30）**：打包后的桌面版用的是系统自带的 WebView（macOS 的 WKWebView），和在浏览器里跑的开发页面不是一回事，有些问题只有在真实的应用窗口里才看得出来。桌面测试包和正式包是同一条构建流程，只多两样：Rust 里的测试注入通道（`src-tauri/src/test_hooks.rs`，cargo feature `test-hooks`）和前端调试钩子 `window.__SHEETPI__`（构建变量），正式包两者都没有：
   ```bash
-  VITE_SHEETX_TEST_HOOKS=1 pnpm tauri build --features test-hooks
+  VITE_SHEETPI_TEST_HOOKS=1 pnpm tauri build --features test-hooks
   ```
-  用法：设置环境变量 `SHEETX_TEST_SCRIPT`（一个 JS 文件的路径）和 `SHEETX_TEST_OUT`（结果文件），配 `CFFIXED_USER_HOME=<临时目录>` 隔离数据，直接执行测试包的主程序启动（不抢焦点）；应用把脚本反复注入主窗口直到脚本上报 `started`，脚本用 `window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload })` 一行一条上报。启动后主窗口会变成“测试窗口”：1100×700、置顶、几乎透明、鼠标穿透（不抢焦点、不挡操作）；测试包还关掉了网页引擎“页面看不见时压慢定时器”的行为，所以窗口被别的窗口挡住时脚本照样正常跑（正式包里没有这两样，也不需要）。**不要用 `open --env` 启动**：2026-11-30 起在本机这条路的 `--env` 到不了进程（测试入口读不到脚本，什么都不会发生；原因没查明），直接执行主程序并显式传环境变量才可靠。锁屏下也能跑（实测 77 项全过），只是定时器偏慢、断言偶发超时不好判读，探针默认在锁屏时退出（退出码 3），`SHEETX_PROBE_IGNORE_LOCK=1` 可越过。探针：`audit-tools/probes/desktop_probe.py`（进真实桌面窗口跑测试；结果文件 60 秒内不出现就提前结束并说明原因）。铁律：产品代码不得依赖调试钩子——图表图层曾经因为在正式包里依赖它而出问题；`scripts/test-voice.ts` 里有语音模块的源码断言。
+  用法：设置环境变量 `SHEETPI_TEST_SCRIPT`（一个 JS 文件的路径）和 `SHEETPI_TEST_OUT`（结果文件），配 `CFFIXED_USER_HOME=<临时目录>` 隔离数据，直接执行测试包的主程序启动（不抢焦点）；应用把脚本反复注入主窗口直到脚本上报 `started`，脚本用 `window.__TAURI_INTERNALS__.invoke("sheetx_test_event", { payload })` 一行一条上报。启动后主窗口会变成“测试窗口”：1100×700、置顶、几乎透明、鼠标穿透（不抢焦点、不挡操作）；测试包还关掉了网页引擎“页面看不见时压慢定时器”的行为，所以窗口被别的窗口挡住时脚本照样正常跑（正式包里没有这两样，也不需要）。**不要用 `open --env` 启动**：2026-11-30 起在本机这条路的 `--env` 到不了进程（测试入口读不到脚本，什么都不会发生；原因没查明），直接执行主程序并显式传环境变量才可靠。锁屏下也能跑（实测 77 项全过），只是定时器偏慢、断言偶发超时不好判读，探针默认在锁屏时退出（退出码 3），`SHEETPI_PROBE_IGNORE_LOCK=1` 可越过。探针：`audit-tools/probes/desktop_probe.py`（进真实桌面窗口跑测试；结果文件 60 秒内不出现就提前结束并说明原因）。铁律：产品代码不得依赖调试钩子——图表图层曾经因为在正式包里依赖它而出问题；`scripts/test-voice.ts` 里有语音模块的源码断言。
 
 ## 预览部署
 
@@ -246,7 +246,7 @@ dig +short CNAME www.sheetpi.com         # www.sheetpi.com.pages.dnsoe6.com
 | 自定义公式（实验性） | `=PIVOT(...)` 分组透视、`=WHERE(...)` 筛选。**主路径仍是一键汇总**；仅 SheetPi 内可用，导出 Excel 前需转值，暂不再优化 |
 | 大数据 | 超过 50 万单元格提示内存模式；工具栏 SQL 可把 ≤20 万行选区建成 SQLite 只读索引分页查询；更大数据走直接窗口（不建索引）；多工作簿 LRU 释放快照。桌面端已加原生 calamine + DuckDB 命令（1M：桌面应用里打开约 3.5s、解析期间界面不冻；5 万行 0.5s），Web 方案见 [大数据技术调研.md](大数据技术调研.md) |
 | 原生大数据 | Tauri 命令 `native_open`/`native_page`/`native_xlsx_query`：原生解析一次缓存 Range，查询复用缓存；桌面版工具栏的「原生」按钮打开只读窗口（仅桌面显示）；5 万行约 0.5s、1M 约 3.5s（桌面应用内实测；解析放后台线程，期间界面不冻）。桌面版 2026-11-27 起能在 macOS 上打出安装包并启动（见「桌面版打包」）；Rust 层（打开 / 分页 / SQL / 错误路径 / 换文件 / 1M）已于 2026-11-30 在真实桌面壳里验证（桌面探针 D7，16 项）；弹窗界面的渲染没有在桌面壳里看过（它靠系统文件对话框拿路径，自动化点不了） |
-| 智能助手 | 顶栏机器人图标打开右侧侧栏（纯对话）：焦点工作表/选区即上下文，流式回复；任务制：模型只选任务（描述统计/汇总/筛选/排序/格式/公式/建图/改图/页面/版面自检/读区域等 49 个，见 `src/tasks.ts`），由应用执行；改图表走原地更新（类型 / 范围 / 系列 / 堆叠 / 聚合 / 外观都能改，位置和 id 不变，不删除重建）；权限三档（问答只读/审批/自主），其中删除类任务（删除工作表、图表、动画、页面，删除行列，去重后删除）和保存在任何一档下都要先确认，可撤销的任务能在侧栏撤销；“允许读取整表”默认关闭，此时 AI 读表只限选区范围；能截取表格和图表给模型看，截图时可按需缩放（比例由 AI 判断，或 fit 刚好装下已用区域；只影响这一次，截完恢复）；回答 Markdown 渲染（表格/代码可复制）；对话保存在 IndexedDB（可在设置里关掉；多会话/归档/切换）；技能中心（Markdown 技能、勾选注入、对话创建、/技能 @表 #表!区域 引用）；自动/手动压缩；底部状态栏显示今日 token/估算费用/余额/上下文占比；e2e 可用 `__SHEETX__.agentMock` 注入 mock |
+| 智能助手 | 顶栏机器人图标打开右侧侧栏（纯对话）：焦点工作表/选区即上下文，流式回复；任务制：模型只选任务（描述统计/汇总/筛选/排序/格式/公式/建图/改图/页面/版面自检/读区域等 49 个，见 `src/tasks.ts`），由应用执行；改图表走原地更新（类型 / 范围 / 系列 / 堆叠 / 聚合 / 外观都能改，位置和 id 不变，不删除重建）；权限三档（问答只读/审批/自主），其中删除类任务（删除工作表、图表、动画、页面，删除行列，去重后删除）和保存在任何一档下都要先确认，可撤销的任务能在侧栏撤销；“允许读取整表”默认关闭，此时 AI 读表只限选区范围；能截取表格和图表给模型看，截图时可按需缩放（比例由 AI 判断，或 fit 刚好装下已用区域；只影响这一次，截完恢复）；回答 Markdown 渲染（表格/代码可复制）；对话保存在 IndexedDB（可在设置里关掉；多会话/归档/切换）；技能中心（Markdown 技能、勾选注入、对话创建、/技能 @表 #表!区域 引用）；自动/手动压缩；底部状态栏显示今日 token/估算费用/余额/上下文占比；e2e 可用 `__SHEETPI__.agentMock` 注入 mock |
 | AI 伴随 | 鼠标停在图表、图片、页面、数据区域、表头、功能按钮上达到设定时长（默认 2 秒，可设关 / 立即 / 2 秒 / 5 秒）后，旁边浮出一条小浮条给可点的建议；点一下等于替用户在侧栏发一条带引用的话，照常走权限确认、可撤销；“加入对话”只把引用放进输入框，“介绍这个功能”就地显示帮助文字；只是停留不调用模型、不产生费用；最近停留的对象可写进环境上下文和 `get_context`（开关“把停留位置告诉 AI”）；防打扰：离开后 60 秒内不再自动弹、点了建议 5 分钟、“不再提示”本次打开期间；设置在“设置 → 智能 → AI 伴随”，可整体关闭或按对象类型开关 |
 | 联网搜索 | 聊天输入框上方的「联网」按钮，或 设置 → 智能 → 联网搜索与阅读链接（默认关闭）。打开后遇到新闻、价格、版本这类时效性问题、或消息里有链接时，AI 自动联网搜索 / 打开链接再回答；回复上方显示搜了哪些关键词、来源链接（可点开）、搜索和打开次数、引用条数。搜索和抓取由 DeepSeek 服务端完成（`deepseek_web_search`、`deepseek_read_url`），不另收搜索费、只算 Token，打包成桌面端后同样可用；目前仅 deepseek-flash 支持。网络内容可能有误，写进表格后请核对来源和日期 |
 | 元数据 | 顶栏“结构”打开面板（只读）：工作表/数据区域/表头行与置信度/字段名/类型/非空率/样本；每 700ms 自动刷新；“AI 看到的结构”页签展示发给模型的摘要 |
@@ -400,7 +400,7 @@ src-tauri/icons/  应用图标（icon.icns / icon.ico / 各尺寸 png，由 make
 
 视觉系统见 [DESIGN-SPEC.md](./DESIGN-SPEC.md)；迭代记录见 [进度记录.md](./进度记录.md)。
 
-- 标志（Logo）：绿底、双色交叉的 X。规范见《DESIGN-SPEC.md》§1.1，源文件和重新生成的方法见上面「桌面版打包 → 应用图标」。
+- 标志（Logo）：绿圆角方块 + 白色 π（与官网同一套）。规范见《DESIGN-SPEC.md》§1.1，源文件和重新生成的方法见上面「桌面版打包 → 应用图标」。
 
 - 动画与页面方案（评估与路线）：见 `动画与页面方案.md`
 
