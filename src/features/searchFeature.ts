@@ -3,6 +3,7 @@ import { getAPI } from "../univer";
 import { compileQuery, matchCell, computeReplacement, cellValueText, cellDisplayText, SEARCH_HIT_LIMIT, type SearchOptions, type ReplacementPlan } from "../search";
 import { loadCachedSnapshot } from "../files";
 import { logEvent } from "../logger";
+import { t, tf } from "../i18n";
 import { colLetter, runUndoGrouped, type SearchHit, type Doc } from "../appHelpers";
 
 type GroupInfo = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
@@ -100,9 +101,9 @@ export async function runSearchWith(ctx: SearchFeatureCtx, all: boolean) {
     const hits = await collectSearchHits();
     setSearchResults(hits);
     setSearchPos(hits.length ? 0 : -1);
-    if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
+    if (!hits.length) { showToast(tf("search.notFound", { q: searchQ.trim() })); return; }
     if (!all) { setSearchActive(true); void jumpToHit(hits[0]); }
-    else showToast(`共找到 ${hits.length} 处`);
+    else showToast(tf("search.foundCount", { n: hits.length }));
 }
 
 export async function nextSearchWith(ctx: SearchFeatureCtx, ) {
@@ -128,7 +129,7 @@ export async function jumpToHitWith(ctx: SearchFeatureCtx, hit: SearchHit) {
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = wb?.getSheetBySheetId?.(hit.sheetId);
-      if (!sh) { showToast("找不到目标工作表"); return; }
+      if (!sh) { showToast(t("search.targetSheetMissing")); return; }
       const restore = (searchRestoreRef.current[targetKey] ??= { groups: {}, sheets: {} });
       // 目标工作表/行列被隐藏时先临时显示，否则定位过去也看不到
       if (Number(sh.getHiddenState?.() ?? 0) > 0) {
@@ -178,9 +179,9 @@ export async function jumpToHitWith(ctx: SearchFeatureCtx, hit: SearchHit) {
         try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
       }, 650);
       setSearchActive(true);
-      setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
-    } catch { showToast("跳转失败"); }
-}
+      setStatus(tf("search.located", { sheet: sh.getSheetName(), cell: `${colLetter(hit.col)}${hit.row + 1}` }));
+    } catch { showToast(t("search.jumpFailed")); }
+  }
 
   /** 替换后的轻量定位：不展开隐藏行列/分组（完整的 jumpToHit 会调 showRows 等命令，
    *  即使无所改动也会在撤销栈顶压入无关条目，破坏「替换后 ⌘Z 一次恢复」）。
@@ -198,9 +199,9 @@ export async function jumpToHitLightWith(ctx: SearchFeatureCtx, hit: SearchHit) 
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = wb?.getSheetBySheetId?.(hit.sheetId);
-      if (!sh) { showToast("找不到目标工作表"); return; }
+      if (!sh) { showToast(t("search.targetSheetMissing")); return; }
       if (Number(sh.getHiddenState?.() ?? 0) > 0) {
-        showToast("目标所在工作表被隐藏，取消隐藏后可见");
+        showToast(t("search.targetSheetHidden"));
         return;
       }
       await wb.setActiveSheet(sh);
@@ -210,9 +211,9 @@ export async function jumpToHitLightWith(ctx: SearchFeatureCtx, hit: SearchHit) 
       await new Promise((r) => setTimeout(r, 150));
       try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
       setSearchActive(true);
-      setStatus(`已定位 ${sh.getSheetName()}!${colLetter(hit.col)}${hit.row + 1}`);
-    } catch { showToast("跳转失败"); }
-}
+      setStatus(tf("search.located", { sheet: sh.getSheetName(), cell: `${colLetter(hit.col)}${hit.row + 1}` }));
+    } catch { showToast(t("search.jumpFailed")); }
+  }
 
   /** 读活动工作簿里一个位置的活单元格（替换前读取、替换后写回都用它；不是只改快照） */
 export function readLiveCellWith(_ctx: SearchFeatureCtx, sheetId: string, row: number, col: number): any {
@@ -308,7 +309,7 @@ export async function replaceOneWith(ctx: SearchFeatureCtx, ) {
       pos = hits.length ? 0 : -1;
       setSearchResults(hits);
       setSearchPos(pos);
-      if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
+      if (!hits.length) { showToast(tf("search.notFound", { q: searchQ.trim() })); return; }
     }
     if (pos < 0 || pos >= hits.length) pos = 0;
     const hit = hits[pos];
@@ -318,13 +319,13 @@ export async function replaceOneWith(ctx: SearchFeatureCtx, ) {
     const cell = readLiveCell(hit.sheetId, hit.row, hit.col);
     const next = cell ? computeReplacement(cell, cq, searchReplace, searchFormula) : null;
     if (!next) {
-      showToast("这一处无法替换：命中来自公式结果或数字格式的显示值，单元格原文里没有关键词");
+      showToast(t("search.cannotReplaceOne"));
       return;
     }
     runUndoGrouped(() => { writeLiveReplacement(hit.sheetId, hit.row, hit.col, next); });
     markUserEdited();
     logEvent({ type: "search.replace", actor: "user", action: "替换 1 处", detail: searchQ.trim() });
-    showToast("已替换 1 处");
+    showToast(t("search.replacedOne"));
     // 重新收集命中，跳到被替换位置之后的下一处（没有就回到第一处）
     const fresh = await collectSearchHits();
     setSearchResults(fresh);
@@ -367,7 +368,7 @@ export function armReplaceUndoWith(ctx: SearchFeatureCtx, restore: () => Promise
             void (async () => {
               let restored = 0;
               try { restored = (await entry.restore()) ?? 0; } catch { restored = 0; }
-              if (restored > 0) showToast("已撤销全部替换（含其他工作簿）");
+              if (restored > 0) showToast(t("search.undoAllReplaced"));
             })();
           }
           return;
@@ -393,12 +394,12 @@ export function armReplaceUndoWith(ctx: SearchFeatureCtx, restore: () => Promise
 export async function replaceAllHitsWith(ctx: SearchFeatureCtx, ) {
   const { activeKeyRef, applySnapshotReplacement, armReplaceUndo, collectSearchHits, docsRef, markUserEdited, patchDoc, readLiveCell, searchFormula, searchOpts, searchQ, searchReplace, searchScope, setSearchPos, setSearchResults, showToast, snapshotCellOf, snapshotCellWrite, writeLiveReplacement } = ctx;
 
-    const scopeLabel = searchScope === "all" ? "所有工作簿" : searchScope === "book" ? "当前工作簿" : "当前工作表";
+    const scopeLabel = searchScope === "all" ? t("search.scope.all") : searchScope === "book" ? t("search.scope.book") : t("search.scope.sheet");
     const hits = await collectSearchHits();
-    if (!hits.length) { showToast(`未找到「${searchQ.trim()}」`); return; }
+    if (!hits.length) { showToast(tf("search.notFound", { q: searchQ.trim() })); return; }
     const capped = hits.length >= SEARCH_HIT_LIMIT;
     const cq = compileQuery(searchQ.trim(), searchOpts);
-    if (!cq.ok) { showToast("请先输入查找关键词"); return; }
+    if (!cq.ok) { showToast(t("search.enterKeywordFirst")); return; }
     const armKey = activeKeyRef.current;
     const activePlans: { hit: SearchHit; next: ReplacementPlan }[] = [];
     type SnapEntry = { snap: any; edits: { hit: SearchHit; next: ReplacementPlan }[]; wasDirty: boolean };
@@ -428,21 +429,21 @@ export async function replaceAllHitsWith(ctx: SearchFeatureCtx, ) {
     }
     const total = activePlans.length + [...snapEntries.values()].reduce((a, e) => a + e.edits.length, 0);
     if (!total) {
-      showToast("没有可自动替换的命中：命中都在公式结果或显示值里，单元格原文没有关键词");
+      showToast(t("search.noAutoReplaceableHits"));
       return;
     }
-    const skippedNote = skipped > 0 ? `\n另有 ${skipped} 处命中来自公式结果或数字格式的显示值，无法自动改写，将跳过。` : "";
-    const capNote = capped ? `命中已达 ${SEARCH_HIT_LIMIT} 条上限，可能还有没替换到的，可以再执行一次。` : "";
+    const skippedNote = skipped > 0 ? tf("search.replaceAll.skippedNote", { n: skipped }) : "";
+    const capNote = capped ? tf("search.replaceAll.capNote", { n: SEARCH_HIT_LIMIT }) : "";
     // 撤销能力按实际情况说明：跨文档联动依赖 _commandService，且只在停留原文档期间提供
     const crossDoc = snapEntries.size > 0;
     const cmdServiceOk = !!((getAPI() as any)?._commandService?.onCommandExecuted);
     const undoNote = !crossDoc
-      ? "完成后可 ⌘Z 一次整体撤销。"
+      ? t("search.replaceAll.undoSingle")
       : cmdServiceOk
-        ? "替换后停在本工作簿、且期间没有其他修改时，⌘Z 可一次撤销全部（含其他工作簿）；切换工作簿后撤销不再联动。"
-        : "注意：撤销仅对当前工作簿生效，其他工作簿的替换无法用 ⌘Z 撤销。";
-    const target = searchReplace === "" ? "空（删除内容）" : searchReplace;
-    if (!window.confirm(`全部替换：在「${scopeLabel}」里把 ${total} 处「${searchQ.trim()}」替换为「${target}」。${skippedNote}\n${capNote}${undoNote}是否继续？`)) return;
+        ? t("search.replaceAll.undoCrossDoc")
+        : t("search.replaceAll.undoCrossDocUnsupported");
+    const target = searchReplace === "" ? t("search.replaceAll.emptyTarget") : searchReplace;
+    if (!window.confirm(tf("search.replaceAll.confirm", { scope: scopeLabel, n: total, q: searchQ.trim(), target, skippedNote, capNote, undoNote }))) return;
     // 1) 活动文档：写活单元格，整段一个撤销分组
     runUndoGrouped(() => {
       for (const p of activePlans) writeLiveReplacement(p.hit.sheetId, p.hit.row, p.hit.col, p.next);
@@ -486,7 +487,7 @@ export async function replaceAllHitsWith(ctx: SearchFeatureCtx, ) {
       }, armKey);
     }
     logEvent({ type: "search.replaceAll", actor: "user", action: `替换 ${total} 处`, detail: `${scopeLabel} ${searchQ.trim()}` });
-    showToast(capped ? `已替换 ${total} 处（命中已达 ${SEARCH_HIT_LIMIT} 条上限，可能还有没替换到的，可以再执行一次）` : `已替换 ${total} 处`);
+    showToast(capped ? tf("search.replaceAll.doneCapped", { n: total, cap: SEARCH_HIT_LIMIT }) : tf("search.replaceAll.done", { n: total }));
     // 刷新命中列表（被替换的单元格一般不再命中）
     const fresh = await collectSearchHits();
     setSearchResults(fresh);
@@ -496,17 +497,17 @@ export async function replaceAllHitsWith(ctx: SearchFeatureCtx, ) {
 export async function makeSearchSheetWith(ctx: SearchFeatureCtx, ) {
   const { activeKeyRef, captureActive, searchLinkRef, searchQ, searchResults, setShowSearch, showToast } = ctx;
 
-    if (!searchResults.length) { showToast("请先查找"); return; }
+    if (!searchResults.length) { showToast(t("search.searchFirst")); return; }
     await captureActive();
     const wb = (getAPI() as any).getActiveWorkbook();
     if (!wb) return;
-    let name = "查找";
+    let name = t("search.sheetName");
     let n = 1;
-    while (wb.getSheetByName?.(name)) { name = `查找_${n}`; n++; }
+    while (wb.getSheetByName?.(name)) { name = tf("search.sheetNameN", { n }); n++; }
     const shown = searchResults.slice(0, 900);
     const target = wb.create(name, Math.max(shown.length + 10, 200), 26);
-    target.getRange(0, 0, 1, 5).setValues([["工作簿", "工作表", "单元格", "内容", "打开"]]);
-    const rows = shown.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), "打开"]);
+    target.getRange(0, 0, 1, 5).setValues([[t("search.sheet.colWorkbook"), t("search.sheet.colSheet"), t("search.sheet.colCell"), t("search.sheet.colContent"), t("search.sheet.open")]]);
+    const rows = shown.map((h) => [h.docName, h.sheetName, h.addr, h.value.slice(0, 300), t("search.sheet.open")]);
     if (rows.length) target.getRange(1, 0, rows.length, 5).setValues(rows);
     const map: Record<number, { docKey: string; docName: string; sheetId: string; row: number; col: number }> = {};
     shown.forEach((h, i) => { map[i + 1] = { docKey: h.docKey, docName: h.docName, sheetId: h.sheetId, row: h.row, col: h.col }; });
@@ -525,12 +526,12 @@ export async function makeSearchSheetWith(ctx: SearchFeatureCtx, ) {
       target.getRange(1, 4, Math.max(rows.length, 1), 1).setFontColor("#1f57e8");
       target.getRange(1, 2, Math.max(rows.length, 1), 2).setHorizontalAlignment?.("center");
       target.getRange(1, 4, Math.max(rows.length, 1), 1).setHorizontalAlignment?.("center");
-      const note = `查找：${searchQ.trim()}　共 ${searchResults.length} 处` + (searchResults.length > shown.length ? `（本表列出前 ${shown.length} 处）` : "");
+      const note = tf("search.sheet.note", { q: searchQ.trim(), n: searchResults.length }) + (searchResults.length > shown.length ? tf("search.sheet.noteTruncated", { n: shown.length }) : "");
       target.getRange(Math.max(rows.length, 1) + 1, 0).setValue(note).setFontColor("#6b7280");
     } catch { /* ignore */ }
     await wb.setActiveSheet(target);
     setShowSearch(false);
-    showToast(`已生成查找结果表：${searchResults.length} 处`);
+    showToast(tf("search.sheet.created", { n: searchResults.length }));
 }
 
 export function searchLinkJumpWith(ctx: SearchFeatureCtx, ) {

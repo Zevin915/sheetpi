@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { getAPI } from "./univer";
+import { useT } from "./i18n";
 import { chartOption, echarts, type ChartModel } from "./chartView";
 import { IconArrowsMove } from "@tabler/icons-react";
 import { getSheetZoom, getViewportScroll } from "./repaint";
@@ -99,6 +100,8 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
   const ref = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const inst = useRef<any>(null);
+  // 图里的默认文字（系列名、单位后缀）跟语言走：切换语言时重算 option
+  const { t, lang } = useT();
   const [moving, setMoving] = useState(false);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [snapped, setSnapped] = useState(false);
@@ -120,7 +123,7 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
     chartInst.setOption(chartOption(chart, dark), true);
     return () => { chartInst.dispose(); inst.current = null; };
   }, [chart.id]);
-  useEffect(() => { inst.current?.setOption(chartOption(chart, dark), true); }, [chart, dark]);
+  useEffect(() => { inst.current?.setOption(chartOption(chart, dark), true); }, [chart, dark, lang]);
   useEffect(() => { inst.current?.resize(); }, [width, height]);
 
   const beginMove = (e: React.MouseEvent) => {
@@ -175,16 +178,16 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
     <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "") + (moving && snapped ? " snapped" : "")}
       data-chart-id={chart.id}
       style={{ left, top, width, height, transform: drag ? `translate3d(${drag.x}px,${drag.y}px,0)` : undefined }}
-      title={chart.title || "图表"} onClick={moving ? commitMove : undefined}>
+      title={chart.title || t("chart.defaultTitle")} onClick={moving ? commitMove : undefined}>
       <div ref={ref} className="chart-box-inner" />
-      <button className="chart-edit" title="编辑图表" onClick={(e) => { e.stopPropagation(); onEdit(chart); }}>✎</button>
+      <button className="chart-edit" title={t("chart.editChart")} onClick={(e) => { e.stopPropagation(); onEdit(chart); }}>✎</button>
       {/* 导入的图表也要能在应用内删除（之前只有应用内新建的图表有删除按钮） */}
-      <button className="chart-del" title="删除图表" onClick={(e) => { e.stopPropagation(); onDelete(chart.id); }}>×</button>
-      <button className={"chart-move" + (moving ? " on" : "")} title={moving ? "点击放下图表" : "移动图表"}
+      <button className="chart-del" title={t("chart.deleteChart")} onClick={(e) => { e.stopPropagation(); onDelete(chart.id); }}>×</button>
+      <button className={"chart-move" + (moving ? " on" : "")} title={moving ? t("chart.clickToDrop") : t("chart.moveChart")}
         onClick={(e) => { if (moving) { e.stopPropagation(); commitMove(); } else beginMove(e); }}>
         <IconArrowsMove size={13} stroke={2} />
       </button>
-      {moving && <div className="chart-move-hint" style={{ transform: `scale(${1 / (zoom || 1)})`, transformOrigin: "left bottom" }}>移动中 · 点击图表放下 · Esc 取消 · 靠近别的图表或网格线会自动对齐</div>}
+      {moving && <div className="chart-move-hint" style={{ transform: `scale(${1 / (zoom || 1)})`, transformOrigin: "left bottom" }}>{t("chart.moveHint")}</div>}
     </div>
   );
 }
@@ -201,6 +204,7 @@ export function ChartOverlay({ charts, version, onDelete, onEdit, onMove }: {
 
 function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (id: string, at: ChartDrop) => void }) {
   const layerRef = useRef<HTMLDivElement>(null);
+  const { t } = useT();
   const [, setSwitch] = useState(0);
   // 自动对齐的参考线（拖动中才有）
   const [guides, setGuides] = useState<Guides>(null);
@@ -265,7 +269,7 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
 
   const mine = charts.filter((c) => c.sheetId === sid).map((c) => ({ c, r: baseLayout(c, sheet) }));
   return (
-    <div className="chart-layer" aria-label="工作表图表" style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
+    <div className="chart-layer" aria-label={t("chart.sheetCharts")} style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
       <div className="chart-scroll" ref={layerRef}>
       {mine.map(({ c, r }) => (
         <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={r.left} top={r.top} width={r.width} height={r.height} zoom={zoom}

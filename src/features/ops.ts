@@ -4,6 +4,7 @@ import { getMeta, invalidateMeta } from "../meta";
 import { logEvent } from "../logger";
 import { evaluateCustomFormula } from "../customFormulas";
 import { shiftFormula } from "../formula";
+import { t, tf } from "../i18n";
 import { colLetter, validateSheetName, parseA1Range, parseDateCell, DUP_KEY_SEP, type Doc } from "../appHelpers";
 import type { UiPrefs } from "../uiPrefs";
 import type { AiPrefs } from "../aiPrefs";
@@ -82,8 +83,8 @@ export function beautifyHeaderWith(ctx: OpsCtx, ) {
         header.setFontWeight(prev.bold ? "bold" : "normal");
         sheet.setFrozenRows?.(prev.frozenRows ?? 0);
         headerPrevRef.current = null;
-        dirtyRef.current = true; setDirty(true); setStatus("未保存");
-        showToast("已还原表头");
+        dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+        showToast(t("ops.headerRestored"));
         return;
       }
 
@@ -100,10 +101,10 @@ export function beautifyHeaderWith(ctx: OpsCtx, ) {
       header.setFontColor("#ffffff");
       header.setFontWeight("bold");
       sheet.setFrozenRows?.(headerRow + 1);
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast("已美化表头并冻结首行（再点一次还原）");
+      dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+      showToast(t("ops.headerBeautified"));
     } catch (e: any) {
-      showToast("美化表头失败：" + (e?.message ?? e));
+      showToast(tf("ops.headerBeautifyFailed", { msg: e?.message ?? String(e) }));
     }
 }
 
@@ -112,10 +113,10 @@ export function colorScaleWith(ctx: OpsCtx, dir: "highRed" | "highGreen") {
 
     closePop();
     const info = selectionNumeric();
-    if (!info) return showToast("请先选择数据区域");
+    if (!info) return showToast(t("ops.selectDataFirst"));
     const { r, nums } = info;
     const flat = nums.flat().filter((n: any): n is number => typeof n === "number");
-    if (!flat.length) return showToast("选区里没有数值");
+    if (!flat.length) return showToast(t("ops.noNumbersInRange"));
     const min = flat.reduce((a: number, b: number) => Math.min(a, b), Infinity), max = flat.reduce((a: number, b: number) => Math.max(a, b), -Infinity);
     const span = max - min || 1;
     const api = getAPI() as any;
@@ -148,8 +149,8 @@ export function colorScaleWith(ctx: OpsCtx, dir: "highRed" | "highGreen") {
       });
     });
     colorScaleMarkRef.current.set(key, marks);
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast(dir === "highRed" ? "已应用：越大越红" : "已应用：越小越红");
+    dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+    showToast(dir === "highRed" ? t("ops.colorScale.highRed") : t("ops.colorScale.highGreen"));
 }
 
 export function clearColorScaleWith(ctx: OpsCtx, ) {
@@ -182,10 +183,10 @@ export function clearColorScaleWith(ctx: OpsCtx, ) {
       }
     }
     if (cleared) {
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast(`已清除 ${cleared} 个色阶底色（手工填的底色保留）`);
+      dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+      showToast(tf("ops.colorScale.cleared", { n: cleared }));
     } else {
-      showToast("选区里没有色阶底色");
+      showToast(t("ops.colorScale.noneInRange"));
     }
 }
 
@@ -194,7 +195,7 @@ export function markDuplicatesWith(ctx: OpsCtx, ): { duplicates: number } | null
 
     closePop();
     const r = activeRange();
-    if (!r) { showToast("请先选择要检查的区域"); return null; }
+    if (!r) { showToast(t("ops.selectRangeToCheck")); return null; }
     const api = getAPI() as any;
     const sheet = api.getActiveWorkbook().getActiveSheet();
     const ir = r.getRange();
@@ -232,8 +233,8 @@ export function markDuplicatesWith(ctx: OpsCtx, ): { duplicates: number } | null
         }
       });
     }
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast(dupCount > 0 ? `已标记 ${dupCount} 个重复项` : "未发现重复值");
+    dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+    showToast(dupCount > 0 ? tf("ops.duplicatesMarked", { n: dupCount }) : t("ops.noDuplicates"));
     return { duplicates: dupCount };
 }
 
@@ -242,7 +243,7 @@ export function describeSelectionWith(ctx: OpsCtx, ): { sheetName: string; colum
 
     closePop();
     const r = activeRange();
-    if (!r) { showToast("请先选择数据区域"); return null; }
+    if (!r) { showToast(t("ops.selectDataFirst")); return null; }
     const api = getAPI() as any;
     const wb = api.getActiveWorkbook();
     const ir = r.getRange();
@@ -254,7 +255,7 @@ export function describeSelectionWith(ctx: OpsCtx, ): { sheetName: string; colum
     const first = vals[0].map((c: any) => c && typeof c === "object" ? c.v : c);
     const firstIsText = first.every((v: any) => typeof v === "string" && v.trim() !== "");
     for (let c = 0; c < cols; c++) {
-      headers.push(firstIsText ? String(first[c] ?? `列${c + 1}`) : `列${c + 1}`);
+      headers.push(firstIsText ? String(first[c] ?? tf("common.colN", { n: c + 1 })) : tf("common.colN", { n: c + 1 }));
     }
     const body = (firstIsText ? vals.slice(1) : vals) as any[][];
     const stats = headers.map((h, c) => {
@@ -277,21 +278,25 @@ export function describeSelectionWith(ctx: OpsCtx, ): { sheetName: string; colum
         nums.length ? nums.reduce((a, b) => a + b, 0) : "",
         nums.length ? +(nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(4) : "", median, modeDisplay];
     });
-    const head = ["列", "非空计数", "数值计数", "文本计数", "缺失值", "去重计数", "最小值", "最大值", "求和", "均值", "中位数", "众数"];
+    const head = [
+      t("describe.col"), t("describe.nonEmptyCount"), t("describe.numericCount"), t("describe.textCount"), t("describe.missing"),
+      t("describe.distinctCount"), t("describe.min"), t("describe.max"), t("describe.sum"), t("describe.mean"),
+      t("describe.median"), t("describe.mode"),
+    ];
     const data = [head, ...stats];
-    let sumName = "描述统计";
+    let sumName = t("describe.sheetName");
     if (wb.getSheetByName?.(sumName)) {
       let i = 1;
-      while (wb.getSheetByName?.(`描述统计_${i}`)) i++;
-      sumName = `描述统计_${i}`;
+      while (wb.getSheetByName?.(tf("describe.sheetNameN", { n: i }))) i++;
+      sumName = tf("describe.sheetNameN", { n: i });
     }
     const target = wb.insertSheet?.(sumName);
-    if (!target) { showToast("创建描述统计表失败"); return null; }
+    if (!target) { showToast(t("describe.createFailed")); return null; }
     target.getRange(0, 0, data.length, head.length).setValues(data);
     target.getRange(0, 0, 1, head.length).setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
+    dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
     wb.setActiveSheet?.(target);
-    showToast(`已在「${sumName}」生成 ${headers.length} 列统计`);
+    showToast(tf("describe.created", { sheet: sumName, n: headers.length }));
     return { sheetName: sumName, columns: headers.length, range: `A1:${colLetter(head.length - 1)}${data.length}` };
 }
 
@@ -323,9 +328,9 @@ export function applyPainterWith(ctx: OpsCtx, ) {
           x?.s === bd.t.s && String(x?.cl?.rgb ?? "").toLowerCase() === String(bd.t.cl?.rgb ?? "").toLowerCase());
         if (same) r.setBorder((getAPI() as any).Enum.BorderType.ALL, bd.t.s, bd.t.cl?.rgb ?? "#000000");
       }
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
-      showToast("已应用格式");
-    } catch (e: any) { showToast("格式刷失败：" + (e?.message ?? e)); }
+      dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+      showToast(t("ops.painterApplied"));
+    } catch (e: any) { showToast(tf("ops.painterFailed", { msg: e?.message ?? String(e) })); }
     setPainterOn(false); painterRef.current = null;
     return true;
 }

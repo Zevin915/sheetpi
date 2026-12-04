@@ -10,6 +10,7 @@
  */
 
 import { splitArgs } from "./formulaNormalize";
+import { t, tf, getLang } from "./i18n";
 
 type Matrix = any[][];
 type Agg = "sum" | "count" | "avg" | "min" | "max";
@@ -74,7 +75,7 @@ function isTrue(v: any): boolean {
 
 function fmt(n: number, decimals = 2): string {
   if (!Number.isFinite(n)) return "";
-  return n.toLocaleString("zh-CN", { minimumFractionDigits: 0, maximumFractionDigits: decimals });
+  return n.toLocaleString(getLang(), { minimumFractionDigits: 0, maximumFractionDigits: decimals });
 }
 
 function preserve(v: any): any {
@@ -84,6 +85,7 @@ function preserve(v: any): any {
 }
 
 function parseAgg(v: any): Agg {
+  // 公式参数的取值：英文关键字 + 中文别名都是用户/AI 写在公式里的字面量，不跟界面语言走
   const s = text(v).trim().toLowerCase();
   if (s === "count" || s === "计数") return "count";
   if (s === "avg" || s === "average" || s === "平均") return "avg";
@@ -95,14 +97,14 @@ function parseAgg(v: any): Agg {
 
 export function pivotFormula(...args: any[]): any[][] {
   const data = toMatrix(args[0]);
-  if (data.length < 2) return [["#VALUE!"], ["PIVOT 需要包含表头的数据区"]];
+  if (data.length < 2) return [["#VALUE!"], [t("formulas.pivot.needsHeader")]];
   const header = data[0].map(text);
   const rowField = headerIndex(header, args[1]);
   const colField = text(args[2]).trim() ? headerIndex(header, args[2]) : -1;
   const valueField = headerIndex(header, args[3]);
-  if (rowField < 0) return [["#VALUE!"], [`找不到行字段：${text(args[1])}`]];
-  if (colField < 0 && text(args[2]).trim()) return [["#VALUE!"], [`找不到列字段：${text(args[2])}`]];
-  if (valueField < 0) return [["#VALUE!"], [`找不到值字段：${text(args[3])}`]];
+  if (rowField < 0) return [["#VALUE!"], [tf("formulas.pivot.rowFieldMissing", { field: text(args[1]) })]];
+  if (colField < 0 && text(args[2]).trim()) return [["#VALUE!"], [tf("formulas.pivot.colFieldMissing", { field: text(args[2]) })]];
+  if (valueField < 0) return [["#VALUE!"], [tf("formulas.pivot.valueFieldMissing", { field: text(args[3]) })]];
   const agg = parseAgg(args[4]);
   const numeric = isTrue(args[5]);
 
@@ -114,8 +116,8 @@ export function pivotFormula(...args: any[]): any[][] {
   const cells = new Map<string, { sum: number; count: number; ncount: number; min: number; max: number }>();
 
   for (const row of rows) {
-    const rv = text(row[rowField]).trim() || "(空白)";
-    const cv = colField >= 0 ? (text(row[colField]).trim() || "(空白)") : "";
+    const rv = text(row[rowField]).trim() || t("formulas.blankLabel");
+    const cv = colField >= 0 ? (text(row[colField]).trim() || t("formulas.blankLabel")) : "";
     if (!rowSeen.has(rv)) { rowSeen.add(rv); rowKeys.push(rv); }
     if (colField >= 0 && !colSeen.has(cv)) { colSeen.add(cv); colKeys.push(cv); }
     const key = `${rv}\u0001${cv}`;
@@ -126,10 +128,12 @@ export function pivotFormula(...args: any[]): any[][] {
     cells.set(key, g);
   }
   if (rowKeys.length > MAX_ROWS || colKeys.length > MAX_COLS) {
-    return [["#VALUE!"], [`PIVOT 结果超过 ${MAX_ROWS} 行或 ${MAX_COLS} 列`]];
+    return [["#VALUE!"], [tf("formulas.pivot.tooLarge", { rows: MAX_ROWS, cols: MAX_COLS })]];
   }
-  rowKeys.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
-  colKeys.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+  // 分组键排序的 locale 跟界面语言走（中文按拼音、英文按字母）
+  const sortLocale = getLang() === "zh-CN" ? "zh-CN" : "en";
+  rowKeys.sort((a, b) => a.localeCompare(b, sortLocale, { numeric: true }));
+  colKeys.sort((a, b) => a.localeCompare(b, sortLocale, { numeric: true }));
   const outCols = colField >= 0 ? colKeys : [""];
   const out: any[][] = [[header[rowField], ...(colField >= 0 ? colKeys : [header[valueField]])]];
   for (const rv of rowKeys) {
@@ -148,6 +152,7 @@ export function pivotFormula(...args: any[]): any[][] {
 function compare(a: any, b: any, op: string): boolean {
   const left = text(a).trim();
   const right = text(b).trim();
+  // 操作符：英文 + 中文别名都是公式参数字面量，不跟界面语言走
   if (op === "contains" || op === "包含") return left.includes(right);
   if (op === "startsWith" || op === "开头") return left.startsWith(right);
   if (op === "endsWith" || op === "结尾") return left.endsWith(right);
@@ -165,10 +170,10 @@ function compare(a: any, b: any, op: string): boolean {
 
 export function whereFormula(...args: any[]): any[][] {
   const data = toMatrix(args[0]);
-  if (data.length < 2) return [["#VALUE!"], ["WHERE 需要包含表头的数据区"]];
+  if (data.length < 2) return [["#VALUE!"], [t("formulas.where.needsHeader")]];
   const header = data[0].map(text);
   const field = headerIndex(header, args[1]);
-  if (field < 0) return [["#VALUE!"], [`找不到字段：${text(args[1])}`]];
+  if (field < 0) return [["#VALUE!"], [tf("formulas.where.fieldMissing", { field: text(args[1]) })]];
   // 支持 WHERE(data, field, value) 的等值简写
   let op = "=";
   let value: any = args[2];
@@ -184,7 +189,7 @@ export function whereFormula(...args: any[]): any[][] {
   }
   const out: any[][] = [header];
   for (const row of data.slice(1)) {
-    if (out.length > MAX_ROWS) return [...out.slice(0, 2), ["#VALUE!"], [`WHERE 结果超过 ${MAX_ROWS} 行`]];
+    if (out.length > MAX_ROWS) return [...out.slice(0, 2), ["#VALUE!"], [tf("formulas.where.tooManyRows", { rows: MAX_ROWS })]];
     if (!row.some((v) => text(v).trim() !== "")) continue;
     if (!compare(row[field], value, op)) continue;
     out.push(row.map((v) => {
@@ -232,8 +237,8 @@ export function registerSheetPiFormulas(api: any): boolean {
   try {
     const formula = api?.getFormula?.();
     if (!formula?.registerFunction) return false;
-    formula.registerFunction("PIVOT", (...args: any[]) => pivotFormula(...args), "PIVOT(data,rowField,colField,valueField,agg,asNumber)：分组透视汇总");
-    formula.registerFunction("WHERE", (...args: any[]) => whereFormula(...args), "WHERE(data,field,operator,value,asNumber)：筛选数据");
+    formula.registerFunction("PIVOT", (...args: any[]) => pivotFormula(...args), t("formulas.pivot.desc"));
+    formula.registerFunction("WHERE", (...args: any[]) => whereFormula(...args), t("formulas.where.desc"));
     return true;
   } catch (e) {
     console.warn("[SheetPi] 自定义公式注册失败", e);

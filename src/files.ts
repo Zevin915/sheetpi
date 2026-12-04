@@ -2,6 +2,7 @@
 // 最近打开与崩溃备份：IndexedDB
 import { snapshotToXlsx, xlsxToSnapshot } from "./convert";
 import { LIMITS } from "./limits";
+import { t, tf } from "./i18n";
 
 /** 文件身份戳：修改时间（毫秒）+ 字节数，用来发现"打开之后文件被别的程序改过" */
 export interface FileStamp { mtime: number; size: number }
@@ -45,12 +46,12 @@ const TAURI_MODULES = {
 
 async function tauriMod<T = any>(name: keyof typeof TAURI_MODULES): Promise<T> {
   const loader = TAURI_MODULES[name];
-  if (!loader) throw new Error(`未知 Tauri 模块：${name}`);
+  if (!loader) throw new Error(tf("files.unknownTauriModule", { name }));
   return (await loader()) as T;
 }
 
 function extFilter() {
-  return [{ name: "表格文件", extensions: XLSX_EXT }];
+  return [{ name: t("files.spreadsheetFilter"), extensions: XLSX_EXT }];
 }
 
 /* ---------- IndexedDB：最近打开 + 备份 ---------- */
@@ -76,7 +77,7 @@ function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((res, rej) => {
     tx.oncomplete = () => res();
     tx.onerror = () => rej(tx.error);
-    tx.onabort = () => rej(tx.error ?? new Error("IndexedDB 事务中止"));
+    tx.onabort = () => rej(tx.error ?? new Error(t("files.idbAborted")));
   });
 }
 
@@ -304,7 +305,7 @@ export async function clearBackup(): Promise<void> {
 
 function warnWebLarge(file: File): boolean {
   if (file.size <= LIMITS.webWarnBytes) return true;
-  return window.confirm(`文件约 ${(file.size / 1024 / 1024).toFixed(1)}MB，Web 端会全量载入 Univer，可能占用大量内存。\n\n建议使用桌面版稀疏窗口，或先拆分文件。仍要用普通模式打开吗？`);
+  return window.confirm(tf("files.webLargeConfirm", { mb: (file.size / 1024 / 1024).toFixed(1) }));
 }
 
 /** OLE 复合文档的文件头：加密的 xlsx（以及旧版 .xls/.doc）都是这个容器 */
@@ -317,12 +318,14 @@ export function isOleCompound(buf: ArrayBuffer | Uint8Array | null | undefined):
   return OLE_MAGIC.every((x, i) => b[i] === x);
 }
 
-export const ENCRYPTED_FILE_MESSAGE =
-  "这个文件受密码保护，SheetPi 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。";
+/** 加密文件的提示。常量在模块加载时按当时语言算一次（供外部按值比对）；抛错处用 t() 取当前语言 */
+/** 加密文件的提示。**按当前语言取**（不是模块加载时算死的常量）：
+ *  实测没有任何调用方按值比对这段文字，所以做成函数不会有副作用，且切语言后立即正确。 */
+export const encryptedFileMessage = () => t("files.encrypted");
 
 /** 打开前的检查：把 OLE 容器直接交给 xlsx 解析只会得到 “Can't find end of central directory” 这类英文报错 */
 export function assertReadableWorkbook(buf: ArrayBuffer | Uint8Array): void {
-  if (isOleCompound(buf)) throw new Error(ENCRYPTED_FILE_MESSAGE);
+  if (isOleCompound(buf)) throw new Error(t("files.encrypted"));
 }
 
 async function parseBuffer(name: string, buf: ArrayBuffer) {
@@ -334,7 +337,7 @@ async function parseBuffer(name: string, buf: ArrayBuffer) {
 function readFileRef(ref: FileRef): Promise<OpenedFile> {
   if (ref.handle) return readFsaHandle(ref.handle);
   if (ref.path) return readTauriPath(ref.path);
-  return Promise.reject(new Error("文件引用无效"));
+  return Promise.reject(new Error(t("files.invalidFileRef")));
 }
 
 async function readTauriPath(path: string): Promise<OpenedFile> {
@@ -367,7 +370,7 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
 
 async function readFsaHandle(handle: FileSystemFileHandle): Promise<OpenedFile> {
   const file = await handle.getFile();
-  if (!warnWebLarge(file)) throw new DOMException("用户取消打开", "AbortError");
+  if (!warnWebLarge(file)) throw new DOMException(t("files.openCancelled"), "AbortError");
   const buf = await file.arrayBuffer();
   // getFile() 的 size/lastModified 与读到内容出自同一时刻，直接拿来做身份戳
   const ref: FileRef = { name: file.name, handle, stamp: { mtime: file.lastModified, size: file.size } };
@@ -381,7 +384,7 @@ export async function openFile(): Promise<OpenedFile | null> {
     const dialog = await tauriMod("plugin-dialog");
     const path: string | null = await dialog.open({
       multiple: false,
-      filters: [{ name: "表格文件", extensions: ["xlsx", "csv"] }],
+      filters: [{ name: t("files.spreadsheetFilter"), extensions: ["xlsx", "csv"] }],
     });
     if (!path) return null;
     return readTauriPath(path);
@@ -389,13 +392,13 @@ export async function openFile(): Promise<OpenedFile | null> {
   if (fsaSupported) {
     try {
       const [handle] = await (window as any).showOpenFilePicker({
-        types: [{ description: "表格文件", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"], "text/csv": [".csv"] } }],
+        types: [{ description: t("files.spreadsheetFilter"), accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"], "text/csv": [".csv"] } }],
         multiple: false,
       });
       return readFsaHandle(handle);
     } catch (e: any) {
       if (e?.name === "AbortError") return null;
-      console.warn("showOpenFilePicker 不可用，降级为 input 选择", e);
+      console.warn(t("files.openPickerFallback"), e);
     }
   }
   // 兜底：<input type=file>
@@ -473,9 +476,10 @@ function pickInputFile(): Promise<File | null> {
 
 /* ---------- 保存 ---------- */
 
-/** 写回前发现文件被别的程序改过时的提示（App 会把它显示在「保存失败：…」后面） */
-export const FILE_CHANGED_MESSAGE =
-  "文件已被其它程序修改。为避免覆盖对方的改动，本次保存已取消；请重新打开文件，或用「另存为」保存成新文件。";
+/** 写回前发现文件被别的程序改过时的提示（App 会把它显示在「保存失败：…」后面）。
+ *  常量在模块加载时按当时语言算一次（供外部按值比对）；抛错处用 t() 取当前语言 */
+/** 文件被外部修改时的提示。同上：按当前语言取。 */
+export const fileChangedMessage = () => t("files.changedExternally");
 /** 冲突错误的 code：上层可以用 e?.code === FILE_CHANGED_CODE 区分，决定是否询问「覆盖」 */
 export const FILE_CHANGED_CODE = "FILE_CHANGED";
 
@@ -510,7 +514,7 @@ export async function writeFileRef(ref: FileRef, snapshot: any, options: { force
   if (!options.force) {
     const current = await readFileStamp(ref);
     if (stampChanged(ref.stamp, current)) {
-      const err: any = new Error(FILE_CHANGED_MESSAGE);
+      const err: any = new Error(t("files.changedExternally"));
       err.code = FILE_CHANGED_CODE;
       throw err;
     }
@@ -546,7 +550,7 @@ export type SaveAsResult =
   | { kind: "downloaded"; name: string }            // 已触发浏览器下载（移动端/不安全上下文）
   | null;                                          // 用户取消
 
-export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx"): Promise<SaveAsResult> {
+export async function saveAsNew(snapshot: any, suggestedName = t("files.defaultWorkbookName")): Promise<SaveAsResult> {
   // 另存为永远写 xlsx；CSV 来源的 `.csv` 建议名必须改成 `.xlsx`，否则会出现 xlsx 内容 + .csv 扩展名
   const xlsxName = suggestedName.replace(/\.(csv|xlsx)$/i, "") + ".xlsx";
   if (isTauri) {
@@ -556,7 +560,7 @@ export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx")
       filters: extFilter(),
     });
     if (!path) return null;
-    const name = path.split("/").pop() || "工作簿.xlsx";
+    const name = path.split("/").pop() || t("files.defaultWorkbookName");
     const ref: FileRef = { name, path };
     const ok = await writeFileRef(ref, snapshot);
     return ok ? { kind: "saved", name, ref } : null;
@@ -565,7 +569,7 @@ export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx")
     try {
       const handle = await (window as any).showSaveFilePicker({
         suggestedName: xlsxName,
-        types: [{ description: "表格文件", accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }],
+        types: [{ description: t("files.spreadsheetFilter"), accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"] } }],
       });
       const bytes = new Uint8Array(await snapshotToXlsx(snapshot));
       const writable = await handle.createWritable();
@@ -577,13 +581,13 @@ export async function saveAsNew(snapshot: any, suggestedName = "工作簿.xlsx")
       return { kind: "saved", name: handle.name, ref };
     } catch (e: any) {
       if (e?.name === "AbortError") return null; // 用户取消，不算失败
-      console.warn("showSaveFilePicker 调用失败，降级为下载", e);
+      console.warn(t("files.savePickerFallback"), e);
     }
   }
   // 无 FSA（http 非安全上下文 / 手机浏览器）：明确询问再下载，绝不静默下载
   const dlName = xlsxName;
   const ok = typeof window.confirm === "function" &&
-    window.confirm(`当前环境（浏览器）不支持选择保存位置。\n点「确定」下载 ${dlName} 到本地下载文件夹；\n取消则不做任何操作（数据仍保留在页面中）。`);
+    window.confirm(tf("files.browserDownloadConfirm", { name: dlName }));
   if (!ok) return null;
   await saveAsDownload(dlName, snapshot);
   return { kind: "downloaded", name: dlName };
@@ -606,21 +610,21 @@ export async function saveAsDownload(filename: string, snapshot: any) {
  *  找不到该表或工作簿没有表时抛错。 */
 export function sheetToCsv(snapshot: any, sheetName?: string): string {
   const sheets = snapshotSheets(snapshot);
-  if (!sheets.length) throw new Error("工作簿里没有工作表");
+  if (!sheets.length) throw new Error(t("files.noSheets"));
   const hit = sheetName ? sheets.find((sd: any) => String(sd?.name ?? "") === sheetName) : sheets[0];
-  if (!hit) throw new Error(`工作表不存在：${sheetName}`);
+  if (!hit) throw new Error(tf("files.sheetNotFound", { name: sheetName ?? "" }));
   return snapshotToCsv({ ...snapshot, sheetOrder: [hit.id], sheets: [hit] });
 }
 
 /** 导出一份 CSV 文件：Tauri 走对话框 + plugin-fs（与写回同一条路径：临时文件 + rename），
  *  浏览器优先 File System Access，不支持时确认后下载。用户取消返回 null。 */
-export async function exportCsvFile(csvText: string, suggestedName = "工作表.csv"): Promise<SaveAsResult> {
+export async function exportCsvFile(csvText: string, suggestedName = t("files.defaultSheetName")): Promise<SaveAsResult> {
   const bytes = new TextEncoder().encode(csvText);
   if (isTauri) {
     const dialog = await tauriMod("plugin-dialog");
     const path: string | null = await dialog.save({
       defaultPath: suggestedName,
-      filters: [{ name: "CSV 文件", extensions: ["csv"] }],
+      filters: [{ name: t("files.csvFilter"), extensions: ["csv"] }],
     });
     if (!path) return null;
     const name = path.split("/").pop() || suggestedName;
@@ -640,7 +644,7 @@ export async function exportCsvFile(csvText: string, suggestedName = "工作表.
     try {
       const handle = await (window as any).showSaveFilePicker({
         suggestedName,
-        types: [{ description: "CSV 文件", accept: { "text/csv": [".csv"] } }],
+        types: [{ description: t("files.csvFilter"), accept: { "text/csv": [".csv"] } }],
       });
       const writable = await handle.createWritable();
       await writable.write(bytes);
@@ -648,11 +652,11 @@ export async function exportCsvFile(csvText: string, suggestedName = "工作表.
       return { kind: "saved", name: handle.name, ref: { name: handle.name, handle } };
     } catch (e: any) {
       if (e?.name === "AbortError") return null; // 用户取消，不算失败
-      console.warn("showSaveFilePicker 调用失败，降级为下载", e);
+      console.warn(t("files.savePickerFallback"), e);
     }
   }
   const ok = typeof window.confirm === "function" &&
-    window.confirm(`当前环境（浏览器）不支持选择保存位置。\n点「确定」下载 ${suggestedName} 到本地下载文件夹；\n取消则不做任何操作。`);
+    window.confirm(tf("files.browserDownloadConfirmCsv", { name: suggestedName }));
   if (!ok) return null;
   const blob = new Blob([bytes], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
@@ -927,7 +931,7 @@ function cellNumberFormat(cell: any, styles: any): string | null {
 export function snapshotToCsv(snapshot: any): string {
   const sheets = snapshotSheets(snapshot);
   if (sheets.length !== 1) {
-    throw new Error("CSV 只能保存一张工作表；请用「另存为」保存为 xlsx");
+    throw new Error(t("files.csvSingleSheetOnly"));
   }
   const sd: any = sheets[0] ?? {};
   const cellData: any = sd.cellData ?? {};

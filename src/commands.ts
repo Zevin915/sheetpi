@@ -13,6 +13,7 @@
  */
 import { getMeta, resolveSheet, resolveColumn, parseA1, toA1, colLetter, type SheetMeta } from "./meta";
 import { logCommand, type LogActor } from "./logger";
+import { t, tf } from "./i18n";
 
 export type CommandRisk = "read" | "write" | "destructive" | "irreversible";
 export type CommandCategory = "file" | "sheet" | "range" | "format" | "data" | "summary" | "chart" | "app" | "meta";
@@ -86,7 +87,7 @@ export function commandManifest(): Array<{ id: string; title: string; category: 
 
 export async function executeCommand(id: string, params: Record<string, any>, ctx: CommandCtx, actor: LogActor = "user"): Promise<CommandResult> {
   const cmd = registry.get(id);
-  if (!cmd) return { ok: false, message: `未知命令：${id}` };
+  if (!cmd) return { ok: false, message: tf("commands.unknown", { id }) };
   const started = Date.now();
   try {
     const result = await cmd.run(params ?? {}, ctx);
@@ -131,7 +132,7 @@ export interface Target {
 export function resolveTarget(p: { sheet?: string; range?: string; useSelection?: boolean; useDataRange?: boolean }, ctx: CommandCtx): Target {
   const api = ctx.getAPI() as any;
   const wb = api.getActiveWorkbook?.();
-  if (!wb) throw new Error("没有打开的工作簿");
+  if (!wb) throw new Error(t("commands.noWorkbook"));
   const meta = getMeta();
 
   let sheet: any;
@@ -143,19 +144,19 @@ export function resolveTarget(p: { sheet?: string; range?: string; useSelection?
       sheet = wb.getSheetByName?.(hit.value.name);
     }
     if (!sheet && hit.candidates.length) {
-      throw new Error(`工作表「${p.sheet}」不唯一：${hit.candidates.map((c) => c.name).join("、")}`);
+      throw new Error(tf("commands.sheetAmbiguous", { name: p.sheet, list: hit.candidates.map((c) => c.name).join(listSep()) }));
     }
-    if (!sheet) throw new Error(`找不到工作表「${p.sheet}」，现有：${(meta?.sheets ?? []).map((s) => s.name).join("、")}`);
+    if (!sheet) throw new Error(tf("commands.sheetNotFound", { name: p.sheet, list: (meta?.sheets ?? []).map((s) => s.name).join(listSep()) }));
   } else {
     sheet = wb.getActiveSheet?.();
     sheetMeta = meta?.sheets.find((s) => s.id === String(sheet?.getSheetId?.() ?? "")) ?? null;
   }
-  if (!sheet) throw new Error("找不到目标工作表");
+  if (!sheet) throw new Error(t("commands.noActiveSheet"));
 
   let bounds: Target["bounds"] | null = null;
   if (p.range) {
     bounds = parseA1(p.range);
-    if (!bounds) throw new Error(`区域格式不对：${p.range}（示例 A1:H1）`);
+    if (!bounds) throw new Error(tf("commands.badRange", { range: p.range, example: "A1:H1" }));
   } else if (p.useSelection !== false) {
     const rng = ctx.activeRange();
     const ir = rng?.getRange?.();
@@ -165,8 +166,13 @@ export function resolveTarget(p: { sheet?: string; range?: string; useSelection?
     const dr = sheet.getDataRange?.()?.getRange?.();
     if (dr) bounds = { r1: dr.startRow, c1: dr.startColumn, r2: dr.endRow, c2: dr.endColumn };
   }
-  if (!bounds) throw new Error("请先选择区域，或提供 range（例如 A1:H1）");
+  if (!bounds) throw new Error(tf("commands.noRange", { example: "A1:H1" }));
   return { sheet, sheetMeta, bounds };
+}
+
+/** 列表分隔符：中文「、」、英文「, 」 */
+function listSep(): string {
+  return t("common.listSeparator");
 }
 
 export function targetA1(t: Target): string {
@@ -190,9 +196,9 @@ export function targetFieldNames(t: Target, columns?: number[]): string[] {
 export function resolveColumnIndex(sheet: SheetMeta | null, ref: string): number {
   const hit = resolveColumn(sheet, ref);
   if (hit.value) return hit.value.index;
-  if (hit.candidates.length) throw new Error(`字段「${ref}」不唯一：${hit.candidates.map((c) => c.name ?? c.letter).join("、")}`);
+  if (hit.candidates.length) throw new Error(tf("commands.fieldAmbiguous", { name: ref, list: hit.candidates.map((c) => c.name ?? c.letter).join(listSep()) }));
   const cols = sheet?.primary?.columns ?? [];
-  throw new Error(`找不到字段「${ref}」，现有：${cols.filter((c) => c.name).slice(0, 20).map((c) => c.name).join("、")}`);
+  throw new Error(tf("commands.fieldNotFound", { name: ref, list: cols.filter((c) => c.name).slice(0, 20).map((c) => c.name).join(listSep()) }));
 }
 
 function shrink(params: any): string {

@@ -4,6 +4,7 @@ import JSZip from "jszip";
 import { shiftFormula } from "./formula";
 import { parseAutoFilterXml } from "./features/sheetFilter";
 import { parseXlsxCharts, parseChartSheets, reattachChartSheets, reattachCharts } from "./charts";
+import { t, tf } from "./i18n";
 
 import type { Worksheet } from "exceljs";
 
@@ -93,7 +94,7 @@ function rgbToArgb(rgb?: string): string | undefined {
   if (!/^(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/.test(c)) {
     if (!invalidColorWarned) {
       invalidColorWarned = true;
-      console.warn(`[SheetPi] 忽略不合法的颜色值：${rgb}（支持 #RRGGBB / #AARRGGBB）`);
+      console.warn(tf("convert.invalidColor", { rgb }));
     }
     return undefined;
   }
@@ -146,15 +147,15 @@ function quoteSheetName(name: string): string {
   return `'${name.replace(/'/g, "''")}'`;
 }
 
-/** Excel 工作表名限制（失败时给出明确的中文原因，而不是 exceljs 的英文报错或静默截断）：
+/** Excel 工作表名限制（失败时给出明确的原因，而不是 exceljs 的英文报错或静默截断）：
  *  不能为空、不能含 \ / ? * [ ] :、最长 31 个字符。 */
 function assertWorksheetName(name: string) {
   if (/[\\/:*?[\]]/.test(name)) {
-    throw new Error(`工作表名「${name}」不能包含下列字符：\\ / : * ? [ ]，请修改名称后再保存`);
+    throw new Error(tf("convert.sheetNameInvalidChars", { name }));
   }
   const len = [...name].length;
   if (len > 31) {
-    throw new Error(`工作表名「${name}」有 ${len} 个字符，超过 Excel 的 31 个字符上限，请缩短名称后再保存`);
+    throw new Error(tf("convert.sheetNameTooLong", { name, len }));
   }
 }
 function parseLinkLocation(loc: string): { sheet: string; row: number; col: number } | null {
@@ -476,6 +477,14 @@ function colLetterToIndex(s: string): number {
   return n - 1;
 }
 
+/** 目录表 / 查找结果表的表名识别（兼容中文界面生成的「目录」「查找」和英文界面生成的 "Contents" "Search"） */
+function isTocSheetName(name: string): boolean {
+  return /^(目录|Contents?|Table of Contents)(_?\d+)?$/i.test(name);
+}
+function isSearchSheetName(name: string): boolean {
+  return /^(查找|Search|Search Results)(_?\d+)?$/i.test(name);
+}
+
 function parseRangeString(r: string) {
   const m = r.toUpperCase().match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
   if (!m) return null;
@@ -614,10 +623,10 @@ async function readAutoFiltersFromXml(buffer: ArrayBuffer): Promise<Map<string, 
 
 export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   // 加密的 xlsx 是 OLE 复合文档（不是 zip），exceljs 会报 "Can't find end of central directory"。
-  // 这里先按文件头识别，给出和 files.ts 打开路径一致的中文提示。
+  // 这里先按文件头识别，给出和 files.ts 打开路径一致的提示。
   const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
   const head = new Uint8Array(buffer, 0, Math.min(8, buffer.byteLength));
-  if (head.length === 8 && OLE_MAGIC.every((x, i) => head[i] === x)) throw new Error("这个文件受密码保护，SheetPi 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。");
+  if (head.length === 8 && OLE_MAGIC.every((x, i) => head[i] === x)) throw new Error(t("files.encrypted"));
   const wb = new ExcelJS.Workbook();
   const safe = await stripChartDrawings(buffer);
   await wb.xlsx.load(safe.buffer);
@@ -646,7 +655,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       groups.push({
         id: `x${sheetId}r${runStart}`, sheetId, kind: "row",
         start: runStart, count: runEnd - runStart + 1,
-        label: `第 ${runStart + 1}-${runEnd + 1} 行`,
+        label: tf("convert.groupRows", { from: runStart + 1, to: runEnd + 1 }),
         level: runLevel,
         collapsed: runHidden === runLen,
       });
@@ -670,7 +679,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       groups.push({
         id: `x${sheetId}c${cStart}`, sheetId, kind: "col",
         start: cStart, count: cEnd - cStart + 1,
-        label: `${indexToLetter(cStart)}-${indexToLetter(cEnd)} 列`,
+        label: tf("convert.groupCols", { from: indexToLetter(cStart), to: indexToLetter(cEnd) }),
         level: cLevel,
         collapsed: cHidden === cLen,
       });
@@ -787,7 +796,8 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
   for (const [sheetName, links] of linkMap) {
     const sheetId = idByName.get(sheetName);
     if (!sheetId) continue;
-    if (/^目录(_\d+)?$/.test(sheetName)) {
+    // 表名比较用字面量（中英文都认），不能换成 t()：这里是在识别已保存文件里的目录表 / 查找结果表
+    if (isTocSheetName(sheetName)) {
       const rows: Record<number, string> = {};
       for (const [ref, loc] of links) {
         const m = ref.match(/^[A-Z]+(\d+)$/);
@@ -796,7 +806,7 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
         if (target && idByName.has(target.sheet)) rows[Number(m[1]) - 1] = idByName.get(target.sheet)!;
       }
       if (Object.keys(rows).length) tocs[sheetId] = { sheetId, rows };
-    } else if (/^查找(_\d+)?$/.test(sheetName)) {
+    } else if (isSearchSheetName(sheetName)) {
       const rows: Record<number, any> = {};
       for (const [ref, loc] of links) {
         const m = ref.match(/^[A-Z]+(\d+)$/);

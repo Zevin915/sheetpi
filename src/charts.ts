@@ -2,6 +2,7 @@
 // 渲染用 ECharts；保存时保留原始 drawing/chart 部件（见 convert.ts 的 reattachCharts）。
 import JSZip from "jszip";
 import { appendAnchor, buildChartAnchor, buildChartXml, buildDrawingRoot, drawingPrefix, patchDrawingAnchors } from "./chartWrite";
+import { t, tf } from "./i18n";
 
 export interface ChartSeriesModel {
   name: string;
@@ -400,7 +401,7 @@ function parseChartXml(xml: string, sheetName: string, data: Map<string, any>): 
       const catValues = cats.length ? cats : resolveRef(catRef, sheetName, data);
       const numValues = vals.length ? vals : resolveRef(valRef, sheetName, data);
       series.push({
-        name: name || (t.type === "pie" ? "系列1" : `系列${series.length + 1}`),
+        name: name || tf("chart.defaultSeriesName", { n: t.type === "pie" ? 1 : series.length + 1 }),
         categories: catValues,
         values: numValues.map((v) => typeof v === "number" ? v : (v != null && v !== "" && isFinite(Number(v)) ? Number(v) : null)),
         type: t.type,
@@ -549,12 +550,14 @@ function num(v: any): number | null {
 function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func?: ChartAggregateFunc): ChartSeriesModel[] {
   if (!series.length) return series;
   const cats = series[0].categories;
+  // 空分类的显示名（画在图上）：map 的键和标签用同一个值，保证 buckets 能对上
+  const blank = t("chart.blankCategory");
   const map = new Map<string, number>();
   const order: { key: string; label: any }[] = [];
   for (let i = 0; i < cats.length; i++) {
     const label = cats[i];
-    const key = String(label ?? "（空白）");
-    if (!map.has(key)) { map.set(key, order.length); order.push({ key, label: label ?? "（空白）" }); }
+    const key = String(label ?? blank);
+    if (!map.has(key)) { map.set(key, order.length); order.push({ key, label: label ?? blank }); }
   }
   const outCats = order.map((x) => x.label);
   return series.map((s, si) => {
@@ -562,7 +565,7 @@ function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func?: Ch
     const hasNumbers = rawCols[si]?.some((v) => num(v) != null);
     const f: ChartAggregateFunc = hasNumbers ? (func && func !== "count" ? func : "sum") : "count";
     const buckets: any[][] = order.map(() => []);
-    for (let i = 0; i < cats.length; i++) buckets[map.get(String(cats[i] ?? "（空白）"))!].push(rawCols[si]?.[i]);
+    for (let i = 0; i < cats.length; i++) buckets[map.get(String(cats[i] ?? blank))!].push(rawCols[si]?.[i]);
     const vals = buckets.map((bucket) => {
       if (f === "count") return bucket.filter((v) => v !== null && v !== undefined && String(v).trim() !== "").length;
       const nums = bucket.map(num).filter((n): n is number => n != null);
@@ -633,7 +636,7 @@ export function buildChartModel(
   const readNumFmt = (c: number) => columnNumberFormat(sheet, r0, c0, dataStartRow, rows, c);
   const series: ChartSeriesModel[] = valRels.map((c, i) => {
     // 表头行在标题行之后：系列名取真正表头行的显示文本
-    const name = headerRow ? String(display[titleStartRow]?.[c] ?? values[titleStartRow]?.[c] ?? `系列${i + 1}`) : `系列${i + 1}`;
+    const name = headerRow ? String(display[titleStartRow]?.[c] ?? values[titleStartRow]?.[c] ?? tf("chart.defaultSeriesName", { n: i + 1 })) : tf("chart.defaultSeriesName", { n: i + 1 });
     const vals = rawCols[i].map((v) => num(v));
     const secondary = opts.kind === "combo" && (opts.comboSwap ? i === 0 : i === 1);
     return {
@@ -658,7 +661,7 @@ export function buildChartModel(
   const endCol = Math.max(c0 + cols - 1, ...valRels.map((c) => c0 + c), catRel !== null ? c0 + catRel : c0);
   // 用户没有另给标题时（调用点在标题框留空时传 undefined / 空串），用标题行的文字；都没有就用默认名“图表”
   const userTitle = (opts.title ?? "").trim();
-  const title = userTitle || (titleInfo.titleRow ? titleInfo.title : "图表");
+  const title = userTitle || (titleInfo.titleRow ? titleInfo.title : t("chart.defaultTitle"));
   return {
     id: `new-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     sheetId: sheet.getSheetId?.() ?? "",

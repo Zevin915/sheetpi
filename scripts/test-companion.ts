@@ -18,6 +18,11 @@ import {
   type CompanionLayout,
   type CompanionTarget,
 } from "../src/companion";
+import { setLangPref, getLang } from "../src/i18n";
+
+// 本套件断言的是**中文界面下**的按钮文字和发出去的话。Node 的 navigator.language 是 en-US，
+// 不显式指定语言就会拿到英文译文。这里固定中文；末尾另加一组英文断言，确认英文模式也完整。
+setLangPref("zh-CN");
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string, extra?: any) {
@@ -286,6 +291,16 @@ async function main() {
   testInferBlock();
   testHeaderDetect();
   testCooldown();
+  // 英文模式的冒烟：不逐句核译文，只确认英文下拿到的是英文、且没有漏成键名（键名会带点，一眼能看出来）
+  setLangPref("en-US");
+  const enChart = suggestionsFor({ kind: "chart", label: "月度 销售", ref: "@c1" } as any) as any[];
+  const enLabels = enChart.map((x: any) => x.label).join("|");
+  assert(/^[\x20-\x7e|]+$/.test(enLabels), `英文模式：建议标签全是英文（实际 ${enLabels}）`);
+  assert(enChart.every((x: any) => !String(x.label).includes(".")), "英文模式：标签不是键名");
+  const enPrompt = String(enChart.find((x: any) => x.id === "interpret")?.prompt ?? "");
+  assert(/Explain/.test(enPrompt) && !/[\u4e00-\u9fff]/.test(enPrompt.replace(/月度 销售/g, "")), `英文模式：发给 AI 的话是英文且不带中文（实际 ${enPrompt}）`);
+  setLangPref("zh-CN");
+
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);
 }

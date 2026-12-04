@@ -1,3 +1,5 @@
+import { tf, getLang } from "../i18n";
+import { pickUnit } from "../money";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -59,13 +61,13 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
   }, [host, info, hostKind]);
 
   if (!info) return null;
-  const abs = Math.abs(info.sum);
-  const unit = abs >= 1e8 ? "亿元" : abs >= 1e4 ? "万元" : "元";
-  const scaled = abs >= 1e8 ? info.sum / 1e8 : abs >= 1e4 ? info.sum / 1e4 : info.sum;
-  const text = `${scaled.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
+  // 单位与倍数同源（中文 元/万/亿，英文 K/M/B）；见 money.ts
+  const unit = pickUnit(info.sum);
+  const scaled = info.sum / unit.div;
+  const text = `${scaled.toLocaleString(getLang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${unit.suffix ? ` ${unit.suffix}` : ""}`;
   const pill = (
     <>
-      <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={`选中 ${info.count} 个数值；原始合计 ${info.sum.toLocaleString("zh-CN", { maximumFractionDigits: 2 })} 元`}>
+      <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={tf("footer.selectedSum", { n: info.count, total: info.sum.toLocaleString(getLang(), { maximumFractionDigits: 2 }) })}>
         Σ {text}
       </div>
       {onAutoSum && (

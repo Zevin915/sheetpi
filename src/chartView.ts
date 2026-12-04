@@ -7,6 +7,8 @@ import { CanvasRenderer } from "echarts/renderers";
 // series 的 labelLayout 配置在浏览器里完全不生效（SSR/Node 里正常，页面里无效）。
 import { LabelLayout } from "echarts/features";
 import type { ChartModel, ChartValueFormat } from "./charts";
+import { t, tf } from "./i18n";
+import { fixedUnit } from "./money";
 
 echarts.use([BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent, CanvasRenderer, LabelLayout]);
 
@@ -75,14 +77,14 @@ export const CHART_PALETTES: Record<string, string[]> = {
 function formatValue(v: any, format: ChartValueFormat = "raw", decimals = 0): string {
   let n = Number(v);
   if (!Number.isFinite(n)) return "";
-  if (format === "wan") n /= 10000;
-  else if (format === "yi") n /= 100000000;
-  else if (format === "percent") n *= 100; // 百分比格式存的是 0.125，显示应是 12.5%
+  // 倍数和后缀必须同源：中文 万(÷1e4)/亿(÷1e8)，英文 K(÷1e3)/B(÷1e9)。见 money.ts
+  const u = fixedUnit(format === "percent" ? "raw" : format);
+  n /= u.div;
+  if (format === "percent") n *= 100; // 百分比格式存的是 0.125，显示应是 12.5%
   const d = Math.max(0, Math.min(4, Number(decimals) || 0));
   let s = n.toFixed(d);
-  if (format === "wan") s += "万";
-  else if (format === "yi") s += "亿";
-  else if (format === "percent") s += "%";
+  if (format === "percent") s += "%";
+  else s += u.suffix;
   return s;
 }
 
@@ -179,7 +181,7 @@ export function chartOption(model: ChartModel, dark = false): any {
       tooltip: { trigger: "item", formatter: "{b}: {c} ({d}%)" },
       legend,
       series: [{
-        type: "pie", name: titleText || s?.name || "占比", data,
+        type: "pie", name: titleText || s?.name || t("chart.share"), data,
         radius: model.kind === "doughnut" ? ["38%", "66%"] : "62%",
         center: ["50%", titleText ? "57%" : "48%"],
         label: style.dataLabels ? {
@@ -195,7 +197,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   if (model.kind === "heatmap") {
     const heatSeries = model.series;
     const xNames = cats.map((c) => String(c ?? ""));
-    const yNames = heatSeries.map((s, i) => s.name || `系列${i + 1}`);
+    const yNames = heatSeries.map((s, i) => s.name || tf("chart.defaultSeriesName", { n: i + 1 }));
     const points: [number, number, number][] = [];
     heatSeries.forEach((s, y) => s.values.forEach((v, x) => {
       const n = Number(v);
@@ -279,7 +281,7 @@ export function chartOption(model: ChartModel, dark = false): any {
         formatter: (p: any) => {
           const v = p.value ?? [];
           const name = sizeSeries?.name ? `${sizeSeries.name}: ${formatValue(v[2], style.axisFormat ?? "raw", style.axisDecimals ?? 0)}` : "";
-          return `${p.name}<br/>${ySeries.name || "数值"}: ${formatValue(v[1], style.axisFormat ?? "raw", style.axisDecimals ?? 0)}${name ? `<br/>${name}` : ""}`;
+          return `${p.name}<br/>${ySeries.name || t("chart.valueSeriesName")}: ${formatValue(v[1], style.axisFormat ?? "raw", style.axisDecimals ?? 0)}${name ? `<br/>${name}` : ""}`;
         },
       },
       grid: {
@@ -306,7 +308,7 @@ export function chartOption(model: ChartModel, dark = false): any {
         splitLine: { lineStyle: { color: dark ? "rgba(255,255,255,.14)" : "rgba(128,128,128,.18)" } },
       },
       series: [{
-        name: ySeries.name || "气泡",
+        name: ySeries.name || t("chart.bubbleSeriesName"),
         type: "scatter",
         data,
         symbolSize: (val: any) => {
@@ -331,7 +333,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   const hasExplicitAxis = seriesData.some((s) => s.axis === "secondary");
   const secondary = model.kind === "combo" && (hasExplicitAxis || model.secondaryAxis === true);
   const series = seriesData.map((s, i) => ({
-    name: style.seriesNames?.[i]?.trim() || s.name || `系列${i + 1}`,
+    name: style.seriesNames?.[i]?.trim() || s.name || tf("chart.defaultSeriesName", { n: i + 1 }),
     type: s.type === "line" ? "line" : "bar",
     data: s.values.map((v) => (v === null || v === undefined || v === "" ? null : Number(v))),
     stack: s.stack && s.type !== "line" ? "total" : undefined,

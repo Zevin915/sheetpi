@@ -6,6 +6,11 @@ import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, snapRec
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { setLangPref } from "../src/i18n";
+
+// 本套件断言的默认文案是中文（例如没标题行时默认叫「图表」）。Node 里 navigator.language 是 en-US，
+// 不显式指定的话语言会跟着环境走、断言中文就会挂。这里固定成中文：测的是中文界面的行为。
+setLangPref("zh-CN");
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {

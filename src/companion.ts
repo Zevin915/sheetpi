@@ -14,6 +14,7 @@
  */
 import type { CompanionKind, CompanionTrigger } from "./aiPrefs";
 import type { HelpEntry } from "./help";
+import { t as tr, tf } from "./i18n";
 
 /** 识别出的停留对象 */
 export type CompanionTarget = {
@@ -128,37 +129,37 @@ export function titleRef(title: string): string | null {
   return t && atRefParseable(t) ? `@${t}` : null;
 }
 
-/** 无引用时改用的说法：「X」 */
+/** 无引用时改用的说法：「X」（标题带空格等，@ / # 引用解析不了时用） */
 function quoted(title: string): string {
-  return `「${String(title ?? "").trim()}」`;
+  return tf("companionPrompts.quotedName", { name: String(title ?? "").trim() });
 }
 
-/** 各对象上浮条的建议（标签固定，不得改字） */
+/** 各对象上浮条的建议。label 是按钮上的文字（界面文字）；prompt 是点下去发给 AI 的话（companionPrompts） */
 export function suggestionsFor(t: CompanionTarget): CompanionSuggestion[] {
-  const insert: CompanionSuggestion = { id: "insert", label: "加入对话", prompt: null };
+  const insert: CompanionSuggestion = { id: "insert", label: tr("companion.insert"), prompt: null };
   switch (t.kind) {
     case "chart": {
       // 引用解析不了时改写成“标题为「X」的图表”，靠环境里的停留描述让 AI 对上
       const r = t.ref;
-      const subj = r ?? `标题为${quoted(t.label)}的图表`;
+      const subj = r ?? tf("companionPrompts.chartTitled", { title: t.label });
       return [
-        { id: "interpret", label: "解读这张图", prompt: r ? `解读 ${r}：这张图说明了什么？有什么值得注意的地方？` : `解读${subj}：这张图说明了什么？有什么值得注意的地方？` },
-        { id: "restyle", label: "改标题或样式", prompt: r ? `我想调整 ${r} 的标题或样式，先说说可以怎么改。` : `我想调整${subj}的标题或样式，先说说可以怎么改。` },
+        { id: "interpret", label: tr("companion.interpretChart"), prompt: r ? tf("companionPrompts.interpretChart", { ref: r }) : tf("companionPrompts.interpretChartTitled", { subj }) },
+        { id: "restyle", label: tr("companion.restyleChart"), prompt: r ? tf("companionPrompts.restyleChart", { ref: r }) : tf("companionPrompts.restyleChartTitled", { subj }) },
         insert,
       ];
     }
     case "image":
       return [
-        { id: "interpret", label: "解读这张图片", prompt: "解读这张图片：图里有什么？要点是什么？" },
+        { id: "interpret", label: tr("companion.interpretImage"), prompt: tr("companionPrompts.interpretImage") },
         insert,
       ];
     case "page": {
-      if (t.hasImage) return [{ id: "interpret", label: "解读这张图片", prompt: "解读这张图片：图里有什么？要点是什么？" }, insert];
+      if (t.hasImage) return [{ id: "interpret", label: tr("companion.interpretImage"), prompt: tr("companionPrompts.interpretImage") }, insert];
       const r = t.ref;
-      const subj = r ?? `标题为${quoted(t.label)}的页面`;
+      const subj = r ?? tf("companionPrompts.pageTitled", { title: t.label });
       return [
-        { id: "interpret", label: "总结这个页面", prompt: r ? `总结 ${r} 这个页面的内容。` : `总结${subj}的内容。` },
-        { id: "restyle", label: "修改页面", prompt: r ? `我想修改 ${r}，先说说可以怎么改。` : `我想修改${subj}，先说说可以怎么改。` },
+        { id: "interpret", label: tr("companion.summarizePage"), prompt: r ? tf("companionPrompts.summarizePage", { ref: r }) : tf("companionPrompts.summarizePageTitled", { subj }) },
+        { id: "restyle", label: tr("companion.editPage"), prompt: r ? tf("companionPrompts.editPage", { ref: r }) : tf("companionPrompts.editPageTitled", { subj }) },
         insert,
       ];
     }
@@ -166,30 +167,30 @@ export function suggestionsFor(t: CompanionTarget): CompanionSuggestion[] {
       if (t.single) {
         const ref = t.ref ?? `#${a1Of(0, 0)}`;
         return [
-          { id: "explain", label: "解释这个单元格", prompt: `解释 ${ref} 这个单元格（值或公式的含义）。` },
+          { id: "explain", label: tr("companion.explainCell"), prompt: tf("companionPrompts.explainCell", { ref }) },
           insert,
         ];
       }
       const ref = t.ref ?? "#A1";
       return [
-        { id: "summarize", label: "总结这块数据", prompt: `总结 ${ref} 这块数据。` },
-        { id: "chart", label: "生成图表", prompt: `根据 ${ref} 生成一张图表。` },
-        { id: "anomaly", label: "查找异常", prompt: `在 ${ref} 里查找异常值和值得注意的地方。` },
+        { id: "summarize", label: tr("companion.summarizeData"), prompt: tf("companionPrompts.summarizeData", { ref }) },
+        { id: "chart", label: tr("companion.makeChart"), prompt: tf("companionPrompts.makeChart", { ref }) },
+        { id: "anomaly", label: tr("companion.findAnomalies"), prompt: tf("companionPrompts.findAnomalies", { ref }) },
         insert,
       ];
     }
     case "header": {
       const ref = t.ref ?? "#A1";
       return [
-        { id: "restyle", label: "换个样式", prompt: `把 ${ref} 这一行表头换个好看的样式。` },
+        { id: "restyle", label: tr("companion.restyleHeader"), prompt: tf("companionPrompts.restyleHeader", { ref }) },
         insert,
       ];
     }
     case "button": {
       const name = t.label;
       const out: CompanionSuggestion[] = [];
-      if (t.help && t.help.id !== "fallback") out.push({ id: "explain", label: "介绍这个功能", prompt: null });
-      out.push({ id: "ask", label: "帮我做这一步", prompt: `我想用「${name}」这个功能，请帮我完成这一步。` });
+      if (t.help && t.help.id !== "fallback") out.push({ id: "explain", label: tr("companion.introFeature"), prompt: null });
+      out.push({ id: "ask", label: tr("companion.doThisStep"), prompt: tf("companionPrompts.useFeature", { name }) });
       out.push(insert);
       return out;
     }
@@ -200,42 +201,42 @@ export function suggestionsFor(t: CompanionTarget): CompanionSuggestion[] {
 
 /** 「到对话里追问」按钮发的话（button 展开后才出现） */
 export function followupPrompt(t: CompanionTarget): string {
-  return `请介绍一下「${t.label}」这个功能怎么用。`;
+  return tf("companionPrompts.followupFeature", { name: t.label });
 }
 
-/** 「加入对话」插到输入框里的引用 token；图片类只附图不插文字 */
+/** 「加入对话」插到输入框里的引用 token；图片类只附图不插文字。引用解析不了时插“图表「X」”这类文字，靠环境里的停留描述让 AI 对上 */
 export function insertTokenFor(t: CompanionTarget): string | null {
   switch (t.kind) {
     case "chart":
-      // 标题里带空格或 ，。@ 时 @ 解析不了，插“图表「X」”，靠环境里的停留描述让 AI 对上
-      return t.ref ?? `图表${quoted(t.label)}`;
+      return t.ref ?? tf("companionPrompts.chartQuoted", { title: t.label });
     case "page":
-      return t.ref ?? `页面${quoted(t.label)}`;
+      return t.ref ?? tf("companionPrompts.pageQuoted", { title: t.label });
     case "range":
     case "header":
       return t.ref ?? "#A1";
     case "button":
-      return `「${t.label}」功能`;
+      return tf("companionPrompts.featureToken", { name: t.label });
     default:
       return null;
   }
 }
 
-/** 环境上下文里对停留对象的描述 */
+/** 环境上下文里对停留对象的描述（拼进每轮发给 AI 的 [环境]） */
 export function focusDesc(t: CompanionTarget | null | undefined): string {
   if (!t) return "";
   switch (t.kind) {
-    case "chart": return `图表${quoted(t.label)}`;
-    case "page": return `页面${quoted(t.label)}`;
-    case "image": return "工作表里的一张图片";
-    case "button": return `按钮${quoted(t.label)}`;
-    case "header": return `表头行 ${t.loc ? t.loc.sheet + "!" + t.loc.a1 : quoted(t.label)}`;
+    case "chart": return tf("companionPrompts.chartQuoted", { title: t.label });
+    case "page": return tf("companionPrompts.pageQuoted", { title: t.label });
+    case "image": return tr("companionPrompts.imageDesc");
+    case "button": return tf("companionPrompts.buttonQuoted", { name: t.label });
+    case "header": return tf("companionPrompts.headerRowDesc", { loc: t.loc ? t.loc.sheet + "!" + t.loc.a1 : quoted(t.label) });
     case "range":
-      if (t.single) return `单元格 ${t.loc ? t.loc.sheet + "!" + t.loc.a1 : quoted(t.label)}`;
-      return t.loc ? `数据区域 ${t.loc.sheet}!${t.loc.a1}（${t.loc.rows} 行×${t.loc.cols} 列）` : `数据区域${quoted(t.label)}`;
+      if (t.single) return tf("companionPrompts.cellDesc", { loc: t.loc ? t.loc.sheet + "!" + t.loc.a1 : quoted(t.label) });
+      return t.loc ? tf("companionPrompts.rangeDesc", { loc: `${t.loc.sheet}!${t.loc.a1}`, rows: t.loc.rows, cols: t.loc.cols }) : tf("companionPrompts.rangeQuoted", { title: t.label });
     default: return quoted(t.label);
   }
 }
+
 
 /* ------------------------------------------------------------------ */
 /* 单元格命中                                                          */

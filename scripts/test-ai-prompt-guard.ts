@@ -1,0 +1,97 @@
+// AI 链路中文产物守卫：中文模式下，发给模型的手册 / 系统提示词 / 任务目录必须和改造前**逐字一致**。
+//
+// 为什么需要：这些文本同时被界面和 AI 用（help.ts 的条目既显示在帮助中心、也拼进手册）。做双语时把它们改成了 t(key)，
+// 一不小心中文模式下手册的内容就会变——顺序、空格、标点任何一点不同，DeepSeek 的前缀缓存就失效（命中价约为未命中的 1/50），
+// 现有按中文断言的探针也会失败。这个测试把“中文一个字都不能变”变成一条会失败的断言，而不是靠人记得。
+//
+// 基线：audit-tools/.work/i18n/baseline_hashes.json，从 git c87d598（双语改造前的最后一个提交）的源码里量出来。
+// 覆盖面是**真正进 buildAiManual / system prompt 的文件**：aiManual、agent、tasks、toolRunner、help、features/taskRunner。
+// 不含 commands.ts：它的中文只用于「命令执行出错」时给用户看的提示，手册引用的是命令 title（注册在 App.tsx，仍是中文字面量）。
+// 运行：pnpm exec tsx scripts/test-ai-prompt-guard.ts
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+
+// 这些模块的 import 链会拉进 Univer 的 UI 包（需要浏览器的 Path2D 等），在 Node 里跑不起来。
+// 所以不执行产品代码，而是量**源码里含中文的非注释行**——这比执行后量更严：连源码里中文的书写方式都不能变。
+const ROOT = resolve(import.meta.dirname, "..");
+const BASELINE = JSON.parse(readFileSync(resolve(ROOT, "audit-tools/.work/i18n/baseline_hashes.json"), "utf8")) as
+  Record<string, { lines_with_cjk: number; cjk_chars: number; sha256: string }>;
+
+const CJK = /[\u3400-\u9fff]/;
+
+/** 源码里所有含中文的非注释行（保持出现顺序）。去注释规则与量基线的脚本一致。 */
+export function cjkSourceLines(path: string): string[] {
+  const s = readFileSync(path, "utf8");
+  const out: string[] = [];
+  let inBlock = false;
+  for (const line of s.split("\n")) {
+    let l = line;
+    if (inBlock) {
+      if (l.includes("*/")) { l = l.split("*/").slice(1).join("*/"); inBlock = false; } else continue;
+    }
+    while (l.includes("/*") && l.split("/*").slice(1).join("/*").includes("*/")) l = l.split("/*")[0] + l.split("*/").slice(1).join("*/");
+    if (l.includes("/*")) { l = l.split("/*")[0]; inBlock = true; }
+    l = l.replace(/(?<![:'"])\/\/.*$/, "");
+    if (CJK.test(l)) out.push(l.trim());
+  }
+  return out;
+}
+
+export function hashLines(lines: string[]): string {
+  return createHash("sha256").update(lines.join("\n"), "utf8").digest("hex").slice(0, 16);
+}
+
+let pass = 0;
+const fail: string[] = [];
+/** 本次运行里哈希变了的文件：当前内容，--update-baseline 时用 */
+const CURRENT: Record<string, { lines_with_cjk: number; cjk_chars: number; sha256: string }> = {};
+const CURRENT_LINES: Record<string, string[]> = {};
+function check(cond: boolean, msg: string) {
+  if (cond) { pass++; console.log("ok:   " + msg); } else { fail.push(msg); console.log("FAIL: " + msg); }
+}
+
+for (const [file, base] of Object.entries(BASELINE)) {
+  const lines = cjkSourceLines(resolve(ROOT, file));
+  const sha = hashLines(lines);
+  const same = sha === base.sha256;
+  check(same, `${file}：含中文行 ${lines.length}（基线 ${base.lines_with_cjk}），sha ${sha}（基线 ${base.sha256}）${same ? "" : " ← 中文内容变了"}`);
+  if (!same) {
+    // 变了就把第一处差异打出来，直接指到行
+    const baseLines = (JSON.parse(readFileSync(resolve(ROOT, "audit-tools/.work/i18n/baseline_cjk_lines.json"), "utf8")) as Record<string, string[]>)[file] ?? [];
+    let i = 0;
+    while (i < Math.min(baseLines.length, lines.length) && baseLines[i] === lines[i]) i++;
+    console.log(`      第一处差异（第 ${i + 1} 条含中文行）：`);
+    console.log(`        基线：${(baseLines[i] ?? "<无>").slice(0, 160)}`);
+    console.log(`        现在：${(lines[i] ?? "<无>").slice(0, 160)}`);
+    CURRENT[file] = { lines_with_cjk: lines.length, cjk_chars: lines.join("\n").match(/[\u3400-\u9fff]/g)?.length ?? 0, sha256: sha };
+    CURRENT_LINES[file] = lines;
+  }
+}
+
+console.log(`\n===== AI 提示词中文守卫：${pass} 项通过，${fail.length} 项失败 =====`);
+
+if (process.argv.includes("--update-baseline")) {
+  // 显式刷新基线。只有**有意的**中文提示词改动才应该走到这里（新增功能、修正措辞）。
+  // 双语抽取本身不是有意的提示词改动——抽取把中文搬进语言包，中文内容的哈希不应该变，变了就是抽错了。
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const hPath = resolve(ROOT, "audit-tools/.work/i18n/baseline_hashes.json");
+  const lPath = resolve(ROOT, "audit-tools/.work/i18n/baseline_cjk_lines.json");
+  for (const p of [hPath, lPath]) {
+    try { renameSync(p, `${p}.${stamp}.bak`); } catch { /* 原文件不存在就不用备份 */ }
+  }
+  // 没变的文件沿用旧基线，变了的用当前内容
+  const mergedHash = { ...BASELINE, ...CURRENT };
+  const mergedLines: Record<string, string[]> = { ...(JSON.parse(readFileSync(lPath + "." + stamp + ".bak", "utf8")) as Record<string, string[]>) };
+  for (const f of Object.keys(mergedHash)) if (CURRENT_LINES[f]) mergedLines[f] = CURRENT_LINES[f];
+  writeFileSync(hPath, JSON.stringify(mergedHash, null, 1) + "\n");
+  writeFileSync(lPath, JSON.stringify(mergedLines) + "\n");
+  console.log(`基线已刷新（旧基线备份后缀 .${stamp}.bak）。变了 ${fail.length} 个文件：${fail.map((f) => f.split("：")[0]).join("、")}`);
+  process.exit(0);
+}
+
+if (fail.length) {
+  console.log("中文模式下发给模型的内容变了。如果是**有意的**改动（新增功能、修正提示词），用下面的命令刷新基线：");
+  console.log("  pnpm exec tsx scripts/test-ai-prompt-guard.ts --update-baseline");
+  process.exit(1);
+}

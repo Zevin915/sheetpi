@@ -17,6 +17,7 @@ import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
 import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
 import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
+import { t, tf, useT, type MessageKey } from "./i18n";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
 
@@ -111,20 +112,21 @@ const READ_ONLY = new Set(["get_context", "describe_sheet", "read_range", "selec
 /** 录音识别单次上限（DeepSeek ASR 接口 120 秒），到点自动停止并识别 */
 export const MAX_RECORD_MS = 120_000;
 
-/** 本地快速指令：不调模型、不确认，直接执行高频只读/可逆操作 */
-const FAST_RULES: { re: RegExp; label: string; name: string; args: () => any; describe?: (out: any) => string }[] = [
+/** 本地快速指令：不调模型、不确认，直接执行高频只读/可逆操作。
+ *  re 只认中文说法（语音识别 / 中文输入的整句），不随界面语言变；label 是文案键，显示时再 t() */
+const FAST_RULES: { re: RegExp; label: MessageKey; name: string; args: () => any; describe?: (out: any) => string }[] = [
   {
     re: /^(描述统计|数据描述统计|统计一下|做个描述统计|当前表描述统计)$/,
-    label: "描述统计",
+    label: "agent.fast.describeStats",
     name: "data_op",
     args: () => ({ action: "describe" }),
-    describe: (o) => `已在「${o?.sheet ?? "描述统计"}」生成描述统计（${o?.columns ?? "?"} 列）。`,
+    describe: (o) => tf("agent.fast.describeStatsDone", { sheet: o?.sheet ?? t("agent.fast.describeStats"), n: o?.columns ?? "?" }),
   },
-  { re: /^美化(表头|标题)[。！!]?$/, label: "美化表头", name: "format_op", args: () => ({ action: "beautify" }) },
-  { re: /^冻结表头$/, label: "冻结表头", name: "view_op", args: () => ({ action: "freeze", rows: 1 }) },
-  { re: /^冻结(首行首列|第一列和第一行)$/, label: "冻结首行首列", name: "view_op", args: () => ({ action: "freeze", rows: 1, cols: 1 }) },
-  { re: /^冻结(首列|第一列)$/, label: "冻结首列", name: "view_op", args: () => ({ action: "freeze", cols: 1 }) },
-  { re: /^(取消冻结|解除冻结)$/, label: "取消冻结", name: "view_op", args: () => ({ action: "freeze", mode: "none" }) },
+  { re: /^美化(表头|标题)[。！!]?$/, label: "agent.fast.beautifyHeader", name: "format_op", args: () => ({ action: "beautify" }) },
+  { re: /^冻结表头$/, label: "agent.fast.freezeHeader", name: "view_op", args: () => ({ action: "freeze", rows: 1 }) },
+  { re: /^冻结(首行首列|第一列和第一行)$/, label: "agent.fast.freezeFirstRowCol", name: "view_op", args: () => ({ action: "freeze", rows: 1, cols: 1 }) },
+  { re: /^冻结(首列|第一列)$/, label: "agent.fast.freezeFirstCol", name: "view_op", args: () => ({ action: "freeze", cols: 1 }) },
+  { re: /^(取消冻结|解除冻结)$/, label: "agent.fast.unfreeze", name: "view_op", args: () => ({ action: "freeze", mode: "none" }) },
 ];
 
 /** 整句匹配本地快速指令：不做子串匹配，带否定（不要/别/先不）或后文的请求交给模型 */
@@ -250,6 +252,8 @@ const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 
 export function AgentSidebar(props: Props) {
   const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
+  // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
+  const { t: tr, tf, lang } = useT();
   // 设置项优先用 App 传入的 prop；未传时读本机偏好（效果与设置页一致）
   const storedPrefs = useMemo(() => { try { return loadAiPrefs(); } catch { return null; } }, []);
   const showToolCalls = props.showToolCalls ?? storedPrefs?.showToolCalls ?? true;
@@ -350,10 +354,10 @@ export function AgentSidebar(props: Props) {
   const voiceTips = Array.from(new Set([
     error,
     voiceNote,
-    !connected ? "未连接：设置 → 智能 填 API Key" : "",
-    mode === "ask" ? "问答模式：修改会被拒绝" : "",
+    !connected ? tr("agent.notConnectedShort") : "",
+    mode === "ask" ? tr("agent.askModeTip") : "",
     micInfo,
-    wakeMode ? `说“${wakeWord || "呱呱"}，描述统计当前表”` : "",
+    wakeMode ? tf("voice.tipSayWake", { word: wakeWord || "呱呱" }) : "",
   ].filter(Boolean))).slice(0, 3);
   /** 用户开口打断了当前这条播报：他这句话由监听器接着收，收完送去识别 */
   const bargeFiredRef = useRef(false);
@@ -380,7 +384,7 @@ export function AgentSidebar(props: Props) {
     lastCompanionSeqRef.current = a.seq;
     if (a.type === "send") {
       if (busyRef.current || speakingRef.current) {
-        setError("上一条还在处理，这条没有发出去；等当前任务完成后再试一次。");
+        setError(tr("agent.error.companionBusy"));
         return;
       }
       void send(a.text, a.images);
@@ -629,7 +633,7 @@ export function AgentSidebar(props: Props) {
   // 进入语音模式：播报“我在”
   useEffect(() => {
     if (!voiceMode) return;
-    const t = window.setTimeout(() => { beep("done"); void speak("我在，请说。"); }, 600);
+    const t = window.setTimeout(() => { beep("done"); void speak(tr("voice.greeting")); }, 600);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceMode]);
@@ -652,8 +656,8 @@ export function AgentSidebar(props: Props) {
    * 成功返回这个监听器；失败、或等麦克风授权的那段时间里被停掉 / 被别的模式取代，返回 null。
    */
   async function startListening(mode: "auto" | "wake" | "mic" | "realtime"): Promise<VoiceListener | null> {
-    if (!voiceSupported) { setError("当前浏览器不支持麦克风 API，请用键盘输入"); return null; }
-    if (!apiKey.trim()) { setError("语音识别需要先在 设置 → 智能 填 API Key（语音只发给 DeepSeek）"); return null; }
+    if (!voiceSupported) { setError(tr("voiceErrors.micUnsupportedShort")); return null; }
+    if (!apiKey.trim()) { setError(tr("voiceErrors.needApiKey")); return null; }
     stopListener();
     const listener = new VoiceListener(voiceSensitivity ?? "standard", {
       onSegment: (wav) => { void hearSegment(listener, mode, wav) },
@@ -694,10 +698,10 @@ export function AgentSidebar(props: Props) {
       const text = (await deepseekASR({ apiKey: apiKey.trim(), blob: wav })).trim();
       if (listenerRef.current !== listener) return;
       if (text) void handleHeardRef.current(mode, text);
-      else if (mode === "mic") { setError("没有识别到内容，请再说一次"); armMicTimer(); }
+      else if (mode === "mic") { setError(tr("voiceErrors.noSpeech")); armMicTimer(); }
     } catch (e: any) {
       if (listenerRef.current !== listener) return;
-      setError(`识别失败：${e?.message ?? e}`);
+      setError(tf("voiceErrors.recognizeFailed", { msg: e?.message ?? String(e) }));
       if (mode === "mic") armMicTimer();
     } finally {
       // 只有自己还是当前监听器时才动这两个状态：被取代的那个回来时，不能把新监听器的“识别中”清掉
@@ -713,7 +717,7 @@ export function AgentSidebar(props: Props) {
       if (listenModeRef.current !== "mic") return;
       stopListener();
       setListening(false);
-      setMicInfo("没有听到说话：点一下麦克风再说");
+      setMicInfo(tr("voiceErrors.nothingHeard"));
     }, MIC_ONE_SHOT_TIMEOUT_MS);
   }
 
@@ -732,7 +736,8 @@ export function AgentSidebar(props: Props) {
       if (!names.length) return text;
       const r = correctByPinyin(text, names);
       if (r.fixes.length) {
-        heardFixRef.current = r.fixes.map((f) => `“${f.from}”我理解为“${f.to}”`).join("，");
+        heardFixRef.current = r.fixes.map((f) => tf("voice.heardAs", { from: f.from, to: f.to })).join(tr("common.listSep"));
+        // 日志里的 action 名是标识符（不随界面语言变，便于按名字检索）
         logEvent?.({ type: "ai.voiceFix", actor: "user", action: "近音纠正", detail: r.fixes.map((f) => `${f.from}→${f.to}`).join(" ") });
       }
       return r.text;
@@ -767,13 +772,13 @@ export function AgentSidebar(props: Props) {
       const opts = askOptionsRef.current;
       const hit = matchVoiceOption(text, opts);
       if (hit) { void answerAsk(hit); return; }
-      if (!isVoiceNoise(text, wakeWord)) setError(`没听清是哪一项：请说序号（1–${opts.length}）或选项里的几个字，也可以直接点。`);
+      if (!isVoiceNoise(text, wakeWord)) setError(tf("voiceErrors.optionNotHeard", { n: opts.length }));
       return;
     } else if (isVoiceNoise(text, wakeWord)) return;
     if (mode === "realtime" && busyRef.current && !waitingRef.current) {
       // AI 还在写回复、或在跑工具（这时没有出声）：先让它停下（和点「停止」一样），停了再发这一句
       abortRef.current?.abort();
-      if (!(await waitIdle())) { setError("上一条还没处理完，这句话没有发出去；等它结束后再说一次。"); return; }
+      if (!(await waitIdle())) { setError(tr("voiceErrors.stillBusy")); return; }
       void sendRef.current(text);
       return;
     }
@@ -939,8 +944,8 @@ export function AgentSidebar(props: Props) {
   const currentTitle = useMemo(() => {
     const c = conversations.find((x) => x.id === convId);
     const firstUser = messages.find((m) => m.kind === "user") as any;
-    return c?.title || String(firstUser?.text ?? "").slice(0, 20) || "当前对话";
-  }, [conversations, convId, messages]);
+    return c?.title || String(firstUser?.text ?? "").slice(0, 20) || tr("agent.currentConversation");
+  }, [conversations, convId, messages, lang]);
 
   useEffect(() => {
     const tick = () => {
@@ -982,7 +987,7 @@ export function AgentSidebar(props: Props) {
     if (!keepHistory || !convId || !messages.length) return;
     const t = window.setTimeout(() => {
       const firstUser = messages.find((m) => m.kind === "user") as any;
-      const title = String(firstUser?.text ?? "").slice(0, 24) || "未命名对话";
+      const title = String(firstUser?.text ?? "").slice(0, 24) || tr("agent.untitledConversation");
       const conv: StoredConversation = {
         id: convId,
         title,
@@ -1096,19 +1101,19 @@ export function AgentSidebar(props: Props) {
     let items: { label: string; insert: string }[] = [];
     if (kind === "@") {
       items = [
-        ...sheetNames.map((n) => ({ label: `工作表 ${n}`, insert: `@${n}` })),
-        ...docNames.map((n) => ({ label: `工作簿 ${n}`, insert: `@${n}` })),
-        ...chartNames.map((n) => ({ label: `图表 ${n}`, insert: `@${n}` })),
-        ...pageNames.map((n) => ({ label: `页面 ${n}`, insert: `@${n}` })),
+        ...sheetNames.map((n) => ({ label: tf("agent.suggest.sheet", { name: n }), insert: `@${n}` })),
+        ...docNames.map((n) => ({ label: tf("agent.suggest.workbook", { name: n }), insert: `@${n}` })),
+        ...chartNames.map((n) => ({ label: tf("agent.suggest.chart", { name: n }), insert: `@${n}` })),
+        ...pageNames.map((n) => ({ label: tf("agent.suggest.page", { name: n }), insert: `@${n}` })),
       ];
     } else if (kind === "#") {
       try {
         const c = getContext();
-        items = [{ label: `当前选区 ${c.sheetName}!${c.range}`, insert: `#${c.sheetName}!${c.range}` }];
+        items = [{ label: tf("agent.suggest.currentRange", { sheet: c.sheetName, range: c.range }), insert: `#${c.sheetName}!${c.range}` }];
       } catch { items = []; }
-      items.push(...sheetNames.map((n) => ({ label: `整表 ${n}`, insert: `#${n}` })));
+      items.push(...sheetNames.map((n) => ({ label: tf("agent.suggest.wholeSheet", { name: n }), insert: `#${n}` })));
     } else {
-      items = loadSkills().map((sk) => ({ label: sk.enabled ? `技能 ${sk.name}` : `技能 ${sk.name}（未启用）`, insert: `/${sk.name}` }));
+      items = loadSkills().map((sk) => ({ label: sk.enabled ? tf("agent.suggest.skill", { name: sk.name }) : tf("agent.suggest.skillDisabled", { name: sk.name }), insert: `/${sk.name}` }));
     }
     const q = query.toLowerCase();
     const filtered = items.filter((i) => !q || i.label.toLowerCase().includes(q) || i.insert.toLowerCase().includes(q));
@@ -1154,7 +1159,7 @@ export function AgentSidebar(props: Props) {
     if (!files?.length) return;
     const next: { name: string; size: number; type: string; text?: string; dataUrl?: string }[] = [];
     for (const f of Array.from(files)) {
-      if (f.size > 8 * 1024 * 1024) { setError(`${f.name} 超过 8MB，已跳过`); continue; }
+      if (f.size > 8 * 1024 * 1024) { setError(tf("agent.error.fileTooBig", { name: f.name })); continue; }
       const isImg = f.type.startsWith("image/");
       const isText = f.type.startsWith("text/") || /\.(txt|md|csv|tsv|json|log)$/i.test(f.name) || f.type === "application/json";
       try {
@@ -1164,10 +1169,10 @@ export function AgentSidebar(props: Props) {
           const text = (await readAsText(f)).slice(0, 120000);
           next.push({ name: f.name, size: f.size, type: f.type, text });
         } else {
-          setError(`暂不支持 ${f.name}（${f.type || "未知类型"}）；可截图或粘贴文本内容`);
+          setError(tf("agent.error.fileUnsupported", { name: f.name, type: f.type || tr("agent.error.unknownType") }));
         }
       } catch (e: any) {
-        setError(`读取 ${f.name} 失败：${e?.message ?? e}`);
+        setError(tf("agent.error.fileReadFailed", { name: f.name, msg: e?.message ?? String(e) }));
       }
     }
     if (next.length) setPendingFiles((prev) => [...prev, ...next]);
@@ -1177,13 +1182,13 @@ export function AgentSidebar(props: Props) {
     const name = String(e?.name ?? "");
     const msg = String(e?.message ?? e ?? "");
     if (name === "NotFoundError" || /Requested device not found|no device|device not found/i.test(msg)) {
-      return "未检测到麦克风：请连接麦克风，并到 系统设置 → 隐私与安全性 → 麦克风 允许浏览器使用；也可以直接用键盘输入";
+      return tr("voiceErrors.micNotFound");
     }
     if (name === "NotAllowedError" || /permission|denied/i.test(msg)) {
-      return "麦克风权限被拒绝：请在浏览器地址栏的站点设置里允许麦克风（系统设置 → 隐私 → 麦克风 也要允许浏览器）";
+      return tr("voiceErrors.micDenied");
     }
-    if (name === "NotReadableError") return "麦克风被占用：请关闭其他录音/会议应用后重试";
-    return `录音失败：${msg}`;
+    if (name === "NotReadableError") return tr("voiceErrors.micBusy");
+    return tf("voiceErrors.recordFailed", { msg });
   }
 
   function encodeWav(samples: Int16Array, sampleRate: number): Blob {
@@ -1203,17 +1208,17 @@ export function AgentSidebar(props: Props) {
       const secure = window.isSecureContext;
       const hasMedia = !!navigator.mediaDevices?.getUserMedia;
       if (!hasMedia) {
-        setMicInfo(`${secure ? "" : "当前页面不是安全上下文（需 http://localhost 或 HTTPS）；"}浏览器不支持麦克风 API（getUserMedia）`);
+        setMicInfo(`${secure ? "" : tr("voice.micCheck.notSecurePrefix")}${tr("voice.micCheck.noApi")}`);
         return;
       }
       const devices = await navigator.mediaDevices.enumerateDevices();
       const inputs = devices.filter((d) => d.kind === "audioinput");
-      const head = `${secure ? "安全上下文" : "非安全上下文（需 localhost/HTTPS）"} · `;
+      const head = tr(secure ? "voice.micCheck.secureHead" : "voice.micCheck.insecureHead") + " · ";
       setMicInfo(head + (inputs.length
-        ? `检测到 ${inputs.length} 个输入设备${inputs[0]?.label ? `：${inputs[0].label.slice(0, 16)}` : ""}`
-        : "没有检测到输入设备（允许站点麦克风后重启浏览器）"));
+        ? tf("voice.micCheck.inputsFound", { n: inputs.length, label: inputs[0]?.label ? `：${inputs[0].label.slice(0, 16)}` : "" })
+        : tr("voice.micCheck.noInput")));
     } catch (e: any) {
-      setMicInfo(`检测失败：${e?.message ?? e}`);
+      setMicInfo(tf("voice.micCheck.failed", { msg: e?.message ?? String(e) }));
     }
   }
 
@@ -1280,18 +1285,18 @@ export function AgentSidebar(props: Props) {
 
   async function startRecording() {
     if (!apiKey.trim()) {
-      setError("需要先在 设置 → 智能 填 API Key 才能录音识别（录音会发到 DeepSeek 转文字）");
+      setError(tr("voiceErrors.recordNeedApiKey"));
 
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError("当前浏览器不支持麦克风 API（getUserMedia）：请用 Chrome/Edge 并通过 localhost 或 HTTPS 打开，也可以直接用键盘输入");
+      setError(tr("voiceErrors.recordUnsupported"));
       setMicInfo("");
       return;
     }
     setRecBusy(true);
     setError("");
-    setMicInfo("正在请求麦克风权限…");
+    setMicInfo(tr("voice.micCheck.requesting"));
     try {
       stopOtherVoiceModes("record");
       const seq = recStartSeqRef.current;
@@ -1325,11 +1330,11 @@ export function AgentSidebar(props: Props) {
       sink.connect(ctx.destination);
       recMediaRef.current = { stream, ctx, proc, chunks };
       setRecording(true);
-      setMicInfo("录音中：再点一次“停止并识别”（单次最长 120 秒）");
+      setMicInfo(tr("voice.recordingInProgress"));
       if (recTimerRef.current) window.clearTimeout(recTimerRef.current);
       recTimerRef.current = window.setTimeout(() => {
         recTimerRef.current = null;
-        setMicInfo("已到 120 秒上限，自动停止并识别");
+        setMicInfo(tr("voice.recordingAutoStop"));
         void stopRecording();
       }, MAX_RECORD_MS);
     } catch (e: any) {
@@ -1350,10 +1355,10 @@ export function AgentSidebar(props: Props) {
     const sampleRate = m.ctx.sampleRate;
     try { await m.ctx.close(); } catch { /* ignore */ }
     const total = m.chunks.reduce((n, c) => n + c.length, 0);
-    if (!total) { setError("没有录到声音"); return; }
+    if (!total) { setError(tr("voiceErrors.noSound")); return; }
     const minPeak = voiceSensitivity === "high" ? 0.02 : voiceSensitivity === "low" ? 0.12 : 0.05;
     if (recPeakRef.current < minPeak) {
-      setError("声音太小或没有检测到人声：可以靠近麦克风，或到 设置 → 智能 把语音识别敏感度调到“高”");
+      setError(tr("voiceErrors.tooQuiet"));
       return;
     }
     const merged = new Float32Array(total);
@@ -1375,9 +1380,9 @@ export function AgentSidebar(props: Props) {
       const bundle = encodeWav(pcm16, targetRate);
       const text = await deepseekASR({ apiKey: apiKey.trim(), blob: bundle });
       if (text) void send(text);
-      else setError("没有识别到内容，请再说一次");
+      else setError(tr("voiceErrors.noSpeech"));
     } catch (e: any) {
-      setError(`识别失败：${e?.message ?? e}`);
+      setError(tf("voiceErrors.recognizeFailed", { msg: e?.message ?? String(e) }));
     }
   }
 
@@ -1403,7 +1408,7 @@ export function AgentSidebar(props: Props) {
       setPendingImages((prev) => [...prev, c.toDataURL("image/png")]);
       logEvent({ type: "ai.capture", actor: "user", action: "截图", detail: `${c.width}x${c.height}` });
     } catch (e: any) {
-      setError(`截图失败：${e?.message ?? e}`);
+      setError(tf("agent.error.captureFailed", { msg: e?.message ?? String(e) }));
     }
   }
 
@@ -1453,11 +1458,11 @@ export function AgentSidebar(props: Props) {
       const isRedo = /^(重做|再来一次|再执行|再跑)/.test(key);
       if (!isRedo && key.length >= 2 && last && last.key === key && now - last.at < 8000) {
         if (busyRef.current) return;   // 还在跑：静默忽略
-        const dup = "这一句刚才已经做过了。要再做一次，说“重做”。";
+        const dup = tr("voice.dupAgain");
         setVoiceNote(dup);
         window.setTimeout(() => setVoiceNote((v) => (v === dup ? "" : v)), 8000);
         add({ id: nextId(), kind: "status", text: dup });
-        if (voiceMode) void speak("这一句刚才已经做过了。要再做一次，说重做。");
+        if (voiceMode) void speak(tr("voice.dupAgainSpoken"));
         return;
       }
       lastSendRef.current = { key, at: now };
@@ -1475,25 +1480,25 @@ export function AgentSidebar(props: Props) {
     const fast = matchFastRule(text);
     if (fast && mode === "ask") {
       add({ id: nextId(), kind: "user", text });
-      add({ id: nextId(), kind: "assistant", text: "当前是问答模式（只读），这条指令会修改表格，已跳过。切换到「审批」或「自主」后再试。" });
+      add({ id: nextId(), kind: "assistant", text: tr("agent.askMode.skipped") });
       return;
     }
     if (fast) {
       setInput("");
       setError("");
       add({ id: nextId(), kind: "user", text });
-      add({ id: nextId(), kind: "status", text: `本地快速指令：${fast.label}（不调用模型）` });
+      add({ id: nextId(), kind: "status", text: tf("agent.fast.status", { label: tr(fast.label) }) });
       try {
         const out = await runTool(fast.name, fast.args());
-        add({ id: nextId(), kind: "assistant", text: fast.describe ? fast.describe(out) : `已执行：${fast.label}` });
+        add({ id: nextId(), kind: "assistant", text: fast.describe ? fast.describe(out) : tf("agent.fast.done", { label: tr(fast.label) }) });
         logEvent({ type: "ai.fastpath", actor: "user", action: fast.label, detail: JSON.stringify(fast.args()).slice(0, 160) });
       } catch (e: any) {
-        add({ id: nextId(), kind: "assistant", text: `快速指令失败：${e?.message ?? e}。可以让我用完整流程重试。` });
+        add({ id: nextId(), kind: "assistant", text: tf("agent.fast.failed", { msg: e?.message ?? String(e) }) });
       }
       return;
     }
     const hasMock = !!(window as any).__SHEETPI__?.agentMock;
-    if (!apiKey.trim() && !hasMock) { setError("未连接：请到 设置 → 智能 填 API Key"); return; }
+    if (!apiKey.trim() && !hasMock) { setError(tr("agent.notConnectedSettings")); return; }
     setInput("");
     setError("");
     setBusy(true);

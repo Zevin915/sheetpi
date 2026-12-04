@@ -5,6 +5,7 @@
 // 值列里的文本按 0 处理：数值范围只作为 SUMPRODUCT 的独立参数，不直接参与乘法。
 import { getAPI } from "./univer";
 import { detectTitleRow } from "./charts";
+import { t, tf, getLang } from "./i18n";
 
 export type Agg = "sum" | "count" | "avg" | "max" | "min";
 
@@ -34,8 +35,14 @@ export interface SummaryResult {
 /** 一组分组键：combo 是各字段的原始值（用于条件），labels 是写进汇总表的显示标签 */
 interface KeyCombo { combo: any[]; labels: any[] }
 
+/** 聚合方式的显示名。用 getter 逐次取当前语言（而不是模块加载时算一次），切换语言后界面立刻跟着变；
+ *  Object.keys(AGG_LABEL) 照常可枚举，老的遍历写法不用改。 */
 export const AGG_LABEL: Record<Agg, string> = {
-  sum: "求和", count: "计数", avg: "平均", max: "最大", min: "最小",
+  get sum() { return t("summary.agg.sum"); },
+  get count() { return t("summary.agg.count"); },
+  get avg() { return t("summary.agg.avg"); },
+  get max() { return t("summary.agg.max"); },
+  get min() { return t("summary.agg.min"); },
 };
 
 const MAX_ROWS = 2000;
@@ -133,12 +140,12 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   const fieldAggCount = new Map<number, number>();
   for (const v of values) fieldAggCount.set(v.field, (fieldAggCount.get(v.field) ?? 0) + 1);
   for (const v of values) {
-    if (v.agg !== "count" && v.field < 0) throw new Error("该聚合方式需要选择值字段");
+    if (v.agg !== "count" && v.field < 0) throw new Error(t("summary.err.needsValueField"));
   }
 
   const api = getAPI() as any;
   const wb = api.getActiveWorkbook();
-  if (!wb) throw new Error("没有打开的工作簿");
+  if (!wb) throw new Error(t("summary.err.noWorkbook"));
   const sheet = wb.getActiveSheet();
   const sel = sheet?.getSelection?.();
   let range: any = null;
@@ -147,23 +154,23 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     if (list?.length) range = list[0];
   } catch { /* ignore */ }
   if (!range) range = sel?.getActiveRange?.() ?? null;
-  if (!range) throw new Error("请先选中数据区域（含表头行）");
+  if (!range) throw new Error(t("summary.err.selectDataFirst"));
 
   const rawValues: any[][] = rawGrid(range);
-  if (!Array.isArray(rawValues) || rawValues.length < 2) throw new Error("选区不足两行（需表头 + 数据）");
+  if (!Array.isArray(rawValues) || rawValues.length < 2) throw new Error(t("summary.err.needTwoRows"));
   // 选区上方可能是合并大标题行（判定和图表向导同一套）：表头、分组和公式范围都从真正的表头行起
   const titleSkip = detectTitleRow(rawValues).titleRow ? 1 : 0;
   const display = displayGrid(range);
   const headers = titleSkip ? (display?.[1] ?? rawValues[1].map(rawVal)) : (display?.[0] ?? rawValues[0].map(rawVal));
   // 不再过滤空行：空分组保留为 (空白)，否则总计会静默少算
   const data = rawValues.slice(1 + titleSkip);
-  if (!data.length) throw new Error("数据行为空");
+  if (!data.length) throw new Error(t("summary.err.noDataRows"));
 
   const r0 = range.getRow(), c0 = range.getColumn();
   /** 分组标签：带数字格式的数值用显示文本（日期列写 2024-01-01，而不是序列号 45292），其余保持原值 */
   const labelOf = (cell: any, disp: string | undefined, row: number, col: number): any => {
     const v = rawVal(cell);
-    if (v === null || v === undefined || v === "") return "(空白)";
+    if (v === null || v === undefined || v === "") return t("summary.blankLabel");
     if (typeof v === "number" && disp && disp !== String(v) && cell?.s != null) {
       let pattern: any;
       try { pattern = sheet.getRange(row, col).getCellStyleData?.("cell")?.n?.pattern; } catch { /* ignore */ }
@@ -186,8 +193,8 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
   };
   const rowKeys = uniqCombos(rowFields);
   const colKeys = colFields.length ? uniqCombos(colFields) : [];
-  if (rowKeys.length > MAX_ROWS) throw new Error(`行字段唯一值过多（${rowKeys.length}），不适合做汇总表`);
-  if (colKeys.length > MAX_COLS) throw new Error(`列字段类别过多（${colKeys.length} > ${MAX_COLS}），请减少分组列或先筛选`);
+  if (rowKeys.length > MAX_ROWS) throw new Error(tf("summary.err.tooManyRows", { n: rowKeys.length }));
+  if (colKeys.length > MAX_COLS) throw new Error(tf("summary.err.tooManyCols", { n: colKeys.length, max: MAX_COLS }));
   // 同一个显示标签可能对应不同的原始值（如带时间的日期只显示到天、数值日期和文本日期显示相同）：
   // 整组标签重复时给标签补上原始值，否则两组在表里看起来是同一组
   for (const keys of [rowKeys, colKeys]) {
@@ -254,7 +261,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
 
   const valueLabel = (spec: ValueSpec) => {
     const h = spec.field >= 0 ? String(headers[spec.field] ?? "") : "";
-    return spec.agg === "count" ? (h ? `计数·${h}` : "计数") : `${AGG_LABEL[spec.agg]}·${h}`;
+    return spec.agg === "count" ? (h ? tf("summary.valueLabelCount", { h }) : t("summary.agg.count")) : tf("summary.valueLabel", { agg: AGG_LABEL[spec.agg], h });
   };
 
   const created: string[] = [];
@@ -266,26 +273,26 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
     const height = rowKeys.length + 2;
     const grid: any[][] = Array.from({ length: height }, () => Array(width).fill(null));
 
-    rowFields.forEach((f, i) => { grid[0][i] = String(headers[f] ?? `字段${i + 1}`); });
+    rowFields.forEach((f, i) => { grid[0][i] = String(headers[f] ?? tf("summary.fieldN", { n: i + 1 })); });
     const fieldShort = (spec: ValueSpec) =>
-      spec.field >= 0 ? String(headers[spec.field] ?? "") : (spec.agg === "count" ? "计数" : "值");
+      spec.field >= 0 ? String(headers[spec.field] ?? "") : (spec.agg === "count" ? t("summary.agg.count") : t("summary.valueFallback"));
     const fieldLabel = (spec: ValueSpec) => {
       const h = fieldShort(spec);
       const dup = (fieldAggCount.get(spec.field) ?? 0) > 1;
-      return dup ? `${h}（${AGG_LABEL[spec.agg]}）` : h;
+      return dup ? tf("summary.fieldLabelWithAgg", { h, agg: AGG_LABEL[spec.agg] }) : h;
     };
     let c = R;
     if (hasCol) {
       for (let j = 0; j < colKeys.length; j++) {
         const ck = colKeys[j].labels.join(" / ");
-        for (const spec of specs) grid[0][c++] = specs.length > 1 ? `${ck} · ${fieldLabel(spec)}` : ck;
+        for (const spec of specs) grid[0][c++] = specs.length > 1 ? tf("summary.colKeyWithField", { ck, field: fieldLabel(spec) }) : ck;
       }
-      if (totalCol) grid[0][c++] = "总计";
+      if (totalCol) grid[0][c++] = t("summary.total");
     } else {
       for (const spec of specs) grid[0][c++] = fieldLabel(spec);
     }
     rowKeys.forEach((k, i) => k.labels.forEach((v, f) => { grid[i + 1][f] = v; }));
-    grid[height - 1][0] = "总计";
+    grid[height - 1][0] = t("summary.total");
 
     target.getRange(0, 0, height, width).setValues(grid);
 
@@ -355,8 +362,8 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
 
     // 表下备注：值字段与聚合、单位、小数位
     try {
-      const unitLabel = unit === "yuan" ? "元" : unit === "wan" ? "万元" : "亿元";
-      const note = `注：值 ${specs.map((sp) => `${fieldShort(sp)}（${AGG_LABEL[sp.agg]}）`).join("、")}；单位：${unitLabel}；小数位：${decimals}`;
+      const unitLabel = unit === "yuan" ? t("summary.unit.yuan") : unit === "wan" ? t("summary.unit.wan") : t("summary.unit.yi");
+      const note = tf("summary.note", { values: specs.map((sp) => tf("summary.noteItem", { field: fieldShort(sp), agg: AGG_LABEL[sp.agg] })).join(t("summary.noteSep")), unit: unitLabel, decimals });
       const noteCell = target.getRange(height, 0);
       noteCell.setValue(note).setFontColor("#6b7280");
     } catch { /* ignore */ }
@@ -374,7 +381,7 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
           }
         }
         const scaled = sumAbs / div;
-        return scaled.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).length;
+        return scaled.toLocaleString(getLang(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).length;
       };
       const head = target.getRange(0, 0, 1, width);
       head.setFontWeight("bold").setBackgroundColor("#1f2937").setFontColor("#ffffff");
@@ -414,13 +421,13 @@ export function buildSummary(cfg: SummaryConfig): SummaryResult {
 
   if (split) {
     for (const spec of values) {
-      const name = uniqueSheetName(wb, `汇总表_${valueLabel(spec).replace(/[\\/:*?"<>|]/g, "-").slice(0, 20)}`);
+      const name = uniqueSheetName(wb, tf("summary.splitSheetName", { label: valueLabel(spec).replace(/[\\/:*?"<>|]/g, "-").slice(0, 20) }));
       const target = wb.create(name, Math.max(rowKeys.length + 20, 200), Math.max(colKeys.length + R + 5, 26));
       writeTable(target, [spec], name);
       created.push(name);
     }
   } else {
-    const name = uniqueSheetName(wb, "汇总表");
+    const name = uniqueSheetName(wb, t("summary.sheetName"));
     const target = wb.create(name, Math.max(rowKeys.length + 20, 200), Math.max(colKeys.length * values.length + R + 5, 26));
     writeTable(target, values, name);
     created.push(name);

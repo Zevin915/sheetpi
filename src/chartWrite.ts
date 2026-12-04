@@ -1,5 +1,6 @@
 // 为应用内新建的图表生成最小可用的 Excel chart/drawing OOXML。
 import type { ChartModel, ChartSeriesModel } from "./charts";
+import { getLang } from "./i18n";
 
 const NS = 'xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -100,7 +101,8 @@ function axisTitle(text: string | undefined): string {
   return text ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr b="1"/><a:t>${esc(text)}</a:t></a:r></a:p></c:rich></c:tx></c:title>` : "";
 }
 function axisTextProps(): string {
-  return `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr b="1"/></a:pPr><a:endParaRPr lang="zh-CN"/></a:p></c:txPr>`;
+  // 文字语言标记跟界面语言走（zh-CN / en-US），影响 Excel 里的拼写检查与字体回退
+  return `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr b="1"/></a:pPr><a:endParaRPr lang="${getLang()}"/></a:p></c:txPr>`;
 }
 function titleXml(model: ChartModel): string {
   if (!model.title && !model.style?.subtitle) return "";

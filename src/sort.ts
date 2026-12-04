@@ -2,6 +2,7 @@
 // 排序在快照层整行搬移，保留公式/样式；公式按行位移做相对引用平移。
 import { getAPI } from "./univer";
 import { shiftFormula } from "./formula";
+import { t, tf, getLang } from "./i18n";
 
 export interface SortResult { sorted: boolean; rows: number; skippedHeader: boolean; message?: string; }
 
@@ -34,18 +35,19 @@ function cmp(a: any, b: any): number {
   if (na && nb) return (a as number) - (b as number);
   if (na) return -1;
   if (nb) return 1;
-  return String(a).localeCompare(String(b), "zh-Hans-CN", { numeric: true });
+  // 文本排序的 locale 跟界面语言走（中文按拼音、英文按字母）；数值比较不受影响
+  return String(a).localeCompare(String(b), getLang() === "zh-CN" ? "zh-Hans-CN" : "en", { numeric: true });
 }
 
 export async function sortSelection(direction: "asc" | "desc"): Promise<SortResult> {
   const api = getAPI() as any;
   const wb = api.getActiveWorkbook();
-  if (!wb) return { sorted: false, rows: 0, skippedHeader: false, message: "没有打开的工作簿" };
+  if (!wb) return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.noWorkbook") };
   let range = getActiveRange();
-  if (!range) return { sorted: false, rows: 0, skippedHeader: false, message: "请先选中要排序的区域" };
+  if (!range) return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.selectRangeFirst") };
 
   const sheet = range.getWorksheet?.() ?? wb.getActiveSheet();
-  if (!sheet) return { sorted: false, rows: 0, skippedHeader: false, message: "找不到当前工作表" };
+  if (!sheet) return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.sheetNotFound") };
 
   // 单元格选区 → 扩展为整个数据区；单列选区 → 扩展到数据区整行宽度（防止只排一列导致错行）
   try {
@@ -64,7 +66,7 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   const r0 = range.getRow(), c0 = range.getColumn();
   const height = range.getHeight(), width = range.getWidth();
   if (height < 2 || width < 1) {
-    return { sorted: false, rows: 0, skippedHeader: false, message: "不足两行，无需排序" };
+    return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.tooFewRows") };
   }
 
   // 合并检查必须在选区扩展之后：单格/单列选区扩展后可能覆盖合并区
@@ -77,7 +79,7 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
       const mc0 = ms.startColumn ?? ms.getColumn?.(), mc1 = ms.endColumn ?? ms.getLastColumn?.();
       if (mr0 != null && mc0 != null && mr1 != null && mc1 != null &&
           mr0 <= r1 && mr1 >= r0 && mc0 <= c1 && mc1 >= c0) {
-        return { sorted: false, rows: 0, skippedHeader: false, message: "选区包含合并单元格，请先拆分再排序" };
+        return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.hasMergedCells") };
       }
     }
   } catch { /* 取不到合并信息时不拦截 */ }
@@ -85,7 +87,7 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   let values: any[][];
   try { values = range.getValues(); } catch { values = []; }
   if (!Array.isArray(values) || values.length < 2) {
-    return { sorted: false, rows: 0, skippedHeader: false, message: "选区没有内容" };
+    return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.emptyRange") };
   }
 
   // 排序键列：活动单元格所在列，退化为选区首列
@@ -110,18 +112,18 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   const first = values.length > 1 && headerIsText && (bodyHasNumber || bodyAllText) && !isEmpty(header[keyOffset]) ? 1 : 0;
   const body = values.slice(first);
   if (body.length < 2) {
-    return { sorted: false, rows: body.length, skippedHeader: first === 1, message: "不足两行，无需排序" };
+    return { sorted: false, rows: body.length, skippedHeader: first === 1, message: t("sort.tooFewRows") };
   }
 
   // 快照层搬行：保留 v/f/s；createWorkbook 会重算公式，因此移动过的公式去掉缓存值
   let snap: any;
-  try { snap = await wb.save(); } catch { return { sorted: false, rows: 0, skippedHeader: first === 1, message: "读取工作簿快照失败" }; }
+  try { snap = await wb.save(); } catch { return { sorted: false, rows: 0, skippedHeader: first === 1, message: t("sort.snapshotReadFailed") }; }
   if (!api.getActiveWorkbook() || api.getActiveWorkbook().getId() !== wb.getId()) {
-    return { sorted: false, rows: 0, skippedHeader: first === 1, message: "排序期间工作簿已切换，请重试" };
+    return { sorted: false, rows: 0, skippedHeader: first === 1, message: t("sort.workbookSwitched") };
   }
   const sheets: any[] = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
   const sd: any = sheets.find((s) => s.id === sheet.getSheetId()) ?? sheets[0];
-  if (!sd) return { sorted: false, rows: 0, skippedHeader: first === 1, message: "找不到工作表快照" };
+  if (!sd) return { sorted: false, rows: 0, skippedHeader: first === 1, message: t("sort.sheetSnapshotMissing") };
   const cellData: any = sd.cellData ?? (sd.cellData = {});
 
   const cellAt = (r: number, c: number) => cellData?.[r]?.[c] ?? null;
@@ -175,7 +177,7 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
     api.disposeUnit(wbId);
     api.createWorkbook(snap);
   } catch (e: any) {
-    return { sorted: false, rows: 0, skippedHeader: first === 1, message: "排序写回失败：" + (e?.message ?? e) };
+    return { sorted: false, rows: 0, skippedHeader: first === 1, message: tf("sort.writeBackFailed", { msg: e?.message ?? String(e) }) };
   }
   try {
     const wb2 = api.getActiveWorkbook();
