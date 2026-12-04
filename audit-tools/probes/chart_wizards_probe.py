@@ -12,7 +12,7 @@
 运行（dev server 已在本工作副本 5193 端口启动）：
     CHART_WIZARDS_PHASE=before SHEETPI_URL=http://localhost:5193/ \
         PROBE_OUT=audit-tools/.work/out/chart-wizards-before \
-        /Users/hz/project/xlsx/sheetpi/.venv/bin/python3 audit-tools/probes/chart_wizards_probe.py
+        .venv/bin/python3 audit-tools/probes/chart_wizards_probe.py
     CHART_WIZARDS_PHASE=after  ... 同上（源码改完、Vite 刷新后）
 """
 import base64

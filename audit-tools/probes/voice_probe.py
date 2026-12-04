@@ -2446,8 +2446,6 @@ def real_key():
     """读 audit-tools/.work/real-model.env 里的 SHEETPI_TEST_API_KEY（不打印）；没有返回 None。"""
     f = HERE.parent / ".work" / "real-model.env"
     if not f.exists():
-        f = Path("/Users/hz/project/xlsx/sheetpi/audit-tools/.work/real-model.env")
-    if not f.exists():
         return None
     for line in f.read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):

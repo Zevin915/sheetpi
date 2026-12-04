@@ -8,7 +8,7 @@
 （搜索事件 server_tool_event、最后的 server_tool_calls 与 annotations），同时记下每次请求的请求体。
 
 运行（dev server 在跑；浏览器经静音 harness 启动；解释器用主仓库的 .venv）：
-    SHEETPI_URL=http://localhost:5190/ /Users/hz/project/xlsx/sheetpi/.venv/bin/python3 audit-tools/probes/web_search_probe.py
+    SHEETPI_URL=http://localhost:5190/ .venv/bin/python3 audit-tools/probes/web_search_probe.py
 结果里每个布尔值都是断言（true = 通过）；有 false 或 PROBE_ERROR 时退出码为 1。以 _ 开头的键是原始数据。
 
 覆盖：

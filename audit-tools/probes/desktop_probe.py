@@ -557,7 +557,7 @@ SCENARIOS_JS = r"""
   // ---------- D7 原生大数据窗口（桌面版独有：Rust + calamine，浏览器里跑不到） ----------
   // 「原生」按钮走系统文件对话框，自动化点不了；这里直接调 Tauri 命令验 Rust 层（打开 / 分页 / SQL / 错误路径 / 换文件），
   // 再用 React 状态注入的方式验 NativeDataModal 本身（见 D7b）。README 此前写的是“「原生」窗口本身还没有在桌面壳里逐项验证”。
-  const NATIVE_DIR = "/Users/hz/project/xlsx/sheetpi/public/test-assets";
+  const NATIVE_DIR = "__PROJ__/public/test-assets";
   const tauri = (cmd, args) => window.__TAURI_INTERNALS__.invoke(cmd, args);
   async function scenarioD7() {
     const out = {};
@@ -747,6 +747,9 @@ SCENARIOS_JS = r"""
   })();
 })();
 """
+# 压测样本目录按本脚本位置推算，不写死本机路径
+SCENARIOS_JS = SCENARIOS_JS.replace("__PROJ__", str(PROJ))
+
 
 
 def sh(cmd):

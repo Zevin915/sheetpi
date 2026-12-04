@@ -13,7 +13,9 @@
 import json, os, subprocess, sys, tempfile, time, shutil
 from pathlib import Path
 
-APP = Path(os.environ.get("SHEETPI_APP") or "/Users/hz/project/xlsx/sheetpi/src-tauri/target-release/release/bundle/macos/SheetPi.app")
+# 仓库根 = 本文件往上四级（audit-tools/probes/storage_migration/ → 根）
+_REPO = Path(__file__).resolve().parents[3]
+APP = Path(os.environ.get("SHEETPI_APP") or str(_REPO / "src-tauri/target-release/release/bundle/macos/SheetPi.app"))
 BIN = APP / "Contents/MacOS/sheetpi"
 HERE = Path(__file__).parent
 

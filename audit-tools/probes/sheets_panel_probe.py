@@ -3,8 +3,8 @@
 
 运行（先在工作副本里起 dev server：pnpm dev --port 5194；解释器用主仓库的 .venv；
 浏览器只会经静音的 harness.py 启动，不开语音、不播音）：
-    cd /Users/hz/project/xlsx/sheetpi-wt-sheets
-    SHEETPI_URL=http://localhost:5194/ /Users/hz/project/xlsx/sheetpi/.venv/bin/python3 audit-tools/probes/sheets_panel_probe.py
+    cd <仓库的工作树目录>
+    SHEETPI_URL=http://localhost:5194/ .venv/bin/python3 audit-tools/probes/sheets_panel_probe.py
 
 覆盖：
     setup_smoke      三张表（甲/乙/丙）+ 跨表公式 + 图表 + 页面；面板打开、按钮齐全、提示语在
