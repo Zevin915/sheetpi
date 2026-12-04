@@ -20,7 +20,7 @@ INCLUDE=(
   public
   index.html package.json pnpm-lock.yaml pnpm-workspace.yaml
   tsconfig.json tsconfig.node.json vite.config.ts
-  audit-tools/probes audit-tools/node audit-tools/schema audit-tools/README.md audit-tools/.gitignore
+  audit-tools/probes audit-tools/node audit-tools/schema audit-tools/.gitignore
   .vscode
 )
 # ---- INCLUDE 里的例外 ----
@@ -29,6 +29,7 @@ EXCLUDE=(
   scripts/export-public.sh  # 这个脚本自己（内部工具）
   scripts/shot.py           # 早期原型的截图脚本（原型不公开）
   public/test-assets        # 压测用的 Excel 样本（60MB，探针在本地自己生成；公开仓库不需要）
+  audit-tools/README.md     # 内部文档：引用不公开的审计报告、写的是内部工作方式
 )
 
 cd "${SRC}"
