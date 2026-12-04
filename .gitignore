@@ -1,7 +1,10 @@
 node_modules/
 dist/
 .venv/
-src-tauri/target/
+# cargo 构建目录：任何层级、任何名字的 target*（2026-12-04：只写了 src-tauri/target/，
+# 实际在用的 target-release/ 和误生成的 src-tauri/src-tauri/target-release/ 都没被忽略，git add -A 会把几个 GB 提进去）
+**/target/
+**/target-*/
 public/test-assets/
 *.log
 .DS_Store

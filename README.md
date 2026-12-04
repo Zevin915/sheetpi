@@ -24,7 +24,7 @@ bash scripts/install-app.sh               # 装进 /Applications（先装新、�
 ```bash
 python3 scripts/make-logo.py --icons   # 写两个 SVG → 渲染 logo-1024.png → pnpm tauri icon 生成全套 16 个图标
 pnpm build                              # 更新 dist/ 里的 logo-mark（浏览器标签图标）
-CARGO_TARGET_DIR=src-tauri/target-release pnpm tauri build --bundles app && bash scripts/install-app.sh
+CARGO_TARGET_DIR="$PWD/src-tauri/target-release" pnpm tauri build --bundles app && bash scripts/install-app.sh
 ```
 
 生成物：`src-tauri/icons/logo.svg`（母版，1024 画布、824 方块居中）、`src/assets/logo-mark.svg`（方块占满画布，UI 用）、`src-tauri/icons/logo-1024.png`（渲染位图）、`src-tauri/icons/` 其余 16 个（`pnpm tauri icon` 出，macOS `icon.icns`、Windows `icon.ico`）。渲染用无头 Chrome，已加 `--no-sandbox`——不加会 SIGTRAP 崩溃（macOS 上偶发）。
@@ -133,7 +133,7 @@ pnpm tauri build
   标题栏左上角的标志和浏览器标签页图标用的是同一个图形（`src/assets/logo-mark.svg`，同一个脚本生成）。规范见《DESIGN-SPEC.md》§1.1。
 - **macOS（已跑通，2026-11-27）**：`pnpm tauri build` 首次约 6 分钟（要编译 DuckDB），产物在 `src-tauri/target/release/bundle/`：`macos/SheetX.app`（75 MB）和 `dmg/SheetX_<版本>_aarch64.dmg`（约 43 MB）。目前只有 Apple 芯片版本；要出 Intel 版或通用包，先 `rustup target add x86_64-apple-darwin`，再 `pnpm tauri build --target universal-apple-darwin`。
   - **在用户自己的终端里跑，不要在 WorkBuddy 里跑（2026-11-30）**：`.dmg` 这一步在 WorkBuddy 里打不出来——它给每个 bash 子进程注入的 `BASH_ENV` 会把沙箱的 `grep` shim 放回 PATH 最前，`bundle_dmg.sh` 找中间镜像就失败；绕过之后又卡在 Finder 的 AppleScript（没有“控制 Finder”的自动化权限，报 -10004）。`SheetX.app` 本身能打出来。另外 WorkBuddy 自带的 Node 22 也不对，见上面「测试基线」。
-  - **想同时保留测试包**：给正式包用独立的 target 目录——`CARGO_TARGET_DIR=src-tauri/target-release pnpm tauri build`，产物在 `src-tauri/target-release/release/bundle/`，不会覆盖 `target/release/bundle/macos/` 里的桌面测试包（首次要全量编译 Rust，约 9 分钟）。
+  - **想同时保留测试包**：给正式包用独立的 target 目录——`CARGO_TARGET_DIR="$PWD/src-tauri/target-release" pnpm tauri build`，产物在 `src-tauri/target-release/release/bundle/`，不会覆盖 `target/release/bundle/macos/` 里的桌面测试包（首次要全量编译 Rust，约 9 分钟）。
 - **Windows（待打）**：`tauri.conf.json` 的 `bundle.targets` 目前只有 `dmg`、`app`，要加上 `nsis`。`.msi` 和 `.exe` 都在 Windows 上打（官方文档：WiX 只能在 Windows 上运行，交叉编译只支持 NSIS 且是兜底方案），计划在 Windows 虚拟机里做。
 - **窗口**：宽高按逻辑像素配置（1360×880，最小 960×600），系统的显示缩放会自动换算。启动时窗口先不显示，等程序量好屏幕：放得下就居中；放不下（扣掉菜单栏、程序坞 / 任务栏后不够）就先缩到屏幕以内、贴到左边缘再最大化，然后才显示。窗口可以随意拖拽缩放。
 - **麦克风**：`src-tauri/Info.plist` 里写明了用途（打包时合并进应用的 Info.plist）。macOS 应用缺这一条，第一次申请麦克风就会被系统结束进程。
