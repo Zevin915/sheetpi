@@ -22,6 +22,8 @@ function assert(cond: any, msg: string) {
   else { fail++; console.error("FAIL:", msg); }
 }
 const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+// 中文语言包：双语改造后，用户可见文案都在这里（源码里只剩键）
+const zhPack = src("../src/i18n/zh-CN.ts");
 
 function testTaskRisk() {
   assert(taskRisk("delete-sheet") === "danger", "任务风险：delete-sheet = danger");
@@ -146,8 +148,9 @@ function testOtherSources() {
   assert(typeof tauri.app.security.csp === "string" && tauri.app.security.csp.includes("default-src 'self'"), "桌面配置：补充了内容安全策略");
 
   const ai = src("../src/AiSettings.tsx");
-  assert(ai.includes("IndexedDB") && !ai.includes("不存单元格内容"), "设置页：隐私说明与 IndexedDB 事实一致");
-  assert(ai.includes("关闭此项后不保存、也不恢复上次对话"), "设置页：keepHistory 说明与实现一致");
+  // 双语改造后这些文案在中文语言包里（AiSettings 里只剩键）
+  assert(zhPack.includes("IndexedDB") && !zhPack.includes("不存单元格内容"), "设置页：隐私说明与 IndexedDB 事实一致");
+  assert(zhPack.includes("关闭此项后不保存、也不恢复上次对话"), "设置页：keepHistory 说明与实现一致");
 }
 
 /**
@@ -265,7 +268,7 @@ function testWebSearch() {
   assert(sidebar.includes("modelSupportsWebSearch(model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；不支持的模型不声明");
   // 曾经用“本地覆盖值”记住按钮状态：点过一次之后就一直压过设置页的值，设置页勾选后按钮不跟着变
   assert(!sidebar.includes("webOverride") && sidebar.includes("props.onWebSearchChange ? !!props.webSearch"), "联网：开关以 App 传来的偏好为准，设置页的改动会同步");
-  assert(prefs.includes("prefs.webSearch = prefs.webSearch === true;") && src("../src/AiSettings.tsx").includes("联网搜索与阅读链接"), "联网：旧存档按关闭处理；设置页有开关");
+  assert(prefs.includes("prefs.webSearch = prefs.webSearch === true;") && zhPack.includes("联网搜索与阅读链接"), "联网：旧存档按关闭处理；设置页有开关");
 }
 
 /**
@@ -332,7 +335,6 @@ function testKeyStoreSource() {
   assert(ks.includes('const LS_KEY_LOCAL = "sheetpi.agent.key.v2"') && ks.includes('const SECRET_ID = "agent-key-secret"') && ks.includes("crypto.subtle.importKey(\"raw\", fromB64(b64)"), "Key 保存：桌面版的密钥是存在应用数据里的随机字节，用时才在内存里导入");
   assert(ks.includes("await idbDelete(KEY_ID);") && ks.includes("await idbDelete(SECRET_ID);") && ks.includes("localStorage.removeItem(LS_KEY_LOCAL)"), "Key 保存：清除时两种存档都删干净");
   // 双语改造后，用户可见文字在语言包里（help.ts 里只剩键）：查中文语言包
-  const zhPack = src("../src/i18n/zh-CN.ts");
   assert(zhPack.includes("不经过系统钥匙串") && zhPack.includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
 }
 

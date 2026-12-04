@@ -106,7 +106,7 @@ export default function App() {
     userEditRef.current = true;
     dirtyRef.current = true;
     setDirty(true);
-    setStatus(tr("app.status.unsaved"));
+    setStatus("k:app.status.unsaved");
     const key = activeKeyRef.current;
     docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
     setDocs(docsRef.current);
@@ -135,7 +135,7 @@ export default function App() {
       if (hadUserEdit) {
         dirtyRef.current = true;
         setDirty(true);
-        setStatus(tr("app.status.unsaved"));
+        setStatus("k:app.status.unsaved");
         docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
         setDocs(docsRef.current);
         return;
@@ -143,7 +143,7 @@ export default function App() {
       // 加载态的 mutation 不算修改：把激活标签恢复为“未修改”
       dirtyRef.current = false;
       setDirty(false);
-      setStatus(tr("app.status.ready"));
+      setStatus("k:app.status.ready");
       docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: false } : d));
       setDocs(docsRef.current);
     }, 600);
@@ -224,7 +224,9 @@ export default function App() {
   const [chartSeparateSheet, setChartSeparateSheet] = useState(false);
   const [chartSourceSheetName, setChartSourceSheetName] = useState("");
   const [activeKey, setActiveKey] = useState(firstDoc.key);
-  const [status, setStatus] = useState(tr("app.status.ready"));
+  // 状态栏文字：存**键**（形如 "k:app.status.ready"）而不是存翻译结果——
+  // 存结果的话切换语言后状态栏还是旧语言（2026-12-04 双语实测抓到）。
+  const [status, setStatus] = useState("k:app.status.ready");
   const [dirty, setDirty] = useState(false);
   /* 标签多到溢出时，把当前激活的标签滚进标签栏可视区（切换/新建标签后都会触发） */
   useEffect(() => {
@@ -784,7 +786,7 @@ export default function App() {
         : "sheet.command.clear-selection-all";
     try {
       await api.executeCommand(cmd);
-      dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+      dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       showToast(kind === "content" ? tr("app.toast.contentCleared") : kind === "format" ? tr("app.toast.formatCleared") : tr("app.toast.allCleared"));
     } catch (e: any) { showToast(tr("app.err.clearFailed") + (e?.message ?? e)); }
   };
@@ -834,7 +836,7 @@ export default function App() {
     groupsRef.current[activeKeyRef.current] = list;
     setGroupVersion((v) => v + 1);
     pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
-    dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+    dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
   };
   const applyGroupVisibility = (g: Group, collapsed: boolean) => {
     const api = getAPI() as any;
@@ -1506,7 +1508,7 @@ export default function App() {
       await sparseSave(output, ctx.sheet, edits, output);
       ctx.journal.clear();
       patchDoc(doc.key, { dirty: false, snapshot: { ...doc.snapshot, __sparseDirty: false } });
-      if (doc.key === activeKeyRef.current) { dirtyRef.current = false; setDirty(false); setStatus(tr("app.status.saved")); }
+      if (doc.key === activeKeyRef.current) { dirtyRef.current = false; setDirty(false); setStatus("k:app.status.saved"); }
       showToast(trf("app.toast.wroteBackCells", { n: edits.length }));
     } catch (e: any) {
       showToast(tr("app.err.sparseSaveFailed") + (e?.message ?? e));
@@ -1617,7 +1619,7 @@ export default function App() {
     const reason = err?.message ?? tr("app.err.fileChangedExternally");
     showToast(trf("app.toast.saveCancelled", { msg: reason }));
     if (!window.confirm(trf("app.confirm.overwriteFile", { msg: reason }))) {
-      setStatus(tr("app.status.unsaved"));
+      setStatus("k:app.status.unsaved");
       return "cancelled";
     }
     await writeFileRef(ref, snap, { force: true });
@@ -1640,13 +1642,13 @@ export default function App() {
     try {
       const snap = await getSnapshot();
       if (!snap) {
-        setStatus(tr("app.status.saveFailed"));
+        setStatus("k:app.status.saveFailed");
         if (!silent) showToast(tr("app.err.saveFailedNoSnapshot"));
         return;
       }
       const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
       if (!confirmPivotLoss(doc, silent, preservePivot)) {
-        if (!silent) setStatus(tr("app.status.unsaved"));
+        if (!silent) setStatus("k:app.status.unsaved");
         return;
       }
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
@@ -1686,7 +1688,7 @@ export default function App() {
             if (!preservePivot) setPivotNotice(null);
             nameRef.current = r.name;
             dirtyRef.current = false; setDirty(false);
-            setStatus(tr("app.toast.savedAs"));
+            setStatus("k:app.toast.savedAs");
             clearBackup().catch(() => {});
           }
           await addRecent(r.name, r.ref);
@@ -1696,7 +1698,7 @@ export default function App() {
         }
       }
     } catch (e: any) {
-      setStatus(tr("app.status.saveFailed"));
+      setStatus("k:app.status.saveFailed");
       if (!silent) showToast(tr("app.err.saveFailed") + (e?.message ?? e));
     } finally {
       saveLocksRef.current.delete(key);
@@ -1851,7 +1853,7 @@ export default function App() {
         if (commandInfo?.type === 2 /* MUTATION */) {
           pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
           dirtyRef.current = true; setDirty(true);
-          setStatus(tr("app.status.unsaved"));
+          setStatus("k:app.status.unsaved");
           const key = activeKeyRef.current;
           docsRef.current = docsRef.current.map((d) => (d.key === key ? { ...d, dirty: true } : d));
           setDocs(docsRef.current);
@@ -2060,7 +2062,7 @@ export default function App() {
         e.clipboardData?.setData("text/plain", text);
         r.setValues(vals.map((row: any[]) => row.map(() => null)));
         e.preventDefault();
-        dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+        dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       } catch { /* ignore */ }
     };
     const parseTSV = (text: string): string[][] => {
@@ -2101,7 +2103,7 @@ export default function App() {
           return v.trim() !== "" && !isNaN(n) && /^-?\d+(\.\d+)?$/.test(v.trim()) ? n : v;
         })));
         e.preventDefault();
-        dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+        dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       } catch { /* 交给 Univer 原生处理 */ }
     };
     document.addEventListener("copy", onCopy);
@@ -2171,7 +2173,7 @@ export default function App() {
           } else {
             r.setValues(values);
           }
-          dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+          dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
           showToast(tr("app.toast.filledSelection"));
         } catch { /* ignore */ }
       }
@@ -2221,7 +2223,7 @@ export default function App() {
               }
             }
           });
-          dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+          dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
           showToast(tr("app.toast.fillDown"));
         } catch { /* ignore */ }
       }
@@ -2520,12 +2522,12 @@ export default function App() {
         if (key === activeKeyRef.current) {
           if (!preservePivot) setPivotNotice(null);
           nameRef.current = r.name;
-          dirtyRef.current = false; setDirty(false); setStatus(tr("app.toast.savedAs"));
+          dirtyRef.current = false; setDirty(false); setStatus("k:app.toast.savedAs");
         }
         await addRecent(r.name, r.ref); refreshRecents();
         clearBackup().catch(() => {});
       } else if (r?.kind === "downloaded") {
-        setStatus(tr("app.toast.downloaded"));
+        setStatus("k:app.toast.downloaded");
         showToast(trf("app.toast.downloadedOneFind", { name: r.name }));
       }
     } catch (e: any) {
@@ -2573,7 +2575,7 @@ export default function App() {
       runUndoGrouped(() => {
         for (const t of targets) sheet.getRange(t.row, t.col)?.setFormula?.(t.formula);
       });
-      dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+      dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       showToast(targets.length > 1 ? trf("app.toast.sumWrittenN", { n: targets.length }) : tr("app.toast.sumWritten"));
     } catch (e: any) {
       showToast(tr("app.err.autoSumFailed") + (e?.message ?? e));
@@ -2605,7 +2607,7 @@ export default function App() {
     const targets = autoSumTargets(ir, occupied);
     if (!targets || !targets.length) return { written: 0 };
     runUndoGrouped(() => { for (const t of targets) sheet.getRange(t.row, t.col)?.setFormula?.(t.formula); });
-    dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+    dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
     const cl = (n: number) => { let s = ""; n += 1; while (n > 0) { s = String.fromCharCode(65 + ((n - 1) % 26)) + s; n = Math.floor((n - 1) / 26); } return s; };
     return { written: targets.length, cells: targets.map((t) => `${cl(t.col)}${t.row + 1}`) };
   }, [activeRange]);
@@ -3149,7 +3151,7 @@ export default function App() {
 
   const onText2Num = () => {
     const { changed } = runUndoGrouped(() => textToNumbers());
-    if (changed > 0) { dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved")); showToast(trf("app.toast.convertedTexts", { n: changed })); }
+    if (changed > 0) { dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved"); showToast(trf("app.toast.convertedTexts", { n: changed })); }
     else showToast(tr("app.toast.nothingToConvertInSelection"));
   };
 
@@ -3167,7 +3169,7 @@ export default function App() {
     const r = await sortSelection(dir);
     if (r.message) showToast(r.message);
     else if (r.sorted) {
-      dirtyRef.current = true; setDirty(true); setStatus(tr("app.status.unsaved"));
+      dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       showToast(trf("app.toast.sortedByColumn", { dir: dir === "asc" ? "升" : "降", n: r.rows, extra: r.skippedHeader ? "（表头未动）" : "" }));
     }
   };
@@ -3591,7 +3593,7 @@ export default function App() {
             <span className="switch" />
           </label>
         )}
-        {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status}</span>}
+        {has("status") && <span className={"status" + (dirty ? " dirty" : "")}>{status.startsWith("k:") ? tr(status.slice(2) as never) : status}</span>}
         {has("minimalBtn") && (
           <button className="icon-btn minimal-btn"
             title={uiPrefs.minimal ? tr("app.tip.exitFocusMode") : tr("app.tip.focusMode")}
@@ -3880,7 +3882,7 @@ export default function App() {
             const b = await getBackup();
             if (b?.snapshot) {
               await addDoc(b.snapshot, b.name, null);
-              dirtyRef.current = true; setDirty(true); setStatus(tr("app.toast.backupRestored"));
+              dirtyRef.current = true; setDirty(true); setStatus("k:app.toast.backupRestored");
             }
             setBackupOffer(null);
           }}>恢复</button>

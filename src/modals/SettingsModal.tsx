@@ -65,7 +65,7 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                   <>
                     {/* 开关有五十多个：分组标题 + 两列网格 + 可滚动面板（.settings-pane 已有 overflow），不再加折叠以保持实现简单。
                         带细分开关的（格式栏总开关、智能助手按钮）单独成一族占满一行：总开关在上，细分开关缩进排在正下方，左边一条竖线连着 */}
-                    <div className="pane-hint">勾选的按钮 / 控件会显示在界面上，选择保存在本机；隐藏按钮不影响对应快捷键。</div>
+                    <div className="pane-hint">{t("settings.featuresHint")}</div>
                     {FEATURE_GROUPS.map((g) => (
                       <div className="settings-group" key={g.title}>
                         <div className="settings-group-title">{g.title}</div>
@@ -89,9 +89,9 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
 
                 {settingsTab === "appearance" && (
                   <>
-                    <div className="pane-hint">调整界面密度与配色，立即生效。</div>
+                    <div className="pane-hint">{t("settings.appearanceHint")}</div>
                     <div className="pref-row">
-                      <span className="pref-label">图标大小</span>
+                      <span className="pref-label">{t("settings.iconSize")}</span>
                       <div className="seg">
                         {ICON_SIZES.map((x) => (
                           <button key={x.key}
@@ -101,7 +101,7 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                       </div>
                     </div>
                     <div className="pref-row">
-                      <span className="pref-label">风格</span>
+                      <span className="pref-label">{t("settings.theme")}</span>
                       <div className="seg">
                         {THEMES.map((t) => (
                           <button key={t.key}
@@ -146,47 +146,47 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={autoSave} onChange={(e) => updateAutoSave(e.target.checked)} />
-                        自动保存（有写回权限时定时保存）
+                        {t("settings.autoSave")}
                       </label>
-                      <span className="pref-note">无写回权限时只保存本地恢复点，不触发下载。</span>
+                      <span className="pref-note">{t("settings.autoSaveNote")}</span>
                     </div>
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.minimal} onChange={(e) => updateUiPrefs({ minimal: e.target.checked })} />
-                        极简模式（隐藏工具栏和公式栏）
+                        {t("settings.focusMode")}
                       </label>
-                      <span className="pref-note">适合只看表格/演示；顶栏按钮也可以快速切换。</span>
+                      <span className="pref-note">{t("settings.focusModeNote")}</span>
                     </div>
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.hideNavWhenAgent} onChange={(e) => updateUiPrefs({ hideNavWhenAgent: e.target.checked })} />
-                        打开右侧面板时自动隐藏方向舵
+                        {t("settings.hideNavWhenAgent")}
                       </label>
-                      <span className="pref-note">默认开启；关闭后方向舵会停在面板左侧，不遮挡内容。</span>
+                      <span className="pref-note">{t("settings.hideNavWhenAgentNote")}</span>
                     </div>
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.logEnabled} onChange={(e) => updateUiPrefs({ logEnabled: e.target.checked })} />
-                        记录使用日志（启动/关闭/功能/AI/错误）
+                        {t("settings.logEnabled")}
                       </label>
-                      <span className="pref-note">只记录操作类型、区域与耗时，不记录单元格内容、输入原文或 API Key；本机保留 7 天。</span>
+                      <span className="pref-note">{t("settings.logEnabledNote")}</span>
                     </div>
                     <div className="pref-row">
                       <span className="pref-label">{t("settings.logs")}</span>
-                      <button className="btn" onClick={() => { void downloadLogs().then((n) => showToast(tf("settings.logExported", { n }))); }}>导出 JSON</button>
-                      <button className="btn" onClick={() => { void clearAllLogs().then(() => showToast(t("settings.logCleared"))); }}>清空</button>
-                      <span className="pref-note">{getRingCount()} 条（本次会话）</span>
+                      <button className="btn" onClick={() => { void downloadLogs().then((n) => showToast(tf("settings.logExported", { n }))); }}>{t("settings.exportJson")}</button>
+                      <button className="btn" onClick={() => { void clearAllLogs().then(() => showToast(t("settings.logCleared"))); }}>{t("settings.clear")}</button>
+                      <span className="pref-note">{tf("settings.logCount", { n: getRingCount() })}</span>
                     </div>
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.defaultOpen} disabled={!isTauri}
                           onChange={(e) => updateUiPrefs({ defaultOpen: e.target.checked })} />
-                        设为 xlsx / csv 默认打开方式（桌面版）
+                        {t("settings.defaultOpen")}
                       </label>
-                      <span className="pref-note">Web 版受浏览器限制暂不可用，桌面版（Tauri 文件关联）可用；当前可通过拖拽文件进窗口打开。</span>
+                      <span className="pref-note">{t("settings.defaultOpenNote")}</span>
                     </div>
                     <div className="pref-row">
-                      <span className="pref-label">鼠标移开后菜单收起</span>
+                      <span className="pref-label">{t("settings.hoverSpeed")}</span>
                       <div className="seg">
                         {HOVER_SPEEDS.map((x) => (
                           <button key={x.key}
@@ -194,31 +194,31 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                             onClick={() => updateUiPrefs({ hoverSpeed: x.key })}>{x.label}</button>
                         ))}
                       </div>
-                      <span className="pref-note">悬停即显示；鼠标移开后保留多久再收起，慢更不容易误关。</span>
+                      <span className="pref-note">{t("settings.hoverSpeedNote")}</span>
                     </div>
                   </>
                 )}
 
                 {settingsTab === "shortcuts" && (
                   <>
-                    <div className="pane-hint">常用操作快捷键。</div>
+                    <div className="pane-hint">{t("settings.shortcutsHint")}</div>
                     <div className="shortcut-grid">
-                      <span><kbd>⌘S</kbd> 保存</span>
-                      <span><kbd>⌘O</kbd> 打开</span>
-                      <span><kbd>⌘C / ⌘V</kbd> 复制 / 粘贴</span>
-                      <span><kbd>⌘X</kbd> 剪切</span>
-                      <span><kbd>⌘Enter</kbd> 填满选区</span>
-                      <span><kbd>⌘D</kbd> 向下填充</span>
-                      <span><kbd>Enter</kbd>（多选时输入后）填满选区</span>
-                      <span><kbd>Esc</kbd> 取消格式刷</span>
+                      <span><kbd>⌘S</kbd> {t("settings.shortcut.save")}</span>
+                      <span><kbd>⌘O</kbd> {t("settings.shortcut.open")}</span>
+                      <span><kbd>⌘C / ⌘V</kbd> {t("settings.shortcut.copyPaste")}</span>
+                      <span><kbd>⌘X</kbd> {t("settings.shortcut.cut")}</span>
+                      <span><kbd>⌘Enter</kbd> {t("settings.shortcut.fillSelection")}</span>
+                      <span><kbd>⌘D</kbd> {t("settings.shortcut.fillDown")}</span>
+                      <span><kbd>Enter</kbd>{t("settings.shortcut.fillAfterType")}</span>
+                      <span><kbd>Esc</kbd> {t("settings.shortcut.cancelPainter")}</span>
                     </div>
                   </>
                 )}
               </div>
             </div>
             <div className="settings-foot">
-              <button onClick={resetAllSettings}>恢复全部默认</button>
-              <button className="primary" onClick={() => setShowSettings(false)}>完成</button>
+              <button onClick={resetAllSettings}>{t("settings.reset")}</button>
+              <button className="primary" onClick={() => setShowSettings(false)}>{t("settings.done")}</button>
             </div>
           </div>
         </div>

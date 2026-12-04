@@ -22,9 +22,12 @@ const css = src("../src/App.css");
 /* ---------- 1) 解析注册表 ---------- */
 
 const block = helpers.slice(helpers.indexOf("export const FEATURE_GROUPS"), helpers.indexOf("export const FEATURE_DEFS"));
+// 分组标题也是 getter（get title() { return t("featureGroup.x"); }）
 assert(block.length > 100, "前置：FEATURE_GROUPS 块能定位");
-const itemRe = /\{\s*key:\s*"([A-Za-z0-9]+)",\s*label:\s*"([^"]*)"(?:,\s*subOf:\s*"([A-Za-z0-9]+)")?\s*\}/g;
-const items: { key: string; label: string; subOf?: string }[] = [...block.matchAll(itemRe)].map((m) => ({ key: m[1], label: m[2], subOf: m[3] }));
+// 双语改造后 label 是 getter：{ key: "x", get label() { return t("feature.x"); } }
+// 两种写法都要认（旧的 label: "文字" 和新的 get label()），label 值取键名末段作为标识
+const itemRe = /\{\s*key:\s*"([A-Za-z0-9]+)",\s*(?:get label\(\)\s*\{\s*return t\("([^"]+)"\);\s*\}|label:\s*"([^"]*)")(?:,\s*subOf:\s*"([A-Za-z0-9]+)")?\s*\}/g;
+const items: { key: string; label: string; subOf?: string }[] = [...block.matchAll(itemRe)].map((m) => ({ key: m[1], label: m[2] ?? m[3], subOf: m[4] }));
 const keys = items.map((f) => f.key);
 const keySet = new Set(keys);
 
@@ -61,9 +64,10 @@ const badSub = items.filter((f) => f.subOf && (!keySet.has(f.subOf) || items.fin
 assert(badSub.length === 0, `subOf 宿主都存在且是一级开关${badSub.length ? `（坏：${badSub.map((f) => f.key).join(",")}）` : ""}`);
 
 // 分组：标题非空、每组至少一项
-const titles = [...block.matchAll(/title:\s*"([^"]*)"/g)].map((m) => m[1]);
+// 分组标题现在是 getter：get title() { return t("featureGroup.<id>"); }。核对 id 与顺序。
+const titles = [...block.matchAll(/get title\(\)\s*\{\s*return t\("featureGroup\.(\w+)"\)/g)].map((m) => m[1]);
 assert(titles.length === 4 && titles.every((t) => t.trim().length > 0), `注册表分 4 组且标题非空（实际：${titles.join(" / ")}）`);
-assert(titles.join("|") === "文件|数据处理|格式栏|界面与顶栏", "分组标题与顺序：文件 / 数据处理 / 格式栏 / 界面与顶栏");
+assert(titles.join("|") === "files|data|format|ui", "分组标题与顺序：文件 / 数据处理 / 格式栏 / 界面与顶栏");
 
 /* ---------- 2) 默认全部显示 ---------- */
 
