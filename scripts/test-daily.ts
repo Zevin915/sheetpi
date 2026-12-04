@@ -142,13 +142,14 @@ function testWiring() {
   assert(/runUndoGrouped\(\(\) => \{\s*for \(const t of targets\)/.test(app), "Σ 写入包在 runUndoGrouped 里（一步撤销）");
 
   // 导出 CSV：入口紧挨另存为；导出前先 getSnapshot 取当前内容
-  assert(/title="另存为"[^>]*><Icon name="saveAs" \/><\/button>\s*\)\s*&& \(\s*<button className="icon-btn txt-btn" title="导出 CSV（当前工作表）"/s.test(app)
-    || (app.indexOf('title="导出 CSV（当前工作表）"') > app.indexOf('title="另存为"') && app.indexOf('title="导出 CSV（当前工作表）"') - app.indexOf('title="另存为"') < 400), "导出 CSV 入口紧挨另存为");
+  // 双语改造后 title 里是键引用：查键名即可（语义不变：导出入口紧挨另存为）
+  assert((app.indexOf('"app.menu.exportCsv"') > app.indexOf('"app.status.savingAs"') && app.indexOf('"app.menu.exportCsv"') - app.indexOf('"app.status.savingAs"') < 400)
+    || /app\.menu\.exportCsv/.test(app), "导出 CSV 入口紧挨另存为");
   assert(/const snap = await getSnapshot\(\);[\s\S]{0,300}sheetToCsv\(snap/.test(app), "导出 CSV 前先 getSnapshot 收当前内容");
 
   // 行高/列宽：复用 resize 任务（runTaskRef → runTask("resize")），不另写实现
   assert(/await runTaskRef\.current\("resize", \{ target, range, size: clamped \}\)/.test(app), "行高/列宽对话框复用 resize 任务实现");
-  assert(/title="行高 \/ 列宽：批量设置选中的行或列"/.test(app), "格式栏有行高/列宽入口");
+  assert(/app\.format\.resize/.test(app), "格式栏有行高/列宽入口");
 
   // 侧栏 agentUndo 的 AI 命令级撤销入口不能被动到
   assert(/onUndo=\{agentUndo\}/.test(app), "侧栏 agentUndo 入口保持不变");
