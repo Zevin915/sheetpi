@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SheetPi 的标志：绿底、双色交叉的 X（2026-11-27，用户从五个候选里选的）。
+"""SheetPi 的标志：与官网同一套「绿圆角方块 + 白色 π + 极淡表格线」。
 
 图形只在这个文件里定义，要改就改下面的参数再重新生成，不要手改生成物：
   src-tauri/icons/logo.svg          应用图标母版：1024 画布，824 的圆角方块居中（macOS 图标规范，四周留 100）
@@ -26,44 +26,41 @@ MARK = ROOT / "src" / "assets" / "logo-mark.svg"
 PNG = ICONS / "logo-1024.png"
 CHROME = os.environ.get("SHEETPI_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 
-# ---------- 几何与颜色（单位：母版画布上的像素） ----------
-W = 1024                    # 画布
-TILE = 824                  # 方块边长
-INSET = (W - TILE) // 2     # 四周留白，方块居中
-RADIUS = 186                # 方块圆角，约为边长的 22.6%（和系统图标一致）
-C = W / 2
-BAR_LEN, BAR_T = 500, 156   # X 的每一根：长、厚
-GREEN_TOP, GREEN_BOTTOM = "#2CBD82", "#0C8C5A"   # 方块的渐变：上浅下深
-MINT, WHITE = "#BDEED5", "#FFFFFF"               # X 的两根：浅绿在后，白色在前
-SHADOW = "#064D31"                               # X 投在方块上的影子
+# ---------- 官网同款图形（画布 1024 满幅；母版整体缩到 824 并居中留白 100） ----------
+W = 1024                                    # 图形内部画布
+TILE = 824                                  # 母版方块边长（macOS 规范）
+INSET = (W - TILE) // 2                     # 四周留白 100
+RADIUS = 224                                # 方块圆角（满幅时）
+GREEN_TOP, GREEN_BOTTOM = "#2CBD82", "#0A7A52"
+GRID_OPACITY, GRID_W = "0.18", 10
+WHITE = "#FFFFFF"
 
 
-def svg(view_box: str, size: int) -> str:
-    x, y = C - BAR_LEN / 2, C - BAR_T / 2
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="{view_box}">
-  <defs>
-    <linearGradient id="tile-fill" x1="0" y1="0" x2="0.3" y2="1">
+def art() -> str:
+    """官网 logo.svg 的图形本体，坐标基于 1024×1024 满幅画布。"""
+    bars = "".join(f'<rect x="{x}" y="280" width="196" height="128" rx="48"/>'
+                   for x in (208, 414, 620))
+    legs = "".join(f'<rect x="{x}" y="280" width="112" height="448" rx="52"/>'
+                   for x in (270, 644))
+    return f'''  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.2" y2="1">
       <stop offset="0" stop-color="{GREEN_TOP}"/>
       <stop offset="1" stop-color="{GREEN_BOTTOM}"/>
     </linearGradient>
-    <linearGradient id="tile-shine" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
-      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.04"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <clipPath id="tile-shape">
-      <rect x="{INSET}" y="{INSET}" width="{TILE}" height="{TILE}" rx="{RADIUS}"/>
-    </clipPath>
-    <filter id="x-shadow" x="-30%" y="-30%" width="160%" height="180%">
-      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="{SHADOW}" flood-opacity="0.3"/>
-    </filter>
+    <clipPath id="tile-clip"><rect width="{W}" height="{W}" rx="{RADIUS}"/></clipPath>
   </defs>
-  <rect x="{INSET}" y="{INSET}" width="{TILE}" height="{TILE}" rx="{RADIUS}" fill="url(#tile-fill)"/>
-  <rect width="{W}" height="{W}" fill="url(#tile-shine)" clip-path="url(#tile-shape)"/>
-  <g filter="url(#x-shadow)">
-    <rect x="{x:g}" y="{y:g}" width="{BAR_LEN}" height="{BAR_T}" rx="{BAR_T / 2:g}" fill="{MINT}" transform="rotate(45 {C:g} {C:g})"/>
-    <rect x="{x:g}" y="{y:g}" width="{BAR_LEN}" height="{BAR_T}" rx="{BAR_T / 2:g}" fill="{WHITE}" transform="rotate(-45 {C:g} {C:g})"/>
+  <rect width="{W}" height="{W}" rx="{RADIUS}" fill="url(#tile)"/>
+  <g stroke="{WHITE}" stroke-opacity="{GRID_OPACITY}" stroke-width="{GRID_W}" fill="none" clip-path="url(#tile-clip)">
+    <path d="M256 0V1024M512 0V1024M768 0V1024M0 256H1024M0 512H1024M0 768H1024"/>
   </g>
+  <g fill="{WHITE}">{bars}{legs}</g>'''
+
+
+def svg(view_box: str, size: int, transform: str) -> str:
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="{view_box}" role="img" aria-label="SheetPi 标志">
+<g transform="{transform}">
+{art()}
+</g>
 </svg>
 '''
 
@@ -73,7 +70,7 @@ def render() -> None:
     profile = tempfile.mkdtemp(prefix="sheetpi-logo-chrome-")
     try:
         subprocess.run(
-            [CHROME, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={profile}",
+            [CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--mute-audio", "--hide-scrollbars", "--no-first-run", f"--user-data-dir={profile}",
              f"--window-size={W},{W}", "--default-background-color=00000000",
              f"--screenshot={PNG}", MASTER.as_uri()],
             check=True, capture_output=True, timeout=120,
@@ -87,7 +84,7 @@ def make_icons() -> None:
     """`pnpm tauri icon` 会连带生成 ios / android 目录（这个项目用不到），所以先生成到临时目录，再只拷原有的文件名"""
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="sheetpi-icons-"))
     try:
-        subprocess.run(["pnpm", "tauri", "icon", str(PNG), "-o", str(tmp)], check=True, cwd=ROOT, capture_output=True, timeout=120)
+        subprocess.run(["pnpm", "tauri", "icon", str(PNG), "-o", str(tmp)], check=True, cwd=ROOT, capture_output=True, timeout=180)
         copied = 0
         for f in sorted(ICONS.iterdir()):
             src = tmp / f.name
@@ -100,9 +97,10 @@ def make_icons() -> None:
 
 
 if __name__ == "__main__":
-    MASTER.write_text(svg(f"0 0 {W} {W}", W))
+    scale = TILE / W
+    MASTER.write_text(svg(f"0 0 {W} {W}", W, f"translate({INSET} {INSET}) scale({scale:.9f})"), encoding="utf-8")
     MARK.parent.mkdir(parents=True, exist_ok=True)
-    MARK.write_text(svg(f"{INSET} {INSET} {TILE} {TILE}", TILE))
+    MARK.write_text(svg(f"0 0 {TILE} {TILE}", TILE, f"scale({scale:.9f})"), encoding="utf-8")
     print("已写出", MASTER.relative_to(ROOT), MARK.relative_to(ROOT))
     args = sys.argv[1:]
     if "--render" in args or "--icons" in args:

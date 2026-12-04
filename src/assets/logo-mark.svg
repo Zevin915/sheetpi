@@ -1,25 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="824" height="824" viewBox="100 100 824 824">
+<svg xmlns="http://www.w3.org/2000/svg" width="824" height="824" viewBox="0 0 824 824" role="img" aria-label="SheetPi 标志">
+<g transform="scale(0.804687500)">
   <defs>
-    <linearGradient id="tile-fill" x1="0" y1="0" x2="0.3" y2="1">
+    <linearGradient id="tile" x1="0" y1="0" x2="0.2" y2="1">
       <stop offset="0" stop-color="#2CBD82"/>
-      <stop offset="1" stop-color="#0C8C5A"/>
+      <stop offset="1" stop-color="#0A7A52"/>
     </linearGradient>
-    <linearGradient id="tile-shine" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
-      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.04"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <clipPath id="tile-shape">
-      <rect x="100" y="100" width="824" height="824" rx="186"/>
-    </clipPath>
-    <filter id="x-shadow" x="-30%" y="-30%" width="160%" height="180%">
-      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#064D31" flood-opacity="0.3"/>
-    </filter>
+    <clipPath id="tile-clip"><rect width="1024" height="1024" rx="224"/></clipPath>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile-fill)"/>
-  <rect width="1024" height="1024" fill="url(#tile-shine)" clip-path="url(#tile-shape)"/>
-  <g filter="url(#x-shadow)">
-    <rect x="262" y="434" width="500" height="156" rx="78" fill="#BDEED5" transform="rotate(45 512 512)"/>
-    <rect x="262" y="434" width="500" height="156" rx="78" fill="#FFFFFF" transform="rotate(-45 512 512)"/>
+  <rect width="1024" height="1024" rx="224" fill="url(#tile)"/>
+  <g stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="10" fill="none" clip-path="url(#tile-clip)">
+    <path d="M256 0V1024M512 0V1024M768 0V1024M0 256H1024M0 512H1024M0 768H1024"/>
   </g>
+  <g fill="#FFFFFF"><rect x="208" y="280" width="196" height="128" rx="48"/><rect x="414" y="280" width="196" height="128" rx="48"/><rect x="620" y="280" width="196" height="128" rx="48"/><rect x="270" y="280" width="112" height="448" rx="52"/><rect x="644" y="280" width="112" height="448" rx="52"/></g>
+</g>
 </svg>

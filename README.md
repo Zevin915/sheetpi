@@ -15,6 +15,20 @@ bash scripts/install-app.sh               # 装进 /Applications（先装新、�
 
 `install-app.sh` 的三条规矩来自 2026-12-04 的一次事故：手敲时先 `mv` 旧的进废纸篓、再 `ditto` 新的，`ditto` 失败，而 `mv` 到 `~/.Trash` 的写入被沙箱吞了（回显成功但文件没落盘）——结果 `/Applications` 里没有了、构建产物也没了（靠仍在的二进制和 dist 重打了两分钟）。所以：先装新的再处理旧的；不直接 `mv` 到废纸篓，交给 Finder 并回读确认；每步核对文件在不在，不信任返回码。
 
+### 标志 / 图标（2026-12-04 起与官网同一套）
+
+应用图标和官网 `../sheetpi-site/assets/logo.svg` 是同一图形：**绿圆角方块 + 白色 π（三段横杠=表格单元格、两条腿）+ 极淡白格子线**（色值 `#2CBD82 → #0A7A52`）。之前的绿底白 X 已弃用。
+
+**唯一修改入口**：`scripts/make-logo.py` 里的 `art()`（以及顶部颜色/几何参数）。不要手改生成物。改完按顺序跑：
+
+```bash
+python3 scripts/make-logo.py --icons   # 写两个 SVG → 渲染 logo-1024.png → pnpm tauri icon 生成全套 16 个图标
+pnpm build                              # 更新 dist/ 里的 logo-mark（浏览器标签图标）
+CARGO_TARGET_DIR=src-tauri/target-release pnpm tauri build --bundles app && bash scripts/install-app.sh
+```
+
+生成物：`src-tauri/icons/logo.svg`（母版，1024 画布、824 方块居中）、`src/assets/logo-mark.svg`（方块占满画布，UI 用）、`src-tauri/icons/logo-1024.png`（渲染位图）、`src-tauri/icons/` 其余 16 个（`pnpm tauri icon` 出，macOS `icon.icns`、Windows `icon.ico`）。渲染用无头 Chrome，已加 `--no-sandbox`——不加会 SIGTRAP 崩溃（macOS 上偶发）。
+
 ## 改名说明（2026-12-03：SheetX → SheetPi）
 
 品牌改名。**用户看得见的名字全部改了**：窗口标题、Dock / 访达里的应用名（`SheetPi.app`）、徽标、语音面板、帮助中心、确认框、AI 自称、手册标题、`.dmg` 文件名。
@@ -147,8 +161,49 @@ pnpm tauri build
 |---|---|---|
 | 本地 dev | http://localhost:5188/ | 开发用 |
 | 内网静态站 | http://100.104.187.20:8747/site/3d585f/ | dl-link 托管 dist/，Tailscale 内网可达 |
+| 官网 | https://sheetpi.com/ | EdgeOne Makers 托管 `sheetpi-site/`，全球可用区（不含中国大陆） |
+| 官网 www | https://www.sheetpi.com/ | 同一个项目，CNAME `www.sheetpi.com.pages.dnsoe6.com` |
 
 重建内网站：`pnpm build` 即更新 dist。
+
+### 官网部署（sheetpi.com / EdgeOne Makers）
+
+**站点产物**：`../sheetpi-site/`（单文件 `index.html` + `assets/`，纯静态，10 个文件约 716 KB）。与应用 `dist/` 是两套东西：官网改 `sheetpi-site/`，别改 `dist/`。
+
+**首次部署**（`edgeone` CLI 已登录 Zevin，APPID 1305378578）：
+
+```bash
+cd ../sheetpi-site
+edgeone makers deploy . --name sheetpi -a overseas --json
+```
+
+- `--name sheetpi` 创建/更新同名项目；`-a overseas` 即加速区域「全球可用区（不含中国大陆）」，此区域绑自定义域名无需备案
+- 项目 ID `makers-6mtu6j1rogd5`，默认域名 `sheetpi-puhlcgjh.edgeone.dev`，控制台 `https://console.cloud.tencent.com/edgeone/pages/project/makers-6mtu6j1rogd5`
+- `.edgeone/project.json` 记录 Name / ProjectId；`edgeone pages` 是旧别名，用 `makers`
+- 默认域名 `*.edgeone.dev` 在大陆访问返回 401（带 token 也一样）→ 必须绑自定义域名
+
+**绑定自定义域名**：CLI 和 MCP 都没有绑域名的接口（`edgeone` 只有 deploy/dev/link/env…，MCP 只有 deploy_folder + account_info），必须浏览器开控制台点：
+
+1. 项目 →「域名管理」→「添加自定义域名」→ 填 `sheetpi.com`，加速区域保持「全球可用区（不含中国大陆）」
+2. 先做 DNS 归属权验证：DNSPod 加 TXT，主机 `edgeonereclaim`，记录值 `reclaim-jxhjudltzcnytih2g1htiy9wuxdcq1q0`；等传播（`dig +short TXT edgeonereclaim.sheetpi.com`）后点「验证」
+3. 通过后加 CNAME：主机 `@`，记录值 `sheetpi.com.pages.dnsoe4.com`（从 EdgeOne 页面「复制 CNAME」取）
+4. 开 HTTPS → 免费证书自动签发部署（CN `sheetpi.com`，RSA 2048，有效期至 2027-03-04，到期前 15 天自动续期）
+5. 子域 `www.sheetpi.com`：归属权验证记录的作用范围是「sheetpi.com 以及其子域名」，不用再加 TXT；域名状态变成「已生效」后再从「域名管理」复制 CNAME。DNSPod 加记录：主机 `www`，类型 CNAME，线路「默认」，记录值 `www.sheetpi.com.pages.dnsoe6.com`（**不是**根域的 `sheetpi.com.pages.dnsoe4.com`）。开 HTTPS → 免费证书自动签发（CN `www.sheetpi.com`，TrustAsia DV TLS RSA CA 2025，有效期至 2027-03-04）
+
+**日常更新**：改完 `../sheetpi-site/` 重跑上面那条 deploy 命令即可；域名与证书跟着项目走，不用重绑。
+
+**验收**：
+
+```bash
+curl -sS -I https://sheetpi.com          # 200
+dig +short CNAME sheetpi.com             # sheetpi.com.pages.dnsoe4.com
+curl -sS -I https://www.sheetpi.com      # 200
+dig +short CNAME www.sheetpi.com         # www.sheetpi.com.pages.dnsoe6.com
+```
+
+本机如走代理导致 `curl` 返回 502，加 `--noproxy '*'` 直连。
+
+当前状态：根域和 www 都已生效、HTTPS 已配置（2026-12-04 实测 `https://www.sheetpi.com` 返回 200）；HTTP 仍返回 200，未强制跳转 HTTPS。
 
 ## 下一步计划
 
