@@ -11,6 +11,8 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { HELP_ENTRIES } from "../src/help";
+import { setLangPref } from "../src/i18n";
 
 // 这些模块的 import 链会拉进 Univer 的 UI 包（需要浏览器的 Path2D 等），在 Node 里跑不起来。
 // 所以不执行产品代码，而是量**源码里含中文的非注释行**——这比执行后量更严：连源码里中文的书写方式都不能变。
@@ -66,6 +68,30 @@ for (const [file, base] of Object.entries(BASELINE)) {
     console.log(`        现在：${(lines[i] ?? "<无>").slice(0, 160)}`);
     CURRENT[file] = { lines_with_cjk: lines.length, cjk_chars: lines.join("\n").match(/[\u3400-\u9fff]/g)?.length ?? 0, sha256: sha };
     CURRENT_LINES[file] = lines;
+  }
+}
+
+// ---- help.ts 的运行时检查：中文模式下手册里的“帮助索引”必须与基线逐字一致 ----
+// 不能只看源码哈希：help.ts 的中文已经搬进语言包，源码里当然没有中文了。要看**拼出来的结果**。
+// 这段拼法与 src/aiManual.ts 里的一致。
+{
+  setLangPref("zh-CN");
+  const helpIndex = HELP_ENTRIES.map((e) => {
+    const detail = String(e.detail ?? "").replace(/\s+/g, " ").slice(0, 90);
+    return `- ${e.title}：${e.summary}${detail ? `（${detail}…）` : ""}`;
+  }).join("\n");
+  const basePath = resolve(ROOT, "audit-tools/.work/i18n/baseline_help_index.txt");
+  const base = readFileSync(basePath, "utf8");
+  const sha = createHash("sha256").update(helpIndex, "utf8").digest("hex").slice(0, 16);
+  const baseSha = createHash("sha256").update(base, "utf8").digest("hex").slice(0, 16);
+  check(sha === baseSha, `帮助索引（运行时拼出来的）：${helpIndex.split("\n").length} 行 sha ${sha}（基线 ${baseSha}）${sha === baseSha ? "" : " ← 中文模式下手册内容变了"}`);
+  if (sha !== baseSha) {
+    const a = helpIndex.split("\n"), b = base.split("\n");
+    let i = 0;
+    while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
+    console.log(`      第一处差异（第 ${i + 1} 行）：`);
+    console.log(`        基线：${(b[i] ?? "<无>").slice(0, 150)}`);
+    console.log(`        现在：${(a[i] ?? "<无>").slice(0, 150)}`);
   }
 }
 

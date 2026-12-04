@@ -326,7 +326,9 @@ function testKeyStoreSource() {
   assert(load.includes("await dropKeychainArchive()") && load.includes("const ck = await getCryptoKey();") && !load.includes("idbGet<CryptoKey>"), "Key 保存：读取时先丢掉旧的钥匙串版存档，再从同一个入口取密钥（探针曾抓到这里直接读了 CryptoKey 记录）");
   assert(ks.includes('const LS_KEY_LOCAL = "sheetpi.agent.key.v2"') && ks.includes('const SECRET_ID = "agent-key-secret"') && ks.includes("crypto.subtle.importKey(\"raw\", fromB64(b64)"), "Key 保存：桌面版的密钥是存在应用数据里的随机字节，用时才在内存里导入");
   assert(ks.includes("await idbDelete(KEY_ID);") && ks.includes("await idbDelete(SECRET_ID);") && ks.includes("localStorage.removeItem(LS_KEY_LOCAL)"), "Key 保存：清除时两种存档都删干净");
-  assert(src("../src/AiSettings.tsx").includes("不经过系统钥匙串") && src("../src/help.ts").includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
+  // 双语改造后，用户可见文字在语言包里（help.ts 里只剩键）：查中文语言包
+  const zhPack = src("../src/i18n/zh-CN.ts");
+  assert(src("../src/AiSettings.tsx").includes("不经过系统钥匙串") && zhPack.includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
 }
 
 testWebSearch();

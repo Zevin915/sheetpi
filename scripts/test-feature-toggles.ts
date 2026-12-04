@@ -145,7 +145,8 @@ assert(settings.includes("featureBlocksOf(g.items)") && settings.includes("setti
 assert(css.includes(".settings-family { grid-column: 1 / -1; }") && css.includes("border-left: 2px solid var(--border)"), "一族占满一行，细分开关左侧有竖线连着");
 
 // 帮助里说明「隐藏按钮不影响快捷键」
-assert(src("../src/help.ts").includes("对应快捷键"), "帮助条目说明快捷键不受开关影响");
+// 双语改造后这句话在中文语言包里（help.settings.detail）
+assert(src("../src/i18n/zh-CN.ts").includes("对应快捷键"), "帮助条目说明快捷键不受开关影响");
 
 /* ---------- 结果 ---------- */
 

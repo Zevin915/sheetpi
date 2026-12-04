@@ -109,7 +109,7 @@ export function onLangChange(fn: (lang: Lang) => void): () => void {
  * 取文案。key 由类型保证存在；万一运行时传了不存在的路径（动态拼接），原样返回 key，便于在界面上直接看出来。
  */
 export function t(key: MessageKey): string {
-  return lookup(PACKS[current] as Tree, key) ?? key;
+  return lookup(PACKS[current] as unknown as Tree, key) ?? key;
 }
 
 /** 取文案并替换 {name} 占位符。没给的占位符原样保留（便于发现漏传）。 */
@@ -118,9 +118,19 @@ export function tf(key: MessageKey, args: Record<string, string | number>): stri
   return s.replace(/\{(\w+)\}/g, (m, name: string) => (name in args ? String(args[name]) : m));
 }
 
+/** 取数组型文案（语言包里值是 string[] 的键）：帮助中心的搜索关键词、按钮匹配串 */
+export function tArr(key: MessageKey): string[] {
+  let node: unknown = PACKS[current] as unknown;
+  for (const seg of String(key).split(".")) {
+    if (node === null || typeof node !== "object") return [];
+    node = (node as Record<string, unknown>)[seg];
+  }
+  return Array.isArray(node) ? (node as string[]) : [];
+}
+
 /** 取某种语言下的文案（不看当前语言）：给“始终用某种语言输出”的场合，例如生成给模型的提示词 */
 export function tIn(lang: Lang, key: MessageKey): string {
-  return lookup(PACKS[lang] as Tree, key) ?? key;
+  return lookup(PACKS[lang] as unknown as Tree, key) ?? key;
 }
 
 function subscribe(cb: () => void): () => void {
