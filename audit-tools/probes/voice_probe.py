@@ -1528,6 +1528,45 @@ def _():
     """
 
 
+@probe("V9f_repeat_dedup")
+def _():
+    """V9f：重复指令去重（2026-12-03 第二批 V11）。同一句话 8 秒内用嘴说两遍：第一遍正常执行，第二遍不重复——
+    回“这一句刚才已经做过了”，模型只被调用一次。说“重做”才真的再来一次。键盘输入同样的句子不受影响（明确动作不拦）。
+    背景：去重第一版不分语音和键盘，把 V5 里键盘重发的“再删一次”也拦了，整套语音探针从 V5 起全挂——
+    所以这条探针连“键盘不拦”一起守。"""
+    return r"""
+    const out = {};
+    mark(); VC.quiet(); VC.asrQueue.length = 0; VC.chatScripts.length = 0;
+    let calls = 0;
+    setMock(async () => { calls++; return { choices: [{ message: { role: "assistant", content: "好的，已记录。" } }] }; });
+    await openVoice(); await sleep(1200);
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 25; i++) { await sleep(200); if (VC.gumLive > 0) break; }
+    const sayIt = async (phrase) => { const a0 = asrCalls().length; VC.asrQueue.push(phrase); await Promise.race([say(900), sleep(4000)]); await waitAsr(a0 + 1); await sleep(1500); };
+    const idle = async () => { for (let i = 0; i < 40; i++) { await sleep(200); if (dotIs("idle") || dotIs("speaking")) break; } await sleep(600); };
+    await sayIt("描述统计当前表"); await idle();
+    out.callsAfterFirst = calls;
+    await sayIt("描述统计当前表"); await sleep(1200);
+    out.callsAfterRepeat = calls;
+    out.repeatNote = /这一句刚才已经做过了/.test(document.querySelector(".voice-panel")?.textContent || "");
+    await sayIt("重做"); await idle();
+    out.callsAfterRedo = calls;
+    // 键盘输入同样的句子：明确动作，不该被拦
+    const c0 = calls;
+    await sendViaInput("描述统计当前表"); await idle();
+    out.callsAfterTyped = calls - c0;
+    toolBtn("实时对话")?.click(); await sleep(500);
+    delete window.__SHEETPI__.agentMock;
+    await closeVoice();
+    out.firstRan = out.callsAfterFirst >= 1;
+    out.repeatNotRerun = out.callsAfterRepeat === out.callsAfterFirst;
+    out.redoReruns = out.callsAfterRedo > out.callsAfterRepeat;
+    out.typedNotBlocked = out.callsAfterTyped >= 1;
+    delete out.callsAfterFirst; delete out.callsAfterRepeat; delete out.callsAfterRedo; delete out.callsAfterTyped;
+    return out;
+    """
+
+
 @probe("V9e_homophone_fix")
 def _():
     """V9e：语音近音纠正（2026-12-03 第二批 V2）。语音识别把字段名写成同音字（“账龄段”→“藏林段 / 降临段”），

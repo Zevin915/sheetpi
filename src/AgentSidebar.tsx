@@ -747,12 +747,13 @@ export function AgentSidebar(props: Props) {
       setVoiceText("");
       stopListener();
       setListening(false);
-      void send(text);
+      void send(text, undefined, true);
       return;
     }
     if (mode === "wake") {
       // 宽容匹配：识别偶尔会把唤醒词写错（同音字、叠字变一个字、多出语气词）
       const rest = matchWakeWord(text, (wakeWord || "呱呱").trim(), wakeVariantsRef.current);
+      // 唤醒词是一问一答：每句都带唤醒词，说两遍就是想做两遍，不去重
       if (rest) void send(rest);
       return;
     }
@@ -776,7 +777,7 @@ export function AgentSidebar(props: Props) {
       void sendRef.current(text);
       return;
     }
-    void send(text);
+    void send(text, undefined, true);
   }
 
   /** 等 AI 把手头的活收尾：点了「停止」之后，在写的那段立刻停，正在跑的工具跑完才停 */
@@ -1432,35 +1433,36 @@ export function AgentSidebar(props: Props) {
     return false;
   }
 
-  async function send(textOverride?: string, imagesOverride?: string[]) {
+  async function send(textOverride?: string, imagesOverride?: string[], viaVoice = false) {
     const text = (textOverride ?? input).trim();
     if (!text) return;
     // 等待确认/选项时 busy 仍为 true，必须先处理“确认/取消/序号/选项名”
     if (handleVoiceCommand(text)) return;
     if (busy || busyRef.current) return;
     if (!textOverride) setInput("");
-    // 重复指令去重（2026-12-03 V11）：同一句话短时间内说了两遍（语音识别重复 / 用户以为没听到），
-    // 不重复执行——上一条还在跑就忽略；刚跑完（8 秒内）就回一句“已经做过了，要再做一次请说‘重做’”
-    {
+    // 重复指令去重（2026-12-03 V11）：语音识别重复、或用户以为没听到而把同一句说了两遍。
+    // 只管实时 / 自动对话（viaVoice：handleHeard 的 realtime / auto 分支传入）；唤醒词是一问一答不去重；
+    // 键盘输入是明确动作，不拦——语音面板里的输入框也是键盘，别按 textOverride 判断
+    // （第一版按 textOverride 判断，把 V5 里键盘重发的句子也拦了，整套语音探针从 V5 起全挂）。
+    // 上一条还在跑 → 忽略；刚跑完（8 秒内）→ 回“这一句刚才已经做过了”，不重复建表建图
+    if (viaVoice) {
       const norm = (t: string) => t.replace(/[\s，。！？,.!?、]/g, "").toLowerCase();
       const key = norm(text);
       const now = Date.now();
       const last = lastSendRef.current;
-      if (key.length >= 2 && last && last.key === key) {
-        if (now - last.at < 8000 && (busyRef.current || now - last.at < 8000)) {
-          if (busyRef.current) return;   // 还在跑：静默忽略
-          if (!/^重做|再来一次|再执行/.test(text)) {
-            const dup = "这一句刚才已经做过了。要再做一次，说“重做”。";
-            setVoiceNote(dup);
-            window.setTimeout(() => setVoiceNote((v) => (v === dup ? "" : v)), 8000);
-            add({ id: nextId(), kind: "status", text: dup });
-            if (voiceMode) void speak("这一句刚才已经做过了。要再做一次，说重做。");
-            return;
-          }
-        }
+      const isRedo = /^(重做|再来一次|再执行|再跑)/.test(key);
+      if (!isRedo && key.length >= 2 && last && last.key === key && now - last.at < 8000) {
+        if (busyRef.current) return;   // 还在跑：静默忽略
+        const dup = "这一句刚才已经做过了。要再做一次，说“重做”。";
+        setVoiceNote(dup);
+        window.setTimeout(() => setVoiceNote((v) => (v === dup ? "" : v)), 8000);
+        add({ id: nextId(), kind: "status", text: dup });
+        if (voiceMode) void speak("这一句刚才已经做过了。要再做一次，说重做。");
+        return;
       }
-      if (key !== norm("重做") && !/^再来一次$/.test(text)) lastSendRef.current = { key, at: now };
+      lastSendRef.current = { key, at: now };
     }
+
     // 近音纠正的说明（correctHeard 记下的）：语音模式下念一句“我理解为…”，并作为一条提示显示在对话里
     const fixNote = heardFixRef.current; heardFixRef.current = null;
     if (fixNote) {
