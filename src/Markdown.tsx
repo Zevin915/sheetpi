@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useT } from "./i18n";
 
 /** 轻量 Markdown 渲染：标题/粗体/斜体/行内代码/代码块/列表/链接/表格/分隔线。
  *  不引入额外依赖；表格与代码块带复制按钮。 */
@@ -24,7 +25,8 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function CopyBtn({ text, label = "复制" }: { text: string; label?: string }) {
+export function CopyBtn({ text, label }: { text: string; label?: string }) {
+  const { t } = useT();
   const [done, setDone] = useState(false);
   return (
     <button
@@ -37,8 +39,8 @@ export function CopyBtn({ text, label = "复制" }: { text: string; label?: stri
           window.setTimeout(() => setDone(false), 1200);
         }
       }}
-      title="复制到剪贴板"
-    >{done ? "已复制" : label}</button>
+      title={t("md.copyToClipboard")}
+    >{done ? t("md.copied") : (label ?? t("md.copy"))}</button>
   );
 }
 
@@ -77,6 +79,7 @@ function isTableSeparator(line: string): boolean {
 }
 
 export function Markdown({ text }: { text: string }) {
+  useT();
   const lines = String(text ?? "").split("\n");
   const nodes: ReactNode[] = [];
   let i = 0;

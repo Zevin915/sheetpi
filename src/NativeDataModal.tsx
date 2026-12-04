@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { nativeOpen, nativePage, nativeXlsxQuery, type NativeInfo, type NativeQuery } from "./native";
+import { useT } from "./i18n";
 
 interface Props { path: string; onClose: () => void; }
 const PAGE = 100;
 
 export function NativeDataModal({ path, onClose }: Props) {
+  const { t, tf } = useT();
   const [info, setInfo] = useState<NativeInfo | null>(null);
   const [sheet, setSheet] = useState("");
   const [headers, setHeaders] = useState<(string | null)[]>([]);
@@ -73,7 +75,7 @@ export function NativeDataModal({ path, onClose }: Props) {
   }
 
   const fileName = path.split(/[\\/]/).pop() || path;
-  const columns = query ? query.columns : headers.map((h, i) => h ?? `列${i + 1}`);
+  const columns = query ? query.columns : headers.map((h, i) => h ?? tf("dq.colN", { n: i + 1 }));
   const displayRows = query ? query.rows : rows;
   const more = query ? query.has_more : hasMore;
 
@@ -85,7 +87,7 @@ export function NativeDataModal({ path, onClose }: Props) {
             <div className="native-title">原生大数据窗口 <span className="native-badge">Rust + DuckDB</span></div>
             <div className="native-sub">只读 · 原生解析一次缓存 · 分页窗口</div>
           </div>
-          <button className="settings-close" title="关闭" onClick={onClose}>×</button>
+          <button className="settings-close" title={t("nativeData.close")} onClick={onClose}>×</button>
         </div>
         {phase === "loading" && (
           <div className="dq-loading">
@@ -94,7 +96,7 @@ export function NativeDataModal({ path, onClose }: Props) {
               <div>正在原生解析 {fileName}…</div>
               <div className="native-sub" style={{ marginTop: 6 }}>
                 已用 {elapsedS.toFixed(1)} 秒
-                {elapsedS > 2 ? " · 大文件首次打开要解析整个文件，之后翻页和查询都很快" : ""}
+                {elapsedS > 2 ? t("nativeData.note") : ""}
               </div>
             </div>
           </div>
@@ -106,7 +108,7 @@ export function NativeDataModal({ path, onClose }: Props) {
               <select className="input" value={sheet} onChange={(e) => void switchSheet(e.target.value)}>
                 {info.sheets.map((s) => <option key={s.name} value={s.name}>{s.name}（{s.rows} 行 × {s.cols} 列）</option>)}
               </select>
-              <span className="native-meta">{query ? `SQL ${query.elapsed_ms}ms` : `原生 ${info.elapsed_ms}ms`}</span>
+              <span className="native-meta">{query ? `SQL ${query.elapsed_ms}ms` : tf("nativeData.nativeMs", { ms: info.elapsed_ms })}</span>
               <input className="input native-sql" value={sql} onChange={(e) => setSql(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void runQuery(0); } }}
                 placeholder="SELECT * FROM data  （只读）" />

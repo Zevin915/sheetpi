@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { DataStore, type DataQueryResult } from "./dataStore";
 import { LIMITS } from "./limits";
 import { applyCompletion, completeSql, type SqlCompletion } from "./sqlComplete";
+import { useT, tf } from "./i18n";
 
 export interface QuerySheet {
   id: string;
@@ -41,10 +42,12 @@ const INSERT_MAX_ROWS = 5000;
 const MAX_INDEX_ROWS = LIMITS.sqlIndexMaxRows;
 
 function displayHeaders(headers: any[]): string[] {
+  // 模块级函数：直接用 import 的 t（hook 只能在组件里用）
+
   return headers.map((h, i) => {
     const v = h && typeof h === "object" ? h.v : h;
     const s = v === null || v === undefined ? "" : String(v).trim();
-    return s || `列${i + 1}`;
+    return s || tf("dq.colN", { n: i + 1 });
   });
 }
 
@@ -62,6 +65,7 @@ function parseCell(text: string): { row: number; col: number } | null {
 }
 
 export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSheetName, sheets = [], getSheetPreview, onInsert }: Props) {
+  const { t, tf } = useT();
   const storeRef = useRef<DataStore | null>(null);
   const cancelledRef = useRef(false);
   const names = useRef(displayHeaders(headers)).current;
@@ -234,11 +238,11 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
   async function saveResult() {
     if (!onInsert) return;
     const cell = parseCell(saveCell);
-    if (saveMode === "cell" && !cell) { setSaveError("请输入有效单元格，如 A1"); return; }
+    if (saveMode === "cell" && !cell) { setSaveError(t("dq.badCell")); return; }
     setSaving(true); setSaveError("");
     try {
       const rows = saveAll ? await collectAllRows() : result.rows;
-      if (!rows.length) throw new Error("没有可保存的结果");
+      if (!rows.length) throw new Error(t("dq.noResultToSave"));
       const cols = result.columns.map(label);
       await onInsert(cols, rows, { mode: saveMode, cell: saveCell.trim().toUpperCase(), includeHeader });
       setSaveOpen(false);
@@ -261,7 +265,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
             <div className="dq-title">只读数据窗口 <span className="dq-badge">SQLite</span></div>
             <div className="dq-sub">查询在后台运行；左侧预览工作表，右侧运行 SQL 并保存结果。</div>
           </div>
-          <button className="settings-close" title="关闭" onClick={onClose}>×</button>
+          <button className="settings-close" title={t("dq.close")} onClick={onClose}>×</button>
         </div>
 
         {phase === "loading" && (
@@ -289,7 +293,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                 ))}
                 {!sheets.length && <div className="dq-side-empty">没有工作表</div>}
               </div>
-              <div className="dq-side-foot">SQL 数据源<br /><b>{sourceSheetName || "当前选区"}</b></div>
+              <div className="dq-side-foot">SQL 数据源<br /><b>{sourceSheetName || t("dq.currentSelection")}</b></div>
             </aside>
 
             <section className="dq-main">
@@ -297,8 +301,8 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                 <div className="dq-preview-head">
                   <span>预览 <b>{currentSheet?.name ?? "—"}</b></span>
                   <span className="dq-preview-meta">
-                    {preview ? `${preview.totalRows.toLocaleString()} 行 × ${preview.totalCols.toLocaleString()} 列` : ""}
-                    {previewLoading ? " · 读取中…" : ""}
+                    {preview ? tf("dq.size", { rows: preview.totalRows.toLocaleString(), cols: preview.totalCols.toLocaleString() }) : ""}
+                    {previewLoading ? t("dq.reading") : ""}
                   </span>
                 </div>
                 <div className="dq-preview-wrap">
@@ -326,7 +330,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                 <div className="dq-query-card">
                   <div className="dq-source-line">
                     <span>SQL 数据源</span>
-                    <b>{sourceSheetName || "当前选区"}</b>
+                    <b>{sourceSheetName || t("dq.currentSelection")}</b>
                     <em>{totalRows.toLocaleString()} 行 · 左侧预览不改变数据源</em>
                   </div>
                   <div className="dq-editor-wrap">
@@ -364,7 +368,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                             <button key={item.kind + item.label} className={"dq-suggest-item" + (i === suggestIndex ? " on" : "")}
                               onMouseEnter={() => setSuggestIndex(i)}
                               onClick={() => chooseSuggestion(item)}>
-                              <span className={"dq-suggest-kind " + item.kind}>{item.kind === "column" ? "字段" : item.kind === "function" ? "函数" : item.kind === "table" ? "表" : "关键字"}</span>
+                              <span className={"dq-suggest-kind " + item.kind}>{item.kind === "column" ? t("dq.label.field") : item.kind === "function" ? t("dq.label.function") : item.kind === "table" ? t("dq.label.table") : t("dq.label.keyword")}</span>
                               <span className="dq-suggest-label">{item.label}</span>
                               {item.detail && <span className="dq-suggest-detail">{item.detail}</span>}
                             </button>
@@ -376,7 +380,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                   <div className="dq-toolbar">
                     <span className="dq-kbd">⌘/Ctrl + Enter 运行 · ⌘/Ctrl + Space 联想</span>
                     <button className="primary dq-run" disabled={running}
-                      onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? "查询中…" : "运行"}</button>
+                      onClick={() => { if (storeRef.current) void run(storeRef.current, sql, 0); }}>{running ? t("dq.querying") : t("dq.run")}</button>
                   </div>
                 </div>
               )}
@@ -418,7 +422,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                     <span className="dq-save-label">位置</span>
                     <input className="input dq-cell-input" value={saveCell} disabled={saveMode === "newSheet"}
                       onChange={(e) => setSaveCell(e.target.value)} placeholder="A1" />
-                    <span className="dq-save-tip">{saveMode === "newSheet" ? "自动命名：查询 / 查询_1 / 查询_2…" : "从该单元格开始写入"}</span>
+                    <span className="dq-save-tip">{saveMode === "newSheet" ? t("dq.autoName") : t("dq.writeFromCell")}</span>
                   </div>
                   <div className="dq-save-row">
                     <label><input type="checkbox" checked={includeHeader} onChange={(e) => setIncludeHeader(e.target.checked)} /> 包含表头</label>
@@ -428,7 +432,7 @@ export function DataQueryModal({ headers, totalRows, getChunk, onClose, sourceSh
                   <div className="dq-save-foot">
                     <span className="dq-save-note">将自动加粗表头、深色底纹、冻结首行并调整列宽</span>
                     <button onClick={() => setSaveOpen(false)}>取消</button>
-                    <button className="primary" disabled={saving} onClick={() => void saveResult()}>{saving ? "保存中…" : "保存"}</button>
+                    <button className="primary" disabled={saving} onClick={() => void saveResult()}>{saving ? t("dq.saving") : t("dq.save")}</button>
                   </div>
                 </div>
               )}

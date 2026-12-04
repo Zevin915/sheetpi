@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { nativeSummary } from "./native";
+import { t, useT } from "./i18n";
 
 interface Props {
   headers: (string | null)[];
@@ -10,16 +11,18 @@ interface Props {
   onCreate: (title: string, table: (string | number | null)[][]) => void;
 }
 
+// 每次读时按当前语言取（模块级常量里的 t() 只会在加载时算一次）
 const AGG = [
-  { id: "sum", label: "求和" },
-  { id: "count", label: "计数" },
-  { id: "avg", label: "平均" },
-  { id: "max", label: "最大" },
-  { id: "min", label: "最小" },
+  { id: "sum", get label() { return t("nativeSummary.sum"); } },
+  { id: "count", get label() { return t("nativeSummary.count"); } },
+  { id: "avg", get label() { return t("nativeSummary.avg"); } },
+  { id: "max", get label() { return t("nativeSummary.max"); } },
+  { id: "min", get label() { return t("nativeSummary.min"); } },
 ];
 
 export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, onCreate }: Props) {
-  const names = headers.map((h, i) => h || `列${i + 1}`);
+  const { t, tf } = useT();
+  const names = headers.map((h, i) => h || tf("nativeSummary.colN", { n: i + 1 }));
   const [rowField, setRowField] = useState(0);
   const [selected, setSelected] = useState<number[]>([]);
   const [agg, setAgg] = useState<Record<number, string>>({});
@@ -27,12 +30,12 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
   const [error, setError] = useState("");
 
   async function build() {
-    if (!selected.length) { setError("至少选择一个值字段"); return; }
+    if (!selected.length) { setError(t("nativeSummary.needValue")); return; }
     setBusy(true); setError("");
     try {
       const r = await nativeSummary(path, sheet, [Number(rowField)], selected.map((field) => ({ field, agg: agg[field] ?? "sum" })));
       const table: (string | number | null)[][] = [];
-      table.push([names[rowField] ?? "行", ...selected.map((f) => names[f])]);
+      table.push([names[rowField] ?? t("nativeSummary.rows"), ...selected.map((f) => names[f])]);
       for (const row of r.rows) {
         table.push(row.map((v, i) => {
           if (v === null) return null;
@@ -43,7 +46,7 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
       }
       // 汇总总计行（仅对数值列求和；count 也相加）
       if (r.rows.length) {
-        const total: (string | number | null)[] = ["总计"];
+        const total: (string | number | null)[] = [t("nativeSummary.total")];
         for (let i = 1; i <= selected.length; i++) {
           let n = 0;
           for (const row of r.rows) n += Number(row[i] ?? 0) || 0;
@@ -51,7 +54,7 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
         }
         table.push(total);
       }
-      onCreate(`${sourceName.replace(/\.xlsx$/i, "")}_汇总.xlsx`, table);
+      onCreate(tf("nativeSummary.fileName", { name: sourceName.replace(/\.xlsx$/i, "") }), table);
     } catch (e: any) {
       setError(e?.message ?? String(e));
     } finally { setBusy(false); }
@@ -65,7 +68,7 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
             <div className="native-title">原生汇总 <span className="native-badge">DuckDB</span></div>
             <div className="native-sub">在完整 sheet 上计算，不依赖 Univer 视口；结果生成新的静态汇总表</div>
           </div>
-          <button className="settings-close" title="关闭" onClick={onClose}>×</button>
+          <button className="settings-close" title={t("nativeSummary.close")} onClick={onClose}>×</button>
         </div>
         <div className="ns-row">
           <label>行字段</label>
@@ -97,7 +100,7 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
         <div className="ns-foot">
           <span className="ns-hint">大文件在 Rust 侧计算；生成后是一个独立静态表，可另存为 xlsx。</span>
           <button onClick={onClose}>取消</button>
-          <button className="primary" disabled={busy} onClick={() => void build()}>{busy ? "计算中…" : "生成汇总"}</button>
+          <button className="primary" disabled={busy} onClick={() => void build()}>{busy ? t("nativeSummary.computing") : t("nativeSummary.generate")}</button>
         </div>
       </div>
     </div>

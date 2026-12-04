@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { useT } from "../i18n";
 
 export type FormulaConfirmModalCtx = {
   formulaConfirm: { original: string; corrected: string; warnings: string[]; apply: (value: string, writeValues: boolean) => void };
@@ -9,6 +10,7 @@ export type FormulaConfirmModalCtx = {
 };
 
 export function FormulaConfirmModal({ ctx }: { ctx: FormulaConfirmModalCtx }) {
+  const { t } = useT();
   const { formulaConfirm, formulaWriteValues, setFormulaConfirm, setFormulaWriteValues, showToast } = ctx;
   return (
         <div className="modal-mask" onClick={() => setFormulaConfirm(null)}>
@@ -18,7 +20,7 @@ export function FormulaConfirmModal({ ctx }: { ctx: FormulaConfirmModalCtx }) {
                 <div className="dq-title">公式修正确认</div>
                 <div className="dq-sub">检测到可自动修正的格式问题，确认后才会写入单元格。</div>
               </div>
-              <button className="settings-close" title="关闭" onClick={() => setFormulaConfirm(null)}>×</button>
+              <button className="settings-close" title={t("common.close")} onClick={() => setFormulaConfirm(null)}>×</button>
             </div>
             <div className="formula-fix-body">
               <div className="formula-fix-label">原公式</div>
@@ -45,7 +47,7 @@ export function FormulaConfirmModal({ ctx }: { ctx: FormulaConfirmModalCtx }) {
                 const corrected = formulaConfirm.corrected;
                 formulaConfirm.apply(corrected, formulaWriteValues);
                 setFormulaConfirm(null);
-                showToast("已应用修正公式");
+                showToast(t("formula.appliedFix"));
               }}>使用修正公式</button>
             </div>
           </div>

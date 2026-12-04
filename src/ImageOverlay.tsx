@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getAPI } from "./univer";
 import { getSheetZoom, getViewportScroll } from "./repaint";
+import { useT } from "./i18n";
 
 const HEADER_W = 50;
 const HEADER_H = 24;
@@ -49,6 +50,7 @@ function baseLayout(img: any, sheet: any) {
 }
 
 export function ImageOverlay({ images, version }: { images: any[]; version: number }) {
+  const { t } = useT();
   const layerRef = useRef<HTMLDivElement>(null);
   const [, setSwitch] = useState(0);
   // 工作表的缩放比例：图层整体按它缩放（以前不跟随缩放，缩放后图片的位置和大小就对不上格子）
@@ -106,7 +108,7 @@ export function ImageOverlay({ images, version }: { images: any[]; version: numb
   if (!sheet) return null;
   const sid = sheet.getSheetId?.();
   return (
-    <div className="image-layer" aria-label="工作表图片" style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
+    <div className="image-layer" aria-label={t("imgOverlay.sheetImages")} style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
       <div className="image-scroll" ref={layerRef}>
         {images.filter((im) => im.sheetId === sid).map((im, i) => {
           const l = baseLayout(im, sheet);

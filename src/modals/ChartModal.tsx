@@ -5,6 +5,7 @@ import { ChartPreview } from "../ChartPreview";
 import { CHART_PALETTES } from "../chartView";
 import type { ChartField } from "../appHelpers";
 import { ChartTypeGlyph, LegendPosGlyph } from "../ui/ChartTypeGlyph";
+import { useT } from "../i18n";
 
 export type ChartModalCtx = {
   chartAggregate: boolean;
@@ -106,29 +107,30 @@ export type ChartModalCtx = {
 };
 
 export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
+  const { t } = useT();
   const { chartAggregate, chartAxis2Decimals, chartAxis2Format, chartAxisDecimals, chartAxisFormat, chartAxisX, chartAxisY, chartAxisY2, chartBarDataLabels, chartBarLabelDecimals, chartBarLabelFormat, chartBarLabelPos, chartCategoryCol, chartComboSwap, chartDataLabelPos, chartDataLabels, chartFields, chartGrouping, chartHorizontal, chartKind, chartLabelDecimals, chartLabelFormat, chartLegend, chartLegendBorder, chartLineDataLabels, chartLineLabelDecimals, chartLineLabelFormat, chartLineLabelPos, chartLinkFormat, chartPalette, chartPreviewModel, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartShowAxisTitles, chartShowAxisX, chartShowAxisXTitle, chartShowAxisY, chartShowAxisY2, chartShowAxisY2Title, chartShowAxisYTitle, chartSubtitle, chartTab, chartTitle, chartValueCols, editingChartId, expandChartRange, insertChart, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setEditingChartId, setShowChart, showToast, toggleComboAxes } = ctx;
   return (
         <div className="modal-mask" onClick={() => { setShowChart(false); setEditingChartId(null); }}>
           <div className="modal chart-modal chart-modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">{editingChartId ? "编辑图表" : "插入图表"}</div>
+            <div className="modal-title">{editingChartId ? t("chartModal.edit") : t("chartModal.insert")}</div>
             <div className="modal-hint">先确认数据范围，再手动选择分类轴（单选）和数值系列（可多选）；右侧实时预览。首行文本自动作为系列名。</div>
             <div className="chart-config-layout">
               <div className="chart-config-left">
                 <input id="chart-title-input" className="input chart-title-input" value={chartTitle}
-                  onChange={(e) => setChartTitle(e.target.value)} placeholder="图表标题" />
+                  onChange={(e) => setChartTitle(e.target.value)} placeholder={t("chartModal.title")} />
                 <input className="input chart-title-input chart-subtitle-input" value={chartSubtitle}
-                  onChange={(e) => setChartSubtitle(e.target.value)} placeholder="副标题（可选，默认空白）" />
+                  onChange={(e) => setChartSubtitle(e.target.value)} placeholder={t("chartModal.subtitle")} />
 
                 <div className="chart-kind-grid compact">
                   {([
-                    ["bar", "柱状图", false],
-                    ["line", "折线图", false],
-                    ["pie", "饼图", false],
-                    ["doughnut", "圆环图", false],
-                    ["area", "面积图", false],
-                    ["heatmap", "热力图", false],
-                    ["bubble", "气泡图", false],
-                    ["combo", "组合图", false],
+                    ["bar", t("chartType.bar"), false],
+                    ["line", t("chartType.line"), false],
+                    ["pie", t("chartType.pie"), false],
+                    ["doughnut", t("chartType.doughnut"), false],
+                    ["area", t("chartType.area"), false],
+                    ["heatmap", t("chartType.heatmap"), false],
+                    ["bubble", t("chartType.bubble2"), false],
+                    ["combo", t("chartType.combo"), false],
                   ] as const).map(([k, label, h]) => (
                     <button key={label}
                       className={"chart-kind-btn" + (chartKind === k ? " on" : "")}
@@ -139,7 +141,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                         if (k === "combo") {
                           if (chartValueCols.length > 2) {
                             setChartValueCols(chartValueCols.slice(0, 2));
-                            showToast("组合图最多选择 2 个数值系列，已保留前两个");
+                            showToast(t("chartModal.comboMax2Kept"));
                           }
                           setChartComboSwap(false);
                         }
@@ -151,7 +153,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                   {chartKind === "bar" || chartKind === "line" || chartKind === "area" || chartKind === "combo" ? (
                     <>
                       <span className="chart-option-label">排列方式：</span>
-                      {([["clustered", "分组"], ["stacked", "堆积"], ["percentStacked", "百分比"]] as const).map(([g, label]) => (
+                      {([["clustered", t("chartModal.stackGroup")], ["stacked", t("chartModal.stackStacked")], ["percentStacked", t("chartModal.stackPercent")]] as const).map(([g, label]) => (
                         <button key={g} className={"seg-btn" + (chartGrouping === g ? " on" : "")}
                           onClick={() => setChartGrouping(g)}>{label}</button>
                       ))}
@@ -166,7 +168,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                 </div>
 
                 <div className="chart-tabs">
-                  {([["data", "数据"], ["labels", "标签"], ["axes", "坐标轴"], ["legend", "图例"]] as const).map(([k, label]) => (
+                  {([["data", t("chartTab.data")], ["labels", t("chartTab.labels")], ["axes", t("chartTab.axis")], ["legend", t("chartTab.legend")]] as const).map(([k, label]) => (
                     <button key={k} role="tab" aria-selected={chartTab === k}
                       className={"chart-tab" + (chartTab === k ? " on" : "")} onClick={() => setChartTab(k)}>{label}</button>
                   ))}
@@ -181,7 +183,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                         <input className="input" value={chartRangeText} onChange={(e) => setChartRangeText(e.target.value)}
                           onKeyDown={(e) => { if (e.key === "Enter") readChartFields(chartRangeText); }} placeholder="A1:C10" />
                         <button className="seg-btn" onClick={() => readChartFields(chartRangeText)}>读取</button>
-                        <button className="seg-btn" title="扩展为当前连续数据区（类似 Ctrl+A）" onClick={expandChartRange}>扩展</button>
+                        <button className="seg-btn" title={t("chartModal.expandToRange")} onClick={expandChartRange}>扩展</button>
                       </div>
                       <div className="chart-option-row">
                         <label className="chart-check inline">
@@ -216,7 +218,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                             title={f.name}
                             onClick={() => {
                               if (chartKind === "combo" && !chartValueCols.includes(i) && chartValueCols.length >= 2) {
-                                showToast("组合图最多选择 2 个数值系列");
+                                showToast(t("chartModal.comboMax2"));
                                 return;
                               }
                               if (!chartFields[i]?.numeric) setChartAggregate(true);
@@ -244,11 +246,11 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                           <div className="chart-combo-summary">
                             <div className="chart-combo-lines">
                               <span className="chart-combo-label">主轴：</span>
-                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? "系列1"}（柱状）</span>
+                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? t("chartModal.series1")}（柱状）</span>
                               <span className="chart-combo-label">次轴：</span>
-                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? "系列2"}（折线）</span>
+                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? t("chartModal.series2")}（折线）</span>
                             </div>
-                            <button className="chart-swap-btn" title="切换主次轴" aria-label="切换主次轴"
+                            <button className="chart-swap-btn" title={t("chartModal.swapAxis")} aria-label={t("chartModal.swapAxis")}
                               onClick={toggleComboAxes}>
                               <IconArrowsUpDown size={16} />
                             </button>
@@ -272,7 +274,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                           </label>
                           <div className="chart-compact-row">
                             <span className="chart-option-label">位置</span>
-                            {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                            {([["center", t("chartModal.center")], ["top", t("chartModal.top")]] as const).map(([k, label]) => (
                               <button key={k} className={"seg-btn" + (chartBarLabelPos === k ? " on" : "")} onClick={() => setChartBarLabelPos(k)}>{label}</button>
                             ))}
                           </div>
@@ -294,7 +296,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                           </label>
                           <div className="chart-compact-row">
                             <span className="chart-option-label">位置</span>
-                            {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                            {([["center", t("chartModal.center")], ["top", t("chartModal.top")]] as const).map(([k, label]) => (
                               <button key={k} className={"seg-btn" + (chartLineLabelPos === k ? " on" : "")} onClick={() => setChartLineLabelPos(k)}>{label}</button>
                             ))}
                           </div>
@@ -319,7 +321,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                     </label>
                     <div className="chart-compact-row">
                       <span className="chart-option-label">位置</span>
-                      {([["center", "居中"], ["top", "最上面"]] as const).map(([k, label]) => (
+                      {([["center", t("chartModal.center")], ["top", t("chartModal.top")]] as const).map(([k, label]) => (
                         <button key={k} className={"seg-btn" + (chartDataLabelPos === k ? " on" : "")} onClick={() => setChartDataLabelPos(k)}>{label}</button>
                       ))}
                     </div>
@@ -486,7 +488,7 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
             </div>
             <div className="modal-actions">
               <button onClick={() => { setShowChart(false); setEditingChartId(null); }}>取消</button>
-              <button className="primary" onClick={insertChart}>{editingChartId ? "保存图表" : "插入图表"}</button>
+              <button className="primary" onClick={insertChart}>{editingChartId ? "保存图表" : t("chartModal.insert")}</button>
             </div>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 /** 参数化动画浮层：AI 只生成参数，宿主用 canvas 渲染（不执行任意代码）。 */
 export type AnimKind = "sine" | "ellipse" | "orbit";
 
@@ -19,7 +20,7 @@ export function createAnim(
 ): AnimSpec {
   return {
     id: `anim-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    title: title || "动画",
+    title: title || t("animations.title"),
     kind: ["sine", "ellipse", "orbit"].includes(kind) ? kind : "sine",
     params: params ?? {},
     anchor: {

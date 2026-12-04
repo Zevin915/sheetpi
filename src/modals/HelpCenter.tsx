@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { HELP_CATEGORIES, helpButton, helpVisual, type HelpEntry } from "../help";
 import { HelpVisual } from "../ui/HelpVisual";
 import { Icon } from "../ui/icons";
+import { useT } from "../i18n";
 
 export type HelpCenterCtx = {
   helpFiltered: HelpEntry[];
@@ -14,6 +15,7 @@ export type HelpCenterCtx = {
 };
 
 export function HelpCenter({ ctx }: { ctx: HelpCenterCtx }) {
+  const { t } = useT();
   const { helpFiltered, helpQuery, helpSelected, setHelpEntryId, setHelpMode, setHelpQuery, setShowHelp } = ctx;
   return (
         <div className="modal-mask" onClick={() => setShowHelp(false)}>
@@ -23,12 +25,12 @@ export function HelpCenter({ ctx }: { ctx: HelpCenterCtx }) {
                 <div className="help-title"><span className="help-title-icon"><Icon name="hand" /></span>帮助中心</div>
                 <div className="help-sub">按索引浏览，或搜索功能名/关键词</div>
               </div>
-              <button className="settings-close" title="关闭" onClick={() => setShowHelp(false)}>×</button>
+              <button className="settings-close" title={t("helpCenter.close")} onClick={() => setShowHelp(false)}>×</button>
             </div>
             <div className="help-search">
               <input className="input" autoFocus value={helpQuery}
                 onChange={(e) => { setHelpQuery(e.target.value); }}
-                placeholder="搜索：汇总、图表、保存、快捷键…" />
+                placeholder={t("helpCenter.searchPlaceholder")} />
               <span>{helpFiltered.length} 条</span>
             </div>
             <div className="help-body">

@@ -4,6 +4,7 @@ import { AGENT_SYSTEM_PROMPT } from "./agent";
 import { buildAiManual } from "./aiManual";
 import { FORMULA_NAMES } from "./formulaList";
 import { isTauri } from "./files";
+import { useT } from "./i18n";
 
 interface Props {
   prefs: AiPrefs;
@@ -16,6 +17,7 @@ interface Props {
 
 /** 设置 · 智能页签：连接、模型、交互、上下文、系统提示词、隐私 */
 export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForgetKey }: Props) {
+  const { t } = useT();
   const [showKey, setShowKey] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
@@ -32,9 +34,9 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
       <div className="settings-group">
         <div className="settings-group-title">连接</div>
         <div className="ai-conn-row">
-          <span className={"ai-conn" + (hasKey ? " on" : "")}>{hasKey ? "已连接" : "未连接"}</span>
+          <span className={"ai-conn" + (hasKey ? " on" : "")}>{hasKey ? t("aiSettings.connected") : t("aiSettings.disconnected")}</span>
           <span className="pref-note">
-            {hasKey ? "使用 DeepSeek API Key（加密保存在本机）" : "填入 API Key 后启用助手。DeepSeek 暂未开放第三方账号登录。"}
+            {hasKey ? t("aiSettings.useKey") : t("aiSettings.keyHint")}
           </span>
         </div>
         <div className="ai-key-row">
@@ -43,10 +45,10 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             className="input agent-key-input"
             value={apiKey}
             onChange={(e) => onApiKey(e.target.value)}
-            placeholder="DeepSeek API Key（sk-...）"
+            placeholder={t("aiSettings.keyPlaceholder")}
             autoComplete="off"
           />
-          <button className="ai-eye" onClick={() => setShowKey((v) => !v)}>{showKey ? "隐藏" : "显示"}</button>
+          <button className="ai-eye" onClick={() => setShowKey((v) => !v)}>{showKey ? t("aiSettings.hide") : t("aiSettings.show")}</button>
           <button className="ai-eye" onClick={onForgetKey} disabled={!hasKey}>清除</button>
         </div>
         <div className="pref-row">
@@ -54,7 +56,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             <input type="checkbox" checked={prefs.rememberKey} onChange={(e) => onChange({ rememberKey: e.target.checked })} />
             记住此设备（AES-GCM 加密保存）
           </label>
-          <span className="pref-note">关闭后只保存在当前页面内存；公共电脑请关闭。Key 不写日志、不进对话历史。{isTauri && " 桌面版：加密密钥和密文都保存在应用自己的数据里，不经过系统钥匙串；填一次就一直记住，直到点“清除”。"}</span>
+          <span className="pref-note">关闭后只保存在当前页面内存；公共电脑请关闭。Key 不写日志、不进对话历史。{isTauri && t("aiSettings.desktopKeyNote")}</span>
         </div>
       </div>
 
@@ -93,7 +95,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             ))}
             <input className="num-input" type="number" min={4} max={999} step={1} value={prefs.maxToolRounds}
               onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange({ maxToolRounds: Math.max(4, Math.min(999, Math.round(v))) }); }}
-              title="自定义 4–999" />
+              title={t("aiSettings.customRange")} />
           </div>
           <span className="pref-note">单次任务最多调用工具轮数（4–999，可自定义）；默认 30。</span>
         </div>
@@ -118,7 +120,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">语音识别敏感度</span>
           <div className="seg">
-            {([["high", "高"], ["standard", "标准"], ["low", "低"]] as const).map(([k, label]) => (
+            {([["high", t("aiSettings.sensitivity.high")], ["standard", t("aiSettings.sensitivity.standard")], ["low", t("aiSettings.sensitivity.low")]] as const).map(([k, label]) => (
               <button key={k} className={"seg-btn" + (prefs.voiceSensitivity === k ? " on" : "")}
                 onClick={() => onChange({ voiceSensitivity: k })}>{label}</button>
             ))}
@@ -128,7 +130,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">合成音色（DeepSeek TTS）</span>
           <div className="seg">
-            {([["stella", "海星（女声）"], ["tide", "暗潮（男声）"]] as const).map(([k, label]) => (
+            {([["stella", t("aiSettings.tts.stella")], ["tide", t("aiSettings.tts.tide")]] as const).map(([k, label]) => (
               <button key={k} className={"seg-btn" + (prefs.ttsVoice === k ? " on" : "")}
                 onClick={() => onChange({ ttsVoice: k })}>{label}</button>
             ))}
@@ -150,7 +152,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">权限模式</span>
           <div className="seg">
-            {([["ask", "问答"], ["approve", "审批"], ["auto", "自主"]] as const).map(([k, label]) => (
+            {([["ask", t("aiSettings.mode.ask")], ["approve", t("aiSettings.mode.approve")], ["auto", t("aiSettings.mode.auto")]] as const).map(([k, label]) => (
               <button key={k} className={"seg-btn" + (prefs.permissionMode === k ? " on" : "")}
                 onClick={() => onChange({ permissionMode: k })}>{label}</button>
             ))}
@@ -176,7 +178,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">语言</span>
           <div className="seg">
-            {([["auto", "跟随输入"], ["zh", "中文"], ["en", "English"]] as const).map(([k, label]) => (
+            {([["auto", t("aiSettings.lang.auto")], ["zh", t("aiSettings.lang.zh")], ["en", "English"]] as const).map(([k, label]) => (
               <button key={k} className={"seg-btn" + (prefs.language === k ? " on" : "")}
                 onClick={() => onChange({ language: k })}>{label}</button>
             ))}
@@ -189,7 +191,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">触发时机</span>
           <div className="seg">
-            {([["off", "关"], ["instant", "立即"], ["2s", "停留 2 秒"], ["5s", "停留 5 秒"]] as const).map(([k, label]) => (
+            {([["off", t("aiSettings.companion.off")], ["instant", t("aiSettings.companion.instant")], ["2s", t("aiSettings.companion.2s")], ["5s", t("aiSettings.companion.5s")]] as const).map(([k, label]) => (
               <button key={k} className={"seg-btn" + (prefs.companion.trigger === k ? " on" : "")}
                 onClick={() => onChange({ ...prefs, companion: { ...prefs.companion, trigger: k } })}>{label}</button>
             ))}
@@ -199,7 +201,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">对哪些对象生效</span>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, max-content)", justifyContent: "start", gap: "8px 32px" }}>
-            {([["chart", "图表"], ["image", "图片"], ["page", "页面"], ["range", "数据区域"], ["header", "表头"], ["button", "功能按钮"]] as const).map(([k, label]) => (
+            {([["chart", t("aiSettings.obj.chart")], ["image", t("aiSettings.obj.image")], ["page", t("aiSettings.obj.page")], ["range", t("aiSettings.obj.range")], ["header", t("aiSettings.obj.header")], ["button", t("aiSettings.obj.button")]] as const).map(([k, label]) => (
               <label key={k} className="pref-check">
                 <input type="checkbox" checked={prefs.companion.objects[k]}
                   onChange={(e) => onChange({ ...prefs, companion: { ...prefs.companion, objects: { ...prefs.companion.objects, [k]: e.target.checked } } })} />
@@ -223,7 +225,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="pref-row">
           <span className="pref-label">默认操作域</span>
           <div className="seg">
-            {([["selection", "当前选区"], ["focus", "焦点工作表"], ["sheet", "整表"]] as const).map(([k, label]) => (
+            {([["selection", t("aiSettings.selectionShort")], ["focus", t("aiSettings.focusSheetShort")], ["sheet", t("aiSettings.wholeSheetShort")]] as const).map(([k, label]) => (
               <button key={k} className={"seg-btn" + (prefs.contextScope === k ? " on" : "")}
                 onClick={() => onChange({ contextScope: k })}>{label}</button>
             ))}
@@ -248,7 +250,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <span className="pref-label">压缩保留条数</span>
           <input className="num-input" type="number" min={2} max={50} step={1} value={prefs.compactKeep}
             onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange({ compactKeep: Math.max(2, Math.min(50, Math.round(v))) }); }}
-            title="压缩后保留最近 2–50 条原文" />
+            title={t("aiSettings.customCompact")} />
           <span className="pref-note">压缩后保留最近 N 条原文，其余摘要；默认 10（约最近 5 轮问答）。</span>
         </div>
         <div className="pref-row">
@@ -286,7 +288,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             maxLength={500}
             value={prefs.customInstructions}
             onChange={(e) => onChange({ customInstructions: e.target.value })}
-            placeholder="例如：我是财务，金额统一用万元；回答控制在 3 行内；不要改动公式列。"
+            placeholder={t("aiSettings.customInstructionsPlaceholder")}
           />
           <span className="pref-note">
             {prefs.customInstructions.length}/500 · 改完下一轮生效；越短越省 token。安全规则（确认/不编造）不可覆盖。

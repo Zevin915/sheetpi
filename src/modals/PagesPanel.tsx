@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
+import { useT } from "../i18n";
 
 export type PagesPanelCtx = {
   activeKey: string;
@@ -15,6 +16,7 @@ export type PagesPanelCtx = {
 };
 
 export function PagesPanel({ ctx }: { ctx: PagesPanelCtx }) {
+  const { t, tf } = useT();
   const { activeKey, activePageId, markPagesEdited, openPage, pagesRef, pagesVersion, savePagesNow, setActivePageId, setPagesVersion, setShowPages } = ctx;
   return (
         <div className="page-list-overlay" onClick={() => setShowPages(false)}>
@@ -23,7 +25,7 @@ export function PagesPanel({ ctx }: { ctx: PagesPanelCtx }) {
               <span>我的页面</span>
               <div className="page-list-actions">
                 <button className="page-btn" onClick={() => {
-                  const pg = createPage("新页面", BLANK_PAGE_HTML);
+                  const pg = createPage(t("pages.new"), BLANK_PAGE_HTML);
                   pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
                   setPagesVersion((v) => v + 1);
                   markPagesEdited();
@@ -51,18 +53,18 @@ export function PagesPanel({ ctx }: { ctx: PagesPanelCtx }) {
                           <span className="page-card-time">{new Date(p.updatedAt).toLocaleDateString("zh-CN")}</span>
                         </div>
                         <div className="page-card-actions">
-                          <button className="page-card-btn" onClick={() => { openPage(p.id); setShowPages(false); }}>打开</button>
+                          <button className="page-card-btn" onClick={() => { openPage(p.id); setShowPages(false); }}>{t("pages.open")}</button>
                           <button className="page-card-btn" onClick={() => {
-                            const t = window.prompt("页面标题", p.title);
-                            if (!t || !t.trim()) return;
-                            p.title = t.trim().slice(0, 60);
+                            const name = window.prompt(t("pages.titlePlaceholder"), p.title);
+                            if (!name || !name.trim()) return;
+                            p.title = name.trim().slice(0, 60);
                             p.updatedAt = Date.now();
                             setPagesVersion((v) => v + 1);
                             markPagesEdited();
                             savePagesNow();
                           }}>改名</button>
                           <button className="page-card-btn danger" onClick={() => {
-                            if (!window.confirm(`删除页面「${p.title}」？`)) return;
+                            if (!window.confirm(tf("pages.deleteConfirm", { name: p.title }))) return;
                             pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
                             if (activePageId === p.id) setActivePageId(null);
                             setPagesVersion((v) => v + 1);
@@ -73,7 +75,7 @@ export function PagesPanel({ ctx }: { ctx: PagesPanelCtx }) {
                       </div>
                     ))}
                     <div className="page-card page-card-new" onClick={() => {
-                      const pg = createPage("新页面", BLANK_PAGE_HTML);
+                      const pg = createPage(t("pages.new"), BLANK_PAGE_HTML);
                       pagesRef.current[activeKey] = [...(pagesRef.current[activeKey] ?? []), pg];
                       setPagesVersion((v) => v + 1);
                       markPagesEdited();

@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 import { AGG_LABEL, type Agg } from "../summary";
+import { useT } from "../i18n";
 
 export type SummaryModalCtx = {
   fieldMenu: { anchor: HTMLElement; index: number; } | null;
@@ -17,6 +18,7 @@ export type SummaryModalCtx = {
 };
 
 export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
+  const { t, tf } = useT();
   const { fieldMenu, moveField, onBuildSummary, setFieldMenu, setShowSummary, setSumCfg, sumCfg, summaryColEstimate, summaryFieldsState, summaryFieldTypes, summaryHeaderLooksData, typeOverrides } = ctx;
   return (
         <div className="modal-mask" onClick={() => setShowSummary(false)}>
@@ -30,8 +32,8 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
             )}
             {summaryColEstimate > 20 && (
               <div className={"summary-count-warning" + (summaryColEstimate > 50 ? " danger" : "")}>
-                <strong>预计输出 {summaryColEstimate > 50 ? "超过 50" : summaryColEstimate} 列</strong>，列数较多，可能选错了列字段（例如把唯一编号、随机序列当成了分类字段）。
-                {summaryColEstimate > 50 ? " 超过 50 列会中止生成，请减少列字段。" : " 请确认是否继续。"}
+                <strong>预计输出 {summaryColEstimate > 50 ? t("sumModal.over50") : summaryColEstimate} 列</strong>，列数较多，可能选错了列字段（例如把唯一编号、随机序列当成了分类字段）。
+                {summaryColEstimate > 50 ? t("sumModal.over50Abort") : t("sumModal.confirmContinue")}
               </div>
             )}
             <div className="pivot-preview">
@@ -42,10 +44,10 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                   {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择</span>}
                   {sumCfg.colFields.map((i, idx) => (
                     <span key={i} className="assign-tag">
-                      {summaryFieldsState[i] || `第${i + 1}列`}
-                      <button className="tag-move" title="上移" onClick={() => moveField("col", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("col", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
+                      {summaryFieldsState[i] || tf("sumModal.colN", { n: i + 1 })}
+                      <button className="tag-move" title={t("sumModal.moveUp")} onClick={() => moveField("col", idx, -1)}>↑</button>
+                      <button className="tag-move" title={t("sumModal.moveDown")} onClick={() => moveField("col", idx, 1)}>↓</button>
+                      <button className="tag-x" title={t("sumModal.remove")}
                         onClick={() => setSumCfg((p) => ({ ...p, colFields: p.colFields.filter((x) => x !== i) }))}>×</button>
                     </span>
                   ))}
@@ -57,10 +59,10 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                   {sumCfg.rowFields.length === 0 && <span className="assign-empty">未选择</span>}
                   {sumCfg.rowFields.map((i, idx) => (
                     <span key={i} className="assign-tag">
-                      {summaryFieldsState[i] || `第${i + 1}列`}
-                      <button className="tag-move" title="上移" onClick={() => moveField("row", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("row", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
+                      {summaryFieldsState[i] || tf("sumModal.colN", { n: i + 1 })}
+                      <button className="tag-move" title={t("sumModal.moveUp")} onClick={() => moveField("row", idx, -1)}>↑</button>
+                      <button className="tag-move" title={t("sumModal.moveDown")} onClick={() => moveField("row", idx, 1)}>↓</button>
+                      <button className="tag-x" title={t("sumModal.remove")}
                         onClick={() => setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i) }))}>×</button>
                     </span>
                   ))}
@@ -72,11 +74,11 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                   {sumCfg.values.length === 0 && <span className="assign-empty">未选择</span>}
                   {sumCfg.values.map((v, idx) => (
                     <span key={v.field} className="assign-tag value-tag">
-                      {summaryFieldsState[v.field] || `第${v.field + 1}列`}
+                      {summaryFieldsState[v.field] || tf("sumModal.colN", { n: v.field + 1 })}
                       <span className="tag-agg">{AGG_LABEL[v.agg]}</span>
-                      <button className="tag-move" title="上移" onClick={() => moveField("value", idx, -1)}>↑</button>
-                      <button className="tag-move" title="下移" onClick={() => moveField("value", idx, 1)}>↓</button>
-                      <button className="tag-x" title="移除"
+                      <button className="tag-move" title={t("sumModal.moveUp")} onClick={() => moveField("value", idx, -1)}>↑</button>
+                      <button className="tag-move" title={t("sumModal.moveDown")} onClick={() => moveField("value", idx, 1)}>↓</button>
+                      <button className="tag-x" title={t("sumModal.remove")}
                         onClick={() => setSumCfg((p) => ({ ...p, values: p.values.filter((x) => x.field !== v.field) }))}>×</button>
                     </span>
                   ))}
@@ -97,17 +99,17 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                   const isNum = typeOverrides[i] ?? !!summaryFieldTypes[i];
                   const v = sumCfg.values.find((x) => x.field === i);
                   const badges = [
-                    sumCfg.rowFields.includes(i) ? "行" : "",
-                    sumCfg.colFields.includes(i) ? "列" : "",
-                    v ? `值·${AGG_LABEL[v.agg]}` : "",
+                    sumCfg.rowFields.includes(i) ? t("sumModal.rows") : "",
+                    sumCfg.colFields.includes(i) ? t("sumModal.cols") : "",
+                    v ? tf("sumModal.valueWith", { agg: AGG_LABEL[v.agg] }) : "",
                   ].filter(Boolean);
                   return (
                     <button key={i} data-field-index={i}
                       className={"field-chip-btn" + (isNum ? " num" : " txt") + (badges.length ? " used" : "")}
-                      title={h || `第${i + 1}列`}
+                      title={h || tf("sumModal.colN", { n: i + 1 })}
                       onMouseEnter={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}
                       onClick={(e) => setFieldMenu({ anchor: e.currentTarget, index: i })}>
-                      {h || `第${i + 1}列`}
+                      {h || tf("sumModal.colN", { n: i + 1 })}
                       {badges.length > 0 && <span className="chip-badges">{badges.join("·")}</span>}
                     </button>
                   );

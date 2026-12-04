@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { IconPlayerPlay, IconPlayerPause, IconTrash } from "@tabler/icons-react";
 import { getAPI } from "./univer";
 import type { AnimSpec } from "./animations";
+import { useT, t as tr } from "./i18n";
 
 const HEADER_W = 50;
 const HEADER_H = 24;
@@ -54,7 +55,7 @@ function drawEllipse(ctx: CanvasRenderingContext2D, w: number, h: number, t: num
   ctx.fillStyle = "#2563eb";
   ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = "#0f172a"; ctx.font = "12px sans-serif";
-  ctx.fillText("椭圆曲线", 10, h - 12);
+  ctx.fillText(tr("anim.ellipse"), 10, h - 12);
 }
 
 function drawOrbit(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, p: any) {
@@ -83,6 +84,7 @@ function drawOrbit(ctx: CanvasRenderingContext2D, w: number, h: number, t: numbe
 }
 
 function AnimBox({ spec, left, top, onDelete }: { spec: AnimSpec; left: number; top: number; onDelete: (id: string) => void }) {
+  const { t } = useT();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [playing, setPlaying] = useState(true);
   const playingRef = useRef(playing);
@@ -118,10 +120,10 @@ function AnimBox({ spec, left, top, onDelete }: { spec: AnimSpec; left: number; 
       <div className="anim-head">
         <span className="anim-title">{spec.title}</span>
         <div className="anim-actions">
-          <button className="anim-btn" title={playing ? "暂停" : "播放"} onClick={() => setPlaying((v) => !v)}>
+          <button className="anim-btn" title={playing ? t("anim.pause") : t("anim.play")} onClick={() => setPlaying((v) => !v)}>
             {playing ? <IconPlayerPause size={13} stroke={1.8} /> : <IconPlayerPlay size={13} stroke={1.8} />}
           </button>
-          <button className="anim-btn" title="删除动画" onClick={() => onDelete(spec.id)}>
+          <button className="anim-btn" title={t("anim.delete")} onClick={() => onDelete(spec.id)}>
             <IconTrash size={13} stroke={1.8} />
           </button>
         </div>
@@ -132,6 +134,7 @@ function AnimBox({ spec, left, top, onDelete }: { spec: AnimSpec; left: number; 
 }
 
 export function AnimationOverlay({ animations, version, onDelete }: { animations: AnimSpec[]; version: number; onDelete: (id: string) => void }) {
+  useT();                       // 订阅语言变化（本组件只通过子组件的 tr 渲染文字）
   let sheet: any = null;
   try { sheet = getAPI().getActiveWorkbook()?.getActiveSheet?.(); } catch { /* ignore */ }
   return (

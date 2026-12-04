@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { IconPlus, IconTrash, IconSparkles, IconCheck } from "@tabler/icons-react";
 import { deepseekComplete } from "./agent";
 import { deleteSkill, saveSkills, toggleSkill, upsertSkill, type Skill } from "./skillStore";
+import { useT } from "./i18n";
 
 interface Props {
   skills: Skill[];
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props) {
+  const { t, tf } = useT();
   const [activeId, setActiveId] = useState<string | null>(skills[0]?.id ?? null);
   const active = useMemo(() => skills.find((s) => s.id === activeId) ?? null, [skills, activeId]);
   const [draft, setDraft] = useState<{ name: string; summary: string; body: string } | null>(null);
@@ -36,7 +38,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
     reader.onload = () => {
       try {
         const arr = JSON.parse(String(reader.result));
-        if (!Array.isArray(arr)) throw new Error("格式不对");
+        if (!Array.isArray(arr)) throw new Error(t("skills.badFormat"));
         const now = Date.now();
         const next = [...skills];
         for (const s of arr) {
@@ -54,7 +56,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
         saveSkills(next);
         onChange(next);
       } catch (e: any) {
-        setSuggest(`导入失败：${e?.message ?? e}`);
+        setSuggest(tf("skills.importFailed", { msg: e?.message ?? e }));
       }
     };
     reader.readAsText(file);
@@ -92,7 +94,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
 
   function remove() {
     if (!active) return;
-    if (!window.confirm(`删除技能「${active.name}」？`)) return;
+    if (!window.confirm(tf("skills.deleteConfirm", { name: active.name }))) return;
     const next = deleteSkill(skills, active.id);
     saveSkills(next);
     onChange(next);
@@ -101,9 +103,9 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
   }
 
   async function optimize() {
-    if (!apiKey.trim()) { setSuggest("未连接：先到 设置 → 智能 填 API Key。"); return; }
+    if (!apiKey.trim()) { setSuggest(t("skills.noKey")); return; }
     const target = editing;
-    if (!target.name.trim() && !target.summary.trim() && !target.body.trim()) { setSuggest("先填写名称/简介/正文。"); return; }
+    if (!target.name.trim() && !target.summary.trim() && !target.body.trim()) { setSuggest(t("skills.fillRequired")); return; }
     setBusy(true);
     setSuggest("");
     try {
@@ -118,7 +120,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
       });
       setSuggest(text);
     } catch (e: any) {
-      setSuggest(`优化失败：${e?.message ?? e}`);
+      setSuggest(tf("skills.optimizeFailed", { msg: e?.message ?? e }));
     } finally {
       setBusy(false);
     }
@@ -143,7 +145,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
             {skills.length === 0 && <div className="skill-empty">还没有技能，点“新建”写一个。</div>}
             {skills.map((s) => (
               <div key={s.id} className={"skill-item" + (s.id === activeId ? " on" : "")} onClick={() => choose(s.id)}>
-                <button className={"skill-check" + (s.enabled ? " on" : "")} title={s.enabled ? "已启用" : "未启用"}
+                <button className={"skill-check" + (s.enabled ? " on" : "")} title={s.enabled ? t("skills.enabled") : t("skills.disabled")}
                   onClick={(e) => { e.stopPropagation(); const next = toggleSkill(skills, s.id); saveSkills(next); onChange(next); }}>
                   {s.enabled ? <IconCheck size={13} stroke={2} /> : null}
                 </button>
@@ -151,7 +153,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
                   <div className="skill-item-name">{s.name}</div>
                   <div className="skill-item-summary">{s.summary}</div>
                 </div>
-                <button className="skill-del" title="删除" onClick={(e) => { e.stopPropagation(); if (!window.confirm(`删除技能「${s.name}」？`)) return; const next = deleteSkill(skills, s.id); saveSkills(next); onChange(next); if (s.id === activeId) setActiveId(next[0]?.id ?? null); }}>
+                <button className="skill-del" title={t("skills.delete")} onClick={(e) => { e.stopPropagation(); if (!window.confirm(tf("skills.deleteConfirm", { name: s.name }))) return; const next = deleteSkill(skills, s.id); saveSkills(next); onChange(next); if (s.id === activeId) setActiveId(next[0]?.id ?? null); }}>
                   <IconTrash size={13} stroke={1.8} />
                 </button>
               </div>
@@ -160,12 +162,12 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
           <div className="skill-editor">
             <div className="skill-field">
               <label>名称</label>
-              <input value={editing.name} placeholder="如：表格体检"
+              <input value={editing.name} placeholder={t("skills.namePlaceholder")}
                 onChange={(e) => setDraft({ ...editing, name: e.target.value })} />
             </div>
             <div className="skill-field">
               <label>简要描述（会注入系统提示词，也用于技能列表）</label>
-              <textarea rows={2} value={editing.summary} placeholder="一句话说明这个技能做什么、什么时候用"
+              <textarea rows={2} value={editing.summary} placeholder={t("skills.summaryPlaceholder")}
                 onChange={(e) => setDraft({ ...editing, summary: e.target.value })} />
             </div>
             <div className="skill-field">
@@ -174,8 +176,8 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
                 onChange={(e) => setDraft({ ...editing, body: e.target.value })} />
             </div>
             <div className="skill-actions">
-              <button className="skill-btn primary" onClick={commit} disabled={!editing.name.trim()}>{draft ? "创建技能" : "保存"}</button>
-              <button className="skill-btn" onClick={() => void optimize()} disabled={busy}><IconSparkles size={13} stroke={1.8} /> {busy ? "分析中…" : "AI 建议"}</button>
+              <button className="skill-btn primary" onClick={commit} disabled={!editing.name.trim()}>{draft ? t("skills.create") : "保存"}</button>
+              <button className="skill-btn" onClick={() => void optimize()} disabled={busy}><IconSparkles size={13} stroke={1.8} /> {busy ? t("skills.analyzing") : t("skills.aiSuggest")}</button>
               {active && !draft && active.history?.length ? (
                 <button className="skill-btn" onClick={() => {
                   const prev = active.history![0];
@@ -186,7 +188,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
                 }}>回滚上一版</button>
               ) : null}
               {active && !draft && <button className="skill-btn danger" onClick={remove}><IconTrash size={13} stroke={1.8} /> 删除</button>}
-              <span className="skill-hint">{isNew ? "填写后创建" : active?.enabled ? "已启用：注入系统提示词" : "未启用"}</span>
+              <span className="skill-hint">{isNew ? t("skills.createAfterFill") : active?.enabled ? t("skills.enabledNote") : t("skills.disabled")}</span>
             </div>
             {suggest && <div className="skill-suggest"><div className="skill-suggest-head">AI 建议</div><pre>{suggest}</pre></div>}
           </div>

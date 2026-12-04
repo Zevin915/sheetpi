@@ -1,3 +1,4 @@
+import { t, tf } from "./i18n";
 import { getAPI } from "./univer";
 import { IUndoRedoService } from "@univerjs/presets";
 import { LIMITS } from "./limits";
@@ -8,8 +9,8 @@ export { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan 
 
 export function blankName(existing: string[] = []) {
   let n = 1;
-  while (existing.includes(`工作簿${n}.xlsx`)) n++;
-  return `工作簿${n}.xlsx`;
+  while (existing.includes(tf("sheet.defaultName", { n }))) n++;
+  return tf("sheet.defaultName", { n });
 }
 
 export type ChartField = { name: string; numeric: boolean };
@@ -19,13 +20,13 @@ const SHEET_NAME_MAX = 31;
 /** 工作表名校验：空名、超长、非法字符、重名都给中文提示（AI 与命令层共用） */
 export function validateSheetName(name: any, existing: string[], self?: string): string {
   const nm = String(name ?? "").trim();
-  if (!nm) throw new Error("工作表名不能为空");
-  if (nm.length > SHEET_NAME_MAX) throw new Error(`工作表名「${nm}」超过 ${SHEET_NAME_MAX} 个字符（当前 ${nm.length} 个）`);
+  if (!nm) throw new Error(t("err.sheetNameEmpty"));
+  if (nm.length > SHEET_NAME_MAX) throw new Error(tf("err.sheetNameTooLong", { name: nm, max: SHEET_NAME_MAX, len: nm.length }));
   const bad = Array.from(new Set(nm.match(/[\[\]:*?/\\]/g) ?? []));
-  if (bad.length) throw new Error(`工作表名不能包含这些字符：${bad.join(" ")}（Excel 不允许 [ ] : * ? / \\）`);
+  if (bad.length) throw new Error(tf("err.sheetNameBadChars", { chars: bad.join(" ") }));
   const norm = nm.toLowerCase();
   const dup = existing.find((x) => String(x).toLowerCase() === norm && String(x) !== String(self ?? ""));
-  if (dup) throw new Error(`工作表「${dup}」已存在`);
+  if (dup) throw new Error(tf("err.sheetExists", { name: dup }));
   return nm;
 }
 

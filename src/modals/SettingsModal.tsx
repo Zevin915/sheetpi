@@ -6,6 +6,7 @@ import { FEATURE_GROUPS, type FeatureDef } from "../appHelpers";
 import { featureBlocksOf } from "../featureToggles";
 import { type AiPrefs } from "../aiPrefs";
 import { HOVER_SPEEDS, ICON_SIZES, THEMES, type UiPrefs } from "../uiPrefs";
+import { useT } from "../i18n";
 
 export type SettingsModalCtx = {
   agentKey: string;
@@ -37,21 +38,22 @@ function FeatureCheckbox({ f, has, toggle }: { f: FeatureDef; has: (k: string) =
 
 export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
   const { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs } = ctx;
+  const { t, tf } = useT();
   return (
         <div className="modal-mask" onClick={() => setShowSettings(false)}>
           <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
             <div className="settings-head">
-              <span>设置</span>
-              <button className="settings-close" title="关闭" onClick={() => setShowSettings(false)}>×</button>
+              <span>{t("settings.title")}</span>
+              <button className="settings-close" title={t("settings.close")} onClick={() => setShowSettings(false)}>×</button>
             </div>
             <div className="settings-body">
               <nav className="settings-nav">
                 {([
-                  ["features", "功能显示"],
-                  ["appearance", "外观"],
-                  ["general", "通用"],
-                  ["ai", "智能"],
-                  ["shortcuts", "快捷键"],
+                  ["features", t("settings.tab.features")],
+                  ["appearance", t("settings.tab.appearance")],
+                  ["general", t("settings.tab.general")],
+                  ["ai", t("settings.tab.ai")],
+                  ["shortcuts", t("settings.tab.shortcuts")],
                 ] as const).map(([k, label]) => (
                   <button key={k} className={"settings-tab" + (settingsTab === k ? " on" : "")}
                     onClick={() => setSettingsTab(k)}>{label}</button>
@@ -155,9 +157,9 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                       <span className="pref-note">只记录操作类型、区域与耗时，不记录单元格内容、输入原文或 API Key；本机保留 7 天。</span>
                     </div>
                     <div className="pref-row">
-                      <span className="pref-label">日志</span>
-                      <button className="btn" onClick={() => { void downloadLogs().then((n) => showToast(`已导出 ${n} 条日志`)); }}>导出 JSON</button>
-                      <button className="btn" onClick={() => { void clearAllLogs().then(() => showToast("日志已清空")); }}>清空</button>
+                      <span className="pref-label">{t("settings.logs")}</span>
+                      <button className="btn" onClick={() => { void downloadLogs().then((n) => showToast(tf("settings.logExported", { n }))); }}>导出 JSON</button>
+                      <button className="btn" onClick={() => { void clearAllLogs().then(() => showToast(t("settings.logCleared"))); }}>清空</button>
                       <span className="pref-note">{getRingCount()} 条（本次会话）</span>
                     </div>
                     <div className="pref-row">

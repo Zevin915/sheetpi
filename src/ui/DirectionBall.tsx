@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { getAPI } from "../univer";
+import { useT } from "../i18n";
 
 /** 右下角悬浮方向球：小球点开变大球，鼠标距中心越远滚动越快，移出即停 */
 export function DirectionBall({ showEdge, showBall, hidden }: { showEdge: boolean; showBall: boolean; hidden?: boolean }) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const vec = useRef({ x: 0, y: 0 });
   const rafRef = useRef<number | undefined>(undefined);
@@ -94,16 +96,16 @@ export function DirectionBall({ showEdge, showBall, hidden }: { showEdge: boolea
     <>
       {showEdge && createPortal(
         <div className="edge-nav">
-          <button className="edge-nav-btn" title="跳到第一个工作表" onClick={() => jumpSheet(-1)}>
+          <button className="edge-nav-btn" title={t("nav.firstSheet")} onClick={() => jumpSheet(-1)}>
             <svg viewBox="0 0 24 24"><polyline points="14 5 6 12 14 19" /><polyline points="21 5 13 12 21 19" /></svg>
           </button>
-          <button className="edge-nav-btn" title="前一个工作表" onClick={() => stepSheet(-1)}>
+          <button className="edge-nav-btn" title={t("nav.prevSheet")} onClick={() => stepSheet(-1)}>
             <svg viewBox="0 0 24 24"><polyline points="15 5 7 12 15 19" /></svg>
           </button>
-          <button className="edge-nav-btn" title="后一个工作表" onClick={() => stepSheet(1)}>
+          <button className="edge-nav-btn" title={t("nav.nextSheet")} onClick={() => stepSheet(1)}>
             <svg viewBox="0 0 24 24"><polyline points="9 5 17 12 9 19" /></svg>
           </button>
-          <button className="edge-nav-btn" title="跳到最后一个工作表" onClick={() => jumpSheet(1)}>
+          <button className="edge-nav-btn" title={t("nav.lastSheet")} onClick={() => jumpSheet(1)}>
             <svg viewBox="0 0 24 24"><polyline points="3 5 11 12 3 19" /><polyline points="10 5 18 12 10 19" /></svg>
           </button>
         </div>,
@@ -111,17 +113,17 @@ export function DirectionBall({ showEdge, showBall, hidden }: { showEdge: boolea
       )}
       {showBall && !hidden && createPortal(
         open ? (
-          <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title="移动鼠标控制方向与速度，移出圆圈即停止">
+          <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title={t("nav.hint")}>
             <div className="nav-ball-center" />
             <div className="nav-ball-hint">移出圆圈停止</div>
           </div>
         ) : (
           <div className="nav-dock">
-            <button className="nav-tri up" title="跳到已用区域顶部" onClick={() => jumpEdge("up")}>▲</button>
-            <button className="nav-tri down" title="跳到已用区域底部" onClick={() => jumpEdge("down")}>▼</button>
-            <button className="nav-tri left" title="跳到已用区域最左" onClick={() => jumpEdge("left")}>◀</button>
-            <button className="nav-tri right" title="跳到已用区域最右" onClick={() => jumpEdge("right")}>▶</button>
-            <button className="nav-ball" title="方向舵：鼠标移入自动展开，控制快速滚动"
+            <button className="nav-tri up" title={t("nav.topOfData")} onClick={() => jumpEdge("up")}>▲</button>
+            <button className="nav-tri down" title={t("nav.bottomOfData")} onClick={() => jumpEdge("down")}>▼</button>
+            <button className="nav-tri left" title={t("nav.leftOfData")} onClick={() => jumpEdge("left")}>◀</button>
+            <button className="nav-tri right" title={t("nav.rightOfData")} onClick={() => jumpEdge("right")}>▶</button>
+            <button className="nav-ball" title={t("nav.title")}
               onMouseEnter={() => setOpen(true)}
               onClick={(e) => { e.stopPropagation(); setOpen(true); }}>◎</button>
           </div>

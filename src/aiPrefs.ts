@@ -1,3 +1,4 @@
+import { getLang } from "./i18n";
 /**
  * AI 偏好（账号、模型、交互、上下文、隐私）。
  *
@@ -107,7 +108,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   autoCompact: true,
   compactPercent: 65,
   summaryMaxChars: 3000,
-  wakeWord: "呱呱",
+  wakeWord: "",             // 空 = 按当前语言取默认（中文「呱呱」/ 英文 "Hey Pi"），见 defaultWakeWord()
   voiceName: "",
   voiceRate: 1,
   voicePitch: 1,
@@ -120,6 +121,11 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   __v: 5,
 };
 
+/** 当前语言的默认唤醒词：中文「呱呱」（两个叠字，中文 ASR 容易听准），英文 "Hey Pi"。 */
+export function defaultWakeWord(): string {
+  return getLang() === "en-US" ? "Hey Pi" : "呱呱";
+}
+
 export function loadAiPrefs(): AiPrefs {
   let prefs: AiPrefs = { ...DEFAULT_AI_PREFS };
   let stored: any = null;
@@ -127,6 +133,8 @@ export function loadAiPrefs(): AiPrefs {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) { stored = JSON.parse(raw); prefs = { ...prefs, ...stored }; }
   } catch { /* ignore */ }
+  // 没存过唤醒词（或存了空串）就用当前语言的默认值；老用户存过的值原样保留
+  if (!String(prefs.wakeWord ?? "").trim()) prefs.wakeWord = defaultWakeWord();
   // 联网搜索是后加的字段：旧存档里没有、或者存了非布尔的值，一律按关闭处理
   prefs.webSearch = prefs.webSearch === true;
   // AI 伴随是后加的字段：旧存档里没有，或者只有一部分，都按默认值补齐

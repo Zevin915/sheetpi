@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { useT } from "../i18n";
 
 export type SizeDialogCtx = {
   applySizeDialog: () => Promise<void>;
@@ -8,6 +9,7 @@ export type SizeDialogCtx = {
 };
 
 export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
+  const { t, tf } = useT();
   const { applySizeDialog, setSizeDlg, sizeDialogFor, sizeDlg } = ctx;
   return (
         <div className="modal-mask" onClick={() => setSizeDlg(null)}>
@@ -15,9 +17,9 @@ export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
             <div className="dq-head">
               <div>
                 <div className="dq-title">行高 / 列宽</div>
-                <div className="dq-sub">对选中的{sizeDlg.target === "row" ? "行" : "列"}批量设置 · 单位：像素</div>
+                <div className="dq-sub">对选中的{sizeDlg.target === "row" ? t("size.row") : t("size.col")}批量设置 · 单位：像素</div>
               </div>
-              <button className="settings-close" title="关闭" onClick={() => setSizeDlg(null)}>×</button>
+              <button className="settings-close" title={t("size.close")} onClick={() => setSizeDlg(null)}>×</button>
             </div>
             <div className="daily-size-body">
               <div className="daily-size-tabs" role="tablist">
@@ -27,7 +29,7 @@ export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
                   onClick={() => setSizeDlg(sizeDialogFor("col") ?? sizeDlg)}>列宽</button>
               </div>
               <label className="daily-size-row">
-                <span>{sizeDlg.target === "row" ? `行高（${sizeDlg.range}）` : `列宽（${sizeDlg.range}）`}</span>
+                <span>{sizeDlg.target === "row" ? tf("size.rowHeight", { cur: sizeDlg.range }) : tf("size.colWidth", { cur: sizeDlg.range })}</span>
                 <input type="number" className="input daily-size-input" autoFocus
                   min={sizeDlg.target === "row" ? 10 : 20} max={sizeDlg.target === "row" ? 400 : 800}
                   value={sizeDlg.value}
@@ -42,7 +44,7 @@ export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
                 />
                 <span className="daily-size-unit">像素</span>
               </label>
-              <div className="daily-size-note">范围：{sizeDlg.target === "row" ? "行高 10–400" : "列宽 20–800"}；确定后对选中的每一{sizeDlg.target === "row" ? "行" : "列"}生效，⌘Z 可撤销。</div>
+              <div className="daily-size-note">范围：{sizeDlg.target === "row" ? t("size.rowRange") : t("size.colRange")}；确定后对选中的每一{sizeDlg.target === "row" ? t("size.row") : t("size.col")}生效，⌘Z 可撤销。</div>
             </div>
             <div className="formula-fix-foot">
               <button onClick={() => setSizeDlg(null)}>取消</button>

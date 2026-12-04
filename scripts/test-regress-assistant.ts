@@ -328,7 +328,7 @@ function testKeyStoreSource() {
   assert(ks.includes("await idbDelete(KEY_ID);") && ks.includes("await idbDelete(SECRET_ID);") && ks.includes("localStorage.removeItem(LS_KEY_LOCAL)"), "Key 保存：清除时两种存档都删干净");
   // 双语改造后，用户可见文字在语言包里（help.ts 里只剩键）：查中文语言包
   const zhPack = src("../src/i18n/zh-CN.ts");
-  assert(src("../src/AiSettings.tsx").includes("不经过系统钥匙串") && zhPack.includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
+  assert(zhPack.includes("不经过系统钥匙串") && zhPack.includes("桌面版：加密密钥和密文都保存在应用自己的数据里"), "Key 保存：设置页和帮助里说明了桌面版的做法");
 }
 
 testWebSearch();

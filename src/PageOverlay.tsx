@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
 import type { PageDoc } from "./pages";
+import { useT, t as tt } from "./i18n";
 
 /**
  * 页面截图桥（页面内）：
@@ -56,6 +57,7 @@ Promise.all(jobs).then(function(){
 });})();<\/script>`;
 
 function withCaptureBridge(html: string): string {
+  useT();
   const raw = String(html || "");
   if (raw.includes("</head>")) return raw.replace("</head>", CAPTURE_BRIDGE + "</head>");
   return CAPTURE_BRIDGE + raw;
@@ -65,7 +67,7 @@ function withCaptureBridge(html: string): string {
  *  只接受来源为这个页面 iframe 的回复；整个过程 10 秒超时，隐藏 iframe 无论成败都会移除。 */
 export async function capturePageToPng(frame: HTMLIFrameElement): Promise<string> {
   const win = frame.contentWindow;
-  if (!win) throw new Error("当前没有打开的页面");
+  if (!win) throw new Error(tt("overlay.noPage"));
   const cleanups: Array<() => void> = [];
   let holder: HTMLIFrameElement | null = null;
   let timer: number | null = null;
@@ -83,7 +85,7 @@ export async function capturePageToPng(frame: HTMLIFrameElement): Promise<string
         if (e.source !== win) return;
         const d: any = e.data || {};
         if (d.type !== "sheetpi:capture-dom") return;
-        if (!d.ok || typeof d.html !== "string" || !d.html) reject(new Error(String(d.error || "页面导出失败")));
+        if (!d.ok || typeof d.html !== "string" || !d.html) reject(new Error(String(d.error || tt("overlay.exportFailed"))));
         else resolve(d);
       };
       const off = () => window.removeEventListener("message", onMsg);
@@ -114,15 +116,15 @@ export async function capturePageToPng(frame: HTMLIFrameElement): Promise<string
         err ? reject(err) : resolve();
       };
       box.onload = () => done();
-      box.onerror = () => done(new Error("页面内容加载失败"));
-      cleanups.push(() => done(new Error("页面截图已取消")));
+      box.onerror = () => done(new Error(tt("overlay.loadFailed")));
+      cleanups.push(() => done(new Error(tt("overlay.screenshotCancelled"))));
       (document.body || document.documentElement).appendChild(box);
     });
 
     // 等两帧让布局稳定（字体/图片的异步载入由 html2canvas 自己等待）
     await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
     const doc = box.contentDocument;
-    if (!doc?.body) throw new Error("页面内容为空");
+    if (!doc?.body) throw new Error(tt("overlay.emptyContent"));
     try { await (doc as any).fonts?.ready; } catch { /* ignore */ }
     const { default: html2canvas } = await import("html2canvas");
     const canvas = await html2canvas(doc.body, {
@@ -139,7 +141,7 @@ export async function capturePageToPng(frame: HTMLIFrameElement): Promise<string
   };
 
   const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new Error("页面截图超时（10 秒）")), 10000);
+    timer = window.setTimeout(() => reject(new Error(tt("overlay.screenshotTimeout"))), 10000);
   });
   try {
     return await Promise.race([run(), timeout]);
@@ -152,6 +154,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
   page: PageDoc; pages: PageDoc[]; onSwitch: (id: string | null) => void; onClose: () => void; onDelete: () => void;
   getSelection?: () => any; getRange?: (a1: string) => any; setRange?: (a1: string, values: any[][]) => any;
 }) {
+  const { t, tf } = useT();
   const frameRef = useRef<HTMLIFrameElement>(null);
 
   // 页面（iframe sandbox）通过 postMessage 请求表格数据，只读；只接受当前页面 iframe 的消息
@@ -172,9 +175,9 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
         const range = String(d.range ?? "");
         const values = Array.isArray(d.values) ? d.values : [];
         if (!range || !values.length) {
-          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: "参数为空" });
-        } else if (!window.confirm(`页面请求写入表格 ${range}（${values.length} 行）。允许吗？`)) {
-          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: "用户拒绝" });
+          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: t("overlay.emptyParam") });
+        } else if (!window.confirm(tf("overlay.writeRequest", { sheet: range, rows: values.length }))) {
+          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: t("overlay.userDeclined") });
         } else {
           const res = setRange?.(range, values);
           reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: !!res, res });
@@ -206,7 +209,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
       a.download = `${page.title || "页面"}.png`;
       a.click();
     } catch (e: any) {
-      window.alert(e?.message || "页面截图失败");
+      window.alert(e?.message || t("overlay.screenshotFailed"));
     }
   }
 
