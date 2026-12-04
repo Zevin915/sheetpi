@@ -1,4 +1,4 @@
-import { TASKS } from "./tasks";
+import { taskLabel } from "./tasks";
 import { correctByPinyin } from "./homophone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, matchVoiceOption, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
@@ -1685,7 +1685,7 @@ export function AgentSidebar(props: Props) {
                 // 多步任务才念（这一轮已经跑过至少一个工具）——用户不会觉得“怎么不说话了”
                 const taskId = String(args.task ?? "");
                 if (voiceMode && round > 0 || (voiceMode && toolCountRef.current > 0)) {
-                  const label = TASKS.find((t) => t.id === taskId)?.label ?? taskId;
+                  const label = taskLabel(taskId);
                   const say = `正在${label}。`;
                   setVoiceNote(say);
                   add({ id: nextId(), kind: "status", text: say });

@@ -1,3 +1,4 @@
+import { t as ti, tf } from "../i18n";
 import { normalizeNumberFormat, expandBorder, BORDER_TYPE, borderStyleNum } from "../features/formatHelpers";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
@@ -104,9 +105,9 @@ async function withScreenshotZoom(zoomArg: any): Promise<{ info: Record<string, 
   const shown = vr ? `${colLetter(vr.startColumn)}${vr.startRow + 1}:${colLetter(vr.endColumn)}${vr.endRow + 1}` : null;
   const info: Record<string, any> = { ratio: level, previous: prevZoom, shown };
   if (fitArea) {
-    info.fit = covers(vr) ? "已用区域完整在截图里" : `已缩到 ${level} 倍（应用支持的范围是 0.4–2.5），已用区域仍没全进来：只显示到 ${shown}。要看的部分不在里面的话，指定一个比例或先用 scroll-to 滚过去`;
+    info.fit = covers(vr) ? ti("tr.fitWholeUsed") : tf("tr.fitStillClipped", { level, shown: shown ?? "" });
   } else if (shown) {
-    info.note = `本次按 ${level} 倍截取，显示到的范围 ${shown}；截完已恢复用户原来的 ${prevZoom} 倍`;
+    info.note = tf("tr.captureNote", { level, shown, prev: prevZoom });
   }
   return {
     info,
@@ -127,10 +128,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   const { activeKey, activeKeyRef, activePageId, agentUndoRef, aiPrefs, closeDoc, cmdCtxRef, cmdFxRef, companionCtlRef, describeSelection, dirtyRef, doSave, docsRef, extractDateColumn, markDuplicates, nameRef, onNewRef, pagesOnlyDirtyRef, pagesRef, setDirty, setStatus, switchDoc, updateUiPrefs } = ctx;
   const api = getAPI() as any;
   const wb = api.getActiveWorkbook?.();
-  if (!wb) throw new Error("没有打开的工作簿");
+  if (!wb) throw new Error(ti("tr.noWorkbook"));
   const sheetByName = (n?: string) => n ? wb.getSheetByName?.(n) : wb.getActiveSheet?.();
   const raw = (c: any) => c && typeof c === "object" ? (c.v ?? null) : (c ?? null);
-  const mark = () => { pagesOnlyDirtyRef.current.delete(activeKeyRef.current); dirtyRef.current = true; setDirty(true); setStatus("未保存"); };
+  const mark = () => { pagesOnlyDirtyRef.current.delete(activeKeyRef.current); dirtyRef.current = true; setDirty(true); setStatus(ti("common.unsaved")); };
   const cctx = () => cmdCtxRef.current as CommandCtx;
   // 整列/整行写法（C:C、A:B、3:5）先展开到已用区域内，再交给区域解析。
   // 例外：行高 / 列宽自己按写法判断该改行还是该改列（17:17 是行、A:AN 是列），要先看到原始写法
@@ -212,43 +213,43 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     }
     if (action === "delete") {
       const hit = resolveSheet(getMeta(), String(args.name ?? ""));
-      if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
-      if ((wb.getSheets?.() ?? []).length <= 1) throw new Error("至少保留一个工作表");
+      if (!hit.value) throw new Error(tf("tr.sheetNotFoundN", { name: args.name }));
+      if ((wb.getSheets?.() ?? []).length <= 1) throw new Error(ti("tr.keepOneSheet"));
       const sh = wb.getSheetByName?.(hit.value.name);
-      if (!sh || typeof wb.deleteSheet !== "function") throw new Error("当前版本不支持删除工作表");
+      if (!sh || typeof wb.deleteSheet !== "function") throw new Error(ti("tr.noDeleteSheet"));
       wb.deleteSheet(sh); mark(); invalidateMeta();
       return { deleted: hit.value.name };
     }
     if (action === "rename") {
       const from = String(args.from ?? "").trim();
-      if (!from) throw new Error("需要 from 和 to");
+      if (!from) throw new Error(ti("tr.needFromTo"));
       const sh = wb.getSheetByName?.(from);
-      if (!sh) throw new Error(`找不到工作表「${from}」`);
+      if (!sh) throw new Error(tf("tr.sheetNotFoundN", { name: from }));
       const to = validateSheetName(args.to, sheetNames(), from);
       try { (sh as any).setSheetName?.(to); } catch { /* ignore */ }
       if (!wb.getSheetByName?.(to)) { try { (sh as any).setName?.(to); } catch { /* ignore */ } }
-      if (!wb.getSheetByName?.(to)) throw new Error("当前版本不支持重命名工作表");
+      if (!wb.getSheetByName?.(to)) throw new Error(ti("tr.noRenameSheet"));
       mark(); invalidateMeta();
       return { renamed: to, former: from };
     }
     if (action === "activate") {
       const hit = resolveSheet(getMeta(), String(args.name ?? ""));
-      if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+      if (!hit.value) throw new Error(tf("tr.sheetNotFoundN", { name: args.name }));
       const sh = wb.getSheetByName?.(hit.value.name);
-      if (!sh) throw new Error("工作表不存在");
+      if (!sh) throw new Error(ti("tr.sheetMissing"));
       wb.setActiveSheet?.(sh); invalidateMeta();
       return { active: hit.value.name };
     }
     if (action === "copy") {
       // 复制工作表（整表连同公式样式一起）：2026-12-03 第一批
       const hit = resolveSheet(getMeta(), String(args.name ?? ""));
-      if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+      if (!hit.value) throw new Error(tf("tr.sheetNotFoundN", { name: args.name }));
       const src = wb.getSheetByName?.(hit.value.name);
-      if (!src || typeof wb.duplicateSheet !== "function") throw new Error("当前版本不支持复制工作表");
+      if (!src || typeof wb.duplicateSheet !== "function") throw new Error(ti("tr.noCopySheet"));
       const names0 = sheetNames();
       const copy = wb.duplicateSheet(src);
       const created = copy ?? (wb.getSheets?.() ?? []).find((x: any) => !names0.includes(String(x.getSheetName?.() ?? ""))) ?? null;
-      if (!created) throw new Error("复制工作表失败");
+      if (!created) throw new Error(ti("tr.copySheetFailed"));
       const autoName = String(created.getSheetName?.() ?? "");
       const want = args.to != null ? String(args.to).trim() : "";
       if (want && want !== autoName) {
@@ -263,30 +264,30 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     if (action === "move") {
       // 移动工作表到某个位置：position 是 0 起的下标；或给 before/after 表名
       const hit = resolveSheet(getMeta(), String(args.name ?? ""));
-      if (!hit.value) throw new Error(`找不到工作表「${args.name}」`);
+      if (!hit.value) throw new Error(tf("tr.sheetNotFoundN", { name: args.name }));
       const sh = wb.getSheetByName?.(hit.value.name);
-      if (!sh || typeof wb.moveSheet !== "function") throw new Error("当前版本不支持移动工作表");
+      if (!sh || typeof wb.moveSheet !== "function") throw new Error(ti("tr.noMoveSheet"));
       const order = (wb.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? ""));
       let pos = Number.isFinite(Number(args.position)) ? Number(args.position) : NaN;
       if (!Number.isFinite(pos) && args.before) pos = order.indexOf(String(args.before));
       if (!Number.isFinite(pos) && args.after) pos = order.indexOf(String(args.after)) + 1;
       if (args.toFirst) pos = 0;
       if (args.toLast) pos = order.length - 1;
-      if (!Number.isFinite(pos) || pos < 0) throw new Error("需要 position（0 起）或 before/after 表名");
+      if (!Number.isFinite(pos) || pos < 0) throw new Error(ti("tr.needPosition"));
       wb.moveSheet(sh, Math.min(pos, order.length - 1)); mark(); invalidateMeta();
       return { moved: hit.value.name, position: Math.min(pos, order.length - 1), order: (wb.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? "")) };
     }
     if (action === "delete-many") {
       // 批量删除：names 数组；至少留一张可见表；删前把名单回给确认卡
       const names: string[] = Array.isArray(args.names) ? args.names.map((x: any) => String(x)) : [];
-      if (!names.length) throw new Error("需要 names 数组");
-      const resolved = names.map((n) => { const h = resolveSheet(getMeta(), n); if (!h.value) throw new Error(`找不到工作表「${n}」`); return h.value.name; });
+      if (!names.length) throw new Error(ti("tr.needNamesArray"));
+      const resolved = names.map((n) => { const h = resolveSheet(getMeta(), n); if (!h.value) throw new Error(tf("tr.sheetNotFoundN", { name: n })); return h.value.name; });
       const left = (wb.getSheets?.() ?? []).filter((x: any) => !resolved.includes(String(x.getSheetName?.() ?? "")));
-      if (!left.length) throw new Error("至少保留一个工作表");
+      if (!left.length) throw new Error(ti("tr.keepOneSheet"));
       const done: string[] = [];
       for (const n of resolved) {
         const sh = wb.getSheetByName?.(n);
-        if (!sh || typeof wb.deleteSheet !== "function") { if (!done.length) throw new Error("当前版本不支持删除工作表"); break; }
+        if (!sh || typeof wb.deleteSheet !== "function") { if (!done.length) throw new Error(ti("tr.noDeleteSheet")); break; }
         wb.deleteSheet(sh); done.push(n);
       }
       mark(); invalidateMeta();
@@ -295,26 +296,26 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     if (action === "hide" || action === "show") {
       const nm = String(args.name ?? "").trim();
       const sh = wb.getSheetByName?.(nm);
-      if (!sh) throw new Error(`找不到工作表「${nm}」`);
+      if (!sh) throw new Error(tf("tr.sheetNotFoundN", { name: nm }));
       await api.executeCommand("sheet.mutation.set-worksheet-hidden", {
         unitId: wb.getId?.(), subUnitId: sh.getSheetId?.(), hidden: action === "hide" ? 1 : 0,
       });
       mark(); invalidateMeta();
       return { [action]: nm };
     }
-    throw new Error(`暂不支持工作表操作：${action}`);
+    throw new Error(tf("tr.unsupportedSheetOp", { action: action }));
   }
   if (name === "workbook_op") {
     const action = String(args.action ?? "");
     if (action === "switch") {
       const target = String(args.name ?? "").trim();
-      if (!target) throw new Error("请提供工作簿名");
+      if (!target) throw new Error(ti("tr.needWorkbookName"));
       const norm = (x: string) => x.replace(/\.(xlsx|xls|csv)$/i, "").replace(/\s+/g, "").toLowerCase();
       const list = docsRef.current;
       const hit = list.find((d) => d.name === target)
         ?? list.find((d) => norm(d.name) === norm(target))
         ?? list.find((d) => norm(d.name).includes(norm(target)));
-      if (!hit) throw new Error(`没有打开的工作簿「${target}」，当前：${list.map((d) => d.name).join("、")}`);
+      if (!hit) throw new Error(tf("tr.workbookNotOpen", { name: target, list: list.map((d) => d.name).join(ti("common.listSeparator")) }));
       if (hit.key !== activeKeyRef.current) await switchDoc(hit.key);
       return { switched: hit.name };
     }
@@ -328,17 +329,17 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       await closeDoc(key);
       return { closed: nm };
     }
-    throw new Error(`暂不支持工作簿操作：${action}`);
+    throw new Error(tf("tr.unsupportedWorkbookOp", { action: action }));
   }
   if (name === "range_op") {
     const action = String(args.action ?? "");
     if (/^(insert|delete|hide|show)-(rows|cols)$/.test(action)) {
       const sh0 = sheetByName(args.sheet);
-      if (!sh0) throw new Error("工作表不存在");
+      if (!sh0) throw new Error(ti("tr.sheetMissing"));
       const isRows = action.includes("rows");
       const rg0 = args.range ? parseA1Range(String(args.range)) : null;
       const index = Number.isFinite(Number(args.index)) ? Math.max(0, Number(args.index)) : (rg0 ? (isRows ? rg0.row : rg0.col) : NaN);
-      if (!Number.isFinite(index)) throw new Error("需要 range（如 A5:C5 / A1:C10）或 index");
+      if (!Number.isFinite(index)) throw new Error(ti("tr.needRangeOrIndex"));
       const count = Math.max(1, Math.min(2000, Number(args.count ?? (rg0 ? (isRows ? rg0.rows : rg0.cols) : 1))));
       if (action === "insert-rows") sh0.insertRows?.(index, count);
       else if (action === "delete-rows") sh0.deleteRows?.(index, count);
@@ -354,19 +355,19 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { action, index, count, ...(undoable ? { undoable: true } : {}) };
     }
     if (action === "write") {
-      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
       const values = Array.isArray(args.values) ? args.values : [];
-      if (!values.length || !values[0]?.length) throw new Error("values 为空");
-      if (values.length * values[0].length > 20000) throw new Error("写入区域过大（最多 20000 格）");
+      if (!values.length || !values[0]?.length) throw new Error(ti("tr.valuesEmpty"));
+      if (values.length * values[0].length > 20000) throw new Error(ti("tr.writeRangeTooLarge"));
       // 左上角：给了 range（A1 写法，如 A10）就用它；否则用 startRow / startCol（从 0 开始：0 = 第 1 行 / A 列）。
       // 数字起点模型常按 1 基理解，数据整体错位一行一列（真实模型实测：以为写 A1 实际写到 B2，
       // 之后的公式、图表全跟着错，花了一二十步才查出来）。所以把实际写入的区域回给它，让它当场就能发现
       const a1 = args.range ? parseA1Range(String(args.range)) : null;
-      if (args.range && !a1) throw new Error(`看不懂 range「${args.range}」：用 A1 写法指定左上角，如 A10、B3`);
+      if (args.range && !a1) throw new Error(tf("tr.badRangeTopLeft", { range: args.range }));
       const num = (v: any, fallback: number) => (v === undefined || v === null || v === "" ? fallback : Number(v));
       const startRow = a1 ? a1.row : Math.max(0, num(args.startRow, 0));
       const startCol = a1 ? a1.col : Math.max(0, num(args.startCol, 0));
-      if (!Number.isFinite(startRow) || !Number.isFinite(startCol)) throw new Error("startRow / startCol 要是数字（从 0 开始：0 = 第 1 行 / A 列），或者改用 range=A1 写法");
+      if (!Number.isFinite(startRow) || !Number.isFinite(startCol)) throw new Error(ti("tr.badStartRowCol"));
       sh.getRange(startRow, startCol, values.length, values[0].length).setValues(values);
       mark(); invalidateMeta();
       const written = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + values[0].length - 1)}${startRow + values.length}`;
@@ -381,14 +382,14 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { cleared: targetA1(t) };
     }
     if (action === "expand") {
-      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
       const dr = sh.getDataRange?.();
-      if (!dr) throw new Error("当前工作表没有数据");
+      if (!dr) throw new Error(ti("tr.noDataInSheet"));
       sh.setActiveRange?.(dr);
       const ir = dr.getRange?.();
       return { expanded: `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}` };
     }
-    throw new Error(`暂不支持区域操作：${action}（请用界面操作）`);
+    throw new Error(tf("tr.unsupportedRangeOp", { action: action }));
   }
   if (name === "format_op") {
     const action = String(args.action ?? "style");
@@ -399,10 +400,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     if (action === "paint") {
       const src = args.source ?? args.range;
       const tgt = args.target;
-      if (!src || !tgt) throw new Error("需要 source 和 target 区域");
+      if (!src || !tgt) throw new Error(ti("tr.needSourceTarget"));
       const srg = parseA1Range(String(src));
       const trg = parseA1Range(String(tgt));
-      if (!srg || !trg) throw new Error("区域格式应为 A1:C3");
+      if (!srg || !trg) throw new Error(ti("tr.rangeFormatA1C3"));
       const from = t.sheet.getRange(srg.row, srg.col, 1, 1);
       const cs = from.getCellStyle?.() ?? {};
       const hAlign = from.getHorizontalAlignment?.();
@@ -505,7 +506,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { ok: true, action, range: targetA1(t), undoable: !!before };
     } else if (action === "numfmt") {
       const pattern = String(args.numfmt ?? "");
-      if (!pattern) throw new Error("需要 numfmt，例如 #,##0.00");
+      if (!pattern) throw new Error(ti("tr.needNumfmt"));
       const values: any[] = [];
       for (let row = t.bounds.r1; row <= t.bounds.r2; row++) {
         for (let col = t.bounds.c1; col <= t.bounds.c2; col++) values.push({ row, col, pattern });
@@ -527,7 +528,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         unitId: wb.getId(), subUnitId: t.sheet.getSheetId(), ranges: [r.getRange()],
       });
     } else {
-      throw new Error(`暂不支持格式操作：${action}`);
+      throw new Error(tf("tr.unsupportedFormatOp", { action: action }));
     }
     mark(); invalidateMeta();
     return { ok: true, action, range: targetA1(t) };
@@ -550,9 +551,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       }
       if (args.remove) {
         const sh0 = sheetByName(args.sheet);
-        if (!sh0) throw new Error("工作表不存在");
+        if (!sh0) throw new Error(ti("tr.sheetMissing"));
         const r0 = sh0.getSelection?.()?.getActiveRange?.();
-        if (!r0) throw new Error("请先选中要删除重复行的区域");
+        if (!r0) throw new Error(ti("tr.selectRangeToDedup"));
         const ir0 = r0.getRange?.();
         const vals0 = r0.getValues?.() ?? [];
         const cols0 = ir0.endColumn - ir0.startColumn + 1;
@@ -576,7 +577,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         return { removed: dupRows.length, rows: vals0.length, undoable: dupRows.length > 0 && dupRows.length <= 1000 };
       }
       const res = runUndoGrouped(markDuplicates);
-      if (!res) throw new Error("标记重复失败：请先选中区域");
+      if (!res) throw new Error(ti("tr.dedupNeedsRange"));
       mark(); invalidateMeta();
       return res;
     }
@@ -584,7 +585,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const mode = args.mode === "ym" ? "ym" : "year";
       const pos = args.position === "end" ? "end" : "right";
       const sh = sheetByName(args.sheet);
-      if (!sh) throw new Error("工作表不存在");
+      if (!sh) throw new Error(ti("tr.sheetMissing"));
       let r0 = 0, c0 = 0, rows = 0;
       if (args.range) {
         const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
@@ -598,18 +599,18 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         r0 = 0; c0 = abs; rows = Math.max(1, last + 1);
       } else {
         const r = sh.getSelection?.()?.getActiveRange?.();
-        if (!r) throw new Error("需要 range 或 column，或先选中日期列");
+        if (!r) throw new Error(ti("tr.needRangeOrColumn"));
         r0 = Number(r.getRow?.() ?? 0); c0 = Number(r.getColumn?.() ?? 0); rows = Math.max(1, Number(r.getHeight?.() ?? 1));
       }
       sh.setActiveRange?.(sh.getRange(r0, c0, rows, 1));
       const res = extractDateColumn(mode, pos);
-      if (!res) throw new Error("日期提取失败：该列可能不是有效日期");
+      if (!res) throw new Error(ti("tr.dateExtractFailed"));
       mark(); invalidateMeta();
       return { ...res, mode, position: pos };
     }
     if (action === "find") {
       const q = String(args.query ?? "").trim();
-      if (!q) throw new Error("需要 query（要查找的内容）");
+      if (!q) throw new Error(ti("tr.needQuery"));
       const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
       const rows = Math.min(t.bounds.r2 - t.bounds.r1 + 1, 200);
       const cols = Math.min(t.bounds.c2 - t.bounds.c1 + 1, 100);
@@ -640,20 +641,20 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         t.sheet.setActiveRange?.(r);
       }
       const res = describeSelection();
-      if (!res) throw new Error("描述统计失败：请先选中包含表头的数据区");
+      if (!res) throw new Error(ti("tr.describeNeedsRange"));
       return { sheet: res.sheetName, columns: res.columns, range: res.range };
     }
     if (action === "text2num") {
       const { changed } = runUndoGrouped(() => cmdFxRef.current.textToNumbers());
       if (changed > 0) { mark(); invalidateMeta(); }
-      return { changed, message: changed > 0 ? `已转换 ${changed} 个` : "没有可转换的文本数字" };
+      return { changed, message: changed > 0 ? tf("tr.convertedN", { n: changed }) : ti("tr.nothingToConvert") };
     }
     if (action.startsWith("filter-")) {
       const sub = action.slice("filter-".length);
-      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
       const current = (() => { try { return sh.getFilter?.() ?? null; } catch { return null; } })();
       if (sub === "off") {
-        if (!current) return { filter: false, note: "当前没有筛选" };
+        if (!current) return { filter: false, note: ti("tr.noFilterNow") };
         current.remove?.(); mark();
         return { filter: false };
       }
@@ -664,14 +665,14 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         mark();
         return { filter: !!f, range: targetA1(t) };
       }
-      if (!current) throw new Error("当前工作表没有筛选，请先 filter-on");
+      if (!current) throw new Error(ti("tr.noFilterYet2"));
       if (sub === "clear") {
         current.removeFilterCriteria?.(); mark();
         return { cleared: true };
       }
       if (sub === "set") {
         const colRef = String(args.column ?? "").trim();
-        if (!colRef) throw new Error("需要 column");
+        if (!colRef) throw new Error(ti("tr.needColumn"));
         let meta = getMeta();
         const sid = String(sh.getSheetId?.() ?? "");
         const pick = (m: any) => m?.sheets?.find((x: any) => x.id === sid)
@@ -691,11 +692,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         const inRange = Number.isInteger(c1) ? matches.filter((c: any) => Number(c.index) >= c1 && Number(c.index) <= c2) : matches;
         let abs: number;
         if (/^[A-Z]{1,3}$/.test(colRef.toUpperCase()) || /^\d+$/.test(colRef)) abs = resolveColumnIndex(sm, colRef);
-        else if (!matches.length) throw new Error(`表头里没有叫「${colRef}」的列`);
-        else if (!inRange.length) throw new Error(`列「${colRef}」不在筛选范围内（筛选从 ${Number.isInteger(c1) ? colLetter(c1) : "?"} 列开始）。先用 filter-off，再对包含它的区域 filter-on`);
-        else if (inRange.length > 1) throw new Error(`筛选范围内有 ${inRange.length} 个叫「${colRef}」的列（${inRange.map((c: any) => letterOf(c)).join("、")}），请说列字母`);
+        else if (!matches.length) throw new Error(tf("tr.noSuchColumn", { col: colRef }));
+        else if (!inRange.length) throw new Error(tf("tr.colNotInFilter", { col: colRef, start: Number.isInteger(c1) ? colLetter(c1) : "?" }));
+        else if (inRange.length > 1) throw new Error(tf("tr.colAmbiguousInFilter", { n: inRange.length, col: colRef, list: inRange.map((c: any) => letterOf(c)).join(ti("common.listSeparator")) }));
         else abs = Number(inRange[0].index);
-        if (Number.isInteger(c1) && (abs < c1 || abs > c2)) throw new Error(`列「${colRef}」(${colLetter(abs)}) 不在筛选范围内（${colLetter(c1)}–${colLetter(c2)}）。先用 filter-off，再对包含它的区域 filter-on`);
+        if (Number.isInteger(c1) && (abs < c1 || abs > c2)) throw new Error(tf("tr.colOutsideFilter", { col: colRef, letter: colLetter(abs), from: colLetter(c1), to: colLetter(c2) }));
         // setColumnFilterCriteria 的 colId 是工作表绝对列号（2026-12-04 实测：范围 D1:E5 传 3 生效、传相对偏移 0 无效）。
         // 一度改成相对偏移是错的，已改回。真正的问题是重名列：一张表两块数据都叫“城市”时，原来静默选第一个。
         const colId = abs;
@@ -720,11 +721,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         };
       }
     }
-    throw new Error(`暂不支持数据操作：${action}（请用界面操作）`);
+    throw new Error(tf("tr.unsupportedDataOp", { action: action }));
   }
   if (name === "summary_op") {
-    if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
-    if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
+    if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error(ti("tr.needRowField"));
+    if (!Array.isArray(args.values) || !args.values.length) throw new Error(ti("tr.needValueField"));
     const shSum = sheetByName(args.sheet);
     if (args.range && shSum) {
       const t0 = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
@@ -744,9 +745,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const hit = colsSum.find((c) => c.name && c.name === text)
         ?? colsSum.find((c) => c.name && c.name.replace(/\s+/g, "") === norm)
         ?? colsSum.find((c) => c.letter.toUpperCase() === text.toUpperCase());
-      if (!hit) throw new Error(`找不到字段「${text}」，可用：${colsSum.filter((c) => c.name).slice(0, 20).map((c) => c.name).join("、")}`);
+      if (!hit) throw new Error(tf("tr.fieldNotFoundList", { field: text, list: colsSum.filter((c) => c.name).slice(0, 20).map((c) => c.name).join(ti("common.listSeparator")) }));
       const rel = hit.index - baseCol;
-      if (rel < 0 || rel >= baseWidth) throw new Error(`字段「${text}」不在当前选区内，请先选中包含它的区域`);
+      if (rel < 0 || rel >= baseWidth) throw new Error(tf("tr.fieldNotInSelection", { field: text }));
       return rel;
     };
     const result = buildSummary({
@@ -764,7 +765,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     const action = String(args.action ?? "");
     const sh = sheetByName(args.sheet);
     if (action === "freeze") {
-      if (!sh) throw new Error("工作表不存在");
+      if (!sh) throw new Error(ti("tr.sheetMissing"));
       if (args.mode === "none") {
         sh.setFrozenRows?.(0); sh.setFrozenColumns?.(0);
       } else {
@@ -780,7 +781,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       };
     }
     if (action === "resize") {
-      if (!sh) throw new Error("工作表不存在");
+      if (!sh) throw new Error(ti("tr.sheetMissing"));
       const rangeText = String(args.range ?? "").trim();
       // 改行高还是改列宽：明说了按明说的，没说按 range 的写法判断（17:17 是行、A:AN 是列）。
       // 不再“没说就按列”：那会把整行写法 17:17 当成 A17:C17，结果改了列宽还回“成功”
@@ -788,8 +789,8 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       if (!target) {
         const got = rangeText.toLowerCase() === "all" ? "range=all"
           : rangeText ? `range=${rangeText}`
-          : (args.index !== undefined && args.index !== null && args.index !== "" ? `index=${args.index}` : "既没有 range 也没有 index");
-        throw new Error(`不确定要改行高还是列宽（收到 ${got}${args.target !== undefined ? `，target=${args.target}` : "，没传 target"}）：请加 target=row|col。行的写法：17:17、3:5；列的写法：A:AN、C:C`);
+          : (args.index !== undefined && args.index !== null && args.index !== "" ? `index=${args.index}` : ti("tr.noRangeNoIndex"));
+        throw new Error(tf("tr.resizeUnknownTarget", { got, target: args.target !== undefined ? tf("tr.resizeTargetGiven", { target: args.target }) : ti("tr.resizeNoTarget") }));
       }
       let from: number | null = null;
       let to: number | null = null;
@@ -808,9 +809,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         from = 0;
         to = target === "col" ? Math.max(0, Number(sh.getMaxColumns?.() ?? 26) - 1) : Math.max(0, Number(sh.getMaxRows?.() ?? 1000) - 1);
       }
-      if (from === null || to === null) throw new Error(`看不懂 range「${rangeText}」：行用 17:17（或 A17:C17），列用 A:AN（或 A1:AN50），全部用 all`);
+      if (from === null || to === null) throw new Error(tf("tr.badRangeResize", { range: rangeText }));
       const count = to - from + 1;
-      if (count > 2000) throw new Error("范围过大（最多 2000 行/列）");
+      if (count > 2000) throw new Error(ti("tr.rangeTooLarge"));
       let size = Number(args.size ?? 0);
       const t0 = performance.now();
       // 执行后各行的行高 / 各列的列宽（最多列前 12 个），回给模型当事实
@@ -850,7 +851,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         mark();
         return { target, from, to, count, auto: true, after: sample(), ms: Math.round(performance.now() - t0) };
       }
-      if (!Number.isFinite(size) || size <= 0) throw new Error("需要 size（像素）或 auto=true（auto=按内容自适应，行高列宽都能用）");
+      if (!Number.isFinite(size) || size <= 0) throw new Error(ti("tr.needSizeOrAuto"));
       // 列宽用批量接口；行高用命令层（facade 的 setRowHeights 对 < 默认行高会转成“自动行高”，设不进去）
       if (target === "col") {
         const w = Math.max(20, Math.min(800, size));
@@ -865,7 +866,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       }
       mark();
       const result: Record<string, any> = { target, from, to, count, size, after: sample(), ms: Math.round(performance.now() - t0) };
-      if (target === "row") result.note = "行高已固定为这个值；之后再写入更长的文字，行不会自动变高。写完用 task(layout-check) 核对有没有被裁的行；要按内容撑开用 auto=true";
+      if (target === "row") result.note = ti("tr.rowHeightFixedNote");
       return result;
     }
     if (action === "zoom") {
@@ -890,7 +891,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       mark();
       return { gridlines: on };
     }
-    throw new Error(`暂不支持视图操作：${action}（请用界面操作）`);
+    throw new Error(tf("tr.unsupportedViewOp", { action: action }));
   }
   if (name === "file_op") {
     const action = String(args.action ?? "");
@@ -906,11 +907,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       await closeDoc(key);
       return { closed: true };
     }
-    throw new Error(`暂不支持文件操作：${action}（打开/最近需文件选择器，请用界面）`);
+    throw new Error(tf("tr.unsupportedFileOp", { action: action }));
   }
   if (name === "capture_page") {
     const iframe = document.querySelector(".page-overlay iframe") as HTMLIFrameElement | null;
-    if (!iframe?.contentWindow) throw new Error("当前没有打开的页面");
+    if (!iframe?.contentWindow) throw new Error(ti("tr.noPageOpen"));
     // 页面在沙箱里不能自己截图：PageOverlay 先让页面把 DOM 序列化，再在宿主里用禁用脚本的隐藏同源 iframe 截图，
     // 并且只接受来源为这个页面 iframe 的消息回复。
     const raw = await capturePageToPng(iframe);
@@ -927,7 +928,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         off.getContext("2d")?.drawImage(im, 0, 0, w, h);
         resolve(off.toDataURL("image/jpeg", 0.8));
       };
-      im.onerror = () => reject(new Error("页面截图解码失败"));
+      im.onerror = () => reject(new Error(ti("tr.pageShotDecodeFailed")));
       im.src = raw;
     });
     const list = pagesRef.current[activeKey] ?? [];
@@ -937,9 +938,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   if (name === "read_page_image") {
     const list = pagesRef.current[activeKey] ?? [];
     const page = activePageId ? list.find((p) => p.id === activePageId) : null;
-    if (!page) throw new Error("当前没有打开的页面；先打开截图页面");
+    if (!page) throw new Error(ti("tr.noPageOpenFirst"));
     const m = page.html.match(/<img[^>]+src="(data:image\/[^"]+)"/i);
-    if (!m) throw new Error("页面里没有图片");
+    if (!m) throw new Error(ti("tr.noImageOnPage"));
     const src = m[1];
     const image = await new Promise<string>((resolve, reject) => {
       const im = new Image();
@@ -954,7 +955,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         off.getContext("2d")?.drawImage(im, 0, 0, w, h);
         resolve(off.toDataURL("image/jpeg", 0.8));
       };
-      im.onerror = () => reject(new Error("图片解码失败"));
+      im.onerror = () => reject(new Error(ti("tr.imageDecodeFailed")));
       im.src = src;
     });
     return { image, pageTitle: page.title, purpose: String(args.purpose ?? "").slice(0, 200) };
@@ -962,18 +963,18 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   if (name === "layout_check") {
     // 版面自检（只读）：range 省略看已用区域；整行 / 整列写法已被入口展开成 A1 区域
     const shLc = sheetByName(args.sheet);
-    if (!shLc) throw new Error("工作表不存在");
+    if (!shLc) throw new Error(ti("tr.sheetMissing"));
     const a1 = args.range ? parseA1Range(String(args.range)) : null;
-    if (args.range && !a1) throw new Error(`看不懂 range「${args.range}」：用 A1:C40、17:17 或 B:B`);
+    if (args.range && !a1) throw new Error(tf("tr.badRangeForms", { range: args.range }));
     return runLayoutCheck(shLc, a1 ? { row: a1.row, col: a1.col, rows: a1.rows, cols: a1.cols } : null);
   }
   if (name === "screenshot") {
     const wantId = String(args.id ?? "").trim();
     const target = wantId ? "chart" : String(args.target ?? "viewport");   // 给了 id 就只看这张图
     const container = document.getElementById("univer-container");
-    if (!container) throw new Error("没有可截图的内容");
+    if (!container) throw new Error(ti("tr.nothingToCapture"));
     if (wantId && !document.querySelector(`.chart-box[data-chart-id="${wantId.replace(/"/g, "")}"]`)) {
-      throw new Error(`当前页面上没有 id=${wantId} 的图表：它可能在别的工作表上，或者不存在。先用 task(chart-list) 看它在哪张表（sheet / onActiveSheet），切过去（switch-sheet）再截`);
+      throw new Error(tf("tr.noChartOnPage", { wantId: wantId }));
     }
     const visible = (r: DOMRect) => r.width > 2 && r.height > 2;
     // Univer 把网格、文字、选区分层画在多张透明画布上；必须按叠放顺序合成到白底，
@@ -991,7 +992,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const off = document.createElement("canvas");
       off.width = w; off.height = h;
       const g = off.getContext("2d");
-      if (!g) throw new Error("无法创建截图画布");
+      if (!g) throw new Error(ti("tr.noCanvas"));
       g.fillStyle = "#ffffff";
       g.fillRect(0, 0, w, h);
       g.setTransform(scale, 0, 0, scale, -region.left * scale, -region.top * scale);
@@ -1016,10 +1017,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         boxes = chartBoxes();
       }
       if (!boxes.length) {
-        if (wantId) throw new Error(`id=${wantId} 的图表在页面上，但当前尺寸为 0、截不到`);
+        if (wantId) throw new Error(tf("tr.chartZeroSize", { wantId: wantId }));
         actual = "viewport";
         // 回退到视口时提醒一句：视口截图里没有图，不等于图不存在（它可能在别的表上、或落在屏幕范围外）
-        note = "当前页面上没有可见的图表，已改截表格视口。图是否存在、在哪张表，以 chart-list 为准；刚建的图会自动切到所在表并滚动到位";
+        note = ti("tr.noVisibleChartNote");
       }
     }
     // 截图区域要在缩放之后算：图的大小和位置跟着比例变（先算区域再缩放，截到的还是缩放前的那一块）
@@ -1042,7 +1043,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     try {
       const shotBoxes = chartBoxes();
       if (actual === "chart" && !shotBoxes.length) actual = "viewport";   // 缩放后图框不可见：退回视口，别算出一个空区域
-      if (actual === "chart") note = note || "已截取图表（含表格背景）";
+      if (actual === "chart") note = note || ti("tr.chartCapturedNote");
       const region = regionOf(shotBoxes);
       const off = compose(region, shotBoxes);
       const image = off.toDataURL("image/jpeg", 0.72);
@@ -1061,8 +1062,8 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     }
     if (action === "evaluate") {
       const formula = String(args.formula ?? "").trim();
-      if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
-      const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+      if (!formula.startsWith("=")) throw new Error(ti("tr.formulaNeedsEquals"));
+      const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
       const unitId = String(wb.getId?.() ?? "");
       const sheetId = String(sh.getSheetId?.() ?? "");
       const used = (() => { try { return sh.getDataRange?.()?.getRange?.() ?? null; } catch { return null; } })();
@@ -1096,7 +1097,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
             }
           });
         } finally {
-          if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus("就绪"); }
+          if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus(ti("app.status.ready")); }
         }
       };
       // 首选不落单元格的批量求值：不写临时格，也就不占撤销步
@@ -1122,7 +1123,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     }
     if (action === "write") {
       const formula = String(args.formula ?? "").trim();
-      if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
+      if (!formula.startsWith("=")) throw new Error(ti("tr.formulaNeedsEquals"));
       const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
       const rows = t.bounds.r2 - t.bounds.r1 + 1;
       const cols = t.bounds.c2 - t.bounds.c1 + 1;
@@ -1135,7 +1136,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       mark(); invalidateMeta();
       return { written: rows * cols, formula, range: targetA1(t) };
     }
-    throw new Error(`暂不支持公式操作：${action}`);
+    throw new Error(tf("tr.unsupportedFormulaOp", { action: action }));
   }
   if (name === "get_context") {
     const sh = wb.getActiveSheet?.();
@@ -1167,8 +1168,8 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       // 鼠标最近停留（同环境块里的描述，不含给模型的提示句）；tellAi 关或没有停留记录时为 null
       focus: aiPrefs.companion.tellAi ? companionCtlRef.current.focusText?.() ?? null : null,
       note: hasFields
-        ? "当前表字段见 columns；rowFields/values.field 可直接用列名或字母，不用先数第几列；需要样本再用 read_range 读小范围。"
-        : "当前表没有可识别字段（空表或无表头）。列出 sheets 里有数据的表（fields>0），请用户指定要操作哪一张；不要自动切表，也不要手工建表搬运数据。",
+        ? ti("tr.fieldsHintOk")
+        : ti("tr.fieldsHintNone"),
     };
   }
   if (name === "describe_sheet") {
@@ -1177,7 +1178,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     const sm = wanted
       ? (resolveSheet(meta, wanted).value ?? null)
       : (meta?.sheets.find((x) => x.id === meta?.activeSheetId) ?? null);
-    if (!sm) throw new Error(wanted ? `找不到工作表「${wanted}」` : "没有活动工作表");
+    if (!sm) throw new Error(wanted ? tf("tr.sheetNotFoundWanted", { name: wanted }) : ti("tr.noActiveSheet"));
     return {
       sheet: sm.name,
       rows: sm.rows,
@@ -1188,13 +1189,13 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     };
   }
   if (name === "select_range") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     const r = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), Math.max(1, Number(args.rows ?? 1)), Math.max(1, Number(args.cols ?? 1)));
     sh.setActiveRange(r);
     return { selected: { row: r.getRow?.(), col: r.getColumn?.(), rows: r.getHeight?.(), cols: r.getWidth?.() } };
   }
   if (name === "read_range") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     let startRow = Math.max(0, Number(args.startRow ?? 0));
     let startCol = Math.max(0, Number(args.startCol ?? 0));
     let rows = Math.max(1, Math.min(5000, Number(args.rows ?? 1)));
@@ -1204,9 +1205,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     // range（A1 写法）直接给出要读的区域；整行 / 整列写法在入口已被展开到已用区域内
     const a1 = args.range ? parseA1Range(String(args.range)) : null;
     if (args.range) {
-      if (!a1) throw new Error(`看不懂 range「${args.range}」：用 A1 写法，如 E1:E5、A1:C13`);
+      if (!a1) throw new Error(tf("tr.badRangeA1", { range: args.range }));
       startRow = a1.row; startCol = a1.col; rows = a1.rows; cols = a1.cols;
-      if (rows * cols > 5000) throw new Error(`一次最多读 5000 格（${args.range} 有 ${rows * cols} 格）：缩小范围，或改用 task(describe) / task(sql-query) 做统计`);
+      if (rows * cols > 5000) throw new Error(tf("tr.readTooManyCells", { range: args.range, n: rows * cols }));
     }
     // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）。
     // 请求的区域不在选区里时，先把选区移过去再读（和 select_range 一样，用户看得到），
@@ -1218,7 +1219,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         && startRow + rows - 1 <= Number(cur.endRow) && startCol + cols - 1 <= Number(cur.endColumn);
       if (!inside) {
         try { sh.setActiveRange?.(sh.getRange(startRow, startCol, rows, cols)); } catch { /* 选不了就按原逻辑处理 */ }
-        note = `设置「允许读取整表」已关闭：读取前把选区移到了 ${args.range}`;
+        note = tf("tr.wholeSheetOffMoved", { range: args.range });
       }
     }
     // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）
@@ -1232,11 +1233,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         const irr = Math.min(startRow + rows - 1, r2), ic = Math.min(startCol + cols - 1, c2);
         const selText = irr >= il && ic >= it ? `${colLetter(il)}${il + 1}:${colLetter(ic)}${irr + 1}` : `${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}`;
         if (il > irr || it > ic) {
-          throw new Error(`设置「允许读取整表」已关闭，只能读取当前选区 ${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}；要读其它区域请先选中它，或在 设置→智能 里打开该开关`);
+          throw new Error(tf("tr.wholeSheetOffError", { range: `${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}` }));
         }
         const changed = il !== startRow || it !== startCol || irr !== startRow + rows - 1 || ic !== startCol + cols - 1;
         startRow = il; startCol = it; rows = irr - il + 1; cols = ic - it + 1;
-        if (changed) { clamped = true; note = `设置「允许读取整表」已关闭，读取范围限制在当前选区 ${selText}`; }
+        if (changed) { clamped = true; note = tf("tr.wholeSheetOffClamped", { sel: selText }); }
       }
     }
     const vals = sh.getRange(startRow, startCol, rows, cols).getValues?.() ?? [];
@@ -1256,9 +1257,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   }
   if (name === "evaluate_formula") {
     const formula = String(args.formula ?? "").trim();
-    if (!formula.startsWith("=")) throw new Error("公式必须以 = 开头");
+    if (!formula.startsWith("=")) throw new Error(ti("tr.formulaNeedsEquals"));
     const sh = sheetByName(args.sheet);
-    if (!sh) throw new Error("工作表不存在");
+    if (!sh) throw new Error(ti("tr.sheetMissing"));
     const lastRow = Number(sh.getLastRow?.() ?? 0);
     let r = Math.max(0, lastRow + 2);
     let c = 0;
@@ -1284,11 +1285,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { formula, sheet: sh.getSheetName?.(), cell: `${colLetter(c)}${r + 1}`, value, display };
     } finally {
       try { cell.setValues([[null]]); } catch { /* ignore */ }
-      if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus("就绪"); }
+      if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus(ti("app.status.ready")); }
     }
   }
   if (name === "freeze_op") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     if (args.mode === "none") {
       sh.setFrozenRows?.(0); sh.setFrozenColumns?.(0);
     } else {
@@ -1301,48 +1302,48 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     return {
       frozenRows: fr && typeof fr.endRow === "number" ? Math.max(0, fr.endRow + 1) : 0,
       frozenCols: fc && typeof fc.endColumn === "number" ? Math.max(0, fc.endColumn + 1) : 0,
-      note: "已读回实际冻结状态；frozenRows/frozenCols 为前 N 行/N 列",
+      note: ti("tr.freezeNote"),
     };
   }
   if (name === "switch_workbook") {
     const target = String(args.name ?? "").trim();
-    if (!target) throw new Error("请提供工作簿名");
+    if (!target) throw new Error(ti("tr.needWorkbookName"));
     const norm = (s: string) => s.replace(/\.(xlsx|xls|csv)$/i, "").replace(/\s+/g, "").toLowerCase();
     const list = docsRef.current;
     const hit = list.find((d) => d.name === target)
       ?? list.find((d) => norm(d.name) === norm(target))
       ?? list.find((d) => norm(d.name).includes(norm(target)));
-    if (!hit) throw new Error(`没有打开的工作簿「${target}」，当前：${list.map((d) => d.name).join("、")}`);
+    if (!hit) throw new Error(tf("tr.workbookNotOpen", { name: target, list: list.map((d) => d.name).join(ti("common.listSeparator")) }));
     if (hit.key !== activeKeyRef.current) await switchDoc(hit.key);
     return { switched: hit.name, active: nameRef.current };
   }
   if (name === "rename_sheet") {
     const from = String(args.from ?? "").trim();
-    if (!from) throw new Error("需要 from 和 to");
+    if (!from) throw new Error(ti("tr.needFromTo"));
     const sh = wb.getSheetByName?.(from);
-    if (!sh) throw new Error(`找不到工作表「${from}」，现有：${(wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()).join("、")}`);
+    if (!sh) throw new Error(tf("tr.sheetNotFoundWithList", { name: from, list: (wb.getSheets?.() ?? []).map((x: any) => x.getSheetName?.()).join(ti("common.listSeparator")) }));
     const to = validateSheetName(args.to, (wb.getSheets?.() ?? []).map((x: any) => String(x.getSheetName?.() ?? "")), from);
     try { (sh as any).setSheetName?.(to); } catch { /* ignore */ }
     if (!wb.getSheetByName?.(to)) {
       try { (sh as any).setName?.(to); } catch { /* ignore */ }
     }
-    if (!wb.getSheetByName?.(to)) throw new Error("当前版本不支持重命名工作表");
+    if (!wb.getSheetByName?.(to)) throw new Error(ti("tr.noRenameSheet"));
     mark(); invalidateMeta();
     return { renamed: to, former: from };
   }
   if (name === "run_command") {
     const id = String(args.id ?? "");
-    if (!id) throw new Error("需要命令 id");
+    if (!id) throw new Error(ti("tr.needCommandId"));
     const res = await executeCommand(id, args.params ?? {}, cmdCtxRef.current as CommandCtx, "ai");
-    if (!res.ok) throw new Error(res.message ?? `命令 ${id} 失败`);
+    if (!res.ok) throw new Error(res.message ?? tf("tr.commandFailed", { id }));
     return { ok: true, message: res.message, data: res.data };
   }
   if (name === "filter_op") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     const action = String(args.action ?? "on");
     const current = (() => { try { return sh.getFilter?.() ?? null; } catch { return null; } })();
     if (action === "off") {
-      if (!current) return { filter: false, note: "当前没有筛选" };
+      if (!current) return { filter: false, note: ti("tr.noFilterNow") };
       current.remove?.(); mark();
       return { filter: false };
     }
@@ -1353,14 +1354,14 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       mark();
       return { filter: !!f, range: targetA1(t) };
     }
-    if (!current) throw new Error("当前工作表没有筛选，请先 action=on");
+    if (!current) throw new Error(ti("tr.noFilterYet"));
     if (action === "clear") {
       current.removeFilterCriteria?.(); mark();
       return { cleared: true };
     }
     if (action === "set") {
       const colRef = String(args.column ?? "").trim();
-      if (!colRef) throw new Error("需要 column（列名或字母）");
+      if (!colRef) throw new Error(ti("tr.needColumnNameOrLetter"));
       const meta = getMeta();
       const sm = meta?.sheets.find((x) => x.name === sh.getSheetName?.()) ?? null;
       const abs = resolveColumnIndex(sm, colRef);
@@ -1384,11 +1385,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         filteredOut,
       };
     }
-    throw new Error(`未知筛选动作：${action}`);
+    throw new Error(tf("tr.unknownFilterAction", { action: action }));
   }
   if (name === "create_summary") {
-    if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error("至少需要一个行字段");
-    if (!Array.isArray(args.values) || !args.values.length) throw new Error("至少需要一个值字段");
+    if (!Array.isArray(args.rowFields) || !args.rowFields.length) throw new Error(ti("tr.needRowField"));
+    if (!Array.isArray(args.values) || !args.values.length) throw new Error(ti("tr.needValueField"));
     // 字段解析：列名/列字母 → 绝对列号 → 相对选区列号；数字兼容 0 基相对
     const shSum = sheetByName(args.sheet);
     if (args.range && shSum) {
@@ -1409,9 +1410,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const hit = colsSum.find((c) => c.name && c.name === text)
         ?? colsSum.find((c) => c.name && c.name.replace(/\s+/g, "") === norm)
         ?? colsSum.find((c) => c.letter.toUpperCase() === text.toUpperCase());
-      if (!hit) throw new Error(`找不到字段「${text}」，可用：${colsSum.filter((c) => c.name).slice(0, 20).map((c) => c.name).join("、")}`);
+      if (!hit) throw new Error(tf("tr.fieldNotFoundList", { field: text, list: colsSum.filter((c) => c.name).slice(0, 20).map((c) => c.name).join(ti("common.listSeparator")) }));
       const rel = hit.index - baseCol;
-      if (rel < 0 || rel >= baseWidth) throw new Error(`字段「${text}」不在当前选区内，请先选中包含它的区域`);
+      if (rel < 0 || rel >= baseWidth) throw new Error(tf("tr.fieldNotInSelection", { field: text }));
       return rel;
     };
     const result = buildSummary({
@@ -1426,16 +1427,16 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     return { sheet: result.sheetName, rows: result.rows, rowKeys: result.rowKeys, colKeys: result.colKeys };
   }
   if (name === "write_range") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     const values = Array.isArray(args.values) ? args.values : [];
-    if (!values.length || values.length * (values[0]?.length ?? 0) > 20000) throw new Error("写入区域过大或为空（最多 20000 格）");
+    if (!values.length || values.length * (values[0]?.length ?? 0) > 20000) throw new Error(ti("tr.writeRangeBad"));
     const rows = values.length, cols = values[0].length;
     sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).setValues(values);
     mark();
     return { written: rows * cols, rows, cols };
   }
   if (name === "clear_range") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     const rows = Math.max(1, Number(args.rows ?? 1)), cols = Math.max(1, Number(args.cols ?? 1));
     const empty = Array.from({ length: rows }, () => Array(cols).fill(null));
     sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), rows, cols).setValues(empty);
@@ -1443,7 +1444,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     return { cleared: rows * cols };
   }
   if (name === "format_range") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     const startRow = Number(args.startRow ?? 0), startCol = Number(args.startCol ?? 0);
     const rows = Math.max(1, Number(args.rows ?? 1)), cols = Math.max(1, Number(args.cols ?? 1));
     const r = sh.getRange(startRow, startCol, rows, cols);
@@ -1485,14 +1486,14 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           if (b.valign === "top" || b.valign === "middle" || b.valign === "bottom") cell.setVerticalAlignment?.(b.valign);
           cell.setWrap?.(!!b.wrap);
         }
-        dirtyRef.current = true; setDirty(true); setStatus("未保存");
+        dirtyRef.current = true; setDirty(true); setStatus(ti("common.unsaved"));
       };
     }
     mark();
     return { formatted: true, undoable: !!before };
   }
   if (name === "sort_range") {
-    const sh = sheetByName(args.sheet); if (!sh) throw new Error("工作表不存在");
+    const sh = sheetByName(args.sheet); if (!sh) throw new Error(ti("tr.sheetMissing"));
     const r = sh.getRange(Number(args.startRow ?? 0), Number(args.startCol ?? 0), Math.max(1, Number(args.rows ?? 1)), Math.max(1, Number(args.cols ?? 1)));
     sh.setActiveRange(r);
     const res = await sortSelection(String(args.direction) === "desc" ? "desc" : "asc");
@@ -1500,22 +1501,22 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     return res;
   }
   if (name === "create_sheet") {
-    const sh = wb.create(String(args.name || "新表"), Math.max(20, Number(args.rows ?? 200)), Math.max(2, Number(args.cols ?? 26)));
+    const sh = wb.create(String(args.name || ti("tr.newSheetName")), Math.max(20, Number(args.rows ?? 200)), Math.max(2, Number(args.cols ?? 26)));
     wb.setActiveSheet?.(sh);
     mark();
     return { created: sh.getSheetName?.() };
   }
   if (name === "switch_sheet") {
     const sh = wb.getSheetByName?.(String(args.name ?? ""));
-    if (!sh) throw new Error("工作表不存在");
+    if (!sh) throw new Error(ti("tr.sheetMissing"));
     wb.setActiveSheet?.(sh);
     return { active: sh.getSheetName?.() };
   }
   if (name === "delete_sheet") {
     const sh = wb.getSheetByName?.(String(args.name ?? ""));
-    if (!sh) throw new Error("工作表不存在");
-    if ((wb.getSheets?.() ?? []).length <= 1) throw new Error("至少保留一个工作表");
-    if (typeof wb.deleteSheet !== "function") throw new Error("当前 Univer 版本不支持此删除接口");
+    if (!sh) throw new Error(ti("tr.sheetMissing"));
+    if ((wb.getSheets?.() ?? []).length <= 1) throw new Error(ti("tr.keepOneSheet"));
+    if (typeof wb.deleteSheet !== "function") throw new Error(ti("tr.univerNoDeleteApi"));
     wb.deleteSheet(sh);
     mark();
     return { deleted: sh.getSheetName?.() };
@@ -1524,7 +1525,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     await doSave();
     return { saved: true };
   }
-  throw new Error("未知工具：" + name);
+  throw new Error(ti("tr.unknownTool") + name);
 }
 
 

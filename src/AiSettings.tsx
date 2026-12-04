@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { prefsPrompt, type AiPrefs } from "./aiPrefs";
-import { AGENT_SYSTEM_PROMPT } from "./agent";
+import { agentSystemPrompt } from "./agent";
 import { buildAiManual } from "./aiManual";
 import { FORMULA_NAMES } from "./formulaList";
 import { isTauri } from "./files";
@@ -26,7 +26,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
     window.speechSynthesis?.addEventListener?.("voiceschanged", load);
     return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", load);
   }, []);
-  const fullPrompt = `${AGENT_SYSTEM_PROMPT}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions, prefs.maxToolRounds)}`;
+  const fullPrompt = `${agentSystemPrompt()}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions, prefs.maxToolRounds)}`;
   return (
     <div className="ai-settings">
       <div className="pane-hint">智能助手的连接、模型、回答习惯和上下文范围。修改即时生效。</div>

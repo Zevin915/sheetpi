@@ -1,3 +1,4 @@
+import { getLang } from "./i18n";
 /** DeepSeek OpenAI-compatible client + SheetPi tool definitions.
  * 原则：模型只看到任务（task）与少量只读工具；原子工具不暴露，避免自行拼凑。 */
 import { TASKS } from "./tasks";
@@ -202,6 +203,70 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。你只能�
 6. 任务目录没有的能力，如实说“暂不支持，需要界面操作”，不要用底层工具凑。
 7. 回答简洁，用中文；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。`;
 
+
+/** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
+const TOOL_DESC_EN: Record<string, string> = {
+  "get_context": "Get the workbook, active sheet, selection, and a row/column and field summary for each sheet. Call it first to see which sheet you're on and which fields exist.",
+  "describe_sheet": "Return the fields of a given sheet (column name / letter / type / samples), its header row and used range.",
+  "task": "Run a SheetPi task (the only way to change anything). Anything the task catalog covers must go through task; don't try to call low-level tools or assemble formulas yourself. Pass parameters as column names or ranges, as the task catalog describes.",
+  "ask_user": "Ask the user when information is missing or ambiguous, offering 2–4 options; continue once they choose. Don't guess.",
+  "skill_op": "Skill library operations: create (name/summary/body — created disabled, so ask the user whether to enable it), list, enable (name), disable (name). Use it when the user says \"save that as a skill\".",
+  "capture_page": "Capture the currently open page (HTML/canvas, e.g. a chart page) as an image, to check how it renders or to analyze it.",
+  "read_page_image": "Read the image on the currently open page (screenshot the page) and attach it to the conversation, to analyze it or act on what it shows.",
+  "screenshot": "Capture the sheet viewport or a given chart as an image so you can check styles, colors, alignment and overlap. It only captures the current sheet within the current screen: not captured does not mean it doesn't exist (whether a chart exists comes from chart-list). target=chart with an id captures just that one; if the current page has no visible chart it falls back to the sheet viewport and says so. zoom can be a ratio (0.4–2.5 — zoom in for detail, out for layout, your call) or fit to just fit the used range; it affects only this capture and restores the user's zoom and scroll afterwards.",
+};
+const PARAM_DESC_EN: Record<string, string> = {
+  "工作表名，省略=活动表": "Sheet name; omit for the active sheet",
+  "任务参数（见任务目录）": "Task parameters (see the task catalog)",
+  "2–4 个选项": "2–4 options",
+  "一句话说明适用场景": "One line on when to use it",
+  "Markdown 步骤/验收标准": "Markdown steps / acceptance criteria",
+  "只截这一张图表（id 取自 chart-create 的返回或 chart-list）": "Capture only this chart (id from chart-create's result or chart-list)",
+  "这次截图用的缩放：数字是比例（0.4–2.5）；fit 表示缩放到已用区域刚好放进屏幕（大表上字会很小，看不清就换成具体比例）": "Zoom for this capture: a number is a ratio (0.4–2.5); fit means zoom so the used range just fits the screen (text gets tiny on large sheets — switch to a specific ratio if it's unreadable)",
+};
+
+/** 英文系统提示词。与中文版语义一致；中文版逐字不变（守卫会查）。 */
+export const AGENT_SYSTEM_PROMPT_EN = `You are SheetPi's spreadsheet assistant. You may only choose a **task** (task) or **ask a question** (ask_user); you cannot assemble low-level tool calls yourself.
+Rules:
+1. Call get_context/describe_sheet first to read the metadata (sheets, fields, selection); pass fields as column names or letters — you don't need to read raw data.
+1b. The current workbook/sheet comes from each round's [Environment] and get_context; never treat sheet names or data from earlier in the conversation as the current workbook.
+1c. When the current page is a screenshot/image page and the user says "look at this image" or "act on the image", call read_page_image first; when the current page is a canvas chart page, use capture_page.
+2. Anything the task catalog covers must go through task (describe/summary/filter/sort/format/freeze/...); the host assembles existing functions for you — don't compute item by item with formulas.
+3. When information is missing or ambiguous, use ask_user with 2–4 options; don't guess.
+4. When the current sheet has no fields, list the sheets that do have data and ask the user to choose one; don't switch sheets on your own.
+5. After task returns, check ok/error/verify; correct once from the error, and if it still fails, explain why.
+6. For anything outside the task catalog, say plainly "not supported yet — this needs the UI"; don't work around it with low-level tools.
+7. Answer concisely, in English; after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.`;
+
+/** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变） */
+export function agentTools(lang: string = getLang()): AgentToolDef[] {
+  if (lang !== "en-US") return AGENT_TOOLS;
+  return AGENT_TOOLS.map((t) => {
+    const fn: any = { ...t.function };
+    const d = TOOL_DESC_EN[fn.name];
+    if (d) fn.description = d;
+    if (fn.parameters?.properties) {
+      const props: any = {};
+      for (const [k, v] of Object.entries<any>(fn.parameters.properties)) {
+        props[k] = { ...v };
+        const pd = PARAM_DESC_EN[v.description];
+        if (pd) props[k].description = pd;
+      }
+      fn.parameters = { ...fn.parameters, properties: props };
+    }
+    if (fn.parameters?.description) {
+      const pd = PARAM_DESC_EN[fn.parameters.description];
+      if (pd) fn.parameters = { ...fn.parameters, description: pd };
+    }
+    return { ...t, function: fn };
+  });
+}
+
+/** 按语言取系统提示词 */
+export function agentSystemPrompt(lang: string = getLang()): string {
+  return lang === "en-US" ? AGENT_SYSTEM_PROMPT_EN : AGENT_SYSTEM_PROMPT;
+}
+
 export type AgentContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
@@ -226,8 +291,8 @@ export async function deepseekChat(opts: {
 }): Promise<any> {
   const body = {
     model: opts.model,
-    messages: [{ role: "system", content: AGENT_SYSTEM_PROMPT }, ...opts.messages],
-    tools: AGENT_TOOLS,
+    messages: [{ role: "system", content: agentSystemPrompt() }, ...opts.messages],
+    tools: agentTools(),
     tool_choice: "auto",
     temperature: 0.2,
     stream: false,
@@ -276,8 +341,8 @@ export async function deepseekChatStream(opts: {
 }): Promise<StreamResult & { usage?: UsageInfo }> {
   const body = {
     model: opts.model,
-    messages: [{ role: "system", content: AGENT_SYSTEM_PROMPT }, ...opts.messages],
-    tools: [...AGENT_TOOLS, ...(opts.webSearch ? DEEPSEEK_SERVER_TOOLS : [])],
+    messages: [{ role: "system", content: agentSystemPrompt() }, ...opts.messages],
+    tools: [...agentTools(), ...(opts.webSearch ? DEEPSEEK_SERVER_TOOLS : [])],
     tool_choice: "auto",
     temperature: 0.2,
     stream: true,

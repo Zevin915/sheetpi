@@ -7,7 +7,7 @@
  * 体积：约 15.6k 字符（2026-11-25 实测 15,576，其中中文约 5 千字），按字符数粗估约 1 万 tokens，远低于 1M 上下文的 10%；
  * 内容稳定时可命中 DeepSeek 前缀缓存（命中价约为未命中的 1/50）。
  */
-import { AGENT_TOOLS } from "./agent";
+import { agentTools } from "./agent";
 import { HELP_ENTRIES } from "./help";
 import { FORMULA_NAMES } from "./formulaList";
 import { listCommands } from "./commands";
@@ -24,7 +24,7 @@ const COMMON_FORMULAS = [
 
 export function buildAiManual(prefsSummary: string, customInstructions = "", maxToolRounds?: number, webSearch = false): string {
   const toolRounds = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
-  const tools = AGENT_TOOLS.map((t) => {
+  const tools = agentTools().map((t) => {
     const desc = String(t.function.description ?? "").replace(/\s+/g, " ").slice(0, 140);
     return `- ${t.function.name}：${desc}`;
   }).join("\n");

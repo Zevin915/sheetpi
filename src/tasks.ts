@@ -1,3 +1,5 @@
+import { getLang } from "./i18n";
+
 /**
  * SheetPi 任务目录（Task Registry）。
  *
@@ -85,6 +87,370 @@ export const TASKS: TaskDef[] = [
   { id: "zoom-to-selection", label: "缩放到选区", description: "把当前选区放大 / 缩小到刚好装满屏幕，并滚到位（“带我看合计那行”）。", params: "无（用当前选区）", examples: ["带我看合计那行"], risk: "read" },
 ];
 
+/** 任务的英文版（与 TASKS 同 id、同顺序）。中文版 TASKS 保持原样不动：中文模式下发给模型的内容必须逐字不变。 */
+export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "params" | "examples">> = {
+  "find": {
+    label: "Find",
+    description: "Search a range for a keyword and return where it matched.",
+    params: "query required; sheet? range?",
+    examples: ["Find \"Shanghai\""],
+  },
+  "switch-sheet": {
+    label: "Switch sheet",
+    description: "Switch to the named sheet and make it active.",
+    params: "name required",
+    examples: ["Go to the summary sheet"],
+  },
+  "new-workbook": {
+    label: "New workbook",
+    description: "Open a blank workbook tab (same as clicking +).",
+    params: "none",
+    examples: ["Create a new workbook"],
+  },
+  "switch-workbook": {
+    label: "Switch workbook",
+    description: "Switch to an already open workbook tab.",
+    params: "name required",
+    examples: ["Switch to test.xlsx"],
+  },
+  "read-range": {
+    label: "Read range",
+    description: "Read the values and formulas in a small range (read-only) to verify a write or inspect a few cells. At most 5,000 cells per call; for statistics on large sheets use describe / sql-query instead of reading the whole sheet.",
+    params: "range required (A1 style, e.g. E1:E5, A1:C13) sheet?",
+    examples: ["What's in E1:E5?", "Check what I just wrote to A1:C3"],
+  },
+  "formula-evaluate": {
+    label: "Evaluate formula",
+    description: "Evaluate a formula in a blank cell temporarily and return the result (cleared afterwards); use it to check statistics.",
+    params: "formula required (starts with =) sheet?",
+    examples: ["Check the total =SUM(E2:E100)"],
+  },
+  "screenshot": {
+    label: "Screenshot check",
+    description: "Capture the sheet viewport or a given chart as an image to check styles, colors and overlap. It only captures the current sheet within the current screen: not captured does not mean it doesn't exist. Decide the zoom yourself: a ratio (0.4–2.5 — zoom in for detail, out for layout) or fit (fits the used range; text gets tiny on large sheets). Affects only this capture; the user's zoom and scroll are restored afterwards.",
+    params: "target=viewport|chart id? (capture only this chart; id from chart-list) zoom? (ratio or fit)",
+    examples: ["What color is the header?", "Zoom out a bit to see the layout"],
+  },
+  "layout-check": {
+    label: "Layout check",
+    description: "Read-only check for text that doesn't fit: lists clipped rows (row too short) and cut-off columns (wrap off, something blocking on the right), with how to fix each. Call it after writing long text or setting row heights/column widths, and once before delivering.",
+    params: "sheet? range? (default: used range; accepts 17:17, B:B, A1:C40)",
+    examples: ["Check whether any text is clipped", "Self-check before delivering"],
+  },
+  "describe": {
+    label: "Descriptive statistics",
+    description: "Build a Descriptive Statistics sheet for the current data range (non-empty / numeric / text counts, missing, distinct, min, max, sum, mean, median, mode). Do it in one call — don't compute each item with formulas.",
+    params: "sheet? range?",
+    examples: ["Describe the current table"],
+  },
+  "summary": {
+    label: "Summary / pivot",
+    description: "Group by row and/or column fields, aggregate the value fields, and build a summary sheet. Fields are column names.",
+    params: "rowFields[] colFields[] values[{field,agg}] unit? decimals? split? sheet? range?",
+    examples: ["Summarize amount by region"],
+  },
+  "filter-on": {
+    label: "Turn filter on",
+    description: "Turn on filtering for the selection (including the header).",
+    params: "sheet? range?",
+    examples: ["Add a filter to this table"],
+  },
+  "filter-off": {
+    label: "Turn filter off",
+    description: "Turn off filtering on the current sheet.",
+    params: "sheet?",
+    examples: ["Turn off the filter"],
+  },
+  "filter-set": {
+    label: "Set filter",
+    description: "Keep only the given values in one column (blank is optional).",
+    params: "column values[] blank? sheet?",
+    examples: ["Show only Shanghai and Beijing in City"],
+  },
+  "filter-clear": {
+    label: "Clear filter conditions",
+    description: "Keep filtering on but clear every column condition.",
+    params: "sheet?",
+    examples: ["Clear the filter conditions"],
+  },
+  "dedup": {
+    label: "Mark / remove duplicates",
+    description: "By default marks duplicates (by value in one column, or by whole row across several). With remove:true it deletes duplicate rows, keeping the first. Deleting loses data and needs confirmation.",
+    params: "sheet? range? remove?",
+    examples: ["Mark duplicate values"],
+  },
+  "date-extract": {
+    label: "Extract date parts",
+    description: "Extract the year or year-month from a date column, written to the right or as the last column.",
+    params: "mode=year|ym position=right|end column? range? sheet?",
+    examples: ["Extract the year"],
+  },
+  "beautify": {
+    label: "Style header",
+    description: "Bold white text on a dark header fill plus freeze the first row; run it again to undo.",
+    params: "sheet? range?",
+    examples: ["Style the header"],
+  },
+  "freeze": {
+    label: "Freeze rows/columns",
+    description: "Freeze the first N rows and/or columns; mode=none unfreezes.",
+    params: "rows? cols? mode? sheet?",
+    examples: ["Freeze the first column and the first three rows"],
+  },
+  "sort": {
+    label: "Sort",
+    description: "Sort whole rows by the first column of the range, ascending or descending.",
+    params: "direction=asc|desc sheet? range?",
+    examples: ["Sort by amount, descending"],
+  },
+  "text2num": {
+    label: "Text to number",
+    description: "Convert the selected text numbers into real numbers in bulk.",
+    params: "sheet? range?",
+    examples: ["Turn the Amount column into numbers"],
+  },
+  "format-style": {
+    label: "Set format",
+    description: "Set cell styles. numberFormat accepts plain words: percent / percent2 / thousands / thousands2 / wan / currency / date / yearmonth / integer / text, or a format code. border: true for thin on all sides, false to clear, or {t,r,b,l: style}; borderStyle gives the line style (thin/medium/thick/dashed/dotted); borderColor gives the color. strike adds strikethrough; fontFamily sets the font.",
+    params: "range style{bold,italic,underline,strike,fontSize,fontFamily,color,bg,align,valign,wrap,numberFormat,border,borderStyle,borderColor} sheet?",
+    examples: ["Make column C a percentage with 2 decimals", "Add thousands separators to Amount", "Put a bold black border around the header", "Strike through A2", "Use Microsoft YaHei for this whole sheet"],
+  },
+  "merge": {
+    label: "Merge cells",
+    description: "Merge the given range.",
+    params: "range sheet?",
+    examples: ["Merge A1:C1"],
+  },
+  "resize": {
+    label: "Row height / column width",
+    description: "Adjust row heights or column widths, in bulk. The range syntax decides which: rows as 17:17, 3:5; columns as A:AN, C:C. size sets pixels; auto=true fits the content (works for both rows and columns). Note: once a row has a fixed height, longer text written later won't grow it — run layout-check after writing.",
+    params: "range (17:17 / A:AN / A17:C17 / all) target=row|col (required for A1 style and all) index? size? auto? sheet?",
+    examples: ["Set columns A:AN to width 6", "Set rows 49:200 to height 20", "Fit row 38 to its content"],
+  },
+  "write-range": {
+    label: "Write data",
+    description: "Write a 2-D array into a range. Prefer the top-left as range (A1 style, e.g. A10, B3); with startRow / startCol remember they're 0-based (0 = row 1 / column A). The returned range is where it actually wrote — check the position.",
+    params: "values[][] required; range (top-left, A1 style, preferred) or startRow/startCol (0-based) sheet?",
+    examples: ["Write two rows at A10"],
+  },
+  "formula-write": {
+    label: "Write formula",
+    description: "Write a formula into the given range.",
+    params: "range formula sheet?",
+    examples: ["Put =SUM(B2:F2) in G2"],
+  },
+  "new-sheet": {
+    label: "New sheet",
+    description: "Create a sheet and make it active.",
+    params: "name rows? cols?",
+    examples: ["Create an \"Analysis\" sheet"],
+  },
+  "rename-sheet": {
+    label: "Rename sheet",
+    description: "Rename a sheet.",
+    params: "from to",
+    examples: ["Rename Test to Data"],
+  },
+  "chart-create": {
+    label: "Create chart",
+    description: "Create a chart from the selection: kind=bar|line|area|pie|doughnut|scatter|combo|heatmap|bubble; add smooth, dashed, area, stack, secondaryAxis, dataLabels, legend (top|bottom|right|leftTop|rightTop|none), palette (office|warm|cool|mono). Afterwards it switches to the chart's sheet and scrolls to it (the chart avoids covering the data). Whether a chart exists comes from this result and chart-list — don't judge by a viewport screenshot.",
+    params: "range required; kind; title/subtitle; categoryCol; valueCols; aggregate (true or sum|count|avg|min|max); smooth/dashed/area/stack/secondaryAxis/dataLabels/legend/palette; xAxisTitle/yAxisTitle/yAxis2Title; axisUnit (yuan/wan/yi/percent) axisDecimals seriesNames; sheet?",
+    examples: ["Chart columns A/B as a smooth dashed forecast line (secondary axis)", "Aging bucket on the X axis, amount on the Y, unit 万"],
+  },
+  "scroll-to": {
+    label: "Scroll to range",
+    description: "Scroll the view to a range or cell (without changing data) so the user sees the result directly.",
+    params: "range required (e.g. A1:H20) sheet?",
+    examples: ["Show me A1:H20", "Jump to the total row"],
+  },
+  "animate-create": {
+    label: "Create animation",
+    description: "Create a parameterized animation overlay on a sheet (no code): kind=sine (sine curve, params A/omega/speed), ellipse (a/b/rotate) or orbit (bodies:[{r,speed}]). For demonstrating functions and orbital motion.",
+    params: "kind=sine|ellipse|orbit title? params? col? row? width? height?",
+    examples: ["Show a sine wave", "Show orbital motion"],
+  },
+  "page-create": {
+    label: "Create page",
+    description: "Create an HTML page alongside the sheet (rendered in a sandboxed iframe). The html must be self-contained (inline CSS/JS, no network) and may use canvas/requestAnimationFrame; good for any animation, demo or interactive report.",
+    params: "title html",
+    examples: ["Build a solar system demo page"],
+  },
+  "page-list": {
+    label: "List pages",
+    description: "List the HTML pages in this document (id/title).",
+    params: "none",
+    examples: ["Which pages are there?"],
+  },
+  "page-update": {
+    label: "Update page",
+    description: "Change an existing HTML page's title or content (html self-contained, no network). Use it when the user says \"change this page\" or \"try a different animation\".",
+    params: "id required html? title?",
+    examples: ["Change this page to Mars orbits"],
+  },
+  "page-open": {
+    label: "Open page",
+    description: "Open the given page (full-area iframe).",
+    params: "id required",
+    examples: ["Open the solar system page"],
+  },
+  "page-delete": {
+    label: "Delete page",
+    description: "Delete a page by id (cannot be undone).",
+    params: "id required",
+    examples: ["Delete the demo page"],
+  },
+  "animate-list": {
+    label: "List animations",
+    description: "List this workbook's animation overlays (id/title/kind).",
+    params: "none",
+    examples: ["Which animations are there?"],
+  },
+  "animate-delete": {
+    label: "Delete animation",
+    description: "Delete an animation overlay by id (cannot be undone).",
+    params: "id required",
+    examples: ["Delete the sine animation"],
+  },
+  "chart-list": {
+    label: "List charts",
+    description: "List this workbook's charts: id/title/kind/range/sheet/anchor, plus whether each is on the current sheet, within view, and actually drawn. This is the source of truth for whether a chart exists.",
+    params: "none",
+    examples: ["Which charts are there?"],
+  },
+  "sql-query": {
+    label: "SQL query",
+    description: "Run read-only SQL against the current sheet's data (table name data, columns = headers) and return the first N rows. Good for grouped statistics, filtering and multi-sheet summaries.",
+    params: "sql required sheet? range? limit?",
+    examples: ["SELECT City, SUM(Amount) AS Total FROM data GROUP BY City"],
+  },
+  "group": {
+    label: "Group",
+    description: "Create, collapse or remove row/column groups: action=create|toggle|remove; kind=row|col; range or start/count; pass id for toggle/remove.",
+    params: "action kind? range? start? count? id?",
+    examples: ["Group rows 2-10"],
+  },
+  "format-paint": {
+    label: "Format Painter",
+    description: "Copy the formatting of the source cell to the target range (font, size, color, fill, alignment, wrapping).",
+    params: "source target sheet?",
+    examples: ["Paint A1's formatting onto A2:C10"],
+  },
+  "rows-cols": {
+    label: "Row/column operations",
+    description: "Insert, delete, hide or show rows or columns: action=insert-rows|delete-rows|insert-cols|delete-cols|hide-rows|show-rows|hide-cols|show-cols; range or index+count. Deleting rows or columns loses data and needs confirmation.",
+    params: "action range? index? count? sheet?",
+    examples: ["Insert 2 rows at row 5", "Hide columns C:F"],
+  },
+  "view": {
+    label: "View settings",
+    description: "Zoom, theme, focus mode, gridlines: action=zoom (ratio 0.4–2.5), theme (light|dark), minimal (true|false), gridlines (on:true|false).",
+    params: "action=zoom|theme|minimal|gridlines ratio? theme? minimal? on?",
+    examples: ["Zoom to 150%"],
+  },
+  "conditional-format": {
+    label: "Conditional formatting",
+    description: "Shade a numeric range on a color scale: action=highRed (larger is redder), highGreen (smaller is redder), clear (remove the fills).",
+    params: "action=highRed|highGreen|clear range? sheet?",
+    examples: ["Shade the Amount column red for larger values"],
+  },
+  "toc-create": {
+    label: "Table of contents",
+    description: "Build a Contents sheet: lists every sheet, its row and column counts and visibility, with an Open link to jump there; placed first.",
+    params: "none",
+    examples: ["Create a sheet index"],
+  },
+  "chart-update": {
+    label: "Update chart",
+    description: "Modify a chart in place — same position, same id, no delete and recreate. You can change: kind, data range, categoryCol, valueCols, stack, horizontal, smooth, dashed, area, secondaryAxis, aggregate, plus title / subtitle / legend / dataLabels / palette. Anything you leave out keeps the original chart's setting (changing only the kind keeps the stacking, smoothing and palette). Always use this to change a chart.",
+    params: "id? (defaults to the most recently created) kind? range? sheet? categoryCol? valueCols? stack? horizontal? smooth? dashed? area? secondaryAxis? aggregate? title? subtitle? legend? dataLabels? palette? xAxisTitle? yAxisTitle? axisUnit? axisDecimals? legendBorder? seriesNames?",
+    examples: ["Make this chart a line chart", "Change the Y axis unit to 万", "Make it a stacked bar and title it Monthly trend"],
+  },
+  "chart-delete": {
+    label: "Delete chart",
+    description: "Delete a chart by id (cannot be undone). Only when the user clearly wants this chart gone; to change it use chart-update instead of deleting and recreating.",
+    params: "id required",
+    examples: ["Delete that chart"],
+  },
+  "delete-sheet": {
+    label: "Delete sheet",
+    description: "Delete the named sheet (cannot be undone).",
+    params: "name required",
+    examples: ["Delete the temp sheet"],
+  },
+  "save": {
+    label: "Save",
+    description: "Save the current workbook (may overwrite the original file).",
+    params: "none",
+    examples: ["Save"],
+  },
+  "undo": {
+    label: "Undo",
+    description: "Undo the most recent step (same undo stack as the toolbar button — it may not be the AI's own step; to undo the AI's previous action use Undo in the sidebar).",
+    params: "none",
+    examples: ["Undo that", "Revert"],
+  },
+  "redo": {
+    label: "Redo",
+    description: "Redo the step that was undone.",
+    params: "none",
+    examples: ["Redo"],
+  },
+  "export-csv": {
+    label: "Export CSV",
+    description: "Export the current sheet as CSV. A system save dialog appears for the user to choose a location — tell them to pick one; nothing is exported if they cancel. Multi-sheet workbooks export only the current sheet.",
+    params: "none",
+    examples: ["Export this sheet as csv"],
+  },
+  "unmerge": {
+    label: "Unmerge cells",
+    description: "Unmerge the range.",
+    params: "range required sheet?",
+    examples: ["Split A1:C1 apart"],
+  },
+  "sheet-copy": {
+    label: "Copy sheet",
+    description: "Copy a whole sheet including formulas and styles.",
+    params: "name required (source) to? (new name; defaults to \"name (copy)\")",
+    examples: ["Copy the sales sheet as sales-backup"],
+  },
+  "sheet-move": {
+    label: "Move sheet",
+    description: "Reorder sheets.",
+    params: "name required; position (0-based) or before/after (a sheet name) or toFirst/toLast",
+    examples: ["Move the summary sheet first", "Put the detail sheet after the summary"],
+  },
+  "sheet-hide": {
+    label: "Hide / show sheet",
+    description: "Hide a sheet (at least one stays visible) or show it again.",
+    params: "name required show? (true = show)",
+    examples: ["Hide the draft sheet", "Show the draft sheet"],
+  },
+  "delete-sheets": {
+    label: "Delete several sheets",
+    description: "Delete multiple sheets at once (a destructive action, confirmed first). At least one sheet must remain.",
+    params: "names[] required (array of sheet names)",
+    examples: ["Delete the temp and draft sheets"],
+  },
+  "chart-collection": {
+    label: "Chart Collection",
+    description: "Gather every chart in the workbook onto one Chart Collection sheet: two per row on the same sheet, all 480×300.",
+    params: "none",
+    examples: ["Collect all the charts"],
+  },
+  "auto-sum": {
+    label: "Auto Sum",
+    description: "Write =SUM() below each column of the current selection (to the right when it doesn't fit) — the same as the Σ button in the status bar. Select a range first.",
+    params: "none (uses the current selection)",
+    examples: ["Add a total to these columns"],
+  },
+  "zoom-to-selection": {
+    label: "Zoom to selection",
+    description: "Zoom the current selection to fill the screen and scroll it into view (\"show me the total row\").",
+    params: "none (uses the current selection)",
+    examples: ["Show me the total row"],
+  },
+};
+
 export function taskById(id: string): TaskDef | null {
   return TASKS.find((t) => t.id === id) ?? null;
 }
@@ -102,10 +468,16 @@ export function taskRisk(id: string, params?: any): TaskRisk {
 }
 
 /** 任务目录里展示的风险：标出“参数变化后升级为 danger”的情况 */
-function catalogRisk(t: TaskDef): string {
-  if (t.id === "dedup") return "write；remove=true 时 danger";
-  if (t.id === "rows-cols") return "write；delete-rows/delete-cols 时 danger";
+function catalogRisk(t: TaskDef, en = false): string {
+  if (t.id === "dedup") return en ? "write; danger when remove=true" : "write；remove=true 时 danger";
+  if (t.id === "rows-cols") return en ? "write; danger for delete-rows/delete-cols" : "write；delete-rows/delete-cols 时 danger";
   return t.risk;
+}
+
+/** 取任务在某语言下的描述（中文回落到原文） */
+function taskView(t: TaskDef, lang: string) {
+  const e = lang === "en-US" ? TASKS_EN[t.id] : null;
+  return e ?? t;
 }
 
 /** 解析 A1 区域（可带工作表名前缀）的行数；没有区域或无法解析时返回 null */
@@ -144,7 +516,21 @@ export function taskUndoable(id: string, params?: any): boolean {
   return w * h <= 2000;
 }
 
-/** 生成任务目录文本（手册/错误提示共用） */
-export function taskCatalog(): string {
-  return TASKS.map((t) => `- ${t.id}（${t.label}·${catalogRisk(t)}）：${t.description} 参数：${t.params} 例：${t.examples[0]}`).join("\n");
+/** 生成任务目录文本（手册/错误提示共用）。中文格式逐字保持不变——换了措辞会打掉 DeepSeek 的前缀缓存。 */
+export function taskCatalog(lang: string = getLang()): string {
+  const en = lang === "en-US";
+  return TASKS.map((t) => {
+    const v = taskView(t, lang);
+    return en
+      ? `- ${t.id} (${v.label} · ${catalogRisk(t, true)}): ${v.description} Params: ${v.params} e.g. ${v.examples[0]}`
+      : `- ${t.id}（${t.label}·${catalogRisk(t)}）：${t.description} 参数：${t.params} 例：${t.examples[0]}`;
+  }).join("\n");
+}
+
+/** 任务标签（界面上显示用，按当前语言） */
+export function taskLabel(id: string): string {
+  const t = TASKS.find((x) => x.id === id);
+  if (!t) return id;
+  const e = getLang() === "en-US" ? TASKS_EN[id] : null;
+  return e ? e.label : t.label;
 }

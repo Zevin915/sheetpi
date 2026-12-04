@@ -3,6 +3,7 @@
 // 说明：AgentSidebar.tsx 会（经 aiManual → commands → meta → univer）加载 Univer 的样式与 DOM 依赖，
 //      不能在 Node 里直接 import。纯逻辑放在轻量模块里直接调用；侧栏/配置/手册的具体写法用源码断言把关。
 // 运行：pnpm tsx scripts/test-regress-assistant.ts
+import { setLangPref } from "../src/i18n";
 import { readFileSync } from "node:fs";
 import { classifyVoiceConfirm } from "../src/agent";
 import { AGENT_DESTRUCTIVE, isAgentToolName } from "../src/agent";
@@ -10,6 +11,10 @@ import { taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
 import { DEEPSEEK_SERVER_TOOLS, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent } from "../src/webSearch";
 import { inferResizeTarget } from "../src/cellRef";
 import { findLayoutIssues, rowSpans, wrappedLines, lineHeight, type LayoutCellInfo } from "../src/features/layoutCheck";
+
+// 本套件断言的是中文任务目录 / 中文提示词。Node 的 navigator.language 是 en-US，
+// 不显式指定语言就会拿到英文。这里固定中文。
+setLangPref("zh-CN");
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
