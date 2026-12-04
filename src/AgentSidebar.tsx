@@ -345,8 +345,11 @@ export function AgentSidebar(props: Props) {
   const [recBusy, setRecBusy] = useState(false);
   const [realtimeOn, setRealtimeOn] = useState(false);
   const [micInfo, setMicInfo] = useState("");
+  /** 语音面板里的非错误提示（“我理解为…”这类），几秒后自动消失 */
+  const [voiceNote, setVoiceNote] = useState("");
   const voiceTips = Array.from(new Set([
     error,
+    voiceNote,
     !connected ? "未连接：设置 → 智能 填 API Key" : "",
     mode === "ask" ? "问答模式：修改会被拒绝" : "",
     micInfo,
@@ -1447,7 +1450,10 @@ export function AgentSidebar(props: Props) {
         if (now - last.at < 8000 && (busyRef.current || now - last.at < 8000)) {
           if (busyRef.current) return;   // 还在跑：静默忽略
           if (!/^重做|再来一次|再执行/.test(text)) {
-            add({ id: nextId(), kind: "status", text: "这一句刚才已经做过了。要再做一次，说“重做”。" });
+            const dup = "这一句刚才已经做过了。要再做一次，说“重做”。";
+            setVoiceNote(dup);
+            window.setTimeout(() => setVoiceNote((v) => (v === dup ? "" : v)), 8000);
+            add({ id: nextId(), kind: "status", text: dup });
             if (voiceMode) void speak("这一句刚才已经做过了。要再做一次，说重做。");
             return;
           }
@@ -1458,6 +1464,9 @@ export function AgentSidebar(props: Props) {
     // 近音纠正的说明（correctHeard 记下的）：语音模式下念一句“我理解为…”，并作为一条提示显示在对话里
     const fixNote = heardFixRef.current; heardFixRef.current = null;
     if (fixNote) {
+      // 语音模式下侧栏是关着的，提示要显示在语音面板里（voiceNote）；侧栏消息列表里也留一条
+      setVoiceNote(fixNote);
+      window.setTimeout(() => setVoiceNote((v) => (v === fixNote ? "" : v)), 8000);
       add({ id: nextId(), kind: "status", text: fixNote });
       if (voiceMode) void speak(fixNote);
     }
@@ -1671,6 +1680,7 @@ export function AgentSidebar(props: Props) {
                 if (voiceMode && round > 0 || (voiceMode && toolCountRef.current > 0)) {
                   const label = TASKS.find((t) => t.id === taskId)?.label ?? taskId;
                   const say = `正在${label}。`;
+                  setVoiceNote(say);
                   add({ id: nextId(), kind: "status", text: say });
                   void speakProgress(say);
                 }

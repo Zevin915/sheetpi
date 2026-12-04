@@ -1528,6 +1528,45 @@ def _():
     """
 
 
+@probe("V9e_homophone_fix")
+def _():
+    """V9e：语音近音纠正（2026-12-03 第二批 V2）。语音识别把字段名写成同音字（“账龄段”→“藏林段 / 降临段”），
+    用当前表的字段名当词典按拼音纠正；改了就在对话里显示“我理解为…”并念出来，发出去的是纠正后的文本。"""
+    return r"""
+    const out = {};
+    mark(); VC.quiet(); VC.asrQueue.length = 0; VC.chatScripts.length = 0;
+    // 表头：账龄段 / 余额；模型桩记录收到的用户消息（S 在 PRELUDE 里）
+    const heard = [];
+    setMock(async (o) => { const u = (o.messages || []).filter((m) => m.role === 'user').pop(); heard.push(String(u?.content ?? '').split('\n\n')[0].trim()); return { choices: [{ message: { role: 'assistant', content: '好的。' } }] }; });
+    await S.runTask('write-range', { range: 'A1:B3', values: [['账龄段','余额'],['M1',100],['M2',200]] }); await sleep(800);
+    await openVoice(); await sleep(1200);
+    toolBtn("实时对话")?.click();
+    for (let i = 0; i < 25; i++) { await sleep(200); if (VC.gumLive > 0) break; }
+    window.__STAGE__ = '';
+    const sayIt = async (phrase) => { const a0 = asrCalls().length; VC.asrQueue.push(phrase); window.__STAGE__ = 'say:' + phrase; await Promise.race([VC.say(900), sleep(4000)]); window.__STAGE__ = 'waitAsr:' + phrase; await waitAsr(a0 + 1); window.__STAGE__ = 'settle:' + phrase; await sleep(1500); window.__STAGE__ = 'done:' + phrase; };
+    await sayIt("把藏林段汇总一下");
+    out.stage1 = window.__STAGE__; await sleep(800);
+    out._dbg = { statusMsgs: [...document.querySelectorAll('.agent-msg.status')].map((e) => e.textContent.slice(0, 40)), anyFixInBody: /我理解为/.test(document.body.textContent || ''), voiceModeOn: !!document.querySelector('.voice-panel'), sidebarOpen: !!document.querySelector('.agent-sidebar') };
+    out.heard1 = heard.slice();
+    const all = [...document.querySelectorAll('.agent-msg, .voice-panel, .agent-sidebar')].map((e) => e.textContent || '');
+    out._noteSeen = all.filter((t) => /我理解为/.test(t)).map((t) => t.slice(t.indexOf('我理解为') - 2, t.indexOf('我理解为') + 24)).slice(0, 2);
+    out.noteShown = /我理解为“账龄段”/.test(document.body.textContent || '');
+    await sayIt("降临段的余额呢");
+    out.stage2 = window.__STAGE__; await sleep(800);
+    out.heard2 = heard.slice(-1)[0] ?? null;
+    // 本来就对的不该出现“我理解为”
+    const notesBefore = heard.length;
+    await sayIt("账龄段");
+    out.stage3 = window.__STAGE__; await sleep(800);
+    out.correctUntouched = !/我理解为/.test(document.querySelector('.voice-panel')?.textContent || '') || heard[heard.length - 1] === '账龄段';
+    out.sentHasFix = heard.some((h) => h.includes('账龄段'));
+    out.sentNoWrong = !heard.some((h) => h.includes('藏林段') || h.includes('降临段'));
+    toolBtn("实时对话")?.click(); await sleep(500);
+    delete window.__SHEETPI__.agentMock; await closeVoice();
+    return out;
+    """
+
+
 @probe("V9d_ask_voice_pick")
 def _():
     """V9d：实时对话开着，AI 给出几个选项（ask_user）时用嘴选（2026-11-30 用户实测“一直等待我选择”之后补的）。
