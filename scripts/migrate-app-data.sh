@@ -9,8 +9,15 @@
 #
 # 拷完后第一次启动：应用内的 src/storageMigrate.ts 再把 localStorage 键和 IndexedDB 库名从 sheetx.* 搬到 sheetpi.*。
 set -euo pipefail
+# 已安装的 SheetPi 必须先退出，否则它占着数据文件
+if pgrep -f "^/Applications/SheetPi.app/Contents/MacOS/sheetpi$" > /dev/null 2>&1; then echo "请先退出 SheetPi 再迁移（它正开着会占着数据文件）"; exit 1; fi
+# 两套目录名都要迁（2026-12-04 实测）：
+#   ~/Library/WebKit/<bundle id>      只有 IndexedDB
+#   ~/Library/WebKit/<二进制名>       真正的 localStorage + IndexedDB + origin ← Key、对话、技能都在这里
+# 第一版脚本只迁了带前缀的那套，漏了真正存数据的目录。
 OLD="com.hz.sheetx"; NEW="com.hz.sheetpi"
-DIRS=("$HOME/Library/WebKit/$OLD" "$HOME/Library/Caches/$OLD")
+OLDBIN="sheetx"; NEWBIN="sheetpi"
+DIRS=("$HOME/Library/WebKit/$OLDBIN" "$HOME/Library/WebKit/$OLD" "$HOME/Library/Caches/$OLDBIN" "$HOME/Library/Caches/$OLD")
 PLIST="$HOME/Library/Preferences/$OLD.plist"
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
 
@@ -18,7 +25,9 @@ echo "== SheetX → SheetPi 应用数据迁移 =="
 found=0
 for d in "${DIRS[@]}"; do
   [ -d "$d" ] || continue
-  found=1; nd="${d/$OLD/$NEW}"
+  found=1
+  base="$(basename "$d")"; [ "$base" = "$OLDBIN" ] && base="$NEWBIN" || base="${base/$OLD/$NEW}"
+  nd="$(dirname "$d")/$base"
   if [ -d "$nd" ] && [ -n "$(ls -A "$nd" 2>/dev/null)" ]; then echo "跳过（新目录已有数据）：$nd"; continue; fi
   sz=$(du -sh "$d" 2>/dev/null | cut -f1); echo "拷贝 $d ($sz) → $nd"
   [ $DRY = 1 ] && continue

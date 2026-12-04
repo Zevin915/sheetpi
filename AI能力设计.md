@@ -341,7 +341,7 @@ meta.register({
 
 | 层 | 内容 | 位置 | 变更频率 |
 |---|---|---|---|
-| L0 | 角色 + 规则 + 工具 schema + 《SheetPi 智能助手手册》（工具 8 个、任务目录 49 个、528 个公式、功能索引、设置项；运行时由 `src/aiManual.ts` 生成，约 15.6k 字符，按字符数估算约 1 万 tokens；2026-11-25 实测） | system（第一条） | 几乎不变 |
+| L0 | 角色 + 规则 + 工具 schema + 《SheetPi 智能助手手册》（工具 8 个、任务目录 60 个、528 个公式、功能索引、设置项；运行时由 `src/aiManual.ts` 生成，约 15.6k 字符，按字符数估算约 1 万 tokens；2026-11-25 实测） | system（第一条） | 几乎不变 |
 | L1 | 工作簿摘要（sheet 列表） | 首条 user（环境快照） | 打开/切标签时 |
 | L2 | 焦点表字段 + 焦点/选区 + 版本号 | 每轮 user 末尾（动态块） | 每轮 |
 | L3 | 引用 chip / 选区值 / 工具读取 | 消息或工具结果 | 按需 |
@@ -1151,7 +1151,10 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 模型只看到 8 个工具：`get_context`、`describe_sheet`、`task`、`ask_user`、`skill_op`、`capture_page`、`read_page_image`、`screenshot`（后增的 `skill_op` 见 §31，`capture_page`/`read_page_image` 见 §37）。
 - 原子工具（range_op/format_op/data_op/summary_op/view_op/file_op/workbook_op/formula_op/sheet_op/run_command）**不再暴露**，模型无法自己拼。
 - `task` 的参数只描述槽位；真实执行在 `runTask` 里对接现有函数/命令。
-- 任务目录 49 个，分 read / write / danger（`src/tasks.ts`，2026-11-26 核对；当天新增版面自检 `layout-check` 与读取区域 `read-range`）。
+- 任务目录 60 个，分 read / write / danger（`src/tasks.ts`，2026-12-04 核对）。
+  - 2026-12-03 第一批新增 11 个：`undo` / `redo` / `export-csv` / `unmerge` / `sheet-copy` / `sheet-move` / `sheet-hide` / `delete-sheets` / `chart-collection` / `auto-sum` / `zoom-to-selection`。来源：用户让语音助手自己探查功能缺失（73 条清单），标“不可调用”的有一半**界面早就有、AI 调不到**。
+  - 同批扩参数：`format-style` 加 `numberFormat`（口语：百分比 / 千分位两位 / 万元 / 货币 / 日期）、`border`、`strike`、`fontFamily`；`chart-create` / `chart-update` 加 `xAxisTitle` / `yAxisTitle` / `axisUnit`（元 / 万元 / 亿 / 百分比）/ `axisDecimals` / `legendBorder` / `seriesNames`（`applyAxisStyle`，建图改图共用）。
+  - 语音侧：近音纠正（`src/homophone.ts`，字段名当词典按拼音比，“藏林段 / 降临段”→“账龄段”；`resolveColumn` 加近音层）、重复指令去重（只管实时 / 自动对话）、长任务进度播报。
 - 描述统计/汇总必须一次完成；禁止用公式/写入任务手工造表；同一任务失败一次即停。
 - 手册提示：Univer 不支持动态数组溢出（TEXTJOIN/FILTER 可能 #SPILL!），统计/汇总用 task。
 

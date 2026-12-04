@@ -30,18 +30,18 @@ const openDb = (name: string): Promise<IDBDatabase> => new Promise((resolve, rej
   req.onblocked = () => reject(new Error("blocked"));
 });
 
-const existsDb = (name: string): Promise<boolean> => new Promise((resolve) => {
-  let req: IDBOpenDBRequest;
-  try { req = indexedDB.open(name); } catch { resolve(false); return; }
-  req.onsuccess = () => { const db = req.result; const has = db.objectStoreNames.length > 0; db.close(); resolve(has); };
-  req.onerror = () => resolve(false);
-  req.onupgradeneeded = () => { /* 刚被创建出来 = 之前不存在；关掉并由调用方删 */ req.transaction?.abort(); resolve(false); };
-});
-
-const countStore = (db: IDBDatabase, store: string): Promise<number> => new Promise((resolve) => {
-  try { const rq = db.transaction(store, "readonly").objectStore(store).count(); rq.onsuccess = () => resolve(rq.result); rq.onerror = () => resolve(0); }
-  catch { resolve(0); }
-});
+/** 用 indexedDB.databases() 判断旧库在不在——不要用 open() 去探测：open 会把不存在的库建成一个空库
+ *  （第一版就是这样，每次启动都凭空建出 5 个旧的空库）。老 WebKit 没有 databases() 时退回“当作存在”，
+ *  由 migrateDb 打开后发现是空库再删掉。 */
+async function existsDb(name: string): Promise<boolean> {
+  try {
+    if (typeof indexedDB.databases === "function") {
+      const list = await indexedDB.databases();
+      return (list ?? []).some((d) => d.name === name);
+    }
+  } catch { /* fall through */ }
+  return true;
+}
 
 const deleteDb = (name: string): Promise<void> => new Promise((resolve) => {
   try { const req = indexedDB.deleteDatabase(name); req.onsuccess = () => resolve(); req.onerror = () => resolve(); req.onblocked = () => resolve(); }
@@ -49,39 +49,54 @@ const deleteDb = (name: string): Promise<void> => new Promise((resolve) => {
 });
 
 /** 把旧库每个 store 的记录拷进新库（新库对应 store 为空时才拷） */
-async function migrateDb(oldName: string, newName: string): Promise<{ copied: number; deletedOld: boolean }> {
-  const res = { copied: 0, deletedOld: false };
+async function migrateDb(oldName: string, newName: string): Promise<{ copied: number; merged: number; keptOld: boolean }> {
+  // 2026-12-04 修：第一版是“新库这个 store 非空就整个跳过，但最后无条件删旧库”——被跳过的数据就永久丢了。
+  // 现在按 key 合并：旧库里新库没有的 key 才写进去（不覆盖新库已有的值）；
+  // 只有所有 store 都处理完、没有出错，才删旧库；任何一步没成，旧库原样保留（下次启动再试）。
+  const res = { copied: 0, merged: 0, keptOld: false };
   let old: IDBDatabase | null = null, neu: IDBDatabase | null = null;
+  let clean = true;
   try {
     old = await openDb(oldName);
     const oldStores = Array.from(old.objectStoreNames);
-    if (!oldStores.length) { old.close(); return res; }
+    if (!oldStores.length) { old.close(); old = null; await deleteDb(oldName); return res; }
     neu = await openDb(newName);
     for (const store of oldStores) {
-      if (!neu.objectStoreNames.contains(store)) continue;   // 新库结构由各模块建；这里不建
-      if ((await countStore(neu, store)) > 0) continue;       // 新库已有数据：不覆盖
-      const rows: any[] = await new Promise<any[]>((resolve) => {
+      if (!neu.objectStoreNames.contains(store)) { clean = false; continue; }   // 新库还没建这个 store：不动，旧库保留
+      // 旧库全部记录
+      const oldRows: { key: IDBValidKey; value: any }[] = await new Promise<any[]>((resolve) => {
         const out: any[] = [];
         try {
           const cur = old!.transaction(store, "readonly").objectStore(store).openCursor();
-          cur.onsuccess = () => { const c = cur.result; if (c) { out.push(c.value); c.continue(); } else resolve(out); };
+          cur.onsuccess = () => { const c = cur.result; if (c) { out.push({ key: c.key, value: c.value }); c.continue(); } else resolve(out); };
           cur.onerror = () => resolve(out);
         } catch { resolve(out); }
       });
-      if (!rows.length) continue;
-      await new Promise<void>((resolve) => {
+      if (!oldRows.length) continue;
+      // 新库已有的 key（这些不覆盖）
+      const newKeys = new Set<IDBValidKey>(await new Promise<IDBValidKey[]>((resolve) => {
+        try {
+          const rq = neu!.transaction(store, "readonly").objectStore(store).getAllKeys();
+          rq.onsuccess = () => resolve([...(rq.result ?? [])]); rq.onerror = () => resolve([]);
+        } catch { resolve([]); }
+      }));
+      const toWrite = oldRows.filter((r) => !newKeys.has(r.key));
+      res.merged += oldRows.length - toWrite.length;
+      if (!toWrite.length) continue;
+      const wrote = await new Promise<boolean>((resolve) => {
         try {
           const tx = neu!.transaction(store, "readwrite");
-          for (const row of rows) tx.objectStore(store).put(row);
-          tx.oncomplete = () => resolve(); tx.onerror = () => resolve(); tx.onabort = () => resolve();
-        } catch { resolve(); }
+          for (const r of toWrite) tx.objectStore(store).put(r.value, r.key);
+          tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false); tx.onabort = () => resolve(false);
+        } catch { resolve(false); }
       });
-      res.copied += rows.length;
+      if (!wrote) { clean = false; continue; }   // 写失败：旧库保留
+      res.copied += toWrite.length;
     }
     old.close(); neu.close(); old = null; neu = null;
-    await deleteDb(oldName);
-    res.deletedOld = true;
+    if (clean) { await deleteDb(oldName); } else { res.keptOld = true; }
   } catch {
+    clean = false; res.keptOld = true;
     try { old?.close(); } catch { /* ignore */ }
     try { neu?.close(); } catch { /* ignore */ }
   }
@@ -104,7 +119,7 @@ function migrateLocalStorage(): number {
 }
 
 let started = false;
-export const storageMigrated: { ls: number; db: Record<string, number> } = { ls: 0, db: {} };
+export const storageMigrated: { ls: number; db: Record<string, number>; keptOld?: string[] } = { ls: 0, db: {} };
 
 /** 启动时调用一次。失败不抛，不阻塞启动 */
 export async function migrateStorage(): Promise<void> {
@@ -115,5 +130,6 @@ export async function migrateStorage(): Promise<void> {
     if (!(await existsDb(o))) continue;
     const r = await migrateDb(o, n);
     storageMigrated.db[o] = r.copied;
+    if (r.keptOld) (storageMigrated.keptOld ??= []).push(o);
   }
 }

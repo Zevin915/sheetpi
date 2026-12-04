@@ -22,7 +22,13 @@
 
 **数据不丢**——两道迁移：
 1. **应用内**（`src/storageMigrate.ts`，启动时在渲染前跑）：把 `sheetx.*` 的 localStorage 键和 5 个旧 IndexedDB 库搬到新名字下，搬完删旧的。新名字下已有数据时不覆盖。
-2. **系统层**（bundle id 变了，WebView 数据目录也变）：安装新版时把 `~/Library/WebKit/com.hz.sheetx` 等三个目录拷到 `com.hz.sheetpi`。见 `scripts/migrate-app-data.sh`。
+2. **系统层**（WebKit 的数据目录跟着应用名走，改名后也变）：装新版时跑 `scripts/migrate-app-data.sh`，把旧目录拷到新名字下。
+   实测（2026-12-04）WebKit 的数据目录有**两套命名**，这次改名两套都变了，脚本两套都迁：
+   - `~/Library/WebKit/<二进制名>/`（`sheetx` → `sheetpi`）：**真正的 localStorage + IndexedDB**，Key、对话、技能在这里
+   - `~/Library/WebKit/<bundle id>/`（`com.hz.sheetx` → `com.hz.sheetpi`）：只有部分 IndexedDB
+   - 另有 `~/Library/Caches/` 下同名两套、`~/Library/Preferences/<bundle id>.plist`
+
+   脚本“新目录已有数据就不覆盖”——所以**必须在 SheetPi 第一次启动之前跑**；SheetPi 开着时脚本会拒绝运行。
 
 **故意保留旧名的地方**（批量改名不要再动它们）：`storageMigrate.ts` 里的源名字；`aiPrefs.ts` 里旧默认唤醒词 `"你好 SheetX"` 的迁移判断。
 
