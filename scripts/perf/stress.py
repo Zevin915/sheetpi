@@ -23,7 +23,7 @@ def main():
     sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
     profile = tempfile.mkdtemp(prefix="sheetpi-perf-")
     chrome = subprocess.Popen([
-        CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900",
+        CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--mute-audio", "--window-size=1440,900",
         f"--remote-debugging-port={port}", "--no-first-run", f"--user-data-dir={profile}", "about:blank",
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ws = None

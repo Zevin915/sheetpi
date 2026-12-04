@@ -8,7 +8,7 @@ _s = socket.socket(); _s.bind(("127.0.0.1", 0)); port = _s.getsockname()[1]; _s.
 profile = tempfile.mkdtemp(prefix="sheetpi-key-")
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900",
+    "--headless=new", "--no-sandbox", "--disable-gpu", "--mute-audio", "--window-size=1440,900",
     f"--remote-debugging-port={port}", "--no-first-run", f"--user-data-dir={profile}", "about:blank",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:

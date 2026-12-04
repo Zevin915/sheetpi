@@ -22,9 +22,12 @@
       V8 播报、V9/V9b/V9c 实时对话（启动 / 打断与防自听 / 按句先播与忙时插话）、V11 状态灯、
       V12 主题对比度、V18 等麦克风授权期间被取消。
 
-真实链路模式（V13–V17、V19，会花额度；V14/V19 的浏览器带 --mute-audio，不外放声音）：
+真实链路模式（V13–V17、V19，会花额度；**全程不外放声音**，2026-12-04 起）：
     VOICE_PROBE_REAL=1 python3 voice_probe.py            # 默认跑 V13–V17、V19
-    自写启动器：V13 不注入静音桩（其余用 LIVE_STUB 只记录不拦截）；一律不碰真实麦克风——
+    所有启动器都走 harness.launch_chrome：进程级 --mute-audio 强制 + AUDIO_STUB 无条件注入（speak / 媒体播放 /
+    连到扬声器的连接全部拦掉）。“真实”只指网络链路——真的请求 DeepSeek ASR/TTS。V13 仍然测“没有手势时
+    audio.play() 被自动播放策略拒绝”（playground 默认 autoplay="gesture"），只是即便策略放行也不会出声。
+    一律不碰真实麦克风——
     输入是 DeepSeek 合成的话音（经 Chrome 的假麦克风播放音频文件）。
     Key 读 audit-tools/.work/real-model.env 的 SHEETPI_TEST_API_KEY（不打印、不写证据）。
     V13 真实播放与手势解锁（含“音频上下文没解锁时下一次点击恢复”）、
@@ -490,60 +493,28 @@ const dangerMockFactory = () => {
 # 启动器
 # ---------------------------------------------------------------------------
 def launch_muted(prefix):
-    extra = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-             "--autoplay-policy=no-user-gesture-required"]
-    return harness.launch_chrome(prefix=prefix, extra_args=extra)
+    # autoplay="allow"：假麦克风靠 AudioContext 抽水喂 MediaStream，策略太严会卡在 suspended。出声仍被 AUDIO_STUB 拦着。
+    extra = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+    return harness.launch_chrome(prefix=prefix, extra_args=extra, autoplay="allow")
 
 
 def launch_real(prefix):
-    """真实链路（V13/V14）：无 --mute-audio、无 autoplay 限制；仍带假麦克风参数。不改 harness.py。"""
-    sock = socket.socket(); sock.bind(("127.0.0.1", 0)); port = sock.getsockname()[1]; sock.close()
-    profile = tempfile.mkdtemp(prefix=f"sheetpi-{prefix}-")
-    chrome = subprocess.Popen([
-        CHROME, "--headless=new", "--no-sandbox", "--disable-gpu",
-        "--window-size=1440,900",
-        f"--remote-debugging-port={port}", "--no-first-run", f"--user-data-dir={profile}", "about:blank",
-        "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """真实链路（V13/V14 等）：真的请求 DeepSeek ASR/TTS、真的走网络，但**声音照样不出**。
 
-    info = harness.wait_debug_port(port, chrome)
-    from websocket import create_connection
-
-    class Sess:
-        def __init__(self2):
-            self2.ws = create_connection(
-                next(t["webSocketDebuggerUrl"] for t in info if t["type"] == "page"), timeout=harness.WS_TIMEOUT)
-            self2.mid = 0
-        def send(self2, method, params=None):
-            self2.mid += 1
-            self2.ws.send(json.dumps({"id": self2.mid, "method": method, "params": params or {}}))
-            while True:
-                msg = json.loads(self2.ws.recv())
-                if msg.get("id") == self2.mid:
-                    if "error" in msg:
-                        raise RuntimeError(f"{method}: {msg['error']}")
-                    return msg["result"]
-        def ev(self2, expr):
-            r = self2.send("Runtime.evaluate", {"expression": expr, "awaitPromise": True, "returnByValue": True})
-            if r.get("exceptionDetails"):
-                raise RuntimeError(json.dumps(r["exceptionDetails"], ensure_ascii=False)[:1500])
-            return r["result"].get("value")
-        def shot(self2, path):
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            Path(path).write_bytes(base64.b64decode(self2.send("Page.captureScreenshot", {"format": "png"})["data"]))
-
-    try:
-        sess = Sess()
-    except Exception:
-        chrome.terminate(); shutil.rmtree(profile, ignore_errors=True); raise
-    sess._chrome, sess._profile = chrome, profile
-    return chrome, sess
+    2026-12-04 改：以前这里自己拼启动参数、故意不带 --mute-audio，TTS 返回的音频会从扬声器外放。
+    用户要求测试不能发出声音，有声测试要等用户明确说了才做（届时设 SHEETPI_ALLOW_AUDIO=1，见 harness._mute_args）。
+    现在“真实”只指网络链路；静音由 harness 总闸保证。
+    autoplay 保持默认 "gesture"：V13 专门测“没有手势时 audio.play() 被自动播放策略拒绝”，依赖这个策略。
+    """
+    extra = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+    return harness.launch_chrome(prefix=prefix, extra_args=extra)
 
 
 def open_app(sess, stub_source, muted=True, url=URL):
+    """打开应用。AUDIO_STUB（静音拦截）**无条件注入**——静音不取决于 muted。
+    muted 的含义不变：True 注入静音套件的桩（VOICE_STUB），False 是真实网络链路（REAL_STUB）。两种都不出声。"""
     sess.send("Page.enable")
-    if muted:
-        sess.send("Page.addScriptToEvaluateOnNewDocument", {"source": harness.AUDIO_STUB})
+    sess.send("Page.addScriptToEvaluateOnNewDocument", {"source": harness.AUDIO_STUB})
     if stub_source:
         sess.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub_source})
     sess.send("Page.navigate", {"url": url})
@@ -2543,12 +2514,13 @@ def run_live(wav_path, prefix, key, body):
     屏幕锁定时无头 Chrome 的假麦克风设备拿不到音频（getUserMedia 挂起，2026-11-30 实测），
     这时改用页面内的 PCM 假麦克风：wav 以 base64 注入页面，由 AudioContext 抽水喂给 MediaStream。
     麦克风是合成的，识别仍是真实 DeepSeek。显式指定：VOICE_PROBE_PAGE_MIC=1 / =0。"""
-    extra = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+    # autoplay="allow"：假麦克风要靠 AudioContext 抽水，策略太严会卡在 suspended。出声仍被 AUDIO_STUB 拦着。
+    extra = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
              f"--use-file-for-fake-audio-capture={wav_path}",
              # 锁屏 / 后台时 Chrome 会把页面的定时器和音频回调压慢（ScriptProcessor 几乎不出帧），这四个开关关掉它
              "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
              "--disable-backgrounding-occluded-windows", "--disable-features=IntensiveWakeUpThrottling"]
-    chrome, sess = harness.launch_chrome(prefix=prefix, extra_args=extra)
+    chrome, sess = harness.launch_chrome(prefix=prefix, extra_args=extra, autoplay="allow")
     try:
         sess.send("Page.enable")
         sess.send("Page.addScriptToEvaluateOnNewDocument", {"source": harness.AUDIO_STUB})

@@ -71,7 +71,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表）。注意：原件里有会出声的语音用例，安静环境请用 audit-tools/probes/make_e2e_muted.py 生成静音副本再跑
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），333 项。自带静音，可以直接跑
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
@@ -356,7 +356,7 @@ src/
   App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4309 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（静音副本 325 项；原件另含 8 个会出声的语音用例，安静环境请用 audit-tools 的静音副本）
+  e2e.py        CDP 端到端（333 项，含 8 个语音用例；自带静音：进程级 --mute-audio + 页面加载前拦截音频 API）
   test-convert.ts 转换回环
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   test-regress-markdown.tsx / test-regress-assistant.ts / test-regress-files-summary.ts  专项回归（AI 回答渲染、智能助手、文件读写与汇总）

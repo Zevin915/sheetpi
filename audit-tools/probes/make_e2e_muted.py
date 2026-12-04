@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""由项目的 scripts/e2e.py 生成“静音 + 去掉语音用例”的副本。
+"""【已退役 · 2026-12-04】保留只为解释历史证据里的 `e2e_muted*.txt` 是怎么来的。不要再运行。
+
+现在 scripts/e2e.py 原件自带静音（进程级 --mute-audio + 页面加载前拦截音频 API），直接跑原件即可：
+    .venv/bin/python3 scripts/e2e.py
+这样 8 个语音用例也被覆盖到（333 项），而旧做法是把它们整块删掉、只跑 325 项。
+需要确认静音没被改坏：.venv/bin/python3 audit-tools/probes/mute_selfcheck.py
+
+---- 以下是退役前的说明 ----
+由项目的 scripts/e2e.py 生成“静音 + 去掉语音用例”的副本。
 
 为什么需要：scripts/e2e.py 里有一批语音用例，会打开语音助手面板——进入语音模式会播放提示音并
 朗读“我在，请说。”。在安静环境（办公室、深夜、会议中）不能直接跑原件。
@@ -34,6 +42,7 @@ AUDIO_STUB = ('    send("Page.addScriptToEvaluateOnNewDocument", {"source": "(()
 
 
 def main():
+    sys.exit("make_e2e_muted.py 已退役（2026-12-04）：scripts/e2e.py 原件自带静音，请直接运行 .venv/bin/python3 scripts/e2e.py")
     lines = SRC.read_text(encoding="utf-8").split("\n")
     header = re.compile(r"^    # ")
     heads = [i for i, l in enumerate(lines) if header.match(l)]

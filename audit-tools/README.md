@@ -30,9 +30,9 @@ cd sheetx
 # 0) 生成浏览器探针要用的输入文件
 pnpm tsx audit-tools/node/mk-input.ts
 
-# 1) 项目的 e2e，静音版（原 scripts/e2e.py 含会出声的语音用例）
-python3 audit-tools/probes/make_e2e_muted.py
-.venv/bin/python3 audit-tools/.work/e2e_muted.py
+# 1) 项目的 e2e（原件自带静音，含语音用例共 333 项；直接跑，不需要生成副本）
+.venv/bin/python3 scripts/e2e.py
+.venv/bin/python3 audit-tools/probes/mute_selfcheck.py   # 静音保证自检（6 项）：改过 harness 的 AUDIO_STUB 或启动参数后跑一次
 
 # 2) 浏览器探针（全部 / 指定探针）
 .venv/bin/python3 audit-tools/probes/probe_round1.py
@@ -72,7 +72,7 @@ audit-tools/
 │   ├── probe_round1..8.py     审计过程中按时间顺序写的 8 轮探针（编号见下表）
 │   ├── shots.py               UI 走查截图（主界面/侧栏/设置/弹窗/最小宽度/深色主题…）
 │   ├── compare_refs.py        dev 与生产构建对照（@/#// 引用补全）
-│   ├── make_e2e_muted.py      由 scripts/e2e.py 生成静音、去语音用例的副本
+│   ├── make_e2e_muted.py      【已退役】以前由 scripts/e2e.py 生成“静音 + 去语音用例”的副本。2026-12-04 起原件自带静音，直接跑原件
 │   ├── probe_real_model.py    真实模型的 13 个对话场景（会花额度；需要 Key）
 │   ├── probe_stream_crash.py  伪造分段的流式响应，驱动应用自己的流式代码；崩溃监视 + 调试器抓栈
 │   ├── probe_formulas.py      公式正确性（整列引用 × 公式验证任务 × 单元格）
@@ -438,7 +438,17 @@ SHEETPI_TEST_MODEL=deepseek-flash
 
 ## 注意事项
 
-**声音**。进入语音助手面板会播放提示音并朗读。`scripts/e2e.py` 原件里有 8 个这样的用例，安静环境不要直接跑；用 `make_e2e_muted.py` 生成的副本。本目录所有浏览器工具都带双重静音（`--mute-audio` + 页面加载前拦截音频 API）。语音助手本身在 2026-11-26 用 `voice_probe.py` 做了运行验证（默认模式同样静音；`VOICE_PROBE_REAL=1` 的真实链路里 V13 不静音、会真实出声，V14–V17、V19 带静音但会调用真实的识别 / 合成接口）。`desktop_probe.py` 在桌面窗口里全程不外放（播放桩）、不调真实接口。
+**声音**（2026-12-04 起：**所有浏览器测试一律不出声**，这是用户要求；需要听声音的测试要等用户明确说了才做）。
+
+静音由框架保证，不靠每个脚本自己记得：
+- `harness.launch_chrome`：进程级 `--mute-audio` **强制带上**，任何 `extra_args` 都取消不了；页面加载前注入 `AUDIO_STUB`（拦 `speechSynthesis.speak` / 振荡器 / 直接发声的源节点 / `<audio>` 播放；连到扬声器的连接一律改接到零增益节点兜底）。
+- 自己启动 Chrome 的脚本（`scripts/e2e.py`、`check-*.py`、`shot.py`、`perf/stress.py`）：启动参数带 `--mute-audio`；`e2e.py` 另有页面级拦截（它有 8 个用例会真的打开语音助手面板）。
+- `voice_probe.py` 的真实链路（`VOICE_PROBE_REAL=1`，V13–V17、V19）**以前 V13 会真实外放**，现在同样不出声——“真实”只指网络链路（真的请求 DeepSeek ASR/TTS）。
+- 唯一的出口是环境变量 `SHEETPI_ALLOW_AUDIO=1`，只给需要听声音的人工调试用；脚本本身永远不要设。
+
+`autoplay` 参数和静音是两回事：`launch_chrome(autoplay="allow")` 只是放宽自动播放策略，给**采集侧**用（假麦克风要靠 AudioContext 抽水）；播放侧照样被拦。V13 测“没有手势时 `audio.play()` 被策略拒绝”，依赖默认的 `"gesture"`，别给它传 `allow`。
+
+改过 `harness.py` 的 `AUDIO_STUB` 或启动参数之后，跑 `mute_selfcheck.py` 确认没把静音改坏。历史记录里的“静音副本 325 项”是当时的做法（原件 333 = 325 + 8 个语音用例，过去在安静环境被跳过）。`desktop_probe.py` 在桌面窗口里全程不外放（播放桩）、不调真实接口。
 
 **WPS 会占屏幕**。`open -a wpsoffice <文件>` 会切到 WPS 窗口；检查完记得关掉打开的标签页。
 

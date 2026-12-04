@@ -5,15 +5,42 @@ from websocket import create_connection
 
 URL = os.environ.get("SHEETPI_URL", "http://localhost:5188/")
 
+# 静音（2026-12-04 用户要求：测试不能发出声音）。本文件有十几个用例会真的打开语音助手面板，
+# 那是提示音和 TTS 播报的入口。两道保证：① 进程级 --mute-audio（下方启动参数）；② 页面加载前注入下面这段，
+# 把 speak / 振荡器 / 媒体播放 / 音频输出全部拦掉。有实用例的判断只看 DOM 和文案，不依赖是否真的出声。
+# 需要听声音的人工调试才设 SHEETPI_ALLOW_AUDIO=1；脚本本身永远不要设。
+AUDIO_STUB = (
+    "(() => { try { "
+    "if (window.speechSynthesis) { window.speechSynthesis.speak = () => {}; } "
+    "const AC = window.AudioContext || window.webkitAudioContext; "
+    "if (AC) { "
+    "const o = AC.prototype.createOscillator; "
+    "AC.prototype.createOscillator = function () { const n = o.call(this); n.start = () => {}; n.stop = () => {}; return n; }; "
+    "for (const K of ['AudioBufferSourceNode', 'ConstantSourceNode']) { "
+    "const P = window[K] && window[K].prototype; if (P && P.start) { P.start = function () {}; } } "
+    "const AN = window.AudioNode && window.AudioNode.prototype; "
+    "if (AN && AN.connect) { const c = AN.connect; "
+    "AN.connect = function (target) { "
+    "try { if (target instanceof AudioDestinationNode) { "
+    "if (!this.context.__silentGain__) { const g = this.context.createGain(); g.gain.value = 0; c.call(g, this.context.destination); this.context.__silentGain__ = g; } "
+    "return c.call(this, this.context.__silentGain__); } } catch (e) {} "
+    "return c.apply(this, arguments); }; } "
+    "} "
+    "HTMLMediaElement.prototype.play = function () { this.muted = true; this.volume = 0; return Promise.resolve(); }; "
+    "} catch (e) { window.__AUDIO_STUB_ERROR__ = String(e); } })();"
+)
+
 # 每次使用全新浏览器配置与随机端口：避免上次会话恢复拖慢/污染测试
 _sock = socket.socket()
 _sock.bind(("127.0.0.1", 0))
 port = _sock.getsockname()[1]
 _sock.close()
 profile = tempfile.mkdtemp(prefix="sheetpi-e2e-")
+_allow_audio = os.environ.get("SHEETPI_ALLOW_AUDIO") == "1"      # 只有需要听声音的人工调试才设；脚本本身永远不要设
 chrome = subprocess.Popen([
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "--headless=new", "--no-sandbox", "--disable-gpu", "--window-size=1440,900", f"--remote-debugging-port={port}",
+    "--headless=new", "--no-sandbox", "--disable-gpu", *([] if _allow_audio else ["--mute-audio"]),
+    "--window-size=1440,900", f"--remote-debugging-port={port}",
     "--no-first-run", f"--user-data-dir={profile}", "about:blank",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
@@ -51,6 +78,8 @@ try:
         return r["result"].get("value")
 
     send("Page.enable")
+    if not _allow_audio:
+        send("Page.addScriptToEvaluateOnNewDocument", {"source": AUDIO_STUB})
     send("Page.navigate", {"url": URL})
     # 轮询等待 Univer + 调试钩子就绪
     ready = False

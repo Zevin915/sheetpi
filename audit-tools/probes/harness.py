@@ -14,9 +14,11 @@
 探针 JS 里可用的预置变量（见 PRELUDE）：
     S = window.__SHEETPI__（仅 dev 构建存在的调试钩子）、api、sleep、C()、mk()、load()、lastDoc()
 
-静音保证（重要）：--mute-audio + 页面加载前拦截 speechSynthesis.speak / AudioContext.createOscillator / 媒体播放。
-    任何探针都【不要】打开“语音助手”面板——进入语音模式会触发提示音和 TTS 播报。
-    项目的 scripts/e2e.py 原件里含语音用例，安静环境下请改用 make_e2e_muted.py 生成的副本。
+静音保证（重要，2026-12-04 加强）：所有浏览器测试一律不出声（用户要求）。
+    launch_chrome 强制带进程级 --mute-audio（取消不了，除非显式设 SHEETPI_ALLOW_AUDIO=1 做有声调试），
+    open_app 在页面加载前注入 AUDIO_STUB：speechSynthesis.speak / 振荡器 / 直接发声的源节点 / 媒体播放全部拦掉，
+    连到扬声器的连接改接到零增益节点兜底。所以打开“语音助手”面板也不会出声，探针可以放心测语音入口。
+    改过 AUDIO_STUB 或启动参数后跑 mute_selfcheck.py 确认。scripts/e2e.py 原件同样自带静音，直接跑。
 
 环境变量：
     SHEETPI_URL              页面地址，默认 http://localhost:5188/
@@ -55,12 +57,29 @@ CHROME = os.environ.get("SHEETPI_CHROME", "/Applications/Google Chrome.app/Conte
 
 AUDIO_STUB = (
     "(() => { try { "
+    # TTS（浏览器语音合成）：speak 直接吞掉，cancel / getVoices 保持可用（设置页要列声音）
     "if (window.speechSynthesis) { window.speechSynthesis.speak = () => {}; } "
     "const AC = window.AudioContext || window.webkitAudioContext; "
-    "if (AC) { const o = AC.prototype.createOscillator; "
-    "AC.prototype.createOscillator = function () { const n = o.call(this); n.start = () => {}; n.stop = () => {}; return n; }; } "
-    "HTMLMediaElement.prototype.play = function () { return Promise.resolve(); }; "
-    "} catch (e) {} })();"
+    "if (AC) { "
+    # 提示音（振荡器）：节点照常创建（探针要数创建次数），只是不真正出声
+    "const o = AC.prototype.createOscillator; "
+    "AC.prototype.createOscillator = function () { const n = o.call(this); n.start = () => {}; n.stop = () => {}; return n; }; "
+    # 直接发声的源节点（TTS 音频解码后可能走 AudioBufferSourceNode）：start 不真正启动
+    "for (const K of ['AudioBufferSourceNode', 'ConstantSourceNode']) { "
+    "const P = window[K] && window[K].prototype; if (P && P.start) { P.start = function () {}; } } "
+    # 兜底：任何连到扬声器（destination）的连接，改连到一个零增益节点。即使上面有节点类型漏网，到扬声器也是静音。
+    # 只改 AudioNode.prototype.connect 的 destination 分支，不碰 AudioContext 原型（探针的记录层会把 AudioContext 换成子类）
+    "const AN = window.AudioNode && window.AudioNode.prototype; "
+    "if (AN && AN.connect) { const c = AN.connect; "
+    "AN.connect = function (target) { "
+    "try { if (target instanceof AudioDestinationNode) { "
+    "if (!this.context.__silentGain__) { const g = this.context.createGain(); g.gain.value = 0; c.call(g, this.context.destination); this.context.__silentGain__ = g; } "
+    "return c.call(this, this.context.__silentGain__); } } catch (e) {} "
+    "return c.apply(this, arguments); }; } "
+    "} "
+    # TTS 返回的音频 URL 走 <audio> 播放：play 解析但不播放
+    "HTMLMediaElement.prototype.play = function () { this.muted = true; this.volume = 0; return Promise.resolve(); }; "
+    "} catch (e) { window.__AUDIO_STUB_ERROR__ = String(e); } })();"
 )
 
 PRELUDE = r"""
@@ -98,18 +117,39 @@ def _ready(expr):
     return "typeof window.__SHEETPI__==='object' && !!window.__SHEETPI__.api && typeof window.__SHEETPI__.runTask==='function' && " + expr
 
 
-def launch_chrome(prefix, window_size="1440,900", extra_args=()):
-    """启动静音 headless Chrome，返回 (进程, CDP 会话封装)。调用方负责调用 close()。"""
+def _mute_args():
+    """静音总闸。--mute-audio 永远带上：这是 Chrome 进程级的输出静音，任何 extra_args 都取消不了。
+    唯一的例外是显式设置 SHEETPI_ALLOW_AUDIO=1（留给需要听声音的人工调试，脚本永远不要设）。"""
+    if os.environ.get("SHEETPI_ALLOW_AUDIO") == "1":
+        return []
+    return ["--mute-audio"]
+
+
+def launch_chrome(prefix, window_size="1440,900", extra_args=(), autoplay="gesture"):
+    """启动静音 headless Chrome，返回 (进程, CDP 会话封装)。调用方负责调用 close()。
+
+    静音是这里保证的，不是靠每个探针自己记得（2026-12-04 用户要求：测试不能发出声音）：
+      1. 进程级 --mute-audio（强制，见 _mute_args）
+      2. 页面加载前注入 AUDIO_STUB：speak / 振荡器 / 媒体播放 / 音频图输出全部拦掉
+    extra_args 里即使有人传了 --mute-audio 也无妨（去重）；取消静音只能靠 SHEETPI_ALLOW_AUDIO=1。
+
+    autoplay 只管**自动播放策略**，和静音是两回事，所以留给调用方决定：
+      - "gesture"（默认）：需要用户手势才能自动播放。V13 专门测“没有手势时 audio.play() 被拒绝”，依赖这个。
+      - "allow"：不需要手势。给**采集侧**用——假麦克风要靠 AudioContext 抽水喂 MediaStream，
+        策略太严会让 AudioContext 卡在 suspended、识别挂起。播放侧照样被 AUDIO_STUB 拦着，不会出声。
+    """
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     sock.close()
     profile = tempfile.mkdtemp(prefix=f"sheetpi-{prefix}-")
+    extra = [a for a in (extra_args or ()) if a != "--mute-audio" and not a.startswith("--autoplay-policy=")]
     chrome = subprocess.Popen([
-        CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--mute-audio",
-        "--autoplay-policy=user-gesture-required", f"--window-size={window_size}",
+        CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", *_mute_args(),
+        f"--autoplay-policy={'no-user-gesture-required' if autoplay == 'allow' else 'user-gesture-required'}",
+        f"--window-size={window_size}",
         f"--remote-debugging-port={port}", "--no-first-run", f"--user-data-dir={profile}", "about:blank",
-        *extra_args,
+        *extra,
     ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     class Session:
