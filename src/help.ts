@@ -40,7 +40,7 @@ function buildHelpEntries(): HelpEntry[] {
     detail: t("help.intro.detail"),
     example: t("help.intro.example"),
     keywords: L("help.intro.keywords"),
-    docs: "README.md · 运行 / 功能总览",
+    docs: t("help.intro.docs"),
   },
   {
     id: "workbook-tabs",

@@ -9,7 +9,7 @@ import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
 import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "./voiceSpeech";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
-import { loadAiPrefs, type PermissionMode } from "./aiPrefs";
+import { loadAiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
 import type { CompanionAction } from "./companion";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
@@ -1864,11 +1864,13 @@ export function AgentSidebar(props: Props) {
     }
   }
 
+  // 快捷建议：labelKey 用于显示（跟语言），textZh / textEn 是点下去发给 AI 的话。
+  // 中文那句必须保持原样（模型已按中文指令调过）；英文模式给对应的英文指令。
   const quick = [
-    { label: "汇总选区", text: "对当前选区做汇总，按第一个文本列分组求和。" },
-    { label: "美化表头", text: "美化当前表的表头。" },
-    { label: "说明结构", text: "说明当前工作表的结构、字段类型和数据质量，不要修改。" },
-    { label: "降序排序", text: "把当前选区按第一列降序排序。" },
+    { labelKey: "sb.quick.summary" as const, textZh: "对当前选区做汇总，按第一个文本列分组求和。", textEn: "Summarize the current selection, grouping by the first text column and summing." },
+    { labelKey: "sb.quick.beautify" as const, textZh: "美化当前表的表头。", textEn: "Style the header of the current sheet." },
+    { labelKey: "sb.quick.explain" as const, textZh: "说明当前工作表的结构、字段类型和数据质量，不要修改。", textEn: "Explain the current sheet's structure, field types and data quality. Don't change anything." },
+    { labelKey: "sb.quick.sortDesc" as const, textZh: "把当前选区按第一列降序排序。", textEn: "Sort the current selection by the first column, descending." },
   ];
 
   if (voiceMode) {
@@ -1877,23 +1879,23 @@ export function AgentSidebar(props: Props) {
     const dotClass = (pending || pendingAsk) ? "asking" : speaking ? "speaking" : busy ? "working" : "idle";
 
     return (
-      <div className="voice-assistant" aria-label="语音助手">
+      <div className="voice-assistant" aria-label={tr("sb.voiceAssistant")}>
         <div className="voice-panel">
           <div className="voice-head">
-            <span className="voice-title">SheetPi 语音</span>
+            <span className="voice-title">{tr("sb.voiceTitle")}</span>
             <div className="voice-head-actions">
-              <button className="voice-icon-btn" title="展开侧栏" onClick={() => onSwitchMode?.(false)}>☰</button>
-              <button className="voice-icon-btn" title="关闭" onClick={onClose}>×</button>
+              <button className="voice-icon-btn" title={tr("sb.expandSidebar")} onClick={() => onSwitchMode?.(false)}>☰</button>
+              <button className="voice-icon-btn" title={tr("sb.close")} onClick={onClose}>×</button>
             </div>
           </div>
           <div className="voice-status">
             <span className={"voice-dot " + dotClass} />
-            <span>{(pending || pendingAsk) ? "等待确认" : speaking ? "说话中" : busy ? "工作中" : "空闲"}</span>
-            {listening && <span className="voice-listening">聆听中…</span>}
+            <span>{(pending || pendingAsk) ? tr("sb.awaitConfirm") : speaking ? tr("sb.speaking") : busy ? tr("sb.working") : tr("sb.idle")}</span>
+            {listening && <span className="voice-listening">{tr("sb.listening")}</span>}
           </div>
           <div className="voice-shared">
             <div className="voice-last">
-              {pending ? "需要你确认：「确认」或「取消」说一声，也可以点按钮" : pendingAsk ? `${pendingAsk.question}（可以直接说选项）` : (lastAssistant?.text || "说点什么，例如“描述统计当前表”")}
+              {pending ? tr("sb.needConfirm") : pendingAsk ? `${pendingAsk.question}${tr("sb.canSayOption")}` : (lastAssistant?.text || tr("sb.saySomething"))}
             </div>
             {voiceTips.length > 0 && (
               <div className="voice-tips">
@@ -1905,8 +1907,8 @@ export function AgentSidebar(props: Props) {
           </div>
           {pending && (
             <div className="voice-confirm">
-              <button className="voice-btn ok" onClick={() => answer(true)}>执行</button>
-              <button className="voice-btn" onClick={() => answer(false)}>取消</button>
+              <button className="voice-btn ok" onClick={() => answer(true)}>{tr("sb.doIt")}</button>
+              <button className="voice-btn" onClick={() => answer(false)}>{tr("sb.cancel")}</button>
             </div>
           )}
           {pendingAsk && (
@@ -1917,7 +1919,7 @@ export function AgentSidebar(props: Props) {
           <div className="voice-input-row">
             <input
               value={voiceText}
-              placeholder={listening ? "正在听…" : "语音或键盘输入"}
+              placeholder={listening ? tr("sb.listeningPlaceholder") : tr("sb.inputPlaceholder")}
               onChange={(e) => setVoiceText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -1928,75 +1930,75 @@ export function AgentSidebar(props: Props) {
                 }
               }}
             />
-            <button className={"voice-mic" + (listening ? " on" : "")} title={listening ? "停止聆听" : "语音输入"} aria-label="语音输入" onClick={toggleVoiceListening}>
+            <button className={"voice-mic" + (listening ? " on" : "")} title={listening ? tr("sb.stopListening") : tr("sb.voiceInput")} aria-label={tr("sb.voiceInput")} onClick={toggleVoiceListening}>
               <IconMicrophone size={16} />
             </button>
           </div>
           <div className="voice-tools">
-            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label="实时对话" title="实时对话（持续聆听，可以随时插话：你一开口，它就停下来听你说）" onClick={() => void toggleRealtime()}>
-              <IconWaveSine size={14} /><span>实时</span>
+            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label={tr("sb.realtime")} title={tr("sb.realtimeHint")} onClick={() => void toggleRealtime()}>
+              <IconWaveSine size={14} /><span>{tr("sb.realtimeShort")}</span>
             </button>
-            <button className="voice-tool" aria-label="检测麦克风" title="检测麦克风" onClick={() => void checkMic()}>
-              <IconMicrophone2 size={14} /><span>检测</span>
+            <button className="voice-tool" aria-label={tr("sb.checkMic")} title={tr("sb.checkMic")} onClick={() => void checkMic()}>
+              <IconMicrophone2 size={14} /><span>{tr("sb.checkShort")}</span>
             </button>
-            <button className={"voice-tool" + (recording ? " on" : "")} aria-label="录音识别" title="录音识别（DeepSeek ASR）" disabled={recBusy}
+            <button className={"voice-tool" + (recording ? " on" : "")} aria-label={tr("sb.recordInput")} title={tr("sb.recordHint")} disabled={recBusy}
               onClick={() => (recording ? void stopRecording() : void startRecording())}>
-              <IconMicrophone size={14} /><span>{recBusy ? "请求" : recording ? "停止" : "录音"}</span>
+              <IconMicrophone size={14} /><span>{recBusy ? tr("sb.requesting") : recording ? tr("sb.stop") : tr("sb.record")}</span>
             </button>
-            <button className={"voice-tool" + (autoDialog ? " on" : "")} aria-label="自动对话" title="自动对话（持续聆听）" onClick={() => setAutoDialog((v) => !v)}>
-              <IconRepeat size={14} /><span>自动</span>
+            <button className={"voice-tool" + (autoDialog ? " on" : "")} aria-label={tr("sb.autoDialog")} title={tr("sb.autoDialogHint")} onClick={() => setAutoDialog((v) => !v)}>
+              <IconRepeat size={14} /><span>{tr("sb.autoShort")}</span>
             </button>
-            <button className={"voice-tool" + (wakeMode ? " on" : "")} aria-label="唤醒监听" title="唤醒监听（说“呱呱”）" onClick={() => (wakeMode ? stopWake() : startWake())}>
-              <IconEar size={14} /><span>唤醒</span>
+            <button className={"voice-tool" + (wakeMode ? " on" : "")} aria-label={tr("sb.wakeListen")} title={tf("sb.wakeHint", { word: wakeWord || defaultWakeWord() })} onClick={() => (wakeMode ? stopWake() : startWake())}>
+              <IconEar size={14} /><span>{tr("sb.wakeShort")}</span>
             </button>
           </div>
-          <div className="voice-hint">{voiceSupported ? "唤醒、自动、实时、麦克风按钮都用 DeepSeek 识别（需要 API Key）；实时对话可以随时插话" : "当前浏览器不支持麦克风，可用键盘输入"}</div>
+          <div className="voice-hint">{voiceSupported ? tr("sb.voiceHint") : tr("sb.noMicHint")}</div>
         </div>
       </div>
     );
   }
 
   return (
-    <aside className="agent-sidebar" aria-label="智能助手">
+    <aside className="agent-sidebar" aria-label={tr("sb.assistant")}>
       <div className="agent-sidebar-head">
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">
-          <div className="agent-name">SheetPi 智能 <span className="agent-model-chip">{model}</span></div>
-          <button className="agent-conv-title" onClick={() => setHistoryOpen((v) => !v)} title="切换对话">
-            🗂 {currentTitle} · {connected ? "已连接" : "未连接"}
+          <div className="agent-name">{tr("sb.agentName")} <span className="agent-model-chip">{model}</span></div>
+          <button className="agent-conv-title" onClick={() => setHistoryOpen((v) => !v)} title={tr("sb.switchConv")}>
+            🗂 {currentTitle} · {connected ? tr("sb.connected") : tr("sb.notConnected")}
           </button>
         </div>
         <div className="agent-head-actions">
-          <button className="agent-icon-btn" title="切换到语音助手" aria-label="切换到语音助手" onClick={() => onSwitchMode?.(true)}>🎤</button>
-          <button className="agent-icon-btn" title="历史对话" onClick={() => setHistoryOpen((v) => !v)}>☰</button>
-          <button className="agent-icon-btn" title="新对话" onClick={() => void newConversation()}>⊕</button>
-          <button className="agent-icon-btn" title="关闭" onClick={onClose}>×</button>
+          <button className="agent-icon-btn" title={tr("sb.toVoice")} aria-label={tr("sb.toVoice")} onClick={() => onSwitchMode?.(true)}>🎤</button>
+          <button className="agent-icon-btn" title={tr("sb.history")} onClick={() => setHistoryOpen((v) => !v)}>☰</button>
+          <button className="agent-icon-btn" title={tr("sb.newConv")} onClick={() => void newConversation()}>⊕</button>
+          <button className="agent-icon-btn" title={tr("sb.close")} onClick={onClose}>×</button>
         </div>
       </div>
 
       <div className="agent-ctx">
         <span className="agent-ctx-dot" />
-        <span className="agent-ctx-label">焦点</span>
+        <span className="agent-ctx-label">{tr("sb.focus")}</span>
         <span className="agent-ctx-sheet" title={ctx?.sheetName ?? ""}>{ctx?.sheetName ?? "—"}</span>
         <span className="agent-ctx-range">{ctx?.range ?? "—"}</span>
-        <span className="agent-ctx-meta">{ctx ? `${ctx.rows} 行 × ${ctx.cols} 列` : ""}</span>
-        <button className="agent-ctx-refresh" title="刷新上下文" onClick={() => setCtx(getContext())}>⟳</button>
+        <span className="agent-ctx-meta">{ctx ? tf("sb.rowsCols", { rows: ctx.rows, cols: ctx.cols }) : ""}</span>
+        <button className="agent-ctx-refresh" title={tr("sb.refreshCtx")} onClick={() => setCtx(getContext())}>⟳</button>
       </div>
 
       {historyOpen && (
         <div className="agent-conv-drawer">
           <div className="agent-conv-head">
-            <span>对话记录</span>
-            <button onClick={() => void newConversation()}>新建</button>
+            <span>{tr("sb.historyTitle")}</span>
+            <button onClick={() => void newConversation()}>{tr("sb.newShort")}</button>
           </div>
-          {!conversations.length && <div className="agent-conv-empty">还没有保存的对话</div>}
+          {!conversations.length && <div className="agent-conv-empty">{tr("sb.noConvs")}</div>}
           {conversations.map((c) => (
             <div key={c.id} className={"agent-conv-item" + (c.id === convId ? " on" : "")} onClick={() => void loadConv(c.id)}>
               <div className="agent-conv-main">
-                <div className="agent-conv-title">{c.title || "未命名对话"}</div>
-                <div className="agent-conv-meta">{new Date(c.updatedAt).toLocaleString("zh-CN", { hour12: false })} · {(c.messages ?? []).length} 条</div>
+                <div className="agent-conv-title">{c.title || tr("sb.untitled")}</div>
+                <div className="agent-conv-meta">{tf("sb.convMeta", { time: new Date(c.updatedAt).toLocaleString(getLang(), { hour12: false }), n: (c.messages ?? []).length })}</div>
               </div>
-              <button className="agent-conv-del" onClick={(e) => { e.stopPropagation(); void removeConv(c.id); }}>删</button>
+              <button className="agent-conv-del" onClick={(e) => { e.stopPropagation(); void removeConv(c.id); }}>{tr("sb.delShort")}</button>
             </div>
           ))}
         </div>
@@ -2005,16 +2007,16 @@ export function AgentSidebar(props: Props) {
       <div className="agent-messages" ref={scrollRef}>
         {!messages.length && !busy && (
           <div className="agent-empty">
-            <div className="agent-empty-title">让智能助手直接操作这张表</div>
-            <div className="agent-empty-hint">当前焦点就是对话上下文；说“这里/这块”会指到你选中的区域。</div>
+            <div className="agent-empty-title">{tr("sb.emptyTitle")}</div>
+            <div className="agent-empty-hint">{tr("sb.emptyHint")}</div>
             {!connected && (
               <div className="agent-empty-connect">
-                <div>未连接 DeepSeek。请先在「设置 → 智能」填入 API Key。</div>
-                <button className="agent-connect-btn" onClick={onOpenSettings}>打开 设置 → 智能</button>
+                <div>{tr("sb.noKey")}</div>
+                <button className="agent-connect-btn" onClick={onOpenSettings}>{tr("sb.openSettings")}</button>
               </div>
             )}
             {quick.map((q) => (
-              <button key={q.label} onClick={() => { setInput(q.text); inputRef.current?.focus(); }}>{q.label}</button>
+              <button key={q.labelKey} onClick={() => { setInput(getLang() === "en-US" ? q.textEn : q.textZh); inputRef.current?.focus(); }}>{tr(q.labelKey)}</button>
             ))}
           </div>
         )}
@@ -2022,7 +2024,7 @@ export function AgentSidebar(props: Props) {
           if (m.kind === "user") {
             return (
               <div key={m.id} className="agent-msg user">
-                <div className="agent-role"><span>你</span><CopyBtn text={m.text} /></div>
+                <div className="agent-role"><span>{tr("sb.you")}</span><CopyBtn text={m.text} /></div>
                 <div className="agent-text">{m.text}</div>
               </div>
             );
@@ -2037,11 +2039,11 @@ export function AgentSidebar(props: Props) {
           }
           if (m.kind === "web") {
             const head = m.searching
-              ? `正在搜索：${m.searching}`
-              : `搜索 ${m.searches} 次${m.opens ? ` · 打开 ${m.opens} 个网页` : ""}${m.citations ? ` · 回答里 ${m.citations} 处引用` : ""}`;
+              ? tf("sb.searching", { q: m.searching })
+              : tf("sb.searchSummary", { n: m.searches, opens: m.opens ? tf("sb.openedPages", { n: m.opens }) : "", cites: m.citations ? tf("sb.citations", { n: m.citations }) : "" });
             return (
               <div key={m.id} className="agent-msg web">
-                <div className="agent-role"><span>联网</span><span className="agent-web-count">{head}</span></div>
+                <div className="agent-role"><span>{tr("sb.web")}</span><span className="agent-web-count">{head}</span></div>
                 {m.queries.length > 0 && <div className="agent-web-queries">{m.queries.map((q, i) => <span key={i} className="agent-web-query">{q}</span>)}</div>}
                 {m.sources.length > 0 && (
                   <ol className="agent-web-sources">
@@ -2051,7 +2053,7 @@ export function AgentSidebar(props: Props) {
                         {s.site && <span className="agent-web-site">{s.site}</span>}
                       </li>
                     ))}
-                    {m.sources.length > 8 && <li className="agent-web-more">另有 {m.sources.length - 8} 条来源</li>}
+                    {m.sources.length > 8 && <li className="agent-web-more">{tf("sb.moreSources", { n: m.sources.length - 8 })}</li>}
                   </ol>
                 )}
               </div>
@@ -2063,21 +2065,21 @@ export function AgentSidebar(props: Props) {
               return (
                 <div key={m.id} className={"agent-msg tool" + (m.error ? " tool-error" : "")}>
                   <details>
-                    <summary className="agent-role">{m.error ? "工具失败" : "工具"} · {m.name}</summary>
+                    <summary className="agent-role">{m.error ? tr("sb.toolFailed") : tr("sb.tool")} · {m.name}</summary>
                     <div className="agent-tool-args">{JSON.stringify(m.args).slice(0, 240)}</div>
                     {(m.error || m.result) && <div className="agent-text">{m.error ?? m.result}</div>}
                   </details>
-                  {m.undoable && <button className="agent-undo" onClick={onUndo}>撤销</button>}
+                  {m.undoable && <button className="agent-undo" onClick={onUndo}>{tr("sb.undo")}</button>}
                 </div>
               );
             }
             return (
               <div key={m.id} className={"agent-msg tool" + (m.error ? " tool-error" : "")}>
-                <div className="agent-role">{m.error ? "工具失败" : "工具"}</div>
+                <div className="agent-role">{m.error ? tr("sb.toolFailed") : tr("sb.tool")}</div>
                 <div className="agent-tool-name">{m.name}</div>
                 <div className="agent-tool-args">{JSON.stringify(m.args).slice(0, 240)}</div>
                 {(m.error || m.result) && <div className="agent-text">{m.error ?? m.result}</div>}
-                {m.undoable && <button className="agent-undo" onClick={onUndo}>撤销</button>}
+                {m.undoable && <button className="agent-undo" onClick={onUndo}>{tr("sb.undo")}</button>}
               </div>
             );
           }
@@ -2085,14 +2087,14 @@ export function AgentSidebar(props: Props) {
         })}
         {pending && (
           <div className="agent-confirm">
-            <div className="agent-confirm-head">AI 想执行「{pending.name}」</div>
+            <div className="agent-confirm-head">{tf("sb.aiWantsTo", { name: pending.name })}</div>
             <pre className="agent-confirm-args">{JSON.stringify(pending.args, null, 2).slice(0, 1200)}</pre>
             <div className="agent-confirm-actions">
-              <button className="agent-btn primary" onClick={() => answer(true)}>执行</button>
-              <button className="agent-btn" onClick={() => locateTool(pending.name, pending.args)}>在表中定位</button>
-              <button className="agent-btn" onClick={() => answer(false)}>取消</button>
+              <button className="agent-btn primary" onClick={() => answer(true)}>{tr("sb.doIt")}</button>
+              <button className="agent-btn" onClick={() => locateTool(pending.name, pending.args)}>{tr("sb.locateInSheet")}</button>
+              <button className="agent-btn" onClick={() => answer(false)}>{tr("sb.cancel")}</button>
               {pending.name === "task" && taskUndoable(String(pending.args?.task ?? ""), pending.args?.params) && (
-                <span className="agent-confirm-hint">执行后可撤销</span>
+                <span className="agent-confirm-hint">{tr("sb.undoableHint")}</span>
               )}
             </div>
           </div>
@@ -2107,7 +2109,7 @@ export function AgentSidebar(props: Props) {
             </div>
           </div>
         )}
-        {busy && !pending && !pendingAsk && <div className="agent-msg status"><div className="agent-text">正在思考 / 执行工具…</div></div>}
+        {busy && !pending && !pendingAsk && <div className="agent-msg status"><div className="agent-text">{tr("sb.thinking")}</div></div>}
       </div>
 
       {error && <div className="agent-error">{error}</div>}
@@ -2118,7 +2120,7 @@ export function AgentSidebar(props: Props) {
             <button key={it.insert + i} className={"agent-suggest-item" + (i === suggest.index ? " on" : "")}
               onMouseDown={(e) => { e.preventDefault(); applySuggest(it); }}>{it.label}</button>
           ))}
-          <div className="agent-suggest-hint">↑↓ 选择 · Enter 插入 · Esc 关闭</div>
+          <div className="agent-suggest-hint">{tr("sb.suggestHint")}</div>
         </div>
       )}
       {refChips.length > 0 && (
@@ -2140,8 +2142,8 @@ export function AgentSidebar(props: Props) {
         <div className="agent-attach-chips">
           {pendingImages.map((src, i) => (
             <div key={i} className="agent-attach-item">
-              <img src={src} alt="截图" />
-              <button className="agent-attach-del" title="移除" onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}>×</button>
+              <img src={src} alt={tr("sb.screenshotAlt")} />
+              <button className="agent-attach-del" title={tr("sb.remove")} onClick={() => setPendingImages((prev) => prev.filter((_, j) => j !== i))}>×</button>
             </div>
           ))}
         </div>
@@ -2149,7 +2151,7 @@ export function AgentSidebar(props: Props) {
       <div className="agent-composer">
         <div className="agent-quick">
           {quick.slice(0, 3).map((q) => (
-            <button key={q.label} className="agent-qchip" onClick={() => { setInput(q.text); inputRef.current?.focus(); }}>{q.label}</button>
+            <button key={q.labelKey} className="agent-qchip" onClick={() => { setInput(getLang() === "en-US" ? q.textEn : q.textZh); inputRef.current?.focus(); }}>{tr(q.labelKey)}</button>
           ))}
         </div>
         <div className="agent-inputbox">
@@ -2162,7 +2164,7 @@ export function AgentSidebar(props: Props) {
               updateSuggest(e.target.value, e.target.selectionStart ?? e.target.value.length);
             }}
             onBlur={() => window.setTimeout(() => setSuggest(null), 120)}
-            placeholder="做什么？/ 引用技能，@ 工作表/工作簿，# 引用区域"
+            placeholder={tr("sb.inputPlaceholder2")}
             onKeyDown={(e) => {
               if (suggest) {
                 if (e.key === "ArrowDown") { e.preventDefault(); setSuggest((s2) => (s2 ? { ...s2, index: Math.min(s2.items.length - 1, s2.index + 1) } : s2)); return; }
@@ -2185,27 +2187,27 @@ export function AgentSidebar(props: Props) {
             }}
           />
           <div className="agent-input-row">
-            <span className="agent-input-hint">⌘J 聚焦 · 焦点跟随当前工作表</span>
+            <span className="agent-input-hint">{tr("sb.inputHint")}</span>
             <span className="grow" />
             <>
-              <button className="agent-btn" title="框选截图（拖拽选择区域）" aria-label="框选截图" onClick={() => { setCapturing(true); setCaptureRect(null); captureStartRef.current = null; }}><IconScreenshot size={14} stroke={1.8} /></button>
-              <button className="agent-btn" title="上传附件（txt/md/csv/json/图片）" aria-label="上传附件" onClick={() => fileInputRef.current?.click()}><IconPaperclip size={14} stroke={1.8} /></button>
+              <button className="agent-btn" title={tr("sb.captureHint")} aria-label={tr("sb.captureRegion")} onClick={() => { setCapturing(true); setCaptureRect(null); captureStartRef.current = null; }}><IconScreenshot size={14} stroke={1.8} /></button>
+              <button className="agent-btn" title={tr("sb.uploadHint")} aria-label={tr("sb.upload")} onClick={() => fileInputRef.current?.click()}><IconPaperclip size={14} stroke={1.8} /></button>
               <input ref={fileInputRef} type="file" multiple hidden
                 onChange={(e) => { void handleFiles(e.target.files); e.target.value = ""; }} />
-              <button className={"agent-btn agent-web-toggle" + (webOn ? " on" : "")} aria-pressed={webOn} aria-label="联网搜索"
-                title={webSearch && !webOn ? "联网搜索：当前模型不支持（只有 deepseek-flash 支持）" : webOn ? "联网搜索：开。AI 会自己判断什么时候搜索，回答附来源。点一下关闭" : "联网搜索：关。打开后遇到新闻、价格这类时效性问题，AI 会自动联网搜索再回答"}
-                onClick={toggleWeb}><IconWorld size={14} stroke={1.8} /><span>联网</span></button>
-              <button className="agent-btn agent-ref-btn" title="插入当前选区引用（#表!区域）" onClick={() => {
+              <button className={"agent-btn agent-web-toggle" + (webOn ? " on" : "")} aria-pressed={webOn} aria-label={tr("sb.searchShort")}
+                title={webSearch && !webOn ? tr("sb.webSearchUnsupported") : webOn ? tr("sb.webSearchOn") : tr("sb.webSearchOff")}
+                onClick={toggleWeb}><IconWorld size={14} stroke={1.8} /><span>{tr("sb.webShort")}</span></button>
+              <button className="agent-btn agent-ref-btn" title={tr("sb.refSelection")} onClick={() => {
                 try {
                   const c = getContext();
                   const token = `#${c.sheetName}!${c.range}`;
                   setInput((v) => (v ? v + " " : "") + token);
                   setRefChips((v) => [...v, `[引用区域] ${c.sheetName}!${c.range}`]);
                 } catch { /* ignore */ }
-              }}>引用选区</button>
+              }}>{tr("sb.refSelectionBtn")}</button>
               {busy
-                ? <button className="agent-btn" onClick={() => abortRef.current?.abort()}>停止</button>
-                : <button className="agent-btn primary" onClick={() => void send()} disabled={!input.trim()}>发送</button>}
+                ? <button className="agent-btn" onClick={() => abortRef.current?.abort()}>{tr("sb.abort")}</button>
+                : <button className="agent-btn primary" onClick={() => void send()} disabled={!input.trim()}>{tr("sb.send")}</button>}
             </>
           </div>
         </div>
@@ -2232,27 +2234,27 @@ export function AgentSidebar(props: Props) {
           }}
         >
           {captureRect && <div className="capture-box" style={{ left: captureRect.x, top: captureRect.y, width: captureRect.w, height: captureRect.h }} />}
-          <div className="capture-hint">拖动鼠标框选截图区域 · Esc 取消</div>
+          <div className="capture-hint">{tr("sb.captureDragHint")}</div>
         </div>
       )}
       <div className="agent-statusbar">
         <button className={"agent-status-mode " + mode} onClick={() => onMode(mode === "ask" ? "approve" : mode === "approve" ? "auto" : "ask")}
-          title="权限模式：问答（只读）/ 审批（写前确认）/ 自主（自动执行）">
-          {mode === "ask" ? "问答" : mode === "approve" ? "审批" : "自主"}
+          title={tr("sb.permissionHint")}>
+          {mode === "ask" ? tr("sb.modeAsk") : mode === "approve" ? tr("sb.modeApprove") : tr("sb.modeAuto")}
         </button>
-        <span className="agent-status-item" title="今日输入 + 输出 tokens">今日 {formatTokens(usageToday.prompt + usageToday.completion)} tok</span>
-        <span className="agent-status-item" title="今日估算费用（off-peak 价 ×7.2，仅供参考）">{formatCost(usageToday.cost)}</span>
+        <span className="agent-status-item" title={tr("sb.todayTokensHint")}>{tf("sb.todayTokens", { v: formatTokens(usageToday.prompt + usageToday.completion) })}</span>
+        <span className="agent-status-item" title={tr("sb.todayCostHint")}>{formatCost(usageToday.cost)}</span>
         <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy}
-          title={`DeepSeek 余额${balance ? `（更新于 ${new Date(balance.updatedAt).toLocaleTimeString("zh-CN", { hour12: false })}）` : ""}；点击立即刷新；每 30 分钟自动刷新`}>
-          {balance ? `余额 ¥${balance.total}` : "余额 —"}
+          title={tf("sb.balanceHint", { updated: balance ? tf("sb.balanceUpdated", { time: new Date(balance.updatedAt).toLocaleTimeString(getLang(), { hour12: false }) }) : "" })}>
+          {balance ? tf("sb.balance", { v: balance.total }) : tr("sb.balanceNone")}
         </button>
         <div className="agent-status-usage"
-          title={`上下文用量：系统提示约 ${usage.sysK}k tokens，历史约 ${usage.histK}k（按 1M 估算）${compactInfo ? `；上次压缩：摘要 ${compactInfo.summaryChars} 字，保留 ${compactInfo.kept} 条` : ""}`}>
+          title={tf("sb.ctxHint", { sys: usage.sysK, hist: usage.histK, compact: compactInfo ? tf("sb.compactInfo", { chars: compactInfo.summaryChars, kept: compactInfo.kept }) : "" })}>
           <div className="agent-usage-bar"><i className={usage.pct >= 65 ? "hot" : usage.pct >= 50 ? "warm" : ""} style={{ width: `${usage.pct}%` }} /></div>
           <span>{usage.pct.toFixed(1)}%</span>
         </div>
-        <button className="agent-status-icon" onClick={() => void compactHistory(true)} disabled={busy} title="压缩历史：摘要旧消息，保留最近 10 条" aria-label="压缩历史"><IconArrowsMinimize size={14} stroke={1.8} /></button>
-        <button className="agent-status-icon" onClick={() => void clearConversation()} disabled={busy} title="清除当前对话：删除消息与模型历史（不可恢复）" aria-label="清除对话"><IconTrash size={14} stroke={1.8} /></button>
+        <button className="agent-status-icon" onClick={() => void compactHistory(true)} disabled={busy} title={tr("sb.compactHistory")} aria-label={tr("sb.compactHistoryShort")}><IconArrowsMinimize size={14} stroke={1.8} /></button>
+        <button className="agent-status-icon" onClick={() => void clearConversation()} disabled={busy} title={tr("sb.clearConv")} aria-label={tr("sb.clearConvShort")}><IconTrash size={14} stroke={1.8} /></button>
       </div>
     </aside>
   );

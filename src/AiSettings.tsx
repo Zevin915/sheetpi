@@ -297,7 +297,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <pre>{fullPrompt}</pre>
         </details>
         <div className="pref-note">
-          手册一次性装入全部能力（工具、元数据/字典、{FORMULA_NAMES.length} 个公式、功能索引、设置项），约 1 万 tokens（按字符数估算），占 1M 上下文的 1% 左右；内容稳定可命中前缀缓存。
+          {tf("aiSettings.promptNote2", { n: FORMULA_NAMES.length })}
         </div>
         <div className="pref-note" style={{ marginTop: 6 }}>
           {t("aiSettings.sourceNote")}

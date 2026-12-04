@@ -33,8 +33,8 @@ export function SearchModal({ ctx }: { ctx: SearchModalCtx }) {
   return (
         <div className="modal-mask" onClick={() => setShowSearch(false)}>
           <div className="modal search-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">查找</div>
-            <div className="modal-hint">按单元格内容或公式查找；「下一个」逐条定位，「查找全部」列出结果，可生成带跳转链接的结果表。替换写回单元格原文，公式结果、显示值命中的会跳过。</div>
+            <div className="modal-title">{t("find.title")}</div>
+            <div className="modal-hint">{t("find.hint")}</div>
             <input className="search-input" autoFocus placeholder={t("find.placeholder")}
               value={searchQ}
               onChange={(e) => { setSearchQ(e.target.value); setSearchResults([]); setSearchPos(-1); }}
@@ -45,43 +45,43 @@ export function SearchModal({ ctx }: { ctx: SearchModalCtx }) {
                 onChange={(e) => setSearchReplace(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") void replaceOne(); }} />
               <button onClick={() => void replaceOne()} disabled={!searchResults.length}
-                title={searchResults.length ? t("find.replaceOneHint") : t("find.nothingToReplace")}>替换</button>
+                title={searchResults.length ? t("find.replaceOneHint") : t("find.nothingToReplace")}>{t("find.replaceBtn")}</button>
               <button onClick={() => void replaceAllHits()} disabled={!searchResults.length}
-                title={searchResults.length ? t("find.replaceAllHint") : t("find.nothingToReplace")}>全部替换</button>
+                title={searchResults.length ? t("find.replaceAllHint") : t("find.nothingToReplace")}>{t("find.replaceAllBtn")}</button>
             </div>
             <div className="search-opts">
               <select value={searchScope} onChange={(e) => { setSearchScope(e.target.value as any); setSearchResults([]); setSearchPos(-1); }}>
-                <option value="sheet">当前工作表</option>
-                <option value="book">当前工作簿</option>
-                <option value="all">所有工作簿</option>
+                <option value="sheet">{t("find.scopeSheet")}</option>
+                <option value="book">{t("find.scopeBook")}</option>
+                <option value="all">{t("find.scopeAll")}</option>
               </select>
               <label className="pref-check">
                 <input type="checkbox" checked={searchFormula}
                   onChange={(e) => { setSearchFormula(e.target.checked); setSearchResults([]); setSearchPos(-1); }} />
-                同时搜索公式文本
+                {t("find.searchFormulas")}
               </label>
             </div>
             <div className="search-opts search-opts-more">
               <label className="pref-check" title={t("find.caseSensitive")}>
                 <input type="checkbox" checked={searchOpts.caseSensitive}
                   onChange={(e) => setSearchOpts((p) => ({ ...p, caseSensitive: e.target.checked }))} />
-                区分大小写
+                {t("find.caseSensitiveLabel")}
               </label>
               <label className="pref-check" title={t("find.wholeCell")}>
                 <input type="checkbox" checked={searchOpts.wholeCell}
                   onChange={(e) => setSearchOpts((p) => ({ ...p, wholeCell: e.target.checked }))} />
-                整个单元格匹配
+                {t("find.wholeCellLabel")}
               </label>
               <label className="pref-check" title={t("find.wildcardHint")}>
                 <input type="checkbox" checked={searchOpts.wildcard}
                   onChange={(e) => setSearchOpts((p) => ({ ...p, wildcard: e.target.checked }))} />
-                通配符 * ?
+                {t("find.wildcardLabel")}
               </label>
             </div>
             <div className="search-actions">
-              <button onClick={() => void nextSearch()}>下一个</button>
-              <button onClick={() => void runSearch(true)}>查找全部</button>
-              <button className="primary" onClick={() => void makeSearchSheet()} disabled={!searchResults.length}>生成结果表</button>
+              <button onClick={() => void nextSearch()}>{t("find.next")}</button>
+              <button onClick={() => void runSearch(true)}>{t("find.findAll")}</button>
+              <button className="primary" onClick={() => void makeSearchSheet()} disabled={!searchResults.length}>{t("find.makeSheet")}</button>
             </div>
             <div className="search-meta">
               {searchResults.length ? tf("find.resultCount", { n: searchResults.length }) : t("find.notSearched")}
@@ -99,7 +99,7 @@ export function SearchModal({ ctx }: { ctx: SearchModalCtx }) {
               </div>
             )}
             <div className="modal-actions">
-              <button onClick={() => setShowSearch(false)}>关闭</button>
+              <button onClick={() => setShowSearch(false)}>{t("find.close")}</button>
             </div>
           </div>
         </div>

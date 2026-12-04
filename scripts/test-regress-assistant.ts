@@ -91,7 +91,7 @@ function testSidebarSource() {
   assert(s.includes("if (!isAgentToolName(name))"), "侧栏：执行层拒绝清单外的工具名");
   assert(s.includes("AGENT_DESTRUCTIVE.has(name)"), "侧栏：AGENT_DESTRUCTIVE 用于旧工具名的危险判定");
   assert(s.includes("taskRisk(String(args?.task ?? \"\"), args?.params ?? {})"), "侧栏：任务风险带上参数判定");
-  assert(s.includes("taskUndoable(String(pending.args?.task") && s.includes("agent-confirm-hint\">执行后可撤销"), "确认框：只有可撤销任务才显示“执行后可撤销”");
+  assert(s.includes("taskUndoable(String(pending.args?.task") && s.includes("sb.undoableHint") && zhPack.includes("执行后可撤销"), "确认框：只有可撤销任务才显示“执行后可撤销”");
   // 1.8 catalog
   assert(s.includes("catalog?: AgentCatalog;"), "侧栏：catalog 是可选的 AgentCatalog");
   assert(s.includes("sheets: string[]") && s.includes("workbooks: string[]") && s.includes("charts: string[]") && s.includes("pages: string[]"), "侧栏：catalog 字段与约定一致");

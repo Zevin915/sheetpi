@@ -15,15 +15,15 @@ export type HelpCenterCtx = {
 };
 
 export function HelpCenter({ ctx }: { ctx: HelpCenterCtx }) {
-  const { t } = useT();
+  const { t, tf } = useT();
   const { helpFiltered, helpQuery, helpSelected, setHelpEntryId, setHelpMode, setHelpQuery, setShowHelp } = ctx;
   return (
         <div className="modal-mask" onClick={() => setShowHelp(false)}>
           <div className="modal help-modal" onClick={(e) => e.stopPropagation()}>
             <div className="help-head">
               <div>
-                <div className="help-title"><span className="help-title-icon"><Icon name="hand" /></span>帮助中心</div>
-                <div className="help-sub">按索引浏览，或搜索功能名/关键词</div>
+                <div className="help-title"><span className="help-title-icon"><Icon name="hand" /></span>{t("hc.title")}</div>
+                <div className="help-sub">{t("hc.sub")}</div>
               </div>
               <button className="settings-close" title={t("helpCenter.close")} onClick={() => setShowHelp(false)}>×</button>
             </div>
@@ -31,7 +31,7 @@ export function HelpCenter({ ctx }: { ctx: HelpCenterCtx }) {
               <input className="input" autoFocus value={helpQuery}
                 onChange={(e) => { setHelpQuery(e.target.value); }}
                 placeholder={t("helpCenter.searchPlaceholder")} />
-              <span>{helpFiltered.length} 条</span>
+              <span>{tf("hc.count", { n: helpFiltered.length })}</span>
             </div>
             <div className="help-body">
               <nav className="help-nav">
@@ -54,7 +54,7 @@ export function HelpCenter({ ctx }: { ctx: HelpCenterCtx }) {
                     </div>
                   );
                 })}
-                {!helpFiltered.length && <div className="help-empty">没有匹配的帮助条目</div>}
+                {!helpFiltered.length && <div className="help-empty">{t("hc.empty")}</div>}
               </nav>
               <article className="help-content">
                 <div className="help-content-cat">{helpSelected.category}</div>
@@ -63,21 +63,21 @@ export function HelpCenter({ ctx }: { ctx: HelpCenterCtx }) {
                   <div className="help-button-preview">
                     <span className="help-button-icon">{b.text ? <b className="help-button-text">{b.text}</b> : b.icon ? <Icon name={b.icon} /> : "?"}</span>
                     <span className="help-button-label">{b.label}</span>
-                    <span className="help-button-tag">功能区按钮</span>
+                    <span className="help-button-tag">{t("hc.buttonTag")}</span>
                   </div>
                 ) : null; })()}
                 {helpVisual(helpSelected.id) && <HelpVisual kind={helpVisual(helpSelected.id)!} />}
                 <p className="help-content-summary">{helpSelected.summary}</p>
                 <p>{helpSelected.detail}</p>
-                {helpSelected.example && <div className="help-example"><b>示例</b><br />{helpSelected.example}</div>}
-                {helpSelected.shortcut && <div className="help-meta">快捷键：{helpSelected.shortcut}</div>}
-                {helpSelected.docs && <div className="help-meta">相关文档：{helpSelected.docs}</div>}
-                {helpSelected.keywords?.length ? <div className="help-meta">关键词：{helpSelected.keywords.join(" / ")}</div> : null}
+                {helpSelected.example && <div className="help-example"><b>{t("hc.example")}</b><br />{helpSelected.example}</div>}
+                {helpSelected.shortcut && <div className="help-meta">{tf("hc.shortcut", { v: helpSelected.shortcut })}</div>}
+                {helpSelected.docs && <div className="help-meta">{tf("hc.docs", { v: helpSelected.docs })}</div>}
+                {helpSelected.keywords?.length ? <div className="help-meta">{tf("hc.keywords", { v: helpSelected.keywords.join(" / ") })}</div> : null}
               </article>
             </div>
             <div className="help-actions">
-              <button onClick={() => { setShowHelp(false); setHelpMode(true); }}>进入帮助模式</button>
-              <button className="primary" onClick={() => setShowHelp(false)}>关闭</button>
+              <button onClick={() => { setShowHelp(false); setHelpMode(true); }}>{t("hc.enterHelpMode")}</button>
+              <button className="primary" onClick={() => setShowHelp(false)}>{t("hc.close")}</button>
             </div>
           </div>
         </div>
