@@ -87,6 +87,17 @@ async function main() {
     assert(af?.filterColumn?.[0]?.filters?.filter?.join() === "上海", "筛选：回读第 0 列条件");
     assert(af?.filterColumn?.[1]?.colId === 2 && af?.filterColumn?.[1]?.filters?.filter?.join() === "完成", "筛选：回读第 2 列条件");
     assert(JSON.stringify(af?.hiddenRows) === "[2]", "筛选：回读被筛掉的行 " + JSON.stringify(af?.hiddenRows));
+    // 筛选范围不从 A 列开始（2026-12-04 真人视角验证抓到的）：OOXML 的 filterColumn.colId 是相对范围左边界的偏移
+    {
+      // 快照只有 4 行数据（第 2–4 行），所以被筛掉的行也只能是这三行里的；写一个不存在的行号标不上 hidden
+      const off: any = { ...snap, sheets: [{ ...snap.sheets[0], autoFilter: { ref: "D1:F5", filterColumn: [{ colId: 0, filters: { filter: ["上海"] } }, { colId: 2, filters: { filter: ["完成"] } }], hiddenRows: [1, 3] } }] };
+      const b = await xlsxToSnapshot(await snapshotToXlsx(off));
+      const a = b.sheets[0].autoFilter;
+      assert(a?.ref === "D1:F5", "筛选（D 起）：回读范围 " + a?.ref);
+      assert(a?.filterColumn?.map((x: any) => x.colId).join() === "0,2", "筛选（D 起）：回读 colId 相对偏移 0,2（不是绝对列 3,5）");
+      assert(a?.filterColumn?.[0]?.filters?.filter?.join() === "上海" && a?.filterColumn?.[1]?.filters?.filter?.join() === "完成", "筛选（D 起）：两列条件都在");
+      assert(JSON.stringify(a?.hiddenRows) === "[1,3]", "筛选（D 起）：回读被筛掉的行 " + JSON.stringify(a?.hiddenRows));
+    }
     // 没有条件的 autoFilter 不该凭空造出 filterColumn
     const plain: any = { ...snap, sheets: [{ ...snap.sheets[0], autoFilter: "A1:C4" }] };
     const back2 = await xlsxToSnapshot(await snapshotToXlsx(plain));

@@ -50,17 +50,18 @@ export function toFilterColumn(colId: number, criteria: any): FilterColumnModel 
 export function serializeFilter(
   filter: any,
   rangeBounds: { r1: number; c1: number; r2: number; c2: number } | null,
-  columnCount: number,
   filteredOutRows: number[] = [],
 ): AutoFilterModel | null {
   if (!filter || !rangeBounds) return null;
   const { r1, c1, r2, c2 } = rangeBounds;
   const cols: FilterColumnModel[] = [];
-  for (let i = 0; i < columnCount; i++) {
+  // getColumnFilterCriteria / setColumnFilterCriteria 用的是工作表绝对列号，不是相对筛选范围的偏移
+  // （2026-12-04 修：原来按 0..width-1 读，筛选范围从 D 列开始时条件在列 3，根本读不到，保存出来就没有条件）
+  for (let i = c1; i <= c2; i++) {
     let crit: any = null;
     try { crit = filter.getColumnFilterCriteria?.(i); } catch { crit = null; }
     const fc = toFilterColumn(i, crit);
-    if (fc) cols.push(fc);
+    if (fc) { fc.colId = i - c1; cols.push(fc); }   // OOXML 的 filterColumn.colId 是相对筛选范围左边界的偏移
   }
   if (!cols.length) return null;   // 只有筛选按钮、没有条件：不必写（Excel 打开就是带按钮无条件的普通筛选）
   const hidden = [...new Set(filteredOutRows.map(Number).filter((r) => Number.isInteger(r) && r >= 0))].sort((a, b) => a - b);
@@ -107,11 +108,11 @@ export function captureSheetFilters(api: any, snap: any): number {
         bounds = { r1: rg.getRow?.(), c1: rg.getColumn?.(), r2: rg.getLastRow?.(), c2: rg.getLastColumn?.() };
       } catch { bounds = null; }
       if (!bounds || [bounds.r1, bounds.c1, bounds.r2, bounds.c2].some((v: any) => typeof v !== "number")) continue;
-      const width = bounds.c2 - bounds.c1 + 1;
+
       // 条件里的 colId 是相对筛选范围起点（0 = 范围第一列），所以按宽度遍历
       let filteredOut: number[] = [];
       try { filteredOut = filter.getFilteredOutRows?.() ?? []; } catch { filteredOut = []; }
-      const af = serializeFilter(filter, bounds, width, filteredOut);
+      const af = serializeFilter(filter, bounds, filteredOut);
       if (!af) continue;
       const sid = String(sh.getSheetId?.() ?? "");
       const sd = byId.get(sid);
@@ -147,7 +148,9 @@ export function restoreSheetFilters(api: any, snap: any): number {
       const filter = rng.createFilter?.() ?? sh.getFilter?.();
       if (!filter) continue;
       for (const { colId, criteria } of cols) {
-        try { filter.setColumnFilterCriteria?.(colId, criteria); } catch { /* 单列失败不影响其他列 */ }
+        // 快照 / xlsx 里的 colId 是相对筛选范围的偏移；setColumnFilterCriteria 要绝对列号
+        const abs = colId + c1;
+        try { filter.setColumnFilterCriteria?.(abs, { ...criteria, colId: abs }); } catch { /* 单列失败不影响其他列 */ }
       }
       if (cols.length) n++;
     } catch { /* 还原失败不影响打开 */ }

@@ -678,15 +678,35 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           ?? m?.sheets?.find((x: any) => x.name === sh.getSheetName?.()) ?? null;
         let sm = pick(meta);
         if (!sm?.primary?.columns?.length) { meta = getMeta(true); sm = pick(meta); }
-        const abs = resolveColumnIndex(sm, colRef);
+        // 列按名字找时只在筛选范围内找（2026-12-04 修）：一张表两块数据都叫“城市”时，原来静默选第一个，
+        // 筛选范围在 D:E 却把条件设到了 B 列——界面上筛选按钮在、数据却一行没筛。范围内有重名就报歧义。
+        const rg: any = current.getRange?.();
+        const c1 = Number(rg?.getColumn?.());
+        const c2 = Number.isInteger(c1) ? c1 + Number(rg.getLastColumn?.()) - c1 : NaN;
+        const colsAll: any[] = sm?.primary?.columns ?? [];
+        const letterOf = (c: any) => String(c.letter ?? colLetter(Number(c.index))).toUpperCase();
+        const isLetter = /^[A-Z]{1,3}$/.test(colRef.toUpperCase());
+        const isNum = /^\d+$/.test(colRef);
+        const matches = colsAll.filter((c: any) => isLetter ? letterOf(c) === colRef.toUpperCase() : isNum ? false : String(c.name ?? "").trim().toLowerCase() === colRef.trim().toLowerCase());
+        const inRange = Number.isInteger(c1) ? matches.filter((c: any) => Number(c.index) >= c1 && Number(c.index) <= c2) : matches;
+        let abs: number;
+        if (/^[A-Z]{1,3}$/.test(colRef.toUpperCase()) || /^\d+$/.test(colRef)) abs = resolveColumnIndex(sm, colRef);
+        else if (!matches.length) throw new Error(`表头里没有叫「${colRef}」的列`);
+        else if (!inRange.length) throw new Error(`列「${colRef}」不在筛选范围内（筛选从 ${Number.isInteger(c1) ? colLetter(c1) : "?"} 列开始）。先用 filter-off，再对包含它的区域 filter-on`);
+        else if (inRange.length > 1) throw new Error(`筛选范围内有 ${inRange.length} 个叫「${colRef}」的列（${inRange.map((c: any) => letterOf(c)).join("、")}），请说列字母`);
+        else abs = Number(inRange[0].index);
+        if (Number.isInteger(c1) && (abs < c1 || abs > c2)) throw new Error(`列「${colRef}」(${colLetter(abs)}) 不在筛选范围内（${colLetter(c1)}–${colLetter(c2)}）。先用 filter-off，再对包含它的区域 filter-on`);
+        // setColumnFilterCriteria 的 colId 是工作表绝对列号（2026-12-04 实测：范围 D1:E5 传 3 生效、传相对偏移 0 无效）。
+        // 一度改成相对偏移是错的，已改回。真正的问题是重名列：一张表两块数据都叫“城市”时，原来静默选第一个。
+        const colId = abs;
         const values = Array.isArray(args.values) ? args.values.map(String) : [];
-        current.setColumnFilterCriteria?.(abs, { colId: abs, filters: { filters: values, blank: !!args.blank } });
+        current.setColumnFilterCriteria?.(colId, { colId, filters: { filters: values, blank: !!args.blank } });
         mark();
         await new Promise((res) => setTimeout(res, 150));
         const f2 = (() => { try { return sh.getFilter?.() ?? current; } catch { return current; } })();
         let filteredOut: number | null = null;
         try { filteredOut = f2?.getFilteredOutRows?.().length ?? null; } catch { /* ignore */ }
-        return { column: colRef, colId: abs, values, filteredOut };
+        return { column: colRef, colId, values, filteredOut };
       }
       if (sub === "info") {
         const f = current;
