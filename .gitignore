@@ -11,3 +11,6 @@ public/test-assets/
 __pycache__/
 # 桌面版安装包（SheetPi-v<版本>-…），不入库
 dist-desktop/
+
+# 临时截图输出（探针/官网截图中间产物，18MB，不入库）
+temp/site-shots/
