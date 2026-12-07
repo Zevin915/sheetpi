@@ -115,7 +115,7 @@ export function DirectionBall({ showEdge, showBall, hidden }: { showEdge: boolea
         open ? (
           <div className="nav-ball big" onMouseMove={onMove} onMouseLeave={collapse} title={t("nav.hint")}>
             <div className="nav-ball-center" />
-            <div className="nav-ball-hint">移出圆圈停止</div>
+            <div className="nav-ball-hint">{t("nav.ballHint")}</div>
           </div>
         ) : (
           <div className="nav-dock">

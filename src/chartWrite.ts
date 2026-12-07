@@ -34,14 +34,15 @@ function litStr(values: any[]): string {
   return `<c:strLit><c:ptCount val="${values.length}"/>${pts}</c:strLit>`;
 }
 
-function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): string {
+function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number, opts?: { labels?: boolean }): string {
   const r = model.range;
   const n = Math.max(1, s.values.length);
   const dataSheet = model.sourceSheetName || model.sheetName;
   const valCol = r ? (r.valueCols[index] ?? r.valueCols[0]) : 0;
   const catCol = r?.categoriesCol;
   const catFrom = catCol != null && r ? cellRef(dataSheet, catCol, r.dataStartRow) : "";
-  const nameFrom = r?.headerRow ? cellRef(dataSheet, r.valueCols[index] ?? r.valueCols[0], r.startRow) : "";
+  // 表头行是数据起始行的上一行：range.startRow 在「合并大标题 + 表头」的选区里是标题行，不能拿来引用
+  const nameFrom = r?.headerRow ? cellRef(dataSheet, r.valueCols[index] ?? r.valueCols[0], r.dataStartRow - 1) : "";
   const valRefText = s.refs?.val || (r ? rangeRef(dataSheet, valCol, r.dataStartRow, valCol, r.dataStartRow + n - 1) : "");
   const catRefText = s.refs?.cat || (catFrom && r && catCol != null ? rangeRef(dataSheet, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1) : "");
   const nameRefText = s.refs?.name || nameFrom;
@@ -68,9 +69,45 @@ function seriesXml(model: ChartModel, s: ChartSeriesModel, index: number): strin
   const chartFmt = numFmtCode(model.style?.dataLabelDecimals ?? 2);
   const seriesFmt = s.numberFormat ? patternFormatCode(s.numberFormat, model.style?.dataLabelDecimals ?? 2) : "";
   const labelPos = model.style?.dataLabelPosition === "center" ? "ctr" : "t";
-  const seriesLabels = model.style?.dataLabels && seriesFmt && seriesFmt !== chartFmt
+  const seriesLabels = opts?.labels !== false && model.style?.dataLabels && seriesFmt && seriesFmt !== chartFmt
     ? `<c:dLbls>${labelSwitches(seriesFmt, labelPos)}</c:dLbls>` : "";
   return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}${marker}${seriesLabels}` + catXml + valXml + smooth + `</c:ser>`;
+}
+
+/** 气泡系列：CT_BubbleSer 用 xVal/yVal/bubbleSize 三个数值源（cat/val 不是气泡图的元素）。 */
+function bubbleSeriesXml(model: ChartModel, s: ChartSeriesModel, index: number): string {
+  const r = model.range;
+  const n = Math.max(1, s.values.length);
+  const dataSheet = model.sourceSheetName || model.sheetName;
+  const valCol = r ? (r.valueCols[index] ?? r.valueCols[0]) : 0;
+  const valRefText = s.refs?.val || (r ? rangeRef(dataSheet, valCol, r.dataStartRow, valCol, r.dataStartRow + n - 1) : "");
+  const nameRefText = s.refs?.name || (r?.headerRow ? cellRef(dataSheet, r.valueCols[index] ?? r.valueCols[0], r.dataStartRow - 1) : "");
+  const tx = nameRefText
+    ? `<c:tx><c:strRef><c:f>${esc(nameRefText)}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>${esc(s.name)}</c:v></c:pt></c:strCache></c:strRef></c:tx>`
+    : "";
+  const color = model.style?.colors?.[index];
+  const fill = color ? `<c:spPr><a:solidFill><a:srgbClr val="${color.replace("#", "")}"/></a:solidFill></c:spPr>` : "";
+  const yVal = model.aggregate
+    ? `<c:yVal>${litNum(s.values)}</c:yVal>`
+    : `<c:yVal><c:numRef><c:f>${esc(valRefText)}</c:f>${cacheNum(s.values)}</c:numRef></c:yVal>`;
+  // 分类是纯文本时 numRef 会解析成 0，气泡全挤在 x=0；这种情况用序号 1..n 的 numLit
+  const catNums = s.categories.map((c) => (c === null || c === undefined || c === "" ? NaN : Number(c)));
+  const numericCats = catNums.length > 0 && catNums.every(Number.isFinite);
+  const catCol = r?.categoriesCol;
+  const catRefText = s.refs?.cat || (r && catCol != null ? rangeRef(dataSheet, catCol, r.dataStartRow, catCol, r.dataStartRow + n - 1) : "");
+  const xVal = !model.aggregate && numericCats && catRefText
+    ? `<c:xVal><c:numRef><c:f>${esc(catRefText)}</c:f>${cacheNum(catNums)}</c:numRef></c:xVal>`
+    : `<c:xVal>${litNum(Array.from({ length: n }, (_, i) => i + 1))}</c:xVal>`;
+  const size = model.series[1];
+  let sizeXml: string;
+  if (size && size.values.length && !model.aggregate) {
+    const sizeCol = r ? (r.valueCols[1] ?? valCol) : 0;
+    const sizeRef = size.refs?.val || (r ? rangeRef(dataSheet, sizeCol, r.dataStartRow, sizeCol, r.dataStartRow + n - 1) : "");
+    sizeXml = `<c:bubbleSize><c:numRef><c:f>${esc(sizeRef)}</c:f>${cacheNum(size.values)}</c:numRef></c:bubbleSize>`;
+  } else {
+    sizeXml = `<c:bubbleSize>${litNum(new Array(n).fill(1))}</c:bubbleSize>`;
+  }
+  return `<c:ser><c:idx val="${index}"/><c:order val="${index}"/>${tx}${fill}${xVal}${yVal}${sizeXml}<c:bubble3D val="0"/></c:ser>`;
 }
 
 function numFmtCode(decimals = 0): string {
@@ -140,6 +177,12 @@ function axesXml(model: ChartModel): string {
   const hideY2 = model.style?.showAxisY2Values === false ? '<c:tickLblPos val="none"/>' : "";
   const catTicks = horizontal ? hideY : hideX;
   const valTicks = horizontal ? hideX : hideY;
+  if (model.kind === "bubble") {
+    // 气泡图的横轴是数值轴（两个 valAx），不是分类轴
+    const xFmt = (model.style?.axisFormat ?? "raw") === "raw" ? "" : `<c:numFmt formatCode="${esc(numFmtCode(axisDecimals))}" sourceLinked="0"/>`;
+    return `<c:valAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/>${showXTitle ? axisTitle(model.style?.axisX) : ""}${xFmt}${hideX}${axisTextProps()}<c:crossAx val="100"/><c:crosses val="autoZero"/></c:valAx>` +
+      `<c:valAx><c:axId val="100"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/>${showYTitle ? axisTitle(model.style?.axisY) : ""}${fmt}${hideY}${axisTextProps()}<c:crossAx val="10"/><c:crosses val="autoZero"/></c:valAx>`;
+  }
   // 元素顺序必须按 EG_AxShared：axId, scaling, delete, axPos, (gridlines), title, numFmt,
   // majorTickMark, minorTickMark, tickLblPos, spPr, txPr, crossAx, crosses。顺序错了 Excel 会认为图表损坏。
   const primary = `<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="${horizontal ? "l" : "b"}"/>${catTitleXml}${catTicks}${axisTextProps()}<c:crossAx val="100"/><c:crosses val="autoZero"/></c:catAx>` +
@@ -158,6 +201,16 @@ function plotXml(model: ChartModel): string {
     const s = seriesXml(model, model.series[0], 0);
     const tag = model.kind === "doughnut" ? "doughnutChart" : "pieChart";
     return `<c:${tag}><c:varyColors val="1"/>${s}${dataLabelsXml(model)}${model.kind === "doughnut" ? '<c:holeSize val="50"/>' : '<c:firstSliceAng val="0"/>'}</c:${tag}>`;
+  }
+  if (model.kind === "bubble") {
+    const s = model.series[0];
+    if (s) {
+      return `<c:bubbleChart><c:varyColors val="0"/>${bubbleSeriesXml(model, s, 0)}<c:bubbleScale val="100"/><c:showNegBubbles val="0"/><c:axId val="10"/><c:axId val="100"/></c:bubbleChart>` + axesXml(model);
+    }
+  }
+  if (model.kind === "heatmap") {
+    // 2D surface（wireframe=0）配合色阶在 Excel 里近似热力图
+    return `<c:surfaceChart><c:wireframe val="0"/>${model.series.map((s, i) => seriesXml(model, s, i, { labels: false })).join("")}<c:axId val="10"/><c:axId val="100"/></c:surfaceChart>` + axesXml(model);
   }
   const grouping = model.grouping || "clustered";
   const bars = model.series.map((s, i) => ({ s, i })).filter(({ s }) => s.type === "bar");

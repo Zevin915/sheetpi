@@ -33,7 +33,7 @@ function testTaskRisk() {
 
   assert(taskRisk("dedup") === "write", "任务风险：dedup 默认（只标记）= write");
   assert(taskRisk("dedup", { remove: true }) === "danger", "任务风险：dedup remove=true = danger");
-  assert(taskRisk("dedup", { remove: "true" }) === "danger", "任务风险：dedup remove=\"true\" = danger（模型可能传字符串）");
+  assert(taskRisk("dedup", { remove: "true" }) === "write", "任务风险：dedup remove 只认严格 true，字符串 \"true\" 不按删除处理");
   assert(taskRisk("dedup", { remove: false }) === "write", "任务风险：dedup remove=false = write");
 
   assert(taskRisk("rows-cols", { action: "delete-rows" }) === "danger", "任务风险：rows-cols delete-rows = danger");
@@ -209,7 +209,7 @@ function testResizeAndLayout() {
   assert(runner.includes("inferResizeTarget(rangeText, args.target)"), "行高列宽：按写法判断行 / 列");
   assert(runner.includes('"sheet.command.set-row-is-auto-height"'), "行高列宽：auto 用引擎的自适应行高");
   assert(runner.includes("return { written: values.length * values[0].length, range: written"), "写入：返回实际写入的区域");
-  assert(runner.includes("selectionMoved: true"), "读取：读取整表关闭时，读之前先把选区移过去并说明");
+  assert(runner.includes("rectWithinSelection(box") && !runner.includes("selectionMoved: true"), "读取：读取整表关闭时越界直接报错，不移动选区");
   const manual = src("../src/aiManual.ts");
   assert(manual.includes("十一、交付前自检"), "手册：有交付前自检一节");
   assert(manual.includes("截不到不等于没建成"), "手册：告诉模型视口截图里没有图 ≠ 图不存在");

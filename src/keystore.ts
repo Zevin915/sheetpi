@@ -17,6 +17,8 @@
  *
  * 接口失败一律静默降级为"不保存"，不影响正常使用。
  */
+import { closeQuietly, openDbChecked } from "./idbHealth";
+
 const DB_NAME = "sheetpi-secrets";
 const DB_STORE = "crypto";
 const KEY_ID = "agent-key";                    // Web：持久化的 CryptoKey
@@ -32,43 +34,51 @@ interface CipherBlob {
 }
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB 不可用"));
+  return openDbChecked(DB_NAME, 1, [DB_STORE], (db) => {
+    if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
   });
 }
 
-function idbGet<T>(key: string): Promise<T | null> {
-  return openDb().then((db) => new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readonly");
-    const req = tx.objectStore(DB_STORE).get(key);
-    req.onsuccess = () => resolve((req.result as T) ?? null);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => db.close();
-  }));
+async function idbGet<T>(key: string): Promise<T | null> {
+  const db = await openDb();
+  try {
+    return await new Promise<T | null>((resolve, reject) => {
+      const tx = db.transaction(DB_STORE, "readonly");
+      const req = tx.objectStore(DB_STORE).get(key);
+      req.onsuccess = () => resolve((req.result as T) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    closeQuietly(db);
+  }
 }
 
-function idbPut(key: string, value: unknown): Promise<void> {
-  return openDb().then((db) => new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite");
-    tx.objectStore(DB_STORE).put(value, key);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => reject(tx.error);
-  }));
+async function idbPut(key: string, value: unknown): Promise<void> {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DB_STORE, "readwrite");
+      tx.objectStore(DB_STORE).put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    closeQuietly(db);
+  }
 }
 
-function idbDelete(key: string): Promise<void> {
-  return openDb().then((db) => new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite");
-    tx.objectStore(DB_STORE).delete(key);
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => reject(tx.error);
-  }));
+async function idbDelete(key: string): Promise<void> {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DB_STORE, "readwrite");
+      tx.objectStore(DB_STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    closeQuietly(db);
+  }
 }
 
 /** 和 files.ts 的 isTauri 同一个判据：桌面壳会在页面上放 __TAURI_INTERNALS__ */

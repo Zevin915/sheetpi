@@ -246,9 +246,9 @@ export function ChartModal({ ctx }: { ctx: ChartModalCtx }) {
                           <div className="chart-combo-summary">
                             <div className="chart-combo-lines">
                               <span className="chart-combo-label">{t("cm.primary")}</span>
-                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? t("chartModal.series1")}（柱状）</span>
+                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[1] : chartValueCols[0]]?.name ?? t("chartModal.series1")}{t("chartModal.comboBar")}</span>
                               <span className="chart-combo-label">{t("cm.secondary")}</span>
-                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? t("chartModal.series2")}（折线）</span>
+                              <span className="chart-combo-value">{chartFields[chartComboSwap ? chartValueCols[0] : chartValueCols[1]]?.name ?? t("chartModal.series2")}{t("chartModal.comboLine")}</span>
                             </div>
                             <button className="chart-swap-btn" title={t("chartModal.swapAxis")} aria-label={t("chartModal.swapAxis")}
                               onClick={toggleComboAxes}>

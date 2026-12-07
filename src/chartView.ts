@@ -13,6 +13,17 @@ import { fixedUnit } from "./money";
 echarts.use([BarChart, HeatmapChart, LineChart, PieChart, ScatterChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, VisualMapComponent, CanvasRenderer, LabelLayout]);
 
 const PALETTE = ["#4472C4", "#ED7D31", "#A5A5A5", "#FFC000", "#5B9BD5", "#70AD47", "#264478", "#9E480E"];
+// 数据量大时 Math.max(...arr) 会撑爆调用栈（十几万条就抛 RangeError），极值一律循环求
+function maxOf(nums: number[], floor = -Infinity): number {
+  let m = floor;
+  for (const n of nums) if (n > m) m = n;
+  return m;
+}
+function minOf(nums: number[], ceil = Infinity): number {
+  let m = ceil;
+  for (const n of nums) if (n < m) m = n;
+  return m;
+}
 function addThousands(s: string): string {
   const [int, dec] = s.split(".");
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -117,7 +128,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   const cats = model.series[0]?.categories ?? [];
   const palette = style.colors?.length ? style.colors : PALETTE;
   const legendPos = style.legend ?? "right";
-  const legendNameLen = Math.max(1, ...model.series.map((x, i) => String(style.seriesNames?.[i] ?? x.name ?? "").length));
+  const legendNameLen = maxOf(model.series.map((x, i) => String(style.seriesNames?.[i] ?? x.name ?? "").length), 1);
   const legendWidth = Math.min(186, 30 + legendNameLen * 6 + (style.legendBorder ? 16 : 0));
   const legend: any = {
     show: legendPos !== "none", type: "scroll",
@@ -204,13 +215,13 @@ export function chartOption(model: ChartModel, dark = false): any {
       if (Number.isFinite(n)) points.push([x, y, n]);
     }));
     const nums = points.map((p) => p[2]);
-    const min = nums.length ? Math.min(...nums) : 0;
-    const max = nums.length ? Math.max(...nums) : 1;
+    const min = nums.length ? minOf(nums) : 0;
+    const max = nums.length ? maxOf(nums) : 1;
     const heatColors = style.colors?.length ? style.colors : PALETTE;
     const labelOn = style.dataLabels === true;
     const showX = style.showAxisXValues !== false;
     const showY = style.showAxisYValues !== false;
-    const maxY = Math.max(1, ...yNames.map((x) => x.length));
+    const maxY = maxOf(yNames.map((x) => x.length), 1);
     const gridTop = titleH + 30;
     return {
       ...base,
@@ -265,14 +276,14 @@ export function chartOption(model: ChartModel, dark = false): any {
     const sizeSeries = model.series[1];
     const yVals = ySeries.values.map((v) => Number(v));
     const sizeVals = sizeSeries ? sizeSeries.values.map((v) => Math.abs(Number(v))) : yVals.map((v) => Math.abs(v));
-    const maxSize = Math.max(1, ...sizeVals.filter(Number.isFinite));
+    const maxSize = maxOf(sizeVals.filter(Number.isFinite), 1);
     const data = cats.map((c, i) => ({
       name: String(c ?? i + 1),
       value: [String(c ?? i + 1), Number.isFinite(yVals[i]) ? yVals[i] : null, sizeVals[i]],
     })).filter((d) => d.value[1] !== null);
     const showX = style.showAxisXValues !== false;
     const showY = style.showAxisYValues !== false;
-    const maxYLabel = Math.max(1, ...yVals.filter(Number.isFinite).map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2).length));
+    const maxYLabel = maxOf(yVals.filter(Number.isFinite).map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2).length), 1);
     return {
       ...base,
       legend: { show: false },
@@ -355,8 +366,8 @@ export function chartOption(model: ChartModel, dark = false): any {
     emphasis: { focus: "series" },
   }));
   const allNums = seriesData.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
-  const numStr = allNums.length ? Math.max(...allNums.map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2, primaryPattern).length)) : 4;
-  const catStr = Math.max(1, ...cats.map((c) => String(c ?? "").length));
+  const numStr = allNums.length ? maxOf(allNums.map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2, primaryPattern).length)) : 4;
+  const catStr = maxOf(cats.map((c) => String(c ?? "").length), 1);
   const numPx = Math.min(180, numStr * 6.4 + 12);
   const catPx = Math.min(190, catStr * 6.2 + 12);
   const rotate = cats.length > 8 ? 30 : 0;

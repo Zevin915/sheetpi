@@ -22,6 +22,7 @@ import type { AiPrefs } from "../aiPrefs";
 import type { UiPrefs } from "../uiPrefs";
 import type { CompanionHost } from "../CompanionLayer";
 import { getViewportScroll, setViewportScroll } from "../repaint";
+import { rectWithinSelection } from "../tasks";
 
 export type AgentToolCtx = {
   activeKey: string;
@@ -549,7 +550,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
         t.sheet.setActiveRange?.(r);
       }
-      if (args.remove) {
+      if (args.remove === true) {
         const sh0 = sheetByName(args.sheet);
         if (!sh0) throw new Error(ti("tr.sheetMissing"));
         const r0 = sh0.getSelection?.()?.getActiveRange?.();
@@ -1200,8 +1201,6 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     let startCol = Math.max(0, Number(args.startCol ?? 0));
     let rows = Math.max(1, Math.min(5000, Number(args.rows ?? 1)));
     let cols = Math.max(1, Math.min(500, Number(args.cols ?? 1)));
-    let note: string | undefined;
-    let clamped = false;
     // range（A1 写法）直接给出要读的区域；整行 / 整列写法在入口已被展开到已用区域内
     const a1 = args.range ? parseA1Range(String(args.range)) : null;
     if (args.range) {
@@ -1209,35 +1208,20 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       startRow = a1.row; startCol = a1.col; rows = a1.rows; cols = a1.cols;
       if (rows * cols > 5000) throw new Error(tf("tr.readTooManyCells", { range: args.range, n: rows * cols }));
     }
-    // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）。
-    // 请求的区域不在选区里时，先把选区移过去再读（和 select_range 一样，用户看得到），
-    // 模型核对刚写入的几个格子不必再拿公式验证去凑
-    if (!aiPrefs.allowWholeSheet && a1) {
-      const sel = sh.getSelection?.()?.getActiveRangeList?.()?.getRanges?.() ?? [];
-      const cur = (sel.length ? sel[0] : sh.getSelection?.()?.getActiveRange?.())?.getRange?.();
-      const inside = !!cur && startRow >= Number(cur.startRow) && startCol >= Number(cur.startColumn)
-        && startRow + rows - 1 <= Number(cur.endRow) && startCol + cols - 1 <= Number(cur.endColumn);
-      if (!inside) {
-        try { sh.setActiveRange?.(sh.getRange(startRow, startCol, rows, cols)); } catch { /* 选不了就按原逻辑处理 */ }
-        note = tf("tr.wholeSheetOffMoved", { range: args.range });
-      }
-    }
-    // 设置里“允许读取整表”默认关闭：关闭时读取不越过当前选区（与设置页说明一致）
+    // 设置里“允许读取整表”默认关闭：关闭时只允许读当前选区，请求越界直接报错，不移动选区也不截回
     if (!aiPrefs.allowWholeSheet) {
       const sel = sh.getSelection?.()?.getActiveRangeList?.()?.getRanges?.() ?? [];
-      const active = sel.length ? sel[0] : sh.getSelection?.()?.getActiveRange?.();
-      const ir = active?.getRange?.();
-      if (ir) {
-        const r1 = Number(ir.startRow), c1 = Number(ir.startColumn), r2 = Number(ir.endRow), c2 = Number(ir.endColumn);
-        const il = Math.max(startRow, r1), it = Math.max(startCol, c1);
-        const irr = Math.min(startRow + rows - 1, r2), ic = Math.min(startCol + cols - 1, c2);
-        const selText = irr >= il && ic >= it ? `${colLetter(il)}${il + 1}:${colLetter(ic)}${irr + 1}` : `${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}`;
-        if (il > irr || it > ic) {
-          throw new Error(tf("tr.wholeSheetOffError", { range: `${colLetter(r1)}${r1 + 1}:${colLetter(c2)}${r2 + 1}` }));
-        }
-        const changed = il !== startRow || it !== startCol || irr !== startRow + rows - 1 || ic !== startCol + cols - 1;
-        startRow = il; startCol = it; rows = irr - il + 1; cols = ic - it + 1;
-        if (changed) { clamped = true; note = tf("tr.wholeSheetOffClamped", { sel: selText }); }
+      const ir = (sel.length ? sel[0] : sh.getSelection?.()?.getActiveRange?.())?.getRange?.();
+      const box = ir ? {
+        startRow: Number(ir.startRow), startCol: Number(ir.startColumn),
+        endRow: Number(ir.endRow), endColumn: Number(ir.endColumn),
+      } : null;
+      const inside = rectWithinSelection(box, {
+        startRow, startCol, endRow: startRow + rows - 1, endColumn: startCol + cols - 1,
+      });
+      if (inside !== true) {
+        if (!box) throw new Error("按当前隐私设置只能读取选中区域，请先在表格里选中要读取的范围");
+        throw new Error(tf("tr.wholeSheetOffError", { range: `${colLetter(box.startCol)}${box.startRow + 1}:${colLetter(box.endColumn)}${box.endRow + 1}` }));
       }
     }
     const vals = sh.getRange(startRow, startCol, rows, cols).getValues?.() ?? [];
@@ -1245,8 +1229,6 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       values: vals.map((r: any[]) => r.map(raw)),
       formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)),
       range: `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`,
-      // clamped：被收窄到选区内；selectionMoved：读取前把选区移到了请求的区域
-      ...(note ? { clamped, ...(clamped ? {} : { selectionMoved: true }), note } : {}),
     };
   }
   if (name === "list_formulas") {

@@ -1,4 +1,4 @@
-import { tf, getLang } from "../i18n";
+import { t, tf, getLang } from "../i18n";
 import { pickUnit } from "../money";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -14,7 +14,7 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
       const sec = footer?.querySelector('section') as HTMLElement | null;
       if (!sec) return false;
       const spans = [...footer!.querySelectorAll('span')].filter((sp) =>
-        sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值)[:：]/.test(sp.textContent.trim()));
+        sp.children.length === 0 && /^(求和|计数|平均值|平均|最大值|最小值|Sum|Count|Average|Avg|Max|Min)[:：]/.test(sp.textContent.trim()));
       const stat = spans[spans.length - 1];
       const statBox = stat?.closest('div') as HTMLElement | null;
       if (statBox) { setHostKind("stat"); setHost(statBox); return true; }
@@ -40,7 +40,7 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
       // Univer 会重建 footer 内的 span；不能只查缓存的 host，要查当前 footer
       const footer = document.querySelector('.univer-container footer');
       [...(footer?.querySelectorAll('span') ?? [])].forEach((sp) => {
-        if (sp.children.length === 0 && /^求和[:：]/.test(sp.textContent.trim())) {
+        if (sp.children.length === 0 && /^(求和|Sum)[:：]/.test(sp.textContent.trim())) {
           sp.style.display = 'none';
           sp.setAttribute('data-sheetpi-sum', '1');
         }
@@ -71,8 +71,8 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
         Σ {text}
       </div>
       {onAutoSum && (
-        <button className="footer-sum-btn" title="自动求和：在选区下方（放不下时右侧）写入 =SUM 公式" onClick={onAutoSum}>
-          求和
+        <button className="footer-sum-btn" title={t("footer.autoSumTitle")} onClick={onAutoSum}>
+          {t("footer.autoSum")}
         </button>
       )}
     </>

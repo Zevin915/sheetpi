@@ -2,6 +2,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import { chartRect, defaultChartSize, findFreeSpot } from "../chartLayout";
 import { getAPI } from "../univer";
 import { CHART_PALETTES } from "../chartView";
+import { t, tf } from "../i18n";
 import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues, type ChartStyle, type ChartValueFormat } from "../charts";
 import { buildSummary, summaryFields, type Agg, type SummaryResult } from "../summary";
 import { type InsertOptions } from "../DataQueryModal";
@@ -461,7 +462,7 @@ export function readChartFieldsWith(ctx: ChartWizardCtx, text: string, sourceNam
   const { setChartAggregate, setChartCategoryCol, setChartFields, setChartRangeObj, setChartRangeText, setChartValueCols, showToast } = ctx;
 
     const rg = parseA1Range(text);
-    if (!rg) { showToast("数据范围格式应为 A1:C5"); return false; }
+    if (!rg) { showToast(t("chartWizard.rangeFormat")); return false; }
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sheet = (sourceName ? wb?.getSheetByName?.(sourceName) : null) ?? wb?.getActiveSheet?.();
@@ -479,7 +480,8 @@ export function readChartFieldsWith(ctx: ChartWizardCtx, text: string, sourceNam
       const headerRow = body.length > 1 && body[0].some((v: any) => v !== null && v !== "") && body[0].every(isText);
       const dataStart = titleStart + (headerRow ? 1 : 0);
       const fields: ChartField[] = Array.from({ length: cols }, (_, c) => {
-        const name = headerRow ? String(bodyDisplay[0]?.[c] ?? `第${colLetter(rg.col + c)}列`) : `第${colLetter(rg.col + c)}列`;
+        const fallbackCol = tf("chartWizard.colField", { col: colLetter(rg.col + c) });
+        const name = headerRow ? String(bodyDisplay[0]?.[c] ?? fallbackCol) : fallbackCol;
         const hasNumbers = Array.from({ length: rows - dataStart }, (_, r) => values[r + dataStart]?.[c]).some((v) => {
           if (typeof v === "number") return Number.isFinite(v);
           if (typeof v === "string" && v.trim() !== "") return Number.isFinite(Number(v.replace(/,/g, "")));
@@ -507,7 +509,7 @@ export function readChartFieldsWith(ctx: ChartWizardCtx, text: string, sourceNam
       }
       return true;
     } catch {
-      showToast("读取数据区失败");
+      showToast(t("chartWizard.readFailed"));
       return false;
     }
 }
@@ -554,9 +556,9 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
 
     try {
       const rg = parseA1Range(chartRangeText);
-      if (!rg) { showToast("数据范围格式应为 A1:C5"); return; }
+      if (!rg) { showToast(t("chartWizard.rangeFormat")); return; }
       if (!chartRangeObj || rg.row !== chartRangeObj.row || rg.col !== chartRangeObj.col || rg.rows !== chartRangeObj.rows || rg.cols !== chartRangeObj.cols) {
-        showToast("数据范围已修改，请先点「读取」");
+        showToast(t("chartWizard.rangeChanged"));
         return;
       }
       const wb = (getAPI() as any).getActiveWorkbook();
@@ -574,7 +576,7 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
         secondaryAxis: chartKind === "combo" && chartValueCols.length > 1,
         comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
       });
-      if (!model) { showToast("请至少选择一个数值系列"); return; }
+      if (!model) { showToast(t("chartWizard.needValueSeries")); return; }
       model.series = model.series.map((s, i) => chartSeriesLabels[i]?.trim() ? { ...s, name: chartSeriesLabels[i].trim() } : s);
       model.style = chartStyle();
       const view = visibleGridSize();
@@ -588,15 +590,15 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
       if (editingChartId) {
         const list = chartsRef.current[activeKey] ?? [];
         const old = list.find((c) => c.id === editingChartId);
-        if (!old) { showToast("图表已不存在"); setShowChart(false); return; }
+        if (!old) { showToast(t("chartWizard.chartGone")); setShowChart(false); return; }
         let hostInfo = "";
         let targetSheet: any = null;
         if (chartSeparateSheet) {
-          let name = "图表";
-          if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(`图表_${i}`)) i++; name = `图表_${i}`; }
+          let name = t("chartWizard.chartSheetName");
+          if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(tf("chartWizard.chartSheetNameN", { n: i }))) i++; name = tf("chartWizard.chartSheetNameN", { n: i }); }
           targetSheet = wb.insertSheet?.(name);
-          if (!targetSheet) { showToast("创建图表 Sheet 失败"); return; }
-          hostInfo = `「${name}」`;
+          if (!targetSheet) { showToast(t("chartWizard.createChartSheetFailed")); return; }
+          hostInfo = tf("chartWizard.sheetQuoted", { name });
         }
         const updated = {
           ...old, title: model.title, kind: model.kind, horizontal: model.horizontal,
@@ -620,15 +622,15 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
         setShowChart(false);
         setEditingChartId(null);
         markUserEdited();
-        showToast(hostInfo ? `图表已移到${hostInfo}` : "已更新图表");
+        showToast(hostInfo ? tf("chartWizard.chartMoved", { where: hostInfo }) : t("chartWizard.chartUpdated"));
         return;
       }
       let hostInfo = "";
       if (chartSeparateSheet && !editingChartId) {
-        let name = "图表";
-        if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(`图表_${i}`)) i++; name = `图表_${i}`; }
+        let name = t("chartWizard.chartSheetName");
+        if (wb.getSheetByName?.(name)) { let i = 1; while (wb.getSheetByName?.(tf("chartWizard.chartSheetNameN", { n: i }))) i++; name = tf("chartWizard.chartSheetNameN", { n: i }); }
         const target = wb.insertSheet?.(name);
-        if (!target) { showToast("创建图表 Sheet 失败"); return; }
+        if (!target) { showToast(t("chartWizard.createChartSheetFailed")); return; }
         model.sheetId = target.getSheetId?.() ?? model.sheetId;
         model.sheetName = name;
         // 放到单独工作表：大小按可视区域算（不再写死 720×420）
@@ -636,15 +638,15 @@ export function insertChartWith(ctx: ChartWizardCtx, ) {
         model.anchor = { col: 0, row: 0, width: sz.width, height: sz.height };
         try { target.setActiveRange?.(target.getRange(0, 0)); } catch { /* ignore */ }
         wb.setActiveSheet?.(target);
-        hostInfo = `「${name}」`;
+        hostInfo = tf("chartWizard.sheetQuoted", { name });
       }
       chartsRef.current[activeKey] = [...(chartsRef.current[activeKey] ?? []), model];
       setChartVersion((v) => v + 1);
       setShowChart(false);
       markUserEdited();
-      showToast(hostInfo ? `已在${hostInfo}插入图表` : `已插入图表（${colLetter(model.anchor.col)}${model.anchor.row + 1}）`);
+      showToast(hostInfo ? tf("chartWizard.chartInsertedAt", { where: hostInfo }) : tf("chartWizard.chartInsertedAtCell", { cell: `${colLetter(model.anchor.col)}${model.anchor.row + 1}` }));
     } catch {
-      showToast("插入图表失败");
+      showToast(t("chartWizard.insertFailed"));
     }
 }
 
@@ -652,12 +654,12 @@ export function openChartModalWith(ctx: ChartWizardCtx, ) {
   const { activeDocIsSparse, computeExpandedChartRange, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartFields, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeObj, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSourceSheetName, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setEditingChartId, setShowChart, showToast } = ctx;
 
     if (activeDocIsSparse()) {
-      showToast("稀疏模式暂不支持图表：图表需要完整数据范围；大文件图表应走原生计算");
+      showToast(t("chartWizard.sparseUnsupported"));
       return;
     }
     const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
     const rng = sheet?.getSelection?.()?.getActiveRange?.();
-    if (!rng) { showToast("请先选中数据区"); return; }
+    if (!rng) { showToast(t("chartWizard.selectDataArea")); return; }
     setEditingChartId(null);
     setChartKind("bar");
     setChartGrouping("clustered");
@@ -791,7 +793,7 @@ export function collectChartsWith(ctx: ChartWizardCtx, ) {
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       if (!wb) return;
-      const collectionName = "图表集合";
+      const collectionName = t("chartWizard.collectionName");
       const existing = wb.getSheetByName?.(collectionName);
       const existingId = existing?.getSheetId?.();
       const all = chartsRef.current[activeKey] ?? [];
@@ -829,10 +831,11 @@ export function collectChartsWith(ctx: ChartWizardCtx, ) {
         });
         cursor = chartRow + rows * 14;
       }
-      if (!clones.length) { showToast("当前工作簿没有可整理的图表"); return; }
-      if (existing && !wb.deleteSheet(existing)) { showToast("替换「图表集合」失败"); return; }
+      if (!clones.length) { showToast(t("chartWizard.noChartsToCollect")); return; }
+      if (existing && !window.confirm(t("chart.confirmReplaceCollection"))) return;
+      if (existing && !wb.deleteSheet(existing)) { showToast(t("chartWizard.replaceCollectionFailed")); return; }
       const target = wb.insertSheet?.(collectionName);
-      if (!target) { showToast("创建「图表集合」失败"); return; }
+      if (!target) { showToast(t("chartWizard.createCollectionFailed")); return; }
       target.setHiddenGridlines?.(true);
       target.setColumnWidth?.(0, 40);
       target.setColumnWidth?.(1, 200);
@@ -856,9 +859,9 @@ export function collectChartsWith(ctx: ChartWizardCtx, ) {
       setChartVersion((v) => v + 1);
       wb.setActiveSheet?.(target);
       markUserEdited();
-      showToast(`已整理 ${clones.length} 个图表到「${collectionName}」`);
+      showToast(tf("chartWizard.collected", { n: clones.length, name: collectionName }));
     } catch {
-      showToast("整理图表失败");
+      showToast(t("chartWizard.collectFailed"));
     }
 }
 
@@ -868,13 +871,13 @@ export function onOpenSummaryWith(ctx: ChartWizardCtx, ) {
     if (activeDocIsSparse()) {
       const doc = docsRef.current.find((x) => x.key === activeKeyRef.current);
       const ctx = doc ? sparseRef.current[doc.key] : null;
-      if (!doc?.sparse || !ctx?.headers) { showToast("请先滚动加载表头，再打开汇总"); return; }
+      if (!doc?.sparse || !ctx?.headers) { showToast(t("chartWizard.scrollHeaderFirst")); return; }
       setNativeSummary({ headers: ctx.headers, path: ctx.path, sheet: ctx.sheet, sourceName: doc.name });
       return;
     }
-    if (!ensureSummarySelection()) { showToast("当前没有可汇总的数据区域"); return; }
+    if (!ensureSummarySelection()) { showToast(t("chartWizard.noSummaryArea")); return; }
     const info = summaryFields();
-    if (!info) { showToast("请先选中数据区域（第一行是表头）"); return; }
+    if (!info) { showToast(t("chartWizard.selectHeaderArea")); return; }
     setSummaryFieldsState(info.headers);
     setSummarySourceData([]);
     let typeFlags: boolean[] = [];
@@ -952,32 +955,34 @@ export async function insertQueryResultWith(ctx: ChartWizardCtx, columns: string
   const { dirtyRef, setDirty, setStatus, showToast } = ctx;
 
     const wb = (getAPI() as any).getActiveWorkbook?.();
-    if (!wb) throw new Error("没有活动工作簿");
+    if (!wb) throw new Error(t("chartWizard.noActiveWorkbook"));
     let target: any = null;
     let row = 0;
     let col = 0;
     let name = "";
     if (opts.mode === "newSheet") {
-      name = "查询";
+      name = t("chartWizard.querySheetName");
       if (wb.getSheetByName?.(name)) {
         let i = 1;
-        while (wb.getSheetByName?.(`查询_${i}`)) i++;
-        name = `查询_${i}`;
+        while (wb.getSheetByName?.(tf("chartWizard.querySheetNameN", { n: i }))) i++;
+        name = tf("chartWizard.querySheetNameN", { n: i });
       }
       target = wb.insertSheet?.(name);
-      if (!target) throw new Error("创建查询工作表失败");
+      if (!target) throw new Error(t("chartWizard.createQuerySheetFailed"));
     } else {
       const pos = parseA1Range(opts.cell);
-      if (!pos) throw new Error("单元格格式无效，请使用 A1 形式");
+      if (!pos) throw new Error(t("chartWizard.invalidCell"));
       target = wb.getActiveSheet?.();
-      if (!target) throw new Error("没有活动工作表");
+      if (!target) throw new Error(t("chartWizard.noActiveSheet"));
       row = pos.row;
       col = pos.col;
-      name = target.getSheetName?.() ?? "当前工作表";
+      name = target.getSheetName?.() ?? t("chartWizard.currentSheetName");
     }
     const table = opts.includeHeader ? [columns, ...rows] : rows;
-    const width = Math.max(columns.length, ...table.map((r) => r.length));
-    if (!table.length || width < 1) throw new Error("没有可写入的数据");
+    // 不能写 Math.max(...table.map(...))：查询结果行数一大就会撑爆调用栈
+    let width = columns.length;
+    for (const r of table) if (r.length > width) width = r.length;
+    if (!table.length || width < 1) throw new Error(t("chartWizard.noDataToWrite"));
     const padded = table.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? null));
     target.getRange(row, col, padded.length, width).setValues(padded);
     if (opts.includeHeader) {
@@ -1004,8 +1009,8 @@ export async function insertQueryResultWith(ctx: ChartWizardCtx, columns: string
     if (opts.mode === "newSheet") target.setFrozenRows?.(1);
     wb.setActiveSheet?.(target);
     try { target.setActiveRange?.(target.getRange(row, col, Math.min(padded.length, 200), width)); } catch { /* ignore */ }
-    dirtyRef.current = true; setDirty(true); setStatus("未保存");
-    showToast(opts.mode === "newSheet" ? `已保存到「${name}」` : `已写入 ${name}!${opts.cell}`);
+    dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
+    showToast(opts.mode === "newSheet" ? tf("chartWizard.savedTo", { name }) : tf("chartWizard.writtenTo", { name, cell: opts.cell }));
     return name;
 }
 
@@ -1015,7 +1020,7 @@ export function openDataQueryWith(ctx: ChartWizardCtx, ) {
     try {
       const wb = (getAPI() as any).getActiveWorkbook?.();
       const sheet = wb?.getActiveSheet?.();
-      if (!sheet || !wb) { showToast("没有活动工作表"); return; }
+      if (!sheet || !wb) { showToast(t("chartWizard.noActiveSheet")); return; }
       const sel = sheet.getSelection?.();
       let rng = sel?.getActiveRangeList?.()?.getRanges?.()?.[0] ?? sel?.getActiveRange?.();
       if (!rng || (rng.getHeight?.() ?? 1) < 2) {
@@ -1024,12 +1029,12 @@ export function openDataQueryWith(ctx: ChartWizardCtx, ) {
         const lastCol = Number(sheet.getLastColumn?.() ?? -1);
         if (lastRow >= 1 && lastCol >= 0) rng = sheet.getRange(0, 0, lastRow + 1, lastCol + 1);
       }
-      if (!rng) { showToast("请先选中包含表头的数据区"); return; }
+      if (!rng) { showToast(t("chartWizard.selectHeaderData")); return; }
       const row0 = Number(rng.getRow?.() ?? 0);
       const col0 = Number(rng.getColumn?.() ?? 0);
       const rows = Number(rng.getHeight?.() ?? 0);
       const cols = Number(rng.getWidth?.() ?? 0);
-      if (rows < 2 || cols < 1) { showToast("选区太小：至少需要表头和一行数据"); return; }
+      if (rows < 2 || cols < 1) { showToast(t("chartWizard.selectionTooSmall")); return; }
       const headers = sheet.getRange(row0, col0, 1, cols).getValues()[0] ?? [];
       const totalRows = rows - 1;
       const getChunk = async (start: number, count: number) => {
@@ -1056,10 +1061,10 @@ export function openDataQueryWith(ctx: ChartWizardCtx, ) {
       };
       setDataQuery({
         headers, totalRows, getChunk, sheets, getSheetPreview, onInsert: insertQueryResult,
-        sourceSheetName: String(sheet.getSheetName?.() ?? "当前选区"),
+        sourceSheetName: String(sheet.getSheetName?.() ?? t("chartWizard.currentSelection")),
       });
     } catch (e: any) {
-      showToast("打开数据窗口失败：" + (e?.message ?? e));
+      showToast(tf("chartWizard.openDataWindowFailed", { msg: e?.message ?? e }));
     }
 }
 
@@ -1067,14 +1072,14 @@ export function onBuildSummaryWith(ctx: ChartWizardCtx, ) {
   const { dirtyRef, setDirty, setShowSummary, setStatus, showToast, sumCfg, summaryColEstimate } = ctx;
 
     try {
-      if (!sumCfg.rowFields.length) { showToast("请先选择行字段"); return; }
-      if (!sumCfg.values.length) { showToast("请至少选择一个值字段"); return; }
+      if (!sumCfg.rowFields.length) { showToast(t("chartWizard.selectRowField")); return; }
+      if (!sumCfg.values.length) { showToast(t("chartWizard.selectValueField")); return; }
       if (summaryColEstimate > 50) {
-        showToast("预计输出超过 50 列，生成会中止；请减少列字段");
+        showToast(t("chartWizard.tooManyCols"));
         return;
       }
       if (summaryColEstimate > 20) {
-        if (!window.confirm(`预计输出 ${summaryColEstimate} 列，可能选错了列字段。仍要生成吗？`)) return;
+        if (!window.confirm(tf("chartWizard.tooManyColsConfirm", { n: summaryColEstimate }))) return;
       }
       const r: SummaryResult = buildSummary({
         rowFields: sumCfg.rowFields,
@@ -1084,9 +1089,9 @@ export function onBuildSummaryWith(ctx: ChartWizardCtx, ) {
         decimals: sumCfg.decimals,
         split: sumCfg.split,
       });
-      dirtyRef.current = true; setDirty(true); setStatus("未保存");
+      dirtyRef.current = true; setDirty(true); setStatus(t("common.unsaved"));
       setShowSummary(false);
-      showToast(`已生成 ${r.sheets.length > 1 ? `${r.sheets.length} 张汇总表` : "汇总表"}：${r.rowKeys} 行 × ${r.colKeys || 1} 列分组（${r.rows} 条数据）`);
+      showToast(tf("chartWizard.summaryCreated", { sheets: r.sheets.length > 1 ? tf("chartWizard.summarySheetsN", { n: r.sheets.length }) : t("chartWizard.summarySheet"), rows: r.rowKeys, cols: r.colKeys || 1, n: r.rows }));
     } catch (e: any) {
       showToast(e?.message ?? String(e));
     }

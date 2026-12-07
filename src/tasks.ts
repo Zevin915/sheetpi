@@ -42,7 +42,7 @@ export const TASKS: TaskDef[] = [
   { id: "sort", label: "排序", description: "按区域首列升序/降序排列整行。", params: "direction=asc|desc sheet? range?", examples: ["按金额降序"], risk: "write" },
   { id: "text2num", label: "文本转数值", description: "把选中的文本数字批量转成数值。", params: "sheet? range?", examples: ["把金额列转成数值"], risk: "write" },
   { id: "format-style", label: "设置格式", description: "设单元格样式。numberFormat 口语可说：百分比 / 百分比2位 / 千分位 / 千分位两位 / 万元 / 货币 / 日期 / 年月 / 整数 / 文本，或直接给格式码。border：true 四边细线、false 清除，或 {t,r,b,l: 线型}；borderStyle 给线型（thin/medium/thick/dashed/dotted），borderColor 给颜色。strike 删除线；fontFamily 字体。", params: "range style{bold,italic,underline,strike,fontSize,fontFamily,color,bg,align,valign,wrap,numberFormat,border,borderStyle,borderColor} sheet?", examples: ["把 C 列改成百分比，保留两位小数", "金额列加千分位", "给表头加粗黑边框", "A2 加删除线", "这张表统一用微软雅黑"], risk: "write" },
-  { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "write" },
+  { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "danger" },
   { id: "resize", label: "列宽行高", description: "调整列宽/行高，支持批量。按 range 的写法自动判断改行还是改列：行写 17:17、3:5，列写 A:AN、C:C。size=固定像素；auto=true 按内容自适应（行高、列宽都能用）。注意：行高固定之后再写入更长的文字，行不会自动变高，写完用 layout-check 核对。", params: "range（17:17 / A:AN / A17:C17 / all）target=row|col（A1 写法和 all 时必填）index? size? auto? sheet?", examples: ["把 A:AN 列宽设为 6", "49:200 行高 20", "第 38 行按内容自适应"], risk: "write" },
   { id: "write-range", label: "写入数据", description: "把二维数组写入指定区域。左上角优先用 range（A1 写法，如 A10、B3）；用 startRow / startCol 时注意是从 0 开始（0 = 第 1 行 / A 列）。返回值里的 range 是实际写入的区域，核对一下位置对不对。", params: "values[][] 必填；range（左上角，A1 写法，推荐）或 startRow/startCol（0 基）sheet?", examples: ["在 A10 写两行数据"], risk: "write" },
   { id: "formula-write", label: "写入公式", description: "把公式写入指定区域。", params: "range formula sheet?", examples: ["G2 写 =SUM(B2:F2)"], risk: "write" },
@@ -459,7 +459,7 @@ export function taskById(id: string): TaskDef | null {
 export function taskRisk(id: string, params?: any): TaskRisk {
   const def = taskById(id);
   if (!def) return "write";
-  if (id === "dedup" && (params?.remove === true || params?.remove === "true")) return "danger";
+  if (id === "dedup" && params?.remove === true) return "danger";
   if (id === "rows-cols") {
     const action = String(params?.action ?? "");
     if (action === "delete-rows" || action === "delete-cols") return "danger";
@@ -501,7 +501,7 @@ export function taskUndoable(id: string, params?: any): boolean {
   if (id === "format-paint") return true;
   if (id === "dedup") {
     // 执行层只给 1000 行以内的删除做一步还原；不给区域时由选区决定，不承诺
-    if (params?.remove !== true && params?.remove !== "true") return false;
+    if (params?.remove !== true) return false;
     const h = rangeRowCount(params?.range);
     return h !== null && h <= 1000;
   }
@@ -525,6 +525,53 @@ export function taskCatalog(lang: string = getLang()): string {
       ? `- ${t.id} (${v.label} · ${catalogRisk(t, true)}): ${v.description} Params: ${v.params} e.g. ${v.examples[0]}`
       : `- ${t.id}（${t.label}·${catalogRisk(t)}）：${t.description} 参数：${t.params} 例：${t.examples[0]}`;
   }).join("\n");
+}
+
+export interface CellRect {
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endColumn: number;
+}
+
+/**
+ * “允许读取整表”关闭时的纯判断：请求区域是否完整落在当前选区内。
+ * 返回 null = 没有选区；true = 在选区内；false = 越界。
+ */
+export function rectWithinSelection(sel: CellRect | null | undefined, req: CellRect): boolean | null {
+  if (!sel) return null;
+  return req.startRow >= sel.startRow && req.startCol >= sel.startCol
+    && req.endRow <= sel.endRow && req.endColumn <= sel.endColumn;
+}
+
+const TOOL_RESULT_MAX = 8000;
+const TOOL_RESULT_BUDGET = 7000;
+
+/**
+ * 工具结果写回模型历史前截断：始终返回合法 JSON，避免模型把半截 JSON 当完整数据。
+ * 对象里有可裁的数组时按项裁剪并标注 truncated/total/shown，否则退化为 preview。
+ */
+export function truncateToolResult(content: string): string {
+  if (content.length <= TOOL_RESULT_MAX) return content;
+  let parsed: any = null;
+  try { parsed = JSON.parse(content); } catch { parsed = null; }
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const key = ["rows", "items", "data", "charts"].find((k) => Array.isArray(parsed[k]));
+    if (key) {
+      const arr: any[] = parsed[key];
+      const rest = { ...parsed };
+      delete rest[key];
+      const pack = (k: number) => JSON.stringify({ ...rest, [key]: arr.slice(0, k), truncated: true, total: arr.length, shown: k });
+      let lo = 0, hi = arr.length, best = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (pack(mid).length <= TOOL_RESULT_BUDGET) { best = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+      const out = pack(best);
+      if (out.length <= TOOL_RESULT_MAX) return out;
+    }
+  }
+  return JSON.stringify({ truncated: true, totalLength: content.length, preview: content.slice(0, TOOL_RESULT_BUDGET) });
 }
 
 /** 任务标签（界面上显示用，按当前语言） */

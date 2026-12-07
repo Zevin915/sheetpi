@@ -148,14 +148,36 @@ function quoteSheetName(name: string): string {
 }
 
 /** Excel 工作表名限制（失败时给出明确的原因，而不是 exceljs 的英文报错或静默截断）：
- *  不能为空、不能含 \ / ? * [ ] :、最长 31 个字符。 */
+ *  不能为空、不能含 \ / ? * [ ] :、最长 31 个字符、不能是保留名 History、首尾不能是单引号。 */
 function assertWorksheetName(name: string) {
   if (/[\\/:*?[\]]/.test(name)) {
     throw new Error(tf("convert.sheetNameInvalidChars", { name }));
   }
+  // 孤立代理项（半个 emoji）在任何编码里都是非法字符，写进 xlsx 后 Excel 会显示 U+FFFD
+  for (let i = 0; i < name.length; i++) {
+    const c = name.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = name.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) {
+        throw new Error(tf("convert.sheetNameInvalidChars", { name }));
+      }
+      i++;
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      throw new Error(tf("convert.sheetNameInvalidChars", { name }));
+    }
+  }
+  // Excel 的 31 字符上限按 UTF-16 单元计（emoji 占 2 个）：码点没超但单元超了，exceljs 会把名字截断成乱码；
+  // 而绕开它的 setter 直写 _name 会让 exceljs 自己重新打开时查重崩溃，所以两种超限一律拒绝、让用户改名。
   const len = [...name].length;
-  if (len > 31) {
+  if (len > 31 || name.length > 31) {
     throw new Error(tf("convert.sheetNameTooLong", { name, len }));
+  }
+  // exceljs 拒绝名为 History 的表和首尾带单引号的表名，提前拦下并给中文提示
+  if (name === "History") {
+    throw new Error(tf("files.sheetNameReserved", { name }));
+  }
+  if (/(^')|('$)/.test(name)) {
+    throw new Error(tf("files.sheetNameQuote", { name }));
   }
 }
 function parseLinkLocation(loc: string): { sheet: string; row: number; col: number } | null {
@@ -215,6 +237,11 @@ async function addFilterColumns(snapshot: any, buffer: ArrayBuffer): Promise<Arr
       const inner: string[] = [];
       if (vals.length) inner.push(`<filters>${vals.map((v: string) => `<filter val="${xmlEscape(v)}"/>`).join("")}</filters>`);
       if (fc.filters?.blank && !vals.length) inner.push(`<filters blank="1"/>`);
+      const cfList = Array.isArray(fc.customFilters?.customFilters) ? fc.customFilters.customFilters.slice(0, 2) : [];
+      if (cfList.length) {
+        const parts = cfList.map((c: any) => `<customFilter${c.operator ? ` operator="${xmlEscape(String(c.operator))}"` : ""} val="${xmlEscape(String(c.val))}"/>`).join("");
+        inner.push(`<customFilters${fc.customFilters.and ? ` and="1"` : ""}>${parts}</customFilters>`);
+      }
       if (!inner.length) continue;
       cols.push(`<filterColumn colId="${Number(fc.colId)}">${inner.join("")}</filterColumn>`);
     }
@@ -297,6 +324,31 @@ async function addInternalHyperlinks(snapshot: any, buffer: ArrayBuffer): Promis
       if (xml.includes("<pageMargins")) xml = xml.replace("<pageMargins", `${block}<pageMargins`);
       else xml = xml.replace("</worksheet>", `${block}</worksheet>`);
     }
+    zip.file(path, xml);
+  }
+  return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+}
+
+/** 旧式工作表保护密码 exceljs 不写（它只支持 hashValue 系列）：保存后把 password 属性补回
+ *  <sheetProtection> 标签，其余属性保持 exceljs 写出的原样，避免破坏保护设置。 */
+async function restoreSheetProtection(snapshot: any, buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  const sheets: any[] = Array.isArray(snapshot.sheets) ? snapshot.sheets : Object.values(snapshot.sheets ?? {});
+  const wanted = sheets.filter((sd: any) => sd?.protection?.sheet && typeof sd.protection.__password === "string" && sd.protection.__password);
+  if (!wanted.length) return buffer;
+  const zip = await JSZip.loadAsync(buffer);
+  const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+  const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+  if (!wbXml || !relsXml) return buffer;
+  const sheetPath = parseSheetPaths(wbXml, relsXml);
+  for (const sd of wanted) {
+    const path = sheetPath.get(sd.name);
+    if (!path) continue;
+    let xml = await zip.file(path)?.async("string");
+    if (!xml) continue;
+    if (/<sheetProtection\b[^>]*\bpassword="/.test(xml)) continue;
+    const attr = `password="${xmlEscape(String(sd.protection.__password))}"`;
+    if (/<sheetProtection\b/.test(xml)) xml = xml.replace(/<sheetProtection\b/, `<sheetProtection ${attr}`);
+    else xml = xml.replace("</sheetData>", (m) => `${m}<sheetProtection ${attr} sheet="1"/>`);
     zip.file(path, xml);
   }
   return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
@@ -496,6 +548,33 @@ function parseRangeString(r: string) {
     startRow: Math.min(r1, r2), endRow: Math.max(r1, r2),
     startColumn: Math.min(c1, c2), endColumn: Math.max(c1, c2),
   };
+}
+
+/** exceljs 只解析 <sheetProtection> 的 hash 系列属性，旧式 password 会丢：
+ *  这里直接从 sheet XML 把 password/hashValue/saltValue/spinCount/algorithmName 读出来，
+ *  以 __ 前缀存进快照 protection，保存后由 restoreSheetProtection 补写回 XML。 */
+async function readSheetProtectionXml(buffer: ArrayBuffer): Promise<Map<string, Record<string, string>> | null> {
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const wbXml = await zip.file("xl/workbook.xml")?.async("string");
+    const relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
+    if (!wbXml || !relsXml) return null;
+    const sheetPath = parseSheetPaths(wbXml, relsXml);
+    const out = new Map<string, Record<string, string>>();
+    for (const [name, path] of sheetPath) {
+      const xml = await zip.file(path)?.async("string");
+      if (!xml) continue;
+      const tag = xml.match(/<sheetProtection\b[^>]*\/?>/i)?.[0];
+      if (!tag) continue;
+      const attrs: Record<string, string> = {};
+      for (const key of ["password", "hashValue", "saltValue", "spinCount", "algorithmName"]) {
+        const v = tag.match(new RegExp(`\\b${key}="([^"]*)"`))?.[1];
+        if (v !== undefined && v !== "") attrs[`__${key}`] = xmlUnescape(v);
+      }
+      if (Object.keys(attrs).length) out.set(name, attrs);
+    }
+    return out;
+  } catch { return null; }
 }
 
 type Rect = { r0: number; r1: number; c0: number; c1: number }; // 0 基、闭区间
@@ -747,6 +826,17 @@ export async function xlsxToSnapshot(buffer: ArrayBuffer): Promise<any> {
       }
     }
   } catch { /* 解析失败不影响打开 */ }
+  // 工作表保护密码：exceljs 不保留旧式 password 属性，从 XML 读出来挂到 protection.__xxx 上
+  try {
+    const fromXml = await readSheetProtectionXml(buffer);
+    if (fromXml) {
+      for (const sd of sheets) {
+        const attrs = fromXml.get(sd.name);
+        if (!attrs || !sd.protection) continue;
+        Object.assign(sd.protection, attrs);
+      }
+    }
+  } catch { /* 解析失败不影响打开 */ }
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
   const result: any = {
     id: uid,
@@ -880,7 +970,10 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     const d: any = {};
     const v: any = cell.value;
     let pattern: string | undefined;
-    if (v === null || v === undefined) {
+    // 合并区非左上角的从属格：value 会读成主格的值，写进 cellData 会让拆分合并后出现多份副本
+    if (cell.type === ExcelJS.ValueType.Merge) {
+      // 只保留样式（边框等），值由左上角主格负责
+    } else if (v === null || v === undefined) {
       // 可能只有样式
     } else if (typeof v === "object") {
       if ("formula" in (v as any) || "sharedFormula" in (v as any)) {
@@ -894,6 +987,7 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
         const res = (v as any).result;
         if (typeof res === "number") { d.v = res; d.t = 2; }
         else if (typeof res === "string" && res !== "") { d.v = res; d.t = 1; }
+        else if (res && typeof res === "object" && "error" in res) { d.v = String(res.error ?? ""); d.t = 1; d.e = 1; }
       } else if (v instanceof Date) {
         d.v = excelDateToSerial(v); d.t = 2;
         pattern = cell.style.numFmt || "yyyy-mm-dd";
@@ -903,7 +997,8 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
         d.v = (v as any).text ?? "";
         if (typeof (v as any).hyperlink === "string" && (v as any).hyperlink) d.link = (v as any).hyperlink;
       } else if ("error" in (v as any)) {
-        d.v = (v as any).error ?? "";
+        // 错误值要保留 e 标记，导出时写成 t="e"，否则 ISNA/IFERROR 等语义会退化成文本
+        d.v = String((v as any).error ?? ""); d.t = 1; d.e = 1;
       }
     } else if (typeof v === "number") {
       d.v = v; d.t = 2;
@@ -998,6 +1093,34 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
   // 整表的数据校验（含空白格上的），与单元格自带的 dv 并存：导出时单元格的优先，其余按范围回写
   const dataValidations = collectDataValidations(ws);
 
+  // 默认行高 / 列宽：ExcelJS 里 defaultRowHeight 是磅、defaultColWidth 是字符数，
+  // 与单行/单列用同一组系数换成 Univer 的像素，导出时再换回去（否则整表默认 15/8.43）。
+  const props: any = (ws as any).properties ?? {};
+  const defaultRowHeight = typeof props.defaultRowHeight === "number" && props.defaultRowHeight > 0
+    ? Math.round(props.defaultRowHeight * 4 / 3 * 1e6) / 1e6
+    : undefined;
+  const defaultColumnWidth = typeof props.defaultColWidth === "number" && props.defaultColWidth > 0
+    ? Math.round(props.defaultColWidth * 7.5 * 1e6) / 1e6
+    : undefined;
+
+  // 打印设置（纸型/缩放/页边距/页眉页脚）：exceljs 读在 pageSetup/headerFooter 上，快照用 __ 字段携带
+  let printSetup: any = undefined;
+  try {
+    const ps: any = (ws as any).pageSetup ?? {};
+    const page: any = {};
+    for (const k of ["paperSize", "orientation", "scale", "fitToPage", "fitToWidth", "fitToHeight", "pageOrder", "blackAndWhite", "draft", "cellComments", "copies"]) {
+      if (ps[k] !== undefined) page[k] = ps[k];
+    }
+    // exceljs 写出时只要 firstPageNumber 有值就会带 useFirstPageNumber="1"，未启用起始页码时不存
+    if (ps.firstPageNumber !== undefined && ps.useFirstPageNumber) page.firstPageNumber = ps.firstPageNumber;
+    const margins = ps.margins ? { ...ps.margins } : undefined;
+    const hf: any = (ws as any).headerFooter;
+    const headerFooter = hf && Object.values(hf).some((v) => v !== null && v !== undefined && v !== false)
+      ? { ...hf }
+      : undefined;
+    if (Object.keys(page).length || margins || headerFooter) printSetup = { pageSetup: page, margins, headerFooter };
+  } catch { /* ignore */ }
+
   return {
     id: "sheet" + (idx + 1),
     name: ws.name,
@@ -1005,6 +1128,9 @@ function worksheetToData(ws: Worksheet, idx: number, theme: string[]): any {
     mergeData,
     columnData,
     rowData,
+    defaultRowHeight,
+    defaultColumnWidth,
+    __printSetup: printSetup,
     freeze,
     showGridlines,
     autoFilter,
@@ -1165,6 +1291,14 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
     if (sd && !ordered.includes(sd)) ordered.push(sd);
   }
   for (const sd of sheets) if (!ordered.includes(sd)) ordered.push(sd);
+  // exceljs 的 addWorksheet 按大小写折叠查重，重复时抛英文错误：导出前对所有表统一拦截
+  const seenNames = new Set<string>();
+  for (const sd of ordered) {
+    const sheetName = sd.name || "Sheet1";
+    const lower = sheetName.toLowerCase();
+    if (seenNames.has(lower)) throw new Error(tf("files.sheetNameDuplicate", { name: sheetName }));
+    seenNames.add(lower);
+  }
   for (const sd of ordered) {
     const sheetId = sd.id;
     const sheetName = sd.name || "Sheet1";
@@ -1236,10 +1370,28 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   const out = await wb.xlsx.writeBuffer();
   const linked = await addInternalHyperlinks(snapshot, out as ArrayBuffer);
   const filtered = await addFilterColumns(snapshot, linked);
-  const charts = await reattachCharts(snapshot, filtered);
+  const guarded = await restoreSheetProtection(snapshot, filtered);
+  const charts = await reattachCharts(snapshot, guarded);
   const withCharts = await reattachChartSheets(snapshot, charts);
   return await reattachPivotParts(snapshot, withCharts);
 }
+
+/** Excel 单格文本上限 32767 个字符，超出会让 sharedStrings 非法、Excel 打开时修复或截断。
+ *  按码点截断（不劈开 emoji），且不抛错——一个超长文本不能拖垮整本保存。 */
+/** Excel 单格文本上限 32767 个字符——按 UTF-16 单元计（emoji 占 2 个），超出会让 sharedStrings 非法、
+ *  Excel 打开时修复或截断。截断时不劈开代理对，且不抛错——一个超长文本不能拖垮整本保存。 */
+function clipCellText(s: string, sheetName: string, address: string): string {
+  if (s.length <= 32767) return s;
+  let cut = 32767;
+  const code = s.charCodeAt(cut - 1);
+  if (code >= 0xd800 && code <= 0xdbff) cut--; // 截断点正好落在代理对中间：退一格
+  console.warn(`[convert] 文本超过 Excel 单格上限（32767 个 UTF-16 字符），已截断：${sheetName}!${address}（${s.length}）`);
+  return s.slice(0, cut);
+}
+
+// Excel 的七种错误值；只有带 e 标记的格子才按错误写回，普通文本 "#N/A" 仍是文本
+const EXCEL_ERROR_RE = /^#(NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A)$/;
+const isErrorCell = (cell: any) => cell?.e === 1 && EXCEL_ERROR_RE.test(String(cell.v));
 
 function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
   const cellData = sd.cellData ?? {};
@@ -1284,12 +1436,21 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
       const ec = ws.getCell(row, col);
 
       if (typeof cell.f === "string" && cell.f) {
-        ec.value = { formula: cell.f.replace(/^=/, ""), result: cell.v } as any;
+        const value: any = { formula: cell.f.replace(/^=/, "") };
+        if (isErrorCell(cell)) value.result = { error: String(cell.v) };
+        // NaN/Infinity 不能写进公式缓存结果，否则 XML 里出现 Infinity/NaN，Excel 打不开；去掉 result 让 Excel 重算
+        else if (!(typeof cell.v === "number" && !Number.isFinite(cell.v))) value.result = cell.v;
+        ec.value = value;
+      } else if (isErrorCell(cell)) {
+        ec.value = { error: String(cell.v) } as any;
       } else if (typeof cell.v === "number") {
-        // 日期格式还原为 Date，保证 Excel 里显示正常
+        // 日期格式还原为 Date，保证 Excel 里显示正常；只有有限且落在 Excel 日期范围内的序列值才能转
         const st = getStyle(cell.s, styles);
         const p = st?.n?.pattern ?? st?.numberFormat?.pattern ?? "";
-        if (/y+|m+|d+/i.test(p) && /h+|s+/i.test(p) === false && p.includes("y")) {
+        if (!Number.isFinite(cell.v)) {
+          // 非法数值写成 #NUM! 错误值，保证文件合法且能一眼看到问题
+          ec.value = { error: "#NUM!" } as any;
+        } else if (cell.v >= 0 && cell.v <= 2958465 && /y+|m+|d+/i.test(p) && /h+|s+/i.test(p) === false && p.includes("y")) {
           ec.value = serialToDate(cell.v);
         } else {
           ec.value = cell.v;
@@ -1297,11 +1458,12 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
       } else if (typeof cell.v === "boolean") {
         ec.value = cell.v;
       } else if (cell.v !== undefined && cell.v !== null) {
-        ec.value = String(cell.v);
+        ec.value = clipCellText(String(cell.v), String(sd.name ?? ""), `${indexToLetter(col - 1)}${row}`);
       }
       // 外部超链接：ExcelJS 写 text+hyperlink 关系，Excel/WPS 可点击
       if (!cell.f && typeof cell.link === "string" && cell.link) {
-        ec.value = { text: String(cell.v ?? ""), hyperlink: cell.link } as any;
+        const text = clipCellText(String(cell.v ?? ""), String(sd.name ?? ""), `${indexToLetter(col - 1)}${row}`);
+        ec.value = { text, hyperlink: cell.link } as any;
       }
       if (typeof cell.note === "string" && cell.note) ec.note = cell.note;
       if (cell.dv && cell.dv.type) {
@@ -1318,14 +1480,33 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
     }
   }
 
-  // 合并
+  // 合并：完全相同的只写一次；与已写区域相交的跳过并提示（Excel 遇到重叠合并会报错/修复）
+  const mergedKeys = new Set<string>();
+  const mergedRects: { r0: number; r1: number; c0: number; c1: number }[] = [];
   for (const m of sd.mergeData ?? []) {
+    const key = `${m.startRow}:${m.startColumn}:${m.endRow}:${m.endColumn}`;
+    if (mergedKeys.has(key)) continue;
+    mergedKeys.add(key);
+    const r0 = m.startRow, r1 = m.endRow, c0 = m.startColumn, c1 = m.endColumn;
+    const overlap = mergedRects.some((g) => r0 <= g.r1 && g.r0 <= r1 && c0 <= g.c1 && g.c0 <= c1);
+    if (overlap) {
+      console.warn(`[convert] 合并区域重叠，已跳过：${String(sd.name ?? "")}!${rectKey({ r0, r1, c0, c1 })}`);
+      continue;
+    }
     try {
-      ws.mergeCells(
-        m.startRow + 1, m.startColumn + 1,
-        m.endRow + 1, m.endColumn + 1,
-      );
+      ws.mergeCells(r0 + 1, c0 + 1, r1 + 1, c1 + 1);
+      mergedRects.push({ r0, r1, c0, c1 });
     } catch { /* 忽略非法合并 */ }
+  }
+
+  // 默认行高 / 列宽：与单行/单列同一组系数从 px 换回 exceljs 的磅/字符数
+  const defColPx = Number(sd.defaultColumnWidth);
+  if (Number.isFinite(defColPx) && defColPx > 0) {
+    (ws.properties as any).defaultColWidth = Math.round(defColPx / 7.5 * 1e6) / 1e6;
+  }
+  const defRowPx = Number(sd.defaultRowHeight);
+  if (Number.isFinite(defRowPx) && defRowPx > 0) {
+    (ws.properties as any).defaultRowHeight = Math.round(defRowPx * 3 / 4 * 1e6) / 1e6;
   }
 
   // 列宽 / 行高
@@ -1336,13 +1517,35 @@ function writeSheet(ws: Worksheet, sd: any, styles: any[]) {
   }
   for (const r of Object.keys(sd.rowData ?? {})) {
     const rd = sd.rowData[r] ?? {};
-    if (rd.h) ws.getRow(Number(r) + 1).height = Math.round(rd.h * 3 / 4 * 10) / 10;
-    if (rd.hd) ws.getRow(Number(r) + 1).hidden = true;
+    const row = ws.getRow(Number(r) + 1);
+    if (rd.h) row.height = Math.round(rd.h * 3 / 4 * 10) / 10;
+    if (rd.hd) {
+      row.hidden = true;
+      // exceljs 不会序列化既没有单元格、也没有高度的行：隐藏的空行补一个默认行高，否则保存后这一行整体消失
+      if (!rd.h) {
+        const def = (ws.properties as any)?.defaultRowHeight;
+        row.height = typeof def === "number" && def > 0 ? def : 15;
+      }
+    }
   }
 
   // 工作表保护（含密码哈希时原样保留）
   if (sd.protection?.sheet) {
     try { (ws as any).sheetProtection = sd.protection; } catch { /* ignore */ }
+  }
+
+  // 打印设置：纸型/方向/缩放/页边距/页眉页脚
+  const ps = sd.__printSetup;
+  if (ps) {
+    try {
+      const pageSetup: any = { ...(ws as any).pageSetup, ...(ps.pageSetup ?? {}) };
+      if (ps.margins) pageSetup.margins = { ...pageSetup.margins, ...ps.margins };
+      (ws as any).pageSetup = pageSetup;
+      const hf = ps.headerFooter;
+      if (hf && Object.values(hf).some((v) => v !== null && v !== undefined && v !== false)) {
+        (ws as any).headerFooter = { ...(ws as any).headerFooter, ...hf };
+      }
+    } catch { /* ignore */ }
   }
 
   // 冻结（兼容旧快照的 x/y 与 Univer 的 xSplit/ySplit）

@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 import { chartOption, echarts, type ChartModel } from "./chartView";
+import { useT } from "./i18n";
 
 export function ChartPreview({ model }: { model: ChartModel | null }) {
+  const { t } = useT();
   const ref = useRef<HTMLDivElement>(null);
   const inst = useRef<any>(null);
   useEffect(() => {
@@ -17,7 +19,7 @@ export function ChartPreview({ model }: { model: ChartModel | null }) {
   return (
     <div className="chart-preview-box">
       <div ref={ref} className="chart-preview-canvas" />
-      {!model && <div className="chart-preview-empty">选择分类轴和数值列后显示预览</div>}
+      {!model && <div className="chart-preview-empty">{t("chart.previewEmpty")}</div>}
     </div>
   );
 }

@@ -475,7 +475,7 @@ export function helpForElement(title: string, text = "", id?: string): HelpEntry
     const byId = HELP_ENTRIES.find((e) => e.id === id);
     if (byId) return byId;
   }
-  const raw = (title || text || "界面功能").trim();
+  const raw = (title || text || "").trim();
   const n = normalize(raw);
   if (n) {
     // 最长命中优先：避免“一键美化表头”被更宽泛的“加粗/格式”条目抢走

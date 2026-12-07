@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { AGG_LABEL, type Agg } from "../summary";
 import { Popover } from "../ui/Popover";
+import { useT } from "../i18n";
 
 export type FieldMenuCtx = {
   fieldMenu: { anchor: HTMLElement; index: number };
@@ -14,31 +15,32 @@ export type FieldMenuCtx = {
 };
 
 export function FieldMenu({ ctx }: { ctx: FieldMenuCtx }) {
+  const { t } = useT();
   const { fieldMenu, setFieldMenu, setSumCfg, setTypeOverrides, sumCfg, summaryFieldsState, summaryFieldTypes, typeOverrides } = ctx;
   return (
         <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={230} anchorLeaveClose={false} closeOutside>
-          <div className="field-menu-head">{summaryFieldsState?.[fieldMenu.index] || "字段"}</div>
+          <div className="field-menu-head">{summaryFieldsState?.[fieldMenu.index] || t("fieldMenu.fallback")}</div>
 
           <div className="field-menu-section">
-            <div className="field-menu-label">角色</div>
+            <div className="field-menu-label">{t("fieldMenu.role")}</div>
             <div className="field-menu-grid">
               <button className={"field-menu-btn" + (sumCfg.rowFields.includes(fieldMenu.index) ? " on" : "")}
                 onClick={() => {
                   const i = fieldMenu.index;
                   setSumCfg((p) => ({ ...p, rowFields: p.rowFields.includes(i) ? p.rowFields.filter((x) => x !== i) : [...p.rowFields, i].sort((a, b) => a - b) }));
                   setFieldMenu(null);
-                }}>行字段</button>
+                }}>{t("fieldMenu.rowField")}</button>
               <button className={"field-menu-btn" + (sumCfg.colFields.includes(fieldMenu.index) ? " on" : "")}
                 onClick={() => {
                   const i = fieldMenu.index;
                   setSumCfg((p) => ({ ...p, colFields: p.colFields.includes(i) ? p.colFields.filter((x) => x !== i) : [...p.colFields, i].sort((a, b) => a - b) }));
                   setFieldMenu(null);
-                }}>列字段</button>
+                }}>{t("fieldMenu.colField")}</button>
             </div>
           </div>
 
           <div className="field-menu-section">
-            <div className="field-menu-label">作为值</div>
+            <div className="field-menu-label">{t("fieldMenu.asValue")}</div>
             <div className="field-menu-grid">
               {(Object.keys(AGG_LABEL) as Agg[]).map((a) => {
                 const active = sumCfg.values.find((x) => x.field === fieldMenu.index)?.agg === a;
@@ -55,29 +57,29 @@ export function FieldMenu({ ctx }: { ctx: FieldMenuCtx }) {
           </div>
 
           <div className="field-menu-section">
-            <div className="field-menu-label">字段类型</div>
+            <div className="field-menu-label">{t("fieldMenu.fieldType")}</div>
             <div className="field-menu-grid cols2">
               <button className={"field-menu-btn" + ((typeOverrides[fieldMenu.index] ?? summaryFieldTypes[fieldMenu.index]) === true ? " on" : "")}
                 onClick={() => {
                   setTypeOverrides((o) => ({ ...o, [fieldMenu.index]: true }));
                   setFieldMenu(null);
-                }}>视为数值</button>
+                }}>{t("fieldMenu.asNumber")}</button>
               <button className={"field-menu-btn" + ((typeOverrides[fieldMenu.index] ?? summaryFieldTypes[fieldMenu.index]) === false ? " on" : "")}
                 onClick={() => {
                   setTypeOverrides((o) => ({ ...o, [fieldMenu.index]: false }));
                   setFieldMenu(null);
-                }}>视为文本</button>
+                }}>{t("fieldMenu.asText")}</button>
               <button className={"field-menu-btn" + (typeOverrides[fieldMenu.index] === undefined ? " on" : "")}
                 onClick={() => {
                   setTypeOverrides((o) => { const n = { ...o }; delete n[fieldMenu.index]; return n; });
                   setFieldMenu(null);
-                }}>恢复自动识别</button>
+                }}>{t("fieldMenu.autoDetect")}</button>
               <button className="field-menu-btn danger"
                 onClick={() => {
                   const i = fieldMenu.index;
                   setSumCfg((p) => ({ ...p, rowFields: p.rowFields.filter((x) => x !== i), colFields: p.colFields.filter((x) => x !== i), values: p.values.filter((x) => x.field !== i) }));
                   setFieldMenu(null);
-                }}>清除该字段</button>
+                }}>{t("fieldMenu.clear")}</button>
             </div>
           </div>
         </Popover>

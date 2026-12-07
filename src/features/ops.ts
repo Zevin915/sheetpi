@@ -250,16 +250,25 @@ export function describeSelectionWith(ctx: OpsCtx, ): { sheetName: string; colum
     const vals = r.getValues?.() ?? [];
     if (!vals.length) return null;
     const cols = ir.endColumn - ir.startColumn + 1;
+    // getValues 给的是应用了数字格式的显示值（"1,500.00"、"12.5%"），统计要用原始值：
+    // 普通格取 getCellDatas 的 .v；公式格的 .v 是旧缓存，改用 getValues 的结果
+    let cellDatas: any[][] | null = null;
+    try { cellDatas = r.getCellDatas?.() ?? null; } catch { cellDatas = null; }
+    const rawVals: any[][] = vals.map((row: any[], ri: number) => row.map((c: any, ci: number) => {
+      const cd = cellDatas?.[ri]?.[ci];
+      if (cd && typeof cd === "object" && !cd.f) return cd.v;
+      return c && typeof c === "object" ? c.v : c;
+    }));
     const headers: string[] = [];
-    // 第一行若全为文本，当作表头
-    const first = vals[0].map((c: any) => c && typeof c === "object" ? c.v : c);
+    // 第一行若全为文本，当作表头（用原始值判断，格式化后的数字不会被误判成文本）
+    const first = rawVals[0];
     const firstIsText = first.every((v: any) => typeof v === "string" && v.trim() !== "");
     for (let c = 0; c < cols; c++) {
       headers.push(firstIsText ? String(first[c] ?? tf("common.colN", { n: c + 1 })) : tf("common.colN", { n: c + 1 }));
     }
-    const body = (firstIsText ? vals.slice(1) : vals) as any[][];
+    const body = (firstIsText ? rawVals.slice(1) : rawVals) as any[][];
     const stats = headers.map((h, c) => {
-      const raw = body.map((row) => row[c] && typeof row[c] === "object" ? row[c].v : row[c]);
+      const raw = body.map((row) => row[c]);
       const nonEmpty = raw.filter((v) => v !== null && v !== undefined && String(v).trim() !== "");
       const nums = nonEmpty.map((v) => Number(v)).filter((n) => !isNaN(n));
       const sorted = [...nums].sort((a, b) => a - b);
@@ -362,7 +371,7 @@ export function applyFormulaTextWith(ctx: OpsCtx, r: any, text: string, fillAll:
           setFormulaText(text);
           return;
         }
-        showToast("无法直接生成结果值，已保留公式");
+        showToast(t("ops.formulaKept"));
       }
       if (fillAll && ir) {
         const isFormula = text.startsWith("=");
@@ -381,7 +390,7 @@ export function applyFormulaTextWith(ctx: OpsCtx, r: any, text: string, fillAll:
       }
       setFormulaText(text);
     } catch (e: any) {
-      showToast("写入失败：" + (e?.message ?? e));
+      showToast(tf("ops.writeFailed", { msg: e?.message ?? e }));
     }
 }
 
@@ -392,9 +401,9 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
       const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
       if (!sheet) return null;
       const rng = sheet.getSelection?.()?.getActiveRange?.();
-      if (!rng) { showToast("请先选中日期列"); return null; }
+      if (!rng) { showToast(t("ops.selectDateCol")); return null; }
       const values: any[][] = rng.getValues?.() ?? [];
-      if (!values.length) { showToast("请先选中日期列"); return null; }
+      if (!values.length) { showToast(t("ops.selectDateCol")); return null; }
       const startRow = rng.getRow();
       const startCol = rng.getColumn();
       const rawOf = (cell: any) => (cell && typeof cell === "object" ? cell.v : cell);
@@ -411,7 +420,7 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
         const empty = raw === null || raw === undefined || String(raw).trim() === "";
         if (empty) continue;
         if (!parsed[i]) {
-          showToast(`第 ${startRow + i + 1} 行不是有效日期`);
+          showToast(tf("ops.rowNotDate", { row: startRow + i + 1 }));
           return null;
         }
         if (typeof raw === "number") {
@@ -421,9 +430,9 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
         }
         dateCount++;
       }
-      if (!dateCount) { showToast("所选列不是有效日期"); return null; }
+      if (!dateCount) { showToast(t("ops.colNotDate")); return null; }
       if (plainNumbers >= dateCount && plainNumbers > 0) {
-        showToast(`这一列大多是普通数字（如金额），不是日期（${plainNumbers}/${dateCount} 个没有日期格式）；请先设置日期格式或只选日期列`);
+        showToast(tf("ops.mostlyNumbers", { plain: plainNumbers, date: dateCount }));
         return null;
       }
       // 插入/定位目标列
@@ -450,9 +459,9 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
           targetCol = last + 1;
         }
       }
-      const label = format === "year" ? "（年）" : "（年月）";
+      const label = format === "year" ? t("ops.yearSuffix") : t("ops.ymSuffix");
       const outRows: any[][] = [];
-      if (hasHeader) outRows.push([`${String(raws[0] ?? "日期").trim() || "日期"}${label}`]);
+      if (hasHeader) outRows.push([`${String(raws[0] ?? t("ops.dateFallback")).trim() || t("ops.dateFallback")}${label}`]);
       for (let i = dataStart; i < raws.length; i++) {
         const d = parsed[i];
         const raw = raws[i];
@@ -465,10 +474,10 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
       const target = sheet.getRange(startRow, targetCol, outRows.length, 1);
       target.setValues(outRows);
       try { target.setNumberFormat?.("0"); } catch { /* ignore */ }
-      showToast(`已生成 ${dateCount} 个${format === "year" ? "年份" : "年月"}${pos === "right" ? "（右侧新列）" : "（最后一列）"}`);
+      showToast(tf("ops.extractDone", { n: dateCount, kind: format === "year" ? t("ops.yearWord") : t("ops.ymWord"), where: pos === "right" ? t("ops.rightCol") : t("ops.lastCol") }));
       return { written: dateCount, targetCol };
     } catch (e) {
-      showToast("日期提取失败：" + String(e));
+      showToast(tf("ops.extractFailed", { msg: String(e) }));
       return null;
     }
 }
@@ -480,18 +489,19 @@ export async function buildTocWith(ctx: OpsCtx, ): Promise<{ sheet: string; coun
       const api = getAPI() as any;
       const wb = api.getActiveWorkbook();
       if (!wb) return null;
-      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => !/^目录(_\d+)?$/.test(String(s.getSheetName?.() ?? "")));
-      let name = "目录";
+      const tocName = t("ops.tocName");
+      const sheets = (wb.getSheets?.() ?? []).filter((s: any) => { const nm = String(s.getSheetName?.() ?? ""); return nm !== tocName && !nm.startsWith(`${tocName}_`); });
+      let name = tocName;
       let n = 1;
-      while (wb.getSheetByName?.(name)) { name = `目录_${n}`; n++; }
+      while (wb.getSheetByName?.(name)) { name = tf("ops.tocNameN", { n }); n++; }
       const target = wb.create(name, Math.max(sheets.length + 20, 200), 26);
-      const header = ["序号", "工作表", "链接", "状态", "数据行数", "数据列"];
+      const header = [t("ops.tocSeq"), t("ops.tocSheet"), t("ops.tocLink"), t("ops.tocStatus"), t("ops.tocRows"), t("ops.tocCols")];
       target.getRange(0, 0, 1, 6).setValues([header]);
       const rows: any[][] = sheets.map((s: any, i: number) => [
         i + 1,
         s.getSheetName(),
-        "打开",
-        Number(s.getHiddenState?.() ?? 0) > 0 ? "隐藏" : "可见",
+        t("ops.tocOpen"),
+        Number(s.getHiddenState?.() ?? 0) > 0 ? t("ops.tocHidden") : t("ops.tocVisible"),
         (() => {
           const lr = Number(s.getLastRow?.() ?? 0);
           const first = String(s.getRange?.(0, 0)?.getDisplayValue?.() ?? "");
@@ -529,10 +539,10 @@ export async function buildTocWith(ctx: OpsCtx, ): Promise<{ sheet: string; coun
         });
       } catch { /* ignore */ }
       await wb.setActiveSheet(target);
-      showToast(`已生成目录：${sheets.length} 个工作表`);
+      showToast(tf("ops.tocDone", { n: sheets.length }));
       return { sheet: name, count: sheets.length };
     } catch (e) {
-      showToast("生成目录失败：" + String(e));
+      showToast(tf("ops.tocFailed", { msg: String(e) }));
       return null;
     }
 }
@@ -604,10 +614,10 @@ export function sheetMgrWith(ctx: OpsCtx, ) {
     const nameOf = (s: any) => s?.getSheetName?.() ?? "";
     const run = async (action: "hide" | "unhide" | "delete" | "rename" | "copy" | "up" | "down") => {
       const sel = all.filter((s) => sheetSel.includes(idOf(s)));
-      if (!sel.length) return showToast("请先勾选工作表");
+      if (!sel.length) return showToast(t("ops.selectSheetFirst"));
       // 重命名 / 复制 / 上移 / 下移 只针对单个选中的表
       const single = action === "rename" || action === "copy" || action === "up" || action === "down";
-      if (single && sel.length !== 1) return showToast("请只勾选一个工作表");
+      if (single && sel.length !== 1) return showToast(t("ops.selectSheetOne"));
       if (!single) logEvent({ type: `sheet.${action}`, actor: "user", action: action === "delete" ? "删除工作表" : action === "hide" ? "隐藏工作表" : "取消隐藏", detail: sel.map(nameOf).join("、") });
       if (single) {
         const target = sel[0];
@@ -615,33 +625,33 @@ export function sheetMgrWith(ctx: OpsCtx, ) {
         const unitId = wb.getId();
         if (action === "rename") {
           const oldName = nameOf(target);
-          const input = window.prompt(`把工作表「${oldName}」重命名为：`, oldName);
+          const input = window.prompt(tf("ops.renamePrompt", { name: oldName }), oldName);
           if (input === null) return; // 用户取消
           let name: string;
           try {
             // 与 AI 的 sheet_op.rename 用同一套校验（唯一、不含 []:*?/\、长度上限），规则见 validateSheetName
             name = validateSheetName(input, all.map(nameOf), oldName);
           } catch (e: any) {
-            return showToast(e?.message ?? "名称不合法");
+            return showToast(e?.message ?? t("ops.invalidName"));
           }
-          if (!(await api.executeCommand("sheet.command.set-worksheet-name", { unitId, subUnitId: tid, name }))) return showToast("重命名失败");
+          if (!(await api.executeCommand("sheet.command.set-worksheet-name", { unitId, subUnitId: tid, name }))) return showToast(t("ops.renameFailed"));
           logEvent({ type: "sheet.rename", actor: "user", action: "重命名工作表", detail: `${oldName} → ${name}` });
-          showToast(`已重命名为「${name}」`);
+          showToast(tf("ops.renamed", { name }));
         } else if (action === "copy") {
           // 引擎命令：完整复制数据/样式/合并/冻结，副本名自动生成「原名 （副本）」，排在原表后面；
           // 图表/图片/页面按 sheetId 记账，留在原表（副本是新 sheetId），见探针核对
-          if (!(await api.executeCommand("sheet.command.copy-sheet", { unitId, subUnitId: tid }))) return showToast("复制失败");
+          if (!(await api.executeCommand("sheet.command.copy-sheet", { unitId, subUnitId: tid }))) return showToast(t("ops.copyFailed"));
           logEvent({ type: "sheet.copy", actor: "user", action: "复制工作表", detail: nameOf(target) });
-          showToast(`已复制「${nameOf(target)}」，副本排在原表后面`);
+          showToast(tf("ops.copied", { name: nameOf(target) }));
         } else {
           // 顺序 = 引擎 sheetOrder（wb.getSheets() 即按此顺序返回），上移/下移=与前/后一张交换
           const order = all.indexOf(target);
           const to = action === "up" ? order - 1 : order + 1;
-          if (to < 0) return showToast(`「${nameOf(target)}」已经在最前面`);
-          if (to >= all.length) return showToast(`「${nameOf(target)}」已经在最后面`);
-          if (!(await api.executeCommand("sheet.command.set-worksheet-order", { unitId, subUnitId: tid, order: to }))) return showToast("移动失败");
+          if (to < 0) return showToast(tf("ops.alreadyFirst", { name: nameOf(target) }));
+          if (to >= all.length) return showToast(tf("ops.alreadyLast", { name: nameOf(target) }));
+          if (!(await api.executeCommand("sheet.command.set-worksheet-order", { unitId, subUnitId: tid, order: to }))) return showToast(t("ops.moveFailed"));
           logEvent({ type: `sheet.${action}`, actor: "user", action: action === "up" ? "工作表上移" : "工作表下移", detail: nameOf(target) });
-          showToast(action === "up" ? `已上移「${nameOf(target)}」` : `已下移「${nameOf(target)}」`);
+          showToast(tf(action === "up" ? "ops.movedUp" : "ops.movedDown", { name: nameOf(target) }));
         }
         setSheetSel([]);
         setSheetTick((v) => v + 1);
@@ -649,26 +659,26 @@ export function sheetMgrWith(ctx: OpsCtx, ) {
         return activeId;
       }
       if (action === "delete") {
-        if (!window.confirm(`确定删除选中的 ${sel.length} 个工作表吗？此操作不可撤销。`)) return;
-        if (all.length - sel.length < 1) return showToast("至少保留一个工作表");
+        if (!window.confirm(tf("ops.deleteConfirm", { n: sel.length }))) return;
+        if (all.length - sel.length < 1) return showToast(t("ops.keepOne"));
         const visibleSel = sel.filter((s) => !hiddenOf(s));
         const visibleAll = all.filter((s) => !hiddenOf(s));
-        if (visibleAll.length - visibleSel.length < 1) return showToast("至少保留一个可见工作表");
+        if (visibleAll.length - visibleSel.length < 1) return showToast(t("ops.keepOneVisible"));
         for (const s of sel) await api.executeCommand("sheet.command.remove-sheet", { subUnitId: idOf(s) });
-        showToast(`已删除 ${sel.length} 个工作表`);
+        showToast(tf("ops.deleted", { n: sel.length }));
       } else if (action === "hide") {
         const visibleSel = sel.filter((s) => !hiddenOf(s));
-        if (!visibleSel.length) return showToast("选中的工作表已经隐藏");
+        if (!visibleSel.length) return showToast(t("ops.alreadyHidden"));
         const visibleAll = all.filter((s) => !hiddenOf(s));
-        if (visibleAll.length - visibleSel.length < 1) return showToast("至少保留一个可见工作表");
+        if (visibleAll.length - visibleSel.length < 1) return showToast(t("ops.keepOneVisible"));
         for (const s of visibleSel) await api.executeCommand("sheet.command.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: idOf(s), hidden: 1 });
-        showToast(`已隐藏 ${visibleSel.length} 个工作表`);
+        showToast(tf("ops.hiddenN", { n: visibleSel.length }));
       } else {
         const hiddenSel = sel.filter((s) => hiddenOf(s));
-        if (!hiddenSel.length) return showToast("选中的工作表没有隐藏");
+        if (!hiddenSel.length) return showToast(t("ops.notHidden"));
         // Univer 的 hide 命令只接受隐藏；取消隐藏走底层 mutation
         for (const s of hiddenSel) await api.executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: idOf(s), hidden: 0 });
-        showToast(`已取消隐藏 ${hiddenSel.length} 个工作表`);
+        showToast(tf("ops.unhiddenN", { n: hiddenSel.length }));
       }
       setSheetSel([]);
       setSheetTick((v) => v + 1);

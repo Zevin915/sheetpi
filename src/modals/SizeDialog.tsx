@@ -16,17 +16,17 @@ export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
           <div className="modal daily-size-modal" onClick={(e) => e.stopPropagation()}>
             <div className="dq-head">
               <div>
-                <div className="dq-title">行高 / 列宽</div>
-                <div className="dq-sub">对选中的{sizeDlg.target === "row" ? t("size.row") : t("size.col")}批量设置 · 单位：像素</div>
+                <div className="dq-title">{t("size.title")}</div>
+                <div className="dq-sub">{tf("size.sub", { target: sizeDlg.target === "row" ? t("size.row") : t("size.col") })}</div>
               </div>
               <button className="settings-close" title={t("size.close")} onClick={() => setSizeDlg(null)}>×</button>
             </div>
             <div className="daily-size-body">
               <div className="daily-size-tabs" role="tablist">
                 <button type="button" className={"daily-size-tab" + (sizeDlg.target === "row" ? " on" : "")}
-                  onClick={() => setSizeDlg(sizeDialogFor("row") ?? sizeDlg)}>行高</button>
+                  onClick={() => setSizeDlg(sizeDialogFor("row") ?? sizeDlg)}>{t("size.rowTab")}</button>
                 <button type="button" className={"daily-size-tab" + (sizeDlg.target === "col" ? " on" : "")}
-                  onClick={() => setSizeDlg(sizeDialogFor("col") ?? sizeDlg)}>列宽</button>
+                  onClick={() => setSizeDlg(sizeDialogFor("col") ?? sizeDlg)}>{t("size.colTab")}</button>
               </div>
               <label className="daily-size-row">
                 <span>{sizeDlg.target === "row" ? tf("size.rowHeight", { cur: sizeDlg.range }) : tf("size.colWidth", { cur: sizeDlg.range })}</span>
@@ -42,13 +42,13 @@ export function SizeDialog({ ctx }: { ctx: SizeDialogCtx }) {
                     if (e.key === "Escape") setSizeDlg(null);
                   }}
                 />
-                <span className="daily-size-unit">像素</span>
+                <span className="daily-size-unit">{t("size.unit")}</span>
               </label>
-              <div className="daily-size-note">范围：{sizeDlg.target === "row" ? t("size.rowRange") : t("size.colRange")}；确定后对选中的每一{sizeDlg.target === "row" ? t("size.row") : t("size.col")}生效，⌘Z 可撤销。</div>
+              <div className="daily-size-note">{tf("size.note", { range: sizeDlg.target === "row" ? t("size.rowRange") : t("size.colRange"), target: sizeDlg.target === "row" ? t("size.row") : t("size.col") })}</div>
             </div>
             <div className="formula-fix-foot">
-              <button onClick={() => setSizeDlg(null)}>取消</button>
-              <button className="primary" onClick={() => void applySizeDialog()}>确定</button>
+              <button onClick={() => setSizeDlg(null)}>{t("common.cancel")}</button>
+              <button className="primary" onClick={() => void applySizeDialog()}>{t("common.ok")}</button>
             </div>
           </div>
         </div>

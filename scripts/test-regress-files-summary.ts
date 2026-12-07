@@ -2,11 +2,16 @@
 // 写回前检查文件是否被别的程序改过、加密文件的中文提示、一次拖入多个文件、CSV 表名清洗。
 import ExcelJS from "exceljs";
 import {
-  FILE_CHANGED_MESSAGE, SESSION_MAX_DOCS, csvToSnapshot, isOleCompound, numberFormatToDisplay,
+  fileChangedMessage, SESSION_MAX_DOCS, csvToSnapshot, isOleCompound, numberFormatToDisplay,
   openDroppedFiles, openDroppedFilesAll, pickSessionDocs, planSessionDocs, safeSheetName, snapshotToCsv, stampChanged,
   writeFileRef, saveSession, loadSession, type FileRef, type SessionDoc,
 } from "../src/files";
 import { snapshotToXlsx, xlsxToSnapshot } from "../src/convert";
+import { setLangPref } from "../src/i18n";
+
+// 冲突提示在双语重构后改成按当前语言取值的函数：这里固定用中文比对
+setLangPref("zh-CN");
+const FILE_CHANGED_MESSAGE = fileChangedMessage();
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string, extra?: any) {

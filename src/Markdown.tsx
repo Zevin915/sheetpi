@@ -79,7 +79,7 @@ function isTableSeparator(line: string): boolean {
 }
 
 export function Markdown({ text }: { text: string }) {
-  useT();
+  const { t } = useT();
   const lines = String(text ?? "").split("\n");
   const nodes: ReactNode[] = [];
   let i = 0;
@@ -115,7 +115,7 @@ export function Markdown({ text }: { text: string }) {
       const tsv = [head, ...rows].map((r) => r.map((c) => String(c).replace(/\t/g, " ")).join("\t")).join("\n");
       nodes.push(
         <div className="md-table" key={`k${key++}`}>
-          <div className="md-table-bar"><CopyBtn text={tsv} label="复制表格" /></div>
+          <div className="md-table-bar"><CopyBtn text={tsv} label={t("md.copyTable")} /></div>
           <div className="md-table-scroll">
             <table>
               <thead><tr>{head.map((h, hi) => <th key={hi}>{renderInline(h, `h${hi}`)}</th>)}</tr></thead>

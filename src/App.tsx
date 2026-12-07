@@ -104,6 +104,7 @@ export default function App() {
   const markUserEdited = () => {
     pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
     userEditRef.current = true;
+    editSeqRef.current++;
     dirtyRef.current = true;
     setDirty(true);
     setStatus("k:app.status.unsaved");
@@ -151,8 +152,13 @@ export default function App() {
   const nameRef = useRef(firstName);
   const autoSaveRef = useRef(true);
   const saveLocksRef = useRef<Set<string>>(new Set());
+  /** 编辑序号：保存在途时用户/AI 又改了内容（序号前进），写完后不能把文档标成已保存 */
+  const editSeqRef = useRef(0);
+  const doSaveRef = useRef<(silent?: boolean) => Promise<void>>(async () => {});
   /** 写回时发现文件被外部改过、用户还没决定是否覆盖的文档：暂停它的自动保存，避免每 15 秒静默重试失败 */
   const saveBlockedRef = useRef<Set<string>>(new Set());
+  /** 自动保存失败已提示过一次的文档：避免每 15 秒重复弹同一条失败提示；保存成功或关闭标签时清除 */
+  const autoSaveFailWarnedRef = useRef<Set<string>>(new Set());
   const sessionWarnedRef = useRef(false);
   const sessionSizeWarnedRef = useRef(false);
   /** 恢复点写入失败（配额、内容无法序列化等）只提示一次 */
@@ -561,13 +567,19 @@ export default function App() {
     return () => { alive = false; };
   }, []);
 
-  // 记住此设备：加密保存（debounce），取消勾选立即清除
+  // 记住此设备：加密保存（debounce）；取消勾选或清空输入立即清除已存密文。
+  // 首次挂载只记录不动作：启动恢复（上面的 loadApiKey）还没返回，输入框这时是空的，抢先清会把正要恢复的 Key 误删。
+  const agentKeyEffectRanRef = useRef(false);
   useEffect(() => {
-    if (!aiPrefs.rememberKey) return;
+    if (!agentKeyEffectRanRef.current) { agentKeyEffectRanRef.current = true; return; }
+    if (!aiPrefs.rememberKey) { void clearApiKey().catch(() => {}); return; }
     const text = agentKey.trim();
-    if (!text) return;
-    const t = window.setTimeout(() => { void saveApiKey(text); }, 500);
+    if (!text) { void clearApiKey().catch(() => {}); return; }
+    const t = window.setTimeout(() => {
+      void saveApiKey(text).then((ok) => { if (!ok) showToast(tr("app.toast.keySaveFailed")); });
+    }, 500);
     return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentKey, aiPrefs.rememberKey]);
 
 
@@ -786,7 +798,7 @@ export default function App() {
         : "sheet.command.clear-selection-all";
     try {
       await api.executeCommand(cmd);
-      dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+      editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       showToast(kind === "content" ? tr("app.toast.contentCleared") : kind === "format" ? tr("app.toast.formatCleared") : tr("app.toast.allCleared"));
     } catch (e: any) { showToast(tr("app.err.clearFailed") + (e?.message ?? e)); }
   };
@@ -836,7 +848,7 @@ export default function App() {
     groupsRef.current[activeKeyRef.current] = list;
     setGroupVersion((v) => v + 1);
     pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
-    dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+    editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
   };
   const applyGroupVisibility = (g: Group, collapsed: boolean) => {
     const api = getAPI() as any;
@@ -1274,7 +1286,7 @@ export default function App() {
         scatterChart: tr("app.chartType.scatter"), radarChart: tr("app.chartType.radar"), bubbleChart: tr("app.chartType.bubble"), surfaceChart: tr("app.chartType.surface"),
         stockChart: tr("app.chartType.stock"), ofPieChart: tr("app.chartType.pieOfPie"), bar3DChart: tr("app.chartType.bar3d"), pie3DChart: tr("app.chartType.pie3d"), line3DChart: tr("app.chartType.line3d"),
       };
-      const types = [...new Set(unsupportedCharts.map((u) => typeLabel[String(u?.type ?? "")] ?? String(u?.type ?? "")))].filter(Boolean).join("、");
+      const types = [...new Set(unsupportedCharts.map((u) => typeLabel[String(u?.type ?? "")] ?? String(u?.type ?? "")))].filter(Boolean).join(tr("common.listSeparator"));
       window.setTimeout(() => showToast(trf("app.toast.unsupportedCharts", { n: unsupportedCharts.length, extra: types ? trf("app.toast.typesInParens", { types }) : "" })), 1400);
     }
     const piv = doc.snapshot?.__pivots;
@@ -1287,7 +1299,8 @@ export default function App() {
     const cells = Number(stats?.cells ?? 0);
     setLargeFileNotice(cells >= LIMITS.noticeCells ? { name: doc.name, cells, rows: Number(stats.rows ?? 0), cols: Number(stats.cols ?? 0), sparse: !!doc.snapshot?.__sparse } : null);
     if (doc.snapshot?.__sparse) {
-      sparseRef.current[doc.key] = { ...doc.snapshot.__sparse, loading: false, journal: new Map() };
+      // 切回同一标签时保留还没写回文件的 journal，否则窗口重载会丢掉这些编辑
+      sparseRef.current[doc.key] = { ...doc.snapshot.__sparse, loading: false, journal: sparseRef.current[doc.key]?.journal ?? new Map() };
       window.setTimeout(() => { void loadSparseWindow(doc.key, 0, 0, true); }, 120);
     } else {
       delete sparseRef.current[doc.key];
@@ -1406,6 +1419,7 @@ export default function App() {
     docIdentityRef.current.delete(key);
     pagesIdentityRef.current.delete(key);
     saveBlockedRef.current.delete(key); // 关闭后重新打开同一文件时恢复自动保存
+    autoSaveFailWarnedRef.current.delete(key);
     logEvent({ type: "file.close", actor: "user", action: tr("app.tip.closeWorkbook"), doc: list[idx]?.name });
     const nextList = list.filter((d) => d.key !== key);
     void dropCachedSnapshot(key);
@@ -1492,12 +1506,16 @@ export default function App() {
   const saveSparseDoc = async (doc: Doc, silent = false): Promise<void> => {
     const ctx = sparseRef.current[doc.key];
     if (!ctx) return;
+    const seq0 = editSeqRef.current;
     captureSparseWindow(ctx);
     const edits = [...ctx.journal.entries()].map(([k, value]) => {
       const [row, col] = k.split(",").map(Number);
       return { row: row + 1, col, value };
     });
     if (!edits.length) {
+      // 没有待写回的编辑 = 内容已经和文件一致：清掉脏标记，避免关窗流程反复要求保存
+      patchDoc(doc.key, { dirty: false });
+      if (doc.key === activeKeyRef.current) { dirtyRef.current = false; setDirty(false); setStatus("k:app.status.saved"); }
       if (!silent) showToast(tr("app.toast.nothingToSave"));
       return;
     }
@@ -1506,6 +1524,13 @@ export default function App() {
     try {
       const { sparseSave } = await import("./native");
       await sparseSave(output, ctx.sheet, edits, output);
+      if (editSeqRef.current !== seq0) {
+        // 写文件期间又有新编辑：journal 不清（已写回的项重复写回无害），继续标记未保存
+        patchDoc(doc.key, { dirty: true, snapshot: { ...doc.snapshot, __sparseDirty: true } });
+        if (doc.key === activeKeyRef.current) { dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved"); }
+        if (silent) window.setTimeout(() => { void doSaveRef.current(true); }, 1500);
+        return;
+      }
       ctx.journal.clear();
       patchDoc(doc.key, { dirty: false, snapshot: { ...doc.snapshot, __sparseDirty: false } });
       if (doc.key === activeKeyRef.current) { dirtyRef.current = false; setDirty(false); setStatus("k:app.status.saved"); }
@@ -1560,6 +1585,13 @@ export default function App() {
             try { sheet.getRange(from, 0, n, old.cols).setValues(blank); } catch { /* ignore */ }
           }
         }
+      }
+      // 窗口里还没写回文件的编辑（journal 键为 0 基 "行,列"）重新叠到刚载入的文件值上
+      const winEndRow = startRow + rows;
+      for (const [k, v] of ctx.journal) {
+        const [jr, jc] = k.split(",").map(Number);
+        if (!(jr >= startRow && jr < winEndRow && jc >= startCol && jc < startCol + cols)) continue;
+        try { sheet.getRange(jr, jc).setValue?.(v === null ? null : v); } catch { /* ignore */ }
       }
       if (startRow === 0) ctx.headers = (r.values?.[0] ?? []).map((v) => (v === null || v === undefined ? null : String(v)));
       ctx.original = padded;
@@ -1627,23 +1659,44 @@ export default function App() {
     return "written";
   };
 
+  /** 保存前先结束单元格编辑，把正在输入的文字提交进表格（Univer 1.4 FWorkbook.endEditingAsync） */
+  const commitEditorForSave = async () => {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook?.();
+      if (!wb?.isCellEditing?.()) return;
+      await wb.endEditingAsync?.(true);
+      await new Promise((r) => window.setTimeout(r, 50));
+    } catch { /* 没有编辑器服务时按原流程保存 */ }
+  };
+
   const doSave = useCallback(async (silent = false) => {
     logEvent({ type: "file.save", actor: "system", action: silent ? tr("app.status.autosaving") : tr("app.status.saving") });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     if (!doc) return;
     const oldIdentity = docIdentityRef.current.get(key) ?? null;
+    // 只在手动保存时提交编辑器：自动保存每 15 秒一次，强制 endEditing 会把正在输入（尤其输入法拼写中）的文字
+    // 半截提交并打断编辑；自动保存跳过编辑器里的未提交内容，等用户回车后按普通编辑再存
+    if (!silent) await commitEditorForSave();
     if (doc.sparse) { await saveSparseDoc(doc, silent); return; }
     // 文件被外部改过且用户还没决定：先停掉自动保存；手动保存允许再试一次
     if (silent && saveBlockedRef.current.has(key)) return;
     if (!silent) saveBlockedRef.current.delete(key);
-    if (saveLocksRef.current.has(key)) return; // 同一文档不并发写
+    if (saveLocksRef.current.has(key)) {
+      if (!silent) showToast(tr("app.toast.saveInProgress"));
+      return; // 同一文档不并发写
+    }
     saveLocksRef.current.add(key);
     try {
+      const seq0 = editSeqRef.current;
       const snap = await getSnapshot();
       if (!snap) {
         setStatus("k:app.status.saveFailed");
         if (!silent) showToast(tr("app.err.saveFailedNoSnapshot"));
+        else if (!autoSaveFailWarnedRef.current.has(key)) {
+          autoSaveFailWarnedRef.current.add(key);
+          showToast(trf("app.toast.autoSaveFailed", { msg: tr("app.err.saveFailedNoSnapshot") }));
+        }
         return;
       }
       const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
@@ -1657,6 +1710,7 @@ export default function App() {
       // CSV 只能承载一张表；多表时静默自动保存会每 15s 报错，直接跳过
       if (ref && isCsvRef(ref) && snapshotSheetCount(snap) > 1) {
         if (!silent) showToast(tr("app.err.csvSingleSheet"));
+        else saveBackup(snap, doc.name).catch(() => {});
         return;
       }
       if (ref && (ref.path || ref.handle)) {
@@ -1666,30 +1720,47 @@ export default function App() {
           if (e?.code !== FILE_CHANGED_CODE) throw e;
           if (await resolveFileChanged(key, ref, snapForSave, e) === "cancelled") return;
         }
+        // 写盘期间又有新编辑：不能标成已保存，也不清崩溃备份；静默自动保存稍后再写一次
+        const newEdits = editSeqRef.current !== seq0;
         patchDoc(key, preservePivot
-          ? { snapshot: snapForSave, dirty: false }
-          : { snapshot: snap, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+          ? { snapshot: snapForSave, dirty: newEdits }
+          : { snapshot: snap, dirty: newEdits, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+        autoSaveFailWarnedRef.current.delete(key);
         void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
-          if (!preservePivot) setPivotNotice(null);
-          dirtyRef.current = false; setDirty(false);
-          clearBackup().catch(() => {});
-          setStatus(trf("app.status.savedAt", { time: new Date().toLocaleTimeString(getLang(), { hour12: false }) }));
-          if (!silent) showToast(preservePivot ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
+          if (newEdits) {
+            dirtyRef.current = true; setDirty(true);
+            setStatus("k:app.status.unsaved");
+            if (silent) window.setTimeout(() => { void doSaveRef.current(true); }, 1500);
+          } else {
+            if (!preservePivot) setPivotNotice(null);
+            dirtyRef.current = false; setDirty(false);
+            clearBackup().catch(() => {});
+            setStatus(trf("app.status.savedAt", { time: new Date().toLocaleTimeString(getLang(), { hour12: false }) }));
+            if (!silent) showToast(preservePivot ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
+          }
         }
       } else {
         const r = await saveAsNew(snapForSave, doc.name);
         if (r?.kind === "saved") {
+          const newEdits = editSeqRef.current !== seq0;
           patchDoc(key, preservePivot
-            ? { name: r.name, ref: r.ref, dirty: false, snapshot: snapForSave }
-            : { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+            ? { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snapForSave }
+            : { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snap, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+          autoSaveFailWarnedRef.current.delete(key);
           void indexPagesForSavedFile(key, snap, oldIdentity);
           if (key === activeKeyRef.current) {
-            if (!preservePivot) setPivotNotice(null);
             nameRef.current = r.name;
-            dirtyRef.current = false; setDirty(false);
-            setStatus("k:app.toast.savedAs");
-            clearBackup().catch(() => {});
+            if (newEdits) {
+              dirtyRef.current = true; setDirty(true);
+              setStatus("k:app.status.unsaved");
+              if (silent) window.setTimeout(() => { void doSaveRef.current(true); }, 1500);
+            } else {
+              if (!preservePivot) setPivotNotice(null);
+              dirtyRef.current = false; setDirty(false);
+              setStatus("k:app.toast.savedAs");
+              clearBackup().catch(() => {});
+            }
           }
           await addRecent(r.name, r.ref);
           refreshRecents();
@@ -1700,16 +1771,24 @@ export default function App() {
     } catch (e: any) {
       setStatus("k:app.status.saveFailed");
       if (!silent) showToast(tr("app.err.saveFailed") + (e?.message ?? e));
+      else if (!autoSaveFailWarnedRef.current.has(key)) {
+        autoSaveFailWarnedRef.current.add(key);
+        showToast(trf("app.toast.autoSaveFailed", { msg: e?.message ?? String(e) }));
+      }
     } finally {
       saveLocksRef.current.delete(key);
     }
   }, [getSnapshot, showToast]);
+  doSaveRef.current = doSave;
 
   const refreshRecents = useCallback(() => { listRecents().then(setRecents).catch(() => {}); }, []);
 
+  /** 会话恢复点写入的序号：慢的一次可能在新的一次之后才提交，用序号丢弃过期结果 */
+  const sessionSeqRef = useRef(0);
   /** 把当前打开的标签保存到 IndexedDB，刷新后恢复 */
   const persistSession = useCallback(async () => {
     try {
+      const seq = ++sessionSeqRef.current;
       if (!sessionReadyRef.current) return;
       if (!docsRef.current.length) return;
       const activeKey = activeKeyRef.current;
@@ -1717,6 +1796,7 @@ export default function App() {
       // 大文档 / 稀疏文档本身不写进会话恢复点（快照太大），但不再因此丢掉其它标签的会话；
       // 它们也不会被 LRU 释放，直接跳过即可，同时避免为它重建整本快照。
       const activeSnap = activeDoc && !activeDoc.sparse && !isLargeDoc(activeDoc) ? await getSnapshot() : null;
+      if (seq !== sessionSeqRef.current) return; // 期间又发起了新的一次：这次的结果已过期
       const list: SessionDoc[] = [];
       for (let i = 0; i < docsRef.current.length; i++) {
         const d = docsRef.current[i];
@@ -1732,6 +1812,7 @@ export default function App() {
         // 只改了页面这件事也记进恢复点：刷新后 pagesOnlyDirtyRef 是空的，不记的话关闭标签会多弹一次确认
         list.push({ name: d.name, ref: d.ref, snapshot: snap, dirty: docDirty, key: d.key, pagesOnly: !!docDirty && pagesOnlyDirtyRef.current.has(d.key) });
       }
+      if (seq !== sessionSeqRef.current) return; // 构造 list 时可能又 await 过缓存读取
       const activeName = docsRef.current.find((d) => d.key === activeKey)?.name;
       // 快照过大时跳过（避免拖慢 IndexedDB）
       try {
@@ -1760,6 +1841,10 @@ export default function App() {
       }
     } catch { /* ignore */ }
   }, [getSnapshot, showToast]);
+
+  /** 给关闭流程用的稳定引用：关窗时要强制写一次恢复点，不能依赖 effect 防抖 */
+  const persistSessionRef = useRef<() => Promise<void>>(async () => {});
+  persistSessionRef.current = persistSession;
 
   const sessionReadyRef = useRef(false);
   useEffect(() => {
@@ -1852,6 +1937,7 @@ export default function App() {
         }
         if (commandInfo?.type === 2 /* MUTATION */) {
           pagesOnlyDirtyRef.current.delete(activeKeyRef.current);
+          editSeqRef.current++;
           dirtyRef.current = true; setDirty(true);
           setStatus("k:app.status.unsaved");
           const key = activeKeyRef.current;
@@ -2000,6 +2086,8 @@ export default function App() {
               return; // 用户取消：窗口保持打开
             }
           }
+          // 退出前最后一次强制写入会话恢复点：effect 的防抖可能还没触发
+          try { await persistSessionRef.current?.(); } catch { /* 写不进去也不阻止关闭 */ }
           // 已保存或用户确认放弃：让 Rust 真正销毁窗口 / 退出应用（窗口会在命令执行中销毁，吞掉错误）
           await invoke("sheetpi_confirm_close").catch(() => {});
         });
@@ -2062,7 +2150,7 @@ export default function App() {
         e.clipboardData?.setData("text/plain", text);
         r.setValues(vals.map((row: any[]) => row.map(() => null)));
         e.preventDefault();
-        dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+        editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       } catch { /* ignore */ }
     };
     const parseTSV = (text: string): string[][] => {
@@ -2094,7 +2182,8 @@ export default function App() {
         const api = getAPI() as any;
         const sheet = api.getActiveWorkbook().getActiveSheet();
         const ir = r.getRange();
-        const numCols = Math.max(...grid.map((g) => g.length));
+        let numCols = 0;
+        for (const g of grid) if (g.length > numCols) numCols = g.length;
         const target = sheet.getRange(ir.startRow, ir.startColumn, grid.length, numCols);
         target.setValues(grid.map((row) => row.map((v) => {
           if (v === "") return null;
@@ -2103,7 +2192,7 @@ export default function App() {
           return v.trim() !== "" && !isNaN(n) && /^-?\d+(\.\d+)?$/.test(v.trim()) ? n : v;
         })));
         e.preventDefault();
-        dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+        editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       } catch { /* 交给 Univer 原生处理 */ }
     };
     document.addEventListener("copy", onCopy);
@@ -2173,7 +2262,7 @@ export default function App() {
           } else {
             r.setValues(values);
           }
-          dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+          editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
           showToast(tr("app.toast.filledSelection"));
         } catch { /* ignore */ }
       }
@@ -2223,7 +2312,7 @@ export default function App() {
               }
             }
           });
-          dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+          editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
           showToast(tr("app.toast.fillDown"));
         } catch { /* ignore */ }
       }
@@ -2354,16 +2443,17 @@ export default function App() {
   const onNewRef = useRef<() => void>(() => {});
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); doSave(); }
-      if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); onOpenRef.current?.(); }
-      if ((e.metaKey || e.ctrlKey) && (e.key === "n" || e.key === "N")) { e.preventDefault(); onNewRef.current?.(); }
-      if ((e.metaKey || e.ctrlKey) && (e.key === "f" || e.key === "F")) {
+      const k = e.key.toLowerCase(); // 大写锁定开启时 e.key 是 "S"，统一转小写再比较
+      if ((e.metaKey || e.ctrlKey) && k === "s") { e.preventDefault(); doSave(); }
+      if ((e.metaKey || e.ctrlKey) && k === "o") { e.preventDefault(); onOpenRef.current?.(); }
+      if ((e.metaKey || e.ctrlKey) && k === "n") { e.preventDefault(); onNewRef.current?.(); }
+      if ((e.metaKey || e.ctrlKey) && k === "f") {
         // 拦掉浏览器自带的查找，打开应用内查找
         e.preventDefault();
         setSearchActive(false);
         setShowSearch(true);
       }
-      if ((e.metaKey || e.ctrlKey) && (e.key === "j" || e.key === "J")) {
+      if ((e.metaKey || e.ctrlKey) && k === "j") {
         // 打开智能侧栏（不进入语音模式）
         e.preventDefault();
         setShowVoice(false);
@@ -2373,8 +2463,9 @@ export default function App() {
       }
       if (e.key === "Escape" && painterOn) { setPainterOn(false); painterRef.current = null; showToast(tr("app.toast.painterOff")); }
     };
-    window.addEventListener("keydown", h);
-    return () => window.removeEventListener("keydown", h);
+    // 捕获阶段：Univer 的单元格编辑器会吃掉 keydown，冒泡阶段收不到 ⌘S 等
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
   }, [doSave, painterOn, showAgent]);
 
   useEffect(() => {
@@ -2434,6 +2525,19 @@ export default function App() {
     }
   };
   openFromSystemRef.current = openFromSystem;
+
+  /* 桌面拖入 .xlsx/.csv：宿主窗口派发 sheetpi:open-paths，复用系统打开流程（逐个打开、同路径去重） */
+  useEffect(() => {
+    const onOpenPaths = (e: Event) => {
+      const paths = (e as CustomEvent)?.detail;
+      if (!Array.isArray(paths)) return;
+      const list = paths.filter((p: any) => typeof p === "string" && p.trim() !== "");
+      if (!list.length) return;
+      void openFromSystemRef.current(list);
+    };
+    window.addEventListener("sheetpi:open-paths", onOpenPaths);
+    return () => window.removeEventListener("sheetpi:open-paths", onOpenPaths);
+  }, []);
 
   /* 拖拽打开 */
   useEffect(() => {
@@ -2501,11 +2605,14 @@ export default function App() {
     logEvent({ type: "file.saveAs", actor: "user", action: tr("app.status.savingAs") });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
-    if (!doc || saveLocksRef.current.has(key)) return;
+    if (!doc) return;
+    if (saveLocksRef.current.has(key)) { showToast(tr("app.toast.saveInProgress")); return; } // 同一文档不并发写
     if (doc.sparse) { showToast(tr("app.err.sparseNoSaveAs")); return; }
     const oldIdentity = docIdentityRef.current.get(key) ?? null;
     saveLocksRef.current.add(key);
     try {
+      await commitEditorForSave();
+      const seq0 = editSeqRef.current;
       const snap = await getSnapshot();
       if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return; }
       const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
@@ -2514,18 +2621,25 @@ export default function App() {
       const snapForSave = preservePivot ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw } : snapWithoutPivot;
       const r = await saveAsNew(snapForSave, doc.name);
       if (r?.kind === "saved") {
+        const newEdits = editSeqRef.current !== seq0;
         patchDoc(key, preservePivot
-          ? { name: r.name, ref: r.ref, dirty: false, snapshot: snapForSave }
-          : { name: r.name, ref: r.ref, dirty: false, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+          ? { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snapForSave }
+          : { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snap, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+        autoSaveFailWarnedRef.current.delete(key);
         // 文件换成了另一个：页面要跟着走到新文件的身份上，否则以后打开另存为的文件找不到页面
         void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
-          if (!preservePivot) setPivotNotice(null);
           nameRef.current = r.name;
-          dirtyRef.current = false; setDirty(false); setStatus("k:app.toast.savedAs");
+          if (newEdits) {
+            // 另存期间又有新编辑：新文件里没有这些内容，保持未保存
+            dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+          } else {
+            if (!preservePivot) setPivotNotice(null);
+            dirtyRef.current = false; setDirty(false); setStatus("k:app.toast.savedAs");
+            clearBackup().catch(() => {});
+          }
         }
         await addRecent(r.name, r.ref); refreshRecents();
-        clearBackup().catch(() => {});
       } else if (r?.kind === "downloaded") {
         setStatus("k:app.toast.downloaded");
         showToast(trf("app.toast.downloadedOneFind", { name: r.name }));
@@ -2575,7 +2689,7 @@ export default function App() {
       runUndoGrouped(() => {
         for (const t of targets) sheet.getRange(t.row, t.col)?.setFormula?.(t.formula);
       });
-      dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+      editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       showToast(targets.length > 1 ? trf("app.toast.sumWrittenN", { n: targets.length }) : tr("app.toast.sumWritten"));
     } catch (e: any) {
       showToast(tr("app.err.autoSumFailed") + (e?.message ?? e));
@@ -2607,7 +2721,7 @@ export default function App() {
     const targets = autoSumTargets(ir, occupied);
     if (!targets || !targets.length) return { written: 0 };
     runUndoGrouped(() => { for (const t of targets) sheet.getRange(t.row, t.col)?.setFormula?.(t.formula); });
-    dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+    editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
     const cl = (n: number) => { let s = ""; n += 1; while (n > 0) { s = String.fromCharCode(65 + ((n - 1) % 26)) + s; n = Math.floor((n - 1) / 26); } return s; };
     return { written: targets.length, cells: targets.map((t) => `${cl(t.col)}${t.row + 1}`) };
   }, [activeRange]);
@@ -2668,7 +2782,7 @@ export default function App() {
     try {
       if (!runTaskRef.current) { showToast(tr("app.err.appNotReady")); return; }
       await runTaskRef.current("resize", { target, range, size: clamped });
-      showToast(trf("app.toast.sizeSet", { target: target === "row" ? "行高" : "列宽", px: clamped, kind: range }));
+      showToast(trf("app.toast.sizeSet", { target: target === "row" ? tr("size.rowTab") : tr("size.colTab"), px: clamped, kind: range }));
       setSizeDlg(null);
     } catch (e: any) {
       showToast(tr("app.err.setFailed") + (e?.message ?? e));
@@ -2766,7 +2880,7 @@ export default function App() {
         const wbPv = c.getAPI()?.getActiveWorkbook?.();
         const shPv = p.sheet ? wbPv?.getSheetByName?.(String(p.sheet)) : wbPv?.getActiveSheet?.();
         const t = resolveTarget({ ...p, range: p.range ? expandWholeRange(String(p.range), shPv) : p.range }, c);
-        const names = Object.keys(p.style ?? {}).join("、");
+        const names = Object.keys(p.style ?? {}).join(tr("common.listSeparator"));
         return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: trf("app.tool.formatRange", { range: targetA1(t), what: names }), affectedCells: targetCells(t) };
       },
       run: (p) => {
@@ -2868,7 +2982,7 @@ export default function App() {
         if (!wb) throw new Error(tr("app.err.noWorkbook"));
         const hit = resolveSheet(getMeta(), String(p.name ?? ""));
         if (!hit.value) {
-          if (hit.candidates.length) throw new Error(trf("app.err.sheetAmbiguous", { name: p.name, list: hit.candidates.map((c) => c.name).join("、") }));
+          if (hit.candidates.length) throw new Error(trf("app.err.sheetAmbiguous", { name: p.name, list: hit.candidates.map((c) => c.name).join(tr("common.listSeparator")) }));
           throw new Error(trf("app.err.sheetNotFound", { name: p.name }));
         }
         const sh = wb.getSheetByName?.(hit.value.name);
@@ -2928,7 +3042,7 @@ export default function App() {
       },
       preview: (p, c) => {
         const t = resolveTarget(p, c);
-        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: trf("app.tool.summary", { by: (p.rowFields ?? []).join("、"), values: (p.values ?? []).map((v: any) => v.field).join("、") }), affectedCells: targetCells(t) };
+        return { sheetName: t.sheetMeta?.name, ranges: [targetA1(t)], summary: trf("app.tool.summary", { by: (p.rowFields ?? []).join(tr("common.listSeparator")), values: (p.values ?? []).map((v: any) => v.field).join(tr("common.listSeparator")) }), affectedCells: targetCells(t) };
       },
       run: (p) => {
         const t = resolveTarget(p, ctx());
@@ -2945,11 +3059,14 @@ export default function App() {
         const values = (Array.isArray(p.values) ? p.values : []).map((v: any) => ({ field: toRel(v.field), agg: String(v.agg ?? "sum") }));
         if (!rowFields.length) throw new Error(tr("app.err.needRowField"));
         if (!values.length) throw new Error(tr("app.err.needValueField"));
+        // 英文包里 app.unit.wan 是“万”，模型按中文习惯传“万元”：三种写法都归一成万元
+        const unitRaw = String(p.unit ?? "").trim().toLowerCase();
+        const wanUnit = [String(tr("app.unit.wan") ?? "").trim().toLowerCase(), "万元", "万"];
         const result = cmdFxRef.current.buildSummary({
           rowFields,
           colFields,
           values,
-          unit: p.unit === tr("app.unit.wan") ? "wan" : p.unit === tr("app.unit.yi") ? "yi" : "yuan",
+          unit: wanUnit.includes(unitRaw) ? "wan" : p.unit === tr("app.unit.yi") ? "yi" : "yuan",
           decimals: Number.isFinite(Number(p.decimals)) ? Number(p.decimals) : 2,
           split: !!p.split,
         });
@@ -3151,7 +3268,7 @@ export default function App() {
 
   const onText2Num = () => {
     const { changed } = runUndoGrouped(() => textToNumbers());
-    if (changed > 0) { dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved"); showToast(trf("app.toast.convertedTexts", { n: changed })); }
+    if (changed > 0) { editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved"); showToast(trf("app.toast.convertedTexts", { n: changed })); }
     else showToast(tr("app.toast.nothingToConvertInSelection"));
   };
 
@@ -3169,8 +3286,8 @@ export default function App() {
     const r = await sortSelection(dir);
     if (r.message) showToast(r.message);
     else if (r.sorted) {
-      dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
-      showToast(trf("app.toast.sortedByColumn", { dir: dir === "asc" ? "升" : "降", n: r.rows, extra: r.skippedHeader ? "（表头未动）" : "" }));
+      editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+      showToast(trf("app.toast.sortedByColumn", { dir: dir === "asc" ? tr("app.sortWord.asc") : tr("app.sortWord.desc"), n: r.rows, extra: r.skippedHeader ? tr("app.toast.headerUntouched") : "" }));
     }
   };
 
@@ -3453,8 +3570,9 @@ export default function App() {
     return () => window.clearInterval(t);
   }, []);
 
-  let chartPreviewModel: any = null;
-  if (showChart && chartRangeObj && chartValueCols.length) {
+  // 预览模型按「文档 + 选区 + 图表版本」缓存：大选区下每次渲染都重读整片数据会卡死
+  const chartPreviewModel: any = useMemo(() => {
+    if (!showChart || !chartRangeObj || !chartValueCols.length) return null;
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = (chartSourceSheetName ? wb?.getSheetByName?.(chartSourceSheetName) : null) ?? wb?.getActiveSheet?.();
@@ -3471,12 +3589,24 @@ export default function App() {
         secondaryAxis: chartKind === "combo" && chartValueCols.length > 1,
         comboSwap: chartKind === "combo" ? chartComboSwap : undefined,
       });
-      if (m) {
-        m.style = chartStyle();
-        chartPreviewModel = m;
-      }
-    } catch { /* ignore */ }
-  }
+      if (!m) return null;
+      m.style = chartStyle();
+      return m;
+    } catch { return null; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    showChart, activeKey, chartSourceSheetName, chartRangeText,
+    chartRangeObj?.row, chartRangeObj?.col, chartRangeObj?.rows, chartRangeObj?.cols, chartVersion,
+    chartKind, chartGrouping, chartHorizontal, chartTitle, chartCategoryCol, chartValueCols, chartAggregate, chartComboSwap,
+    // chartStyle() 读的全部状态
+    chartPalette, chartLegend, chartLegendBorder, chartDataLabels, chartDataLabelPos, chartLabelDecimals, chartLabelFormat,
+    chartBarDataLabels, chartBarLabelPos, chartBarLabelDecimals, chartBarLabelFormat,
+    chartLineDataLabels, chartLineLabelPos, chartLineLabelDecimals, chartLineLabelFormat,
+    chartAxisFormat, chartAxisDecimals, chartAxis2Format, chartAxis2Decimals,
+    chartShowAxisX, chartShowAxisY, chartShowAxisY2, chartShowAxisTitles, chartLinkFormat,
+    chartShowAxisXTitle, chartShowAxisYTitle, chartShowAxisY2Title,
+    chartAxisX, chartAxisY, chartAxisY2, chartSeriesLabels, chartSubtitle,
+  ]);
 
   /* ---------- AI 伴随（鼠标停留浮条）宿主：引用稳定，内容每次渲染更新 ---------- */
   companionHostRef.current = {
@@ -3602,7 +3732,7 @@ export default function App() {
           </button>
         )}
         {isTauri && has("native") && (
-          <button className="icon-btn native-btn" title={tr("app.tip.nativeWindow")} onClick={() => void openNativeData()}>原生</button>
+          <button className="icon-btn native-btn" title={tr("app.tip.nativeWindow")} onClick={() => void openNativeData()}>{tr("app.btn.native")}</button>
         )}
         {/* meta/skills/pages 与 ai 同排：细分开关与 ai 取与，老用户关掉 ai 时整排仍然消失（行为不变） */}
         {has("ai") && has("meta") && (
@@ -3778,14 +3908,14 @@ export default function App() {
         {has("fbHAlign") && (<>
         <span className="fb-sep" />
         <button className="fb-btn"
-          title={trf("app.format.hAlign", { cur: fmt.hAlign === "center" ? "居中" : fmt.hAlign === "right" ? "右对齐" : "左对齐" })}
+          title={trf("app.format.hAlign", { cur: fmt.hAlign === "center" ? tr("app.align.center") : fmt.hAlign === "right" ? tr("app.align.right") : tr("app.align.left") })}
           onMouseEnter={(e) => openPop("align", e.currentTarget)}
           onClick={(e) => (pop?.kind === "align" ? closePop() : openPop("align", e.currentTarget))}>
           <Icon name={fmt.hAlign === "center" ? "alignCenter" : fmt.hAlign === "right" ? "alignRight" : "alignLeft"} />
         </button>
         </>)}
         {has("fbVAlign") && (
-          <button className="fb-btn" title={trf("app.format.vAlign", { cur: fmt.vAlign === "top" ? "顶端" : fmt.vAlign === "middle" ? "居中" : "底端" })}
+          <button className="fb-btn" title={trf("app.format.vAlign", { cur: fmt.vAlign === "top" ? tr("app.align.top") : fmt.vAlign === "middle" ? tr("app.align.center") : tr("app.align.bottom") })}
             onMouseEnter={(e) => openPop("valign", e.currentTarget)}
             onClick={(e) => (pop?.kind === "valign" ? closePop() : openPop("valign", e.currentTarget))}>
             <Icon name={fmt.vAlign === "top" ? "valignTop" : fmt.vAlign === "middle" ? "valignMiddle" : "valignBottom"} />
@@ -3877,7 +4007,7 @@ export default function App() {
 
       {backupOffer && (
         <div className="backup-banner">
-          检测到未保存的备份「{backupOffer.name}」（{new Date(backupOffer.ts).toLocaleString("zh-CN", { hour12: false })}）
+          {trf("app.backup.detected", { name: backupOffer.name, time: new Date(backupOffer.ts).toLocaleString(getLang(), { hour12: false }) })}
           <button className="primary" onClick={async () => {
             const b = await getBackup();
             if (b?.snapshot) {
@@ -3885,8 +4015,8 @@ export default function App() {
               dirtyRef.current = true; setDirty(true); setStatus("k:app.toast.backupRestored");
             }
             setBackupOffer(null);
-          }}>恢复</button>
-          <button onClick={async () => { await clearBackup(); setBackupOffer(null); }}>放弃</button>
+          }}>{tr("app.backup.restore")}</button>
+          <button onClick={async () => { await clearBackup(); setBackupOffer(null); }}>{tr("app.backup.discard")}</button>
         </div>
       )}
 
@@ -4018,7 +4148,7 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-card">
             <div className="drop-icon">📄</div>
-            <div>松开以打开 xlsx / csv 文件</div>
+            <div>{tr("app.drop.release")}</div>
           </div>
         </div>
       )}
@@ -4029,11 +4159,11 @@ export default function App() {
 
       {searchActive && !showSearch && (
         <div className="search-nav">
-          <span className="search-nav-query">查找「{searchQ.trim()}」</span>
+          <span className="search-nav-query">{trf("app.find.barQuery", { q: searchQ.trim() })}</span>
           <span className="search-nav-count">{searchPos + 1}/{searchResults.length}</span>
-          <button onClick={() => void prevSearch()} title={tr("app.find.prev")}>上一个</button>
-          <button onClick={() => void nextSearch()} title={tr("app.find.next")}>下一个</button>
-          <button className="search-nav-cancel" onClick={cancelSearch} title={tr("app.find.exit")}>取消</button>
+          <button onClick={() => void prevSearch()} title={tr("app.find.prev")}>{tr("app.find.prevShort")}</button>
+          <button onClick={() => void nextSearch()} title={tr("app.find.next")}>{tr("app.find.nextShort")}</button>
+          <button className="search-nav-cancel" onClick={cancelSearch} title={tr("app.find.exit")}>{tr("common.cancel")}</button>
         </div>
       )}
 
@@ -4043,8 +4173,8 @@ export default function App() {
 
       {helpMode && (
         <div className="help-mode-bar">
-          <span>帮助模式 · 悬停或点击界面控件查看说明</span>
-          <button onClick={() => setHelpMode(false)}>退出 Esc</button>
+          <span>{tr("app.helpBar.hint")}</span>
+          <button onClick={() => setHelpMode(false)}>{tr("app.helpBar.exit")}</button>
         </div>
       )}
       {helpMode && helpRing && (
@@ -4059,14 +4189,14 @@ export default function App() {
             <div className="help-button-preview float">
               <span className="help-button-icon">{b.text ? <b className="help-button-text">{b.text}</b> : b.icon ? <Icon name={b.icon} /> : "?"}</span>
               <span className="help-button-label">{b.label}</span>
-              <span className="help-button-tag">功能区按钮</span>
+              <span className="help-button-tag">{tr("hc.buttonTag")}</span>
             </div>
           ) : null; })()}
           <div className="help-float-summary">{helpHover.summary}</div>
           <div className="help-float-detail">{helpHover.detail}</div>
-          {helpHover.example && <div className="help-float-note">示例：{helpHover.example}</div>}
-          {helpHover.shortcut && <div className="help-float-note">快捷键：{helpHover.shortcut}</div>}
-          {helpHover.docs && <div className="help-float-note">文档：{helpHover.docs}</div>}
+          {helpHover.example && <div className="help-float-note">{trf("app.helpFloat.example", { v: helpHover.example })}</div>}
+          {helpHover.shortcut && <div className="help-float-note">{trf("hc.shortcut", { v: helpHover.shortcut })}</div>}
+          {helpHover.docs && <div className="help-float-note">{trf("app.helpFloat.docs", { v: helpHover.docs })}</div>}
         </aside>
       )}
 
@@ -4075,7 +4205,7 @@ export default function App() {
           <div className="opening-card">
             <div className="opening-spinner" />
             <div className="opening-title">{opening.title}</div>
-            <div className="opening-hint">大文件解析需要一些时间，期间窗口可能暂时无响应</div>
+            <div className="opening-hint">{tr("app.opening.hint")}</div>
           </div>
         </div>
       )}
@@ -4231,13 +4361,13 @@ export default function App() {
 
       {pop && pop.kind === "recents" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={320}>
-          <div className="popover-title">最近打开</div>
-          {recents.length === 0 && <div className="recents-empty">还没有记录。<br />打开或拖入一个 xlsx / csv 后会出现在这里。</div>}
+          <div className="popover-title">{tr("app.menu.recents")}</div>
+          {recents.length === 0 && <div className="recents-empty">{tr("app.recents.empty1")}<br />{tr("app.recents.empty2")}</div>}
           {recents.map((r) => (
             <div key={r.name} className="recents-item">
               <button className="recents-open" title={r.name} onClick={() => { closePop(); onRecent(r); }}>
                 <span className="recents-name">{r.name}</span>
-                <span className="recents-time">{new Date(r.ts).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="recents-time">{new Date(r.ts).toLocaleString(getLang(), { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
               </button>
               <button className="recents-del" title={tr("app.btn.remove")}
                 onClick={async () => { await removeRecent(r.name); refreshRecents(); }}>✕</button>
@@ -4247,7 +4377,7 @@ export default function App() {
             <button className="popover-item recents-clear" onClick={async () => {
               for (const r of recents) await removeRecent(r.name);
               refreshRecents();
-            }}>清空记录</button>
+            }}>{tr("app.recents.clear")}</button>
           )}
         </Popover>
       )}
@@ -4257,14 +4387,14 @@ export default function App() {
           <div className="popover-title">{pop.kind === "color" ? tr("app.format.fontColor") : tr("app.format.fillColor2")}</div>
           <div className="palette-grid">
             <button key="none" className="palette-swatch palette-none" title={tr("app.format.noneClear")}
-              onClick={() => applyPalette("")}>无</button>
+              onClick={() => applyPalette("")}>{tr("app.palette.none")}</button>
             {PALETTE.map((c) => (
               <button key={c} className="palette-swatch" title={c} style={{ background: c }} onClick={() => applyPalette(c)} />
             ))}
           </div>
           <div className="palette-foot">
             <label className="palette-custom">
-              自定义
+              {tr("app.palette.custom")}
               <input type="color" value={pop.kind === "color" ? fmt.color : fmt.bg}
                 onChange={(e) => applyPalette(e.target.value)} />
             </label>
@@ -4274,7 +4404,7 @@ export default function App() {
 
       {pop && pop.kind === "align" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={150}>
-          <div className="popover-title">水平对齐</div>
+          <div className="popover-title">{tr("app.toolbar.hAlignTitle")}</div>
           {([["left", tr("app.align.left")], ["center", tr("app.align.center")], ["right", tr("app.align.right")]] as const).map(([k, label]) => (
             <button key={k} className={"popover-item" + (fmt.hAlign === k ? " active" : "")}
               onClick={() => { applyHAlign(k); setFmt((p) => ({ ...p, hAlign: k })); closePop(); }}>
@@ -4286,7 +4416,7 @@ export default function App() {
 
       {pop && pop.kind === "valign" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={140}>
-          <div className="popover-title">垂直对齐</div>
+          <div className="popover-title">{tr("app.toolbar.vAlignTitle")}</div>
           {([["top", tr("app.align.top")], ["middle", tr("app.align.center")], ["bottom", tr("app.align.bottom")]] as const).map(([k, label]) => (
             <button key={k} className={"popover-item" + (fmt.vAlign === k ? " active" : "")}
               onClick={() => { applyVAlign(k); setFmt((p) => ({ ...p, vAlign: k })); closePop(); }}>
@@ -4298,7 +4428,7 @@ export default function App() {
 
       {pop && pop.kind === "numfmt" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={150}>
-          <div className="popover-title">数字格式</div>
+          <div className="popover-title">{tr("app.toolbar.numFmtTitle")}</div>
           {NUMFMT_OPTIONS.map((o) => (
             <button key={o.label} className="popover-item" onClick={() => { applyNumFmt(o.pattern); closePop(); }}>{o.label}</button>
           ))}
@@ -4307,24 +4437,24 @@ export default function App() {
 
       {pop && pop.kind === "freeze" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={200}>
-          <div className="popover-title">冻结窗格</div>
-          <button className="popover-item" onClick={() => freeze("row")}>冻结首行</button>
-          <button className="popover-item" onClick={() => freeze("col")}>冻结首列</button>
-          <button className="popover-item" onClick={() => freeze("here")}>冻结到当前行</button>
-          <button className="popover-item" onClick={() => freeze("colHere")}>冻结到当前列</button>
-          <button className="popover-item" onClick={() => freeze("bothHere")}>冻结到当前行和列</button>
-          <button className="popover-item" onClick={() => freeze("none")}>取消冻结</button>
+          <div className="popover-title">{tr("app.toolbar.freezeTitle")}</div>
+          <button className="popover-item" onClick={() => freeze("row")}>{tr("app.toolbar.freezeFirstRow")}</button>
+          <button className="popover-item" onClick={() => freeze("col")}>{tr("app.toolbar.freezeFirstCol")}</button>
+          <button className="popover-item" onClick={() => freeze("here")}>{tr("app.toolbar.freezeHereRow")}</button>
+          <button className="popover-item" onClick={() => freeze("colHere")}>{tr("app.toolbar.freezeHereCol")}</button>
+          <button className="popover-item" onClick={() => freeze("bothHere")}>{tr("app.toolbar.freezeHereRowCol")}</button>
+          <button className="popover-item" onClick={() => freeze("none")}>{tr("app.toolbar.freezeNone")}</button>
         </Popover>
       )}
 
       {pop && pop.kind === "dateTools" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={240}>
-          <div className="popover-title">日期列提取</div>
-          <button className="popover-item" onClick={() => { extractDateColumn("year", "right"); closePop(); }}>年（YYYY）· 右侧新列</button>
-          <button className="popover-item" onClick={() => { extractDateColumn("year", "end"); closePop(); }}>年（YYYY）· 最后一列</button>
-          <button className="popover-item" onClick={() => { extractDateColumn("ym", "right"); closePop(); }}>年月（yyyyMM）· 右侧新列</button>
-          <button className="popover-item" onClick={() => { extractDateColumn("ym", "end"); closePop(); }}>年月（yyyyMM）· 最后一列</button>
-          <div className="popover-hint">先选中整列日期（可含表头）；非日期会提示无效。</div>
+          <div className="popover-title">{tr("app.toolbar.dateTitle")}</div>
+          <button className="popover-item" onClick={() => { extractDateColumn("year", "right"); closePop(); }}>{tr("app.toolbar.dateYearRight")}</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("year", "end"); closePop(); }}>{tr("app.toolbar.dateYearEnd")}</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("ym", "right"); closePop(); }}>{tr("app.toolbar.dateYmRight")}</button>
+          <button className="popover-item" onClick={() => { extractDateColumn("ym", "end"); closePop(); }}>{tr("app.toolbar.dateYmEnd")}</button>
+          <div className="popover-hint">{tr("app.toolbar.dateHint")}</div>
         </Popover>
       )}
 
@@ -4332,20 +4462,20 @@ export default function App() {
 
       {pop && pop.kind === "clear" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={180}>
-          <div className="popover-title">清除</div>
-          <button className="popover-item" onClick={() => clearSelection("content")}>清除内容</button>
-          <button className="popover-item" onClick={() => clearSelection("format")}>清除格式</button>
-          <button className="popover-item" onClick={() => clearSelection("all")}>全部清除</button>
+          <div className="popover-title">{tr("app.toolbar.clearTitle")}</div>
+          <button className="popover-item" onClick={() => clearSelection("content")}>{tr("app.toolbar.clearContent")}</button>
+          <button className="popover-item" onClick={() => clearSelection("format")}>{tr("app.toolbar.clearFormat")}</button>
+          <button className="popover-item" onClick={() => clearSelection("all")}>{tr("app.toolbar.clearAll")}</button>
         </Popover>
       )}
 
       {pop && pop.kind === "group" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={230}>
-          <div className="popover-title">数据分组</div>
-          <button className="popover-item" onClick={() => createGroup("row")}>新建行分组（选中行）</button>
-          <button className="popover-item" onClick={() => createGroup("col")}>新建列分组（选中列）</button>
-          {groupsForActiveSheet().length > 0 && <button className="popover-item" onClick={expandAllGroups}>展开当前表分组</button>}
-          {groupsForActiveSheet().length > 0 && <div className="popover-title">分组列表</div>}
+          <div className="popover-title">{tr("app.toolbar.groupTitle")}</div>
+          <button className="popover-item" onClick={() => createGroup("row")}>{tr("app.toolbar.groupNewRow")}</button>
+          <button className="popover-item" onClick={() => createGroup("col")}>{tr("app.toolbar.groupNewCol")}</button>
+          {groupsForActiveSheet().length > 0 && <button className="popover-item" onClick={expandAllGroups}>{tr("app.toolbar.groupExpand")}</button>}
+          {groupsForActiveSheet().length > 0 && <div className="popover-title">{tr("app.toolbar.groupList")}</div>}
           {groupsForActiveSheet().map((g) => (
             <div key={g.id} className="group-row">
               <button className="popover-item group-toggle" onClick={() => toggleGroup(g.id)}>
@@ -4359,12 +4489,12 @@ export default function App() {
 
       {pop && pop.kind === "dataTools" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={230}>
-          <div className="popover-title">数据工具</div>
-          <button className="popover-item" onClick={() => runUndoGrouped(() => colorScale("highRed"))}>条件格式：越大越红</button>
-          <button className="popover-item" onClick={() => runUndoGrouped(() => colorScale("highGreen"))}>条件格式：越小越红</button>
-          <button className="popover-item" onClick={clearColorScale}>清除条件格式底色</button>
-          <button className="popover-item" onClick={markDuplicates}>标记重复值</button>
-          <button className="popover-item" onClick={describeSelection}>数据描述统计</button>
+          <div className="popover-title">{tr("app.toolbar.dataToolsTitle")}</div>
+          <button className="popover-item" onClick={() => runUndoGrouped(() => colorScale("highRed"))}>{tr("app.toolbar.csHighRed")}</button>
+          <button className="popover-item" onClick={() => runUndoGrouped(() => colorScale("highGreen"))}>{tr("app.toolbar.csHighGreen")}</button>
+          <button className="popover-item" onClick={clearColorScale}>{tr("app.toolbar.csClear")}</button>
+          <button className="popover-item" onClick={markDuplicates}>{tr("app.toolbar.markDup")}</button>
+          <button className="popover-item" onClick={describeSelection}>{tr("app.toolbar.describe")}</button>
         </Popover>
       )}
 

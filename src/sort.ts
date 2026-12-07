@@ -69,6 +69,23 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
     return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.tooFewRows") };
   }
 
+  // 筛选生效时整行搬移会把筛选范围和隐藏行错位（排序后筛选被清掉、行还藏着），直接拒绝
+  try {
+    if ((sheet as any).getFilter?.()) {
+      return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.filterActive") };
+    }
+  } catch { /* 读不到筛选状态时不拦截 */ }
+  try {
+    const raw: any = (sheet as any).getSheet?.();
+    for (let r = r0; r < r0 + height; r++) {
+      // getRowVisible 同时覆盖手动隐藏和筛选隐藏；退化用行数据里的 hd
+      const visible = typeof raw?.getRowVisible === "function" ? raw.getRowVisible(r) : raw?.getRowManager?.().getRow(r)?.hd !== 1;
+      if (visible === false) {
+        return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.hiddenRows") };
+      }
+    }
+  } catch { /* 读不到隐藏状态时不拦截 */ }
+
   // 合并检查必须在选区扩展之后：单格/单列选区扩展后可能覆盖合并区
   try {
     const merges = sheet.getMergedRanges?.() ?? [];
@@ -90,6 +107,23 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
     return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.emptyRange") };
   }
 
+  // 排序键用原始值：getValues() 对带数字格式的格子返回格式化后的显示串（如 "1,200.00"），
+  // 按字符串比较会把 1200 排到 900 前面；getCellDatas().v 是未格式化的原始值。
+  // 公式格的 datas.f 有值、v 是旧缓存，改用 getValues() 对应位置的值（公式计算结果）。
+  let keys: any[][];
+  try {
+    const datas: any[][] = range.getCellDatas();
+    keys = values.map((row, ri) => row.map((_, ci) => {
+      const cell = datas?.[ri]?.[ci];
+      if (cell && typeof cell === "object" && typeof cell.f === "string" && cell.f) {
+        return rawVal(values[ri]?.[ci]);
+      }
+      return cell == null ? null : rawVal(cell.v);
+    }));
+  } catch {
+    keys = values.map((row) => row.map(rawVal));
+  }
+
   // 排序键列：活动单元格所在列，退化为选区首列
   let keyCol = c0;
   try {
@@ -101,8 +135,8 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   } catch { /* ignore */ }
   const keyOffset = keyCol - c0;
 
-  const header = values[0].map(rawVal);
-  const bodyVals = values.slice(1).map((row) => row.map(rawVal));
+  const header = keys[0];
+  const bodyVals = keys.slice(1);
   const nonEmptyBody = bodyVals.flat().filter((v) => !isEmpty(v));
   const bodyHasNumber = nonEmptyBody.some((v) => typeof v === "number");
   // 纯文本表也要识别表头：首行全非空文本、下方全文本时按表头处理（否则首行会被卷入排序）
@@ -110,7 +144,7 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   const headerIsText = header.every((v) => v === null || v === undefined || v === "" || typeof v === "string") &&
     header.some((v) => typeof v === "string" && v.trim() !== "");
   const first = values.length > 1 && headerIsText && (bodyHasNumber || bodyAllText) && !isEmpty(header[keyOffset]) ? 1 : 0;
-  const body = values.slice(first);
+  const body = keys.slice(first);
   if (body.length < 2) {
     return { sorted: false, rows: body.length, skippedHeader: first === 1, message: t("sort.tooFewRows") };
   }

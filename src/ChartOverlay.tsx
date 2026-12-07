@@ -230,10 +230,11 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
     return () => window.clearInterval(t);
   }, []);
 
+  // 切换 / 关闭文档的瞬间可能拿不到活动工作表：这里不能提前 return，否则下面的 useEffect 少调用一次，
+  // Hook 数量变化会让 React 卸载整个应用（未保存内容随之丢失）。把“无工作表”的返回放到所有 Hook 之后。
   let sheet: any = null;
   try { sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.(); } catch { /* ignore */ }
-  if (!sheet) return null;
-  const sid = sheet.getSheetId?.();
+  const sid = sheet?.getSheetId?.() ?? "";
   const dark = document.documentElement.dataset.theme === "dark";
 
   // 滚动跟随：rAF + transform，逐行增量计算 startRow/startCol 的像素偏移
@@ -267,6 +268,8 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
     return () => cancelAnimationFrame(raf);
   }, [sid]);
 
+  // 所有 Hook 都已调用完，这里再按“没有活动工作表”返回空
+  if (!sheet) return null;
   const mine = charts.filter((c) => c.sheetId === sid).map((c) => ({ c, r: baseLayout(c, sheet) }));
   return (
     <div className="chart-layer" aria-label={t("chart.sheetCharts")} style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>

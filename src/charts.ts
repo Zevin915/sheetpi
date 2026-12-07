@@ -103,6 +103,8 @@ export interface ChartModel {
 export interface ChartDrawingRaw {
   sheetId: string;
   sheetName: string;
+  /** 导入时图表 XML 里的表名 → 对应的 sheetId（改名后按 id 找回当前名，导出时改写图表引用用） */
+  sheetNames?: Record<string, string>;
   drawingPath: string;
   drawingXml: string;
   drawingRelsPath?: string;
@@ -245,6 +247,10 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
     if (name && target) sheetPaths.push({ name: unesc(name), path: resolvePart("xl/workbook.xml", target) });
   }
   const byName = new Map<string, any>(sheets.map((s) => [s.name, s]));
+  // 图表 XML 里的表名是导入时的工作簿表名；把「原始名 → sheetId」存下来，
+  // 导出时即使源表被改名，也能按 id 找到当前名来改写引用。
+  const sheetIdsByName: Record<string, string> = {};
+  for (const s of sheets) if (s?.name && s?.id) sheetIdsByName[s.name] = s.id;
   const models: ChartModel[] = [];
   const drawings: ChartDrawingRaw[] = [];
   const images: ChartImageRaw[] = [];
@@ -287,7 +293,7 @@ export async function parseXlsxCharts(buffer: ArrayBuffer, sheets: any[]): Promi
       chartParts.push({ path, xml, relsPath, relsXml: await zip.file(relsPath)?.async("string") });
       for (const type of unsupportedChartTypes(xml)) unsupported.push({ sheetName: sp.name, type });
     }
-    const raw: ChartDrawingRaw = { sheetId: sd.id, sheetName: sp.name, drawingPath, drawingXml, drawingRelsPath, drawingRelsXml, charts: chartParts, media };
+    const raw: ChartDrawingRaw = { sheetId: sd.id, sheetName: sp.name, sheetNames: sheetIdsByName, drawingPath, drawingXml, drawingRelsPath, drawingRelsXml, charts: chartParts, media };
     drawings.push(raw);
 
     // 从 drawing 中找每个 chart 的锚点
@@ -543,6 +549,18 @@ function num(v: any): number | null {
   return null;
 }
 
+// 数据量大时 Math.max(...arr) 会撑爆调用栈（十几万条就抛 RangeError），极值一律循环求
+function maxOf(nums: number[], floor = -Infinity): number {
+  let m = floor;
+  for (const n of nums) if (n > m) m = n;
+  return m;
+}
+function minOf(nums: number[], ceil = Infinity): number {
+  let m = ceil;
+  for (const n of nums) if (n < m) m = n;
+  return m;
+}
+
 /**
  * 按分类合并系列。func 省略时保持原来的规则：数值列求和、纯文本列按非空计数；
  * 指定了 avg / min / max 时按它算（文本列没有可算的数，仍按计数）。
@@ -571,8 +589,8 @@ function aggregateSeries(series: ChartSeriesModel[], rawCols: any[][], func?: Ch
       const nums = bucket.map(num).filter((n): n is number => n != null);
       if (!nums.length) return null;
       if (f === "avg") return nums.reduce((a, b) => a + b, 0) / nums.length;
-      if (f === "min") return Math.min(...nums);
-      if (f === "max") return Math.max(...nums);
+      if (f === "min") return minOf(nums);
+      if (f === "max") return maxOf(nums);
       return nums.reduce((a, b) => a + b, 0);
     });
     return { ...s, categories: outCats, values: vals };
@@ -690,6 +708,16 @@ export function buildChartModel(
   };
 }
 
+/** 把 `<drawing r:id="…"/>` 按 CT_Worksheet 的元素顺序插入 sheet XML：
+ *  drawing 必须排在 legacyDrawing / legacyDrawingHF / picture / oleObjects / controls /
+ *  webPublishItems / tableParts / extLst 之前，直接插在 `</worksheet>` 前会被 Excel 判为需修复。 */
+export function insertDrawingRef(sheetXml: string, drawingXml: string): string {
+  if (/<drawing\b/.test(sheetXml)) return sheetXml;
+  const m = sheetXml.match(/<(?:legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b/);
+  if (m?.index != null) return sheetXml.slice(0, m.index) + drawingXml + sheetXml.slice(m.index);
+  return sheetXml.replace("</worksheet>", drawingXml + "</worksheet>");
+}
+
 /** 把原始图表 drawing 与应用内新建图表一起回填到 exceljs 导出的 xlsx。
  *  首期：目标 sheet 已有图片 drawing / 原始 drawing 含图片时跳过，避免破坏图片。
  */
@@ -726,11 +754,28 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
   const nameOfRaw = (r: ChartDrawingRaw) => nameOf(r.sheetId, r.sheetName);
   const nameOfCreated = (c: ChartModel) => nameOf(c.sheetId, c.sheetName);
   const names = new Set<string>([...raws.map(nameOfRaw), ...created.map(nameOfCreated)]);
-  // 改名后 chart XML 里的引用（'旧表名'!$B$2）也要一起换，否则图表指向不存在的工作表
-  const renameRefs = (xml: string, from?: string, to?: string) => {
-    if (!from || !to || from === to) return xml;
-    const quoted = (n: string) => `'${n.replace(/'/g, "''")}'`;
-    return xml.split(quoted(from) + "!").join(quoted(to) + "!");
+  // 改名后 chart XML 里的引用（'旧表名'!$B$2）也要一起换，否则图表指向不存在的工作表。
+  // 按「导入时的原始表名 → 当前名」批量替换：图表的数据源表与图表所在表可能不是同一张。
+  const rewriteSheetRefs = (xml: string, map: Map<string, string>) => {
+    if (!map.size) return xml;
+    return xml.replace(/(?:'((?:[^']|'')+)'|([\w.\u00C0-\uFFFF]+))!/g, (all, quoted: string | undefined, bare: string | undefined) => {
+      const name = quoted != null ? quoted.replace(/''/g, "'") : bare ?? "";
+      const to = map.get(name);
+      return to && to !== name ? `'${to.replace(/'/g, "''")}'!` : all;
+    });
+  };
+  const renameMapFor = (raw: ChartDrawingRaw | undefined, extra: [string | undefined, string | undefined][] = []) => {
+    const pairs: [string | undefined, string | undefined][] = [];
+    if (raw) {
+      const entries = raw.sheetNames && Object.keys(raw.sheetNames).length
+        ? Object.entries(raw.sheetNames)
+        : [[raw.sheetName, raw.sheetId] as [string, string]];
+      for (const [oldName, id] of entries) pairs.push([oldName, id ? sheetNameById.get(id) : undefined]);
+    }
+    pairs.push(...extra);
+    const map = new Map<string, string>();
+    for (const [from, to] of pairs) if (from && to && from !== to) map.set(from, to);
+    return map;
   };
   let drawingNo = 1;
   while (zip.file(`xl/drawings/drawing${drawingNo}.xml`)) drawingNo++;
@@ -765,7 +810,9 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
         drawRels = drawRels.replace(new RegExp(`Target="${c.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`), `Target="/${path}"`);
       }
       const editedModel = (snapshot?.__charts ?? []).find((m: any) => m.rawPath === c.path && m.edited);
-      zip.file(path, renameRefs(editedModel ? buildChartXml(editedModel) : c.xml, raw?.sheetName, sheetName));
+      const chartXml = editedModel ? buildChartXml(editedModel) : c.xml;
+      const refMap = renameMapFor(raw, editedModel ? [[editedModel.sourceSheetName, nameOf(editedModel.sourceSheetId, "")]] : []);
+      zip.file(path, rewriteSheetRefs(chartXml, refMap));
       if (c.relsPath && c.relsXml) zip.file(c.relsPath, c.relsXml);
       partPaths.push(path);
     }
@@ -784,7 +831,11 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
     for (const model of made) {
       let path: string;
       do { path = `xl/charts/chart${chartNo++}.xml`; } while (zip.file(path));
-      zip.file(path, renameRefs(buildChartXml(model), model.sourceSheetName || model.sheetName, sheetName));
+      const refMap = renameMapFor(undefined, [
+        [model.sourceSheetName, nameOf(model.sourceSheetId, "")],
+        [model.sheetName, nameOf(model.sheetId, "")],
+      ]);
+      zip.file(path, rewriteSheetRefs(buildChartXml(model), refMap));
       partPaths.push(path);
       let n = 1; while (usedRels.has(`rId${n}`)) n++;
       const rid = `rId${n}`; usedRels.add(rid);
@@ -802,7 +853,7 @@ export async function reattachCharts(snapshot: any, buffer: ArrayBuffer): Promis
     const drawRid = `rId${n}`;
     rels = rels.replace("</Relationships>", `<Relationship Id="${drawRid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="/${drawingPath}"/></Relationships>`);
     zip.file(relPath, rels);
-    sx = sx.replace("</worksheet>", `<drawing r:id="${drawRid}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></worksheet>`);
+    sx = insertDrawingRef(sx, `<drawing r:id="${drawRid}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/>`);
     zip.file(sp, sx);
 
     // content types

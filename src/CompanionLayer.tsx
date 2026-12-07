@@ -17,6 +17,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { IRenderManagerService } from "@univerjs/engine-render";
 import { helpForElement, type HelpEntry } from "./help";
+import { t as tr, tf as trf, useT } from "./i18n";
 import { getAPI } from "./univer";
 import type { WorkbookMeta } from "./meta";
 import type { CompanionPrefs } from "./aiPrefs";
@@ -375,7 +376,7 @@ function pageTargetOf(host: CompanionHost, id: string | null): CompanionTarget |
   if (!p) return null;
   const title = String(p.title ?? "");
   const html = String(p.html ?? "");
-  return { kind: "page", key: `page:${p.id}`, label: title || "页面", ref: titleRef(title), hasImage: /<img/i.test(html), image: null };
+  return { kind: "page", key: `page:${p.id}`, label: title || tr("companionPrompts.pageFallback"), ref: titleRef(title), hasImage: /<img/i.test(html), image: null };
 }
 
 /** 页面带图时把第一张 <img 的 data URL 取出来缩好（“解读这张图片”要随消息附图） */
@@ -420,7 +421,7 @@ export async function probeTarget(host: CompanionHost, x: number, y: number): Pr
   if (box) {
     const id = String(box.dataset.chartId ?? "");
     const model = host.charts().find((c) => String(c.id) === id);
-    const title = String(model?.title ?? "") || "图表";
+    const title = String(model?.title ?? "") || tr("companion.chartFallback");
     return { kind: "chart", key: `chart:${id}`, label: title, ref: titleRef(title) };
   }
   // 2. 图片：同上
@@ -428,7 +429,7 @@ export async function probeTarget(host: CompanionHost, x: number, y: number): Pr
   if (img) {
     const key = String(img.dataset.imageKey ?? "");
     const image = await shrinkImage(img.src);
-    return { kind: "image", key: `image:${key}`, label: "图片", ref: null, image };
+    return { kind: "image", key: `image:${key}`, label: tr("companionPrompts.imageFallback"), ref: null, image };
   }
   // 4. 功能按钮
   const btn = buttonTargetFrom(el);
@@ -443,6 +444,7 @@ export async function probeTarget(host: CompanionHost, x: number, y: number): Pr
 /* ------------------------------------------------------------------ */
 
 export function CompanionLayer({ host, pageOpen }: { host: CompanionHost; pageOpen: boolean }) {
+  useT(); // subscribe to language changes
   const [vis, setVis] = useState<null | { target: CompanionTarget; x: number; y: number; px: number; py: number; fromIframe: boolean }>(null);
   const [expanded, setExpanded] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -726,7 +728,7 @@ export function CompanionLayer({ host, pageOpen }: { host: CompanionHost; pageOp
       if (t.kind === "chart" && !hostRef.current.charts().some((c) => `chart:${c.id}` === t.key)) return null;
       if (t.kind === "page" && !hostRef.current.pages().some((p) => `page:${p.id}` === t.key)) return null;
       const secs = Math.max(0, Math.floor((Date.now() - f.at) / 1000));
-      const ago = secs < 60 ? "（刚刚）" : `（${Math.floor(secs / 60)} 分钟前）`;
+      const ago = secs < 60 ? tr("companion.justNow") : trf("companion.minutesAgo", { n: Math.floor(secs / 60) });
       return `${focusDesc(t)}${ago}`;
     };
     ctl.cooldownKeys = () => cooldownRef.current.keys();
@@ -749,7 +751,7 @@ export function CompanionLayer({ host, pageOpen }: { host: CompanionHost; pageOp
       className={"companion-strip" + (expanded ? " companion-expanded" : "")}
       data-kind={t.kind}
       role="toolbar"
-      aria-label="AI 伴随建议"
+      aria-label={tr("companion.stripAria")}
       style={{ left: vis.x, top: vis.y }}
     >
       {/* 建议永远横着排一行；展开后帮助正文接在这一行下面 */}
@@ -765,12 +767,12 @@ export function CompanionLayer({ host, pageOpen }: { host: CompanionHost; pageOp
           </button>
         ))}
         <button className="companion-mute" onMouseDown={(e) => e.preventDefault()} onClick={() => { cooldownRef.current.mute(t.key); hideStrip(); }}>
-          不再提示
+          {tr("companion.mute")}
         </button>
         <button
           className="companion-close"
-          aria-label="关闭"
-          title="关闭"
+          aria-label={tr("companion.close")}
+          title={tr("companion.close")}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => { cooldownRef.current.markClicked(t.key); hideStrip(); }}
         >
@@ -793,9 +795,9 @@ export function CompanionLayer({ host, pageOpen }: { host: CompanionHost; pageOp
                 hideStrip();
               }}
             >
-              到对话里追问
+              {tr("companion.followup")}
             </button>
-            <button className="companion-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => setExpanded(false)}>收起</button>
+            <button className="companion-chip" onMouseDown={(e) => e.preventDefault()} onClick={() => setExpanded(false)}>{tr("companion.collapse")}</button>
           </div>
         </div>
       )}

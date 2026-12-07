@@ -65,19 +65,19 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
       <div className="modal native-summary-modal" onClick={(e) => e.stopPropagation()}>
         <div className="native-head">
           <div>
-            <div className="native-title">原生汇总 <span className="native-badge">DuckDB</span></div>
-            <div className="native-sub">在完整 sheet 上计算，不依赖 Univer 视口；结果生成新的静态汇总表</div>
+            <div className="native-title">{t("nativeSummary.title")} <span className="native-badge">DuckDB</span></div>
+            <div className="native-sub">{t("nativeSummary.sub")}</div>
           </div>
           <button className="settings-close" title={t("nativeSummary.close")} onClick={onClose}>×</button>
         </div>
         <div className="ns-row">
-          <label>行字段</label>
+          <label>{t("nativeSummary.rowField")}</label>
           <select className="input" value={rowField} onChange={(e) => setRowField(Number(e.target.value))}>
             {names.map((n, i) => <option key={i} value={i}>{n}</option>)}
           </select>
         </div>
         <div className="ns-values">
-          <div className="ns-label">值字段（可多选）</div>
+          <div className="ns-label">{t("nativeSummary.valueFields")}</div>
           <div className="ns-grid">
             {names.map((n, i) => (
               <label key={i} className={"ns-item" + (selected.includes(i) ? " on" : "")}>
@@ -98,8 +98,8 @@ export function NativeSummaryModal({ headers, path, sheet, sourceName, onClose, 
         </div>
         {error && <div className="dq-error">{error}</div>}
         <div className="ns-foot">
-          <span className="ns-hint">大文件在 Rust 侧计算；生成后是一个独立静态表，可另存为 xlsx。</span>
-          <button onClick={onClose}>取消</button>
+          <span className="ns-hint">{t("nativeSummary.hint")}</span>
+          <button onClick={onClose}>{t("common.cancel")}</button>
           <button className="primary" disabled={busy} onClick={() => void build()}>{busy ? t("nativeSummary.computing") : t("nativeSummary.generate")}</button>
         </div>
       </div>

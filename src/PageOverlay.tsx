@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
 import type { PageDoc } from "./pages";
+import { parseA1Range } from "./cellRef";
 import { useT, t as tt } from "./i18n";
 
 /**
@@ -57,11 +58,53 @@ Promise.all(jobs).then(function(){
 });})();<\/script>`;
 
 function withCaptureBridge(html: string): string {
-  useT();
   const raw = String(html || "");
   if (raw.includes("</head>")) return raw.replace("</head>", CAPTURE_BRIDGE + "</head>");
   return CAPTURE_BRIDGE + raw;
 }
+
+/**
+ * 数据桥鉴权：页面自己用 parent.postMessage 发请求，注入的脚本不改页面代码，只在页面发出的
+ * sheetpi:* 消息上补一个本次 srcdoc 的随机 token（包装 window.parent / window.top 的 postMessage）。
+ * 顶层导航后新文档没有这段脚本，发来的消息缺 token 会被宿主拒收。
+ */
+function tokenBridgeScript(token: string): string {
+  return `<script>(function(){
+var T=${JSON.stringify(token)};
+function tag(m){
+  if(!m||typeof m!=='object'||typeof m.type!=='string'||m.type.indexOf('sheetpi:')!==0)return m;
+  var c={};for(var k in m)if(Object.prototype.hasOwnProperty.call(m,k))c[k]=m[k];
+  c.token=T;return c;
+}
+function wrap(w){
+  try{return new Proxy(w,{get:function(t,p){
+    if(p==='postMessage')return function(m,o){return t.postMessage(tag(m),o);};
+    var v=Reflect.get(t,p);return typeof v==='function'?v.bind(t):v;
+  }});}catch(_){return w;}
+}
+try{
+  if(window.parent&&window.parent!==window){
+    var p=wrap(window.parent);
+    try{window.parent=p;}catch(_){try{Object.defineProperty(window,'parent',{value:p,configurable:true});}catch(__){}}
+    try{if(window.top&&window.top!==window)window.top=p;}catch(_){}
+  }
+}catch(_){}
+})();<\/script>`;
+}
+
+/** 把 token 脚本放在能最早执行的位置（head 开头；没有 head 就紧跟 doctype），页面自己的脚本截获不到原 parent */
+function withTokenBridge(html: string, token: string): string {
+  const raw = String(html || "");
+  const tag = tokenBridgeScript(token);
+  const head = /<head[^>]*>/i.exec(raw);
+  if (head) { const at = head.index + head[0].length; return raw.slice(0, at) + tag + raw.slice(at); }
+  const doctype = /<!doctype[^>]*>/i.exec(raw);
+  const at = doctype ? doctype.index + doctype[0].length : 0;
+  return raw.slice(0, at) + tag + raw.slice(at);
+}
+
+/** 页面 getRange 单次读取的格子上限：A1:XFD1048576 这类请求直接拒绝，不进入引擎读取 */
+const MAX_RANGE_CELLS = 200000;
 
 /** 在宿主里把页面截图成 PNG dataURL：向页面要 DOM，再在禁用脚本的隐藏同源 iframe 里用 html2canvas 排版截图。
  *  只接受来源为这个页面 iframe 的回复；整个过程 10 秒超时，隐藏 iframe 无论成败都会移除。 */
@@ -156,26 +199,43 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
 }) {
   const { t, tf } = useT();
   const frameRef = useRef<HTMLIFrameElement>(null);
+  // 每次 srcdoc 重建（换页面 / 页面内容变）换一个新 token；注进页面脚本的和这里校验的必须是同一个
+  const token = useMemo(() => (crypto.randomUUID?.() ?? String(Math.random())), [page.id, page.html]);
 
-  // 页面（iframe sandbox）通过 postMessage 请求表格数据，只读；只接受当前页面 iframe 的消息
+  // 页面（iframe sandbox）通过 postMessage 请求表格数据，只读；只接受当前页面 iframe 且 token 匹配的消息
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       const frameWin = frameRef.current?.contentWindow;
       if (!frameWin || e.source !== frameWin) return;
       const d = e.data;
       if (!d || typeof d !== "object") return;
+      if (d.token !== token) return;
       const reply = (payload: any) => {
         try { (e.source as WindowProxy | null)?.postMessage(payload, "*"); } catch { /* ignore */ }
       };
       if (d.type === "sheetpi:getSelection") {
         reply({ type: "sheetpi:selection", requestId: d.requestId, data: getSelection?.() ?? null });
       } else if (d.type === "sheetpi:getRange") {
-        reply({ type: "sheetpi:range", requestId: d.requestId, data: getRange?.(String(d.range ?? "")) ?? null });
+        const range = String(d.range ?? "");
+        const rg = parseA1Range(range);
+        if (!rg) {
+          // 整列/乱写这种解析不了的写法不能放过去：否则 A:A 这类能绕过下面的面积上限
+          reply({ type: "sheetpi:range", requestId: d.requestId, ok: false, error: t("overlay.invalidRange") });
+        } else if (rg.rows * rg.cols > MAX_RANGE_CELLS) {
+          reply({ type: "sheetpi:range", requestId: d.requestId, ok: false, error: tf("overlay.rangeTooLarge", { n: MAX_RANGE_CELLS }) });
+        } else {
+          reply({ type: "sheetpi:range", requestId: d.requestId, data: getRange?.(range) ?? null });
+        }
       } else if (d.type === "sheetpi:setRange") {
         const range = String(d.range ?? "");
         const values = Array.isArray(d.values) ? d.values : [];
+        const rg = parseA1Range(range);
+        let cells = 0;
+        for (const row of values) cells += Array.isArray(row) ? row.length : 1;
         if (!range || !values.length) {
           reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: t("overlay.emptyParam") });
+        } else if (!rg || cells > MAX_RANGE_CELLS) {
+          reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: tf("overlay.writeRangeBad", { n: MAX_RANGE_CELLS }) });
         } else if (!window.confirm(tf("overlay.writeRequest", { sheet: range, rows: values.length }))) {
           reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: t("overlay.userDeclined") });
         } else {
@@ -186,7 +246,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [getSelection, getRange]);
+  }, [getSelection, getRange, token]);
 
   const exportHtml = () => {
     const blob = new Blob([page.html], { type: "text/html;charset=utf-8" });
@@ -206,7 +266,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
       const image = await capturePageToPng(frame);
       const a = document.createElement("a");
       a.href = image;
-      a.download = `${page.title || "页面"}.png`;
+      a.download = `${page.title || t("overlay.pageWord")}.png`;
       a.click();
     } catch (e: any) {
       window.alert(e?.message || t("overlay.screenshotFailed"));
@@ -218,16 +278,16 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
     <div className="page-overlay">
       <div className="page-head">
         <div className="page-tabs">
-          <button className="page-tab" onClick={() => onSwitch(null)}>表格</button>
+          <button className="page-tab" onClick={() => onSwitch(null)}>{t("overlay.sheetTab")}</button>
           {pages.map((p) => (
             <button key={p.id} className={"page-tab" + (p.id === page.id ? " on" : "")} data-page-id={p.id} onClick={() => onSwitch(p.id)}>{p.title}</button>
           ))}
         </div>
         <div className="page-actions">
-          <button className="page-btn" onClick={exportHtml}><IconDownload size={13} stroke={1.8} /> 导出 HTML</button>
-          <button className="page-btn" onClick={() => void exportPng()}><IconDownload size={13} stroke={1.8} /> 导出 PNG</button>
-          <button className="page-btn" onClick={onClose}><IconArrowLeft size={13} stroke={1.8} /> 返回表格</button>
-          <button className="page-btn danger" onClick={onDelete}><IconTrash size={13} stroke={1.8} /> 删除</button>
+          <button className="page-btn" onClick={exportHtml}><IconDownload size={13} stroke={1.8} /> {t("overlay.exportHtml")}</button>
+          <button className="page-btn" onClick={() => void exportPng()}><IconDownload size={13} stroke={1.8} /> {t("overlay.exportPng")}</button>
+          <button className="page-btn" onClick={onClose}><IconArrowLeft size={13} stroke={1.8} /> {t("overlay.backToSheet")}</button>
+          <button className="page-btn danger" onClick={onDelete}><IconTrash size={13} stroke={1.8} /> {t("overlay.delete")}</button>
         </div>
       </div>
       {String(page.html ?? "").trim() ? (
@@ -236,10 +296,10 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           className="page-frame"
           title={page.title}
           sandbox="allow-scripts"
-          srcDoc={withCaptureBridge(page.html)}
+          srcDoc={withCaptureBridge(withTokenBridge(page.html, token))}
         />
       ) : (
-        <div className="page-empty">页面内容为空。让助手生成一个页面，或在上方“导出 HTML”里替换内容。</div>
+        <div className="page-empty">{t("overlay.emptyPage")}</div>
       )}
     </div>
   );

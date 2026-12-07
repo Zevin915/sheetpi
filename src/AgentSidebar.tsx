@@ -1,9 +1,11 @@
 import { taskLabel } from "./tasks";
+import { getMeta, resolveSheet } from "./meta";
+import { getAPI } from "./univer";
 import { correctByPinyin } from "./homophone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, matchVoiceOption, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
-import { taskRisk, taskUndoable } from "./tasks";
+import { taskRisk, taskUndoable, truncateToolResult } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
 import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
@@ -161,6 +163,43 @@ function nameSources(catalog?: AgentCatalog, activeSheet?: string): {
   };
 }
 
+/** 当前活动工作簿的唯一 id（Univer unit id）；拿不到时返回空串 */
+function activeDocId(): string {
+  try { return String((getAPI() as any).getActiveWorkbook?.()?.getId?.() ?? ""); } catch { return ""; }
+}
+
+/** ask_user 选项解析：数组直接取；字符串按 /、换行、; 拆分；其余给空数组 */
+function parseAskOptions(raw: any): string[] {
+  if (Array.isArray(raw)) return raw.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof raw === "string") return raw.split(/[/\n;]/).map((s) => s.trim()).filter(Boolean);
+  return [];
+}
+
+/** 这些任务用 name/names 指“已有工作表”，执行层走 resolveSheet 模糊命中（模型说 temp 实际命中 template） */
+const NAME_SHEET_TASKS = new Set(["delete-sheet", "sheet-copy", "sheet-move", "switch-sheet", "delete-sheets"]);
+
+/** 确认卡显示用：把 name/names 解析成真实表名，和执行层的 resolveSheet 结果保持一致 */
+function resolvedDisplayArgs(args: any): any {
+  try {
+    if (!args || typeof args !== "object") return args;
+    const p = args.params;
+    if (!p || typeof p !== "object") return args;
+    if (!NAME_SHEET_TASKS.has(String(args.task ?? ""))) return args;
+    const resolve = (v: string) => { const hit = resolveSheet(getMeta(), v); return hit.value ? hit.value.name : v; };
+    if (typeof p.name === "string" && p.name.trim()) {
+      const r = resolve(p.name.trim());
+      if (r !== p.name) return { ...args, params: { ...p, name: r } };
+    }
+    if (Array.isArray(p.names)) {
+      const resolved = p.names.map((n: any) => resolve(String(n ?? "").trim()));
+      if (resolved.some((r: string, i: number) => r !== String(p.names[i] ?? "").trim())) {
+        return { ...args, params: { ...p, names: resolved } };
+      }
+    }
+    return args;
+  } catch { return args; }
+}
+
 /** 解析引用：/技能名、@工作表或工作簿、#表!区域 或 #区域（当前表） */
 export function parseRefs(text: string, catalog?: AgentCatalog, activeSheet?: string): string[] {
   const refs: string[] = [];
@@ -275,6 +314,7 @@ export function AgentSidebar(props: Props) {
   const [messages, setMessages] = useState<UIMessage[]>([]);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [pendingAsk, setPendingAsk] = useState<{ question: string; options: string[] } | null>(null);
+  const [askText, setAskText] = useState("");
   const [refChips, setRefChips] = useState<string[]>([]);
   const [suggest, setSuggest] = useState<{ kind: "@" | "#" | "/"; start: number; query: string; items: { label: string; insert: string }[]; index: number } | null>(null);
   const [pendingImages, setPendingImages] = useState<string[]>([]);
@@ -309,7 +349,7 @@ export function AgentSidebar(props: Props) {
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
   // 选项卡（ask_user）挂着时的选项列表：handleHeard 要在 busy 期间也能看到它，state 闭包会旧
   const askOptionsRef = useRef<string[] | null>(null);
-  const askRef = useRef<((v: string) => void) | null>(null);
+  const askRef = useRef<((v: any) => void) | null>(null);
   const lastTaskRef = useRef<{ task: string; sheet?: string; range?: string } | null>(null);
   const seqRef = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1032,7 +1072,7 @@ export function AgentSidebar(props: Props) {
     setPending(null);
   }
 
-  function askUser(question: string, options: string[]): Promise<string> {
+  function askUser(question: string, options: string[]): Promise<any> {
     return new Promise((resolve) => {
       askRef.current = resolve;
       askOptionsRef.current = options;
@@ -1040,11 +1080,12 @@ export function AgentSidebar(props: Props) {
     });
   }
 
-  function answerAsk(v: string) {
+  function answerAsk(v: any) {
     askRef.current?.(v);
     askRef.current = null;
     askOptionsRef.current = null;
     setPendingAsk(null);
+    setAskText("");
   }
 
   /** 调用的风险等级：task 按任务目录（含参数），旧原子工具名一律按 danger，其余写操作按 write */
@@ -1251,6 +1292,13 @@ export function AgentSidebar(props: Props) {
       stopWake();
       stopListener();
       stopRecordingSilently();
+      // 关闭侧栏：中止还在跑的 AI 任务，并解开挂起的确认/提问，防止后台继续改表、Promise 永久挂起
+      abortRef.current?.abort();
+      confirmRef.current?.(false);
+      confirmRef.current = null;
+      askRef.current?.(null);
+      askRef.current = null;
+      askOptionsRef.current = null;
       try { audioRef.current?.pause?.(); } catch { /* ignore */ }
       try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
       try { void beepCtxRef.current?.close?.(); } catch { /* ignore */ }
@@ -1546,6 +1594,7 @@ export function AgentSidebar(props: Props) {
     historyRef.current = list;
     try {
       toolCountRef.current = 0;   // 每轮对话重新数（进度播报：第一个任务不念，之后每个都念）
+      let runDocId = activeDocId();   // 本轮绑定的工作簿：运行中切换标签后中止，防止工具作用到别的表
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
       for (let round = 0; round < roundLimit; round++) {
         const reqAt = Date.now();
@@ -1608,7 +1657,7 @@ export function AgentSidebar(props: Props) {
         }
         // 实时对话：这条回复写完了，没赶上句末标点的尾巴也念掉；按句念过的这条不再整段念一遍
         finishStreamSpeech(speech, streamed);
-        if (speech.plan) lastSpokenRef.current = out.content || "（无文字回复）";
+        if (speech.plan) lastSpokenRef.current = out.content || tr("sb.noTextReply");
         if (out.usage) {
           addUsage(model, out.usage);
           setUsageToday(getTodayUsage());
@@ -1627,33 +1676,46 @@ export function AgentSidebar(props: Props) {
           // 搜索记录要跟着这条回复进历史：下一轮原样回传，读过的网页才留在上下文里
           list = [...list, withServerTools({ role: "assistant" as const, content: out.content || null, tool_calls: out.tool_calls }, out)];
           historyRef.current = list;
-          for (const call of out.tool_calls) {
+          const calls = out.tool_calls;
+          for (const call of calls) {
             const name = call?.function?.name ?? "unknown";
             let args: any = {};
             try { args = JSON.parse(call?.function?.arguments || "{}"); } catch { args = {}; }
+            // 中止 / 切换工作簿：剩余工具不再执行，逐个补取消结果写回历史，保证下一轮历史完整
+            const docChanged = !!runDocId && activeDocId() !== runDocId;
+            if (abortRef.current?.signal.aborted || docChanged) {
+              const reason = docChanged ? tr("sb.stoppedWorkbookSwitched") : tr("sb.stoppedByUser");
+              const cancelled = calls.slice(calls.indexOf(call)).map((c: any) => ({
+                role: "tool" as const, tool_call_id: c.id, content: JSON.stringify({ cancelled: true, reason }),
+              }));
+              list = [...list, ...cancelled];
+              historyRef.current = list;
+              add({ id: nextId(), kind: "status", text: reason });
+              return;
+            }
             // 执行层白名单：只接受 AGENT_TOOLS 里声明过的工具名（含 task），其它一律拒绝且不执行
             if (!isAgentToolName(name)) {
-              const blocked = { error: `不支持的调用「${name}」：模型只能调用工具清单里声明的工具（task 及其余只读工具），本次未执行。` };
+              const blocked = { error: tf("sb.toolCallBlocked", { name }) };
               list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify(blocked) }];
               historyRef.current = list;
               add({ id: nextId(), kind: "tool", name, args, error: blocked.error });
-              setError(`模型请求了不存在的工具「${name}」，本次执行已停止。`);
+              setError(tf("sb.toolMissing", { name }));
               logEvent({ type: "ai.tool", actor: "ai", action: name, detail: "err=unknown tool（已拒绝执行）" });
               return;
             }
             if (mode === "ask" && isWriteCall(name, args)) {
-              const blocked = { error: "当前是问答模式：未执行修改。切换到「审批」或「自主」后再试。" };
+              const blocked = { error: tr("sb.askModeBlocked") };
               list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify(blocked) }];
               historyRef.current = list;
               add({ id: nextId(), kind: "tool", name, args, error: blocked.error });
               continue;
             }
             if (needConfirm(name, args)) {
-              const ok = await askConfirm(name, args);
+              const ok = await askConfirm(name, resolvedDisplayArgs(args));
               if (!ok) {
                 list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: "用户取消" }) }];
                 historyRef.current = list;
-                add({ id: nextId(), kind: "tool", name, args, result: "已取消" });
+                add({ id: nextId(), kind: "tool", name, args, result: tr("sb.cancelledShort") });
                 continue;
               }
             }
@@ -1665,7 +1727,7 @@ export function AgentSidebar(props: Props) {
                 let list2 = loadSkills();
                 if (action === "create") {
                   const nm = String(args.name ?? "").trim();
-                  if (!nm) throw new Error("需要技能名");
+                  if (!nm) throw new Error(tr("sb.needSkillName"));
                   list2 = upsertSkill(list2, { name: nm, summary: String(args.summary ?? ""), body: String(args.body ?? ""), enabled: false });
                   saveSkills(list2);
                   onSkillsChanged?.();
@@ -1674,13 +1736,13 @@ export function AgentSidebar(props: Props) {
                   out = { skills: list2.map((x) => ({ name: x.name, enabled: x.enabled, summary: x.summary })) };
                 } else if (action === "enable" || action === "disable") {
                   const sk = skillByName(list2, String(args.name ?? ""));
-                  if (!sk) throw new Error(`找不到技能「${args.name}」`);
+                  if (!sk) throw new Error(tf("sb.skillNotFound", { name: String(args.name ?? "") }));
                   list2 = list2.map((x) => (x.id === sk.id ? { ...x, enabled: action === "enable", updatedAt: Date.now() } : x));
                   saveSkills(list2);
                   onSkillsChanged?.();
                   out = { [action]: sk.name };
                 } else {
-                  throw new Error(`未知技能操作：${action}`);
+                  throw new Error(tf("sb.unknownSkillAction", { action }));
                 }
               } else if (name === "task") {
                 // 长任务进度播报（2026-12-03 V7）：语音模式下每个任务开始前念一句“正在…”，
@@ -1688,13 +1750,17 @@ export function AgentSidebar(props: Props) {
                 const taskId = String(args.task ?? "");
                 if (voiceMode && round > 0 || (voiceMode && toolCountRef.current > 0)) {
                   const label = taskLabel(taskId);
-                  const say = `正在${label}。`;
+                  const say = tf("sb.workingOn", { label });
                   setVoiceNote(say);
                   add({ id: nextId(), kind: "status", text: say });
                   void speakProgress(say);
                 }
                 toolCountRef.current += 1;
                 out = await runTask(taskId, args.params ?? {});
+                // AI 自己切换/新建了工作簿：绑定跟着走，后续工具不误判为用户切换
+                if (taskId === "switch-workbook" || taskId === "new-workbook") {
+                  runDocId = activeDocId();
+                }
                 if (out && typeof out === "object" && !out.error) {
                   const target = {
                     task: String(args.task ?? ""),
@@ -1705,7 +1771,7 @@ export function AgentSidebar(props: Props) {
                   out = { ...out, _hint: `上一步=${target.task}→${target.sheet ?? "?"}${target.range ? " " + target.range : ""}；后续“这个表/这个描述统计”指它` };
                 }
               }
-              else if (name === "ask_user") out = { chosen: await askUser(String(args.question ?? ""), Array.isArray(args.options) ? args.options.map(String) : []) };
+              else if (name === "ask_user") out = { chosen: await askUser(String(args.question ?? ""), parseAskOptions(args.options)) };
               else out = await runTool(name, args);
             }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }
@@ -1719,20 +1785,20 @@ export function AgentSidebar(props: Props) {
               detail: `keys=${Object.keys(args ?? {}).slice(0, 8).join(",") || "-"}${failed ? ` err=${String(out.error).slice(0, 80)}` : ""}`,
               ms: Date.now() - toolAt,
             });
-            const content = JSON.stringify(out).slice(0, 8000);
+            const content = truncateToolResult(JSON.stringify(out));
             list = [...list, { role: "tool", tool_call_id: call.id, content }];
             historyRef.current = list;
             add({ id: nextId(), kind: "tool", name, args, result: failed ? undefined : content.slice(0, 600), error: failed ? String(out.error) : undefined, undoable: !failed && !!(out && typeof out === "object" && (out as any).undoable) });
           }
           continue;
         }
-        const content = out.content || "（无文字回复）";
+        const content = out.content || tr("sb.noTextReply");
         setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: content } : m)));
         list = [...list, withServerTools({ role: "assistant" as const, content: out.content }, out)];
         historyRef.current = list;
         return;
       }
-      add({ id: nextId(), kind: "status", text: `已达到 ${Math.max(4, Math.min(999, Number(maxToolRounds) || 30))} 轮工具调用上限，已停止。可以先把任务拆小、选中目标区域，或到 设置 → 智能 → 工具轮数上限 调高。` });
+      add({ id: nextId(), kind: "status", text: tf("sb.toolRoundsLimit", { n: Math.max(4, Math.min(999, Number(maxToolRounds) || 30)) }) });
     } catch (e: any) {
       if (e?.name !== "AbortError") {
         setError(e?.message ?? String(e));
@@ -1747,12 +1813,12 @@ export function AgentSidebar(props: Props) {
   }
 
   async function refreshBalance() {
-    if (!apiKey.trim()) { setError("未连接：无法查询余额"); return; }
+    if (!apiKey.trim()) { setError(tr("sb.balanceNotConnected")); return; }
     setBalanceBusy(true);
     try {
       const b = await fetchBalance(apiKey.trim());
       if (b) setBalance(saveBalanceCache({ total: b.total, currency: b.currency, available: b.available }));
-      else setError("余额查询失败（Key 无效或网络不可用）");
+      else setError(tr("sb.balanceQueryFailed"));
     } finally {
       setBalanceBusy(false);
     }
@@ -1760,7 +1826,7 @@ export function AgentSidebar(props: Props) {
 
   async function clearConversation() {
     if (busy) return;
-    if (!window.confirm("清除当前对话？消息与模型历史都会删除，不可恢复。")) return;
+    if (!window.confirm(tr("sb.clearConvConfirm"))) return;
     if (convId) await deleteConversation(convId);
     const id = crypto.randomUUID();
     setConvId(id);
@@ -1787,7 +1853,7 @@ export function AgentSidebar(props: Props) {
       const firstUser = messages.find((m) => m.kind === "user") as any;
       void putConversation({
         id: convId,
-        title: String(firstUser?.text ?? "").slice(0, 24) || "未命名对话",
+        title: String(firstUser?.text ?? "").slice(0, 24) || tr("sb.untitled"),
         createdAt: createdRef.current,
         updatedAt: Date.now(),
         archived: true,
@@ -1831,22 +1897,22 @@ export function AgentSidebar(props: Props) {
   async function compactHistory(manual = false): Promise<boolean> {
     const hasMock = !!(window as any).__SHEETPI__?.summarizeMock;
     if (!apiKey.trim() && !hasMock) {
-      if (manual) setError("未连接：无法生成摘要");
+      if (manual) setError(tr("sb.compactNotConnected"));
       return false;
     }
     if (historyRef.current.length < (manual ? 4 : 6)) {
-      if (manual) setError("历史太短，不需要压缩");
+      if (manual) setError(tr("sb.compactTooShort"));
       return false;
     }
     const keepCount = Math.max(2, Math.min(50, Number(compactKeep) || 10));
-    if (manual && !window.confirm(`压缩会把较早消息摘要成一段（≤${summaryMaxChars} 字），模型之后只看到摘要和最近 ${keepCount} 条；界面记录仍保留。继续？`)) return false;
-    add({ id: nextId(), kind: "status", text: manual ? "正在压缩历史…" : "上下文接近上限，正在压缩历史…" });
+    if (manual && !window.confirm(tf("sb.compactConfirm", { max: summaryMaxChars, keep: keepCount }))) return false;
+    add({ id: nextId(), kind: "status", text: manual ? tr("sb.compacting") : tr("sb.compactingAuto") });
     const contentText = (c: any) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p?.type === "text" ? p.text : "[截图]")).join(" ") : String(c ?? ""));
     const text = historyRef.current.map((m) => `${m.role}: ${contentText(m.content).slice(0, 1200)}`).join("\n").slice(-120000);
     try {
       const summarize = (window as any).__SHEETPI__?.summarizeMock ?? deepseekSummarize;
       const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars })).trim();
-      if (!summary) throw new Error("摘要为空");
+      if (!summary) throw new Error(tr("sb.compactEmptySummary"));
       const finalSummary = summary.slice(0, summaryMaxChars);
       const keep = historyRef.current.slice(-keepCount);
       historyRef.current = sanitizeToolHistory([
@@ -1855,11 +1921,11 @@ export function AgentSidebar(props: Props) {
         ...keep,
       ]);
       setCompactInfo({ summaryChars: finalSummary.length, kept: keep.length });
-      add({ id: nextId(), kind: "status", text: `已压缩历史：摘要 ${finalSummary.length} 字，保留最近 ${keep.length} 条；系统提示词、当前时间已重新注入。` });
+      add({ id: nextId(), kind: "status", text: tf("sb.compacted", { chars: finalSummary.length, kept: keep.length }) });
       logEvent({ type: "ai.compact", actor: "ai", action: manual ? "手动压缩" : "自动压缩", detail: `chars=${text.length} summary=${finalSummary.length}` });
       return true;
     } catch (e: any) {
-      add({ id: nextId(), kind: "status", text: `压缩失败：${e?.message ?? e}` });
+      add({ id: nextId(), kind: "status", text: tf("sb.compactFailed", { msg: e?.message ?? e }) });
       return false;
     }
   }
@@ -1914,6 +1980,9 @@ export function AgentSidebar(props: Props) {
           {pendingAsk && (
             <div className="voice-ask">
               {pendingAsk.options.map((o, i) => <button key={o} className="voice-btn" onClick={() => answerAsk(o)}>{i + 1}. {o}</button>)}
+              {!pendingAsk.options.length && (
+                <button className="voice-btn" onClick={() => answerAsk({ skipped: true })}>{lang === "en-US" ? "Skip" : "跳过"}</button>
+              )}
             </div>
           )}
           <div className="voice-input-row">
@@ -2106,6 +2175,23 @@ export function AgentSidebar(props: Props) {
               {pendingAsk.options.map((o, i) => (
                 <button key={o} className="agent-btn" onClick={() => answerAsk(o)}>{i + 1}. {o}</button>
               ))}
+              {!pendingAsk.options.length && (
+                <button className="agent-btn" onClick={() => answerAsk({ skipped: true })}>{lang === "en-US" ? "Skip" : "跳过"}</button>
+              )}
+            </div>
+            <div className="agent-ask-input">
+              <input
+                value={askText}
+                placeholder={tr("sb.inputPlaceholder")}
+                onChange={(e) => setAskText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    const v = askText.trim();
+                    answerAsk(v || { skipped: true });
+                  }
+                }}
+              />
             </div>
           </div>
         )}

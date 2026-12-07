@@ -3,6 +3,7 @@
 import { snapshotToXlsx, xlsxToSnapshot } from "./convert";
 import { LIMITS } from "./limits";
 import { t, tf } from "./i18n";
+import { closeQuietly, openDbChecked } from "./idbHealth";
 
 /** 文件身份戳：修改时间（毫秒）+ 字节数，用来发现"打开之后文件被别的程序改过" */
 export interface FileStamp { mtime: number; size: number }
@@ -57,17 +58,11 @@ function extFilter() {
 /* ---------- IndexedDB：最近打开 + 备份 ---------- */
 
 function idb(): Promise<IDBDatabase> {
-  return new Promise((res, rej) => {
-    const req = indexedDB.open("sheetpi", 4);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains("recents")) db.createObjectStore("recents", { keyPath: "name" });
-      if (!db.objectStoreNames.contains("backups")) db.createObjectStore("backups");
-      if (!db.objectStoreNames.contains("session")) db.createObjectStore("session");
-      if (!db.objectStoreNames.contains("snapshots")) db.createObjectStore("snapshots");
-    };
-    req.onsuccess = () => res(req.result);
-    req.onerror = () => rej(req.error);
+  return openDbChecked("sheetpi", 4, ["recents", "backups", "session", "snapshots"], (db) => {
+    if (!db.objectStoreNames.contains("recents")) db.createObjectStore("recents", { keyPath: "name" });
+    if (!db.objectStoreNames.contains("backups")) db.createObjectStore("backups");
+    if (!db.objectStoreNames.contains("session")) db.createObjectStore("session");
+    if (!db.objectStoreNames.contains("snapshots")) db.createObjectStore("snapshots");
   });
 }
 
@@ -99,7 +94,7 @@ export async function addRecent(name: string, ref: FileRef) {
     const tx = db.transaction("recents", "readwrite");
     tx.objectStore("recents").put({ name, ref, ts: Date.now() });
     await txDone(tx);
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 export async function removeRecent(name: string) {
@@ -108,7 +103,7 @@ export async function removeRecent(name: string) {
     const tx = db.transaction("recents", "readwrite");
     tx.objectStore("recents").delete(name);
     await txDone(tx);
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 /* ---------- 非活动标签快照缓存（LRU 释放内存，切换时恢复） ---------- */
@@ -119,7 +114,7 @@ export async function cacheSnapshot(key: string, snapshot: any): Promise<void> {
     const tx = db.transaction("snapshots", "readwrite");
     tx.objectStore("snapshots").put(snapshot, key);
     await txDone(tx);
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 export async function loadCachedSnapshot(key: string): Promise<any | null> {
@@ -137,7 +132,7 @@ export async function dropCachedSnapshot(key: string): Promise<void> {
     const tx = db.transaction("snapshots", "readwrite");
     tx.objectStore("snapshots").delete(key);
     await txDone(tx);
-  } catch { /* ignore */ } finally { db.close(); }
+  } catch { /* ignore */ } finally { closeQuietly(db); }
 }
 
 /* ---------- 会话恢复（刷新后自动恢复打开的标签） ---------- */
@@ -249,7 +244,7 @@ export async function saveSession(docs: SessionDoc[], activeName?: string): Prom
       skipped: plan.skippedActive || undefined,
       skippedKeys: plan.skippedKeys.length ? plan.skippedKeys : undefined,
     };
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 export async function loadSession(): Promise<{ docs: SessionDoc[]; activeName?: string } | null> {
@@ -267,7 +262,7 @@ export async function clearSession(): Promise<void> {
     const tx = db.transaction("session", "readwrite");
     tx.objectStore("session").delete("open");
     await txDone(tx);
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 /* ---------- 崩溃恢复备份 ---------- */
@@ -280,7 +275,7 @@ export async function saveBackup(snapshot: any, name: string): Promise<void> {
     const tx = db.transaction("backups", "readwrite");
     tx.objectStore("backups").put({ snapshot, name, ts: Date.now() }, "unsaved");
     await txDone(tx);
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 export async function getBackup(): Promise<BackupEntry | null> {
@@ -298,7 +293,7 @@ export async function clearBackup(): Promise<void> {
     const tx = db.transaction("backups", "readwrite");
     tx.objectStore("backups").delete("unsaved");
     await txDone(tx);
-  } finally { db.close(); }
+  } finally { closeQuietly(db); }
 }
 
 /* ---------- 解析 ---------- */
@@ -394,6 +389,8 @@ export async function openFile(): Promise<OpenedFile | null> {
       const [handle] = await (window as any).showOpenFilePicker({
         types: [{ description: t("files.spreadsheetFilter"), accept: { "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"], "text/csv": [".csv"] } }],
         multiple: false,
+        // 默认只给读权限，之后 createWritable() 会直接 NotAllowedError：按“要编辑”来选，选中的文件才能写回
+        mode: "readwrite",
       });
       return readFsaHandle(handle);
     } catch (e: any) {
@@ -521,7 +518,7 @@ export async function writeFileRef(ref: FileRef, snapshot: any, options: { force
   }
   const csv = isCsvRef(ref);
   const bytes = csv
-    ? new TextEncoder().encode(snapshotToCsv(snapshot))
+    ? new TextEncoder().encode(snapshotToCsv(snapshot, { protectFormulaText: false }))
     : new Uint8Array(await snapshotToXlsx(snapshot));
   if (ref.path) {
     const fs = await tauriMod("plugin-fs");
@@ -535,7 +532,15 @@ export async function writeFileRef(ref: FileRef, snapshot: any, options: { force
       throw e;
     }
   } else if (ref.handle) {
-    const writable = await ref.handle.createWritable();
+    let writable: FileSystemWritableFileStream;
+    try {
+      writable = await ref.handle.createWritable();
+    } catch (e: any) {
+      // 句柄只有读权限（旧版本打开的、或从会话恢复的）：借“保存”这次点击补要写权限，用户拒绝就按保存失败处理
+      const granted = await (ref.handle as any).requestPermission?.({ mode: "readwrite" }).catch(() => null);
+      if (granted !== "granted") throw e;
+      writable = await ref.handle.createWritable();
+    }
     await writable.write(bytes);
     await writable.close();
   }
@@ -927,8 +932,10 @@ function cellNumberFormat(cell: any, styles: any): string | null {
 
 /** 单表快照 → CSV 文本。CSV 无法承载多表/样式/公式；多表直接拒绝，避免静默丢数据。
  *  数值按单元格的数字格式写成显示值（日期 2024-01-01、百分比 12.50%、千分位 1,234,567.89），
- *  与 Excel 自己导出 CSV 的行为一致；快照里没有格式信息时退回原始值。 */
-export function snapshotToCsv(snapshot: any): string {
+ *  与 Excel 自己导出 CSV 的行为一致；快照里没有格式信息时退回原始值。
+ *  protectFormulaText（默认开）：文本以 = + - @ 开头时加前导单引号，避免 Excel 打开后当公式执行（CSV 注入）。
+ *  写回用户原有的 CSV 文件时传 false，否则会把文件里的原文改掉。 */
+export function snapshotToCsv(snapshot: any, opts: { protectFormulaText?: boolean } = {}): string {
   const sheets = snapshotSheets(snapshot);
   if (sheets.length !== 1) {
     throw new Error(t("files.csvSingleSheetOnly"));
@@ -960,7 +967,9 @@ export function snapshotToCsv(snapshot: any): string {
         cols.push(esc(shown ?? String(raw)));
         continue;
       }
-      cols.push(esc(String(raw)));
+      const text = String(raw);
+      const guarded = opts.protectFormulaText !== false && /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+      cols.push(esc(guarded));
     }
     rows.push(cols.join(","));
   }

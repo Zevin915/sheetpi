@@ -23,25 +23,25 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
   return (
         <div className="modal-mask" onClick={() => setShowSummary(false)}>
           <div className="modal summary-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-title">生成汇总表</div>
-            <div className="modal-hint">对当前选中的数据区（含表头行）按字段分组汇总，结果写入「汇总表」sheet，公式随数据联动。</div>
+            <div className="modal-title">{t("summaryModal.title")}</div>
+            <div className="modal-hint">{t("summaryModal.hint")}</div>
             {summaryHeaderLooksData && (
               <div className="summary-count-warning">
-                <strong>第一行看起来不是表头</strong>（大多是数字/日期）。现在会把这一行数据当成字段名；如果选错了，请取消后从表头行开始重新选择。
+                <strong>{t("summaryModal.headerWarnBold")}</strong>{t("summaryModal.headerWarnRest")}
               </div>
             )}
             {summaryColEstimate > 20 && (
               <div className={"summary-count-warning" + (summaryColEstimate > 50 ? " danger" : "")}>
-                <strong>预计输出 {summaryColEstimate > 50 ? t("sumModal.over50") : summaryColEstimate} 列</strong>，列数较多，可能选错了列字段（例如把唯一编号、随机序列当成了分类字段）。
+                <strong>{tf("summaryModal.colEstimate", { n: summaryColEstimate > 50 ? t("sumModal.over50") : summaryColEstimate })}</strong>{t("summaryModal.colEstimateWarn")}
                 {summaryColEstimate > 50 ? t("sumModal.over50Abort") : t("sumModal.confirmContinue")}
               </div>
             )}
             <div className="pivot-preview">
-              <div className="pv-corner">透视布局</div>
+              <div className="pv-corner">{t("summaryModal.pivotLayout")}</div>
               <div className="pv-cell pv-col">
-                <span className="pv-label">列</span>
+                <span className="pv-label">{t("summaryModal.col")}</span>
                 <div className="assign-tags">
-                  {sumCfg.colFields.length === 0 && <span className="assign-empty">未选择</span>}
+                  {sumCfg.colFields.length === 0 && <span className="assign-empty">{t("summaryModal.none")}</span>}
                   {sumCfg.colFields.map((i, idx) => (
                     <span key={i} className="assign-tag">
                       {summaryFieldsState[i] || tf("sumModal.colN", { n: i + 1 })}
@@ -54,9 +54,9 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                 </div>
               </div>
               <div className="pv-cell pv-row">
-                <span className="pv-label">行</span>
+                <span className="pv-label">{t("summaryModal.row")}</span>
                 <div className="assign-tags">
-                  {sumCfg.rowFields.length === 0 && <span className="assign-empty">未选择</span>}
+                  {sumCfg.rowFields.length === 0 && <span className="assign-empty">{t("summaryModal.none")}</span>}
                   {sumCfg.rowFields.map((i, idx) => (
                     <span key={i} className="assign-tag">
                       {summaryFieldsState[i] || tf("sumModal.colN", { n: i + 1 })}
@@ -69,9 +69,9 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                 </div>
               </div>
               <div className="pv-cell pv-value">
-                <span className="pv-label">值</span>
+                <span className="pv-label">{t("summaryModal.value")}</span>
                 <div className="assign-tags">
-                  {sumCfg.values.length === 0 && <span className="assign-empty">未选择</span>}
+                  {sumCfg.values.length === 0 && <span className="assign-empty">{t("summaryModal.none")}</span>}
                   {sumCfg.values.map((v, idx) => (
                     <span key={v.field} className="assign-tag value-tag">
                       {summaryFieldsState[v.field] || tf("sumModal.colN", { n: v.field + 1 })}
@@ -87,7 +87,7 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
             </div>
 
             <div className="field-cloud">
-              <div className="field-cloud-title">字段（点击选择角色）</div>
+              <div className="field-cloud-title">{t("summaryModal.fieldsTitle")}</div>
               <div className="field-cloud-chips"
                 onPointerMove={(e) => {
                   const el = (e.target as HTMLElement)?.closest?.(".field-chip-btn") as HTMLElement | null;
@@ -116,34 +116,34 @@ export function SummaryModal({ ctx }: { ctx: SummaryModalCtx }) {
                 })}
               </div>
               <div className="field-cloud-hint">
-                <span className="type-dot txt" /> 文本型（默认计数）　<span className="type-dot num" /> 数值型（默认求和）
+                <span className="type-dot txt" /> {t("summaryModal.typeHintText")}　<span className="type-dot num" /> {t("summaryModal.typeHintNum")}
               </div>
             </div>
             <div className="modal-row">
-              <label>金额单位</label>
+              <label>{t("summaryModal.amountUnit")}</label>
               <select className="unit-select" value={sumCfg.unit} onChange={(e) => setSumCfg((p) => ({ ...p, unit: e.target.value as "yuan" | "wan" | "yi" }))}>
-                <option value="yuan">元</option>
-                <option value="wan">万元</option>
-                <option value="yi">亿元</option>
+                <option value="yuan">{t("summaryModal.unitYuan")}</option>
+                <option value="wan">{t("summaryModal.unitWan")}</option>
+                <option value="yi">{t("summaryModal.unitYi")}</option>
               </select>
-              <span className="inline-label">小数位</span>
+              <span className="inline-label">{t("summaryModal.decimals")}</span>
               <select className="decimal-select" value={sumCfg.decimals} onChange={(e) => setSumCfg((p) => ({ ...p, decimals: Number(e.target.value) }))}>
                 {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}
               </select>
             </div>
             {sumCfg.values.length > 1 && (
               <div className="modal-row split-row">
-                <label>多值</label>
+                <label>{t("summaryModal.multiValue")}</label>
                 <label className="pref-check split-check">
                   <input type="checkbox" checked={sumCfg.split}
                     onChange={(e) => setSumCfg((p) => ({ ...p, split: e.target.checked }))} />
-                  <span>拆分为多个汇总表（每个值字段一张）</span>
+                  <span>{t("summaryModal.split")}</span>
                 </label>
               </div>
             )}
             <div className="modal-actions">
-              <button onClick={() => setShowSummary(false)}>取消</button>
-              <button className="primary" onClick={onBuildSummary}>生成</button>
+              <button onClick={() => setShowSummary(false)}>{t("common.cancel")}</button>
+              <button className="primary" onClick={onBuildSummary}>{t("summaryModal.create")}</button>
             </div>
           </div>
         </div>

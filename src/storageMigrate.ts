@@ -9,6 +9,10 @@
  *
  * 原则：只在新名字下没有数据时搬（不覆盖已有）；任何一步失败都不影响启动；同源（打包版的 tauri://localhost）
  * 才搬得动——换了 bundle id 之后 WebView 数据目录也会变，那一层由安装脚本把目录拷过去（见 scripts/migrate-app-data.sh）。
+ *
+ * 铁律：判断 / 探测库都不要用不带版本的 indexedDB.open()——open 一个不存在的库会把它直接建成 v1 空壳，
+ * 之后各模块带相同版本号的 open 不再触发 onupgradeneeded，表永远建不出来（secrets / chat / logs 的空库就是这么来的）。
+ * 探测用 existsDb()（indexedDB.databases()）；新库的建表交给各模块带版本的 open（走 src/idbHealth.ts 的自愈逻辑）。
  */
 
 const OLD_PREFIX = "sheetx.";
@@ -60,6 +64,13 @@ async function migrateDb(oldName: string, newName: string): Promise<{ copied: nu
     old = await openDb(oldName);
     const oldStores = Array.from(old.objectStoreNames);
     if (!oldStores.length) { old.close(); old = null; await deleteDb(oldName); return res; }
+    if (!(await existsDb(newName))) {
+      // 新库还不存在：不要用 open() 把它建成空壳（见文件顶部），建表留给各模块自己带版本的 open；旧库保留，下次启动再迁
+      res.keptOld = true;
+      old.close();
+      old = null;
+      return res;
+    }
     neu = await openDb(newName);
     for (const store of oldStores) {
       if (!neu.objectStoreNames.contains(store)) { clean = false; continue; }   // 新库还没建这个 store：不动，旧库保留

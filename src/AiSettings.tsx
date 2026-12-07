@@ -17,7 +17,7 @@ interface Props {
 
 /** 设置 · 智能页签：连接、模型、交互、上下文、系统提示词、隐私 */
 export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForgetKey }: Props) {
-  const { t, tf } = useT();
+  const { t, tf, lang } = useT();
   const [showKey, setShowKey] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
@@ -110,7 +110,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             onChange={(e) => onChange({ voiceName: e.target.value })}>
             <option value="">{t("aiSettings.voiceAuto")}</option>
             {voices.filter((v) => /zh|Chinese/i.test(`${v.lang} ${v.name}`)).map((v) => (
-              <option key={v.name} value={v.name}>{v.name}（{v.lang}）</option>
+              <option key={v.name} value={v.name}>{v.name}{lang === "en-US" ? " (" : "（"}{v.lang}{lang === "en-US" ? ")" : "）"}</option>
             ))}
           </select>
           <span className="pref-note">{t("aiSettings.voiceNote")}</span>

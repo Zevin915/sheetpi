@@ -5,6 +5,8 @@
  * 隐私：不记录单元格内容、用户输入原文、API Key；detail 只放区域/数量/键名/错误码。
  * 存储：内存 ring（最近 500）+ IndexedDB（保留 7 天）；设置页可导出/清空。
  */
+import { closeQuietly, openDbChecked } from "./idbHealth";
+
 export type LogActor = "user" | "ai" | "system";
 
 export interface LogEvent {
@@ -81,29 +83,27 @@ export function getRingCount(): number {
 /* ------------------------------ IndexedDB ------------------------------ */
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(DB_STORE)) {
-        const store = db.createObjectStore(DB_STORE, { keyPath: "id" });
-        store.createIndex("ts", "ts");
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("日志库不可用"));
+  return openDbChecked(DB_NAME, 1, [DB_STORE], (db) => {
+    if (!db.objectStoreNames.contains(DB_STORE)) {
+      const store = db.createObjectStore(DB_STORE, { keyPath: "id" });
+      store.createIndex("ts", "ts");
+    }
   });
 }
 
 async function persist(event: LogEvent): Promise<void> {
   try {
     const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DB_STORE, "readwrite");
-      tx.objectStore(DB_STORE).put(event);
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).put(event);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      closeQuietly(db);
+    }
   } catch {
     /* 日志失败不影响主流程 */
   }
@@ -113,20 +113,24 @@ async function persist(event: LogEvent): Promise<void> {
 export async function pruneLogs(): Promise<void> {
   try {
     const db = await openDb();
-    const cutoff = Date.now() - KEEP_MS;
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DB_STORE, "readwrite");
-      const idx = tx.objectStore(DB_STORE).index("ts");
-      const req = idx.openCursor(IDBKeyRange.upperBound(cutoff));
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (!cursor) return;
-        cursor.delete();
-        cursor.continue();
-      };
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
-    });
+    try {
+      const cutoff = Date.now() - KEEP_MS;
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        const idx = tx.objectStore(DB_STORE).index("ts");
+        const req = idx.openCursor(IDBKeyRange.upperBound(cutoff));
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) return;
+          cursor.delete();
+          cursor.continue();
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      closeQuietly(db);
+    }
   } catch {
     /* ignore */
   }
@@ -135,12 +139,16 @@ export async function pruneLogs(): Promise<void> {
 export async function getAllLogs(): Promise<LogEvent[]> {
   try {
     const db = await openDb();
-    return await new Promise<LogEvent[]>((resolve, reject) => {
-      const tx = db.transaction(DB_STORE, "readonly");
-      const req = tx.objectStore(DB_STORE).getAll();
-      req.onsuccess = () => { db.close(); resolve((req.result as LogEvent[]) ?? []); };
-      req.onerror = () => reject(req.error);
-    });
+    try {
+      return await new Promise<LogEvent[]>((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, "readonly");
+        const req = tx.objectStore(DB_STORE).getAll();
+        req.onsuccess = () => resolve((req.result as LogEvent[]) ?? []);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      closeQuietly(db);
+    }
   } catch {
     return ring.slice();
   }
@@ -150,12 +158,16 @@ export async function clearAllLogs(): Promise<void> {
   ring.length = 0;
   try {
     const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DB_STORE, "readwrite");
-      tx.objectStore(DB_STORE).clear();
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      closeQuietly(db);
+    }
   } catch {
     /* ignore */
   }

@@ -16,7 +16,17 @@ export interface AutoFilterModel {
   /** 被筛掉的行号（0 起）。写进 xlsx 时这些行标 hidden="1"，Excel / WPS 打开就是筛选后的样子 */
   hiddenRows?: number[];
 }
-export interface FilterColumnModel { colId: number; filters?: { filter?: string[]; blank?: boolean } }
+export interface FilterColumnModel {
+  colId: number;
+  filters?: { filter?: string[]; blank?: boolean };
+  /** OOXML 的 <customFilters>（数字 / 日期等条件筛选），和 Univer 的 ICustomFilters 字段一一对应 */
+  customFilters?: CustomFiltersModel;
+}
+export interface CustomFiltersModel {
+  /** true = 各条件之间是 and；缺省 = or（OOXML 未写 and 属性时也是 or） */
+  and?: boolean;
+  customFilters: { operator?: string; val: string | number }[];
+}
 
 /** A1 列号 → 字母（0 → A，25 → Z，26 → AA） */
 export function colName(c: number): string {
@@ -28,24 +38,39 @@ export function refA1(r1: number, c1: number, r2: number, c2: number): string {
   return `${colName(c1)}${r1 + 1}:${colName(c2)}${r2 + 1}`;
 }
 
+/** 引擎支持的自定义条件运算符（与 OOXML 同名；between 在 OOXML 里是两个带 and 的条件，不是一个 operator） */
+const CUSTOM_OPERATORS = new Set(["equal", "notEqual", "greaterThan", "greaterThanOrEqual", "lessThan", "lessThanOrEqual"]);
+
 /** 引擎里某一列的条件 → OOXML filterColumn；没有条件返回 null */
 export function toFilterColumn(colId: number, criteria: any): FilterColumnModel | null {
   if (!criteria) return null;
   const f = criteria.filters ?? criteria;
   const values = Array.isArray(f?.filters) ? f.filters.map(String) : [];
   const blank = !!f?.blank;
-  if (!values.length && !blank) return null;
-  const out: FilterColumnModel = { colId };
-  out.filters = {};
-  if (values.length) out.filters.filter = values;
-  if (blank) out.filters.blank = true;
-  return out;
+  // 引擎优先用值筛选（FilterColumn._filterBy 的判断顺序），和这里保持一致
+  if (values.length || blank) {
+    const out: FilterColumnModel = { colId, filters: {} };
+    if (values.length) out.filters!.filter = values;
+    if (blank) out.filters!.blank = true;
+    return out;
+  }
+  const cf = criteria.customFilters;
+  const list = Array.isArray(cf?.customFilters)
+    ? cf.customFilters
+        .filter((c: any) => c && c.val !== undefined && c.val !== null)
+        .slice(0, 2)
+        // 只写 OOXML 认识的运算符；引擎里其他写法（如 textMatch）缺省按 equal 处理，不能把未知值写进 XML
+        .map((c: any) => ({ ...(c.operator && CUSTOM_OPERATORS.has(String(c.operator)) ? { operator: String(c.operator) } : {}), val: typeof c.val === "number" ? c.val : String(c.val) }))
+    : [];
+  if (!list.length) return null;
+  return { colId, customFilters: { ...(cf.and ? { and: true } : {}), customFilters: list } };
 }
 
 /**
  * 把引擎里一张表的筛选变成 OOXML autoFilter。
  * filter：Univer FilterUnit（getRange / getColumnFilterCriteria）；rangeBounds：筛选范围的 {r1,c1,r2,c2}。
- * 没有筛选或没有条件返回 null。
+ * 没有筛选返回 null；只有筛选按钮、没有条件时也返回带 ref 的模型（否则导入时的旧条件谁都不覆盖）。
+ * colorFilters（按颜色筛选）在 OOXML 里没有对应写法，这里不序列化，重新打开后会退化成无条件筛选。
  */
 export function serializeFilter(
   filter: any,
@@ -63,21 +88,34 @@ export function serializeFilter(
     const fc = toFilterColumn(i, crit);
     if (fc) { fc.colId = i - c1; cols.push(fc); }   // OOXML 的 filterColumn.colId 是相对筛选范围左边界的偏移
   }
-  if (!cols.length) return null;   // 只有筛选按钮、没有条件：不必写（Excel 打开就是带按钮无条件的普通筛选）
   const hidden = [...new Set(filteredOutRows.map(Number).filter((r) => Number.isInteger(r) && r >= 0))].sort((a, b) => a - b);
-  return hidden.length ? { ref: refA1(r1, c1, r2, c2), filterColumn: cols, hiddenRows: hidden } : { ref: refA1(r1, c1, r2, c2), filterColumn: cols };
+  const model: AutoFilterModel = { ref: refA1(r1, c1, r2, c2) };
+  if (cols.length) model.filterColumn = cols;
+  if (hidden.length) model.hiddenRows = hidden;
+  return model;
 }
 
 /** OOXML autoFilter → 引擎的逐列条件 [{colId, criteria}]（给 setColumnFilterCriteria 用） */
-export function deserializeFilter(af: any): { colId: number; criteria: { colId: number; filters: { filters: string[]; blank: boolean } } }[] {
+export function deserializeFilter(af: any): { colId: number; criteria: any }[] {
   const out: { colId: number; criteria: any }[] = [];
   const cols: any[] = Array.isArray(af?.filterColumn) ? af.filterColumn : [];
   for (const fc of cols) {
     if (!fc || fc.colId == null) continue;
     const values = Array.isArray(fc?.filters?.filter) ? fc.filters.filter.map(String) : [];
     const blank = !!fc?.filters?.blank;
-    if (!values.length && !blank) continue;
-    out.push({ colId: Number(fc.colId), criteria: { colId: Number(fc.colId), filters: { filters: values, blank } } });
+    if (values.length || blank) {
+      out.push({ colId: Number(fc.colId), criteria: { colId: Number(fc.colId), filters: { filters: values, blank } } });
+      continue;
+    }
+    const list = Array.isArray(fc?.customFilters?.customFilters)
+      ? fc.customFilters.customFilters.filter((c: any) => c && c.val !== undefined && c.val !== null).slice(0, 2)
+      : [];
+    if (!list.length) continue;
+    out.push({
+      colId: Number(fc.colId),
+      // ICustomFilters.and 用 BooleanNumber 1 表示 and；缺省为 or
+      criteria: { colId: Number(fc.colId), customFilters: { ...(fc.customFilters.and ? { and: 1 } : {}), customFilters: list } },
+    });
   }
   return out;
 }
@@ -85,7 +123,9 @@ export function deserializeFilter(af: any): { colId: number; criteria: { colId: 
 /**
  * 保存前调用：把引擎里每张表的筛选写进快照（sheet.autoFilter，OOXML 形状）。
  * api：Univer 的 FacadeAPI；snap：wb.save() 的结果（会被原地修改）。
- * 已有 sd.autoFilter（从 xlsx 读进来的）但引擎里现在没有筛选 → 保留原值，不覆盖。
+ * 引擎里没有筛选 → 清掉 sd.autoFilter（否则用户删掉的筛选条件会在保存后又被写回 xlsx）。
+ * 引擎里有筛选 → 用引擎状态覆盖；只有筛选按钮没有条件时也写 ref。
+ * 读不到筛选状态（facade 不支持）时保守不动。
  */
 export function captureSheetFilters(api: any, snap: any): number {
   if (!api || !snap) return 0;
@@ -98,8 +138,17 @@ export function captureSheetFilters(api: any, snap: any): number {
   try {
     const live = wb.getSheets?.() ?? [];
     for (const sh of live) {
+      const sd = byId.get(String(sh.getSheetId?.() ?? ""));
+      if (!sd) continue;
       let filter: any = null;
-      try { filter = sh.getFilter?.() ?? null; } catch { filter = null; }
+      let readable = typeof sh.getFilter === "function";
+      if (readable) { try { filter = sh.getFilter() ?? null; } catch { readable = false; } }
+      if (readable && !filter) {
+        // 引擎里没有筛选：把导入时留下 / 上次保存留下的条件清掉
+        if (sd.autoFilter !== undefined) { delete sd.autoFilter; n++; }
+        if (sd.__autoFilterRaw !== undefined) delete sd.__autoFilterRaw;
+        continue;
+      }
       if (!filter) continue;
       // 范围：FilterUnit.getRange() 返回带循环引用的对象，用 getRange().getA1Notation() 取
       let bounds: any = null;
@@ -114,9 +163,8 @@ export function captureSheetFilters(api: any, snap: any): number {
       try { filteredOut = filter.getFilteredOutRows?.() ?? []; } catch { filteredOut = []; }
       const af = serializeFilter(filter, bounds, filteredOut);
       if (!af) continue;
-      const sid = String(sh.getSheetId?.() ?? "");
-      const sd = byId.get(sid);
-      if (sd) { sd.autoFilter = af; n++; }
+      sd.autoFilter = af; n++;
+      if (sd.__autoFilterRaw !== undefined) delete sd.__autoFilterRaw;
     }
   } catch { /* 引擎未就绪时静默 */ }
   return n;
@@ -152,7 +200,8 @@ export function restoreSheetFilters(api: any, snap: any): number {
         const abs = colId + c1;
         try { filter.setColumnFilterCriteria?.(abs, { ...criteria, colId: abs }); } catch { /* 单列失败不影响其他列 */ }
       }
-      if (cols.length) n++;
+      // 只有筛选按钮、没有条件时也要建出筛选（ref 要能在 Excel 里看到下拉箭头）
+      n++;
     } catch { /* 还原失败不影响打开 */ }
   }
   return n;
@@ -183,14 +232,26 @@ export function parseAutoFilterXml(sheetXml: string): AutoFilterModel | null {
     if (!Number.isInteger(colId)) continue;
     const body = fc[2];
     const fm = body.match(/<filters\b([^>]*)>([\s\S]*?)<\/filters>/) ?? body.match(/<filters\b([^>]*)\/>/);
-    const entry: FilterColumnModel = { colId, filters: {} };
+    const entry: FilterColumnModel = { colId };
     if (fm) {
+      entry.filters = {};
       const blank = /\bblank="1"/.test(fm[1] ?? "");
       const vals = [...(fm[2] ?? "").matchAll(/<filter\b[^>]*\bval="([^"]*)"/g)].map((x) => decodeXml(x[1]));
-      if (vals.length) entry.filters!.filter = vals;
-      if (blank) entry.filters!.blank = true;
+      if (vals.length) entry.filters.filter = vals;
+      if (blank) entry.filters.blank = true;
     }
-    if (entry.filters?.filter?.length || entry.filters?.blank) filterColumn.push(entry);
+    const cm = body.match(/<customFilters\b([^>]*)>([\s\S]*?)<\/customFilters>/);
+    if (cm) {
+      const list = [...cm[2].matchAll(/<customFilter\b([^>]*?)(\/>|>[\s\S]*?<\/customFilter>)/g)].map((x) => {
+        const operator = (x[1].match(/\boperator="([^"]+)"/) || [])[1];
+        const val = (x[1].match(/\bval="([^"]*)"/) || [])[1];
+        if (val === undefined) return null;
+        const op = operator && CUSTOM_OPERATORS.has(operator) ? { operator } : {};
+        return { ...op, val: decodeXml(val) };
+      }).filter(Boolean).slice(0, 2) as { operator?: string; val: string }[];
+      if (list.length) entry.customFilters = { ...(/\band="(1|true)"/.test(cm[1] ?? "") ? { and: true } : {}), customFilters: list };
+    }
+    if (entry.filters?.filter?.length || entry.filters?.blank || entry.customFilters) filterColumn.push(entry);
   }
   const model: AutoFilterModel = { ref };
   if (filterColumn.length) {

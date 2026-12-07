@@ -60,7 +60,7 @@ export function normalizeColor(value: any): string | null {
 
 export function requireColor(value: any, label: string): string {
   const c = normalizeColor(value);
-  if (!c) throw new Error(`${label === "bg" ? "背景色" : "字体颜色"}「${String(value ?? "")}」无法识别：请用 #RRGGBB、#RGB、#AARRGGBB 或常见颜色名（红/蓝/浅蓝/绿/黄/橙/灰/黑/白 等）`);
+  if (!c) throw new Error(tf("err.colorUnknown", { kind: label === "bg" ? t("err.kindBg") : t("err.kindFont"), value: String(value ?? "") }));
   return c;
 }
 
@@ -240,13 +240,13 @@ export function snapshotHasContent(snap: any): boolean {
 
 export const FONT_OPTIONS = ["Arial", "PingFang SC", "微软雅黑", "宋体", "黑体", "Helvetica", "Times New Roman", "Georgia", "Courier New"];
 export const SIZE_OPTIONS = [9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28, 32, 36];
-export const NUMFMT_OPTIONS: { label: string; pattern: string }[] = [
-  { label: "常规", pattern: "" },
-  { label: "数值", pattern: "0.00" },
-  { label: "千分位", pattern: "#,##0.00" },
-  { label: "百分比", pattern: "0.00%" },
-  { label: "日期", pattern: "yyyy-mm-dd" },
-  { label: "货币", pattern: "¥#,##0.00" },
+export const NUMFMT_OPTIONS: { readonly label: string; pattern: string }[] = [
+  { get label() { return t("numfmt.general"); }, pattern: "" },
+  { get label() { return t("numfmt.number"); }, pattern: "0.00" },
+  { get label() { return t("numfmt.thousands"); }, pattern: "#,##0.00" },
+  { get label() { return t("numfmt.percent"); }, pattern: "0.00%" },
+  { get label() { return t("numfmt.date"); }, pattern: "yyyy-mm-dd" },
+  { get label() { return t("numfmt.currency"); }, pattern: "¥#,##0.00" },
 ];
 
 /* 可自定义显示的功能项（按用途分组，在设置弹窗里勾选）。

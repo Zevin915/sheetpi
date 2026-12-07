@@ -116,7 +116,7 @@ export async function nextSearchWith(ctx: SearchFeatureCtx, ) {
 }
 
 export async function jumpToHitWith(ctx: SearchFeatureCtx, hit: SearchHit) {
-  const { activeKeyRef, docsRef, groupsRef, searchRestoreRef, setGroupVersion, setSearchActive, setShowSearch, setStatus, showToast, switchDoc } = ctx;
+  const { activeKeyRef, docsRef, setSearchActive, setShowSearch, setStatus, showToast, switchDoc } = ctx;
 
     setShowSearch(false);
     // 刷新后空白工作簿的 key 可能变化，按名称兜底解析
@@ -130,62 +130,25 @@ export async function jumpToHitWith(ctx: SearchFeatureCtx, hit: SearchHit) {
       const wb = (getAPI() as any).getActiveWorkbook();
       const sh = wb?.getSheetBySheetId?.(hit.sheetId);
       if (!sh) { showToast(t("search.targetSheetMissing")); return; }
-      const restore = (searchRestoreRef.current[targetKey] ??= { groups: {}, sheets: {} });
-      // 目标工作表/行列被隐藏时先临时显示，否则定位过去也看不到
+      // 只选中并滚动，不改任何可见性：取消隐藏/显示行都是进撤销栈的命令，
+      // 跳转会因此覆盖用户上一次编辑的撤销记录
       if (Number(sh.getHiddenState?.() ?? 0) > 0) {
-        if (!(hit.sheetId in restore.sheets)) restore.sheets[hit.sheetId] = Number(sh.getHiddenState?.() ?? 1);
-        await (getAPI() as any).executeCommand("sheet.mutation.set-worksheet-hidden", { unitId: wb.getId(), subUnitId: hit.sheetId, hidden: 0 });
+        showToast(t("search.targetSheetHidden"));
+        return;
       }
       await wb.setActiveSheet(sh);
       await new Promise((r) => setTimeout(r, 120));
-      // 目标在折叠分组里：先展开该分组（同时显示其中的行列）
-      const docGroups = groupsRef.current[targetKey] ?? [];
-      let groupsChanged = false;
-      for (const g of docGroups) {
-        const inside = g.kind === "row"
-          ? hit.row >= g.start && hit.row < g.start + g.count
-          : hit.col >= g.start && hit.col < g.start + g.count;
-        if (!inside || !g.collapsed) continue;
-        if (!(g.id in restore.groups)) restore.groups[g.id] = true;
-        g.collapsed = false;
-        groupsChanged = true;
-        try {
-          if (g.kind === "row") sh.showRows?.(g.start, g.count);
-          else sh.showColumns?.(g.start, g.count);
-        } catch { /* ignore */ }
-      }
-      if (groupsChanged) {
-        groupsRef.current[targetKey] = [...docGroups];
-        setGroupVersion((v) => v + 1);
-      }
-      try { sh.showRows?.(hit.row, 1); } catch { /* ignore */ }
-      try { sh.showColumns?.(hit.col, 1); } catch { /* ignore */ }
-      // 上下文行/列如果也被隐藏，一并展开，否则滚动不过去
-      try {
-        const ctxRow = Math.max(0, hit.row - 3);
-        if (ctxRow < hit.row) sh.showRows?.(ctxRow, hit.row - ctxRow);
-        const ctxCol = Math.max(0, hit.col - 2);
-        if (ctxCol < hit.col) sh.showColumns?.(ctxCol, hit.col - ctxCol);
-      } catch { /* ignore */ }
       const rng = sh.getRange(hit.row, hit.col);
       sh.setActiveRange(rng);
-      // 等选区自身的自动滚动完成后，再留出上方 3 行、左侧 2 列的上下文
-      await new Promise((r) => setTimeout(r, 180));
+      await new Promise((r) => setTimeout(r, 150));
       try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      await new Promise((r) => setTimeout(r, 160));
-      try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      // 展开隐藏行后 Univer 可能再次自动滚动到选区，延迟补一次上下文滚动
-      window.setTimeout(() => {
-        try { sh.scrollToCell?.(Math.max(0, hit.row - 3), Math.max(0, hit.col - 2), 0); } catch { /* ignore */ }
-      }, 650);
       setSearchActive(true);
       setStatus(tf("search.located", { sheet: sh.getSheetName(), cell: `${colLetter(hit.col)}${hit.row + 1}` }));
     } catch { showToast(t("search.jumpFailed")); }
   }
 
-  /** 替换后的轻量定位：不展开隐藏行列/分组（完整的 jumpToHit 会调 showRows 等命令，
-   *  即使无所改动也会在撤销栈顶压入无关条目，破坏「替换后 ⌘Z 一次恢复」）。
-   *  目标真被隐藏时提示手动取消隐藏。 */
+  /** 替换后的轻量定位：与 jumpToHit 一样只选中并滚动，不展开隐藏行列/分组（避免在撤销栈顶压入
+   *  无关条目，破坏「替换后 ⌘Z 一次恢复」）。目标工作表被隐藏时提示手动取消隐藏。 */
 export async function jumpToHitLightWith(ctx: SearchFeatureCtx, hit: SearchHit) {
   const { activeKeyRef, docsRef, setSearchActive, setShowSearch, setStatus, showToast, switchDoc } = ctx;
 

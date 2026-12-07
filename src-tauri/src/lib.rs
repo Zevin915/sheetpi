@@ -144,6 +144,34 @@ fn sheetpi_take_open_paths(queue: State<'_, OpenQueue>) -> Vec<String> {
     queue.take()
 }
 
+/// 打开外部链接：桌面壳会把 target=_blank 的新窗口静默吞掉，前端改为调用这里交给系统浏览器。
+/// 只接受 http / https。
+#[tauri::command]
+fn sheetpi_open_external(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("unsupported url scheme: {}", parsed.scheme()));
+    }
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("cmd").args(["/C", "start", "", url.as_str()]).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
+    spawned.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 第二个实例传来的参数里只挑表格文件（argv[0] 是可执行文件本身，由调用方跳过）
+fn sheet_file_paths_from_args<'a>(args: impl IntoIterator<Item = &'a str>, exists: impl Fn(&str) -> bool) -> Vec<String> {
+    file_paths_from_args(args, exists)
+        .into_iter()
+        .filter(|p| {
+            let lower = p.to_lowercase();
+            lower.ends_with(".xlsx") || lower.ends_with(".csv")
+        })
+        .collect()
+}
+
 /// 测试脚本上报一条结果。只有带 `test-hooks` feature 的测试包会处理，正式包里什么都不做
 #[tauri::command]
 fn sheetpi_test_event(payload: String) {
@@ -156,6 +184,12 @@ fn sheetpi_test_event(payload: String) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        // 单实例插件要最先注册（官方要求），否则第二个进程可能在它初始化前就跑起来
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // 已有实例在跑：第二个进程把启动参数交过来，把其中的表格文件排进队列并通知前端
+            let paths = sheet_file_paths_from_args(argv.iter().skip(1).map(String::as_str), |a| Path::new(a).is_file());
+            enqueue_open_paths(app, paths);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(native::NativeCache::default())
@@ -174,6 +208,7 @@ pub fn run() {
             sheetpi_close_guard,
             sheetpi_confirm_close,
             sheetpi_take_open_paths,
+            sheetpi_open_external,
             sheetpi_test_event
         ])
         .setup(|app| {
