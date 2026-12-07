@@ -3,6 +3,7 @@
 import { getAPI } from "./univer";
 import { shiftFormula } from "./formula";
 import { t, tf, getLang } from "./i18n";
+import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
 
 export interface SortResult { sorted: boolean; rows: number; skippedHeader: boolean; message?: string; }
 
@@ -68,23 +69,6 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   if (height < 2 || width < 1) {
     return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.tooFewRows") };
   }
-
-  // 筛选生效时整行搬移会把筛选范围和隐藏行错位（排序后筛选被清掉、行还藏着），直接拒绝
-  try {
-    if ((sheet as any).getFilter?.()) {
-      return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.filterActive") };
-    }
-  } catch { /* 读不到筛选状态时不拦截 */ }
-  try {
-    const raw: any = (sheet as any).getSheet?.();
-    for (let r = r0; r < r0 + height; r++) {
-      // getRowVisible 同时覆盖手动隐藏和筛选隐藏；退化用行数据里的 hd
-      const visible = typeof raw?.getRowVisible === "function" ? raw.getRowVisible(r) : raw?.getRowManager?.().getRow(r)?.hd !== 1;
-      if (visible === false) {
-        return { sorted: false, rows: 0, skippedHeader: false, message: t("sort.hiddenRows") };
-      }
-    }
-  } catch { /* 读不到隐藏状态时不拦截 */ }
 
   // 合并检查必须在选区扩展之后：单格/单列选区扩展后可能覆盖合并区
   try {
@@ -158,6 +142,20 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
   const sheets: any[] = Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets ?? {});
   const sd: any = sheets.find((s) => s.id === sheet.getSheetId()) ?? sheets[0];
   if (!sd) return { sorted: false, rows: 0, skippedHeader: first === 1, message: t("sort.sheetSnapshotMissing") };
+
+  // 筛选生效时也要排序：把引擎里的筛选（范围 / 条件 / 被筛掉的行）先写进快照，重建后按快照恢复
+  captureSheetFilters(api, snap);
+  // 被筛选隐藏的行会随排序搬走：清掉排序范围内的筛选隐藏标记，重建后由恢复的筛选按新数据重新决定可见性
+  const af: any = sd.autoFilter;
+  const filterHidden = new Set<number>(Array.isArray(af?.hiddenRows) ? af.hiddenRows.map(Number) : []);
+  if (filterHidden.size) {
+    for (let r = r0; r < r0 + height; r++) {
+      if (!filterHidden.has(r)) continue;
+      const rd = sd.rowData?.[r];
+      if (rd && typeof rd === "object" && rd.hd) delete rd.hd;
+    }
+  }
+
   const cellData: any = sd.cellData ?? (sd.cellData = {});
 
   const cellAt = (r: number, c: number) => cellData?.[r]?.[c] ?? null;
@@ -221,6 +219,9 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
       sh2.setActiveRange(sh2.getRange(r0, c0, height, width));
     }
   } catch { /* 选区恢复失败不影响数据 */ }
+
+  // 重建后按快照恢复筛选：需要工作表已激活，故放在 setActiveSheet 之后
+  restoreSheetFilters(api, snap);
 
   return { sorted: true, rows: body.length, skippedHeader: first === 1 };
 }
