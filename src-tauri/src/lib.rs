@@ -418,6 +418,52 @@ mod tests {
     }
 
     #[test]
+    fn capability_scope_covers_every_path_atomic_save_writes() {
+        use glob::{MatchOptions, Pattern};
+
+        let raw = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/capabilities/default.json"
+        ))
+        .unwrap();
+        let cap: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut patterns = Vec::new();
+        for permission in cap["permissions"].as_array().unwrap() {
+            if permission["identifier"] != "fs:scope" {
+                continue;
+            }
+            for allow in permission["allow"].as_array().unwrap() {
+                let path = allow.as_str().or_else(|| allow["path"].as_str()).unwrap();
+                patterns.push(Pattern::new(path).unwrap());
+            }
+        }
+        // 与 tauri::fs::Scope 相同的匹配参数
+        let options = MatchOptions {
+            require_literal_separator: true,
+            require_literal_leading_dot: true,
+            case_sensitive: true,
+        };
+        let allowed = |path: &str| {
+            patterns
+                .iter()
+                .any(|p| p.matches_path_with(std::path::Path::new(path), options))
+        };
+
+        // writeFileRef / exportCsvFile 的真实写入路径：目标文件 + 同目录临时文件
+        for path in [
+            "/Users/hz/Desktop/预算 表.xlsx",
+            "/Users/hz/Desktop/预算 表.xlsx.sheetpi.tmp",
+            "/private/tmp/out.csv",
+            "/private/tmp/out.csv.sheetpi.tmp",
+            "/Users/hz/Library/Mobile Documents/com~apple~CloudDocs/季度/Book.XLSX.sheetpi.tmp",
+        ] {
+            assert!(allowed(path), "保存路径被作用域挡住：{path}");
+        }
+        // 作用域只该覆盖表格文件，不能顺带放开任意文件
+        assert!(!allowed("/Users/hz/Desktop/notes.txt"));
+    }
+
+    #[test]
     fn re_registering_during_handling_keeps_the_pending_intent() {
         // 前端处理事件时可能又会调 sheetpi_close_guard(true)：不能把“退出”意图冲成“关窗口”
         let g = CloseGuard::default();

@@ -18,8 +18,7 @@
       "allow": [
         { "path": "**/*.[xX][lL][sS][xX]" },
         { "path": "**/*.[cC][sS][vV]" },
-        { "path": "**/*.[xX][lL][sS][xX].[sS][hH][eE][eE][tT][xX].[tT][mM][pP]" },
-        { "path": "**/*.[cC][sS][vV].[sS][hH][eE][eE][tT][xX].[tT][mM][pP]" }
+        { "path": "**/*.sheetpi.tmp" }
       ]
     }
   ]
