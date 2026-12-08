@@ -2373,12 +2373,31 @@ export default function App() {
       try {
         const r = activeRange();
         const ir = r?.getRange?.();
-        const area = ir ? (ir.endRow - ir.startRow + 1) * (ir.endColumn - ir.startColumn + 1) : 1;
-        if (area > 5000) { setSumInfo(null); return; } // 大选区不轮询求和，避免每 800ms 全量遍历
+        let area = ir ? (ir.endRow - ir.startRow + 1) * (ir.endColumn - ir.startColumn + 1) : 1;
+        // 整列/整行选区包含上百万空行：只扫已用区域与选区的交集，否则 P:P 这种选区会被当成超大选区而不显示求和
+        let src = r;
+        let used: any = null;
+        try {
+          const sh = (getAPI() as any)?.getActiveWorkbook?.()?.getActiveSheet?.();
+          used = sh?.getDataRange?.()?.getRange?.() ?? null;
+          if (ir && used) {
+            const r1 = Math.max(Number(ir.startRow), Number(used.startRow));
+            const r2 = Math.min(Number(ir.endRow), Number(used.endRow));
+            const c1 = Math.max(Number(ir.startColumn), Number(used.startColumn));
+            const c2 = Math.min(Number(ir.endColumn), Number(used.endColumn));
+            if (r2 < r1 || c2 < c1) { setSumInfo(null); return; }
+            const clipped = (r2 - r1 + 1) * (c2 - c1 + 1);
+            if (clipped !== area) {
+              area = clipped;
+              src = sh.getRange(r1, c1, r2 - r1 + 1, c2 - c1 + 1);
+            }
+          }
+        } catch { /* 拿不到已用区域就按原选区算 */ }
+        if (area > 50000) { setSumInfo(null); return; } // 大选区不自己遍历；FooterSum 会读 Univer 原生求和并补上单位
         // 公式格用 getValues 拿不到结果，改用显示值（与界面/Excel 一致）
         let vals: any = [];
-        try { vals = r?.getDisplayValues?.() ?? []; } catch { vals = []; }
-        if (!Array.isArray(vals) || !vals.length) { vals = r?.getValues?.() ?? []; }
+        try { vals = src?.getDisplayValues?.() ?? []; } catch { vals = []; }
+        if (!Array.isArray(vals) || !vals.length) { vals = src?.getValues?.() ?? []; }
         let sum = 0, count = 0;
         for (const row of vals) for (const cell of row) {
           const v = cell && typeof cell === "object" ? (cell.v ?? cell.text ?? cell) : cell;

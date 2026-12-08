@@ -7,6 +7,8 @@ import { createPortal } from "react-dom";
 export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: number } | null; onAutoSum?: () => void }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [hostKind, setHostKind] = useState<"stat" | "zoom">("stat");
+  const [nativeInfo, setNativeInfo] = useState<{ sum: number; count: number } | null>(null);
+  const shown = info ?? nativeInfo;
   useEffect(() => {
     let timer: number | undefined;
     const locate = () => {
@@ -33,9 +35,30 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
     return () => { window.clearTimeout(timer); window.clearInterval(keep); };
   }, [host]);
 
+  // 自己的计算超过上限（大选区）时不再整块遍历：Univer 原生 footer 已经算好求和，只把数字读出来套单位
+  useEffect(() => {
+    if (info) { setNativeInfo(null); return; }
+    const read = () => {
+      try {
+        const footer = document.querySelector('.univer-container footer');
+        const spans = [...(footer?.querySelectorAll('span') ?? [])];
+        const sum = [...spans].reverse().find((sp) =>
+          sp.children.length === 0 && /^(求和|Sum)[:：]/.test(sp.textContent.trim()));
+        if (!sum) { setNativeInfo(null); return; }
+        const raw = String(sum.textContent).replace(/^[^:：]*[:：]/, '').trim();
+        const pct = /%\s*$/.test(raw);
+        const n = Number(raw.replace(/[,\s¥￥$€£]/g, '').replace(/%$/, '')) / (pct ? 100 : 1);
+        setNativeInfo(Number.isFinite(n) ? (prev) => (prev && prev.sum === n ? prev : { sum: n, count: 0 }) : null);
+      } catch { setNativeInfo(null); }
+    };
+    read();
+    const t = window.setInterval(read, 800);
+    return () => window.clearInterval(t);
+  }, [info]);
+
   // 原生统计区存在时只隐藏它自己的“求和: xxx”，保留计数/平均等其他原生统计
   useEffect(() => {
-    if (!host || !info || hostKind !== "stat") return;
+    if (!host || !shown || hostKind !== "stat") return;
     const hide = () => {
       // Univer 会重建 footer 内的 span；不能只查缓存的 host，要查当前 footer
       const footer = document.querySelector('.univer-container footer');
@@ -58,16 +81,19 @@ export function FooterSum({ info, onAutoSum }: { info: { sum: number; count: num
         sp.removeAttribute('data-sheetpi-sum');
       });
     };
-  }, [host, info, hostKind]);
+  }, [host, shown, hostKind]);
 
-  if (!info) return null;
+  if (!shown) return null;
   // 单位与倍数同源（中文 元/万/亿，英文 K/M/B）；见 money.ts
-  const unit = pickUnit(info.sum);
-  const scaled = info.sum / unit.div;
+  const unit = pickUnit(shown.sum);
+  const scaled = shown.sum / unit.div;
   const text = `${scaled.toLocaleString(getLang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${unit.suffix ? ` ${unit.suffix}` : ""}`;
+  const title = info && info.count > 0
+    ? tf("footer.selectedSum", { n: info.count, total: info.sum.toLocaleString(getLang(), { maximumFractionDigits: 2 }) })
+    : undefined;
   const pill = (
     <>
-      <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={tf("footer.selectedSum", { n: info.count, total: info.sum.toLocaleString(getLang(), { maximumFractionDigits: 2 }) })}>
+      <div className={"footer-sum" + (hostKind === "zoom" ? " in-zoom" : "")} title={title}>
         Σ {text}
       </div>
       {onAutoSum && (

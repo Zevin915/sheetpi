@@ -3,7 +3,7 @@ import { normalizeNumberFormat, expandBorder, BORDER_TYPE, borderStyleNum } from
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
 import { executeCommand, resolveColumnIndex, resolveTarget, targetA1, type CommandCtx } from "../commands";
-import { getMeta, invalidateMeta, resolveSheet } from "../meta";
+import { getMeta, invalidateMeta, resolveSheet, META_MAX_COLS } from "../meta";
 import {
   parseColSpan, parseRowSpan, parseA1Range, inferResizeTarget,
   validateSheetName, requireColor, expandWholeRange, formulaRefHasFormat,
@@ -568,14 +568,12 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           else seen0.set(key, i);
         });
         // 多个重复行合并成一个撤销步：否则删 2 行要按 2 次 ⌘Z，中途还是半删状态
-        // （上千行时不合并：合并本身要让撤销栈反复搬数组，反而拖慢删除）
         const delRows = () => {
           for (const i of dupRows.sort((a, b) => b - a)) sh0.deleteRows?.(ir0.startRow + i, 1);
         };
-        if (dupRows.length <= 1000) runUndoGrouped(delRows);
-        else delRows();
+        if (dupRows.length) runUndoGrouped(delRows);
         mark(); invalidateMeta();
-        return { removed: dupRows.length, rows: vals0.length, undoable: dupRows.length > 0 && dupRows.length <= 1000 };
+        return { removed: dupRows.length, rows: vals0.length, undoable: dupRows.length > 0 };
       }
       const res = runUndoGrouped(markDuplicates);
       if (!res) throw new Error(ti("tr.dedupNeedsRange"));
@@ -1180,13 +1178,25 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       ? (resolveSheet(meta, wanted).value ?? null)
       : (meta?.sheets.find((x) => x.id === meta?.activeSheetId) ?? null);
     if (!sm) throw new Error(wanted ? tf("tr.sheetNotFoundWanted", { name: wanted }) : ti("tr.noActiveSheet"));
+    const allCols = sm.primary?.columns ?? [];
+    const offset = Number.isFinite(Number(args.columnOffset))
+      ? Math.max(0, Math.min(allCols.length, Math.floor(Number(args.columnOffset))))
+      : 0;
+    const limit = Number.isFinite(Number(args.columnLimit))
+      ? Math.max(1, Math.min(META_MAX_COLS, Math.floor(Number(args.columnLimit))))
+      : 100;
+    const page = allCols.slice(offset, offset + limit);
     return {
       sheet: sm.name,
       rows: sm.rows,
       cols: sm.cols,
       range: sm.primary?.range ?? null,
       headerRow: sm.primary?.headerRow ?? null,
-      columns: (sm.primary?.columns ?? []).slice(0, 200).map((c) => ({ letter: c.letter, name: c.name, type: c.type, samples: c.samples.slice(0, 2) })),
+      totalColumns: allCols.length,
+      columnOffset: offset,
+      columnLimit: limit,
+      hasMoreColumns: offset + page.length < allCols.length,
+      columns: page.map((c) => ({ letter: c.letter, name: c.name, type: c.type, samples: c.samples.slice(0, 2) })),
     };
   }
   if (name === "select_range") {

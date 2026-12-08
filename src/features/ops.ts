@@ -714,10 +714,28 @@ export function refreshFmtWith(ctx: OpsCtx, ) {
         try {
           if (ir) {
             setAddr(`${colLetter(ir.startColumn)}${ir.startRow + 1}`);
+            // 只对左上角活动单元格建单格 Facade Range：样式/对齐 O(1) 读取，不遍历整块选区
+            const sh = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
+            const cell = sh?.getRange?.(ir.startRow, ir.startColumn);
             if (!formulaFocus) {
-              const sh = (getAPI() as any).getActiveWorkbook?.()?.getActiveSheet?.();
-              const cell = sh?.getRange?.(ir.startRow, ir.startColumn);
               setFormulaText(cell?.getFormula?.() || String(cell?.getDisplayValue?.() ?? ""));
+            }
+            // 格式栏跟随活动单元格的样式，避免显示上一个单元格的旧状态
+            const st = cell?.getCellStyle?.();
+            if (st) {
+              setFmt((prev) => ({
+                ...prev,
+                bold: !!st.bold,
+                italic: !!st.italic,
+                underline: !!st.underline,
+                fontFamily: st.fontFamily || prev.fontFamily,
+                fontSize: st.fontSize || prev.fontSize,
+                color: st.color?.rgb ? "#" + st.color.rgb.replace(/^#/, "").slice(-6) : prev.color,
+                bg: st.background?.rgb ? "#" + st.background.rgb.replace(/^#/, "").slice(-6) : prev.bg,
+                hAlign: cell?.getHorizontalAlignment?.() ?? prev.hAlign,
+                vAlign: cell?.getVerticalAlignment?.() ?? prev.vAlign,
+                wrap: st.wrap === true || st.wrap === 3 || st.wrapStrategy === "wrap",
+              }));
             }
           }
         } catch { /* ignore */ }

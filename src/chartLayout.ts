@@ -73,7 +73,7 @@ export function intersects(a: SheetRect, b: SheetRect): boolean {
 }
 
 /** 第一个“上边缘 / 左边缘不小于 offset 像素”的行 / 列（最多看到 limit，防止死循环） */
-export function indexAt(kind: "row" | "col", offset: number, sizeOf: SizeOf, limit = 5000): number {
+export function indexAt(kind: "row" | "col", offset: number, sizeOf: SizeOf, limit = kind === "row" ? 1_048_576 : 16_384): number {
   const head = kind === "row" ? HEADER_H : HEADER_W;
   let i = 0, acc = head;
   while (acc < offset && i < limit) { acc += sizeOf(kind, i); i++; }

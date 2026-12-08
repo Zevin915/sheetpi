@@ -29,8 +29,16 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     type: "function",
     function: {
       name: "describe_sheet",
-      description: "返回指定工作表的字段（列名/字母/类型/样本）、表头行和已用范围。",
-      parameters: { type: "object", properties: { sheet: { type: "string", description: "工作表名，省略=活动表" } }, required: [] },
+      description: "返回指定工作表的字段（列名/字母/类型/样本）、表头行和已用范围。宽表默认只返回前 100 列，可用 columnOffset/columnLimit 分页读取后面的列。",
+      parameters: {
+        type: "object",
+        properties: {
+          sheet: { type: "string", description: "工作表名，省略=活动表" },
+          columnOffset: { type: "integer", description: "从第几列开始返回（0 起），默认 0；宽表看后面的列时使用" },
+          columnLimit: { type: "integer", description: "本次最多返回多少列，默认 100，最大 1000" },
+        },
+        required: [],
+      },
     },
   },
   {

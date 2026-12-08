@@ -69,6 +69,9 @@ export interface WorkbookMeta {
   builtAt: number;
 }
 
+/** 列元数据统一上限：探测、AI 列列表、近音纠错共用；超出部分靠 RegionMeta.truncated 标记 */
+export const META_MAX_COLS = 1000;
+
 /** 区域来源登记（生成表时由生成逻辑写入，比事后扫描准） */
 const sourceRegistry = new Map<string, RegionSource>();
 
@@ -198,7 +201,7 @@ export function resolveColumn(sheet: SheetMeta | null, query: string): ResolveRe
   if (fuzzy.length === 1) return { value: fuzzy[0], candidates: fuzzy, confidence: 0.6 };
   if (fuzzy.length > 1) return { value: null, candidates: fuzzy, confidence: 0.4 };
   // 近音（2026-12-03 V2）：语音识别把“账龄段”写成“藏林段 / 降临段”——字不对但读音对。用表头当词典按拼音比
-  if (cols.length <= 200) {
+  if (cols.length <= META_MAX_COLS) {
     const homo = matchByPinyin(q, cols.map((c) => String(c.name ?? "")).filter(Boolean));
     if (homo.length === 1) {
       const hit = cols.find((c) => c.name === homo[0].name) ?? null;
@@ -265,7 +268,7 @@ export function describeSheet(sheet: SheetMeta): Record<string, any> {
 
 /* ------------------------------ 内部实现 ------------------------------ */
 
-const MAX_COLS = 200;
+const MAX_COLS = META_MAX_COLS;
 const PROBE_ROWS = 3;
 
 function buildSheet(sheet: any, index: number): SheetMeta {

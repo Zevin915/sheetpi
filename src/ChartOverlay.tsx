@@ -51,14 +51,16 @@ function baseLayout(chart: ChartModel, sheet: any) {
 
 /** 表上某个像素位置落在哪一格、离这一格的左上角多远（像素，相对网格左上角，含行头列头） */
 function cellAtPx(sheet: any, x: number, y: number) {
+  const maxCols = Math.max(1, Number(sheet.getMaxColumns?.() ?? 16384));
+  const maxRows = Math.max(1, Number(sheet.getMaxRows?.() ?? 1048576));
   let col = 0, accX = HEADER_W;
-  while (col < 10000) {
+  while (col < maxCols) {
     const w = Number(sheet.getColumnWidth(col) ?? 88);
     if (x < accX + w) break;
     accX += w; col++;
   }
   let row = 0, accY = HEADER_H;
-  while (row < 100000) {
+  while (row < maxRows) {
     const h = Number(sheet.getRowHeight(row) ?? 24);
     if (y < accY + h) break;
     accY += h; row++;

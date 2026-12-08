@@ -556,7 +556,7 @@ export function truncateToolResult(content: string): string {
   let parsed: any = null;
   try { parsed = JSON.parse(content); } catch { parsed = null; }
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const key = ["rows", "items", "data", "charts"].find((k) => Array.isArray(parsed[k]));
+    const key = ["rows", "columns", "items", "data", "charts"].find((k) => Array.isArray(parsed[k]));
     if (key) {
       const arr: any[] = parsed[key];
       const rest = { ...parsed };
