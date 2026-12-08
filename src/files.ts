@@ -141,6 +141,8 @@ export interface SessionDoc {
   name: string; ref: FileRef | null; snapshot: any; dirty?: boolean; key?: string;
   /** 带脏只是因为改了页面（页面已单独落盘）：刷新恢复后关闭这个标签不必弹“未保存”确认 */
   pagesOnly?: boolean;
+  /** 快照太大、但文件在磁盘上且没有未保存修改：不存快照，恢复时按路径重新打开 */
+  reopen?: "path";
 }
 
 /** 会话恢复最多保留的标签数（够覆盖日常使用；不设成无限是为了 IndexedDB 写入可控） */
@@ -222,6 +224,11 @@ function snapshotCellCount(snap: any): number {
     }
   }
   return n;
+}
+
+/** 这份快照是否放不进会话恢复点的单元格预算 */
+export function sessionSnapshotTooLarge(snapshot: any): boolean {
+  return snapshotCellCount(snapshot) > LIMITS.sessionSkipCells;
 }
 
 /** 保存会话恢复点。预算内尽量多写：个别大标签只跳过它自己，不再整批放弃。

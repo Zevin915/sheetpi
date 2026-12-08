@@ -7,7 +7,7 @@ import {
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
   cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE,
-  sheetToCsv, exportCsvFile, autoSumTargets,
+  sheetToCsv, exportCsvFile, autoSumTargets, sessionSnapshotTooLarge,
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
@@ -1350,15 +1350,27 @@ export default function App() {
     let fresh = docsRef.current.find((d) => d.key === key) ?? null;
     if (!fresh) return null;
     if (!fresh.snapshot) {
-      try {
-        const snap = await loadCachedSnapshot(key);
-        if (!snap) { showToast(tr("app.err.snapshotExpired")); return null; }
+      let snap: any = null;
+      try { snap = await loadCachedSnapshot(key); } catch { /* 缓存读不到就走下面的磁盘重开 */ }
+      if (snap) {
         fresh = { ...fresh, snapshot: snap, evicted: false };
         patchDoc(key, { snapshot: snap, evicted: false });
-      } catch {
-        showToast(tr("app.err.restoreSnapshotFailed"));
+        return fresh;
+      }
+      if (fresh.ref?.path) {
+        try {
+          const opened = await openTauriPath(fresh.ref.path);
+          if (opened?.snapshot) {
+            fresh = { ...fresh, snapshot: opened.snapshot, ref: opened.ref ?? fresh.ref, evicted: false };
+            patchDoc(key, { snapshot: opened.snapshot, ref: fresh.ref, evicted: false });
+            return fresh;
+          }
+        } catch { /* 文件被移动/删除：走统一的失败提示 */ }
+        showToast(tr("app.err.reopenFailed"));
         return null;
       }
+      showToast(tr("app.err.snapshotExpired"));
+      return null;
     }
     return fresh;
   };
@@ -1809,6 +1821,14 @@ export default function App() {
           : raw;
         // 大文档/稀疏文档也交给 saveSession 规划：它只跳过放不下的那一个，并通过 skippedKeys 告诉我们
         const docDirty = d.key === activeKey ? dirtyRef.current : d.dirty;
+        // 快照太大但文件在磁盘上、且没有未保存修改：不存快照，只记路径，恢复时重新打开
+        const keepByPath = !docDirty && !d.evicted && !d.sparse && !isLargeDoc(d) && !!d.ref?.path
+          && !pcount && !d.pivotRaw
+          && (!snap || sessionSnapshotTooLarge(snap));
+        if (keepByPath) {
+          list.push({ name: d.name, ref: d.ref, snapshot: null, dirty: false, key: d.key, reopen: "path" });
+          continue;
+        }
         // 只改了页面这件事也记进恢复点：刷新后 pagesOnlyDirtyRef 是空的，不记的话关闭标签会多弹一次确认
         list.push({ name: d.name, ref: d.ref, snapshot: snap, dirty: docDirty, key: d.key, pagesOnly: !!docDirty && pagesOnlyDirtyRef.current.has(d.key) });
       }
@@ -1882,11 +1902,12 @@ export default function App() {
     api.createWorkbook(blankSnapshot());
 
     // 刷新后恢复上次打开的标签
-    loadSession().then((sess) => {
+    loadSession().then(async (sess) => {
       sessionReadyRef.current = true;
       if (!sess?.docs?.length) return;
       const restored: Doc[] = sess.docs
-        .filter((x) => x?.snapshot)
+        // 大表只存了路径（reopen: "path"）：先建一个空标签，恢复时按路径重新打开，不读整表快照
+        .filter((x) => x?.snapshot || (x?.reopen === "path" && x.ref?.path))
         .map((x) => {
           const key = docKeyFor(x.ref);
           // 上次刷新前只改了页面：页面已经单独落盘，恢复后仍然算“只改了页面”
@@ -1895,7 +1916,7 @@ export default function App() {
             key,
             name: x.name,
             ref: x.ref ?? null,
-            snapshot: x.snapshot,
+            snapshot: x.snapshot ?? null,
             dirty: !!x.dirty,
             pivotCount: Number(x.snapshot?.__pivots?.count ?? 0),
             pivotSheets: x.snapshot?.__pivots?.sheets ?? [],
@@ -1905,7 +1926,13 @@ export default function App() {
       if (!restored.length) return;
       syncDocs(restored);
       const target = restored.find((d) => d.name === sess.activeName) ?? restored[0];
-      applyDoc(target);
+      const loaded = target.snapshot ? target : await ensureDocLoaded(target.key);
+      if (loaded) applyDoc(loaded);
+      else {
+        // 当前标签按路径也打不开（文件被移走、过大等）：退到第一个有快照的标签，别把界面停在空白工作簿
+        const fallback = docsRef.current.find((d) => !!d.snapshot);
+        if (fallback) applyDoc(fallback);
+      }
       showToast(trf("app.toast.restoredTabs", { n: restored.length }));
     }).catch(() => { sessionReadyRef.current = true; })
       // 上次的标签都恢复完了，再打开系统这次交来的文件（冷启动时它们已经在 Rust 里排着队）
