@@ -1,6 +1,6 @@
 [package]
 name = "sheetpi"
-version = "0.1.5"
+version = "0.1.6"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -35,6 +35,8 @@ duckdb = { version = "1.20000.2", features = ["bundled"] }
 zip = "9.7.2"
 quick-xml = "0.42.0"
 regex = "1.13.2"
+# 本地 OpenAI 兼容服务的 HTTP 客户端（sheetpi_local_chat）：本地服务拒 CORS，由原生层代发
+ureq = "3"
 
 
 [dev-dependencies]

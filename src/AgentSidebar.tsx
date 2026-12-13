@@ -19,6 +19,7 @@ import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
 import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
 import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
+import type { AiProviderConfig } from "./provider";
 import { t, tf, useT, getLang, type MessageKey } from "./i18n";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
@@ -49,6 +50,8 @@ export interface AgentContextInfo {
 
 interface Props {
   apiKey: string;
+  /** 当前提供方：DeepSeek 云端 / OpenAI 兼容本地服务。所有真实模型调用都要带上 */
+  provider: AiProviderConfig;
   prefsSummary: string;
   customInstructions: string;
   connected: boolean;
@@ -290,7 +293,9 @@ const SPEAK_WATCHDOG_MIN_MS = 15000;
 const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
+  // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：智谱/本地提供方一律不可用
+  const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
   const { t: tr, tf, lang } = useT();
   // 设置项优先用 App 传入的 prop；未传时读本机偏好（效果与设置页一致）
@@ -299,10 +304,10 @@ export function AgentSidebar(props: Props) {
   const keepHistory = props.keepHistory ?? storedPrefs?.keepHistory ?? true;
   const allowWholeSheet = props.allowWholeSheet ?? storedPrefs?.allowWholeSheet ?? false;
   // 联网开关：以 App 传来的偏好为准（App 保存后马上重渲染，按钮即时更新），这样设置页里的改动也会同步过来。
-  // App 没接保存回调时才退回本组件的状态。只有 deepseek-flash 支持这两个服务端工具
+  // App 没接保存回调时才退回本组件的状态。只有 deepseek-flash 支持这两个服务端工具；本地提供方没有服务端工具，强制关闭
   const [webLocal, setWebLocal] = useState<boolean>(false);
   const webSearch = props.onWebSearchChange ? !!props.webSearch : (webLocal || !!props.webSearch || !!storedPrefs?.webSearch);
-  const webOn = webSearch && modelSupportsWebSearch(model);
+  const webOn = isDeepSeek && webSearch && modelSupportsWebSearch(model);
   const toggleWeb = () => {
     const next = !webSearch;
     if (props.onWebSearchChange) props.onWebSearchChange(next);
@@ -332,16 +337,16 @@ export function AgentSidebar(props: Props) {
   const [balance, setBalance] = useState<BalanceCache | null>(() => loadBalanceCache());
   const [balanceBusy, setBalanceBusy] = useState(false);
 
-  // 余额：启动时若缓存超过 30 分钟立即刷新；之后每 30 分钟自动刷新
+  // 余额：启动时若缓存超过 30 分钟立即刷新；之后每 30 分钟自动刷新（余额是 DeepSeek 账号能力，本地提供方不查）
   useEffect(() => {
     const key = apiKey.trim();
-    if (!key) return;
+    if (!isDeepSeek || !key) return;
     const cached = loadBalanceCache();
     if (!cached || Date.now() - cached.updatedAt > 30 * 60 * 1000) void refreshBalance();
     const t = window.setInterval(() => { void refreshBalance(); }, 30 * 60 * 1000);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKey]);
+  }, [apiKey, isDeepSeek]);
   const historyRef = useRef<AgentChatMessage[]>([]);
   const imageRef = useRef<string[]>([]);
   const createdRef = useRef(Date.now());
@@ -395,6 +400,7 @@ export function AgentSidebar(props: Props) {
     error,
     voiceNote,
     !connected ? tr("agent.notConnectedShort") : "",
+    !isDeepSeek ? tr("voiceErrors.localUnsupported") : "",
     mode === "ask" ? tr("agent.askModeTip") : "",
     micInfo,
     wakeMode ? tf("voice.tipSayWake", { word: wakeWord || "呱呱" }) : "",
@@ -586,7 +592,8 @@ export function AgentSidebar(props: Props) {
     speakingRef.current = true;
     setSpeaking(true);
     syncListenerPause();
-    if (apiKey.trim()) {
+    // DeepSeek TTS 只在 DeepSeek 提供方可用；智谱/本地回退系统语音
+    if (isDeepSeek && apiKey.trim()) {
       try {
         const blob = await deepseekTTS({ apiKey: apiKey.trim(), text, voice: ttsVoice ?? "stella" });
         if (seq !== speakSeqRef.current) return; // 已被更新的播报取代
@@ -699,6 +706,8 @@ export function AgentSidebar(props: Props) {
    */
   async function startListening(mode: "auto" | "wake" | "mic" | "realtime"): Promise<VoiceListener | null> {
     if (!voiceSupported) { setError(tr("voiceErrors.micUnsupportedShort")); return null; }
+    // 语音识别（ASR）走 DeepSeek：智谱/本地提供方不提供
+    if (!isDeepSeek) { setError(tr("voiceErrors.localUnsupported")); return null; }
     if (!apiKey.trim()) { setError(tr("voiceErrors.needApiKey")); return null; }
     stopListener();
     const listener = new VoiceListener(voiceSensitivity ?? "standard", {
@@ -891,7 +900,7 @@ export function AgentSidebar(props: Props) {
     wakeVariantsBusyRef.current = word;
     try {
       const text = await deepseekComplete({
-        apiKey: apiKey.trim(), model, temperature: 0.2,
+        apiKey: apiKey.trim(), model, temperature: 0.2, provider,
         // 按识别出错的几种形态分类要：只说“同音字、近音字”时，模型很少给出“换过字的叠字再塌成一个字”（呱呱 → 卦）
         messages: [{ role: "user", content: `语音识别偶尔把唤醒词写错。唤醒词：「${word}」。\n请列出语音识别可能把这个唤醒词写成的其他文本，按下面三种情况各给 2 到 4 个：\n一、把其中的字换成同音字或近音字（声调不同也算），字数不变；\n二、叠字只写出一个字，包括第一类里换过字之后的叠字；\n三、在第一类或第二类的基础上，后面多出一个语气字（啊、呀、嗯）。\n把三类合在一起，只输出一个 JSON 字符串数组，不要解释，不要出现原词本身。` }],
       });
@@ -1130,7 +1139,7 @@ export function AgentSidebar(props: Props) {
         ...(Array.isArray(msg.annotations) && msg.annotations.length ? { annotations: msg.annotations } : {}),
       };
     }
-    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, onServerTool });
+    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, onServerTool, provider });
   }
 
   function updateSuggest(value: string, pos: number) {
@@ -1334,6 +1343,11 @@ export function AgentSidebar(props: Props) {
   }
 
   async function startRecording() {
+    // 录音识别（ASR）走 DeepSeek：智谱/本地提供方不提供
+    if (!isDeepSeek) {
+      setError(tr("voiceErrors.localUnsupported"));
+      return;
+    }
     if (!apiKey.trim()) {
       setError(tr("voiceErrors.recordNeedApiKey"));
 
@@ -1548,7 +1562,7 @@ export function AgentSidebar(props: Props) {
       return;
     }
     const hasMock = !!(window as any).__SHEETPI__?.agentMock;
-    if (!apiKey.trim() && !hasMock) { setError(tr("agent.notConnectedSettings")); return; }
+    if (!connected && !hasMock) { setError(tr("agent.notConnectedSettings")); return; }
     setInput("");
     setError("");
     setBusy(true);
@@ -1813,6 +1827,7 @@ export function AgentSidebar(props: Props) {
   }
 
   async function refreshBalance() {
+    if (!isDeepSeek) return; // 余额是 DeepSeek 账号能力；智谱/本地不查
     if (!apiKey.trim()) { setError(tr("sb.balanceNotConnected")); return; }
     setBalanceBusy(true);
     try {
@@ -1896,7 +1911,7 @@ export function AgentSidebar(props: Props) {
 
   async function compactHistory(manual = false): Promise<boolean> {
     const hasMock = !!(window as any).__SHEETPI__?.summarizeMock;
-    if (!apiKey.trim() && !hasMock) {
+    if (!connected && !hasMock) {
       if (manual) setError(tr("sb.compactNotConnected"));
       return false;
     }
@@ -1911,7 +1926,7 @@ export function AgentSidebar(props: Props) {
     const text = historyRef.current.map((m) => `${m.role}: ${contentText(m.content).slice(0, 1200)}`).join("\n").slice(-120000);
     try {
       const summarize = (window as any).__SHEETPI__?.summarizeMock ?? deepseekSummarize;
-      const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars })).trim();
+      const summary = String(await summarize({ apiKey: apiKey.trim(), model, text, maxChars: summaryMaxChars, provider })).trim();
       if (!summary) throw new Error(tr("sb.compactEmptySummary"));
       const finalSummary = summary.slice(0, summaryMaxChars);
       const keep = historyRef.current.slice(-keepCount);
@@ -1999,25 +2014,25 @@ export function AgentSidebar(props: Props) {
                 }
               }}
             />
-            <button className={"voice-mic" + (listening ? " on" : "")} title={listening ? tr("sb.stopListening") : tr("sb.voiceInput")} aria-label={tr("sb.voiceInput")} onClick={toggleVoiceListening}>
+            <button className={"voice-mic" + (listening ? " on" : "")} title={listening ? tr("sb.stopListening") : !isDeepSeek ? tr("sb.voiceLocalUnsupported") : tr("sb.voiceInput")} aria-label={tr("sb.voiceInput")} disabled={!isDeepSeek} onClick={toggleVoiceListening}>
               <IconMicrophone size={16} />
             </button>
           </div>
           <div className="voice-tools">
-            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label={tr("sb.realtime")} title={tr("sb.realtimeHint")} onClick={() => void toggleRealtime()}>
+            <button className={"voice-tool" + (realtimeOn ? " on" : "")} aria-label={tr("sb.realtime")} title={!isDeepSeek ? tr("sb.voiceLocalUnsupported") : tr("sb.realtimeHint")} disabled={!isDeepSeek} onClick={() => void toggleRealtime()}>
               <IconWaveSine size={14} /><span>{tr("sb.realtimeShort")}</span>
             </button>
             <button className="voice-tool" aria-label={tr("sb.checkMic")} title={tr("sb.checkMic")} onClick={() => void checkMic()}>
               <IconMicrophone2 size={14} /><span>{tr("sb.checkShort")}</span>
             </button>
-            <button className={"voice-tool" + (recording ? " on" : "")} aria-label={tr("sb.recordInput")} title={tr("sb.recordHint")} disabled={recBusy}
+            <button className={"voice-tool" + (recording ? " on" : "")} aria-label={tr("sb.recordInput")} title={!isDeepSeek ? tr("sb.voiceLocalUnsupported") : tr("sb.recordHint")} disabled={recBusy || !isDeepSeek}
               onClick={() => (recording ? void stopRecording() : void startRecording())}>
               <IconMicrophone size={14} /><span>{recBusy ? tr("sb.requesting") : recording ? tr("sb.stop") : tr("sb.record")}</span>
             </button>
-            <button className={"voice-tool" + (autoDialog ? " on" : "")} aria-label={tr("sb.autoDialog")} title={tr("sb.autoDialogHint")} onClick={() => setAutoDialog((v) => !v)}>
+            <button className={"voice-tool" + (autoDialog ? " on" : "")} aria-label={tr("sb.autoDialog")} title={!isDeepSeek ? tr("sb.voiceLocalUnsupported") : tr("sb.autoDialogHint")} disabled={!isDeepSeek} onClick={() => setAutoDialog((v) => !v)}>
               <IconRepeat size={14} /><span>{tr("sb.autoShort")}</span>
             </button>
-            <button className={"voice-tool" + (wakeMode ? " on" : "")} aria-label={tr("sb.wakeListen")} title={tf("sb.wakeHint", { word: wakeWord || defaultWakeWord() })} onClick={() => (wakeMode ? stopWake() : startWake())}>
+            <button className={"voice-tool" + (wakeMode ? " on" : "")} aria-label={tr("sb.wakeListen")} title={!isDeepSeek ? tr("sb.voiceLocalUnsupported") : tf("sb.wakeHint", { word: wakeWord || defaultWakeWord() })} disabled={!isDeepSeek} onClick={() => (wakeMode ? stopWake() : startWake())}>
               <IconEar size={14} /><span>{tr("sb.wakeShort")}</span>
             </button>
           </div>
@@ -2038,7 +2053,7 @@ export function AgentSidebar(props: Props) {
           </button>
         </div>
         <div className="agent-head-actions">
-          <button className="agent-icon-btn" title={tr("sb.toVoice")} aria-label={tr("sb.toVoice")} onClick={() => onSwitchMode?.(true)}>🎤</button>
+          <button className="agent-icon-btn" title={!isDeepSeek ? tr("sb.voiceLocalUnsupported") : tr("sb.toVoice")} aria-label={tr("sb.toVoice")} disabled={!isDeepSeek} onClick={() => onSwitchMode?.(true)}>🎤</button>
           <button className="agent-icon-btn" title={tr("sb.history")} onClick={() => setHistoryOpen((v) => !v)}>☰</button>
           <button className="agent-icon-btn" title={tr("sb.newConv")} onClick={() => void newConversation()}>⊕</button>
           <button className="agent-icon-btn" title={tr("sb.close")} onClick={onClose}>×</button>
@@ -2281,7 +2296,8 @@ export function AgentSidebar(props: Props) {
               <input ref={fileInputRef} type="file" multiple hidden
                 onChange={(e) => { void handleFiles(e.target.files); e.target.value = ""; }} />
               <button className={"agent-btn agent-web-toggle" + (webOn ? " on" : "")} aria-pressed={webOn} aria-label={tr("sb.searchShort")}
-                title={webSearch && !webOn ? tr("sb.webSearchUnsupported") : webOn ? tr("sb.webSearchOn") : tr("sb.webSearchOff")}
+                disabled={!isDeepSeek}
+                title={!isDeepSeek ? tr("sb.webSearchLocalUnsupported") : webSearch && !webOn ? tr("sb.webSearchUnsupported") : webOn ? tr("sb.webSearchOn") : tr("sb.webSearchOff")}
                 onClick={toggleWeb}><IconWorld size={14} stroke={1.8} /><span>{tr("sb.webShort")}</span></button>
               <button className="agent-btn agent-ref-btn" title={tr("sb.refSelection")} onClick={() => {
                 try {
@@ -2330,10 +2346,12 @@ export function AgentSidebar(props: Props) {
         </button>
         <span className="agent-status-item" title={tr("sb.todayTokensHint")}>{tf("sb.todayTokens", { v: formatTokens(usageToday.prompt + usageToday.completion) })}</span>
         <span className="agent-status-item" title={tr("sb.todayCostHint")}>{formatCost(usageToday.cost)}</span>
-        <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy}
-          title={tf("sb.balanceHint", { updated: balance ? tf("sb.balanceUpdated", { time: new Date(balance.updatedAt).toLocaleTimeString(getLang(), { hour12: false }) }) : "" })}>
-          {balance ? tf("sb.balance", { v: balance.total }) : tr("sb.balanceNone")}
-        </button>
+        {isDeepSeek && (
+          <button className="agent-status-balance" onClick={() => void refreshBalance()} disabled={balanceBusy}
+            title={tf("sb.balanceHint", { updated: balance ? tf("sb.balanceUpdated", { time: new Date(balance.updatedAt).toLocaleTimeString(getLang(), { hour12: false }) }) : "" })}>
+            {balance ? tf("sb.balance", { v: balance.total }) : tr("sb.balanceNone")}
+          </button>
+        )}
         <div className="agent-status-usage"
           title={tf("sb.ctxHint", { sys: usage.sysK, hist: usage.histK, compact: compactInfo ? tf("sb.compactInfo", { chars: compactInfo.summaryChars, kept: compactInfo.kept }) : "" })}>
           <div className="agent-usage-bar"><i className={usage.pct >= 65 ? "hot" : usage.pct >= 50 ? "warm" : ""} style={{ width: `${usage.pct}%` }} /></div>

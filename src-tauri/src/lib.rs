@@ -161,6 +161,59 @@ fn sheetpi_open_external(url: String) -> Result<(), String> {
     spawned.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// 模型代理 URL 白名单：本地回环（Splash/LM Studio）或智谱 BigModel；其余一律拒绝。
+/// 这条通道是前端 → 原生 → 本地服务的直通代理，不校验的话会被当成访问任意地址的 SSRF 跳板。
+fn validate_local_chat_url(url: &str) -> Result<String, String> {
+    let parsed = tauri::Url::parse(url).map_err(|e| format!("URL 无效: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("不支持的 URL 协议: {}", parsed.scheme()));
+    }
+    // url crate 对 IPv6 的 host_str 是带方括号的（"[::1]"）
+    let host = parsed
+        .host_str()
+        .unwrap_or_default()
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "open.bigmodel.cn") {
+        return Err(format!("只允许访问本机地址或智谱 open.bigmodel.cn，拒绝 {host}"));
+    }
+    Ok(parsed.to_string())
+}
+
+/// 本地模型的阻塞式请求。非 2xx 时把状态码和响应体（截断）作为错误返回；
+/// 超时全部保持默认关闭——本地大模型一次生成可能要好几分钟。
+fn local_chat_blocking(url: String, api_key: String, body: String) -> Result<String, String> {
+    let url = validate_local_chat_url(&url)?;
+    let agent = ureq::Agent::config_builder()
+        // ureq 默认把非 2xx 变成不带响应体的 StatusCode 错误；关掉后自己读状态和体
+        .http_status_as_error(false)
+        .build()
+        .new_agent();
+    let mut req = agent.post(&url).header("Content-Type", "application/json");
+    let key = api_key.trim();
+    if !key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {key}"));
+    }
+    let mut res = req.send(body.into_bytes()).map_err(|e| format!("模型请求失败: {e}"))?;
+    let status = res.status().as_u16();
+    let text = res.body_mut().read_to_string().map_err(|e| format!("读取模型响应失败: {e}"))?;
+    if !(200..300).contains(&status) {
+        let head: String = text.chars().take(300).collect();
+        return Err(format!("模型服务 HTTP {status}: {head}"));
+    }
+    Ok(text)
+}
+
+/// 本地 OpenAI 兼容服务（如 Splash）拒绝浏览器跨域（Origin tauri://localhost 会 403），
+/// 桌面版由这里代发非流式 chat/completions（body 由前端构造，stream:false）。
+#[tauri::command]
+async fn sheetpi_local_chat(url: String, api_key: String, body: String) -> Result<String, String> {
+    // ureq 是阻塞的：丢到专用阻塞线程池，不占 async 运行时
+    tauri::async_runtime::spawn_blocking(move || local_chat_blocking(url, api_key, body))
+        .await
+        .map_err(|e| format!("模型请求任务调度失败: {e}"))?
+}
+
 /// 第二个实例传来的参数里只挑表格文件（argv[0] 是可执行文件本身，由调用方跳过）
 fn sheet_file_paths_from_args<'a>(args: impl IntoIterator<Item = &'a str>, exists: impl Fn(&str) -> bool) -> Vec<String> {
     file_paths_from_args(args, exists)
@@ -209,6 +262,7 @@ pub fn run() {
             sheetpi_confirm_close,
             sheetpi_take_open_paths,
             sheetpi_open_external,
+            sheetpi_local_chat,
             sheetpi_test_event
         ])
         .setup(|app| {

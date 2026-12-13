@@ -50,3 +50,8 @@ export const sparseSave = (path: string, sheet: string, edits: SparseEdit[], out
   invoke<void>("sparse_save", { path, sheet, edits, output });
 export const nativePage = (path: string, sheet: string, offset: number, limit = 100) =>
   invoke<NativePage>("native_page", { path, sheet, offset, limit });
+
+/** 本地 OpenAI 兼容服务的一次性对话请求：桌面版经原生命令代发（本地服务拒 CORS）。
+ *  url 为完整 chat/completions 地址；body 是已序列化的 JSON 字符串；返回响应体原文。 */
+export const localChat = (url: string, apiKey: string, body: string) =>
+  invoke<string>("sheetpi_local_chat", { url, apiKey, body });

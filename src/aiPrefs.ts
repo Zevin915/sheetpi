@@ -17,7 +17,21 @@ export interface AiPrefs {
   __v?: number;
   /** AI 入口是否显示（顶栏 AI/结构） */
   enabled: boolean;
+  /** 提供方：DeepSeek 云端 / OpenAI 兼容本地服务 */
+  provider: "deepseek" | "zhipu" | "openai";
   model: string;
+  /** 智谱开放平台（OpenAI 兼容）根地址；默认 BigModel */
+  zhipuBaseUrl: string;
+  /** 智谱模型名（如 glm-5.3-flash / glm-5.3 / glm-4v-plus） */
+  zhipuModel: string;
+  /** 智谱模型是否支持视觉（GLM-4V 等） */
+  zhipuVision: boolean;
+  /** 本地 OpenAI 兼容服务的根地址（如 http://127.0.0.1:8901/v1） */
+  localBaseUrl: string;
+  /** 本地模型名（如 local/qwen4） */
+  localModel: string;
+  /** 本地模型是否支持视觉（带 mmproj）；关闭后不向它提供截图/看图工具 */
+  localVision: boolean;
   /** 权限模式：ask=问答只读 / approve=审批 / auto=自主 */
   permissionMode: PermissionMode;
   /** @deprecated 旧字段，仅迁移用 */
@@ -92,7 +106,14 @@ const LS_KEY = "sheetpi.ai.prefs.v1";
 
 export const DEFAULT_AI_PREFS: AiPrefs = {
   enabled: true,
+  provider: "deepseek",
   model: "deepseek-flash",
+  zhipuBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
+  zhipuModel: "glm-5.3-flash",
+  zhipuVision: false,
+  localBaseUrl: "http://127.0.0.1:8901/v1",
+  localModel: "local/qwen4",
+  localVision: true,
   permissionMode: "auto",
   confirmMode: "danger",
   rememberKey: true,
@@ -137,6 +158,14 @@ export function loadAiPrefs(): AiPrefs {
   if (!String(prefs.wakeWord ?? "").trim()) prefs.wakeWord = defaultWakeWord();
   // 联网搜索是后加的字段：旧存档里没有、或者存了非布尔的值，一律按关闭处理
   prefs.webSearch = prefs.webSearch === true;
+  // 本地提供方是后加字段：老存档默认 DeepSeek；空地址/模型回到默认值
+  prefs.provider = prefs.provider === "openai" ? "openai" : prefs.provider === "zhipu" ? "zhipu" : "deepseek";
+  prefs.zhipuBaseUrl = String(prefs.zhipuBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.zhipuBaseUrl;
+  prefs.zhipuModel = String(prefs.zhipuModel ?? "").trim() || DEFAULT_AI_PREFS.zhipuModel;
+  prefs.zhipuVision = prefs.zhipuVision === true;
+  prefs.localBaseUrl = String(prefs.localBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.localBaseUrl;
+  prefs.localModel = String(prefs.localModel ?? "").trim() || DEFAULT_AI_PREFS.localModel;
+  prefs.localVision = prefs.localVision !== false;
   // AI 伴随是后加的字段：旧存档里没有，或者只有一部分，都按默认值补齐
   const storedCompanion: any = prefs.companion || {};
   const storedObjects: any = storedCompanion.objects || {};

@@ -3,6 +3,8 @@ import { getLang } from "./i18n";
  * 原则：模型只看到任务（task）与少量只读工具；原子工具不暴露，避免自行拼凑。 */
 import { TASKS } from "./tasks";
 import { DEEPSEEK_SERVER_TOOLS, type ServerToolEvent } from "./webSearch";
+import { DEEPSEEK_BASE_URL, chatCompletionsUrl, authHeaders, type AiProviderConfig } from "./provider";
+import { nativeAvailable, localChat } from "./native";
 
 export interface AgentToolDef {
   type: "function";
@@ -258,28 +260,32 @@ Rules:
 6. For anything outside the task catalog, say plainly "not supported yet — this needs the UI"; don't work around it with low-level tools.
 7. Answer concisely, in English; after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.`;
 
-/** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变） */
-export function agentTools(lang: string = getLang()): AgentToolDef[] {
-  if (lang !== "en-US") return AGENT_TOOLS;
-  return AGENT_TOOLS.map((t) => {
-    const fn: any = { ...t.function };
-    const d = TOOL_DESC_EN[fn.name];
-    if (d) fn.description = d;
-    if (fn.parameters?.properties) {
-      const props: any = {};
-      for (const [k, v] of Object.entries<any>(fn.parameters.properties)) {
-        props[k] = { ...v };
-        const pd = PARAM_DESC_EN[v.description];
-        if (pd) props[k].description = pd;
+/** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变）。
+ *  传了 provider 且 vision=false（本地没带 mmproj）时，过滤掉截图/看图类工具。 */
+export function agentTools(lang: string = getLang(), provider?: AiProviderConfig | null): AgentToolDef[] {
+  const base = lang === "en-US"
+    ? AGENT_TOOLS.map((t) => {
+      const fn: any = { ...t.function };
+      const d = TOOL_DESC_EN[fn.name];
+      if (d) fn.description = d;
+      if (fn.parameters?.properties) {
+        const props: any = {};
+        for (const [k, v] of Object.entries<any>(fn.parameters.properties)) {
+          props[k] = { ...v };
+          const pd = PARAM_DESC_EN[v.description];
+          if (pd) props[k].description = pd;
+        }
+        fn.parameters = { ...fn.parameters, properties: props };
       }
-      fn.parameters = { ...fn.parameters, properties: props };
-    }
-    if (fn.parameters?.description) {
-      const pd = PARAM_DESC_EN[fn.parameters.description];
-      if (pd) fn.parameters = { ...fn.parameters, description: pd };
-    }
-    return { ...t, function: fn };
-  });
+      if (fn.parameters?.description) {
+        const pd = PARAM_DESC_EN[fn.parameters.description];
+        if (pd) fn.parameters = { ...fn.parameters, description: pd };
+      }
+      return { ...t, function: fn };
+    })
+    : AGENT_TOOLS;
+  if (!provider || provider.vision) return base;
+  return base.filter((t) => !VISION_TOOL_NAMES.has(t.function.name));
 }
 
 /** 按语言取系统提示词 */
@@ -303,23 +309,75 @@ export interface AgentChatMessage {
   annotations?: any[];
 }
 
+/** 视觉类工具：provider 关掉视觉（本地没带 mmproj）时不下发给模型 */
+const VISION_TOOL_NAMES = new Set(["screenshot", "read_page_image", "capture_page"]);
+
+/** 本地回环地址（桌面版这类地址走原生命令请求，绕开本地服务对浏览器跨域的拒绝） */
+function isLocalBaseUrl(baseUrl: string): boolean {
+  try {
+    const u = new URL(baseUrl);
+    const host = u.hostname.toLowerCase().replace(/^\[/, "").replace(/\]$/, "");
+    return (u.protocol === "http:" || u.protocol === "https:")
+      && (host === "localhost" || host === "127.0.0.1" || host === "::1");
+  } catch {
+    return false;
+  }
+}
+
+/** 桌面端走原生代理：本地回环（Splash 等）或智谱（BigModel 不返回浏览器 CORS 头）。 */
+function useNativeProxy(provider: AiProviderConfig | undefined): provider is AiProviderConfig {
+  if (!provider || !nativeAvailable()) return false;
+  return provider.kind === "zhipu" || isLocalBaseUrl(provider.baseUrl);
+}
+
+/** provider 生效时的请求端点与鉴权；不传 provider 时保持 DeepSeek 旧行为 */
+function endpointFor(provider: AiProviderConfig | undefined, opts: { apiKey: string; model: string }) {
+  return {
+    url: chatCompletionsUrl(provider?.baseUrl ?? DEEPSEEK_BASE_URL),
+    headers: { "Content-Type": "application/json", ...authHeaders(provider?.apiKey ?? opts.apiKey) },
+    model: provider?.model || opts.model,
+  };
+}
+
+/** 桌面版本地模型的非流式请求：经原生命令代发，返回解析后的 JSON */
+async function nativeLocalChatJson(
+  provider: AiProviderConfig,
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<any> {
+  if (signal?.aborted) throw new Error("请求已取消");
+  const raw = await localChat(chatCompletionsUrl(provider.baseUrl), provider.apiKey, JSON.stringify(body));
+  if (signal?.aborted) throw new Error("请求已取消");
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error(`本地模型返回非 JSON 响应：${raw.slice(0, 200)}`);
+  }
+}
+
 export async function deepseekChat(opts: {
   apiKey: string;
   model: string;
   messages: AgentChatMessage[];
   signal?: AbortSignal;
+  provider?: AiProviderConfig;
 }): Promise<any> {
+  const provider = opts.provider;
+  const ep = endpointFor(provider, opts);
   const body = {
-    model: opts.model,
+    model: ep.model,
     messages: [{ role: "system", content: agentSystemPrompt() }, ...opts.messages],
-    tools: agentTools(),
+    tools: agentTools(undefined, provider),
     tool_choice: "auto",
     temperature: 0.2,
     stream: false,
   };
-  const res = await fetch("https://api.deepseek.com/chat/completions", {
+  if (useNativeProxy(provider)) {
+    return nativeLocalChatJson(provider, body, opts.signal);
+  }
+  const res = await fetch(ep.url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+    headers: ep.headers,
     body: JSON.stringify(body),
     signal: opts.signal,
   });
@@ -358,19 +416,48 @@ export async function deepseekChatStream(opts: {
   webSearch?: boolean;
   /** 流式过程中每来一条搜索事件就回调一次（界面显示“正在搜什么、搜到了什么”） */
   onServerTool?: (event: ServerToolEvent) => void;
+  /** 不传时保持 DeepSeek 旧行为 */
+  provider?: AiProviderConfig;
 }): Promise<StreamResult & { usage?: UsageInfo }> {
+  const provider = opts.provider;
+  const kind = provider?.kind ?? "deepseek";
+  // 服务端联网工具只有 DeepSeek 支持；本地/第三方 OpenAI 兼容服务不下发
+  const tools = [
+    ...agentTools(undefined, provider),
+    ...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : []),
+  ];
+  const ep = endpointFor(provider, opts);
+
+  // 本地 provider + 桌面端：本地服务拒浏览器跨域，退化为原生命令一次性请求（stream:false），
+  // 拿到完整消息后把整段正文当作一次 delta 回调。
+  if (useNativeProxy(provider)) {
+    const json = await nativeLocalChatJson(provider, {
+      model: ep.model,
+      messages: [{ role: "system", content: agentSystemPrompt() }, ...opts.messages],
+      tools,
+      tool_choice: "auto",
+      temperature: 0.2,
+      stream: false,
+    }, opts.signal);
+    const msg = json?.choices?.[0]?.message ?? {};
+    const content = typeof msg.content === "string" ? msg.content : "";
+    if (content) opts.onDelta?.(content);
+    const calls = (Array.isArray(msg.tool_calls) ? msg.tool_calls : []).filter((c: any) => c?.function?.name);
+    return { content, tool_calls: calls.length ? calls : null, usage: json?.usage };
+  }
+
   const body = {
-    model: opts.model,
+    model: ep.model,
     messages: [{ role: "system", content: agentSystemPrompt() }, ...opts.messages],
-    tools: [...agentTools(), ...(opts.webSearch ? DEEPSEEK_SERVER_TOOLS : [])],
+    tools,
     tool_choice: "auto",
     temperature: 0.2,
     stream: true,
     stream_options: { include_usage: true },
   };
-  const res = await fetch("https://api.deepseek.com/chat/completions", {
+  const res = await fetch(ep.url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
+    headers: ep.headers,
     body: JSON.stringify(body),
     signal: opts.signal,
   });
@@ -453,23 +540,31 @@ export async function deepseekSummarize(opts: {
   text: string;
   maxChars?: number;
   signal?: AbortSignal;
+  provider?: AiProviderConfig;
 }): Promise<string> {
   const maxChars = Math.max(500, Math.min(20000, Number(opts.maxChars ?? 3000)));
-  const res = await fetch("https://api.deepseek.com/chat/completions", {
+  const provider = opts.provider;
+  const ep = endpointFor(provider, opts);
+  const payload = {
+    model: ep.model,
+    messages: [
+      {
+        role: "system",
+        content: `你是对话压缩器。把对话压缩成要点，保留：1) 用户目标与约束；2) 已执行操作（工作簿/工作表/区域/结果/字段名）；3) 未完成事项与下一步；4) 最近操作的工作表与区域；5) 关键数据引用（保留区域引用，不要贴原始数据）。输出不超过 ${maxChars} 字；信息优先，不要为了短而丢操作链。`,
+      },
+      { role: "user", content: opts.text },
+    ],
+    temperature: 0.1,
+    stream: false,
+  };
+  if (useNativeProxy(provider)) {
+    const json = await nativeLocalChatJson(provider, payload, opts.signal);
+    return String(json?.choices?.[0]?.message?.content ?? "").trim();
+  }
+  const res = await fetch(ep.url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
-    body: JSON.stringify({
-      model: opts.model,
-      messages: [
-        {
-          role: "system",
-          content: `你是对话压缩器。把对话压缩成要点，保留：1) 用户目标与约束；2) 已执行操作（工作簿/工作表/区域/结果/字段名）；3) 未完成事项与下一步；4) 最近操作的工作表与区域；5) 关键数据引用（保留区域引用，不要贴原始数据）。输出不超过 ${maxChars} 字；信息优先，不要为了短而丢操作链。`,
-        },
-        { role: "user", content: opts.text },
-      ],
-      temperature: 0.1,
-      stream: false,
-    }),
+    headers: ep.headers,
+    body: JSON.stringify(payload),
     signal: opts.signal,
   });
   if (!res.ok) {
@@ -518,16 +613,24 @@ export async function deepseekComplete(opts: {
   model: string;
   messages: AgentChatMessage[];
   temperature?: number;
+  provider?: AiProviderConfig;
 }): Promise<string> {
-  const res = await fetch("https://api.deepseek.com/chat/completions", {
+  const provider = opts.provider;
+  const ep = endpointFor(provider, opts);
+  const payload = {
+    model: ep.model,
+    messages: opts.messages.map((m) => ({ role: m.role, content: m.content })),
+    temperature: opts.temperature ?? 0.3,
+    stream: false,
+  };
+  if (useNativeProxy(provider)) {
+    const json = await nativeLocalChatJson(provider, payload);
+    return String(json?.choices?.[0]?.message?.content ?? "").trim();
+  }
+  const res = await fetch(ep.url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.apiKey}` },
-    body: JSON.stringify({
-      model: opts.model,
-      messages: opts.messages.map((m) => ({ role: m.role, content: m.content })),
-      temperature: opts.temperature ?? 0.3,
-      stream: false,
-    }),
+    headers: ep.headers,
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const err = await res.text().catch(() => "");

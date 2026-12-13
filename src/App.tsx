@@ -46,6 +46,7 @@ import { AgentSidebar, type AgentContextInfo } from "./AgentSidebar";
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
+import { DEEPSEEK_BASE_URL, ZHIPU_BASE_URL, type AiProviderConfig } from "./provider";
 import { logEvent, logFeature, setLogEnabled, pruneLogs, getRecentLogs } from "./logger";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
@@ -3719,6 +3720,37 @@ export default function App() {
     exportCsv: exportCsvForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
   const opsCtx: OpsCtx = { DARK_CANVAS_TEXT, activeKey, activeKeyRef, activePageId, activeRange, aiPrefs, canvasTextOriginalsRef, closePop, colorScaleMarkRef, companionCtlRef, dirtyRef, docsRef, formulaFocus, groupRangeLabel, groupsRef, headerPrevRef, isDarkCanvasText, pagesRef, painterOn, painterRef, persistPages, persistSession, selectionNumeric, setAddr, setDirty, setFmt, setFormulaText, setGroupVersion, setPainterOn, setSheetSel, setSheetTick, setStatus, setUiPrefs, sheetSel, showToast, suspendFmtRef, themeStyleApplyingRef, tocRef, uiPrefs };
+  // AI 提供方：DeepSeek 云端（Key 必填、支持服务端联网搜索）或 OpenAI 兼容本地服务（Key 可空、无服务端工具）
+  const aiProvider: AiProviderConfig = aiPrefs.provider === "openai"
+    ? {
+        kind: "openai",
+        baseUrl: aiPrefs.localBaseUrl.trim(),
+        apiKey: agentKey.trim(),
+        model: aiPrefs.localModel.trim() || DEFAULT_AI_PREFS.localModel,
+        vision: aiPrefs.localVision !== false,
+        serverWebSearch: false,
+      }
+    : aiPrefs.provider === "zhipu"
+      ? {
+          kind: "zhipu",
+          baseUrl: aiPrefs.zhipuBaseUrl.trim() || ZHIPU_BASE_URL,
+          apiKey: agentKey.trim(),
+          model: aiPrefs.zhipuModel.trim() || DEFAULT_AI_PREFS.zhipuModel,
+          vision: aiPrefs.zhipuVision === true,
+          serverWebSearch: false,
+        }
+      : {
+          kind: "deepseek",
+          baseUrl: DEEPSEEK_BASE_URL,
+          apiKey: agentKey.trim(),
+          model: aiPrefs.model,
+          vision: true,
+          serverWebSearch: true,
+        };
+  // 可连接：本地只要地址和模型名非空（不要求 Key）；智谱/DeepSeek 看 Key
+  const aiConnected = aiProvider.kind === "openai"
+    ? !!aiProvider.baseUrl && !!aiProvider.model
+    : !!aiProvider.apiKey;
   /* 各弹窗 / 面板的依赖：每次渲染重建，等价于原来的闭包捕获 */
   const chartModalCtx: ChartModalCtx = { chartAggregate, chartAxis2Decimals, chartAxis2Format, chartAxisDecimals, chartAxisFormat, chartAxisX, chartAxisY, chartAxisY2, chartBarDataLabels, chartBarLabelDecimals, chartBarLabelFormat, chartBarLabelPos, chartCategoryCol, chartComboSwap, chartDataLabelPos, chartDataLabels, chartFields, chartGrouping, chartHorizontal, chartKind, chartLabelDecimals, chartLabelFormat, chartLegend, chartLegendBorder, chartLineDataLabels, chartLineLabelDecimals, chartLineLabelFormat, chartLineLabelPos, chartLinkFormat, chartPalette, chartPreviewModel, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartShowAxisTitles, chartShowAxisX, chartShowAxisXTitle, chartShowAxisY, chartShowAxisY2, chartShowAxisY2Title, chartShowAxisYTitle, chartSubtitle, chartTab, chartTitle, chartValueCols, editingChartId, expandChartRange, insertChart, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setEditingChartId, setShowChart, showToast, toggleComboAxes };
   const settingsModalCtx: SettingsModalCtx = { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs };
@@ -4276,9 +4308,10 @@ export default function App() {
       {(showAgent || showVoice) && (
         <AgentSidebar
           apiKey={agentKey}
+          provider={aiProvider}
           prefsSummary={prefsPrompt(aiPrefs)}
           customInstructions={aiPrefs.customInstructions}
-          connected={!!agentKey}
+          connected={aiConnected}
           voiceMode={!showAgent && showVoice}
           onSwitchMode={(voice: boolean) => { setShowVoice(voice); setShowAgent(!voice); }}
           onStatus={setVoiceStatus}
@@ -4291,7 +4324,7 @@ export default function App() {
           ttsVoice={aiPrefs.ttsVoice}
           voiceSensitivity={aiPrefs.voiceSensitivity}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
-          model={aiPrefs.model}
+          model={aiProvider.model}
           mode={aiPrefs.permissionMode}
           onMode={(m) => updateAiPrefs({ permissionMode: m })}
           autoCompact={aiPrefs.autoCompact}
