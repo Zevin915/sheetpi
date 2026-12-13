@@ -5,6 +5,7 @@ import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
 import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
+import type { CollectChartsResult } from "./chartWizard";
 
 type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
 
@@ -40,8 +41,8 @@ export type TaskRunnerCtx = {
   /** 2026-12-03 第一批：把界面已有的能力接给 AI */
   /** 导出当前工作表为 CSV：会弹系统保存对话框，用户选位置；取消返回 null */
   exportCsv: () => Promise<{ name: string } | null>;
-  /** 把所有图表整理到「图表集合」表（每行两张、480×300） */
-  collectCharts: () => any;
+  /** 把所有图表整理到「图表集合」表（每行两张、480×300）；每个分支都返回结构化结果（QA 01） */
+  collectCharts: () => Promise<CollectChartsResult>;
   /** 自动求和：在选区下方（放不下时右侧）写入 =SUM()，返回写了几个 */
   autoSum: () => { written: number; cells: string[] } | { written: 0 };
   /** 缩放到选区：把选区放大到刚好装满可视区域并滚到位 */

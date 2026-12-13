@@ -787,13 +787,19 @@ export function openEditChartWith(ctx: ChartWizardCtx, chart: any) {
     setShowChart(true);
 }
 
+  /** chart-collection 的回执（QA 01）：每个分支都带值返回，聊天层不能再收到 undefined */
+export type CollectChartsResult =
+  | { ok: true; collected: number; sheet: string; chartIds: string[] }
+  | { ok: false; collected: 0; reason: "noWorkbook" | "noCharts" | "cancelled" | "replaceFailed" | "createFailed" | "error"; message?: string };
+
   /** 把所有图表复制到「图表集合」：按来源表从上到下，同表图表从左到右（async：覆盖已有集合要过应用内确认弹窗，⑨） */
-export async function collectChartsWith(ctx: ChartWizardCtx, ) {
+export async function collectChartsWith(ctx: ChartWizardCtx, ): Promise<CollectChartsResult> {
   const { activeKey, chartsRef, markUserEdited, setChartVersion, showToast } = ctx;
+  let target: any = null;   // 集合表建出来后如果走 catch，要先删掉，不留半张表
 
     try {
       const wb = (getAPI() as any).getActiveWorkbook();
-      if (!wb) return;
+      if (!wb) return { ok: false, collected: 0, reason: "noWorkbook" };
       const collectionName = t("chartWizard.collectionName");
       const existing = wb.getSheetByName?.(collectionName);
       const existingId = existing?.getSheetId?.();
@@ -807,7 +813,8 @@ export async function collectChartsWith(ctx: ChartWizardCtx, ) {
         const sid = sh.getSheetId?.();
         const list = sourceCharts
           .filter((c) => c.sheetId === sid)
-          .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
+          // anchor 缺失时不抛错（QA 01：首轮「只写了分节标题就崩」最可能是这里被 catch 吞掉）
+          .sort((a, b) => (a.anchor?.col ?? 0) - (b.anchor?.col ?? 0) || (a.anchor?.row ?? 0) - (b.anchor?.row ?? 0));
         if (!list.length) continue;
         section++;
         const chartRow = cursor + 2;
@@ -832,11 +839,17 @@ export async function collectChartsWith(ctx: ChartWizardCtx, ) {
         });
         cursor = chartRow + rows * 14;
       }
-      if (!clones.length) { showToast(t("chartWizard.noChartsToCollect")); return; }
-      if (existing && !(await appConfirm(t("chart.confirmReplaceCollection"), { danger: true }))) return;
-      if (existing && !wb.deleteSheet(existing)) { showToast(t("chartWizard.replaceCollectionFailed")); return; }
-      const target = wb.insertSheet?.(collectionName);
-      if (!target) { showToast(t("chartWizard.createCollectionFailed")); return; }
+      if (!clones.length) { showToast(t("chartWizard.noChartsToCollect")); return { ok: false, collected: 0, reason: "noCharts" }; }
+      if (existing && !(await appConfirm(t("chart.confirmReplaceCollection"), { danger: true }))) return { ok: false, collected: 0, reason: "cancelled" };
+      if (existing && !wb.deleteSheet(existing)) {
+        showToast(t("chartWizard.replaceCollectionFailed"));
+        return { ok: false, collected: 0, reason: "replaceFailed", message: t("chartWizard.replaceCollectionFailed") };
+      }
+      target = wb.insertSheet?.(collectionName);
+      if (!target) {
+        showToast(t("chartWizard.createCollectionFailed"));
+        return { ok: false, collected: 0, reason: "createFailed", message: t("chartWizard.createCollectionFailed") };
+      }
       target.setHiddenGridlines?.(true);
       target.setColumnWidth?.(0, 40);
       target.setColumnWidth?.(1, 200);
@@ -846,7 +859,7 @@ export async function collectChartsWith(ctx: ChartWizardCtx, ) {
         const sid = sh.getSheetId?.();
         const list = sourceCharts
           .filter((c) => c.sheetId === sid)
-          .sort((a, b) => (a.anchor.col - b.anchor.col) || (a.anchor.row - b.anchor.row));
+          .sort((a, b) => (a.anchor?.col ?? 0) - (b.anchor?.col ?? 0) || (a.anchor?.row ?? 0) - (b.anchor?.row ?? 0));
         if (!list.length) continue;
         no++;
         target.getRange(titleRow, 1).setValue?.(`${no}. ${sh.getSheetName?.() ?? "Sheet"}`)
@@ -861,8 +874,12 @@ export async function collectChartsWith(ctx: ChartWizardCtx, ) {
       wb.setActiveSheet?.(target);
       markUserEdited();
       showToast(tf("chartWizard.collected", { n: clones.length, name: collectionName }));
-    } catch {
+      return { ok: true, collected: clones.length, sheet: collectionName, chartIds: clones.map((c: any) => c.id) };
+    } catch (e: any) {
       showToast(t("chartWizard.collectFailed"));
+      // 集合表已经建出来又失败：删掉半成品（删不掉也继续返回，别把异常再抛出去）
+      try { if (target) (getAPI() as any).getActiveWorkbook()?.deleteSheet?.(target); } catch { /* ignore */ }
+      return { ok: false, collected: 0, reason: "error", message: e?.message ?? String(e) };
     }
 }
 

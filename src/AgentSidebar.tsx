@@ -1695,7 +1695,15 @@ export function AgentSidebar(props: Props) {
           for (const call of calls) {
             const name = call?.function?.name ?? "unknown";
             let args: any = {};
-            try { args = JSON.parse(call?.function?.arguments || "{}"); } catch { args = {}; }
+            // QA 01：参数解析失败不再静默当成 {}（模型会拿空参数继续跑）。把错误作为工具结果写回历史，让它重发
+            try { args = JSON.parse(call?.function?.arguments || "{}"); } catch {
+              const content = JSON.stringify({ error: tr("sb.badToolArgs") });
+              list = [...list, { role: "tool" as const, tool_call_id: call.id, content }];
+              historyRef.current = list;
+              add({ id: nextId(), kind: "tool", name, args: {}, error: tr("sb.badToolArgs") });
+              logEvent({ type: "ai.tool", actor: "ai", action: name, detail: "err=bad JSON arguments" });
+              continue;
+            }
             // 中止 / 切换工作簿：剩余工具不再执行，逐个补取消结果写回历史，保证下一轮历史完整
             const docChanged = !!runDocId && activeDocId() !== runDocId;
             if (abortRef.current?.signal.aborted || docChanged) {
@@ -1790,20 +1798,31 @@ export function AgentSidebar(props: Props) {
               else out = await runTool(name, args);
             }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }
-            const failed = out && typeof out === "object" && "error" in out;
-            if (out && typeof out === "object" && typeof out.image === "string") {
-              imageRef.current.push(String(out.image));
-              out = { ...out, image: "[attached]" };
+            // QA 01：执行层任何分支都不许再返回 undefined/null（chart-collection 曾整函数无带值 return）。
+            // 这里是最后一道兜底：侧栏的工具循环无论如何都要拿到一条合法 JSON 的工具结果
+            if (out === undefined || out === null) out = { done: true };
+            // 结果整理、写回历史、上屏整体再包一层：这里出任何异常都不能让本轮工具循环死掉
+            try {
+              const failed = out && typeof out === "object" && "error" in out;
+              if (out && typeof out === "object" && typeof out.image === "string") {
+                imageRef.current.push(String(out.image));
+                out = { ...out, image: "[attached]" };
+              }
+              logEvent({
+                type: "ai.tool", actor: "ai", action: name,
+                detail: `keys=${Object.keys(args ?? {}).slice(0, 8).join(",") || "-"}${failed ? ` err=${String(out.error).slice(0, 80)}` : ""}`,
+                ms: Date.now() - toolAt,
+              });
+              const content = truncateToolResult(JSON.stringify(out));
+              list = [...list, { role: "tool", tool_call_id: call.id, content }];
+              historyRef.current = list;
+              add({ id: nextId(), kind: "tool", name, args, result: failed ? undefined : content.slice(0, 600), error: failed ? String(out.error) : undefined, undoable: !failed && !!(out && typeof out === "object" && (out as any).undoable) });
+            } catch (e: any) {
+              const content = JSON.stringify({ error: tf("sb.toolResultFailed", { msg: e?.message ?? String(e) }) });
+              list = [...list, { role: "tool", tool_call_id: call.id, content }];
+              historyRef.current = list;
+              logEvent({ type: "ai.tool", actor: "ai", action: name, detail: `err=result packaging: ${String(e?.message ?? e).slice(0, 80)}` });
             }
-            logEvent({
-              type: "ai.tool", actor: "ai", action: name,
-              detail: `keys=${Object.keys(args ?? {}).slice(0, 8).join(",") || "-"}${failed ? ` err=${String(out.error).slice(0, 80)}` : ""}`,
-              ms: Date.now() - toolAt,
-            });
-            const content = truncateToolResult(JSON.stringify(out));
-            list = [...list, { role: "tool", tool_call_id: call.id, content }];
-            historyRef.current = list;
-            add({ id: nextId(), kind: "tool", name, args, result: failed ? undefined : content.slice(0, 600), error: failed ? String(out.error) : undefined, undoable: !failed && !!(out && typeof out === "object" && (out as any).undoable) });
           }
           continue;
         }

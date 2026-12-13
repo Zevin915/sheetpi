@@ -2029,6 +2029,8 @@ export const enUS: MessageTree = {
     workingOn: "Working: {label}",
     you: "You",
     cancelledShort: "Cancelled",
+    badToolArgs: "The tool call arguments were not valid JSON — nothing was executed. Send the call again; the arguments must be valid JSON.",
+    toolResultFailed: "Failed to package the tool result: {msg}",
     needSkillName: "Skill name required",
     skillNotFound: "Skill not found: \"{name}\"",
     unknownSkillAction: "Unknown skill action: {action}",
