@@ -2031,6 +2031,7 @@ export const enUS: MessageTree = {
     you: "You",
     cancelledShort: "Cancelled",
     badToolArgs: "The tool call arguments were not valid JSON — nothing was executed. Send the call again; the arguments must be valid JSON.",
+    mergeDiscardNote: "Merging keeps only the top-left cell and discards {n} non-empty cell(s): {cells} (undoable)",
     toolResultFailed: "Failed to package the tool result: {msg}",
     needSkillName: "Skill name required",
     skillNotFound: "Skill not found: \"{name}\"",

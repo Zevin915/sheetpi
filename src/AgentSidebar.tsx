@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, matchVoiceOption, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
 import { taskRisk, taskUndoable, truncateToolResult, quoteUnsafeBigInts } from "./tasks";
+import { parseA1Range } from "./appHelpers";
+import { scanMergeDiscards } from "./mergeDiscard";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
 import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
@@ -111,6 +113,8 @@ type UIMessage =
 interface PendingConfirm {
   name: string;
   args: any;
+  /** 合并等操作在确认卡上补的一句说明（如「将丢弃 2 个非空单元格：B2=120…」）；算不出来就不带（QA 03） */
+  note?: string;
 }
 
 const READ_ONLY = new Set(["get_context", "describe_sheet", "read_range", "select_range", "screenshot", "list_formulas", "switch_sheet"]);
@@ -1069,11 +1073,41 @@ export function AgentSidebar(props: Props) {
 
   const add = (m: UIMessage) => setMessages((prev) => [...prev, m].slice(-80));
 
-  function askConfirm(name: string, args: any): Promise<boolean> {
+  function askConfirm(name: string, args: any, note?: string): Promise<boolean> {
     return new Promise((resolve) => {
       confirmRef.current = resolve;
-      setPending({ name, args });
+      setPending({ name, args, note });
     });
+  }
+
+  /**
+   * QA 03：合并确认卡的丢弃说明。输入 task(merge) 的 params，解析表和区域后
+   * 用与界面合并 / 执行层共用的扫描（src/mergeDiscard.ts）算丢弃清单。
+   * 任何一步失败都返回 undefined——确认卡不能因为算说明而挂掉或不弹。
+   */
+  function mergeDiscardNote(params: any): string | undefined {
+    try {
+      const wb = (getAPI() as any).getActiveWorkbook?.();
+      if (!wb) return undefined;
+      const sheet = params?.sheet ? wb.getSheetByName?.(String(params.sheet)) : wb.getActiveSheet?.();
+      if (!sheet) return undefined;
+      let r0: number, c0: number, rows: number, cols: number;
+      const a1 = params?.range ? parseA1Range(String(params.range)) : null;
+      if (a1) {
+        r0 = a1.row; c0 = a1.col; rows = a1.rows; cols = a1.cols;
+      } else {
+        const rg = sheet.getSelection?.()?.getActiveRange?.();
+        if (!rg) return undefined;
+        r0 = Number(rg.getRow?.() ?? 0); c0 = Number(rg.getColumn?.() ?? 0);
+        rows = Number(rg.getHeight?.() ?? 1); cols = Number(rg.getWidth?.() ?? 1);
+      }
+      const d = scanMergeDiscards(sheet, r0, c0, rows, cols);
+      if (!d.length) return undefined;
+      const cells = d.slice(0, 5).map((x) => `${x.cell}=${String(x.value)}`).join(tr("common.listSeparator")) + (d.length > 5 ? "…" : "");
+      return tf("sb.mergeDiscardNote", { n: d.length, cells });
+    } catch {
+      return undefined;
+    }
   }
 
   function answer(ok: boolean) {
@@ -1736,7 +1770,10 @@ export function AgentSidebar(props: Props) {
               continue;
             }
             if (needConfirm(name, args)) {
-              const ok = await askConfirm(name, resolvedDisplayArgs(args));
+              // QA 03：合并的确认卡列出将丢弃的格。算 note 的这一步放在 try/catch 里（在
+              // mergeDiscardNote 内部），算不出来就不带 note，确认卡照常弹
+              const confirmNote = name === "task" && String(args?.task ?? "") === "merge" ? mergeDiscardNote(args?.params) : undefined;
+              const ok = await askConfirm(name, resolvedDisplayArgs(args), confirmNote);
               if (!ok) {
                 list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: "用户取消" }) }];
                 historyRef.current = list;
@@ -2194,6 +2231,7 @@ export function AgentSidebar(props: Props) {
         {pending && (
           <div className="agent-confirm">
             <div className="agent-confirm-head">{tf("sb.aiWantsTo", { name: pending.name })}</div>
+            {pending.note && <div className="agent-confirm-note">{pending.note}</div>}
             <pre className="agent-confirm-args">{JSON.stringify(pending.args, null, 2).slice(0, 1200)}</pre>
             <div className="agent-confirm-actions">
               <button className="agent-btn primary" onClick={() => answer(true)}>{tr("sb.doIt")}</button>

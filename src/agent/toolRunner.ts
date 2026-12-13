@@ -25,6 +25,7 @@ import { getViewportScroll, setViewportScroll } from "../repaint";
 import { rectWithinSelection } from "../tasks";
 import { readRangeBlocks, displayEqualsRaw, manualHiddenRows, filterHiddenRows } from "../cellRead";
 import { convertWriteValues } from "../writeValues";
+import { scanMergeDiscards } from "../mergeDiscard";
 
 export type AgentToolCtx = {
   activeKey: string;
@@ -550,7 +551,15 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         r.setBorder(api.Enum.BorderType.ALL, api.Enum.BorderStyleTypes.THIN, "#333333");
       }
     } else if (action === "merge") {
+      // QA 03：合并只保留左上角，其余非空格会被引擎静默丢掉。回执如实列出丢弃清单；
+      // 合并是引擎命令，撤销时被丢弃的值一起恢复（Mac 报告确认），如实标 undoable
+      const discarded = scanMergeDiscards(t.sheet, t.bounds.r1, t.bounds.c1, rows, cols);
       r.merge?.({ isForceMerge: true });
+      const list = discarded.slice(0, 20).map((d) => ({ cell: d.cell, value: d.value }));
+      return {
+        ok: true, action, range: targetA1(t), sheet: t.sheet.getSheetName?.(), undoable: true,
+        ...(list.length ? { discarded: list, discardedTotal: discarded.length } : {}),
+      };
     } else if (action === "unmerge") {
       api.executeCommand("sheet.command.remove-worksheet-merge", {
         unitId: wb.getId(), subUnitId: t.sheet.getSheetId(), ranges: [r.getRange()],

@@ -8,6 +8,7 @@ import { isIdLikeNumberText, normalizeNumericText } from "../src/numeric";
 import { quoteUnsafeBigInts } from "../src/tasks";
 import { organizeCellRead, displayEqualsRaw } from "../src/cellRead";
 import { expandCols, expandRows, headerDecision } from "../src/sortCore";
+import { mergeDiscardsFromMatrix } from "../src/mergeDiscard";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -174,6 +175,29 @@ function testSortHelpers() {
   assert(headerDecision(["产品A", 500], [["产品B", 600], ["产品C", 700]]) === false, "表头判定：两列纯数据表（数字过半但无文本表头列）不算表头——已知两可，hasHeader 显式指定兜底");
 }
 
+/* ---------- QA 03：合并丢弃清单 ---------- */
+
+function testMergeDiscards() {
+  // G1：F1:G3 九个非空值 → 除左上角外 8 个
+  const m = [
+    [1, 2, 3],
+    [4, 5, 6],
+    [7, 8, 9],
+  ];
+  const d = mergeDiscardsFromMatrix(m, 0, 5);   // F1 起（0 基行 0、列 5=F）
+  assert(d.length === 8, "合并扫描：3×3 非空区域丢 8 格");
+  assert(d[0].cell === "G1" && d[0].value === 2, "合并扫描：cell/value 与写入一致");
+  assert(d[7].cell === "H3", "合并扫描：末格地址正确");
+  // G2：只有左上角有值
+  assert(mergeDiscardsFromMatrix([[1, null], [null, null]], 0, 5).length === 0, "合并扫描：只有左上角有值时丢 0 格");
+  // G3：全空 + 只带样式的空格不算
+  assert(mergeDiscardsFromMatrix([[null, null], [null, null]]).length === 0, "合并扫描：全空区域 0 格");
+  assert(mergeDiscardsFromMatrix([[1, { s: "style1" }], [{ v: null, s: "x" }, ""]]).length === 0, "合并扫描：纯样式格与空串不算非空");
+  // 文本值
+  const d2 = mergeDiscardsFromMatrix([["甲", "乙"]], 0, 0);
+  assert(d2.length === 1 && d2[0].value === "乙", "合并扫描：文本值保留原样");
+}
+
 /* ---------- 源码接线断言（AgentSidebar / toolRunner 的关键调用） ---------- */
 
 function testWiring() {
@@ -198,6 +222,7 @@ testIdLike();
 testQuoteUnsafeBigInts();
 testOrganizeCellRead();
 testSortHelpers();
+testMergeDiscards();
 testWiring();
 console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

@@ -21,6 +21,7 @@ import { agentContextInfoWith, applyCanvasTextToneWith, applyFormulaTextWith, ap
 import { buildCmdCtx } from "./features/cmdCtx";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
+import { scanMergeDiscards } from "./mergeDiscard";
 import { shiftFormula } from "./formula";
 import { normalizeFormulaWithIssues } from "./formulaNormalize";
 
@@ -756,14 +757,10 @@ export default function App() {
       });
       showToast(tr("app.toast.unmerged"));
     } else {
+      // QA 03：丢弃计数抽成共用扫描（src/mergeDiscard.ts），与 AI 合并回执、侧栏确认卡同一口径
       let lost = 0;
       try {
-        const vals = r.getValues?.() ?? [];
-        vals.forEach((row: any[], ri: number) => row.forEach((c: any, ci: number) => {
-          if (ri === 0 && ci === 0) return;
-          const v = c && typeof c === "object" ? c.v : c;
-          if (v !== null && v !== undefined && String(v).trim() !== "") lost++;
-        }));
+        lost = scanMergeDiscards(sheet, ir.startRow, ir.startColumn, ir.endRow - ir.startRow + 1, ir.endColumn - ir.startColumn + 1).length;
       } catch { /* ignore */ }
       if (lost > 0 && !(await appConfirm(trf("app.confirm.mergeDrops", { n: lost }), { danger: true }))) return;
       r.merge({ isForceMerge: true });

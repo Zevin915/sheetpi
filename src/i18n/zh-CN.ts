@@ -2026,6 +2026,7 @@ export const zhCN = {
     you: "你",
     cancelledShort: "已取消",
     badToolArgs: "工具调用的参数不是合法 JSON，本次未执行；请重新发起这次调用，参数必须是合法 JSON。",
+    mergeDiscardNote: "合并后只保留左上角，将丢弃 {n} 个非空单元格：{cells}（可撤销）",
     toolResultFailed: "工具结果整理失败：{msg}",
     needSkillName: "需要技能名",
     skillNotFound: "找不到技能「{name}」",
