@@ -1,4 +1,5 @@
 import { taskLabel } from "./tasks";
+import { appConfirm } from "./appConfirm";
 import { getMeta, resolveSheet } from "./meta";
 import { getAPI } from "./univer";
 import { correctByPinyin } from "./homophone";
@@ -1841,7 +1842,7 @@ export function AgentSidebar(props: Props) {
 
   async function clearConversation() {
     if (busy) return;
-    if (!window.confirm(tr("sb.clearConvConfirm"))) return;
+    if (!(await appConfirm(tr("sb.clearConvConfirm"), { danger: true }))) return;
     if (convId) await deleteConversation(convId);
     const id = crypto.randomUUID();
     setConvId(id);
@@ -1920,7 +1921,7 @@ export function AgentSidebar(props: Props) {
       return false;
     }
     const keepCount = Math.max(2, Math.min(50, Number(compactKeep) || 10));
-    if (manual && !window.confirm(tf("sb.compactConfirm", { max: summaryMaxChars, keep: keepCount }))) return false;
+    if (manual && !(await appConfirm(tf("sb.compactConfirm", { max: summaryMaxChars, keep: keepCount })))) return false;
     add({ id: nextId(), kind: "status", text: manual ? tr("sb.compacting") : tr("sb.compactingAuto") });
     const contentText = (c: any) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p: any) => (p?.type === "text" ? p.text : "[截图]")).join(" ") : String(c ?? ""));
     const text = historyRef.current.map((m) => `${m.role}: ${contentText(m.content).slice(0, 1200)}`).join("\n").slice(-120000);

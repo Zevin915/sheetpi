@@ -3,6 +3,7 @@ import { IconPlus, IconTrash, IconSparkles, IconCheck } from "@tabler/icons-reac
 import { deepseekComplete } from "./agent";
 import { deleteSkill, saveSkills, toggleSkill, upsertSkill, type Skill } from "./skillStore";
 import { useT } from "./i18n";
+import { appConfirm } from "./appConfirm";
 
 interface Props {
   skills: Skill[];
@@ -104,9 +105,9 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
     setDraft(null);
   }
 
-  function remove() {
+  async function remove() {
     if (!active) return;
-    if (!window.confirm(tf("skills.deleteConfirm", { name: active.name }))) return;
+    if (!(await appConfirm(tf("skills.deleteConfirm", { name: active.name }), { danger: true }))) return;
     const next = deleteSkill(skills, active.id);
     saveSkills(next);
     onChange(next);
@@ -165,7 +166,7 @@ export function SkillCenter({ skills, apiKey, model, onChange, onClose }: Props)
                   <div className="skill-item-name">{s.name}</div>
                   <div className="skill-item-summary">{s.summary}</div>
                 </div>
-                <button className="skill-del" title={t("skills.delete")} onClick={(e) => { e.stopPropagation(); if (!window.confirm(tf("skills.deleteConfirm", { name: s.name }))) return; const next = deleteSkill(skills, s.id); saveSkills(next); onChange(next); if (s.id === activeId) setActiveId(next[0]?.id ?? null); }}>
+                <button className="skill-del" title={t("skills.delete")} onClick={async (e) => { e.stopPropagation(); if (!(await appConfirm(tf("skills.deleteConfirm", { name: s.name }), { danger: true }))) return; const next = deleteSkill(skills, s.id); saveSkills(next); onChange(next); if (s.id === activeId) setActiveId(next[0]?.id ?? null); }}>
                   <IconTrash size={13} stroke={1.8} />
                 </button>
               </div>

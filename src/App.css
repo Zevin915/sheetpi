@@ -314,6 +314,12 @@ body {
   box-shadow: var(--shadow-s);
 }
 .modal-actions button.primary:hover { background: var(--brand-strong); }
+/* 危险操作（覆盖文件/删除/丢弃数据）的确认按钮：红底白字（appConfirm 的 danger 选项，⑨） */
+.modal-actions button.danger {
+  background: var(--danger, #e5484d); color: #fff; font-weight: 500;
+  box-shadow: var(--shadow-s);
+}
+.modal-actions button.danger:hover { background: #d13d42; }
 
 /* ================= 拖拽遮罩 ================= */
 .drop-overlay {

@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
+import { appConfirm } from "../appConfirm";
 import { getMeta, invalidateMeta } from "../meta";
 import { logEvent } from "../logger";
 import { evaluateCustomFormula } from "../customFormulas";
@@ -659,7 +660,7 @@ export function sheetMgrWith(ctx: OpsCtx, ) {
         return activeId;
       }
       if (action === "delete") {
-        if (!window.confirm(tf("ops.deleteConfirm", { n: sel.length }))) return;
+        if (!(await appConfirm(tf("ops.deleteConfirm", { n: sel.length }), { danger: true }))) return;
         if (all.length - sel.length < 1) return showToast(t("ops.keepOne"));
         const visibleSel = sel.filter((s) => !hiddenOf(s));
         const visibleAll = all.filter((s) => !hiddenOf(s));

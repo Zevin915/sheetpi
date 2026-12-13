@@ -11,6 +11,7 @@ import {
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
+import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
 import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
 import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
@@ -375,6 +376,24 @@ export default function App() {
   // 直接返回 true，未保存内容会被静默丢掉（Windows 测试 F15），所以用应用内弹窗 + Promise。
   const [closeGate, setCloseGate] = useState<null | { names: string[]; resolve: (choice: "save" | "discard" | "cancel") => void }>(null);
   const askCloseGate = (names: string[]) => new Promise<"save" | "discard" | "cancel">((resolve) => setCloseGate({ names, resolve }));
+  // 通用确认弹窗宿主（appConfirm，Windows 测试 ⑨）：window.confirm 被 Tauri dialog 插件
+  // 垫成 async 函数，同步调用点拿到 Promise 恒真值等于自动点确定。所有确认改走这里。
+  // 弹窗同一时刻只显示一个，并发的请求排队（先来先答），避免先挂起的 Promise 永远等不到 resolve。
+  const confirmQueueRef = useRef<AppConfirmRequest[]>([]);
+  const [confirmGate, setConfirmGate] = useState<AppConfirmRequest | null>(null);
+  useEffect(() => {
+    setConfirmHost((req) => {
+      confirmQueueRef.current.push(req);
+      setConfirmGate(confirmQueueRef.current[0] ?? null);
+    });
+    return () => setConfirmHost(null);
+  }, []);
+  const settleConfirm = (ok: boolean) => {
+    const cur = confirmQueueRef.current.shift();
+    if (!cur) return;
+    setConfirmGate(confirmQueueRef.current[0] ?? null);
+    cur.resolve(ok);
+  };
   const [showSummary, setShowSummary] = useState(false);
   const [summarySourceData, setSummarySourceData] = useState<any[][]>([]);
   const [addr, setAddr] = useState("A1");
@@ -677,11 +696,17 @@ export default function App() {
 
   const refreshFmt = useCallback(() => refreshFmtWith(opsCtx), [activeRange, formulaFocus]);
 
-  /** 对选中区域应用样式；无选区时提示 */
-  const withRange = (fn: (r: any) => void) => {
+  /** 对选中区域应用样式；无选区时提示。fn 允许返回 Promise（async 操作里会 await
+   *  应用内确认弹窗，如合并丢弃确认）：Promise 的异常走 catch 提示，不吞错。 */
+  const withRange = (fn: (r: any) => void | Promise<void>) => {
     const r = activeRange();
     if (!r) { showToast(tr("app.err.selectCellFirst")); return; }
-    try { fn(r); } catch (e: any) { showToast(tr("app.err.opFailed") + (e?.message ?? e)); }
+    try {
+      const p = fn(r);
+      if (p && typeof (p as Promise<void>).catch === "function") {
+        (p as Promise<void>).catch((e: any) => showToast(tr("app.err.opFailed") + (e?.message ?? e)));
+      }
+    } catch (e: any) { showToast(tr("app.err.opFailed") + (e?.message ?? e)); }
   };
 
 
@@ -695,8 +720,8 @@ export default function App() {
   const applyHAlign = (a: "left" | "center" | "right") => withRange((r) => r.setHorizontalAlignment(a));
   const applyVAlign = (a: string) => withRange((r) => r.setVerticalAlignment(a));
   const applyWrap = () => withRange((r) => r.setWrap(!fmt.wrap));
-  /** 合并 / 拆分 切换 */
-  const toggleMerge = () => withRange((r) => {
+  /** 合并 / 拆分 切换（async：合并会丢非左上角内容时要先过应用内确认弹窗，⑨） */
+  const toggleMerge = () => withRange(async (r) => {
     const api = getAPI() as any;
     suspendFmtRef.current = true;
     window.setTimeout(() => { suspendFmtRef.current = false; }, 800);
@@ -720,7 +745,7 @@ export default function App() {
           if (v !== null && v !== undefined && String(v).trim() !== "") lost++;
         }));
       } catch { /* ignore */ }
-      if (lost > 0 && !window.confirm(trf("app.confirm.mergeDrops", { n: lost }))) return;
+      if (lost > 0 && !(await appConfirm(trf("app.confirm.mergeDrops", { n: lost }), { danger: true }))) return;
       r.merge({ isForceMerge: true });
       showToast(lost > 0 ? trf("app.toast.mergedDropped", { n: lost }) : tr("app.toast.merged"));
     }
@@ -1635,24 +1660,22 @@ export default function App() {
     }
   };
 
-  const handleLargeOpen = (r: any): boolean => {
+  const handleLargeOpen = async (r: any): Promise<boolean> => {
     if (!r?.large) return false;
     const { cells, rows, cols } = r.large;
     const canSparse = isTauri && !!r.ref?.path;
     const msg = trf("app.confirm.largeFile", { rows: rows.toLocaleString(), cols: cols, cells: cells.toLocaleString() });
-    if (canSparse && window.confirm(msg)) { void openSparseFile(r); return true; }
+    if (canSparse && (await appConfirm(msg))) { void openSparseFile(r); return true; }
     showToast(canSparse ? tr("app.toast.largeFileCancelled") : tr("app.err.tooLargeForBrowser"));
     return true;
   };
 
   const pivotCountOf = (doc: Doc) => Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
-  const confirmPivotLoss = (doc: Doc, silent = false, preserve = false): boolean => {
+  const confirmPivotLoss = async (doc: Doc, silent = false, preserve = false): Promise<boolean> => {
     const count = pivotCountOf(doc);
     if (!count || preserve) return true;
     if (silent) return false;
-    return window.confirm(
-      trf("app.confirm.pivotSave", { n: count })
-    );
+    return appConfirm(trf("app.confirm.pivotSave", { n: count }), { danger: true });
   };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
     logEvent({ type: "file.open", actor: "user", action: tr("app.tip.openWorkbook"), doc: fileName, detail: ref?.path ? "path" : ref ? "handle" : "memory" });
@@ -1681,7 +1704,7 @@ export default function App() {
     saveBlockedRef.current.add(key);
     const reason = err?.message ?? tr("app.err.fileChangedExternally");
     showToast(trf("app.toast.saveCancelled", { msg: reason }));
-    if (!window.confirm(trf("app.confirm.overwriteFile", { msg: reason }))) {
+    if (!(await appConfirm(trf("app.confirm.overwriteFile", { msg: reason }), { danger: true }))) {
       setStatus("k:app.status.unsaved");
       return "cancelled";
     }
@@ -1731,7 +1754,7 @@ export default function App() {
         return;
       }
       const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
-      if (!confirmPivotLoss(doc, silent, preservePivot)) {
+      if (!(await confirmPivotLoss(doc, silent, preservePivot))) {
         if (!silent) setStatus("k:app.status.unsaved");
         return;
       }
@@ -2555,7 +2578,7 @@ export default function App() {
     try {
       const r = await openFile();
       if (!r) return;
-      if (handleLargeOpen(r)) return;
+      if (await handleLargeOpen(r)) return;
       await addDoc(r.snapshot, r.name, r.ref);
       // 无论是否拿到可写句柄都记录最近打开（input 兜底打开的也能在列表里看到）
       await addRecent(r.name, r.ref);
@@ -2579,7 +2602,7 @@ export default function App() {
       for (const path of paths) {
         try {
           const r = await openTauriPath(path);
-          if (handleLargeOpen(r)) continue;
+          if (await handleLargeOpen(r)) continue;
           await addDoc(r.snapshot, r.name, r.ref);
           await addRecent(r.name, r.ref);
         } catch (e: any) {
@@ -2658,7 +2681,7 @@ export default function App() {
     closePop();
     const r = await openRecent(entry);
     if (r) {
-      if (handleLargeOpen(r)) return;
+      if (await handleLargeOpen(r)) return;
       await addDoc(r.snapshot, r.name, r.ref);
       await addRecent(r.name, r.ref);
       refreshRecents();
@@ -2683,7 +2706,7 @@ export default function App() {
       const snap = await getSnapshot();
       if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return; }
       const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
-      if (!confirmPivotLoss(doc, false, preservePivot)) return;
+      if (!(await confirmPivotLoss(doc, false, preservePivot))) return;
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
       const snapForSave = preservePivot ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw } : snapWithoutPivot;
       const r = await saveAsNew(snapForSave, doc.name);
@@ -4133,6 +4156,21 @@ export default function App() {
         </div>
       )}
 
+      {/* 通用确认弹窗（appConfirm，Windows 测试 ⑨）：window.confirm 被 Tauri dialog 插件垫成
+          async 函数，同步调用点拿到 Promise 恒真值等于自动点「确定」。点遮罩 = 取消。 */}
+      {confirmGate && (
+        <div className="modal-mask" onClick={() => settleConfirm(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            {confirmGate.opts.title ? <div className="modal-title">{confirmGate.opts.title}</div> : null}
+            <div className="modal-hint">{confirmGate.message}</div>
+            <div className="modal-actions">
+              <button onClick={() => settleConfirm(false)}>{confirmGate.opts.cancelText ?? tr("common.cancel")}</button>
+              <button className={confirmGate.opts.danger ? "danger" : "primary"} onClick={() => settleConfirm(true)}>{confirmGate.opts.okText ?? tr("common.confirm")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="grid-wrap">
         <div
           ref={containerRef}
@@ -4168,8 +4206,8 @@ export default function App() {
             : c);
           setChartVersion((v) => v + 1);
           markUserEdited();
-        }} onDelete={(id) => {
-          if (!window.confirm(tr("app.confirm.deleteChart"))) return;
+        }} onDelete={async (id) => {
+          if (!(await appConfirm(tr("app.confirm.deleteChart"), { danger: true }))) return;
           const doomed = (chartsRef.current[activeKey] ?? []).find((c: any) => c.id === id);
           if (doomed?.source === "imported" && doomed.rawPath) {
             chartRawRef.current[activeKey] = dropImportedChartRaw(chartRawRef.current[activeKey] ?? [], String(doomed.rawPath));

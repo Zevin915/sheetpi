@@ -1,6 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { useT } from "../i18n";
+import { appConfirm } from "../appConfirm";
 
 export type PagesPanelCtx = {
   activeKey: string;
@@ -63,8 +64,8 @@ export function PagesPanel({ ctx }: { ctx: PagesPanelCtx }) {
                             markPagesEdited();
                             savePagesNow();
                           }}>{t("pages.rename")}</button>
-                          <button className="page-card-btn danger" onClick={() => {
-                            if (!window.confirm(tf("pages.deleteConfirm", { name: p.title }))) return;
+                          <button className="page-card-btn danger" onClick={async () => {
+                            if (!(await appConfirm(tf("pages.deleteConfirm", { name: p.title }), { danger: true }))) return;
                             pagesRef.current[activeKey] = list.filter((x) => x.id !== p.id);
                             if (activePageId === p.id) setActivePageId(null);
                             setPagesVersion((v) => v + 1);

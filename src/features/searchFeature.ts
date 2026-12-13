@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
+import { appConfirm } from "../appConfirm";
 import { compileQuery, matchCell, computeReplacement, cellValueText, cellDisplayText, SEARCH_HIT_LIMIT, type SearchOptions, type ReplacementPlan } from "../search";
 import { loadCachedSnapshot } from "../files";
 import { logEvent } from "../logger";
@@ -406,7 +407,7 @@ export async function replaceAllHitsWith(ctx: SearchFeatureCtx, ) {
         ? t("search.replaceAll.undoCrossDoc")
         : t("search.replaceAll.undoCrossDocUnsupported");
     const target = searchReplace === "" ? t("search.replaceAll.emptyTarget") : searchReplace;
-    if (!window.confirm(tf("search.replaceAll.confirm", { scope: scopeLabel, n: total, q: searchQ.trim(), target, skippedNote, capNote, undoNote }))) return;
+    if (!(await appConfirm(tf("search.replaceAll.confirm", { scope: scopeLabel, n: total, q: searchQ.trim(), target, skippedNote, capNote, undoNote })))) return;
     // 1) 活动文档：写活单元格，整段一个撤销分组
     runUndoGrouped(() => {
       for (const p of activePlans) writeLiveReplacement(p.hit.sheetId, p.hit.row, p.hit.col, p.next);

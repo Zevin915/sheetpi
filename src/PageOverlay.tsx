@@ -3,6 +3,7 @@ import { IconArrowLeft, IconTrash, IconDownload } from "@tabler/icons-react";
 import type { PageDoc } from "./pages";
 import { parseA1Range } from "./cellRef";
 import { useT, t as tt } from "./i18n";
+import { appConfirm } from "./appConfirm";
 
 /**
  * 页面截图桥（页面内）：
@@ -204,7 +205,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
 
   // 页面（iframe sandbox）通过 postMessage 请求表格数据，只读；只接受当前页面 iframe 且 token 匹配的消息
   useEffect(() => {
-    const onMsg = (e: MessageEvent) => {
+    const onMsg = async (e: MessageEvent) => {
       const frameWin = frameRef.current?.contentWindow;
       if (!frameWin || e.source !== frameWin) return;
       const d = e.data;
@@ -236,7 +237,7 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: t("overlay.emptyParam") });
         } else if (!rg || cells > MAX_RANGE_CELLS) {
           reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: tf("overlay.writeRangeBad", { n: MAX_RANGE_CELLS }) });
-        } else if (!window.confirm(tf("overlay.writeRequest", { sheet: range, rows: values.length }))) {
+        } else if (!(await appConfirm(tf("overlay.writeRequest", { sheet: range, rows: values.length })))) {
           reply({ type: "sheetpi:setRangeResult", requestId: d.requestId, ok: false, reason: t("overlay.userDeclined") });
         } else {
           const res = setRange?.(range, values);

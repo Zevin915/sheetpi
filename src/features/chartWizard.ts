@@ -3,6 +3,7 @@ import { chartRect, defaultChartSize, findFreeSpot } from "../chartLayout";
 import { getAPI } from "../univer";
 import { CHART_PALETTES } from "../chartView";
 import { t, tf } from "../i18n";
+import { appConfirm } from "../appConfirm";
 import { buildChartModel, columnNumberFormat, detectTitleRow, isDateNumberFormat, rangeRawValues, type ChartStyle, type ChartValueFormat } from "../charts";
 import { buildSummary, summaryFields, type Agg, type SummaryResult } from "../summary";
 import { type InsertOptions } from "../DataQueryModal";
@@ -786,8 +787,8 @@ export function openEditChartWith(ctx: ChartWizardCtx, chart: any) {
     setShowChart(true);
 }
 
-  /** 把所有图表复制到「图表集合」：按来源表从上到下，同表图表从左到右 */
-export function collectChartsWith(ctx: ChartWizardCtx, ) {
+  /** 把所有图表复制到「图表集合」：按来源表从上到下，同表图表从左到右（async：覆盖已有集合要过应用内确认弹窗，⑨） */
+export async function collectChartsWith(ctx: ChartWizardCtx, ) {
   const { activeKey, chartsRef, markUserEdited, setChartVersion, showToast } = ctx;
 
     try {
@@ -832,7 +833,7 @@ export function collectChartsWith(ctx: ChartWizardCtx, ) {
         cursor = chartRow + rows * 14;
       }
       if (!clones.length) { showToast(t("chartWizard.noChartsToCollect")); return; }
-      if (existing && !window.confirm(t("chart.confirmReplaceCollection"))) return;
+      if (existing && !(await appConfirm(t("chart.confirmReplaceCollection"), { danger: true }))) return;
       if (existing && !wb.deleteSheet(existing)) { showToast(t("chartWizard.replaceCollectionFailed")); return; }
       const target = wb.insertSheet?.(collectionName);
       if (!target) { showToast(t("chartWizard.createCollectionFailed")); return; }
@@ -1068,7 +1069,8 @@ export function openDataQueryWith(ctx: ChartWizardCtx, ) {
     }
 }
 
-export function onBuildSummaryWith(ctx: ChartWizardCtx, ) {
+/** 生成汇总表（async：列数超 20 要过应用内确认弹窗，⑨ 同类调用点） */
+export async function onBuildSummaryWith(ctx: ChartWizardCtx, ) {
   const { dirtyRef, setDirty, setShowSummary, setStatus, showToast, sumCfg, summaryColEstimate } = ctx;
 
     try {
@@ -1079,7 +1081,7 @@ export function onBuildSummaryWith(ctx: ChartWizardCtx, ) {
         return;
       }
       if (summaryColEstimate > 20) {
-        if (!window.confirm(tf("chartWizard.tooManyColsConfirm", { n: summaryColEstimate }))) return;
+        if (!(await appConfirm(tf("chartWizard.tooManyColsConfirm", { n: summaryColEstimate })))) return;
       }
       const r: SummaryResult = buildSummary({
         rowFields: sumCfg.rowFields,
