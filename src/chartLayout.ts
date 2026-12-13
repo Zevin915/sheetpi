@@ -16,7 +16,34 @@ export const HEADER_H = 24;
 /** 图表挨着别的图表放时留的间距（像素）：自动摆放和拖动吸附都用它，不让两张图贴在一起 */
 export const CHART_GAP_PX = 24;
 
+/** 图表能缩到的最小尺寸（像素，表上坐标）：太小看不清里面的内容，拖动时夹住不翻转 */
+export const CHART_MIN_W = 240;
+export const CHART_MIN_H = 160;
+
 export type SheetRect = { left: number; top: number; width: number; height: number };
+
+/** 拖缩放手柄：n/s/e/w 四条边 + ne/nw/se/sw 四个角 */
+export type ResizeHandle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+
+/**
+ * 拖手柄缩放：rect 是拖动前的图表矩形，(dx, dy) 是指针在表上的位移（已除以缩放）。
+ * 被拖的边 / 角跟随指针，对边 / 角固定；宽高夹在最小尺寸内——指针越过对边时图不再变小、
+ * 也不翻转（左 / 上边缘贴着固定下来的对边）。纯函数，可在 Node 里测。
+ */
+export function resizeRect(rect: SheetRect, handle: ResizeHandle, dx: number, dy: number, minW = CHART_MIN_W, minH = CHART_MIN_H): SheetRect {
+  const east = handle.includes("e"), west = handle.includes("w");
+  const south = handle.includes("s"), north = handle.includes("n");
+  let width = rect.width, height = rect.height;
+  if (east) width = Math.max(minW, rect.width + dx);
+  if (west) width = Math.max(minW, rect.width - dx);
+  if (south) height = Math.max(minH, rect.height + dy);
+  if (north) height = Math.max(minH, rect.height - dy);
+  return {
+    left: west ? rect.left + rect.width - width : rect.left,
+    top: north ? rect.top + rect.height - height : rect.top,
+    width, height,
+  };
+}
 
 /** 从第 0 行 / 列起，累加 count 个的高度 / 宽度 */
 export function prefixSize(kind: "row" | "col", count: number, sizeOf: SizeOf): number {

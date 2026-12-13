@@ -4310,6 +4310,30 @@ export default function App() {
             : c);
           setChartVersion((v) => v + 1);
           markUserEdited();
+        }} onResize={(id, at) => {
+          const list = chartsRef.current[activeKey] ?? [];
+          const old = list.find((c) => c.id === id);
+          if (!old) return;
+          // 缩放后的位置：拖左 / 上边或角时左上角挪了格子，照拖动一样换成「格子 + 格内偏移」
+          const col = Math.max(0, at.col);
+          const row = Math.max(0, at.row);
+          const offX = at.offX ?? 0, offY = at.offY ?? 0;
+          const w = Math.max(1, Math.round(at.size?.width ?? 0));
+          const h = Math.max(1, Math.round(at.size?.height ?? 0));
+          const same = col === old.anchor.col && row === old.anchor.row
+            && offX === (old.anchor.offX ?? 0) && offY === (old.anchor.offY ?? 0)
+            && old.anchor.toCol == null && old.anchor.toRow == null
+            && w === Math.round(Number(old.anchor.width) || 0) && h === Math.round(Number(old.anchor.height) || 0);
+          if (same) return;
+          // 宽高写进模型；导入的「从哪格到哪格」的图改成按大小记（同挪动），不然存盘后会弹回旧尺寸
+          const anchor: any = { ...old.anchor, col, row, offX, offY, width: w, height: h };
+          delete anchor.toCol;
+          delete anchor.toRow;
+          chartsRef.current[activeKey] = list.map((c) => c.id === id
+            ? { ...c, anchor, anchorMoved: true }
+            : c);
+          setChartVersion((v) => v + 1);
+          markUserEdited();
         }} onDelete={async (id) => {
           if (!(await appConfirm(tr("app.confirm.deleteChart"), { danger: true }))) return;
           const doomed = (chartsRef.current[activeKey] ?? []).find((c: any) => c.id === id);

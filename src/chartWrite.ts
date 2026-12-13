@@ -299,6 +299,26 @@ export function patchDrawingAnchors(xml: string, relsXml: string, models: ChartM
         b = b.replace(/(<(?:[a-z]+:)?to>[\s\S]*?<(?:[a-z]+:)?col>)(\d+)(<\/(?:[a-z]+:)?col>)/, `$1${toCol + dCol}$3`);
         b = b.replace(/(<(?:[a-z]+:)?to>[\s\S]*?<(?:[a-z]+:)?row>)(\d+)(<\/(?:[a-z]+:)?row>)/, `$1${toRow + dRow}$3`);
       }
+      // 缩放过的图（拖手柄改了宽高）：模型已按「大小」记（width / height，toCol / toRow 已删），
+      // 原始 drawing 里的锚点要同步改写，否则存盘再打开会弹回旧尺寸。
+      // 两格锚定换成单格锚定 + ext（大小固定，Excel 里对应「随格子移动、不随格子变尺寸」）；
+      // 本来就是单格 / 绝对锚定的直接改 ext 的 cx / cy。像素换 EMU（1px = 9525 EMU）。
+      const wPx = model.anchor.width, hPx = model.anchor.height;
+      if (wPx != null && hPx != null && model.anchor.toCol == null && model.anchor.toRow == null) {
+        const cx = Math.max(9525, Math.round(wPx * 9525));
+        const cy = Math.max(9525, Math.round(hPx * 9525));
+        const two = b.match(/^<((?:xdr:)?)twoCellAnchor\b[^>]*>/);
+        if (two) {
+          const p = two[1];
+          b = b.replace(/^<((?:xdr:)?)twoCellAnchor\b[^>]*>/, `<${p}oneCellAnchor>`);
+          b = b.replace(`</${p}twoCellAnchor>`, `</${p}oneCellAnchor>`);
+          b = b.replace(new RegExp(`<${p}to>[\\s\\S]*?</${p}to>`), "");
+          b = b.replace(new RegExp(`</${p}from>`), `</${p}from><${p}ext cx="${cx}" cy="${cy}"/>`);
+        } else {
+          b = b.replace(/(<(?:[a-z]+:)?ext\b[^>]*cx=")(\d+)(")/, `$1${cx}$3`);
+          b = b.replace(/(<(?:[a-z]+:)?ext\b[^>]*cy=")(\d+)(")/, `$1${cy}$3`);
+        }
+      }
       return b;
     });
   }

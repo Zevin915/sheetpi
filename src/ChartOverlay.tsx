@@ -4,7 +4,7 @@ import { useT } from "./i18n";
 import { chartOption, echarts, type ChartModel } from "./chartView";
 import { IconArrowsMove } from "@tabler/icons-react";
 import { getSheetZoom, getViewportScroll } from "./repaint";
-import { chartRect, HEADER_H, HEADER_W, indexAt, snapRect, type SheetRect } from "./chartLayout";
+import { chartRect, HEADER_H, HEADER_W, indexAt, resizeRect, snapRect, type ResizeHandle, type SheetRect } from "./chartLayout";
 
 /** 引擎 API：没初始化好就返回 null，不在渲染期抛错（以前在这里直接取引擎曾把白屏引进来）。
  *  正式包没有 window.__SHEETPI__ 调试钩子，跟随滚动 / 缩放必须显式把这个传给 repaint 的读取函数 */
@@ -85,8 +85,13 @@ function gridLinesNear(sheet: any, x: number, y: number) {
   return { xs: near("col", x), ys: near("row", y) };
 }
 
-function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLines, onDelete, onEdit, onGuides, onDrop }: {
+/** 缩放手柄的方位（四条边 + 四个角），和 chartLayout.resizeRect 对应 */
+const RESIZE_HANDLES: ResizeHandle[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+
+function ChartBox({ chart, dark, left, top, width, height, hovered, zoom, peers, gridLines, onDelete, onEdit, onGuides, onDrop, onResizeEnd }: {
   chart: ChartModel; dark: boolean; left: number; top: number; width: number; height: number;
+  /** 指针悬在这张图上（图层命中测试给出）：露出缩放手柄和工具按钮 */
+  hovered: boolean;
   /** 工作表的缩放比例：图层整体放大了这么多倍，鼠标在屏幕上移动的距离要除以它才是表上的像素 */
   zoom: number;
   /** 同一张表上别的图表在表上的矩形（吸附用） */
@@ -98,6 +103,8 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
   onGuides: (g: Guides) => void;
   /** 放下：相对原位置的位移（像素，表上坐标） */
   onDrop: (d: { x: number; y: number }) => void;
+  /** 缩放结束：拖出来的新矩形（表上像素）；Esc 取消时不回调 */
+  onResizeEnd: (rect: SheetRect) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -109,10 +116,18 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
   const [snapped, setSnapped] = useState(false);
   const start = useRef<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  // 缩放：拖动中的实时矩形只存在本地（onResizeEnd 提交后才写回模型），避免中途重建 ECharts 实例
+  const [resizing, setResizing] = useState<{ handle: ResizeHandle; x: number; y: number } | null>(null);
+  const [live, setLive] = useState<SheetRect | null>(null);
+  const resizeBase = useRef<SheetRect>({ left: 0, top: 0, width: 0, height: 0 });
+  const liveRef = useRef<SheetRect | null>(null);
+  const liveRaf = useRef(0);
   const onGuidesRef = useRef(onGuides);
   onGuidesRef.current = onGuides;
   const onDropRef = useRef(onDrop);
   onDropRef.current = onDrop;
+  const onResizeEndRef = useRef(onResizeEnd);
+  onResizeEndRef.current = onResizeEnd;
   const peersRef = useRef(peers);
   peersRef.current = peers;
   const gridLinesRef = useRef(gridLines);
@@ -126,7 +141,10 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
     return () => { chartInst.dispose(); inst.current = null; };
   }, [chart.id]);
   useEffect(() => { inst.current?.setOption(chartOption(chart, dark), true); }, [chart, dark, lang]);
-  useEffect(() => { inst.current?.resize(); }, [width, height]);
+  // 拖手柄时宽高每帧都在变：ECharts 按 canvas 重排重绘，内容实时跟随、不留黑边
+  const effW = live ? live.width : width;
+  const effH = live ? live.height : height;
+  useEffect(() => { inst.current?.resize(); }, [effW, effH]);
 
   const beginMove = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -176,12 +194,77 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moving, left, top, width, height, zoom]);
 
+  const stopLivePaint = () => {
+    if (liveRaf.current) { cancelAnimationFrame(liveRaf.current); liveRaf.current = 0; }
+    liveRef.current = null;
+  };
+  const beginResize = (e: React.PointerEvent, handle: ResizeHandle) => {
+    e.stopPropagation();
+    e.preventDefault();
+    resizeBase.current = { left, top, width, height };
+    liveRef.current = { left, top, width, height };
+    setLive({ left, top, width, height });
+    setResizing({ handle, x: e.clientX, y: e.clientY });
+  };
+  useEffect(() => {
+    if (!resizing) return;
+    // 指针移动比屏幕刷新快：同一帧的多次 move 合并成一次重绘（ECharts resize 是整幅重画）
+    const apply = (r: SheetRect) => {
+      liveRef.current = r;
+      if (!liveRaf.current) {
+        liveRaf.current = requestAnimationFrame(() => {
+          liveRaf.current = 0;
+          if (liveRef.current) setLive(liveRef.current);
+        });
+      }
+    };
+    const move = (e: PointerEvent) => {
+      const d = resizing;
+      apply(resizeRect(resizeBase.current, d.handle, (e.clientX - d.x) / (zoom || 1), (e.clientY - d.y) / (zoom || 1)));
+    };
+    const finish = () => {
+      const r = liveRef.current;
+      stopLivePaint();
+      setResizing(null);
+      setLive(null);
+      // 指针没挪动（点了手柄就松开）不算缩放；位置和尺寸都对不上才提交
+      const b = resizeBase.current;
+      if (r && (Math.round(r.width) !== Math.round(b.width) || Math.round(r.height) !== Math.round(b.height)
+        || Math.round(r.left) !== Math.round(b.left) || Math.round(r.top) !== Math.round(b.top))) {
+        onResizeEndRef.current(r);
+      }
+    };
+    const cancel = () => {
+      stopLivePaint();
+      setResizing(null);
+      setLive(null);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") cancel(); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resizing, zoom]);
+
   return (
-    <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "") + (moving && snapped ? " snapped" : "")}
+    <div ref={boxRef} className={"chart-box" + (moving ? " moving" : "") + (moving && snapped ? " snapped" : "") + (resizing ? " resizing" : "") + (hovered && !moving ? " hovered" : "")}
       data-chart-id={chart.id}
-      style={{ left, top, width, height, transform: drag ? `translate3d(${drag.x}px,${drag.y}px,0)` : undefined }}
+      style={{ left: live ? live.left : left, top: live ? live.top : top, width: effW, height: effH, transform: drag ? `translate3d(${drag.x}px,${drag.y}px,0)` : undefined }}
       title={chart.title || t("chart.defaultTitle")} onClick={moving ? commitMove : undefined}>
       <div ref={ref} className="chart-box-inner" />
+      {/* 缩放手柄：四边 + 四角的热区（指针靠近边缘就变方向光标），悬停 / 拖动中露出手柄方块。
+          热区放在按钮前面：重叠处（右上角挨着删除按钮）让按钮优先响应 */}
+      {RESIZE_HANDLES.map((h) => (
+        <div key={h} className={`chart-rz chart-rz-${h}`} onPointerDown={(e) => beginResize(e, h)} />
+      ))}
+      {RESIZE_HANDLES.map((h) => <div key={h} className={`chart-rz-dot ${h}`} />)}
       <button className="chart-edit" title={t("chart.editChart")} onClick={(e) => { e.stopPropagation(); onEdit(chart); }}>✎</button>
       {/* 导入的图表也要能在应用内删除（之前只有应用内新建的图表有删除按钮） */}
       <button className="chart-del" title={t("chart.deleteChart")} onClick={(e) => { e.stopPropagation(); onDelete(chart.id); }}>×</button>
@@ -194,17 +277,19 @@ function ChartBox({ chart, dark, left, top, width, height, zoom, peers, gridLine
   );
 }
 
-export function ChartOverlay({ charts, version, onDelete, onEdit, onMove }: {
+export function ChartOverlay({ charts, version, onDelete, onEdit, onMove, onResize }: {
   charts: ChartModel[]; version: number;
   onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void;
   /** 图表被拖到新位置：at 里有格子、格内偏移和当前大小 */
   onMove: (id: string, at: ChartDrop) => void;
+  /** 图表被拖手柄缩放：at 里有新位置（拖左 / 上边时起点格会变）、格内偏移和新大小 */
+  onResize: (id: string, at: ChartDrop) => void;
 }) {
   if (!charts.length) return null;
-  return <ChartLayer charts={charts} version={version} onDelete={onDelete} onEdit={onEdit} onMove={onMove} />;
+  return <ChartLayer charts={charts} version={version} onDelete={onDelete} onEdit={onEdit} onMove={onMove} onResize={onResize} />;
 }
 
-function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (id: string, at: ChartDrop) => void }) {
+function ChartLayer({ charts, version, onDelete, onEdit, onMove, onResize }: { charts: ChartModel[]; version: number; onDelete: (id: string) => void; onEdit: (chart: ChartModel) => void; onMove: (id: string, at: ChartDrop) => void; onResize: (id: string, at: ChartDrop) => void }) {
   const layerRef = useRef<HTMLDivElement>(null);
   const { t } = useT();
   const [, setSwitch] = useState(0);
@@ -270,20 +355,50 @@ function ChartLayer({ charts, version, onDelete, onEdit, onMove }: { charts: Cha
     return () => cancelAnimationFrame(raf);
   }, [sid]);
 
+  // 悬停命中：图表本体对指针穿透（不挡滚轮和下面的选格），所以用图层统一侦测——
+  // 屏幕坐标按 transform（滚动 + 缩放）换回表上坐标，落在哪张图的矩形里就亮出它的手柄和按钮
+  const mineRef = useRef<{ c: ChartModel; r: SheetRect }[]>([]);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const hoverRef = useRef<string | null>(null);
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const el = layerRef.current;
+      if (!el) return;
+      let id: string | null = null;
+      try {
+        const rc = el.getBoundingClientRect();
+        const z = zoomRef.current || 1;
+        const x = (e.clientX - rc.left) / z, y = (e.clientY - rc.top) / z;
+        for (const m of mineRef.current) {
+          if (x >= m.r.left && x <= m.r.left + m.r.width && y >= m.r.top && y <= m.r.top + m.r.height) { id = m.c.id; break; }
+        }
+      } catch { /* ignore */ }
+      if (id !== hoverRef.current) { hoverRef.current = id; setHoverId(id); }
+    };
+    window.addEventListener("pointermove", onMove);
+    return () => window.removeEventListener("pointermove", onMove);
+  }, []);
+
   // 所有 Hook 都已调用完，这里再按“没有活动工作表”返回空
   if (!sheet) return null;
   const mine = charts.filter((c) => c.sheetId === sid).map((c) => ({ c, r: baseLayout(c, sheet) }));
+  mineRef.current = mine;
   return (
     <div className="chart-layer" aria-label={t("chart.sheetCharts")} style={{ clipPath: `inset(${HEADER_H * zoom}px 48px 60px ${HEADER_W * zoom}px)` }}>
       <div className="chart-scroll" ref={layerRef}>
       {mine.map(({ c, r }) => (
-        <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={r.left} top={r.top} width={r.width} height={r.height} zoom={zoom}
+        <ChartBox key={`${c.id}-${version}`} chart={c} dark={dark} left={r.left} top={r.top} width={r.width} height={r.height} hovered={hoverId === c.id} zoom={zoom}
           peers={mine.filter((o) => o.c !== c).map((o) => o.r)}
           gridLines={(x, y) => gridLinesNear(sheet, x, y)}
           onDelete={onDelete} onEdit={onEdit} onGuides={setGuides}
           onDrop={(d) => {
             const at = cellAtPx(sheet, r.left + d.x, r.top + d.y);
             onMove(c.id, { ...at, size: { width: r.width, height: r.height } });
+          }}
+          onResizeEnd={(rect) => {
+            // 缩放后的左上角落在哪一格、格内偏移多少（拖左 / 上边时起点格会变）；尺寸四舍五入成整数像素
+            const at = cellAtPx(sheet, rect.left, rect.top);
+            onResize(c.id, { ...at, size: { width: Math.round(rect.width), height: Math.round(rect.height) } });
           }} />
       ))}
       {guides && guides.x != null && <div className="chart-guide v" style={{ left: guides.x, top: guides.top, height: guides.bottom - guides.top }} />}

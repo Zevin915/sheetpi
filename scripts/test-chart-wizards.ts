@@ -2,7 +2,7 @@
 // 写法照 scripts/test-regressions.ts；跑法：pnpm exec tsx scripts/test-chart-wizards.ts
 import { buildChartModel, detectTitleRow } from "../src/charts";
 import { chartOption, CHART_PALETTES } from "../src/chartView";
-import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, snapRect, spanCount, CHART_GAP_PX, type SheetRect } from "../src/chartLayout";
+import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, resizeRect, snapRect, spanCount, CHART_GAP_PX, CHART_MIN_H, CHART_MIN_W, type SheetRect } from "../src/chartLayout";
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
@@ -225,7 +225,9 @@ function testChartLayout() {
     { anchorMoved: true, rawPath: "xl/charts/chart2.xml", anchor: { col: 3, row: 5, width: 700, height: 430 } } as any,
   ]);
   assert(moved.includes('<xdr:col>6</xdr:col><xdr:colOff>114300</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>66675</xdr:rowOff>'), "存回文件：导入的图拖动对齐后，起点和格内偏移都写回原 drawing");
-  assert(moved.includes('<xdr:to><xdr:col>11</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>23</xdr:row>'), "存回文件：两格锚定的图挪动后，终点跟着平移");
+  // 挪动 / 缩放过的两格图：应用内改按大小记后，存盘也跟着换成单格锚定 + ext——
+  // 重开时的尺寸就是保存时看到的像素大小，不再从「跨几列几行」反推（列宽行高变了也不走样）
+  assert(!moved.includes("<xdr:to>") && moved.includes(`<xdr:ext cx="${700 * 9525}" cy="${430 * 9525}"/>`), "存回文件：两格锚定的图挪动 / 缩放后改按大小存（单格锚定 + ext，尺寸固定）");
 }
 
 /**
@@ -316,7 +318,64 @@ async function testChartAnchorRoundTrip() {
   const a1 = back.__charts?.find((c: any) => c.title === importedTitle)?.anchor ?? {};
   const a2 = back.__charts?.find((c: any) => c.title === "带偏移的新建图")?.anchor ?? {};
   assert(a1.col === 6 && a1.row === 3 && a1.offX === 12 && a1.offY === 7, `存回再打开：导入的图（原锚定方式${wasTwoCell ? "两格" : "单格"}）挪动后的位置和格内偏移都在（${JSON.stringify(a1)}）`);
+  assert(a1.width === 700 && a1.height === 430, `存回再打开：挪动 / 缩放后的大小 700×430 保留（实际 ${a1.width}×${a1.height}）`);
+  assert(a1.toCol == null && a1.toRow == null, "存回再打开：改按大小记的图不再有「到哪格」（尺寸不会随格子弹回）");
   assert(a2.col === 2 && a2.row === 40 && a2.offX === 5 && a2.offY === 9, `存回再打开：新建图的格内偏移还在（${JSON.stringify(a2)}）`);
+}
+
+/** 拖手柄缩放的纯逻辑：被拖的边 / 角跟随指针，对边固定；最小尺寸夹住不翻转 */
+function testResizeRect() {
+  const base: SheetRect = { left: 100, top: 80, width: 480, height: 300 };
+  const se = resizeRect(base, "se", 70, 40);
+  assert(se.left === 100 && se.top === 80 && se.width === 550 && se.height === 340, `缩放：拖 se 角左上固定，宽高跟随指针（实际 ${JSON.stringify(se)}）`);
+  const nw = resizeRect(base, "nw", -50, -30);
+  assert(nw.left === 50 && nw.top === 50 && nw.width === 530 && nw.height === 330, `缩放：拖 nw 角右下固定，左上跟随指针（实际 ${JSON.stringify(nw)}）`);
+  const w = resizeRect(base, "w", 100, 0);
+  assert(w.left === 200 && w.top === 80 && w.width === 380 && w.height === 300, `缩放：拖 w 边左边缘跟随、右边固定（实际 ${JSON.stringify(w)}）`);
+  const n = resizeRect(base, "n", 0, -20);
+  assert(n.left === 100 && n.top === 60 && n.height === 320, `缩放：拖 n 边上边缘跟随、下边固定（实际 ${JSON.stringify(n)}）`);
+  const e = resizeRect(base, "e", -60, 0);
+  assert(e.left === 100 && e.width === 420, `缩放：拖 e 边往回缩，左边缘不动（实际 ${JSON.stringify(e)}）`);
+  const flipW = resizeRect(base, "w", 10000, 0);
+  assert(flipW.width === CHART_MIN_W && flipW.left === base.left + base.width - CHART_MIN_W && flipW.left + flipW.width === base.left + base.width, `缩放：拖 w 边越过右边，夹在最小宽 ${CHART_MIN_W}、不翻转（实际 ${JSON.stringify(flipW)}）`);
+  const flipSe = resizeRect(base, "se", -10000, -10000);
+  assert(flipSe.width === CHART_MIN_W && flipSe.height === CHART_MIN_H && flipSe.left === 100 && flipSe.top === 80, `缩放：往回缩过头，夹在最小 ${CHART_MIN_W}×${CHART_MIN_H}、不翻转（实际 ${JSON.stringify(flipSe)}）`);
+  const flipN = resizeRect(base, "n", 0, 10000);
+  assert(flipN.height === CHART_MIN_H && flipN.top === base.top + base.height - CHART_MIN_H, `缩放：拖 n 边越过下边，夹在最小高、不翻转（实际 ${JSON.stringify(flipN)}）`);
+}
+
+/** 缩放后的导入图存回 xlsx：两格锚定换成单格 + ext（大小固定），单格直接改 ext，宽高不丢 */
+function testPatchResizedAnchor() {
+  const drawing =
+    `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
+    `<xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>12</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>` +
+    `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 2"/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>` +
+    `<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
+    `<xdr:ext cx="4572000" cy="2857500"/>` +
+    `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="3" name="Chart 3"/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId2"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>` +
+    `</xdr:wsDr>`;
+  const rels =
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>` +
+    `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart2.xml"/>` +
+    `</Relationships>`;
+  // 缩放后的模型和 ChartOverlay 放下时写的一样：width / height 记大小，toCol / toRow 已删
+  const models: any[] = [
+    { rawPath: "xl/charts/chart1.xml", anchorMoved: true, anchor: { col: 2, row: 1, offX: 0, offY: 0, width: 320, height: 200 } },
+    { rawPath: "xl/charts/chart2.xml", anchorMoved: true, anchor: { col: 0, row: 20, offX: 4, offY: 6, width: 500, height: 360 } },
+  ];
+  const out = patchDrawingAnchors(drawing, rels, models);
+  const two = out.match(/<xdr:oneCellAnchor[^>]*>[\s\S]*?<\/xdr:oneCellAnchor>/g) ?? [];
+  assert((out.match(/twoCellAnchor/g) ?? []).length === 0, `缩存放盘：两格锚定已换成单格锚定（实际还有 ${(out.match(/twoCellAnchor/g) ?? []).length} 处）`);
+  assert(two.length === 2, `缩存放盘：两个锚点都是单格（实际 ${two.length} 个 oneCellAnchor）`);
+  const first = two[0] ?? "";
+  assert(!first.includes("editAs") && !first.includes("<xdr:to>"), "缩存放盘：换锚点后 editAs / to 元素已清掉");
+  assert(first.includes(`<xdr:ext cx="${320 * 9525}" cy="${200 * 9525}"/>`), `缩存放盘：两格锚定的图写入了新尺寸 320×200（EMU，实际 ${first.match(/<xdr:ext[^>]*>/)?.[0] ?? "无 ext"}）`);
+  assert(first.indexOf("<xdr:ext") > first.indexOf("</xdr:from>") && first.indexOf("<xdr:ext") < first.indexOf("<xdr:graphicFrame"), "缩存放盘：ext 紧跟 from 之后（CT_OneCellAnchor 的元素顺序）");
+  const second = two[1] ?? "";
+  assert(second.includes(`<xdr:ext cx="${500 * 9525}" cy="${360 * 9525}"/>`), `缩存放盘：原本单格的图 ext 改成 500×360（实际 ${second.match(/<xdr:ext[^>]*>/)?.[0] ?? "无 ext"}）`);
+  assert(second.includes("<xdr:colOff>38100</xdr:colOff>") && second.includes("<xdr:rowOff>57150</xdr:rowOff>"), "缩存放盘：格内偏移同时写回（4px / 6px → EMU）");
 }
 
 async function main() {
@@ -325,6 +384,8 @@ async function main() {
   testComboLabelLayout();
   testChartLayout();
   testDefaultChartSize();
+  testResizeRect();
+  testPatchResizedAnchor();
   testAggregateFuncs();
   testWarmPalette();
   await testChartAnchorRoundTrip();
