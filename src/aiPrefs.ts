@@ -57,9 +57,9 @@ export interface AiPrefs {
   wakeWord: string;
   /** 语音声音名称（空=自动选中文自然声音） */
   voiceName: string;
-  /** 语速 0.5–1.5 */
+  /** 语速 0.6–1.4（设置页滑条范围） */
   voiceRate: number;
-  /** 音调 0.5–1.5 */
+  /** 音调 0.7–1.3（设置页滑条范围） */
   voicePitch: number;
   /** DeepSeek TTS 音色：stella 女声 / tide 男声 */
   ttsVoice: "stella" | "tide";
