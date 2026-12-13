@@ -325,15 +325,25 @@ export function isOleCompound(buf: ArrayBuffer | Uint8Array | null | undefined):
  *  实测没有任何调用方按值比对这段文字，所以做成函数不会有副作用，且切语言后立即正确。 */
 export const encryptedFileMessage = () => t("files.encrypted");
 
-/** 打开前的检查：把 OLE 容器直接交给 xlsx 解析只会得到 “Can't find end of central directory” 这类英文报错 */
-export function assertReadableWorkbook(buf: ArrayBuffer | Uint8Array): void {
-  if (isOleCompound(buf)) throw new Error(t("files.encrypted"));
+/** 打开前的检查：把 OLE 容器直接交给 xlsx 解析只会得到 “Can't find end of central directory” 这类英文报错。
+ *  OLE 头有两种常见来源：.xls 旧格式（Excel 97-2003）和加密的 xlsx——按扩展名区分提示（Windows 测试 G6）。 */
+export function assertReadableWorkbook(buf: ArrayBuffer | Uint8Array, name?: string): void {
+  if (!isOleCompound(buf)) return;
+  if (name && /\.xls$/i.test(name) && !/\.xlsx$/i.test(name)) throw new Error(t("files.legacyXls"));
+  throw new Error(t("files.encrypted"));
 }
 
 async function parseBuffer(name: string, buf: ArrayBuffer) {
   if (/\.csv$/i.test(name)) return csvToSnapshot(name, buf);
-  assertReadableWorkbook(buf);
-  return xlsxToSnapshot(buf);
+  assertReadableWorkbook(buf, name);
+  try {
+    return await xlsxToSnapshot(buf);
+  } catch (e: any) {
+    // 解析失败的原始异常（如 “Cannot set properties of undefined (setting 'sheetNo')”）对用户没意义：
+    // 给一句可行动的中文提示，原始错误进 console 便于排查（Windows 测试 G6）
+    console.warn("[open] 解析失败", name, e);
+    throw new Error(t("files.parseFailed"));
+  }
 }
 
 function readFileRef(ref: FileRef): Promise<OpenedFile> {
@@ -387,7 +397,8 @@ export async function openFile(): Promise<OpenedFile | null> {
     const dialog = await tauriMod("plugin-dialog");
     const path: string | null = await dialog.open({
       multiple: false,
-      filters: [{ name: t("files.spreadsheetFilter"), extensions: ["xlsx", "csv"] }],
+      // .xls 也放行：选进来才能给出「暂不支持 .xls 旧格式」的明确提示，而不是灰着选不了（G6）
+      filters: [{ name: t("files.spreadsheetFilter"), extensions: ["xlsx", "csv", "xls"] }],
     });
     if (!path) return null;
     return readTauriPath(path);
@@ -440,9 +451,10 @@ export async function openRecent(entry: RecentEntry): Promise<OpenedFile | null>
 
 /* ---------- 拖拽打开 ---------- */
 
-/** 处理拖拽进窗口的文件（xlsx/csv），返回可加载的快照结构 */
+/** 处理拖拽进窗口的文件（xlsx/csv/xls），返回可加载的快照结构。
+ *  .xls 也要接住：进来才能给出「暂不支持旧格式」提示，而不是被扩展名过滤静默丢掉（G6）。 */
 export async function openDroppedFiles(files: FileList | File[]): Promise<OpenedFile | null> {
-  const file = Array.from(files).find((f) => /\.(xlsx|csv)$/i.test(f.name));
+  const file = Array.from(files).find((f) => /\.(xlsx|csv|xls)$/i.test(f.name));
   if (!file) return null;
   if (!warnWebLarge(file)) return null;
   const buf = await file.arrayBuffer();
@@ -452,7 +464,7 @@ export async function openDroppedFiles(files: FileList | File[]): Promise<Opened
 /** 一次拖入多个文件时用这个：逐个打开，坏文件不拖累其余文件（失败的带 error 字段返回，snapshot 为 null）。
  *  openDroppedFiles 的行为保持不变（只开第一个），老调用方不受影响。 */
 export async function openDroppedFilesAll(files: FileList | File[]): Promise<OpenedFile[]> {
-  const picked = Array.from(files ?? []).filter((f) => /\.(xlsx|csv)$/i.test(f.name));
+  const picked = Array.from(files ?? []).filter((f) => /\.(xlsx|csv|xls)$/i.test(f.name));
   const out: OpenedFile[] = [];
   for (const file of picked) {
     if (!warnWebLarge(file)) continue;
@@ -471,7 +483,7 @@ function pickInputFile(): Promise<File | null> {
   return new Promise((res) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".xlsx,.csv";
+    input.accept = ".xlsx,.csv,.xls";
     input.onchange = () => res(input.files?.[0] ?? null);
     // 现代浏览器：用户取消文件选择也要 resolve，否则打开流程会永久挂起
     input.addEventListener("cancel", () => res(null));

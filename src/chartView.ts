@@ -99,11 +99,16 @@ function formatValue(v: any, format: ChartValueFormat = "raw", decimals = 0): st
   return s;
 }
 
+/** 百分比堆积：把每类的占比归一化成小数（0.3333 = 33.33%）。
+ *  以前给的是 0-100 的「百分数值」，再被百分比格式（源单元格 0.00% 或轴格式 percent）×100 一次，
+ *  Y 轴就出现 3000%-5000% 这类双倍百分比（Windows 测试：崩溃恢复后 Y 轴异常）。
+ *  改成小数后，percentStacked 的轴/标签统一按「值已是占比」处理（见下方 isPercent 分支），
+ *  显式选了单位（万/亿等）照常生效。 */
 function normalizePercent(series: ChartModel["series"], cats: any[]) {
   const totals = cats.map((_, i) => series.reduce((n, s) => n + Math.abs(Number(s.values[i]) || 0), 0));
   return series.map((s) => ({
     ...s,
-    values: s.values.map((v, i) => totals[i] ? Math.round((Number(v) || 0) / totals[i] * 10000) / 100 : 0),
+    values: s.values.map((v, i) => totals[i] ? Math.round((Number(v) || 0) / totals[i] * 1e6) / 1e6 : 0),
   }));
 }
 
@@ -341,6 +346,13 @@ export function chartOption(model: ChartModel, dark = false): any {
   const isPercent = grouping === "percentStacked";
   const seriesData = isPercent ? normalizePercent(model.series, cats) : model.series;
   const horizontal = model.horizontal;
+  // 百分比堆积的数值已经是占比（0.3333）：轴和标签不再套用源单元格的数字格式（它描述的是
+  // 原始值，不是归一化后的占比），用户没显式选轴单位时默认按百分比显示（与 Excel 一致）
+  const axisFormatEff = isPercent && axisFormat === "raw" ? "percent" as ChartValueFormat : axisFormat;
+  const axis2FormatEff = isPercent && axis2Format === "raw" ? "percent" as ChartValueFormat : axis2Format;
+  const axisPatternEff = isPercent ? undefined : primaryPattern;
+  const axis2PatternEff = isPercent ? undefined : secondaryPattern;
+  const labelFormatEff = (fmt: ChartValueFormat) => (isPercent && fmt === "raw" ? "percent" as ChartValueFormat : fmt);
   const hasExplicitAxis = seriesData.some((s) => s.axis === "secondary");
   const secondary = model.kind === "combo" && (hasExplicitAxis || model.secondaryAxis === true);
   const series = seriesData.map((s, i) => ({
@@ -358,7 +370,7 @@ export function chartOption(model: ChartModel, dark = false): any {
       return cfg.show ? {
         show: true, fontSize: 9,
         position: cfg.pos === "center" ? "inside" : "top",
-        formatter: (p: any) => formatLabelValue(p.value, cfg.fmt, cfg.decimals, s.numberFormat),
+        formatter: (p: any) => formatLabelValue(p.value, labelFormatEff(cfg.fmt), cfg.decimals, isPercent && cfg.fmt === "raw" ? undefined : s.numberFormat),
       } : undefined;
     })(),
     // 组合图柱 + 线都开数据标签时标签容易叠在一起：只对组合图开启 echarts 的标签避让（重叠的隐藏）
@@ -366,7 +378,7 @@ export function chartOption(model: ChartModel, dark = false): any {
     emphasis: { focus: "series" },
   }));
   const allNums = seriesData.flatMap((s) => s.values).map((v) => Number(v)).filter(Number.isFinite);
-  const numStr = allNums.length ? maxOf(allNums.map((v) => formatAxisValue(v, axisFormat, style.axisDecimals ?? 2, primaryPattern).length)) : 4;
+  const numStr = allNums.length ? maxOf(allNums.map((v) => formatAxisValue(v, axisFormatEff, style.axisDecimals ?? 2, axisPatternEff).length)) : 4;
   const catStr = maxOf(cats.map((c) => String(c ?? "").length), 1);
   const numPx = Math.min(180, numStr * 6.4 + 12);
   const catPx = Math.min(190, catStr * 6.2 + 12);
@@ -408,7 +420,8 @@ export function chartOption(model: ChartModel, dark = false): any {
     nameGap: horizontal ? (showX ? 16 : 8) : (showY ? Math.max(14, numPx - 10) : 14),
     nameRotate: horizontal ? 0 : 90,
     nameTextStyle: { fontSize: 10, fontWeight: "bold", color: textColor },
-    axisLabel: { show: horizontal ? showX : showY, fontSize: 10, fontWeight: "bold", color: textColor, formatter: axisFormatter },
+    axisLabel: { show: horizontal ? showX : showY, fontSize: 10, fontWeight: "bold", color: textColor,
+      formatter: (v: any) => formatAxisValue(v, axisFormatEff, style.axisDecimals ?? 2, axisPatternEff) },
     axisLine: { show: true, lineStyle: { width: 1.5, color: dark ? "rgba(255,255,255,.5)" : "rgba(0,0,0,.5)" } },
     splitLine: { lineStyle: { color: dark ? "rgba(255,255,255,.14)" : "rgba(128,128,128,.18)" } },
   };
@@ -426,7 +439,7 @@ export function chartOption(model: ChartModel, dark = false): any {
   const secondaryAxis = secondary ? {
     ...valueAxis, name: showY2Title ? style.axisY2 || undefined : undefined, nameRotate: 90, position: "right", nameGap: 8, splitLine: { show: false },
     axisLabel: { ...valueAxis.axisLabel, show: style.showAxisY2Values !== false,
-      formatter: (v: any) => formatAxisValue(v, axis2Format, style.axis2Decimals ?? style.axisDecimals ?? 2, secondaryPattern) },
+      formatter: (v: any) => formatAxisValue(v, axis2FormatEff, style.axis2Decimals ?? style.axisDecimals ?? 2, axis2PatternEff) },
   } : null;
   return {
     ...base,

@@ -105,11 +105,30 @@ export function onLangChange(fn: (lang: Lang) => void): () => void {
   return () => { listeners.delete(fn); };
 }
 
+/** 平台判定：macOS 显示 ⌘/⇧/⌥，Windows/Linux 显示 Ctrl/Shift/Alt（Windows 测试 W8）。
+ *  只认 UA 里的 Mac/iOS 字样；Node（无 navigator）按非 Mac 处理，替换成 Ctrl 形式。 */
+const IS_MAC = (() => {
+  try { return /Mac|iPhone|iPad/i.test((globalThis as any).navigator?.userAgent ?? ""); } catch { return false; }
+})();
+
+/**
+ * 非 macOS 平台把语言包里的快捷键修饰符符号换成平台按键：
+ * ⌘⇧→Ctrl+Shift+、⌘→Ctrl+、⇧→Shift+、⌥→Alt+。
+ * 语言包里本来就写了双平台说明的文案（含 "Mac" 或 "Ctrl"，如「Mac 用 ⌘，Windows 用 Ctrl」、
+ * 「⌘/Ctrl + Enter」）保持原样，避免把解释性文字改坏。
+ * 语言包里修饰符后面都紧跟按键字母（⌘S、⌘Enter），所以替换不会产生悬空的 "+"。
+ */
+export function withPlatformKeys(s: string): string {
+  if (IS_MAC) return s;
+  if (/Ctrl|Mac/.test(s)) return s;
+  return s.replace(/⌘⇧/g, "Ctrl+Shift+").replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/⌥/g, "Alt+");
+}
+
 /**
  * 取文案。key 由类型保证存在；万一运行时传了不存在的路径（动态拼接），原样返回 key，便于在界面上直接看出来。
  */
 export function t(key: MessageKey): string {
-  return lookup(PACKS[current] as unknown as Tree, key) ?? key;
+  return withPlatformKeys(lookup(PACKS[current] as unknown as Tree, key) ?? key);
 }
 
 /** 取文案并替换 {name} 占位符。没给的占位符原样保留（便于发现漏传）。 */
