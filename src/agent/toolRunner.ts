@@ -370,6 +370,13 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const startRow = a1 ? a1.row : Math.max(0, num(args.startRow, 0));
       const startCol = a1 ? a1.col : Math.max(0, num(args.startCol, 0));
       if (!Number.isFinite(startRow) || !Number.isFinite(startCol)) throw new Error(ti("tr.badStartRowCol"));
+      // QA 06：values 每格只接受字符串/数字/布尔/null。传对象报错并指路 formula-write——
+      // 不采纳「values 里写 {f:"=…"} 对象」：多一条通道就多一处要解释和测试的契约
+      for (const row of values) {
+        for (const v of row ?? []) {
+          if (v !== null && v !== undefined && typeof v === "object") throw new Error(ti("tr.valuesObjectUseFormulaWrite"));
+        }
+      }
       // QA 05：编号型字符串（前导零 / ≥11 位纯整数）定向保留为文本，其余字符串照旧交给引擎自动识别；
       // asText: true 时本次所有字符串都按文本写。转换是纯函数（src/writeValues.ts），可单测
       const asText = args.asText === true;
@@ -377,17 +384,20 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       sh.getRange(startRow, startCol, values.length, values[0].length).setValues(conv.cells);
       mark(); invalidateMeta();
       const written = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + values[0].length - 1)}${startRow + values.length}`;
-      // 回执：被保留成文本的格最多列 20 个，另给总数，并提示模型如果要参与计算就按数字类型重写（fixplan 2.3 B）
+      // 回执（fixplan 2.3 B / 2.4 护栏一）：保留成文本的格和 = 开头按文本写的格最多各列 20 个，
+      // 另给总数；模型据此能在下一步自己纠正。两类都没有时不加字段，省 token
       const keptCells = conv.kept.slice(0, 20).map(({ r, c }) => `${colLetter(startCol + c)}${startRow + r + 1}`);
+      const likeCells = conv.formulaLike.slice(0, 20).map(({ r, c }) => `${colLetter(startCol + c)}${startRow + r + 1}`);
+      const notes: string[] = [];
+      if (keptCells.length) notes.push(tf("tr.textKeptNote", { cells: keptCells.join(ti("common.listSeparator")) }));
+      if (likeCells.length) notes.push(tf("tr.formulaLikeNote", { cells: likeCells.join(ti("common.listSeparator")) }));
       return {
         written: values.length * values[0].length,
         range: written,
         sheet: sh.getSheetName?.(),
-        ...(keptCells.length ? {
-          textKept: keptCells,
-          textKeptTotal: conv.kept.length,
-          note: tf("tr.textKeptNote", { cells: keptCells.join(ti("common.listSeparator")) }),
-        } : {}),
+        ...(keptCells.length ? { textKept: keptCells, textKeptTotal: conv.kept.length } : {}),
+        ...(likeCells.length ? { formulaLike: likeCells, formulaLikeTotal: conv.formulaLike.length } : {}),
+        ...(notes.length ? { note: notes.join(" ") } : {}),
         ...(asText ? { asText: true } : {}),
       };
     }

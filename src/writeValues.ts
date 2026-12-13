@@ -20,7 +20,7 @@ export interface WriteConversion {
   cells: any[][];
   /** 自动保留为文本的格（相对 values 的 0 基行列）——回执 textKept 用 */
   kept: { r: number; c: number }[];
-  /** 以 = 开头、按文本写入的格——回执 formulaLike 用（QA 06 的行为变更单独提交；本提交恒为空） */
+  /** 以 = 开头、按文本写入的格——回执 formulaLike 用（QA 06） */
   formulaLike: { r: number; c: number }[];
 }
 
@@ -32,10 +32,9 @@ export interface WriteConversion {
  *  4. `'` + 纯数字串 → 去掉引号按文本写（Excel 的文本前缀语义，QA 59；只处理这一种是因为
  *     "'2024-01-01" 去掉引号后剩余部分会被引擎认成日期）
  *  5. asText: true 时的字符串 → 文本（本次调用所有字符串都按文本写）
- *  6. 编号型字符串 → 文本，记入 kept
- *  7. 其他字符串（日期、百分比、金额、以 = 开头的串……）→ 原样交给引擎，保持现有自动识别
- *     （QA 06 会把「= 开头按文本」作为行为变更单独提交，回落时只回滚那一个）
- *  formulaLike 数组为 QA 06 预留，本提交恒为空。
+ *  6. 以 = 开头的字符串 → 文本（QA 06 默认值变更；要算公式用 formula-write），记入 formulaLike
+ *  7. 编号型字符串 → 文本，记入 kept
+ *  8. 其他字符串（日期、百分比、金额……）→ 原样交给引擎，保持现有自动识别
  */
 export function convertWriteValues(values: any[][], opts: { asText?: boolean } = {}): WriteConversion {
   const cells: any[][] = [];
@@ -51,6 +50,7 @@ export function convertWriteValues(values: any[][], opts: { asText?: boolean } =
       if (typeof v === "string") {
         const t = v.trim();
         if (/^'\d+$/.test(t)) { out.push({ v: t.slice(1), t: FORCE_STRING }); continue; }
+        if (t.startsWith("=")) { out.push({ v, t: FORCE_STRING }); formulaLike.push({ r, c }); continue; }
         if (opts.asText) { out.push({ v, t: FORCE_STRING }); continue; }
         if (isIdLikeNumberText(t)) { out.push({ v: t, t: FORCE_STRING }); kept.push({ r, c }); continue; }
         out.push(v);

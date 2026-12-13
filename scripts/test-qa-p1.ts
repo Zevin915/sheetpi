@@ -42,6 +42,13 @@ function testConvertWriteValues() {
   assert(isText(r4.cells[0][0]) && r4.cells[0][0].v === "000123", "写入转换：'000123 去引号保文本");
   assert(r4.cells[0][1] === "'2024-01-01'", "写入转换：'2024-01-01' 不被改动");
 
+  // QA 06：= 开头一律按文本，不再当公式执行
+  const r7 = convertWriteValues([["=2+3", "=HYPERLINK(\"x\")", "=cmd|' /C calc'!A0", "emoji", "换行"]]);
+  assert(r7.cells[0].slice(0, 3).every(isText), "写入转换：= 开头按文本（t:4）");
+  assert(r7.cells[0][0].v === "=2+3" && r7.cells[0][2].v === "=cmd|' /C calc'!A0", "写入转换：= 原文逐字符保留");
+  assert(r7.cells[0][3] === "emoji" && r7.cells[0][4] === "换行", "写入转换：普通字符串不受影响");
+  assert(r7.formulaLike.length === 3, "写入转换：formulaLike 恰好 3 格");
+
   // asText: true：所有字符串都按文本，没有格式识别
   const r5 = convertWriteValues([["2026-12-31", "12%", "1E5"]], { asText: true });
   assert(r5.cells[0].every(isText) && r5.cells[0][0].v === "2026-12-31", "写入转换：asText 时全部按文本");

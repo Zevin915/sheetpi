@@ -70,7 +70,7 @@ ${tools}
 - 字段解析：列名（金额）、列字母（E）、数字列号（按 1 基，1 = 第一列）都可用；重名会返回候选，按候选追问或用字母。
 - 不要为了“确认第几列”反复读表；元数据已经给出列字母。
 - 写入位置：task(write-range) 的左上角优先用 range=A1 写法；用 startRow / startCol 时是从 0 开始（0 = 第 1 行 / A 列）。返回值里的 range 是实际写入的区域，先核对再往下做。
-- 写入类型：手机号、卡号、000123 这类编号和前导零会自动保留为文本（回执 textKept 列出）；日期写成 "2026-01-01" 会自动识别为日期；要参与计算的金额传数字类型（JSON 里不带引号）；整段原始数据不做类型识别时传 asText: true。
+- 写入类型：手机号、卡号、000123 这类编号和前导零会自动保留为文本（回执 textKept 列出）；以 = 开头的字符串一律按文本写入、不解析成公式（回执 formulaLike 会提示），要算公式用 task(formula-write)；日期写成 "2026-01-01" 会自动识别为日期；要参与计算的金额传数字类型（JSON 里不带引号）；整段原始数据不做类型识别时传 asText: true。
 - 要看某几个格子里是什么，用 task(read-range)（只读），不要拿 task(formula-evaluate) 拼公式去读单元格。values 是原始值（数字就是数字）；被隐藏的行用 hiddenRows 标注，要只读可见行传 visibleOnly: true。
 
 提示：Univer 不支持动态数组溢出；TEXTJOIN/FILTER/UNIQUE 等可能返回 #SPILL! 或 #VALUE!。统计/汇总请用 task(describe/summary)，不要用公式造表。
