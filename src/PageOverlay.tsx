@@ -288,7 +288,11 @@ export function PageOverlay({ page, pages, onSwitch, onClose, onDelete, getSelec
           <button className="page-btn" onClick={exportHtml}><IconDownload size={13} stroke={1.8} /> {t("overlay.exportHtml")}</button>
           <button className="page-btn" onClick={() => void exportPng()}><IconDownload size={13} stroke={1.8} /> {t("overlay.exportPng")}</button>
           <button className="page-btn" onClick={onClose}><IconArrowLeft size={13} stroke={1.8} /> {t("overlay.backToSheet")}</button>
-          <button className="page-btn danger" onClick={onDelete}><IconTrash size={13} stroke={1.8} /> {t("overlay.delete")}</button>
+          <button className="page-btn danger" onClick={async () => {
+            // Windows 测试②批：删除页面不可恢复，与其他删操作一致走应用内确认（appConfirm）
+            if (!(await appConfirm(tf("overlay.deletePageConfirm", { name: page.title }), { danger: true }))) return;
+            onDelete();
+          }}><IconTrash size={13} stroke={1.8} /> {t("overlay.delete")}</button>
         </div>
       </div>
       {String(page.html ?? "").trim() ? (

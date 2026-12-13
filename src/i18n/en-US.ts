@@ -1879,6 +1879,7 @@ export const enUS: MessageTree = {
   overlay: {
     backToSheet: "Back to sheet",
     delete: "Delete",
+    deletePageConfirm: "Delete the page \"{name}\"? This can't be undone.",
     emptyContent: "The page is empty",
     emptyParam: "Missing argument",
     emptyPage: "This page is empty. Ask the assistant to generate one, or replace the content via “Export HTML” above.",

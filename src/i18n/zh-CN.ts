@@ -1874,6 +1874,7 @@ export const zhCN = {
   overlay: {
     backToSheet: "返回表格",
     delete: "删除",
+    deletePageConfirm: "删除页面「{name}」？删除后不可恢复。",
     emptyContent: "页面内容为空",
     emptyParam: "参数为空",
     emptyPage: "页面内容为空。让助手生成一个页面，或在上方“导出 HTML”里替换内容。",
