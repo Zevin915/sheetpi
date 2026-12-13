@@ -31,7 +31,7 @@ import { AnimationOverlay } from "./AnimationOverlay";
 import { type AnimSpec } from "./animations";
 import { PageOverlay } from "./PageOverlay";
 import { createPage, type PageDoc } from "./pages";
-import { loadPagesForDoc, savePagesForDoc, loadPagesForIdentity, deletePagesByIdentity } from "./pageStore";
+import { loadPagesForDoc, savePagesForDoc, loadPagesForIdentity, deletePagesByIdentity, rebindPagesForSavedFile } from "./pageStore";
 
 import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
@@ -1114,7 +1114,9 @@ export default function App() {
     if (ok && identity) pagesIdentityRef.current.set(key, identity);
     return ok;
   };
-  /** 文件在 SheetPi 里保存后大小/内容变了：把页面索引换到新身份上，并清掉旧身份 */
+  /** 文件在 SheetPi 里保存后大小/内容变了：把页面索引换到新身份上，并清掉旧身份。
+   *  QA 02 加固：换绑规则抽到 src/pageStore.ts（可单测），带两条防丢护栏（内存空时从
+   *  旧身份取回、新索引写失败不删旧索引），护栏触发记 pages.guard 事件 */
   const indexPagesForSavedFile = async (key: string, snap: any, oldIdentity: string | null) => {
     try {
       const doc = docsRef.current.find((d) => d.key === key);
@@ -1123,10 +1125,23 @@ export default function App() {
       const identity = identityOfSnapshot(doc.ref, snap);
       if (!identity) return;
       const prev = oldIdentity ?? pagesIdentityRef.current.get(key) ?? null;
-      if (prev && prev !== identity) await deletePagesByIdentity(prev);
+      const res = await rebindPagesForSavedFile(
+        {
+          loadByIdentity: loadPagesForIdentity,
+          save: (k, pages, ident) => savePagesForDoc(k, pages, ident ?? undefined),
+          deleteIdentity: deletePagesByIdentity,
+          onGuard: (kind, detail) => {
+            logEvent({ type: "pages.guard", actor: "system", action: kind, detail: `n=${detail.n ?? "-"} prev=${detail.prevIdentity ?? "-"} new=${detail.newIdentity ?? identity}` });
+          },
+        },
+        key, pagesRef.current[key] ?? [], identity, prev,
+      );
+      if (res.restored) {
+        pagesRef.current[key] = res.pages;
+        setPagesVersion((v) => v + 1);
+      }
       docIdentityRef.current.set(key, identity);
       pagesIdentityRef.current.set(key, identity);
-      await savePagesForDoc(key, pagesRef.current[key] ?? [], identity);
     } catch { /* ignore */ }
   };
 

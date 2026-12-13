@@ -10,6 +10,7 @@ import { organizeCellRead, displayEqualsRaw } from "../src/cellRead";
 import { expandCols, expandRows, headerDecision } from "../src/sortCore";
 import { mergeDiscardsFromMatrix } from "../src/mergeDiscard";
 import { analyzeDateColumn } from "../src/dateExtract";
+import { rebindPagesForSavedFile, type PageRebindIO } from "../src/pageStore";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -228,6 +229,65 @@ function testDateAnalysis() {
   assert(!g.failure && g.plainNumbers === 0, "日期分析：带日期格式的序列号不算普通数字");
 }
 
+/* ---------- QA 02 加固：页面索引换绑护栏（P2/P3） ---------- */
+
+function makeIO() {
+  const byIdentity = new Map<string, any[]>();
+  const byKey = new Map<string, any[]>();
+  const deleted: string[] = [];
+  const guards: string[] = [];
+  const io: PageRebindIO = {
+    loadByIdentity: async (id) => byIdentity.get(id) ?? [],
+    save: async (doc, pages, ident) => {
+      byKey.set(doc, pages);
+      if (ident) byIdentity.set(ident, pages);
+      return true;
+    },
+    deleteIdentity: async (id) => { deleted.push(id); byIdentity.delete(id); },
+    onGuard: (kind) => guards.push(kind),
+  };
+  return { io, byIdentity, byKey, deleted, guards };
+}
+
+async function testPagesGuard() {
+  const doc = "doc1";
+  // P4: 正常保存——内存有页面，换绑并删旧索引，无护栏事件
+  {
+    const { io, byIdentity, deleted, guards } = makeIO();
+    byIdentity.set("old", [{ id: "p1", title: "页面1", html: "<p>1</p>", createdAt: 1, updatedAt: 1 }]);
+    const res = await rebindPagesForSavedFile(io, doc, [{ id: "p1", title: "页面1", html: "<p>1</p>", createdAt: 1, updatedAt: 1 }], "new", "old");
+    assert(res.saved && !res.restored, "页面换绑：正常保存成功");
+    assert(deleted.includes("old") && byIdentity.get("new")?.length === 1, "页面换绑：旧索引删除、新索引有页面");
+    assert(guards.length === 0, "页面换绑：正常路径无护栏事件");
+  }
+  // P2: 内存列表为空、旧身份有页面 → 取回内存、不删旧索引、有 pages.guard
+  {
+    const { io, byIdentity, deleted, guards } = makeIO();
+    byIdentity.set("old", [{ id: "p1", title: "页面1", html: "<p>1</p>", createdAt: 1, updatedAt: 1 }]);
+    const res = await rebindPagesForSavedFile(io, doc, [], "new", "old");
+    assert(res.restored && res.pages.length === 1, "页面护栏：空内存从旧身份取回页面");
+    assert(!deleted.includes("old"), "页面护栏：护栏触发时不删旧索引");
+    assert(byIdentity.get("new")?.length === 1, "页面护栏：取回的页面写进新索引");
+    assert(guards.includes("restore"), "页面护栏：记 restore 护栏事件");
+  }
+  // P3: 新索引写失败 → 旧索引没被删
+  {
+    const { io, byIdentity, deleted, guards } = makeIO();
+    byIdentity.set("old", [{ id: "p1", title: "页面1", html: "<p>1</p>", createdAt: 1, updatedAt: 1 }]);
+    const failing: PageRebindIO = { ...io, save: async () => false };
+    const res = await rebindPagesForSavedFile(failing, doc, [{ id: "p1", title: "页面1", html: "<p>1</p>", createdAt: 1, updatedAt: 1 }], "new", "old");
+    assert(!res.saved && !deleted.includes("old"), "页面护栏：新索引写失败不删旧索引");
+    assert(guards.includes("saveFailed"), "页面护栏：记 saveFailed 护栏事件");
+    assert(byIdentity.get("old")?.length === 1, "页面护栏：失败后旧身份页面仍在");
+  }
+  // P2 变体：内存空且旧身份也没有页面 → 正常写空索引，无护栏
+  {
+    const { io, deleted, guards } = makeIO();
+    const res = await rebindPagesForSavedFile(io, doc, [], "new", "old");
+    assert(res.saved && !res.restored && deleted.includes("old") && guards.length === 0, "页面换绑：内存和旧身份都为空时正常换绑");
+  }
+}
+
 /* ---------- 源码接线断言（AgentSidebar / toolRunner 的关键调用） ---------- */
 
 function testWiring() {
@@ -254,6 +314,7 @@ testOrganizeCellRead();
 testSortHelpers();
 testMergeDiscards();
 testDateAnalysis();
+await testPagesGuard();
 testWiring();
 console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

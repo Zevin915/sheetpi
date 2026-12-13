@@ -103,3 +103,72 @@ export async function deletePagesByIdentity(identity: string): Promise<void> {
     /* ignore */
   }
 }
+
+/** 保存后按文件身份换绑页面索引的注入接口（读写删通过参数注入，Node 可单测——QA 02 加固 P2/P3） */
+export interface PageRebindIO {
+  loadByIdentity(identity: string): Promise<PageDoc[]>;
+  /** identity 传 null/undefined 时只按 key 存（护栏二失败后的退路） */
+  save(doc: string, pages: PageDoc[], identity: string | null | undefined): Promise<boolean>;
+  deleteIdentity(identity: string): Promise<void>;
+  /** 护栏触发回调：宿主在此记 logEvent(pages.guard) */
+  onGuard?: (kind: "restore" | "saveFailed", detail: { n?: number; newIdentity?: string | null; prevIdentity?: string | null }) => void;
+}
+
+export interface PageRebindResult {
+  /** 最终落盘的页面列表；护栏取回旧身份页面时调用方应把它写回内存 */
+  pages: PageDoc[];
+  /** 护栏一触发：从旧身份把页面取回来了（此时旧索引保留，不删） */
+  restored: boolean;
+  /** 新身份索引是否写成功 */
+  saved: boolean;
+}
+
+/**
+ * 文件在 SheetPi 里保存后，把页面索引换绑到新文件身份上（QA 02 加固）。
+ * 原实现的顺序是「删旧身份索引 → 把内存列表写到新身份」，有两个丢失路径：
+ *  - 此时内存列表恰好是空的：旧索引被删 + 新身份写进一个空列表，页面彻底找不回来；
+ *  - 新身份写入失败：旧索引已经删了，回不去。
+ * 规则（fixplan 2.9）：
+ *  1. 删旧索引之前，如果内存列表为空而旧身份下有页面 → 取回内存，且不删旧索引；
+ *  2. 新索引写失败 → 不删旧索引，退一步只按 key 存；
+ *  3. 护栏触发时由宿主记 pages.guard 事件。
+ * 注意：这不是 02 的主体修复（主体挂起等桌面回归），是把「未知原因导致内存列表被清空」
+ * 的后果从永久丢失降级为可恢复。
+ */
+export async function rebindPagesForSavedFile(
+  io: PageRebindIO,
+  doc: string,
+  memoryPages: PageDoc[],
+  newIdentity: string | null,
+  prevIdentity: string | null,
+): Promise<PageRebindResult> {
+  if (!newIdentity) return { pages: memoryPages, restored: false, saved: false };
+  let pages = memoryPages;
+  let restored = false;
+  // 护栏一：内存空而旧身份有页面 → 取回内存、不删旧索引
+  if (!pages.length && prevIdentity && prevIdentity !== newIdentity) {
+    try {
+      const old = await io.loadByIdentity(prevIdentity);
+      if (old.length) {
+        pages = old;
+        restored = true;
+        io.onGuard?.("restore", { n: old.length, prevIdentity });
+      }
+    } catch { /* 读不出旧索引按没有处理 */ }
+  }
+  // 先写新索引（key + 身份同一事务，原子），写成功才清旧索引——顺序换过来护栏二才成立
+  let ok = false;
+  try {
+    ok = await io.save(doc, pages, newIdentity);
+  } catch { ok = false; }
+  if (!ok) {
+    // 护栏二：新索引写失败 → 旧索引不动，退一步只按 key 存
+    io.onGuard?.("saveFailed", { newIdentity, prevIdentity });
+    try { await io.save(doc, pages, null); } catch { /* ignore */ }
+    return { pages, restored, saved: false };
+  }
+  if (prevIdentity && prevIdentity !== newIdentity && !restored) {
+    try { await io.deleteIdentity(prevIdentity); } catch { /* ignore */ }
+  }
+  return { pages, restored, saved: true };
+}
