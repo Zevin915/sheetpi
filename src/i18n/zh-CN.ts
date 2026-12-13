@@ -2325,6 +2325,8 @@ export const zhCN = {
     convertedN: "已转换 {n} 个",
     copySheetFailed: "复制工作表失败",
     dateExtractFailed: "日期提取失败：该列可能不是有效日期",
+    dateRowNotDate: "日期提取失败：第 {row} 行（{cell}）的值「{value}」不是日期，去掉这一行后重试",
+    dateMostlyNumbers: "日期提取失败：这一列 {plain}/{date} 个值是没有日期格式的普通数字，不是日期列",
     dedupNeedsRange: "标记重复失败：请先选中区域",
     describeNeedsRange: "描述统计失败：请先选中包含表头的数据区",
     fieldNotFoundList: "找不到字段「{field}」，可用：{list}",

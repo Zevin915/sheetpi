@@ -58,3 +58,61 @@ export function colLetter(n: number): string {
   while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
   return s;
 }
+
+// —— 从 appHelpers 原样搬来（2026-12-14 QA 15：date-extract 的纯函数分析器要用它，
+// appHelpers 顶层拖着引擎进不了 Node 测试）——
+export function parseDateCell(v: any): Date | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === "number") {
+    // Excel 序列日期（约 1900-2099）
+    if (v >= 20000 && v < 80000) {
+      const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+      return isNaN(d.getTime()) ? null : d;
+    }
+    const s = String(v);
+    if (/^\d{8}$/.test(s)) {
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6)), d = Number(s.slice(6, 8));
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, m - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) return dt;
+      }
+    }
+    if (/^\d{6}$/.test(s)) {
+      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6));
+      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12) return new Date(y, m - 1, 1);
+    }
+    if (/^\d{4}$/.test(s)) {
+      const y = Number(s);
+      if (y >= 1900 && y <= 2999) return new Date(y, 0, 1);
+    }
+    return null;
+  }
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (!t) return null;
+    let m = t.match(/^(\d{4})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?)?$/);
+    if (!m) m = t.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) {
+      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3] ?? 1);
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        const dt = new Date(y, mo - 1, d);
+        if (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) return dt;
+      }
+      return null;
+    }
+    if (/^\d{6}$/.test(t)) {
+      const y = Number(t.slice(0, 4)), mo = Number(t.slice(4, 6));
+      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12) return new Date(y, mo - 1, 1);
+      return null;
+    }
+    if (/^\d{4}$/.test(t)) {
+      const y = Number(t);
+      return y >= 1900 && y <= 2999 ? new Date(y, 0, 1) : null;
+    }
+    const ts = Date.parse(t);
+    if (!isNaN(ts)) return new Date(ts);
+    return null;
+  }
+  return null;
+}

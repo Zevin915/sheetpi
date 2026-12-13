@@ -26,6 +26,7 @@ import { rectWithinSelection } from "../tasks";
 import { readRangeBlocks, displayEqualsRaw, manualHiddenRows, filterHiddenRows } from "../cellRead";
 import { convertWriteValues } from "../writeValues";
 import { scanMergeDiscards } from "../mergeDiscard";
+import type { DateExtractResult } from "../features/ops";
 
 export type AgentToolCtx = {
   activeKey: string;
@@ -48,7 +49,7 @@ export type AgentToolCtx = {
   dirtyRef: RefObject<boolean>;
   doSave: (silent?: boolean) => Promise<void>;
   docsRef: RefObject<Doc[]>;
-  extractDateColumn: (format: "year" | "ym", pos: "right" | "end") => { written: number; targetCol: number } | null;
+  extractDateColumn: (format: "year" | "ym", pos: "right" | "end") => DateExtractResult;
   markDuplicates: () => { duplicates: number } | null;
   nameRef: RefObject<string>;
   onNewRef: RefObject<() => void>;
@@ -649,9 +650,14 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       }
       sh.setActiveRange?.(sh.getRange(r0, c0, rows, 1));
       const res = extractDateColumn(mode, pos);
-      if (!res) throw new Error(ti("tr.dateExtractFailed"));
+      // QA 15：失败原因透传给模型——第几行、哪个格、什么值；不再只抛笼统的「可能不是有效日期」
+      if (!res.ok) {
+        if (res.reason === "rowNotDate") throw new Error(tf("tr.dateRowNotDate", { row: res.row ?? "?", cell: res.cell ?? "?", value: res.value ?? "" }));
+        if (res.reason === "mostlyNumbers") throw new Error(tf("tr.dateMostlyNumbers", { plain: res.plain ?? 0, date: res.date ?? 0 }));
+        throw new Error(ti("tr.dateExtractFailed"));
+      }
       mark(); invalidateMeta();
-      return { ...res, mode, position: pos };
+      return { ok: true, written: res.written, targetCol: res.targetCol, mode, position: pos };
     }
     if (action === "find") {
       const q = String(args.query ?? "").trim();

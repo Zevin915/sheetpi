@@ -3,9 +3,9 @@ import { getAPI } from "./univer";
 import { IUndoRedoService } from "@univerjs/presets";
 import { LIMITS } from "./limits";
 import type { FileRef } from "./files";
-import { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan } from "./cellRef";
+import { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan, parseDateCell } from "./cellRef";
 // 这几个函数已原样搬到 cellRef.ts（不依赖引擎，可在 Node 里测）；这里转发，保持原有导入不变
-export { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan };
+export { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan, parseDateCell };
 
 export function blankName(existing: string[] = []) {
   let n = 1;
@@ -356,62 +356,6 @@ export interface SearchHit {
   docKey: string; docName: string; sheetId: string; sheetName: string;
   row: number; col: number; addr: string; value: string; formula?: string;
 }
-export function parseDateCell(v: any): Date | null {
-  if (v === null || v === undefined || v === "") return null;
-  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
-  if (typeof v === "number") {
-    // Excel 序列日期（约 1900-2099）
-    if (v >= 20000 && v < 80000) {
-      const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
-      return isNaN(d.getTime()) ? null : d;
-    }
-    const s = String(v);
-    if (/^\d{8}$/.test(s)) {
-      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6)), d = Number(s.slice(6, 8));
-      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, m - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d) return dt;
-      }
-    }
-    if (/^\d{6}$/.test(s)) {
-      const y = Number(s.slice(0, 4)), m = Number(s.slice(4, 6));
-      if (y >= 1900 && y <= 2999 && m >= 1 && m <= 12) return new Date(y, m - 1, 1);
-    }
-    if (/^\d{4}$/.test(s)) {
-      const y = Number(s);
-      if (y >= 1900 && y <= 2999) return new Date(y, 0, 1);
-    }
-    return null;
-  }
-  if (typeof v === "string") {
-    const t = v.trim();
-    if (!t) return null;
-    let m = t.match(/^(\d{4})[-/.年](\d{1,2})(?:[-/.月](\d{1,2})日?)?$/);
-    if (!m) m = t.match(/^(\d{4})(\d{2})(\d{2})$/);
-    if (m) {
-      const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3] ?? 1);
-      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-        const dt = new Date(y, mo - 1, d);
-        if (dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d) return dt;
-      }
-      return null;
-    }
-    if (/^\d{6}$/.test(t)) {
-      const y = Number(t.slice(0, 4)), mo = Number(t.slice(4, 6));
-      if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12) return new Date(y, mo - 1, 1);
-      return null;
-    }
-    if (/^\d{4}$/.test(t)) {
-      const y = Number(t);
-      return y >= 1900 && y <= 2999 ? new Date(y, 0, 1) : null;
-    }
-    const ts = Date.parse(t);
-    if (!isNaN(ts)) return new Date(ts);
-    return null;
-  }
-  return null;
-}
-
 /** 多列重复值判定时拼接各列的分隔符：用不可见的控制字符，避免 "ab"+"c" 与 "a"+"bc" 撞成同一个键 */
 export const DUP_KEY_SEP = "\u0001";
 

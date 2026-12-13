@@ -22,6 +22,7 @@ import { buildCmdCtx } from "./features/cmdCtx";
 import { textToNumbers } from "./text2num";
 import { sortSelection } from "./sort";
 import { scanMergeDiscards } from "./mergeDiscard";
+import type { DateExtractResult } from "./features/ops";
 import { shiftFormula } from "./formula";
 import { normalizeFormulaWithIssues } from "./formulaNormalize";
 
@@ -480,7 +481,7 @@ export default function App() {
     saveAiPrefs({ ...DEFAULT_AI_PREFS });
   };
 
-  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end"): { written: number; targetCol: number } | null => extractDateColumnWith(opsCtx, format, pos);
+  const extractDateColumn = (format: "year" | "ym", pos: "right" | "end"): DateExtractResult => extractDateColumnWith(opsCtx, format, pos);
 
   const buildToc = async (): Promise<{ sheet: string; count: number } | null> => buildTocWith(opsCtx);
 

@@ -8,6 +8,8 @@ import { evaluateCustomFormula } from "../customFormulas";
 import { shiftFormula } from "../formula";
 import { t, tf } from "../i18n";
 import { colLetter, validateSheetName, parseA1Range, parseDateCell, DUP_KEY_SEP, type Doc } from "../appHelpers";
+import { readRangeBlocks } from "../cellRead";
+import { analyzeDateColumn } from "../dateExtract";
 import type { UiPrefs } from "../uiPrefs";
 import type { AiPrefs } from "../aiPrefs";
 import type { PageDoc } from "../pages";
@@ -396,47 +398,39 @@ export function applyFormulaTextWith(ctx: OpsCtx, r: any, text: string, fillAll:
     }
 }
 
-export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "right" | "end"): { written: number; targetCol: number } | null {
+/** QA 15：date-extract 的返回值判别联合——每个失败分支都带原因，任务层据此给模型可行动的报错 */
+export type DateExtractResult =
+  | { ok: true; written: number; targetCol: number }
+  | { ok: false; reason: "noSelection" | "noDate" | "rowNotDate" | "mostlyNumbers" | "error"; row?: number; cell?: string; value?: string; plain?: number; date?: number; message?: string };
+
+export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "right" | "end"): DateExtractResult {
   const { showToast } = ctx;
 
     try {
       const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
-      if (!sheet) return null;
+      if (!sheet) return { ok: false, reason: "noSelection" };
       const rng = sheet.getSelection?.()?.getActiveRange?.();
-      if (!rng) { showToast(t("ops.selectDateCol")); return null; }
-      const values: any[][] = rng.getValues?.() ?? [];
-      if (!values.length) { showToast(t("ops.selectDateCol")); return null; }
+      if (!rng) { showToast(t("ops.selectDateCol")); return { ok: false, reason: "noSelection" }; }
+      // QA 15：改读原始值（和 read-range 共用的读取函数）。原来 getValues() 拿到的是显示串，
+      // 真日期列设了 2024.03.10 / 英文月份这类显示格式时 parseDateCell 解析不了，整列报「不是日期」
+      const blocks = readRangeBlocks(rng);
+      const raws = blocks.raws.map((row) => row[0]);
+      const showns = blocks.displays;
+      if (!raws.length) { showToast(t("ops.selectDateCol")); return { ok: false, reason: "noSelection" }; }
       const startRow = rng.getRow();
       const startCol = rng.getColumn();
-      const rawOf = (cell: any) => (cell && typeof cell === "object" ? cell.v : cell);
-      const raws = values.map((row) => rawOf(row[0]));
-      const showns: any[][] = rng.getDisplayValues?.() ?? [];
+      const analysis = analyzeDateColumn(raws, showns, startRow);
+      const { dataStart, dateCount, failure } = analysis;
+      if (failure?.reason === "rowNotDate") {
+        showToast(tf("ops.rowNotDate", { row: failure.row ?? startRow + 1 }));
+        return { ok: false, reason: "rowNotDate", row: failure.row, cell: `${colLetter(startCol)}${failure.row ?? startRow + 1}`, value: failure.value ? failure.value.slice(0, 60) : undefined };
+      }
+      if (failure?.reason === "noDate") { showToast(t("ops.colNotDate")); return { ok: false, reason: "noDate" }; }
+      if (failure?.reason === "mostlyNumbers") {
+        showToast(tf("ops.mostlyNumbers", { plain: failure.plain ?? 0, date: failure.date ?? 0 }));
+        return { ok: false, reason: "mostlyNumbers", plain: failure.plain, date: failure.date };
+      }
       const parsed = raws.map(parseDateCell);
-      const hasHeader = parsed[0] === null && String(raws[0] ?? "").trim() !== "" && parsed.slice(1).some(Boolean);
-      const dataStart = hasHeader ? 1 : 0;
-      let dateCount = 0;
-      // 普通数字（没有日期格式的金额/序号）也会被解析成日期：45000 → 2023 年。这类值占多数时拒绝执行。
-      let plainNumbers = 0;
-      for (let i = dataStart; i < raws.length; i++) {
-        const raw = raws[i];
-        const empty = raw === null || raw === undefined || String(raw).trim() === "";
-        if (empty) continue;
-        if (!parsed[i]) {
-          showToast(tf("ops.rowNotDate", { row: startRow + i + 1 }));
-          return null;
-        }
-        if (typeof raw === "number") {
-          const shown = String(showns[i]?.[0] ?? "").trim();
-          // 日期格式的显示值带 - / 年 月 日；纯数字显示（45000、-45000）说明单元格只是普通数值
-          if (!/[年月日]|\d[-/]\d/.test(shown)) plainNumbers++;
-        }
-        dateCount++;
-      }
-      if (!dateCount) { showToast(t("ops.colNotDate")); return null; }
-      if (plainNumbers >= dateCount && plainNumbers > 0) {
-        showToast(tf("ops.mostlyNumbers", { plain: plainNumbers, date: dateCount }));
-        return null;
-      }
       // 插入/定位目标列
       let targetCol: number;
       if (pos === "right") {
@@ -463,7 +457,7 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
       }
       const label = format === "year" ? t("ops.yearSuffix") : t("ops.ymSuffix");
       const outRows: any[][] = [];
-      if (hasHeader) outRows.push([`${String(raws[0] ?? t("ops.dateFallback")).trim() || t("ops.dateFallback")}${label}`]);
+      if (dataStart === 1) outRows.push([`${String(raws[0] ?? t("ops.dateFallback")).trim() || t("ops.dateFallback")}${label}`]);
       for (let i = dataStart; i < raws.length; i++) {
         const d = parsed[i];
         const raw = raws[i];
@@ -477,10 +471,10 @@ export function extractDateColumnWith(ctx: OpsCtx, format: "year" | "ym", pos: "
       target.setValues(outRows);
       try { target.setNumberFormat?.("0"); } catch { /* ignore */ }
       showToast(tf("ops.extractDone", { n: dateCount, kind: format === "year" ? t("ops.yearWord") : t("ops.ymWord"), where: pos === "right" ? t("ops.rightCol") : t("ops.lastCol") }));
-      return { written: dateCount, targetCol };
+      return { ok: true, written: dateCount, targetCol };
     } catch (e) {
       showToast(tf("ops.extractFailed", { msg: String(e) }));
-      return null;
+      return { ok: false, reason: "error", message: String(e).slice(0, 120) };
     }
 }
 

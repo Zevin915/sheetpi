@@ -9,6 +9,7 @@ import { quoteUnsafeBigInts } from "../src/tasks";
 import { organizeCellRead, displayEqualsRaw } from "../src/cellRead";
 import { expandCols, expandRows, headerDecision } from "../src/sortCore";
 import { mergeDiscardsFromMatrix } from "../src/mergeDiscard";
+import { analyzeDateColumn } from "../src/dateExtract";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -198,6 +199,35 @@ function testMergeDiscards() {
   assert(d2.length === 1 && d2[0].value === "乙", "合并扫描：文本值保留原样");
 }
 
+/* ---------- QA 15：date-extract 失败原因分析 ---------- */
+
+function testDateAnalysis() {
+  // D1 现场混排列：表头文本、两个真日期、一个文本日期 → 指到第一处不是日期的行
+  const raws = ["签约日期", 46387, 46023, "文本日期"];
+  const dis = [["签约日期"], ["2026-12-31"], ["2026-1-1"], ["文本日期"]];
+  const a = analyzeDateColumn(raws, dis, 0);
+  assert(a.failure?.reason === "rowNotDate" && a.failure.row === 4, "日期分析：rowNotDate 指到第 4 行（文本日期）");
+  assert(a.failure?.value === "文本日期", "日期分析：失败带原值");
+  // D2: 普通数字列
+  const b = analyzeDateColumn([45000, 46000, 47000], [["45000"], ["46000"], ["47000"]], 0);
+  assert(b.failure?.reason === "mostlyNumbers" && b.failure.plain === 3 && b.failure.date === 3, "日期分析：普通数字列 mostlyNumbers 3/3");
+  // D3: 真日期列带非默认显示格式（原始值是序列号，显示串是 2024.03.10）——修复前 getValues 拿显示串会整列失败
+  const c = analyzeDateColumn([45351, 45352], [["2024.03.10"], ["2024.03.11"]], 0);
+  assert(!c.failure && c.dateCount === 2, "日期分析：原始值解析成功，显示格式不误杀");
+  // D5: 文本日期列
+  const d = analyzeDateColumn(["2026-01-05", "2026-01-06"], [["2026-01-05"], ["2026-01-06"]], 0);
+  assert(!d.failure && d.dateCount === 2, "日期分析：文本日期串仍成功");
+  // 表头跳过：首行文本 + 下方有日期
+  const e = analyzeDateColumn(["日期", 46387, 46388], [["日期"], ["2026-12-31"], ["2027-1-1"]], 0);
+  assert(!e.failure && e.dataStart === 1 && e.dateCount === 2, "日期分析：首行表头跳过");
+  // 空列
+  const f = analyzeDateColumn([null, null], [[null], [null]], 0);
+  assert(f.failure?.reason === "noDate", "日期分析：空列 noDate");
+  // 日期格式的数字不算普通数字
+  const g = analyzeDateColumn([46387], [["2026-12-31"]], 0);
+  assert(!g.failure && g.plainNumbers === 0, "日期分析：带日期格式的序列号不算普通数字");
+}
+
 /* ---------- 源码接线断言（AgentSidebar / toolRunner 的关键调用） ---------- */
 
 function testWiring() {
@@ -223,6 +253,7 @@ testQuoteUnsafeBigInts();
 testOrganizeCellRead();
 testSortHelpers();
 testMergeDiscards();
+testDateAnalysis();
 testWiring();
 console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

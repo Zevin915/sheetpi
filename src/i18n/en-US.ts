@@ -2330,6 +2330,8 @@ export const enUS: MessageTree = {
     convertedN: "Converted {n}",
     copySheetFailed: "Couldn't copy the sheet",
     dateExtractFailed: "Date extraction failed — that column may not hold valid dates",
+    dateRowNotDate: "Date extraction failed: row {row} (cell {cell}) holds 「{value}」, which is not a date. Drop that row and retry",
+    dateMostlyNumbers: "Date extraction failed: {plain}/{date} values in this column are plain numbers without a date format — this is not a date column",
     dedupNeedsRange: "Couldn't mark duplicates — select a range first",
     describeNeedsRange: "Descriptive statistics failed — select a data range that includes the header first",
     fieldNotFoundList: "Field \"{field}\" not found. Available: {list}",
