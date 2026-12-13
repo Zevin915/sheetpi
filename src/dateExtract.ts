@@ -43,7 +43,19 @@ export interface DateColumnAnalysis {
  */
 export function analyzeDateColumn(raws: any[], displays: any[], startRow: number): DateColumnAnalysis {
   const parsed = raws.map(parseDateCell);
-  const hasHeader = parsed[0] === null && String(raws[0] ?? "").trim() !== "" && parsed.slice(1).some(Boolean);
+  // 这一格的显示串：readRangeBlocks 没给显示值时退回原始值
+  const shownAt = (i: number) => (displays[i]?.[0] == null ? String(raws[i] ?? "") : String(displays[i][0]));
+  // 这一格「像不像普通数字」（金额列，W7）：
+  //  - 解析不出日期的格看显示串（1200.5、890 这类纯数字显示就按普通数字算，先记数不判失败）；
+  //  - 解析得出日期的格，只在原始值是数字且显示还是纯数字时才算（45000 这类序列号被当金额存）
+  const plainLike = (i: number) =>
+    parsed[i] ? typeof raws[i] === "number" && showsPlainNumber(shownAt(i)) : showsPlainNumber(shownAt(i));
+  const hasHeader =
+    parsed[0] === null
+    && String(raws[0] ?? "").trim() !== ""
+    && !showsPlainNumber(shownAt(0))
+    // 下方有日期（旧规则）或者有普通数字（W7：金额列的表头，下方一格日期都解析不出）都算表头
+    && (parsed.slice(1).some(Boolean) || raws.some((_, i) => i > 0 && plainLike(i)));
   const dataStart = hasHeader ? 1 : 0;
   let dateCount = 0;
   let plainNumbers = 0;
@@ -52,18 +64,21 @@ export function analyzeDateColumn(raws: any[], displays: any[], startRow: number
     const empty = raw === null || raw === undefined || String(raw).trim() === "";
     if (empty) continue;
     if (!parsed[i]) {
+      // W7（Windows 回归）：金额这类普通数字不在 parseDateCell 的序列号区间（20000–80000），
+      // 解析不出——不能像文本一样当场判 rowNotDate，要先记成普通数字，让列级的多数判定说话
+      if (showsPlainNumber(shownAt(i))) { plainNumbers++; continue; }
       return { dataStart, dateCount, plainNumbers, failure: { reason: "rowNotDate", row: startRow + i + 1, value: String(raw) } };
     }
-    if (typeof raw === "number") {
-      // 显示值用于「普通数字」判定：带日期格式的显示串不是纯数字（含年月日、- / 分隔、
-      // yyyy.m.d 点分、英文月份等），纯数字显示（45000、45000.50、12%）才要拒判
-      if (showsPlainNumber(displays[i]?.[0] == null ? "" : String(displays[i][0]))) plainNumbers++;
-    }
+    // 显示值用于「普通数字」判定：带日期格式的显示串不是纯数字（含年月日、- / 分隔、
+    // yyyy.m.d 点分、英文月份等），纯数字显示（45000、45000.50、12%）才要拒判
+    if (plainLike(i)) plainNumbers++;
     dateCount++;
   }
-  if (!dateCount) return { dataStart, dateCount, plainNumbers, failure: { reason: "noDate" } };
-  if (plainNumbers >= dateCount && plainNumbers > 0) {
+  // W7：多数判定放在 noDate 之前——纯数字列一格日期都没有（dateCount=0）也要报
+  // mostlyNumbers（可行动：先设日期格式或改选日期列），不能落到 noDate / rowNotDate
+  if (plainNumbers > 0 && plainNumbers >= dateCount) {
     return { dataStart, dateCount, plainNumbers, failure: { reason: "mostlyNumbers", plain: plainNumbers, date: dateCount } };
   }
+  if (!dateCount) return { dataStart, dateCount, plainNumbers, failure: { reason: "noDate" } };
   return { dataStart, dateCount, plainNumbers };
 }

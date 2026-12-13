@@ -227,6 +227,20 @@ function testDateAnalysis() {
   // 日期格式的数字不算普通数字
   const g = analyzeDateColumn([46387], [["2026-12-31"]], 0);
   assert(!g.failure && g.plainNumbers === 0, "日期分析：带日期格式的序列号不算普通数字");
+  // W7（Windows 回归）：纯数字金额列（不在序列号区间，解析不出）报 mostlyNumbers，不是 rowNotDate
+  const h = analyzeDateColumn([1200.5, 3500, 890], [["1200.50"], ["3,500"], ["890"]], 0);
+  assert(h.failure?.reason === "mostlyNumbers" && h.failure.plain === 3 && h.failure.date === 0,
+    "日期分析：W7 纯数字列（金额，无表头）mostlyNumbers 3/0");
+  // W7：金额列带文本表头（下方一格日期都没有也要认出表头，报 mostlyNumbers）
+  const i2 = analyzeDateColumn(["金额", 1200.5, 3500, 890], [["金额"], ["1200.50"], ["3,500"], ["890"]], 0);
+  assert(i2.failure?.reason === "mostlyNumbers" && i2.failure.plain === 3 && i2.dateCount === 0 && i2.dataStart === 1,
+    "日期分析：W7 金额列带表头 mostlyNumbers 3/0，表头跳过");
+  // W7 回归不误伤：多数是日期、夹一个普通数字 → 不整列失败，普通数字行出空串（dateCount 只数日期）
+  const j = analyzeDateColumn([46387, 46388, 1200.5], [["2026-12-31"], ["2027-1-1"], ["1200.50"]], 0);
+  assert(!j.failure && j.dateCount === 2 && j.plainNumbers === 1, "日期分析：多数日期夹一个普通数字不失败");
+  // W7 回归不误伤：日期列中间夹真文本 → 仍然 rowNotDate 指到那一行
+  const k = analyzeDateColumn([46387, "待定", 46388], [["2026-12-31"], ["待定"], ["2027-1-1"]], 0);
+  assert(k.failure?.reason === "rowNotDate" && k.failure.row === 2, "日期分析：夹文本仍 rowNotDate 指到第 2 行");
 }
 
 /* ---------- QA 02 加固：页面索引换绑护栏（P2/P3） ---------- */
