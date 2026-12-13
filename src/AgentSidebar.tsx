@@ -6,7 +6,7 @@ import { correctByPinyin } from "./homophone";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { deepseekChatStream, deepseekComplete, deepseekSummarize, deepseekTTS, deepseekASR, fetchBalance, AGENT_DESTRUCTIVE, isAgentToolName, classifyVoiceConfirm, matchVoiceOption, type AgentChatMessage, type AgentContentPart, type UsageInfo } from "./agent";
 import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from "./usage";
-import { taskRisk, taskUndoable, truncateToolResult } from "./tasks";
+import { taskRisk, taskUndoable, truncateToolResult, quoteUnsafeBigInts } from "./tasks";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
 import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
@@ -1695,8 +1695,10 @@ export function AgentSidebar(props: Props) {
           for (const call of calls) {
             const name = call?.function?.name ?? "unknown";
             let args: any = {};
-            // QA 01：参数解析失败不再静默当成 {}（模型会拿空参数继续跑）。把错误作为工具结果写回历史，让它重发
-            try { args = JSON.parse(call?.function?.arguments || "{}"); } catch {
+            // QA 01：参数解析失败不再静默当成 {}（模型会拿空参数继续跑）。把错误作为工具结果写回历史，让它重发。
+            // QA 05：解析前先过 JSON 大整数护栏——模型把 19 位卡号不加引号写进参数时，
+            // JSON.parse 当场丢精度，护栏把超范围的纯整数 token 加引号（写成文本不丢信息）
+            try { args = JSON.parse(quoteUnsafeBigInts(call?.function?.arguments || "{}")); } catch {
               const content = JSON.stringify({ error: tr("sb.badToolArgs") });
               list = [...list, { role: "tool" as const, tool_call_id: call.id, content }];
               historyRef.current = list;

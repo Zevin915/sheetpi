@@ -30,3 +30,18 @@ export function normalizeNumericText(raw: string): { value: number; percent?: bo
   if (!isFinite(n)) return null;
   return { value: percent ? n / 100 : n, percent };
 }
+
+/**
+ * 编号型数字串（纯函数，单测入口）：去掉首尾空白后是纯整数（允许正负号），且满足其一：
+ * 位数 ≥ 11；或位数 ≥ 2 且以 0 开头（前导零）。手机号 / 身份证 / 卡号 / 前导零编号都落在这两条里。
+ * text2num 的 normalizeNumericText（上面）和 write-range 的文本保留通道共用同一套判定（QA 05），
+ * 不许写两份——两处口径不一致时，写入保留为文本的格会被 text2num 又转回数字。
+ */
+export function isIdLikeNumberText(raw: unknown): boolean {
+  if (typeof raw !== "string") return false;
+  const s = raw.trim();
+  if (!/^[+-]?\d+$/.test(s)) return false;
+  const digits = s.replace(/^[+-]/, "");
+  if (digits.length >= 11) return true;
+  return digits.length >= 2 && digits.startsWith("0");
+}

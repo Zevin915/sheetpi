@@ -208,7 +208,7 @@ function testResizeAndLayout() {
   assert(!runner.includes('const target = args.target === "row" ? "row" : "col";'), "行高列宽：不再默认按列");
   assert(runner.includes("inferResizeTarget(rangeText, args.target)"), "行高列宽：按写法判断行 / 列");
   assert(runner.includes('"sheet.command.set-row-is-auto-height"'), "行高列宽：auto 用引擎的自适应行高");
-  assert(runner.includes("return { written: values.length * values[0].length, range: written"), "写入：返回实际写入的区域");
+  assert(runner.includes("written: values.length * values[0].length") && runner.includes("range: written,"), "写入：返回实际写入的区域");
   assert(runner.includes("rectWithinSelection(box") && !runner.includes("selectionMoved: true"), "读取：读取整表关闭时越界直接报错，不移动选区");
   const manual = src("../src/aiManual.ts");
   assert(manual.includes("十一、交付前自检"), "手册：有交付前自检一节");

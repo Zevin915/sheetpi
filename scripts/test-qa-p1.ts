@@ -1,0 +1,163 @@
+// QA 第一批修复的纯函数单测（fixplan 6.2 第 3 条）：
+//   写入转换（writeValues）、编号型字符串判定（numeric）、JSON 大整数护栏（tasks）、
+//   读取整理（cellRead）；后续批次补：排序扩展/表头判定、合并丢弃清单、date-extract 失败原因、页面索引护栏。
+// 运行：pnpm exec tsx scripts/test-qa-p1.ts
+import { readFileSync } from "node:fs";
+import { convertWriteValues } from "../src/writeValues";
+import { isIdLikeNumberText, normalizeNumericText } from "../src/numeric";
+import { quoteUnsafeBigInts } from "../src/tasks";
+import { organizeCellRead, displayEqualsRaw } from "../src/cellRead";
+
+let ok = 0, fail = 0;
+function assert(cond: any, msg: string) {
+  if (cond) { ok++; console.log("ok:", msg); }
+  else { fail++; console.error("FAIL:", msg); }
+}
+const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const isText = (c: any) => c && typeof c === "object" && c.t === 4;
+
+/* ---------- QA 05：写入转换 ---------- */
+
+function testConvertWriteValues() {
+  // T1：报告的 5 个值（编号/手机号/卡号保文本；小数串、科学计数照旧自动识别）
+  const r1 = convertWriteValues([["000123", "13800138000", "6222021234567890123", "0.000123", "1E5"]]);
+  assert(isText(r1.cells[0][0]) && r1.cells[0][0].v === "000123", "写入转换：000123 保文本");
+  assert(isText(r1.cells[0][1]) && r1.cells[0][1].v === "13800138000", "写入转换：手机号保文本");
+  assert(isText(r1.cells[0][2]) && r1.cells[0][2].v === "6222021234567890123", "写入转换：19 位卡号保文本");
+  assert(r1.cells[0][3] === "0.000123" && r1.cells[0][4] === "1E5", "写入转换：小数串/科学计数不在保护范围，原样交给引擎");
+  assert(r1.kept.length === 3, "写入转换：textKept 恰好 3 格");
+
+  // 数字/布尔/null/空串
+  const r2 = convertWriteValues([[1, true, null, undefined, ""]]);
+  assert(r2.cells[0][0] === 1 && r2.cells[0][1] === true, "写入转换：数字/布尔原样");
+  assert(r2.cells[0][2] === null && r2.cells[0][3] === null, "写入转换：null/undefined 清空");
+  assert(r2.cells[0][4] === "" && r2.kept.length === 0, "写入转换：空串只清值不清格式，不计入 textKept");
+
+  // 日期串不在保护范围（保护必须是定向的，fixplan 1.2）
+  const r3 = convertWriteValues([["2026-12-31", "12%", "123.45", "999"]]);
+  assert(r3.cells[0].every((c: any) => typeof c === "string") && r3.kept.length === 0, "写入转换：日期/百分比/金额/短整数不保文本");
+
+  // 前导单引号（QA 59）
+  const r4 = convertWriteValues([["'000123", "'2024-01-01'"]]);
+  assert(isText(r4.cells[0][0]) && r4.cells[0][0].v === "000123", "写入转换：'000123 去引号保文本");
+  assert(r4.cells[0][1] === "'2024-01-01'", "写入转换：'2024-01-01' 不被改动");
+
+  // asText: true：所有字符串都按文本，没有格式识别
+  const r5 = convertWriteValues([["2026-12-31", "12%", "1E5"]], { asText: true });
+  assert(r5.cells[0].every(isText) && r5.cells[0][0].v === "2026-12-31", "写入转换：asText 时全部按文本");
+  assert(r5.kept.length === 0, "写入转换：asText 是显式要求，不计入自动保留的 textKept");
+
+  // 5 位以内普通金额、带千分位写法不误伤
+  const r6 = convertWriteValues([["12345", "1,234", "-678", "+90"]]);
+  assert(r6.kept.length === 0, "写入转换：普通金额/负数不误伤");
+}
+
+/* ---------- QA 05：编号型判定（与 text2num 同一套规则） ---------- */
+
+function testIdLike() {
+  assert(isIdLikeNumberText("13800138000") === true, "编号判定：11 位手机号");
+  assert(isIdLikeNumberText("6222021234567890123") === true, "编号判定：19 位卡号");
+  assert(isIdLikeNumberText("000123") === true, "编号判定：前导零");
+  assert(isIdLikeNumberText("0") === false, "编号判定：单个 0 是数字");
+  assert(isIdLikeNumberText("12345") === false, "编号判定：短整数不保护");
+  assert(isIdLikeNumberText("12.5") === false && isIdLikeNumberText("1E5") === false, "编号判定：小数/科学计数不是纯整数");
+  assert(isIdLikeNumberText(" 00123 ") === true, "编号判定：容忍首尾空白");
+  assert(isIdLikeNumberText(123) === false, "编号判定：非字符串返回 false");
+  // 与 text2num 的口径一致：编号型的字符串 normalizeNumericText 必然拒绝转换
+  for (const s of ["000123", "13800138000", "6222021234567890123"]) {
+    assert(normalizeNumericText(s) === null, `编号判定：${s} 与 text2num 口径一致（不转数值）`);
+  }
+}
+
+/* ---------- QA 05：JSON 大整数护栏 ---------- */
+
+function testQuoteUnsafeBigInts() {
+  // 字符串外、超范围的 19 位整数加引号
+  assert(quoteUnsafeBigInts('{"values":[[6222021234567890123]]}') === '{"values":[["6222021234567890123"]]}',
+    "护栏：字符串外的 19 位整数加引号");
+  // 字符串里的数字不动（裸正则会改坏）
+  assert(quoteUnsafeBigInts('{"range":"A110101199001011234"}') === '{"range":"A110101199001011234"}',
+    "护栏：字符串里的数字不动");
+  assert(quoteUnsafeBigInts('{"note":"卡号 6222021234567890123 请核对"}') === '{"note":"卡号 6222021234567890123 请核对"}',
+    "护栏：中文夹着的卡号在字符串里，不动");
+  // 安全范围内的 16 位数保持数字
+  assert(quoteUnsafeBigInts('{"v":[1234567890123456]}') === '{"v":[1234567890123456]}',
+    "护栏：安全范围内的 16 位数保持原样");
+  assert(quoteUnsafeBigInts('{"v":[9999999999999999]}') === '{"v":["9999999999999999"]}',
+    "护栏：超范围的 16 位数加引号");
+  // 小数 / 指数不是纯整数，不碰
+  assert(quoteUnsafeBigInts('{"v":[1.5,1e21,-2.5]}') === '{"v":[1.5,1e21,-2.5]}', "护栏：小数/指数不碰");
+  // 转义与嵌套字符串
+  assert(quoteUnsafeBigInts('{"a":"say \\"6222021234567890123\\"","v":6222021234567890123}') === '{"a":"say \\"6222021234567890123\\"","v":"6222021234567890123"}',
+    "护栏：转义引号内的数字不动，字符串外的照加");
+  // 结果必须是合法 JSON
+  const out = quoteUnsafeBigInts('{"task":"write-range","params":{"values":[[6222021234567890123,-6222021234567890123]]}}');
+  const parsed = JSON.parse(out);
+  assert(parsed.params.values[0][0] === "6222021234567890123", "护栏：负号一起保护，解析得到字符串");
+  assert(parsed.params.values[0][1] === "-6222021234567890123", "护栏：负的 19 位整数也保护");
+  assert(quoteUnsafeBigInts("") === "", "护栏：空串原样");
+}
+
+/* ---------- QA 17/18：读取整理 ---------- */
+
+function testOrganizeCellRead() {
+  // 千分位格：原始值是数字、显示串不同；普通格：两者一致
+  const cells = [
+    [{ v: 2680 }, { v: 89.5 }, { v: 46387, s: 12 }],
+    [{ v: "文本" }, null, { f: "=A1*2", v: 5360 }],
+  ];
+  const vals = [
+    ["2,680.00", 89.5, "2026-12-31"],
+    ["文本", null, 5360],
+  ];
+  const disp = [
+    ["2,680.00", "89.5", "2026-12-31"],
+    ["文本", "", "5,360"],
+  ];
+  const fs = [
+    ["", "", ""],
+    ["", "", "=A1*2"],
+  ];
+  const b = organizeCellRead(cells, vals, disp, fs, 2, 3);
+  assert(b.raws[0][0] === 2680 && b.raws[0][1] === 89.5 && b.raws[0][2] === 46387, "读取整理：原始值不带显示格式");
+  assert(b.raws[1][0] === "文本" && b.raws[1][1] === null, "读取整理：空格为 null");
+  assert(b.formulas[1][2] === "=A1*2" && b.formulas[0].every((f) => f === null), "读取整理：公式来自 getFormulas，空串归 null");
+  assert(b.displays[1][1] === null, "读取整理：显示值空串归 null");
+
+  // 公式格缓存值缺失：回退 getValues 的计算结果（R6）
+  const b2 = organizeCellRead([[{ f: "=SUM(B:B)", v: null }]], [[123]], [["123"]], [["=SUM(B:B)"]], 1, 1);
+  assert(b2.raws[0][0] === 123, "读取整理：公式格缓存缺失时回退计算结果");
+  const b3 = organizeCellRead([[{ f: "=X", v: 42 }]], [[99]], [["42"]], [["=X"]], 1, 1);
+  assert(b3.raws[0][0] === 42, "读取整理：公式格缓存值在就用原始缓存");
+
+  // 富文本格取显示文本
+  const b4 = organizeCellRead([[{ p: { doc: {} } }]], [["富文本"]], [["富文本内容"]], [[""]], 1, 1);
+  assert(b4.raws[0][0] === "富文本内容", "读取整理：富文本格取显示文本");
+
+  // displayEqualsRaw：决定要不要带 display
+  assert(displayEqualsRaw(89.5, "89.5") === true, "读取整理：数字与无格式显示串视为一致");
+  assert(displayEqualsRaw(2680, "2,680.00") === false, "读取整理：千分位显示串不同");
+  assert(displayEqualsRaw(null, null) === true, "读取整理：空格的显示串归 null 后一致");
+  assert(displayEqualsRaw("2026-12-31", "2026-12-31") === true, "读取整理：文本格一致");
+}
+
+/* ---------- 源码接线断言（AgentSidebar / toolRunner 的关键调用） ---------- */
+
+function testWiring() {
+  const sidebar = src("../src/AgentSidebar.tsx");
+  assert(sidebar.includes("JSON.parse(quoteUnsafeBigInts(call?.function?.arguments"), "接线：工具参数解析前过大整数护栏");
+  assert(sidebar.includes("if (out === undefined || out === null) out = { done: true };"), "接线：侧栏对 undefined 回执兜底");
+  const runner = src("../src/agent/toolRunner.ts");
+  assert(runner.includes("const conv = convertWriteValues(values, { asText })"), "接线：write 分支走写入转换");
+  assert(runner.includes("readRangeBlocks(rng)"), "接线：read_range 走共用读取函数");
+  const tr = src("../src/features/taskRunner.ts");
+  assert(tr.includes("readRangeBlocks(sh3.getRange"), "接线：sql-query 走共用读取函数");
+}
+
+testConvertWriteValues();
+testIdLike();
+testQuoteUnsafeBigInts();
+testOrganizeCellRead();
+testWiring();
+console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
+process.exit(fail ? 1 : 0);
