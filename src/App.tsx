@@ -2049,6 +2049,27 @@ export default function App() {
         resolveColumn: (sheetName: string, q: string) => resolveColumn(sheetMetaByName(getMeta(), sheetName), q),
         runCommand: (id: string, params: any) => executeCommand(id, params ?? {}, cmdCtxRef.current as CommandCtx),
         agentUndo: () => agentUndo(),
+        // 撤销栈诊断（⑧ 排查 / 自动化测试用）：栈顶条目和焦点单元的 undo/redo 计数
+        undoProbe: () => {
+          try {
+            const api2 = getAPI() as any;
+            const svc = api2?._injector?.get?.(IUndoRedoService);
+            const unitId = api2.getActiveWorkbook()?.getId?.() ?? "";
+            const top = svc?.pitchTopUndoElement?.();
+            const topOfUnit = top && top.unitID === unitId ? top : null;
+            return {
+              status: svc?.getUndoRedoStatus?.(unitId) ?? null,
+              focusedUnitId: top?.unitID ?? null,
+              topUndo: topOfUnit ? {
+                id: topOfUnit.id ?? null,
+                undoCount: topOfUnit.undoMutations?.length ?? 0,
+                redoCount: topOfUnit.redoMutations?.length ?? 0,
+                undoIds: (topOfUnit.undoMutations ?? []).map((m: any) => m.id),
+                redoIds: (topOfUnit.redoMutations ?? []).map((m: any) => m.id),
+              } : null,
+            };
+          } catch (e: any) { return { error: String(e?.message ?? e) }; }
+        },
         logs: (n?: number) => getRecentLogs(n ?? 100),
         audit: () => getAudit(),
         switchDoc,
@@ -2391,6 +2412,40 @@ export default function App() {
     window.addEventListener("keydown", h, true);
     return () => window.removeEventListener("keydown", h, true);
   }, [activeRange, showToast, formulaText, formulaFocus]);
+
+  /* 撤销/重做快捷键（Windows 测试 ⑧）：网格里 Cmd/Ctrl+Z（重做 Ctrl+Y / Cmd/Ctrl+Shift+Z）
+   * 不能依赖 Univer 自己的 shortcut 注册——它的 undo/redo 快捷键要求焦点在编辑器元素上
+   * （data-u-comp="editor"，见 @univerjs/ui 的 getFocusingUniverEditorStatus），而表格画布
+   * 交互后焦点落在 body/canvas，按键被前置条件拦下静默无效：Windows 上实测表现为
+   * 「填充后第 1 次 Ctrl+Z 无可见效果」。这里和工具栏撤销按钮走同一条路（facade
+   * undo/redo），保证网格里每次按键恰好回退一步；Ctrl+D 填充是一个撤销分组，一次整组回退。
+   * 焦点在输入框/单元格编辑器/公式栏时不接管（编辑器内撤销走引擎自己的路径）；
+   * Univer 已处理过（defaultPrevented，如焦点在它自己的工具栏按钮上）也不重复撤销。 */
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+      if (!meta) return;
+      const key = e.key.toLowerCase();
+      const isUndo = key === "z" && !e.shiftKey;
+      const isRedo = key === "y" || (key === "z" && e.shiftKey);
+      if (!isUndo && !isRedo) return;
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable || target.dataset?.uComp === "editor")) return;
+      if (document.querySelector(".modal-mask")) return; // 弹窗打开时不操作底下的表格
+      try {
+        const api = getAPI() as any;
+        if (api.getActiveWorkbook()?.isCellEditing?.()) return; // 单元格编辑中：交给编辑器
+      } catch { /* 引擎未就绪，继续也无害 */ }
+      e.preventDefault();
+      try {
+        if (isUndo) void getAPI().undo();
+        else void getAPI().redo();
+      } catch { /* 引擎未就绪 */ }
+    };
+    window.addEventListener("keydown", h, true);
+    return () => window.removeEventListener("keydown", h, true);
+  }, []);
 
   /* 应用界面偏好：图标尺寸 / 主题 */
   useEffect(() => {
