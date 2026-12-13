@@ -567,9 +567,19 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const t = resolveTarget({ sheet: args.sheet, range: args.range, useSelection: false }, cctx());
       const r = t.sheet.getRange(t.bounds.r1, t.bounds.c1, t.bounds.r2 - t.bounds.r1 + 1, t.bounds.c2 - t.bounds.c1 + 1);
       t.sheet.setActiveRange?.(r);
-      const res = await cmdFxRef.current.sortSelection(args.direction === "desc" ? "desc" : "asc");
+      // QA 07：hasHeader 显式指定时跳过自动表头判定；排序在引擎内写回，一步可撤销（A9）
+      const res = await cmdFxRef.current.sortSelection(args.direction === "desc" ? "desc" : "asc", { hasHeader: args.hasHeader });
       if (res.sorted) { mark(); invalidateMeta(); }
-      return { sorted: !!res.sorted, rows: res.rows, message: res.message };
+      return {
+        sorted: !!res.sorted,
+        rows: res.rows,
+        headerRow: res.headerRow ?? (res.skippedHeader ? "skipped" : "included"),
+        ...(res.sortedRange ? { sortedRange: res.sortedRange } : {}),
+        ...(res.keyColumn ? { keyColumn: res.keyColumn } : {}),
+        ...(res.sorted ? { undoable: true } : {}),
+        ...(res.note ? { note: res.note } : {}),
+        ...(res.message ? { message: res.message } : {}),
+      };
     }
     if (action === "dedup") {
       if (args.sheet || args.range) {

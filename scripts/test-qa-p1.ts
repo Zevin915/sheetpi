@@ -7,6 +7,7 @@ import { convertWriteValues } from "../src/writeValues";
 import { isIdLikeNumberText, normalizeNumericText } from "../src/numeric";
 import { quoteUnsafeBigInts } from "../src/tasks";
 import { organizeCellRead, displayEqualsRaw } from "../src/cellRead";
+import { expandCols, expandRows, headerDecision } from "../src/sortCore";
 
 let ok = 0, fail = 0;
 function assert(cond: any, msg: string) {
@@ -148,6 +149,31 @@ function testOrganizeCellRead() {
   assert(displayEqualsRaw("2026-12-31", "2026-12-31") === true, "读取整理：文本格一致");
 }
 
+/* ---------- QA 07：连续数据块扩展 + 表头判定 ---------- */
+
+function testSortHelpers() {
+  // A1 现场：A–H 有数据，I 列空，J 列有样本——从 D 列扩到 H 为止，不碰 J
+  const colHas = (c: number) => c <= 7;   // A–H（0 基 0..7）有内容
+  const e1 = expandCols(colHas, 3, 1, 20);
+  assert(e1.c0 === 0 && e1.cols === 8, "排序扩展：单列 D 扩到连续数据块 A–H");
+  const e2 = expandCols((c) => c >= 9 && c <= 11, 9, 1, 20);
+  assert(e2.c0 === 9 && e2.cols === 3, "排序扩展：空列边界外不越界扩展");
+  const e3 = expandCols(() => true, 2, 1, 5);
+  assert(e3.c0 === 0 && e3.cols === 5, "排序扩展：全部有内容时扩满到 maxCols");
+  const r1 = expandRows((r) => r >= 1 && r <= 20, 5, 1, 100);
+  assert(r1.r0 === 1 && r1.rows === 20, "排序扩展：单格上下扩到连续行块");
+  // 表头判定
+  assert(headerDecision(["城市", "金额"], [["上海", 120], ["北京", 80]]) === true, "表头判定：文本表头+数字列体（①a）");
+  assert(headerDecision(["城市", 2021, 2022, 2023, 2024, 2025, 2026, 2027],
+    [["上海", 1, 2, 3, 4, 5, 6, 7], ["北京", 8, 9, 10, 11, 12, 13, 14]]) === true, "表头判定：城市+数字年份（①b：A8 现场文本只占八分之一）");
+  assert(headerDecision([null, "合计"], [[1, 2], [3, 4]]) === true, "表头判定：无文本列但有「合计」文本列+数字体（①a）");
+  assert(headerDecision(["A001", "B002"], [["C003", "D004"], ["E005", "F006"]]) === true, "表头判定：全文本表按规则②仍跳首行（原样保留的既有取舍）");
+  assert(headerDecision([1, 2], [[3, 4], [5, 6]]) === false, "表头判定：纯数字表不跳表头");
+  assert(headerDecision(["姓名", "备注"], [["张三", "甲"], ["李四", "乙"]]) === true, "表头判定：纯文本表（规则②）");
+  assert(headerDecision(["产品A", 500], [["产品B", 600]]) === false, "表头判定：首行是数据的两可表（恰好一半数字）按不算表头处理");
+  assert(headerDecision(["产品A", 500], [["产品B", 600], ["产品C", 700]]) === false, "表头判定：两列纯数据表（数字过半但无文本表头列）不算表头——已知两可，hasHeader 显式指定兜底");
+}
+
 /* ---------- 源码接线断言（AgentSidebar / toolRunner 的关键调用） ---------- */
 
 function testWiring() {
@@ -157,14 +183,21 @@ function testWiring() {
   const runner = src("../src/agent/toolRunner.ts");
   assert(runner.includes("const conv = convertWriteValues(values, { asText })"), "接线：write 分支走写入转换");
   assert(runner.includes("readRangeBlocks(rng)"), "接线：read_range 走共用读取函数");
+  assert(runner.includes("{ hasHeader: args.hasHeader }"), "接线：task(sort) 透传 hasHeader");
+  const sortSrc = src("../src/sort.ts");
+  assert(sortSrc.includes("runUndoGrouped") && sortSrc.includes("sheet.command.re-calc-filter"), "接线：排序写回在撤销分组里，筛选重算同组");
+  assert(!sortSrc.includes("api.disposeUnit") && !sortSrc.includes("api.createWorkbook"), "接线：排序不再整簿重建");
+  assert(!sortSrc.includes("wb.save()"), "接线：排序不再读快照");
   const tr = src("../src/features/taskRunner.ts");
   assert(tr.includes("readRangeBlocks(sh3.getRange"), "接线：sql-query 走共用读取函数");
+  assert(tr.includes("remaining: after"), "接线：task(undo) 回执带 remaining 且以计数为准");
 }
 
 testConvertWriteValues();
 testIdLike();
 testQuoteUnsafeBigInts();
 testOrganizeCellRead();
+testSortHelpers();
 testWiring();
 console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

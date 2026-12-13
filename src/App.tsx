@@ -3452,7 +3452,13 @@ export default function App() {
     if (r.message) showToast(r.message);
     else if (r.sorted) {
       editSeqRef.current++; dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
-      showToast(trf("app.toast.sortedByColumn", { dir: dir === "asc" ? tr("app.sortWord.asc") : tr("app.sortWord.desc"), n: r.rows, extra: r.skippedHeader ? tr("app.toast.headerUntouched") : "" }));
+      // QA 07：toast 带上实际排序的范围（扩展后可能比选区大）和数据块之外的说明
+      const extraBits = [
+        r.skippedHeader ? tr("app.toast.headerUntouched") : "",
+        r.sortedRange ? trf("app.toast.sortRange", { range: r.sortedRange }) : "",
+        r.note ?? "",
+      ].filter(Boolean);
+      showToast(trf("app.toast.sortedByColumn", { dir: dir === "asc" ? tr("app.sortWord.asc") : tr("app.sortWord.desc"), n: r.rows, extra: extraBits.length ? `（${extraBits.join("，")}）` : "" }));
     }
   };
 

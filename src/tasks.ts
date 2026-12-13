@@ -39,7 +39,7 @@ export const TASKS: TaskDef[] = [
   { id: "date-extract", label: "日期提取", description: "从日期列提取年或年月，写到右侧或最后一列。", params: "mode=year|ym position=right|end column? range? sheet?", examples: ["提取年份"], risk: "write" },
   { id: "beautify", label: "美化表头", description: "表头深色白字加粗 + 冻结首行；再执行一次可还原。", params: "sheet? range?", examples: ["美化表头"], risk: "write" },
   { id: "freeze", label: "冻结行列", description: "冻结前 N 行/前 N 列；mode=none 取消。", params: "rows? cols? mode? sheet?", examples: ["冻结第一列和第三行"], risk: "write" },
-  { id: "sort", label: "排序", description: "按区域首列升序/降序排列整行。", params: "direction=asc|desc sheet? range?", examples: ["按金额降序"], risk: "write" },
+  { id: "sort", label: "排序", description: "按区域首列（或活动列）升序/降序排列整行。单列/单格选区会自动扩展成连续数据块（遇到整列空白就停，数据块之外的内容不参与排序，回执 sortedRange 是实际排序的区域）；首行是表头时自动跳过（数字表头也能识别），拿不准就传 hasHeader: true 或 false。排序一步可撤销（undoable）。", params: "direction=asc|desc sheet? range? hasHeader?", examples: ["按金额降序"], risk: "write" },
   { id: "text2num", label: "文本转数值", description: "把选中的文本数字批量转成数值。", params: "sheet? range?", examples: ["把金额列转成数值"], risk: "write" },
   { id: "format-style", label: "设置格式", description: "设单元格样式。numberFormat 口语可说：百分比 / 百分比2位 / 千分位 / 千分位两位 / 万元 / 货币 / 日期 / 年月 / 整数 / 文本，或直接给格式码。border：true 四边细线、false 清除，或 {t,r,b,l: 线型}；borderStyle 给线型（thin/medium/thick/dashed/dotted），borderColor 给颜色。strike 删除线；fontFamily 字体。", params: "range style{bold,italic,underline,strike,fontSize,fontFamily,color,bg,align,valign,wrap,numberFormat,border,borderStyle,borderColor} sheet?", examples: ["把 C 列改成百分比，保留两位小数", "金额列加千分位", "给表头加粗黑边框", "A2 加删除线", "这张表统一用微软雅黑"], risk: "write" },
   { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "danger" },
@@ -199,8 +199,8 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "sort": {
     label: "Sort",
-    description: "Sort whole rows by the first column of the range, ascending or descending.",
-    params: "direction=asc|desc sheet? range?",
+    description: "Sort whole rows by the first column of the range (or the active column), ascending or descending. A single-column or single-cell selection expands to the contiguous data block (it stops at a fully empty column; content outside the block is not sorted — the receipt's sortedRange is the area actually sorted). A header row is skipped automatically (numeric headers are recognized too); pass hasHeader: true or false when unsure. The sort is one undoable step (undoable).",
+    params: "direction=asc|desc sheet? range? hasHeader?",
     examples: ["Sort by amount, descending"],
   },
   "text2num": {

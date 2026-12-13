@@ -79,7 +79,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "date-extract": return runAgentTool("data_op", { action: "date-extract", sheet: p.sheet, column: p.column, range: p.range, mode: p.mode, position: p.position });
       case "beautify": return runAgentTool("format_op", { action: "beautify", sheet: p.sheet, range: p.range });
       case "freeze": return runAgentTool("view_op", { action: "freeze", sheet: p.sheet, rows: p.rows, cols: p.cols, mode: p.mode });
-      case "sort": return runAgentTool("data_op", { action: "sort", sheet: p.sheet, range: p.range, direction: p.direction });
+      case "sort": return runAgentTool("data_op", { action: "sort", sheet: p.sheet, range: p.range, direction: p.direction, hasHeader: p.hasHeader });
       case "text2num": return runAgentTool("data_op", { action: "text2num", sheet: p.sheet, range: p.range });
       case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
       case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
@@ -258,13 +258,21 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "scroll-to": return aiScrollTo(p);
       // ---- 2026-12-03 第一批：接上界面已有、AI 之前调不到的能力 ----
       case "undo": {
-        // 和工具栏撤销按钮同一条路（Univer 撤销栈）。只能撤一步，且撤的是最近一步——不一定是 AI 的操作
+        // 和工具栏撤销按钮同一条路（Univer 撤销栈）。只能撤一步，且撤的是最近一步——不一定是 AI 的操作。
+        // QA 07 D：回执以「计数确实减了 1」为准（50 号的一部分：undo 说成功、数据没回去需要一个诚实的信号）
         const api = getAPI() as any;
         const svc = api._injector?.get?.(IUndoRedoService);
-        const st = svc?.undoRedoStatus$?.value;
-        if (st && Number(st.undos ?? 0) <= 0) return { undone: false, note: "没有可撤销的操作" };
+        const unitId = api.getActiveWorkbook?.()?.getId?.() ?? "";
+        const readUndos = () => {
+          const st = svc?.getUndoRedoStatus?.(unitId) ?? svc?.undoRedoStatus$?.value;
+          return Number(st?.undos ?? 0);
+        };
+        const before = readUndos();
+        if (before <= 0) return { undone: false, remaining: 0, note: "没有可撤销的操作" };
         api.undo?.();
-        return { undone: true };
+        const after = readUndos();
+        const undone = after === before - 1;
+        return { undone, remaining: after, ...(undone ? {} : { note: "撤销未生效（撤销栈可能已切换工作簿），请用界面上的撤销按钮核对" }) };
       }
       case "redo": { (getAPI() as any).redo?.(); return { redone: true }; }
       case "export-csv": {
