@@ -1,7 +1,15 @@
 // 排序：对选中区域按活动列升/降序（含表头行时不排第一行）
-// 排序在快照层整行搬移，保留公式/样式；公式按行位移做相对引用平移。
+// 排序在快照层整行搬移，保留公式/样式/数字格式（s 随单元格对象一起搬）。
+//
+// 公式平移语义（与 Excel 一致，2026-12-13 Windows 测试 D7 后定稿）：
+//  1) 公式里的相对引用只有在「引用完整落在参与排序的数据行矩形内」时才按行位移平移
+//     ——引用跟着它指向的数据一起走，行内公式（=A2*2）排序后仍配对同一行的数据；
+//  2) 指向排序区域外的引用原样保留（Excel 排序不改写区域外引用；shift-all 会把它们
+//     平移出界/错位，产生 #REF!/#VALUE!，实测复现）；$ 锁定的部分照旧不动；
+//  3) 共享公式（si 组，Univer 拖动填充产生）只要有成员被搬动，整组就地展开成普通公式
+//     ——组内成员与锚点的相对偏移在搬移后失配，展开是最稳妥的等价处理。
 import { getAPI } from "./univer";
-import { shiftFormula } from "./formula";
+import { shiftFormula, type ShiftBounds } from "./formula";
 import { t, tf, getLang } from "./i18n";
 import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
 
@@ -158,6 +166,58 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
 
   const cellData: any = sd.cellData ?? (sd.cellData = {});
 
+  // 参与排序的数据行矩形（原始坐标，0 基含端点）：公式平移时只动指向矩形内的引用
+  const bodyBounds: ShiftBounds = { r0: r0 + first, r1: r0 + height - 1, c0, c1: c0 + width - 1 };
+
+  // —— 共享公式（si）展开：组内任一成员在搬移矩形内 → 整组成员就地物化成普通公式 ——
+  // 成员公式 = 组内带 f 的成员的公式按成员相对偏移平移（OOXML 共享公式语义）；
+  // 不展开的话，锚点与成员各自位移后组内偏移失配，重算出 #REF!/错值，且 si-only 成员
+  // 带着旧缓存值走（v 不再可信）。展开后删 v/t 由引擎统一重算。
+  const siMembersBySi = new Map<string, { r: number; c: number }[]>();
+  for (const rk of Object.keys(cellData)) {
+    const rowObj = cellData[rk];
+    if (!rowObj || typeof rowObj !== "object") continue;
+    for (const ck of Object.keys(rowObj)) {
+      const cell = rowObj[ck];
+      if (cell && typeof cell === "object" && typeof cell.si === "string" && cell.si) {
+        const list = siMembersBySi.get(cell.si) ?? [];
+        list.push({ r: Number(rk), c: Number(ck) });
+        siMembersBySi.set(cell.si, list);
+      }
+    }
+  }
+  // 需要展开的组：矩形内有成员，且组里存在带 f 的成员（按原始快照判定，作为展开基准）；悬空 si 保持原样
+  const siBase = new Map<string, { r: number; c: number }>();
+  const derefSi = new Set<string>();
+  {
+    const inBody = (r: number, c: number) => r >= bodyBounds.r0 && r <= bodyBounds.r1 && c >= bodyBounds.c0 && c <= bodyBounds.c1;
+    for (const [si, members] of siMembersBySi) {
+      if (!members.some((m) => inBody(m.r, m.c))) continue;
+      const base = members.find((m) => typeof cellData[String(m.r)]?.[String(m.c)]?.f === "string");
+      if (!base) continue;
+      siBase.set(si, base);
+      derefSi.add(si);
+    }
+  }
+  const materializeSi = (r: number, c: number, cell: any): any => {
+    const si = cell.si as string;
+    const next = { ...cell };
+    delete next.si;
+    if (typeof next.f !== "string") {
+      const base = siBase.get(si);
+      if (base && !(base.r === r && base.c === c)) {
+        const baseCell = cellData[String(base.r)]?.[String(base.c)];
+        if (typeof baseCell?.f === "string") {
+          // 组内带 f 成员的公式已是按它自身位置平移过的版本；再按「自己 − 它」的偏移平移即得本成员公式
+          next.f = shiftFormula(String(baseCell.f), r - base.r, c - base.c);
+        }
+      }
+      // 找不到基准成员时保持原样（悬空组，引擎按旧逻辑处理）
+    }
+    delete next.ref; // 共享范围标记随组失效
+    return next;
+  };
+
   const cellAt = (r: number, c: number) => cellData?.[r]?.[c] ?? null;
   const keyed = body.map((row, i) => ({ row, i, sourceRow: r0 + first + i }));
   const dir = direction === "desc" ? -1 : 1;
@@ -172,13 +232,27 @@ export async function sortSelection(direction: "asc" | "desc"): Promise<SortResu
     return c !== 0 ? c * dir : a.i - b.i;
   });
 
+  // 先物化搬移矩形内的 si 成员（写回 cellData），后续按普通公式格搬移；
+  // 矩形外的同组成员也一并展开（引用文本保持搬移前的样子，与 Excel「区域外公式不改写」一致）
+  if (derefSi.size) {
+    for (const [si, members] of siMembersBySi) {
+      if (!derefSi.has(si)) continue;
+      for (const m of members) {
+        const rowObj = cellData[String(m.r)];
+        const cell = rowObj?.[String(m.c)];
+        if (!cell || typeof cell !== "object" || typeof cell.si !== "string") continue;
+        rowObj[String(m.c)] = materializeSi(m.r, m.c, cell);
+      }
+    }
+  }
+
   const sortedRows = keyed.map((k, targetIndex) => {
     const targetRow = r0 + first + targetIndex;
     const dr = targetRow - k.sourceRow;
     return Array.from({ length: width }, (_, ci) => {
       let cell = cellAt(k.sourceRow, c0 + ci);
       if (cell && typeof cell === "object" && typeof cell.f === "string") {
-        cell = { ...cell, f: shiftFormula(cell.f, dr, 0) };
+        cell = { ...cell, f: shiftFormula(cell.f, dr, 0, bodyBounds) };
         // 缓存的旧值对应旧位置；去掉后由 Univer 重算，避免显示错值
         delete cell.v;
         delete cell.t;
