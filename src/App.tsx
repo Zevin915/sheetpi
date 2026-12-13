@@ -371,6 +371,10 @@ export default function App() {
   const updateUiPrefs = (patch: Partial<UiPrefs>) => updateUiPrefsWith(opsCtx, patch);
   const [dragOver, setDragOver] = useState(false);
   const [backupOffer, setBackupOffer] = useState<{ name: string; ts: number } | null>(null);
+  // 关窗/关标签的三选确认（保存 / 不保存 / 取消）。Windows WebView2 的 window.confirm 不弹窗
+  // 直接返回 true，未保存内容会被静默丢掉（Windows 测试 F15），所以用应用内弹窗 + Promise。
+  const [closeGate, setCloseGate] = useState<null | { names: string[]; resolve: (choice: "save" | "discard" | "cancel") => void }>(null);
+  const askCloseGate = (names: string[]) => new Promise<"save" | "discard" | "cancel">((resolve) => setCloseGate({ names, resolve }));
   const [showSummary, setShowSummary] = useState(false);
   const [summarySourceData, setSummarySourceData] = useState<any[][]>([]);
   const [addr, setAddr] = useState("A1");
@@ -1427,7 +1431,21 @@ export default function App() {
         skipConfirm = ok && (!!docRef.path || !!identity);
       }
     }
-    if (!skipConfirm && !window.confirm(tr("app.confirm.closeUnsaved"))) return;
+    if (!skipConfirm) {
+      // 关闭标签也走三选弹窗（Windows 上 window.confirm 不弹窗直接返回 true，等于静默丢修改）：
+      // 保存 → 存完再关标签；不保存 → 直接关；取消 → 留在编辑器
+      const choice = await askCloseGate([list[idx]?.name ?? ""]);
+      if (choice === "cancel") return;
+      if (choice === "save") {
+        if (!isActive) {
+          const fresh = await ensureDocLoaded(key);
+          if (!fresh) return;
+          applyDoc(fresh);
+        }
+        await doSave(false);
+        if (docsRef.current.find((x) => x.key === key)?.dirty) return; // 保存取消/失败：不关标签
+      }
+    }
     pagesOnlyDirtyRef.current.delete(key);
     docIdentityRef.current.delete(key);
     pagesIdentityRef.current.delete(key);
@@ -2081,7 +2099,9 @@ export default function App() {
     return () => clearInterval(t);
   }, [doSave, getSnapshot]);
 
-  /* 桌面端：关闭窗口 / 退出应用前处理未保存内容（Rust 侧拦截后发 sheetpi://close-requested） */
+  /* 桌面端：关闭窗口 / 退出应用前处理未保存内容（Rust 侧拦截后发 sheetpi://close-requested）。
+   * 交互用应用内三选弹窗（保存 / 不保存 / 取消）——Windows WebView2 上 window.confirm 不弹窗
+   * 直接返回 true（Windows 测试 F15：未保存关窗直接进了另存为），不能用系统 confirm。 */
   useEffect(() => {
     if (!isTauri) return;
     let disposed = false;
@@ -2097,10 +2117,12 @@ export default function App() {
           await captureActive();
           const dirtyDocs = docsRef.current.filter((d) => !!d.dirty);
           if (dirtyDocs.length) {
-            const save = window.confirm(
-              trf("app.confirm.unsavedFiles", { n: dirtyDocs.length })
-            );
-            if (save) {
+            // 三选：保存 → 逐个保存成功后关窗；不保存 → 直接关窗；取消 → 留在编辑器
+            const choice = await new Promise<"save" | "discard" | "cancel">((resolve) => {
+              setCloseGate({ names: dirtyDocs.map((d) => d.name), resolve });
+            });
+            if (choice === "cancel") return;
+            if (choice === "save") {
               for (const d of dirtyDocs) {
                 if (d.key !== activeKeyRef.current) {
                   const fresh = await ensureDocLoaded(d.key);
@@ -2110,8 +2132,6 @@ export default function App() {
                 await doSave(false);
                 if (docsRef.current.find((x) => x.key === d.key)?.dirty) return; // 保存取消/失败：不关窗
               }
-            } else if (!window.confirm(trf("app.confirm.discardUnsaved", { n: dirtyDocs.length }))) {
-              return; // 用户取消：窗口保持打开
             }
           }
           // 退出前最后一次强制写入会话恢复点：effect 的防抖可能还没触发
@@ -4095,6 +4115,21 @@ export default function App() {
             setBackupOffer(null);
           }}>{tr("app.backup.restore")}</button>
           <button onClick={async () => { await clearBackup(); setBackupOffer(null); }}>{tr("app.backup.discard")}</button>
+        </div>
+      )}
+
+      {/* 关窗 / 关标签的「保存 / 不保存 / 取消」三选（Windows 上 window.confirm 不可用，见 closeGate 状态处说明） */}
+      {closeGate && (
+        <div className="modal-mask" onClick={() => { closeGate.resolve("cancel"); setCloseGate(null); }}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-title">{tr("app.confirm.closeUnsavedTitle")}</div>
+            <div className="modal-hint">{trf("app.confirm.closeUnsavedHint", { names: closeGate.names.join(tr("common.listSeparator")) })}</div>
+            <div className="modal-actions">
+              <button onClick={() => { closeGate.resolve("cancel"); setCloseGate(null); }}>{tr("common.cancel")}</button>
+              <button onClick={() => { closeGate.resolve("discard"); setCloseGate(null); }}>{tr("app.confirm.closeUnsavedBtnDiscard")}</button>
+              <button className="primary" onClick={() => { closeGate.resolve("save"); setCloseGate(null); }}>{tr("app.confirm.closeUnsavedBtnSave")}</button>
+            </div>
+          </div>
         </div>
       )}
 
