@@ -38,6 +38,12 @@ regex = "1.13.2"
 # 本地 OpenAI 兼容服务的 HTTP 客户端（sheetpi_local_chat）：本地服务拒 CORS，由原生层代发
 ureq = "3"
 
+# 只在 Windows 构建时参与编译，macOS 构建不受影响。
+# 用途见 src/lib.rs 的 sheetpi_open_external：open_url 内部走 ShellExecuteW，
+# 替代 `cmd /C start`，消除 cmd 元字符截断/注入面，也不再闪控制台窗口。
+[target.'cfg(target_os = "windows")'.dependencies]
+tauri-plugin-opener = "2"
+
 
 [dev-dependencies]
 # 能力清单里的文件作用域是 glob；用与 Tauri 相同的匹配参数做回归测试，防止通配写错

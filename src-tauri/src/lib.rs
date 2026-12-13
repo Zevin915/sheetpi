@@ -152,13 +152,27 @@ fn sheetpi_open_external(url: String) -> Result<(), String> {
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!("unsupported url scheme: {}", parsed.scheme()));
     }
-    #[cfg(target_os = "macos")]
-    let spawned = std::process::Command::new("open").arg(&url).spawn();
+    // Windows：用官方 tauri-plugin-opener 的 open_url（依赖按 target 锁在 Cargo.toml 的
+    // cfg(target_os = "windows") 段）。它内部走 ShellExecuteW，不经过 cmd.exe。
+    // 旧写法 `cmd /C start "" <url>` 不安全：Rust 标准库的参数转义只保证 CreateProcess 层面
+    // 的引号配对，不处理 cmd 的元字符 —— URL 不含空格时不会被加引号，`&`、`|` 会被 cmd
+    // 当成命令分隔符（查询串带 `&` 的链接只打开一半，剩余片段作为新命令执行，构成注入面），
+    // 且每次都会闪一下控制台窗口。macOS/Linux 维持原来的 spawn 行为不变。
     #[cfg(target_os = "windows")]
-    let spawned = std::process::Command::new("cmd").args(["/C", "start", "", url.as_str()]).spawn();
+    let opened = tauri_plugin_opener::open_url(&url, None::<&str>).map_err(|e| e.to_string());
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open")
+        .arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string());
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
-    spawned.map(|_| ()).map_err(|e| e.to_string())
+    let opened = std::process::Command::new("xdg-open")
+        .arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    opened
 }
 
 /// 模型代理 URL 白名单：本地回环（Splash/LM Studio）或智谱 BigModel；其余一律拒绝。
