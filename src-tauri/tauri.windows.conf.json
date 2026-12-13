@@ -1,7 +1,22 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "windows": {
+      "staticVCRuntime": false
+    }
+  },
   "bundle": {
     "targets": ["nsis"],
-    "fileAssociations": []
+    "fileAssociations": [],
+    "windows": {
+      "bundleVCRuntime": true,
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/installer-sidebar.bmp"
+      }
+    }
   }
 }
