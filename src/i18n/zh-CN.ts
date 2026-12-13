@@ -2301,6 +2301,9 @@ export const zhCN = {
     winter: "冬·雪松",
   },
   tr: {
+    readManualHidden: "含 {n} 行被手动隐藏或分组折叠的行（见 hiddenRows）。",
+    readFilterHidden: "含 {n} 行被筛选隐藏的行（见 hiddenRows），筛选是生效的。",
+    textKeptNote: "这几格是长数字串/带前导零的编号，已按文本保存：{cells}。如果是需要参与计算的金额，请以数字类型重新写入。",
     badRangeA1: "看不懂 range「{range}」：用 A1 写法，如 E1:E5、A1:C13",
     badRangeForms: "看不懂 range「{range}」：用 A1:C40、17:17 或 B:B",
     badRangeResize: "看不懂 range「{range}」：行用 17:17（或 A17:C17），列用 A:AN（或 A1:AN50），全部用 all",

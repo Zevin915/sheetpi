@@ -5,6 +5,7 @@ import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
 import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
+import { readRangeBlocks } from "../cellRead";
 import type { CollectChartsResult } from "./chartWizard";
 
 type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
@@ -136,7 +137,9 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const vals3: any[][] = [];
         for (let off = 0; off < wanted; off += 2000) {
           const n = Math.min(2000, wanted - off);
-          const chunk = sh3.getRange(rg3.row + off, rg3.col, n, rg3.cols).getValues?.() ?? [];
+          // QA 17/18 同源：sql-query 也改读原始值（原来 getValues() 读显示值，同一列里
+          // 数字/文本混杂，SUM 聚合算不对），走和 read_range 共用的读取函数
+          const chunk = readRangeBlocks(sh3.getRange(rg3.row + off, rg3.col, n, rg3.cols)).raws;
           vals3.push(...chunk);
           if (off + 2000 < wanted) await new Promise((r) => setTimeout(r, 0));
         }

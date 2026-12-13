@@ -23,7 +23,7 @@ export const TASKS: TaskDef[] = [
   { id: "switch-sheet", label: "切换工作表", description: "切换到指定工作表并激活。", params: "name 必填", examples: ["切到汇总表"], risk: "read" },
   { id: "new-workbook", label: "新建工作簿", description: "新建一个空白工作簿标签（与点“＋”相同）。", params: "无", examples: ["新建一个工作簿"], risk: "write" },
   { id: "switch-workbook", label: "切换工作簿", description: "切换到已打开的工作簿标签。", params: "name 必填", examples: ["切到 test.xlsx"], risk: "read" },
-  { id: "read-range", label: "读取区域", description: "读取一小块区域里的值和公式（只读），用来核对写入结果或看某几个格子。一次最多 5000 格；大表的统计用 describe / sql-query，不要用它整表读。", params: "range 必填（A1 写法，如 E1:E5、A1:C13）sheet?", examples: ["看下 E1:E5 里是什么", "核对刚写入的 A1:C3"], risk: "read" },
+  { id: "read-range", label: "读取区域", description: "读取一小块区域里的值和公式（只读），用来核对写入结果或看某几个格子。values 是原始值：数字就是数字，不带千分位/百分比/日期这些显示格式；格式化后的显示串在 display（只在和原始值不同时返回）；公式在 formulas（区域内没有公式时不返回）。被筛选或手动隐藏的行不会被剔除，行号列在 hiddenRows（相对区域首行的 0 基行号）；要只拿可见行传 visibleOnly: true（会带 rowNumbers，是各行在工作表里的 1 基行号）。一次最多 5000 格；大表的统计用 describe / sql-query，不要用它整表读。", params: "range 必填（A1 写法，如 E1:E5、A1:C13）sheet? visibleOnly?", examples: ["看下 E1:E5 里是什么", "核对刚写入的 A1:C3"], risk: "read" },
   { id: "formula-evaluate", label: "公式验证", description: "在空白格临时计算公式并返回结果（用完清除），用于核对统计。", params: "formula 必填（以 = 开头）sheet?", examples: ["核对金额合计 =SUM(E2:E100)"], risk: "read" },
   { id: "screenshot", label: "截图检查", description: "截取表格视口或指定图表，返回图片供检查样式/颜色/遮挡。只能截到当前表、当前屏幕范围内的内容：截不到 ≠ 不存在。zoom 由你判断：给比例（0.4–2.5，放大看细节、缩小看整体布局）或 fit（刚好装下已用区域；大表上字会很小）。只影响这一次截图，截完恢复用户原来的缩放和滚动。", params: "target=viewport|chart id?（只截这张图，id 取自 chart-list）zoom?（比例或 fit）", examples: ["看下表头颜色", "缩小一点看整体布局"], risk: "read" },
   { id: "layout-check", label: "版面自检", description: "只读检查文字放不放得下：列出被裁的行（行高不够）和被截的列（没开自动换行、右边有内容挡住），并给出修法。写入长文本、设过行高列宽之后、交付前调一次。", params: "sheet? range?（省略=已用区域；支持 17:17、B:B、A1:C40）", examples: ["检查有没有文字被裁", "交付前自检"], risk: "read" },
@@ -44,7 +44,7 @@ export const TASKS: TaskDef[] = [
   { id: "format-style", label: "设置格式", description: "设单元格样式。numberFormat 口语可说：百分比 / 百分比2位 / 千分位 / 千分位两位 / 万元 / 货币 / 日期 / 年月 / 整数 / 文本，或直接给格式码。border：true 四边细线、false 清除，或 {t,r,b,l: 线型}；borderStyle 给线型（thin/medium/thick/dashed/dotted），borderColor 给颜色。strike 删除线；fontFamily 字体。", params: "range style{bold,italic,underline,strike,fontSize,fontFamily,color,bg,align,valign,wrap,numberFormat,border,borderStyle,borderColor} sheet?", examples: ["把 C 列改成百分比，保留两位小数", "金额列加千分位", "给表头加粗黑边框", "A2 加删除线", "这张表统一用微软雅黑"], risk: "write" },
   { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "danger" },
   { id: "resize", label: "列宽行高", description: "调整列宽/行高，支持批量。按 range 的写法自动判断改行还是改列：行写 17:17、3:5，列写 A:AN、C:C。size=固定像素；auto=true 按内容自适应（行高、列宽都能用）。注意：行高固定之后再写入更长的文字，行不会自动变高，写完用 layout-check 核对。", params: "range（17:17 / A:AN / A17:C17 / all）target=row|col（A1 写法和 all 时必填）index? size? auto? sheet?", examples: ["把 A:AN 列宽设为 6", "49:200 行高 20", "第 38 行按内容自适应"], risk: "write" },
-  { id: "write-range", label: "写入数据", description: "把二维数组写入指定区域。左上角优先用 range（A1 写法，如 A10、B3）；用 startRow / startCol 时注意是从 0 开始（0 = 第 1 行 / A 列）。返回值里的 range 是实际写入的区域，核对一下位置对不对。", params: "values[][] 必填；range（左上角，A1 写法，推荐）或 startRow/startCol（0 基）sheet?", examples: ["在 A10 写两行数据"], risk: "write" },
+  { id: "write-range", label: "写入数据", description: "把二维数组写入指定区域。左上角优先用 range（A1 写法，如 A10、B3）；用 startRow / startCol 时注意是从 0 开始（0 = 第 1 行 / A 列）。返回值里的 range 是实际写入的区域，核对一下位置对不对。编号和前导零（手机号、卡号、000123 这类）会自动保留为文本，不会丢前导零或精度，回执 textKept 列出这些格；要让整段原始数据按文本写入（不做任何类型识别）传 asText: true；要数值就传数字类型（JSON 里不带引号），日期写成 \"2026-01-01\" 会自动识别为日期。", params: "values[][] 必填；range（左上角，A1 写法，推荐）或 startRow/startCol（0 基）sheet? asText?", examples: ["在 A10 写两行数据"], risk: "write" },
   { id: "formula-write", label: "写入公式", description: "把公式写入指定区域。", params: "range formula sheet?", examples: ["G2 写 =SUM(B2:F2)"], risk: "write" },
   { id: "new-sheet", label: "新建工作表", description: "新建工作表并激活。", params: "name rows? cols?", examples: ["新建一个“分析”表"], risk: "write" },
   { id: "rename-sheet", label: "重命名工作表", description: "重命名工作表。", params: "from to", examples: ["把测试改名数据"], risk: "write" },
@@ -115,8 +115,8 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "read-range": {
     label: "Read range",
-    description: "Read the values and formulas in a small range (read-only) to verify a write or inspect a few cells. At most 5,000 cells per call; for statistics on large sheets use describe / sql-query instead of reading the whole sheet.",
-    params: "range required (A1 style, e.g. E1:E5, A1:C13) sheet?",
+    description: "Read the values and formulas in a small range (read-only) to verify a write or inspect a few cells. values holds raw values: numbers are plain numbers, without display formats like thousands separators, percents or dates; the formatted display strings are in display (returned only where they differ from the raw value); formulas live in formulas (omitted when the range has none). Rows hidden by a filter or hidden manually are NOT removed — their indexes are listed in hiddenRows (0-based, relative to the first row of the range); pass visibleOnly: true to get only visible rows (with rowNumbers, the 1-based worksheet row of each returned row). At most 5,000 cells per call; for statistics on large sheets use describe / sql-query instead of reading the whole sheet.",
+    params: "range required (A1 style, e.g. E1:E5, A1:C13) sheet? visibleOnly?",
     examples: ["What's in E1:E5?", "Check what I just wrote to A1:C3"],
   },
   "formula-evaluate": {
@@ -229,8 +229,8 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "write-range": {
     label: "Write data",
-    description: "Write a 2-D array into a range. Prefer the top-left as range (A1 style, e.g. A10, B3); with startRow / startCol remember they're 0-based (0 = row 1 / column A). The returned range is where it actually wrote — check the position.",
-    params: "values[][] required; range (top-left, A1 style, preferred) or startRow/startCol (0-based) sheet?",
+    description: "Write a 2-D array into a range. Prefer the top-left as range (A1 style, e.g. A10, B3); with startRow / startCol remember they're 0-based (0 = row 1 / column A). The returned range is where it actually wrote — check the position. Codes and leading zeros (phone numbers, card numbers, 000123) are kept as text automatically — no lost zeros or precision; the receipt's textKept lists those cells. To write a block of raw data as text with no type recognition at all, pass asText: true. For numbers pass real numbers (unquoted in JSON); a date written as \"2026-01-01\" is recognized automatically.",
+    params: "values[][] required; range (top-left, A1 style, preferred) or startRow/startCol (0-based) sheet? asText?",
     examples: ["Write two rows at A10"],
   },
   "formula-write": {
@@ -580,4 +580,51 @@ export function taskLabel(id: string): string {
   if (!t) return id;
   const e = getLang() === "en-US" ? TASKS_EN[id] : null;
   return e ? e.label : t.label;
+}
+
+/**
+ * JSON 大整数护栏（QA 05，纯函数可单测）：把「字符串以外」超出 JS 安全整数范围的纯整数 token
+ * 加上引号。19 位卡号真正的丢精度层在这里——模型把长数字不加引号写进工具参数，JSON.parse
+ * 当场就变成 6222021234567890000，到不了引擎（引擎本身会把 ≥18 位的字符串保留为文本）。
+ *
+ * 必须用跟踪「是否在字符串内部」的扫描器，不能用裸正则，否则字符串里的数字也会被改坏
+ * （比如 range 写法、表名里的数字）。
+ *
+ * 判定是 !Number.isSafeInteger(Number(token))；位数 ≥ 16 只用来做快速筛选——安全范围内的
+ * 16 位数必须保持原样：一旦加了引号它就变成字符串，会被写入层当成编号型写成文本。
+ * 超出安全范围的整数本来就没法精确表示，写成文本是唯一不丢信息的办法。
+ */
+export function quoteUnsafeBigInts(src: string): string {
+  if (!src) return src;
+  let out = "";
+  let i = 0;
+  let inStr = false;
+  const isDigit = (ch: string) => ch >= "0" && ch <= "9";
+  while (i < src.length) {
+    const ch = src[i];
+    if (inStr) {
+      out += ch;
+      if (ch === "\\") { out += src[i + 1] ?? ""; i += 2; continue; }
+      if (ch === '"') inStr = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') { inStr = true; out += ch; i += 1; continue; }
+    if (isDigit(ch) || (ch === "-" && isDigit(src[i + 1]))) {
+      // 捕获完整数字 token（含负号、小数、指数）；token 里带 . 或 e 的是浮点，不在本护栏范围
+      let j = i + 1;
+      while (j < src.length && /[0-9eE+\-.]/.test(src[j])) j += 1;
+      const token = src.slice(i, j);
+      if (/^-?\d+$/.test(token) && token.replace("-", "").length >= 16 && !Number.isSafeInteger(Number(token))) {
+        out += `"${token}"`;
+      } else {
+        out += token;
+      }
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }

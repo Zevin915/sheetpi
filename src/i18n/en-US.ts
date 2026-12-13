@@ -2306,6 +2306,9 @@ export const enUS: MessageTree = {
     winter: "Winter · Cedar",
   },
   tr: {
+    readManualHidden: "{n} row(s) are hidden manually or collapsed by grouping (see hiddenRows).",
+    readFilterHidden: "{n} row(s) in this range are hidden by the active filter (see hiddenRows) — the filter IS in effect.",
+    textKeptNote: "These cells are long digit strings / leading-zero codes and were saved as text: {cells}. If they are amounts meant to take part in calculations, rewrite them with numeric types.",
     badRangeA1: "Can't parse the range \"{range}\" — use A1 style, like E1:E5 or A1:C13",
     badRangeForms: "Can't parse the range \"{range}\" — use A1:C40, 17:17 or B:B",
     badRangeResize: "Can't parse the range \"{range}\" — rows as 17:17 (or A17:C17), columns as A:AN (or A1:AN50), or all",

@@ -23,6 +23,8 @@ import type { UiPrefs } from "../uiPrefs";
 import type { CompanionHost } from "../CompanionLayer";
 import { getViewportScroll, setViewportScroll } from "../repaint";
 import { rectWithinSelection } from "../tasks";
+import { readRangeBlocks, displayEqualsRaw, manualHiddenRows, filterHiddenRows } from "../cellRead";
+import { convertWriteValues } from "../writeValues";
 
 export type AgentToolCtx = {
   activeKey: string;
@@ -131,7 +133,6 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   const wb = api.getActiveWorkbook?.();
   if (!wb) throw new Error(ti("tr.noWorkbook"));
   const sheetByName = (n?: string) => n ? wb.getSheetByName?.(n) : wb.getActiveSheet?.();
-  const raw = (c: any) => c && typeof c === "object" ? (c.v ?? null) : (c ?? null);
   const mark = () => { pagesOnlyDirtyRef.current.delete(activeKeyRef.current); dirtyRef.current = true; setDirty(true); setStatus(ti("common.unsaved")); };
   const cctx = () => cmdCtxRef.current as CommandCtx;
   // 整列/整行写法（C:C、A:B、3:5）先展开到已用区域内，再交给区域解析。
@@ -369,10 +370,26 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const startRow = a1 ? a1.row : Math.max(0, num(args.startRow, 0));
       const startCol = a1 ? a1.col : Math.max(0, num(args.startCol, 0));
       if (!Number.isFinite(startRow) || !Number.isFinite(startCol)) throw new Error(ti("tr.badStartRowCol"));
-      sh.getRange(startRow, startCol, values.length, values[0].length).setValues(values);
+      // QA 05：编号型字符串（前导零 / ≥11 位纯整数）定向保留为文本，其余字符串照旧交给引擎自动识别；
+      // asText: true 时本次所有字符串都按文本写。转换是纯函数（src/writeValues.ts），可单测
+      const asText = args.asText === true;
+      const conv = convertWriteValues(values, { asText });
+      sh.getRange(startRow, startCol, values.length, values[0].length).setValues(conv.cells);
       mark(); invalidateMeta();
       const written = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + values[0].length - 1)}${startRow + values.length}`;
-      return { written: values.length * values[0].length, range: written, sheet: sh.getSheetName?.() };
+      // 回执：被保留成文本的格最多列 20 个，另给总数，并提示模型如果要参与计算就按数字类型重写（fixplan 2.3 B）
+      const keptCells = conv.kept.slice(0, 20).map(({ r, c }) => `${colLetter(startCol + c)}${startRow + r + 1}`);
+      return {
+        written: values.length * values[0].length,
+        range: written,
+        sheet: sh.getSheetName?.(),
+        ...(keptCells.length ? {
+          textKept: keptCells,
+          textKeptTotal: conv.kept.length,
+          note: tf("tr.textKeptNote", { cells: keptCells.join(ti("common.listSeparator")) }),
+        } : {}),
+        ...(asText ? { asText: true } : {}),
+      };
     }
     if (action === "clear") {
       const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
@@ -644,9 +661,23 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { sheet: res.sheetName, columns: res.columns, range: res.range };
     }
     if (action === "text2num") {
+      // QA 16（随 05 修）：原来忽略 sheet/range 直接对当前选区跑，回执却看不出作用范围。
+      // 照 dedup 的写法先定位选区，回执带上实际作用的表和区域
+      let scope: { sheet: string; range: string } | null = null;
+      if (args.sheet || args.range) {
+        const t2 = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        const r2 = t2.sheet.getRange(t2.bounds.r1, t2.bounds.c1, t2.bounds.r2 - t2.bounds.r1 + 1, t2.bounds.c2 - t2.bounds.c1 + 1);
+        t2.sheet.setActiveRange?.(r2);
+        scope = { sheet: t2.sheet.getSheetName?.() ?? "", range: targetA1(t2) };
+      }
       const { changed } = runUndoGrouped(() => cmdFxRef.current.textToNumbers());
       if (changed > 0) { mark(); invalidateMeta(); }
-      return { changed, message: changed > 0 ? tf("tr.convertedN", { n: changed }) : ti("tr.nothingToConvert") };
+      return {
+        changed,
+        ...(scope ?? {}),
+        undoable: changed > 0,
+        message: changed > 0 ? tf("tr.convertedN", { n: changed }) : ti("tr.nothingToConvert"),
+      };
     }
     if (action.startsWith("filter-")) {
       const sub = action.slice("filter-".length);
@@ -1234,11 +1265,52 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         throw new Error(tf("tr.wholeSheetOffError", { range: `${colLetter(box.startCol)}${box.startRow + 1}:${colLetter(box.endColumn)}${box.endRow + 1}` }));
       }
     }
-    const vals = sh.getRange(startRow, startCol, rows, cols).getValues?.() ?? [];
+    const rng = sh.getRange(startRow, startCol, rows, cols);
+    const blocks = readRangeBlocks(rng);
+    // QA 19：可见性 = 筛选隐藏 ∪ 手动隐藏/分组折叠（hd===1）。默认不剔除行（矩阵和请求区域一一
+    // 对应，防「读 A1:A10 改第 3 行」在筛掉两行后写错行），只把隐藏行号标注出来
+    const filterAbs = filterHiddenRows(sh);
+    const manualAbs = manualHiddenRows(sh);
+    const hiddenRows: number[] = [];
+    let filterCount = 0;
+    let manualCount = 0;
+    for (let r = 0; r < rows; r++) {
+      const abs = startRow + r;
+      const byFilter = filterAbs.has(abs);
+      const byManual = !byFilter && manualAbs.has(abs);
+      if (byFilter || byManual) {
+        hiddenRows.push(r);
+        if (byFilter) filterCount++;
+        else manualCount++;
+      }
+    }
+    // display / formulas 按需返回（17/18）：完全相同时不带，省 token
+    const needDisplay = blocks.displays.some((row, ri) => row.some((d, ci) => !displayEqualsRaw(blocks.raws[ri][ci], d)));
+    const hasFormula = blocks.formulas.some((row) => row.some((f) => f !== null));
+    const rangeA1 = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`;
+    if (args.visibleOnly === true) {
+      const keep: number[] = [];
+      for (let r = 0; r < rows; r++) if (!hiddenRows.includes(r)) keep.push(r);
+      return {
+        values: keep.map((r) => blocks.raws[r]),
+        ...(needDisplay ? { display: keep.map((r) => blocks.displays[r]) } : {}),
+        ...(hasFormula ? { formulas: keep.map((r) => blocks.formulas[r]) } : {}),
+        rowNumbers: keep.map((r) => startRow + r + 1),
+        hiddenRows,
+        sheet: sh.getSheetName?.(),
+        range: rangeA1,
+      };
+    }
     return {
-      values: vals.map((r: any[]) => r.map(raw)),
-      formulas: vals.map((r: any[]) => r.map((c: any) => c && typeof c === "object" ? c.f ?? null : null)),
-      range: `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`,
+      values: blocks.raws,
+      ...(needDisplay ? { display: blocks.displays } : {}),
+      ...(hasFormula ? { formulas: blocks.formulas } : {}),
+      hiddenRows,
+      ...(hiddenRows.length
+        ? { note: [filterCount ? tf("tr.readFilterHidden", { n: filterCount }) : "", manualCount ? tf("tr.readManualHidden", { n: manualCount }) : ""].filter(Boolean).join(" ") }
+        : {}),
+      sheet: sh.getSheetName?.(),
+      range: rangeA1,
     };
   }
   if (name === "list_formulas") {
