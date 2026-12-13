@@ -324,10 +324,10 @@ function isLocalBaseUrl(baseUrl: string): boolean {
   }
 }
 
-/** 桌面端走原生代理：本地回环（Splash 等）或智谱（BigModel 不返回浏览器 CORS 头）。 */
+/** 桌面端走原生代理：本地回环（本地服务拒浏览器跨域）。 */
 function useNativeProxy(provider: AiProviderConfig | undefined): provider is AiProviderConfig {
   if (!provider || !nativeAvailable()) return false;
-  return provider.kind === "zhipu" || isLocalBaseUrl(provider.baseUrl);
+  return isLocalBaseUrl(provider.baseUrl);
 }
 
 /** provider 生效时的请求端点与鉴权；不传 provider 时保持 DeepSeek 旧行为 */

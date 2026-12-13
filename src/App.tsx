@@ -50,7 +50,7 @@ import { AgentSidebar, type AgentContextInfo } from "./AgentSidebar";
 import { MetaPanel } from "./MetaPanel";
 import { loadApiKey, saveApiKey, clearApiKey } from "./keystore";
 import { loadAiPrefs, saveAiPrefs, prefsPrompt, DEFAULT_AI_PREFS, type AiPrefs } from "./aiPrefs";
-import { DEEPSEEK_BASE_URL, ZHIPU_BASE_URL, type AiProviderConfig } from "./provider";
+import { DEEPSEEK_BASE_URL, type AiProviderConfig } from "./provider";
 import { logEvent, logFeature, setLogEnabled, pruneLogs, getRecentLogs } from "./logger";
 import { getMeta, invalidateMeta, resolveSheet, resolveColumn, sheetMetaByName, describeSheet } from "./meta";
 import {
@@ -3867,24 +3867,15 @@ export default function App() {
         vision: aiPrefs.localVision !== false,
         serverWebSearch: false,
       }
-    : aiPrefs.provider === "zhipu"
-      ? {
-          kind: "zhipu",
-          baseUrl: aiPrefs.zhipuBaseUrl.trim() || ZHIPU_BASE_URL,
-          apiKey: agentKey.trim(),
-          model: aiPrefs.zhipuModel.trim() || DEFAULT_AI_PREFS.zhipuModel,
-          vision: aiPrefs.zhipuVision === true,
-          serverWebSearch: false,
-        }
-      : {
-          kind: "deepseek",
-          baseUrl: DEEPSEEK_BASE_URL,
-          apiKey: agentKey.trim(),
-          model: aiPrefs.model,
-          vision: true,
-          serverWebSearch: true,
-        };
-  // 可连接：本地只要地址和模型名非空（不要求 Key）；智谱/DeepSeek 看 Key
+    : {
+        kind: "deepseek",
+        baseUrl: DEEPSEEK_BASE_URL,
+        apiKey: agentKey.trim(),
+        model: aiPrefs.model,
+        vision: true,
+        serverWebSearch: true,
+      };
+  // 可连接：本地只要地址和模型名非空（不要求 Key）；DeepSeek 看 Key
   const aiConnected = aiProvider.kind === "openai"
     ? !!aiProvider.baseUrl && !!aiProvider.model
     : !!aiProvider.apiKey;

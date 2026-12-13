@@ -299,7 +299,7 @@ const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 
 export function AgentSidebar(props: Props) {
   const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
-  // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：智谱/本地提供方一律不可用
+  // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
   const { t: tr, tf, lang } = useT();
@@ -597,7 +597,7 @@ export function AgentSidebar(props: Props) {
     speakingRef.current = true;
     setSpeaking(true);
     syncListenerPause();
-    // DeepSeek TTS 只在 DeepSeek 提供方可用；智谱/本地回退系统语音
+    // DeepSeek TTS 只在 DeepSeek 提供方可用；本地提供方回退系统语音
     if (isDeepSeek && apiKey.trim()) {
       try {
         const blob = await deepseekTTS({ apiKey: apiKey.trim(), text, voice: ttsVoice ?? "stella" });
@@ -711,7 +711,7 @@ export function AgentSidebar(props: Props) {
    */
   async function startListening(mode: "auto" | "wake" | "mic" | "realtime"): Promise<VoiceListener | null> {
     if (!voiceSupported) { setError(tr("voiceErrors.micUnsupportedShort")); return null; }
-    // 语音识别（ASR）走 DeepSeek：智谱/本地提供方不提供
+    // 语音识别（ASR）走 DeepSeek：本地提供方不提供
     if (!isDeepSeek) { setError(tr("voiceErrors.localUnsupported")); return null; }
     if (!apiKey.trim()) { setError(tr("voiceErrors.needApiKey")); return null; }
     stopListener();
@@ -1378,7 +1378,7 @@ export function AgentSidebar(props: Props) {
   }
 
   async function startRecording() {
-    // 录音识别（ASR）走 DeepSeek：智谱/本地提供方不提供
+    // 录音识别（ASR）走 DeepSeek：本地提供方不提供
     if (!isDeepSeek) {
       setError(tr("voiceErrors.localUnsupported"));
       return;
@@ -1886,7 +1886,7 @@ export function AgentSidebar(props: Props) {
   }
 
   async function refreshBalance() {
-    if (!isDeepSeek) return; // 余额是 DeepSeek 账号能力；智谱/本地不查
+    if (!isDeepSeek) return; // 余额是 DeepSeek 账号能力；本地提供方不查
     if (!apiKey.trim()) { setError(tr("sb.balanceNotConnected")); return; }
     setBalanceBusy(true);
     try {

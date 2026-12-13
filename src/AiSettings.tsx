@@ -27,9 +27,8 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
     return () => window.speechSynthesis?.removeEventListener?.("voiceschanged", load);
   }, []);
   const isLocal = prefs.provider === "openai";
-  const isZhipu = prefs.provider === "zhipu";
   const isDeepSeek = prefs.provider === "deepseek";
-  // 可连接：本地只要地址和模型名非空（不要求 Key）；DeepSeek/智谱 看 Key
+  // 可连接：本地只要地址和模型名非空（不要求 Key）；DeepSeek 看 Key
   const connOn = isLocal ? (!!prefs.localBaseUrl.trim() && !!prefs.localModel.trim()) : hasKey;
   const fullPrompt = `${agentSystemPrompt()}\n\n${buildAiManual(prefsPrompt(prefs), prefs.customInstructions, prefs.maxToolRounds)}`;
   return (
@@ -41,7 +40,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         <div className="ai-conn-row">
           <span className={"ai-conn" + (connOn ? " on" : "")}>{connOn ? t("aiSettings.connected") : t("aiSettings.disconnected")}</span>
           <span className="pref-note">
-            {isLocal ? t("aiSettings.localConnNote") : isZhipu ? t("aiSettings.zhipuConnNote") : (hasKey ? t("aiSettings.useKey") : t("aiSettings.keyHint"))}
+            {isLocal ? t("aiSettings.localConnNote") : (hasKey ? t("aiSettings.useKey") : t("aiSettings.keyHint"))}
           </span>
         </div>
         <div className="ai-key-row">
@@ -50,7 +49,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             className="input agent-key-input"
             value={apiKey}
             onChange={(e) => onApiKey(e.target.value)}
-            placeholder={isLocal ? t("aiSettings.keyPlaceholderLocal") : isZhipu ? t("aiSettings.keyPlaceholderZhipu") : t("aiSettings.keyPlaceholder")}
+            placeholder={isLocal ? t("aiSettings.keyPlaceholderLocal") : t("aiSettings.keyPlaceholder")}
             autoComplete="off"
           />
           <button className="ai-eye" onClick={() => setShowKey((v) => !v)}>{showKey ? t("aiSettings.hide") : t("aiSettings.show")}</button>
@@ -72,8 +71,6 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <div className="seg">
             <button className={"seg-btn" + (isDeepSeek ? " on" : "")}
               onClick={() => onChange({ provider: "deepseek" })}>{t("aiSettings.providerDeepseek")}</button>
-            <button className={"seg-btn" + (isZhipu ? " on" : "")}
-              onClick={() => onChange({ provider: "zhipu" })}>{t("aiSettings.providerZhipu")}</button>
             <button className={"seg-btn" + (isLocal ? " on" : "")}
               onClick={() => onChange({ provider: "openai" })}>{t("aiSettings.providerLocal")}</button>
           </div>
@@ -88,31 +85,6 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             </div>
             <span className="pref-note">{t("aiSettings.modelNote")}</span>
           </div>
-        )}
-        {isZhipu && (
-          <>
-            <div className="pref-row">
-              <span className="pref-label">{t("aiSettings.zhipuBaseUrlLabel")}</span>
-              <input className="input" style={{ maxWidth: 320 }} value={prefs.zhipuBaseUrl}
-                onChange={(e) => onChange({ zhipuBaseUrl: e.target.value })}
-                placeholder={t("aiSettings.zhipuBaseUrlPlaceholder")} spellCheck={false} />
-              <span className="pref-note">{t("aiSettings.zhipuBaseUrlNote")}</span>
-            </div>
-            <div className="pref-row">
-              <span className="pref-label">{t("aiSettings.zhipuModelLabel")}</span>
-              <input className="input" style={{ maxWidth: 260 }} value={prefs.zhipuModel}
-                onChange={(e) => onChange({ zhipuModel: e.target.value })}
-                placeholder={t("aiSettings.zhipuModelPlaceholder")} spellCheck={false} />
-              <span className="pref-note">{t("aiSettings.zhipuModelNote")}</span>
-            </div>
-            <div className="pref-row">
-              <label className="pref-check">
-                <input type="checkbox" checked={prefs.zhipuVision} onChange={(e) => onChange({ zhipuVision: e.target.checked })} />
-                {t("aiSettings.zhipuVisionLabel")}
-              </label>
-              <span className="pref-note">{t("aiSettings.zhipuVisionNote")}</span>
-            </div>
-          </>
         )}
         {isLocal && (
           <>
@@ -145,7 +117,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
             {t("aiSettings.webSearchLabel")}
           </label>
           <span className="pref-note">
-            {isLocal ? t("aiSettings.webSearchLocalNote") : isZhipu ? t("aiSettings.webSearchZhipuNote") : t("aiSettings.webSearchNote2")}
+            {isLocal ? t("aiSettings.webSearchLocalNote") : t("aiSettings.webSearchNote2")}
           </span>
         </div>
       </div>
@@ -181,7 +153,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
               <option key={v.name} value={v.name}>{v.name}{lang === "en-US" ? " (" : "（"}{v.lang}{lang === "en-US" ? ")" : "）"}</option>
             ))}
           </select>
-          <span className="pref-note">{isLocal ? t("aiSettings.voiceLocalNote") : isZhipu ? t("aiSettings.voiceZhipuNote") : t("aiSettings.voiceNote")}</span>
+          <span className="pref-note">{isLocal ? t("aiSettings.voiceLocalNote") : t("aiSettings.voiceNote")}</span>
         </div>
         <div className="pref-row">
           <span className="pref-label">{t("aiSettings.sensitivityLabel")}</span>

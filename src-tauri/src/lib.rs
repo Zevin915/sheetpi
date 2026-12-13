@@ -175,7 +175,7 @@ fn sheetpi_open_external(url: String) -> Result<(), String> {
     opened
 }
 
-/// 模型代理 URL 白名单：本地回环（Splash/LM Studio）或智谱 BigModel；其余一律拒绝。
+/// 模型代理 URL 白名单：本地回环（Splash/LM Studio）；其余一律拒绝。
 /// 这条通道是前端 → 原生 → 本地服务的直通代理，不校验的话会被当成访问任意地址的 SSRF 跳板。
 fn validate_local_chat_url(url: &str) -> Result<String, String> {
     let parsed = tauri::Url::parse(url).map_err(|e| format!("URL 无效: {e}"))?;
@@ -188,8 +188,8 @@ fn validate_local_chat_url(url: &str) -> Result<String, String> {
         .unwrap_or_default()
         .trim_matches(|c| c == '[' || c == ']')
         .to_ascii_lowercase();
-    if !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "open.bigmodel.cn") {
-        return Err(format!("只允许访问本机地址或智谱 open.bigmodel.cn，拒绝 {host}"));
+    if !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") {
+        return Err(format!("只允许访问本机地址，拒绝 {host}"));
     }
     Ok(parsed.to_string())
 }

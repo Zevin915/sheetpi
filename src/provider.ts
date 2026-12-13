@@ -6,7 +6,7 @@
  *  - 服务端工具：deepseek_web_search / deepseek_read_url 只有 DeepSeek 支持；
  *  - 视觉：本地要显式带 mmproj，未开启时不能给模型塞图片工具。
  */
-export type AiProviderKind = "deepseek" | "zhipu" | "openai";
+export type AiProviderKind = "deepseek" | "openai";
 
 export interface AiProviderConfig {
   kind: AiProviderKind;
@@ -22,15 +22,14 @@ export interface AiProviderConfig {
 }
 
 export const DEEPSEEK_BASE_URL = "https://api.deepseek.com";
-export const ZHIPU_BASE_URL = "https://open.bigmodel.cn/api/paas/v4";
 export const DEFAULT_LOCAL_BASE_URL = "http://127.0.0.1:9931/v1";
 
 /** 把用户填的根地址规范成 chat/completions 地址。
- *  接受带 /v1、/v4 和不带版本号的写法；DeepSeek 也接受 /v1/chat/completions。 */
+ *  接受带 /v1、/v4 这类版本号和不带版本号的写法；DeepSeek 也接受 /v1/chat/completions。 */
 export function chatCompletionsUrl(baseUrl: string): string {
   let base = String(baseUrl ?? "").trim().replace(/\/+$/, "");
   if (!base) base = DEEPSEEK_BASE_URL;
-  // 多数 OpenAI 兼容服务的根地址带 /v1；智谱 BigModel 带 /v4；不带版本号时补 /v1
+  // 多数 OpenAI 兼容服务的根地址带 /v1（或 /v4 等版本号）；不带版本号时补 /v1
   return /\/v\d+$/i.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
 }
 

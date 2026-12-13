@@ -18,14 +18,8 @@ export interface AiPrefs {
   /** AI 入口是否显示（顶栏 AI/结构） */
   enabled: boolean;
   /** 提供方：DeepSeek 云端 / OpenAI 兼容本地服务 */
-  provider: "deepseek" | "zhipu" | "openai";
+  provider: "deepseek" | "openai";
   model: string;
-  /** 智谱开放平台（OpenAI 兼容）根地址；默认 BigModel */
-  zhipuBaseUrl: string;
-  /** 智谱模型名（如 glm-5.3-flash / glm-5.3 / glm-4v-plus） */
-  zhipuModel: string;
-  /** 智谱模型是否支持视觉（GLM-4V 等） */
-  zhipuVision: boolean;
   /** 本地 OpenAI 兼容服务的根地址（如 http://127.0.0.1:8901/v1） */
   localBaseUrl: string;
   /** 本地模型名（如 local/qwen4） */
@@ -108,9 +102,6 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   enabled: true,
   provider: "deepseek",
   model: "deepseek-flash",
-  zhipuBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
-  zhipuModel: "glm-5.3-flash",
-  zhipuVision: false,
   localBaseUrl: "http://127.0.0.1:8901/v1",
   localModel: "local/qwen4",
   localVision: true,
@@ -158,11 +149,9 @@ export function loadAiPrefs(): AiPrefs {
   if (!String(prefs.wakeWord ?? "").trim()) prefs.wakeWord = defaultWakeWord();
   // 联网搜索是后加的字段：旧存档里没有、或者存了非布尔的值，一律按关闭处理
   prefs.webSearch = prefs.webSearch === true;
-  // 本地提供方是后加字段：老存档默认 DeepSeek；空地址/模型回到默认值
-  prefs.provider = prefs.provider === "openai" ? "openai" : prefs.provider === "zhipu" ? "zhipu" : "deepseek";
-  prefs.zhipuBaseUrl = String(prefs.zhipuBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.zhipuBaseUrl;
-  prefs.zhipuModel = String(prefs.zhipuModel ?? "").trim() || DEFAULT_AI_PREFS.zhipuModel;
-  prefs.zhipuVision = prefs.zhipuVision === true;
+  // 本地提供方是后加字段：老存档默认 DeepSeek；空地址/模型回到默认值。
+  // 不认识的 provider 值（含已移除的 "zhipu"）一律回落 DeepSeek，残留的 zhipu* 字段不影响读取
+  prefs.provider = prefs.provider === "openai" ? "openai" : "deepseek";
   prefs.localBaseUrl = String(prefs.localBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.localBaseUrl;
   prefs.localModel = String(prefs.localModel ?? "").trim() || DEFAULT_AI_PREFS.localModel;
   prefs.localVision = prefs.localVision !== false;
