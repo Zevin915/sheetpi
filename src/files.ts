@@ -344,7 +344,8 @@ function readFileRef(ref: FileRef): Promise<OpenedFile> {
 
 async function readTauriPath(path: string): Promise<OpenedFile> {
   const fs = await tauriMod("plugin-fs");
-  const name = path.split("/").pop() || path;
+  // Windows 路径分隔符是 \，macOS/Linux 是 /，两种都要切（同 NativeDataModal）
+  const name = path.split(/[\\/]/).pop() || path;
   const ref: FileRef = { name, path };
   // 先 stat 再读内容：读的过程中文件被改，下次保存会按“被改过”提示，方向是保守的
   const stamp = await readFileStamp(ref);
@@ -572,7 +573,7 @@ export async function saveAsNew(snapshot: any, suggestedName = t("files.defaultW
       filters: extFilter(),
     });
     if (!path) return null;
-    const name = path.split("/").pop() || t("files.defaultWorkbookName");
+    const name = path.split(/[\\/]/).pop() || t("files.defaultWorkbookName");
     const ref: FileRef = { name, path };
     const ok = await writeFileRef(ref, snapshot);
     return ok ? { kind: "saved", name, ref } : null;
@@ -639,7 +640,7 @@ export async function exportCsvFile(csvText: string, suggestedName = t("files.de
       filters: [{ name: t("files.csvFilter"), extensions: ["csv"] }],
     });
     if (!path) return null;
-    const name = path.split("/").pop() || suggestedName;
+    const name = path.split(/[\\/]/).pop() || suggestedName;
     const fs = await tauriMod("plugin-fs");
     // 与 writeFileRef 相同的非原子覆盖：先写临时文件，再 rename，写坏时保留原文件
     const tmp = `${path}.sheetpi.tmp`;

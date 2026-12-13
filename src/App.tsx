@@ -2563,7 +2563,7 @@ export default function App() {
           await addDoc(r.snapshot, r.name, r.ref);
           await addRecent(r.name, r.ref);
         } catch (e: any) {
-          showToast(trf("app.err.openFailedDetail", { name: path.split("/").pop() || path, msg: e?.message ?? e }));
+          showToast(trf("app.err.openFailedDetail", { name: path.split(/[\\/]/).pop() || path, msg: e?.message ?? e }));
         }
       }
       refreshRecents();
