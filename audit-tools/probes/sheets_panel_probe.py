@@ -90,6 +90,39 @@ const act = async (label) => {
   return null;
 };
 const toast = () => document.querySelector('.toast')?.textContent ?? '';
+/* 应用内输入弹窗（appPrompt，Windows 第二批 ③ 后替代 window.prompt）：等弹窗、填值、点确认。
+   输入框是非受控的（确认时从 DOM 读值），直接 set value 即可，不必派发 input 事件。
+   等不到弹窗/按钮直接抛错（探针记 PROBE_ERROR，不让错误静默混进结果）。 */
+const answerPrompt = async (value, timeout = 4000) => {
+  const t0 = Date.now();
+  let input = null;
+  while (Date.now() - t0 < timeout) {
+    input = document.querySelector('.modal-mask .modal .modal-input');
+    if (input) break;
+    await sleep0(100);
+  }
+  if (!input) throw new Error('prompt modal not found');
+  input.value = value;
+  const ok = document.querySelector('.modal-mask .modal-actions button.primary');
+  if (!ok) throw new Error('prompt ok button not found');
+  ok.click();
+  await sleep0(600);
+};
+/* 取消路径：点弹窗「取消」（不能派发 Escape——会连带关掉工作表面板） */
+const cancelPrompt = async (timeout = 4000) => {
+  const t0 = Date.now();
+  let modal = null;
+  while (Date.now() - t0 < timeout) {
+    modal = document.querySelector('.modal-mask .modal');
+    if (modal) break;
+    await sleep0(100);
+  }
+  if (!modal) throw new Error('prompt modal not found');
+  const cancel = [...modal.querySelectorAll('.modal-actions button')].find((b) => !b.classList.contains('primary'));
+  if (!cancel) throw new Error('prompt cancel button not found');
+  cancel.click();
+  await sleep0(600);
+};
 const panelNames = () => rows().map((r) => r.querySelector('.sheet-mgr-name')?.textContent);
 const orderState = async () => {
   const m = S.meta(true);
@@ -176,8 +209,9 @@ def _():
     return BUILD_AND_ATTACH + r"""
 await openPanel();
 await checkRow('乙');
-window.prompt = () => '销售明细';
-await act('重命名');
+const renameP = act('重命名');
+await answerPrompt('销售明细');
+await renameP;
 const toastMsg = toast();
 const st = await orderState();
 const formula = cellOf('丙', 'A6');
@@ -200,17 +234,20 @@ await openPanel();
 await checkRow('乙');
 let results = {};
 // 1) 重名（撞已有的 甲）
-window.prompt = () => '甲';
-await act('重命名');
+let p1 = act('重命名');
+await answerPrompt('甲');
+await p1;
 results.dupToast = toast();
 // 2) 非法字符
-window.prompt = () => '坏/名字';
-await act('重命名');
+let p2 = act('重命名');
+await answerPrompt('坏/名字');
+await p2;
 results.illegalToast = toast();
 // 3) 取消（先等上一条 toast 过期 2.5s，避免读到旧提示）
-window.prompt = () => null;
 await sleep0(2700);
-await act('重命名');
+let p3 = act('重命名');
+await cancelPrompt();
+await p3;
 results.cancelToast = toast();
 const st = await orderState();
 results.orderAfter = st.order.map((s) => s.name);
@@ -332,8 +369,9 @@ def _():
 // 在面板里做一轮操作：改名 + 复制 + 移动，然后存快照 → 重新加载 → 逐项核对
 await openPanel();
 await checkRow('乙');
-window.prompt = () => '销售明细';
-await act('重命名');
+let pRename2 = act('重命名');
+await answerPrompt('销售明细');
+await pRename2;
 await checkRow('丙');
 await act('复制');
 await checkRow('丙');
@@ -509,8 +547,9 @@ const out = {};
 // ---- 第 1 步：面板改名 ----
 await openPanel();
 await checkRow('丙');
-window.prompt = () => '销量';
-await act('重命名');
+let pRename = act('重命名');
+await answerPrompt('销量');
+await pRename;
 out.panelRenameToast = toast();
 out.afterPanelRename = await chartNamesInSnap();
 out.aiList1 = await aiChartSheets();

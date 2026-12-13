@@ -2,6 +2,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { useT } from "../i18n";
 import { appConfirm } from "../appConfirm";
+import { appPrompt } from "../appPrompt";
 
 export type PagesPanelCtx = {
   activeKey: string;
@@ -55,10 +56,14 @@ export function PagesPanel({ ctx }: { ctx: PagesPanelCtx }) {
                         </div>
                         <div className="page-card-actions">
                           <button className="page-card-btn" onClick={() => { openPage(p.id); setShowPages(false); }}>{t("pages.open")}</button>
-                          <button className="page-card-btn" onClick={() => {
-                            const name = window.prompt(t("pages.titlePlaceholder"), p.title);
-                            if (!name || !name.trim()) return;
-                            p.title = name.trim().slice(0, 60);
+                          <button className="page-card-btn" onClick={async () => {
+                            // Windows 第二批 ③：WebView2 不支持 window.prompt，改走应用内输入弹窗
+                            // appPrompt（null = 用户取消；空名不生效，与原行为一致）
+                            const name = await appPrompt(tf("pages.renamePrompt", { name: p.title }), { defaultValue: p.title, placeholder: t("pages.titlePlaceholder") });
+                            if (name === null) return;
+                            const trimmed = name.trim();
+                            if (!trimmed) return;
+                            p.title = trimmed.slice(0, 60);
                             p.updatedAt = Date.now();
                             setPagesVersion((v) => v + 1);
                             markPagesEdited();

@@ -302,6 +302,14 @@ body {
   outline: none;
 }
 .modal-row select:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.14); }
+/* 应用内输入弹窗的输入框（appPrompt，Windows 第二批 ③）：与 modal-row select 同一套观感 */
+.modal-input {
+  display: block; width: 100%; height: 32px; padding: 0 8px;
+  border: 1px solid rgba(16, 20, 28, 0.16); border-radius: var(--radius-s);
+  font-size: 13px; background: var(--surface); color: var(--text-1);
+  outline: none; box-sizing: border-box;
+}
+.modal-input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.14); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .modal-actions button {
   height: 32px; padding: 0 16px; border: none; border-radius: var(--radius-s);

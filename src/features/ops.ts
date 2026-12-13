@@ -1,6 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
 import { appConfirm } from "../appConfirm";
+import { appPrompt } from "../appPrompt";
 import { getMeta, invalidateMeta } from "../meta";
 import { logEvent } from "../logger";
 import { evaluateCustomFormula } from "../customFormulas";
@@ -626,7 +627,9 @@ export function sheetMgrWith(ctx: OpsCtx, ) {
         const unitId = wb.getId();
         if (action === "rename") {
           const oldName = nameOf(target);
-          const input = window.prompt(tf("ops.renamePrompt", { name: oldName }), oldName);
+          // Windows 第二批 ③：WebView2 不支持 window.prompt（直接返回 null 且无界面），
+          // 改走应用内输入弹窗 appPrompt（null = 用户取消，语义不变）
+          const input = await appPrompt(tf("ops.renamePrompt", { name: oldName }), { defaultValue: oldName });
           if (input === null) return; // 用户取消
           let name: string;
           try {

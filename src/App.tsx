@@ -12,6 +12,7 @@ import {
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
+import { setPromptHost, type AppPromptRequest } from "./appPrompt";
 import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
 import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
@@ -393,6 +394,25 @@ export default function App() {
     if (!cur) return;
     setConfirmGate(confirmQueueRef.current[0] ?? null);
     cur.resolve(ok);
+  };
+  // 应用内输入弹窗宿主（appPrompt，Windows 第二批 ③）：WebView2 不支持 window.prompt
+  // （调用直接返回 null 且无界面），需要用户输入的流程（ops 改名、页面改名）改走这里。
+  // 队列语义与确认弹窗一致：同一时刻只显示一个，并发的请求排队（先来先答）。
+  const promptQueueRef = useRef<AppPromptRequest[]>([]);
+  const [promptGate, setPromptGate] = useState<AppPromptRequest | null>(null);
+  const promptInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    setPromptHost((req) => {
+      promptQueueRef.current.push(req);
+      setPromptGate(promptQueueRef.current[0] ?? null);
+    });
+    return () => setPromptHost(null);
+  }, []);
+  const settlePrompt = (value: string | null) => {
+    const cur = promptQueueRef.current.shift();
+    if (!cur) return;
+    setPromptGate(promptQueueRef.current[0] ?? null);
+    cur.resolve(value);
   };
   const [showSummary, setShowSummary] = useState(false);
   const [summarySourceData, setSummarySourceData] = useState<any[][]>([]);
@@ -4221,6 +4241,35 @@ export default function App() {
             <div className="modal-actions">
               <button onClick={() => settleConfirm(false)}>{confirmGate.opts.cancelText ?? tr("common.cancel")}</button>
               <button className={confirmGate.opts.danger ? "danger" : "primary"} onClick={() => settleConfirm(true)}>{confirmGate.opts.okText ?? tr("common.confirm")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 应用内输入弹窗（appPrompt，Windows 第二批 ③）：WebView2 不支持 window.prompt（无界面、
+          直接返回 null），需要用户输入的流程改走这里。点遮罩 = 取消（resolve(null)）；
+          回车 = 确认、Esc = 取消（中文输入法选词回车不当确认）。 */}
+      {promptGate && (
+        <div className="modal-mask" onClick={() => settlePrompt(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            {promptGate.opts.title ? <div className="modal-title">{promptGate.opts.title}</div> : null}
+            <div className="modal-hint">{promptGate.message}</div>
+            <input
+              ref={promptInputRef}
+              className="modal-input"
+              defaultValue={promptGate.opts.defaultValue ?? ""}
+              placeholder={promptGate.opts.placeholder}
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") { e.preventDefault(); settlePrompt(promptInputRef.current?.value ?? ""); }
+                else if (e.key === "Escape") { e.preventDefault(); settlePrompt(null); }
+              }}
+            />
+            <div className="modal-actions">
+              <button onClick={() => settlePrompt(null)}>{promptGate.opts.cancelText ?? tr("common.cancel")}</button>
+              <button className="primary" onClick={() => settlePrompt(promptInputRef.current?.value ?? "")}>{promptGate.opts.okText ?? tr("common.confirm")}</button>
             </div>
           </div>
         </div>

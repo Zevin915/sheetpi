@@ -1908,6 +1908,7 @@ export const enUS: MessageTree = {
     new: "New page",
     open: "Open",
     rename: "Rename",
+    renamePrompt: "Rename the page \"{name}\" to:",
     titlePlaceholder: "Page title",
   },
   sb: {

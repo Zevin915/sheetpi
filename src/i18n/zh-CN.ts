@@ -1903,6 +1903,7 @@ export const zhCN = {
     new: "新页面",
     open: "打开",
     rename: "改名",
+    renamePrompt: "把页面「{name}」的标题改为：",
     titlePlaceholder: "页面标题",
   },
   sb: {
