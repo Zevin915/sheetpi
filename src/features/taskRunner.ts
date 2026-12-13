@@ -85,7 +85,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
       case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, range: p.range, index: p.index, size: p.size, auto: p.auto });
       case "write-range": return runAgentTool("range_op", { action: "write", sheet: p.sheet, range: p.range ?? p.cell, startRow: p.startRow, startCol: p.startCol, values: p.values });
-      case "read-range": return runAgentTool("read_range", { sheet: p.sheet, range: p.range });
+      case "read-range": return runAgentTool("read_range", { sheet: p.sheet, range: p.range, visibleOnly: p.visibleOnly });
       case "formula-write": return runAgentTool("formula_op", { action: "write", sheet: p.sheet, range: p.range, formula: p.formula });
       case "new-sheet": return runAgentTool("sheet_op", { action: "create", name: p.name, rows: p.rows, cols: p.cols });
       case "rename-sheet": return runAgentTool("sheet_op", { action: "rename", from: p.from, to: p.to });
