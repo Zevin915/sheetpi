@@ -1120,6 +1120,7 @@ export const zhCN = {
     defaultWorkbookName: "工作簿.xlsx",
     encrypted: "这个文件受密码保护，SheetPi 暂不支持打开加密的文件。请在 Excel 或 WPS 里去密码后另存为 .xlsx 再打开。",
     legacyXls: "暂不支持 .xls 旧格式（Excel 97-2003）。请用 Excel / WPS 打开后「另存为」.xlsx，再打开新文件。",
+    pathOutsideScope: "无法打开「{name}」：该路径/类型不在 SheetPi 允许打开的范围内（只支持 .xlsx / .csv）。请把文件复制到桌面或文档目录，并确认扩展名是 .xlsx / .csv 后再打开。",
     parseFailed: "文件无法解析：可能已损坏，或不是有效的 xlsx / csv 文件。",
     idbAborted: "IndexedDB 事务中止",
     invalidFileRef: "文件引用无效",

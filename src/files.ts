@@ -3,6 +3,7 @@
 import { snapshotToXlsx, xlsxToSnapshot } from "./convert";
 import { LIMITS } from "./limits";
 import { t, tf } from "./i18n";
+import { appConfirm } from "./appConfirm";
 import { closeQuietly, openDbChecked } from "./idbHealth";
 
 /** 文件身份戳：修改时间（毫秒）+ 字节数，用来发现"打开之后文件被别的程序改过" */
@@ -305,9 +306,9 @@ export async function clearBackup(): Promise<void> {
 
 /* ---------- 解析 ---------- */
 
-function warnWebLarge(file: File): boolean {
+async function warnWebLarge(file: File): Promise<boolean> {
   if (file.size <= LIMITS.webWarnBytes) return true;
-  return window.confirm(tf("files.webLargeConfirm", { mb: (file.size / 1024 / 1024).toFixed(1) }));
+  return appConfirm(tf("files.webLargeConfirm", { mb: (file.size / 1024 / 1024).toFixed(1) }));
 }
 
 /** OLE 复合文档的文件头：加密的 xlsx（以及旧版 .xls/.doc）都是这个容器 */
@@ -352,10 +353,21 @@ function readFileRef(ref: FileRef): Promise<OpenedFile> {
   return Promise.reject(new Error(t("files.invalidFileRef")));
 }
 
+/** Tauri fs 插件的作用域（capabilities/default.json 的 fs:scope）只放行 *.xlsx / *.csv /
+ *  *.sheetpi.tmp。CLI 参数、最近列表这类不经文件对话框的路径，选错文件时会撞上插件的
+ *  英文报错「forbidden path: …」（Windows 测试 ⑦）。在读文件之前先按扩展名拦下，给中文提示：
+ *  .xls 给与对话框路径同一句「暂不支持旧格式」（G6），其余不在作用域内的给可行动的说明。 */
+function assertPathInFsScope(name: string): void {
+  if (/\.(xlsx|csv|sheetpi\.tmp)$/i.test(name)) return;
+  if (/\.xls$/i.test(name)) throw new Error(t("files.legacyXls"));
+  throw new Error(tf("files.pathOutsideScope", { name }));
+}
+
 async function readTauriPath(path: string): Promise<OpenedFile> {
-  const fs = await tauriMod("plugin-fs");
   // Windows 路径分隔符是 \，macOS/Linux 是 /，两种都要切（同 NativeDataModal）
   const name = path.split(/[\\/]/).pop() || path;
+  assertPathInFsScope(name);
+  const fs = await tauriMod("plugin-fs");
   const ref: FileRef = { name, path };
   // 先 stat 再读内容：读的过程中文件被改，下次保存会按“被改过”提示，方向是保守的
   const stamp = await readFileStamp(ref);
@@ -383,7 +395,7 @@ async function readTauriPath(path: string): Promise<OpenedFile> {
 
 async function readFsaHandle(handle: FileSystemFileHandle): Promise<OpenedFile> {
   const file = await handle.getFile();
-  if (!warnWebLarge(file)) throw new DOMException(t("files.openCancelled"), "AbortError");
+  if (!(await warnWebLarge(file))) throw new DOMException(t("files.openCancelled"), "AbortError");
   const buf = await file.arrayBuffer();
   // getFile() 的 size/lastModified 与读到内容出自同一时刻，直接拿来做身份戳
   const ref: FileRef = { name: file.name, handle, stamp: { mtime: file.lastModified, size: file.size } };
@@ -420,7 +432,7 @@ export async function openFile(): Promise<OpenedFile | null> {
   // 兜底：<input type=file>
   const file = await pickInputFile();
   if (!file) return null;
-  if (!warnWebLarge(file)) return null;
+  if (!(await warnWebLarge(file))) return null;
   const buf = await file.arrayBuffer();
   return { name: file.name, ref: { name: file.name }, snapshot: await parseBuffer(file.name, buf) };
 }
@@ -456,7 +468,7 @@ export async function openRecent(entry: RecentEntry): Promise<OpenedFile | null>
 export async function openDroppedFiles(files: FileList | File[]): Promise<OpenedFile | null> {
   const file = Array.from(files).find((f) => /\.(xlsx|csv|xls)$/i.test(f.name));
   if (!file) return null;
-  if (!warnWebLarge(file)) return null;
+  if (!(await warnWebLarge(file))) return null;
   const buf = await file.arrayBuffer();
   return { name: file.name, ref: { name: file.name }, snapshot: await parseBuffer(file.name, buf) };
 }
@@ -467,7 +479,7 @@ export async function openDroppedFilesAll(files: FileList | File[]): Promise<Ope
   const picked = Array.from(files ?? []).filter((f) => /\.(xlsx|csv|xls)$/i.test(f.name));
   const out: OpenedFile[] = [];
   for (const file of picked) {
-    if (!warnWebLarge(file)) continue;
+    if (!(await warnWebLarge(file))) continue;
     const ref: FileRef = { name: file.name };
     try {
       const buf = await file.arrayBuffer();
@@ -611,8 +623,7 @@ export async function saveAsNew(snapshot: any, suggestedName = t("files.defaultW
   }
   // 无 FSA（http 非安全上下文 / 手机浏览器）：明确询问再下载，绝不静默下载
   const dlName = xlsxName;
-  const ok = typeof window.confirm === "function" &&
-    window.confirm(tf("files.browserDownloadConfirm", { name: dlName }));
+  const ok = await appConfirm(tf("files.browserDownloadConfirm", { name: dlName }));
   if (!ok) return null;
   await saveAsDownload(dlName, snapshot);
   return { kind: "downloaded", name: dlName };
@@ -680,8 +691,7 @@ export async function exportCsvFile(csvText: string, suggestedName = t("files.de
       console.warn(t("files.savePickerFallback"), e);
     }
   }
-  const ok = typeof window.confirm === "function" &&
-    window.confirm(tf("files.browserDownloadConfirmCsv", { name: suggestedName }));
+  const ok = await appConfirm(tf("files.browserDownloadConfirmCsv", { name: suggestedName }));
   if (!ok) return null;
   const blob = new Blob([bytes], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");

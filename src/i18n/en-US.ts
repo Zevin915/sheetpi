@@ -1125,6 +1125,7 @@ export const enUS: MessageTree = {
     defaultWorkbookName: "Workbook.xlsx",
     encrypted: "This file is password-protected. SheetPi can't open encrypted files yet. Remove the password in Excel or WPS, save as .xlsx, then open it here.",
     legacyXls: "The legacy .xls format (Excel 97-2003) isn't supported yet. Open it in Excel / WPS and save as .xlsx, then open the new file here.",
+    pathOutsideScope: "Can't open \"{name}\": the path/type is outside what SheetPi is allowed to open (only .xlsx / .csv). Move the file to Desktop or Documents and make sure its extension is .xlsx / .csv, then open it again.",
     parseFailed: "This file can't be parsed: it may be corrupted, or not a valid xlsx / csv file.",
     idbAborted: "IndexedDB transaction aborted",
     invalidFileRef: "Invalid file reference",
