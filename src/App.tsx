@@ -37,6 +37,7 @@ import { SkillCenter } from "./SkillCenter";
 import { loadSkills, saveSkills, type Skill } from "./skillStore";
 import { ImageOverlay } from "./ImageOverlay";
 import { buildChartModel } from "./charts";
+import { chartSizePx, chartSheetBox } from "./chartGeometry";
 import { IconDatabase, IconRobot, IconHandStop, IconSettings, IconArrowBarUp, IconChevronUp, IconChevronDown, IconSparkles, IconLayoutDashboard, IconMicrophone } from "@tabler/icons-react";
 import { forceUniverRepaint, viewportScrollDebug, getViewportScroll, setViewportScroll } from "./repaint";
 import { IRenderManagerService } from "@univerjs/engine-render";
@@ -3381,7 +3382,7 @@ export default function App() {
     return { ...updated, ...shown, visibleInViewport: (shown.visiblePercent ?? 0) >= 95 };
   };
 
-  /** 给模型看的图表清单：除了 id / 标题 / 类型，还带“在哪张表、锚在哪、现在是否在当前表且落在可视范围内、页面上画出来没有”。
+  /** 给模型看的图表清单：除了 id / 标题 / 类型，还带“在哪张表、锚在哪、多大（表上像素）、现在是否在当前表且落在可视范围内、页面上画出来没有”。
    *  模型据此判断图在不在，不必靠视口截图 */
   const aiListCharts = () => {
     const wb = (getAPI() as any).getActiveWorkbook();
@@ -3394,10 +3395,14 @@ export default function App() {
       const onActive = sheetId ? sheetId === activeId : String(c?.sheetName ?? "") === String(active?.getSheetName?.() ?? "");
       // 可见与否按“图框有多少落在屏幕里”算，和建图时的口径一致（只看锚点会把只露一小截的图也算成可见）
       const pct = onActive ? chartVisiblePercent(c?.id) : 0;
+      // 图现在的表上大小（整数像素）。导入的「从哪格到哪格」的图没有记大小，按它所在表的行列量——
+      // 模型改尺寸之前得知道现在多大，改完之后才核对得了（2026-12 QA 13）
+      const size = chartSizePx(c?.anchor, chartSheetBox(wb, c));
       return {
         id: c.id, title: c.title, kind: c.kind, sheet: c.sheetName,
         range: c.range ? `${colLetter(c.range.startCol)}${c.range.startRow + 1}:${colLetter(c.range.endCol)}${c.range.endRow + 1}` : null,
         anchor: hasPos ? `${colLetter(col)}${row + 1}` : null,
+        width: size.width, height: size.height,
         onActiveSheet: onActive,
         visiblePercent: pct,
         visibleInViewport: (pct ?? 0) >= 95,

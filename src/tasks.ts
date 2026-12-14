@@ -59,7 +59,7 @@ export const TASKS: TaskDef[] = [
   { id: "page-delete", label: "删除页面", description: "按 id 删除页面（不可撤销）。", params: "id 必填", examples: ["删掉演示页"], risk: "danger" },
   { id: "animate-list", label: "列出动画", description: "列出当前工作簿的动画浮层（id/title/kind）。", params: "无", examples: ["现在有哪些动画"], risk: "read" },
   { id: "animate-delete", label: "删除动画", description: "按 id 删除动画浮层（不可撤销）。", params: "id 必填", examples: ["删掉正弦动画"], risk: "danger" },
-  { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表：id/title/kind/range/sheet/anchor，以及每张是否在当前表、是否在可视范围内、页面上画出来没有。判断图是否存在以它为准。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
+  { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表：id/title/kind/range/sheet/anchor/width/height（anchor 是左上角的格子，width / height 是表上像素），以及每张是否在当前表、是否在可视范围内、页面上画出来没有。判断图是否存在以它为准。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
   { id: "sql-query", label: "SQL 查询", description: "对当前表数据执行只读 SQL（表名 data，字段=表头），返回前 N 行。适合分组统计/筛选/多表汇总。", params: "sql 必填 sheet? range? limit?", examples: ["SELECT 城市, SUM(金额) AS 总金额 FROM data GROUP BY 城市"], risk: "read" },
   { id: "group", label: "分组", description: "创建/折叠/删除行或列分组：action=create|toggle|remove；kind=row|col；range 或 start/count；toggle/remove 传 id。", params: "action kind? range? start? count? id?", examples: ["把第 2-10 行分组"], risk: "write" },
   { id: "format-paint", label: "格式刷", description: "把 source 单元格的格式复制到 target 区域（字体/字号/颜色/背景/对齐/换行）。", params: "source target sheet?", examples: ["把 A1 的格式刷到 A2:C10"], risk: "write" },
@@ -313,7 +313,7 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "chart-list": {
     label: "List charts",
-    description: "List this workbook's charts: id/title/kind/range/sheet/anchor, plus whether each is on the current sheet, within view, and actually drawn. This is the source of truth for whether a chart exists.",
+    description: "List this workbook's charts: id/title/kind/range/sheet/anchor/width/height (anchor is the top-left cell; width / height are in on-sheet pixels), plus whether each is on the current sheet, within view, and actually drawn. This is the source of truth for whether a chart exists.",
     params: "none",
     examples: ["Which charts are there?"],
   },
