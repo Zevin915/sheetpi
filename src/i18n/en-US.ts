@@ -2081,6 +2081,7 @@ export const enUS: MessageTree = {
     },
     theme: "Theme",
     title: "Settings",
+    version: "Version: {v}",
   },
   sheet: {
     defaultName: "Workbook{n}.xlsx",

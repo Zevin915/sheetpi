@@ -2076,6 +2076,7 @@ export const zhCN = {
     },
     theme: "风格",
     title: "设置",
+    version: "版本：{v}",
   },
   sheet: {
     defaultName: "工作簿{n}.xlsx",
