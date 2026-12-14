@@ -1,7 +1,16 @@
 # 审计工具的生成物与临时输出，不进版本库
-.work/
+.work/*
 __pycache__/
 *.pyc
+
+# 例外：AI 提示词守卫的基线要进版本库。它是守卫的输入（快照，不是生成物），
+# 2026-12-14 曾因只存在于本机而丢失，全新 worktree 里守卫直接 ENOENT 跑不起来。
+# 重建量法见 scripts/test-ai-prompt-guard.ts 头注释； intentional 刷新走它的 --update-baseline。
+!.work/i18n/
+.work/i18n/*
+!.work/i18n/baseline_hashes.json
+!.work/i18n/baseline_cjk_lines.json
+!.work/i18n/baseline_help_index.txt
 
 # 证据目录里的日志要进版本库（根目录的 .gitignore 忽略了全部 *.log，会让文档引用的证据悄悄丢失）
 !evidence/**/*.log

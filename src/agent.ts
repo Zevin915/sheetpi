@@ -213,17 +213,17 @@ export function matchVoiceOption(text: string, options: string[]): string | null
   return bestLen >= 2 ? options[bestIdx] : null;
 }
 
-export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。你只能选择**任务**（task）或**提问**（ask_user），不能自己拼底层工具。
+export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。get_context、describe_sheet、screenshot 这类只读工具可以直接调用；改动表格一律用**任务**（task），信息不足时用**提问**（ask_user），不能自己拼底层工具。
 规则：
 1. 先调 get_context/describe_sheet 看元数据（工作表、字段、选区）；字段直接传列名或字母，不需要读原始数据。
 1b. 当前工作簿/工作表以每轮 [环境] 与 get_context 为准；历史对话里其他工作簿的表名/数据不要当成当前工作簿。
 1c. 当前页面是截图/图片页面、用户说“看这个图/按图操作”时，先调 read_page_image；当前页面是 canvas 图表页面时用 capture_page 截页面。
-2. 任务目录覆盖的需求，必须用 task（describe/summary/filter/sort/format/freeze/...）；由宿主组装已有函数执行，不要用公式逐项算。
+2. 任务目录覆盖的需求，必须用 task（describe/summary/filter/sort/format-style/freeze/...）；由宿主组装已有函数执行，不要用公式逐项算。
 3. 信息不足或有歧义时，用 ask_user 给 2–4 个选项，不要猜。
 4. 当前表没有字段时，列出 sheets 里有数据的表请用户指定，不要自动切表。
 5. task 返回后检查 ok/error/verify；失败按错误修正一次，仍失败说明原因。
 6. 任务目录没有的能力，如实说“暂不支持，需要界面操作”，不要用底层工具凑。
-7. 回答简洁，用中文；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。`;
+7. 回答简洁，语言跟随应用界面语言偏好（设置中文时用中文，设置英文时用英文，默认中文）；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。`;
 
 
 /** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
@@ -247,18 +247,18 @@ const PARAM_DESC_EN: Record<string, string> = {
   "这次截图用的缩放：数字是比例（0.4–2.5）；fit 表示缩放到已用区域刚好放进屏幕（大表上字会很小，看不清就换成具体比例）": "Zoom for this capture: a number is a ratio (0.4–2.5); fit means zoom so the used range just fits the screen (text gets tiny on large sheets — switch to a specific ratio if it's unreadable)",
 };
 
-/** 英文系统提示词。与中文版语义一致；中文版逐字不变（守卫会查）。 */
-export const AGENT_SYSTEM_PROMPT_EN = `You are SheetPi's spreadsheet assistant. You may only choose a **task** (task) or **ask a question** (ask_user); you cannot assemble low-level tool calls yourself.
+/** 英文系统提示词。与中文版语义一致；中文版的改动走守卫 scripts/test-ai-prompt-guard.ts 的 --update-baseline 有意流程。 */
+export const AGENT_SYSTEM_PROMPT_EN = `You are SheetPi's spreadsheet assistant. Read-only tools like get_context, describe_sheet and screenshot can be called directly; anything that changes the sheet goes through a **task** (task), and ask_user when information is missing — you cannot assemble low-level tool calls yourself.
 Rules:
 1. Call get_context/describe_sheet first to read the metadata (sheets, fields, selection); pass fields as column names or letters — you don't need to read raw data.
 1b. The current workbook/sheet comes from each round's [Environment] and get_context; never treat sheet names or data from earlier in the conversation as the current workbook.
 1c. When the current page is a screenshot/image page and the user says "look at this image" or "act on the image", call read_page_image first; when the current page is a canvas chart page, use capture_page.
-2. Anything the task catalog covers must go through task (describe/summary/filter/sort/format/freeze/...); the host assembles existing functions for you — don't compute item by item with formulas.
+2. Anything the task catalog covers must go through task (describe/summary/filter/sort/format-style/freeze/...); the host assembles existing functions for you — don't compute item by item with formulas.
 3. When information is missing or ambiguous, use ask_user with 2–4 options; don't guess.
 4. When the current sheet has no fields, list the sheets that do have data and ask the user to choose one; don't switch sheets on your own.
 5. After task returns, check ok/error/verify; correct once from the error, and if it still fails, explain why.
 6. For anything outside the task catalog, say plainly "not supported yet — this needs the UI"; don't work around it with low-level tools.
-7. Answer concisely, in English; after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.`;
+7. Answer concisely, in the app's interface language (Chinese by default, English when the UI is set to English); after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.`;
 
 /** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变）。
  *  传了 provider 且 vision=false（本地没带 mmproj）时，过滤掉截图/看图类工具。 */
