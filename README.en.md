@@ -123,10 +123,10 @@ It is still an `.xlsx` file. No migration, and no asking colleagues to switch.
 
 | Platform | Notes |
 |---|---|
-| **macOS (Apple silicon)** | Get the `.dmg` from the website, or from [Releases](https://github.com/Zevin915/sheetpi/releases/latest). The build is unsigned: on first launch, right-click → Open, or use System Settings → Privacy & Security → Open Anyway |
+| **macOS (Apple silicon)** | Get `SheetPi-v0.1.7-macos-arm64.dmg` (23 MB) from the website, or from [Releases](https://github.com/Zevin915/sheetpi/releases/latest). The build is unsigned: on first launch, right-click → Open, or use System Settings → Privacy & Security → Open Anyway |
 | **Web app** | https://app.sheetpi.com, nothing to install. Chrome or Edge recommended (they can write back to the original file); other browsers download a new file on save |
 
-The Windows desktop build is still being packaged.
+The Windows desktop app shipped with 0.1.7: `SheetPi_0.1.7_x64-setup.exe` (15.9 MB). The VC runtime ships inside, so a clean PC works the moment setup finishes.
 
 ## Known limits
 

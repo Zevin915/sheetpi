@@ -123,10 +123,10 @@ Key 是你自己的，加密存在你的电脑上。不填 Key，表格照常做
 
 | 平台 | 说明 |
 |---|---|
-| **macOS（Apple 芯片）** | 官网下载 `.dmg`，或用 [Releases](https://github.com/Zevin915/sheetpi/releases/latest)。安装包没有签名，第一次打开请右键 → 打开，或在「系统设置 → 隐私与安全性」里点「仍要打开」 |
+| **macOS（Apple 芯片）** | 官网下载 `SheetPi-v0.1.7-macos-arm64.dmg`（23 MB），或用 [Releases](https://github.com/Zevin915/sheetpi/releases/latest)。安装包没有签名，第一次打开请右键 → 打开，或在「系统设置 → 隐私与安全性」里点「仍要打开」 |
 | **网页版** | https://app.sheetpi.com，不用安装。推荐 Chrome / Edge（可写回原文件），其他浏览器保存时会下载成新文件 |
 
-Windows 版还没打。
+Windows 版已随 0.1.7 发布：`SheetPi_0.1.7_x64-setup.exe`（15.9 MB），VC 运行库已随包，干净机器装完即用。
 
 ## 已知边界
 
