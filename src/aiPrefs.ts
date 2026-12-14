@@ -186,7 +186,8 @@ export function loadAiPrefs(): AiPrefs {
     // 旧品牌的默认唤醒词（改名前存的）→ 换成“呱呱”。这个字符串故意保留旧名，批量改名不要动
     if (!prefs.wakeWord || prefs.wakeWord === "你好 SheetX") prefs.wakeWord = "呱呱";
   }
-  prefs.__v = 4;
+  // 迁移全部跑完，写回当前结构版本（与 DEFAULT_AI_PREFS.__v 一致；之前写成 4 会让 v5 迁移每次加载重跑）
+  prefs.__v = 5;
   if (!stored || Number(stored.__v ?? 0) < 4) {
     try { saveAiPrefs(prefs); } catch { /* ignore */ }
   }
