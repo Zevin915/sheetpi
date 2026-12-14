@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { AiSettings } from "../AiSettings";
 import { isTauri } from "../files";
@@ -40,6 +41,17 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
   const { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs } = ctx;
   const { t, tf } = useT();
   const langPref = getLangPref();   // useT() 已经订阅了语言变化，切换后这里会重新渲染
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  useEffect(() => {
+    // getVersion() 只在 Tauri 环境可用：纯浏览器不请求，版本行保持隐藏；失败也静默降级
+    if (!isTauri) return;
+    let alive = true;
+    void import("@tauri-apps/api/app")
+      .then((app) => app.getVersion())
+      .then((v) => { if (alive) setAppVersion(v); })
+      .catch(() => { /* 拿不到版本就不显示该行 */ });
+    return () => { alive = false; };
+  }, []);
   return (
         <div className="modal-mask" onClick={() => setShowSettings(false)}>
           <div className="modal settings-modal" onClick={(e) => e.stopPropagation()}>
@@ -196,6 +208,12 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                       </div>
                       <span className="pref-note">{t("settings.hoverSpeedNote")}</span>
                     </div>
+                    {/* 版本号动态取自 Tauri（bump 后自动跟随）；浏览器环境拿不到就不显示这一行 */}
+                    {appVersion !== null && (
+                      <div className="pref-row">
+                        <span className="pref-label">{tf("settings.version", { v: appVersion })}</span>
+                      </div>
+                    )}
                   </>
                 )}
 
