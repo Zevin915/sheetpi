@@ -324,6 +324,15 @@ function testChartTools() {
     const declared = catalogParams("chart-update", lang), unknown = declared.filter((k) => k !== "id" && !CHART_UPDATE_KEYS.includes(k));   // id 是找图用的，不算改动
     assert(declared.length > 10 && unknown.length === 0, `图表位置：${lang ?? "zh-CN"} 目录里 chart-update 声明的参数实现都认识（不认识的：${unknown.join("、") || "无"}）`);
   }
+
+  // 目录和手册说清楚位置大小能改（批 3）
+  for (const lang of [undefined, "en-US"] as const) {
+    const name = lang ?? "zh-CN";
+    assert(["anchor", "width", "height"].every((k) => catalogParams("chart-update", lang).includes(k)), `图表位置：${name} 目录里 chart-update 声明了 anchor / width / height`);
+    assert(!taskLine("chart-update", lang).includes(lang ? "same position" : "位置和 id 不变"), `图表位置：${name} 目录里 chart-update 不再说位置不变`);
+    assert(["width", "height"].every((k) => taskLine("chart-list", lang).includes(k)), `图表位置：${name} 目录里 chart-list 写了 width / height`);
+  }
+  assert(manual.includes("位置和大小也能改") && !manual.includes("位置和 id 不变"), "图表位置：手册说位置和大小也能改");
 }
 
 function runnerSrc() { return src("../src/features/taskRunner.ts"); }

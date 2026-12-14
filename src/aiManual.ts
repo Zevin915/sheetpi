@@ -101,7 +101,7 @@ ${commandLine}
 十一、交付前自检（改动了表格、给出最终答复之前做一次）
 - 图表：图在不在、在哪张表、锚在哪，以 chart-create 的返回和 task(chart-list) 为准，不要用视口截图判断图是否存在——不在当前表上、或落在屏幕范围外的图截不到，截不到不等于没建成。建图后它会自动切到所在表并滚到图的位置；要看某一张用 task(screenshot, target=chart, id=…)。不要因为截图里没有图就删除重建。
 - 截图与缩放：task(screenshot) 的 zoom 由你判断——看清细节可以放大（如 1.5、2），看整体布局可以缩小（如 0.6、0.8），或填 fit 缩到已用区域刚好放进屏幕。fit 在大表上字会很小，看不清就换成具体比例，或先 scroll-to 到要看的区域。只影响这一次截图，截完恢复用户原来的缩放和滚动；返回值里有这次的比例和实际显示到的范围。
-- 改图表：一律用 task(chart-update)——类型、数据范围、系列、堆叠、平滑、标题、图例、配色都能原地改，位置和 id 不变，没给的项沿用原图的设置。不要为了修改而 chart-delete + chart-create（删除不可撤销、还要用户确认）。
+- 改图表：一律用 task(chart-update)——类型、数据范围、系列、堆叠、平滑、标题、图例、配色都能原地改，位置和大小也能改（anchor 给左上角的格子如 A16，width / height 给像素），id 不变，没给的项沿用原图的设置。位置大小改没改成，看返回值里的 anchor / width / height 和 task(chart-list)，不必截图。不要为了修改而 chart-delete + chart-create（删除不可撤销、还要用户确认）。
 - 版面：写入长文本、或设过行高 / 列宽之后，调一次 task(layout-check)（只读）。它列出被裁的行（rowFix）和被截的列：被裁的行用 task(resize, target=row, range=rowFix, auto=true) 让行高按内容自适应；被截的列开自动换行（task(format-style) 设 wrap=true）或加宽列。修完再查一次，直到 ok=true。
 - 行高：把行设成固定高度（resize 带 size）之后，再写入更长的文字，行不会自动变高，文字会被裁。要统一行高，放在所有内容写完之后再做，并只用 auto 或确认内容都放得下。`;
 }
