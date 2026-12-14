@@ -1,6 +1,8 @@
 // 图表 / 汇总向导的标题行识别回归：选区上方的合并大标题不算表头
 // 写法照 scripts/test-regressions.ts；跑法：pnpm exec tsx scripts/test-chart-wizards.ts
-import { buildChartModel, detectTitleRow } from "../src/charts";
+import { buildChartModel, detectTitleRow, type ChartAnchor } from "../src/charts";
+import { applyChartGeometry, chartCreateSize, chartPx, chartSizePx, chartSheetBox, sameChartAnchor, splitChartUpdateKeys, CHART_UPDATE_KEYS, GEOMETRY_KEYS, STRUCTURAL_KEYS } from "../src/chartGeometry";
+import JSZip from "jszip";
 import { chartOption, CHART_PALETTES } from "../src/chartView";
 import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, resizeRect, snapRect, spanCount, CHART_GAP_PX, CHART_MIN_H, CHART_MIN_W, type SheetRect } from "../src/chartLayout";
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
@@ -378,6 +380,172 @@ function testPatchResizedAnchor() {
   assert(second.includes("<xdr:colOff>38100</xdr:colOff>") && second.includes("<xdr:rowOff>57150</xdr:rowOff>"), "缩存放盘：格内偏移同时写回（4px / 6px → EMU）");
 }
 
+/**
+ * AI 改图的位置 / 大小（2026-12 QA 13）：anchor / width / height 以前被回执列成“已改”，其实从没生效。
+ * 纯逻辑在 src/chartGeometry.ts——chartWizard.ts 顶层 import 了 univer（带进引擎的 CSS 和浏览器依赖），进不了 Node，
+ * 所以 aiUpdateChartWith 只把参数交给这里的纯函数；接线本身由 scripts/test-regress-assistant.ts 的源码断言和 dev 页面核对把关。
+ * 假表：行高 24、列宽 88，26 列 × 1000 行，数字能手算（跨 8 列 × 18 行 = 704×432）。
+ */
+function testChartGeometry() {
+  const J = JSON.stringify;
+  const box = { sizeOf: (k: "row" | "col") => (k === "row" ? 24 : 88), maxCol: 26, maxRow: 1000 };
+  const throws = (fn: () => any, has: string, msg: string) => {
+    try { fn(); assert(false, `${msg}（没有报错）`); }
+    catch (e: any) { assert(String(e?.message ?? e).includes(has), `${msg}（实际：${String(e?.message ?? e).slice(0, 70)}）`); }
+  };
+  // 夹具：应用内建的图（chart-create 的典型结果）、带格内偏移的、导入的两格锚定图（从 E1 到 M19）、导入的单格图
+  const created: ChartAnchor = { col: 5, row: 0, width: 605, height: 369, offX: 0, offY: 0, placement: "right" };
+  const createdOff: ChartAnchor = { col: 5, row: 0, width: 605, height: 369, offX: 30, offY: 6 };
+  const importedTwo: ChartAnchor = { col: 4, row: 0, colOff: 0, rowOff: 0, toCol: 12, toRow: 18, offX: 0, offY: 0 };
+  const importedTwoOff: ChartAnchor = { col: 4, row: 0, colOff: 190500, rowOff: 0, toCol: 12, toRow: 18, offX: 20, offY: 0 };
+  const importedOne: ChartAnchor = { col: 4, row: 0, colOff: 95250, rowOff: 0, width: 480, height: 300, offX: 10, offY: 0 };
+  let r = applyChartGeometry(created, { anchor: "A16", width: 900, height: 500 }, box);
+  assert(r.anchor.col === 0 && r.anchor.row === 15 && r.anchor.width === 900 && r.anchor.height === 500 && r.anchor.offX === 0 && r.anchor.offY === 0, `位置：移到 A16、900×500（实际 ${J(r.anchor)}）`);
+  assert(J(r.applied) === J(["anchor", "width", "height"]) && r.changed === true && r.notes.length === 0, "位置：applied=[anchor,width,height]，算改动，没有说明");
+  assert(created.col === 5 && created.width === 605, "位置：不改动传进来的旧锚点");
+  r = applyChartGeometry(createdOff, { anchor: "B3" });
+  assert(r.anchor.col === 1 && r.anchor.row === 2 && r.anchor.offX === 0 && r.anchor.offY === 0 && r.anchor.width === 605 && r.anchor.height === 369, "位置：只给 anchor：换格子、格内偏移清 0、宽高不动");
+  assert(J(r.applied) === J(["anchor"]), "位置：只给 anchor 时 applied=[anchor]");
+  r = applyChartGeometry(created, { width: 100, height: 50 });
+  assert(r.anchor.width === CHART_MIN_W && r.anchor.height === CHART_MIN_H && r.anchor.col === 5 && r.anchor.row === 0, "位置：100×50 夹到 240×160，格子不动");
+  assert(J(r.notes) === J(["width 小于最小宽度，已按 240 像素放。", "height 小于最小高度，已按 160 像素放。"]), "位置：被夹了要给模型一句说明");
+  r = applyChartGeometry(created, { width: 900 });
+  assert(r.anchor.width === 900 && r.anchor.height === 369, "位置：只给 width，height 沿用");
+  r = applyChartGeometry(created, { width: "900px", height: "500" });
+  assert(r.anchor.width === 900 && r.anchor.height === 500, "位置：数字串（可带 px）也认");
+  r = applyChartGeometry(created, { anchor: "a16" });
+  assert(r.anchor.col === 0 && r.anchor.row === 15, "位置：小写 a16 也认");
+
+  // 导入的「从哪格到哪格」的图：位置或大小一改，就改按大小记（和手动拖动一样），不然大小会随起点格变
+  r = applyChartGeometry(importedTwo, { anchor: "A16" }, box);
+  assert(r.anchor.col === 0 && r.anchor.row === 15 && r.anchor.offX === 0 && r.anchor.width === 704 && r.anchor.height === 432 && r.anchor.toCol === undefined && r.anchor.toRow === undefined, `位置：两格锚定的图只挪：改按大小记 704×432（实际 ${J(r.anchor)}）`);
+  r = applyChartGeometry(importedTwo, { width: 900, height: 500 });
+  assert(r.anchor.width === 900 && r.anchor.height === 500 && r.anchor.toCol === undefined && r.anchor.col === 4, "位置：两格图宽高都给了：不用量当前大小，格子不动");
+  throws(() => applyChartGeometry(importedTwo, { width: 900 }), "量不到", "位置：两格图只给宽、又量不到行列大小：报错");
+  r = applyChartGeometry(importedTwo, { width: 900 }, box);
+  assert(r.anchor.width === 900 && r.anchor.height === 432 && r.anchor.toCol === undefined, "位置：两格图只给宽：高取量出来的 432");
+  r = applyChartGeometry(importedOne, { width: 900, height: 500 }, box);
+  assert(r.anchor.col === 4 && r.anchor.row === 0 && r.anchor.offX === 10 && r.anchor.offY === 0 && r.anchor.width === 900 && r.anchor.height === 500, "位置：单格的导入图只改大小：位置和格内偏移不动");
+
+  // anchorRow / anchorCol：anchor 的 0 基写法（建图回执里就这么返回，真实模型会照着回传）
+  r = applyChartGeometry(created, { anchorRow: 15, anchorCol: 0 });
+  assert(r.anchor.col === 0 && r.anchor.row === 15 && J(r.applied) === J(["anchorRow", "anchorCol"]), "位置：anchorRow / anchorCol（0 基）等同 anchor");
+  r = applyChartGeometry(created, { anchor: "A16", anchorRow: 15, anchorCol: 0 });
+  assert(r.anchor.col === 0 && r.anchor.row === 15 && J(r.applied) === J(["anchor", "anchorRow", "anchorCol"]), "位置：两种写法一致时都算生效");
+  throws(() => applyChartGeometry(created, { anchor: "A16", anchorRow: 3, anchorCol: 0 }), "对不上", "位置：两种写法对不上：报错");
+  throws(() => applyChartGeometry(created, { anchorRow: 15 }), "要一起给", "位置：只给 anchorRow：报错");
+  throws(() => applyChartGeometry(created, { anchorRow: -1, anchorCol: 0 }), "非负整数", "位置：anchorRow=-1：报错");
+  throws(() => applyChartGeometry(created, { anchorRow: 1.5, anchorCol: 0 }), "非负整数", "位置：anchorRow=1.5：报错");
+
+  // 不合法的值：都报错，不悄悄按别的值放
+  throws(() => applyChartGeometry(created, { anchor: 16 }), "无法识别", "位置：anchor 是数字：报错");
+  throws(() => applyChartGeometry(created, { anchor: "A16:H30" }), "是一个区域", "位置：anchor 是区域：报错");
+  throws(() => applyChartGeometry(created, { anchor: "Sheet2!A16" }), "不能带工作表名", "位置：anchor 带工作表名：报错");
+  throws(() => applyChartGeometry(created, { anchor: "A0" }), "无法识别", "位置：anchor=A0：报错");
+  for (const bad of ["abc", 0, -5, NaN, Infinity, true]) throws(() => applyChartGeometry(created, { width: bad as any }), "要是正数", `位置：width=${String(bad)}：报错`);
+  throws(() => applyChartGeometry(created, { anchor: "AA16" }, box), "超出了这张表的范围", "位置：超出这张表的列数（新表默认只有 A–Z 26 列）：报错");
+  r = applyChartGeometry(created, { anchor: "Z1000" }, box);
+  assert(r.anchor.col === 25 && r.anchor.row === 999, "位置：表内最后一格 Z1000 可以");
+  r = applyChartGeometry(created, { anchor: "AA16" });
+  assert(r.anchor.col === 26, "位置：没给表的行列数时不查越界（由调用方决定要不要查）");
+  const frozen = J(importedTwo);
+  try { applyChartGeometry(importedTwo, { anchor: "A16", width: -1 }, box); } catch { /* 预期报错 */ }
+  assert(J(importedTwo) === frozen, "位置：参数不合法时不改动旧锚点");
+
+  // 空操作：要的和现在完全一样，就不算改动（不置 anchorMoved，两格锚定的图也不会被改成按大小记）
+  r = applyChartGeometry({ ...created, col: 0, row: 15, width: 900, height: 500 }, { anchor: "A16", width: 900, height: 500 });
+  assert(r.changed === false && r.anchor.col === 0, "位置：建的图要的和现在一样：不算改动");
+  r = applyChartGeometry(importedTwo, { anchor: "E1" }, box);
+  assert(r.changed === false && r.anchor === importedTwo && r.anchor.toCol === 12, "位置：两格图放回原格（本来就没有格内偏移）：什么都不变");
+  r = applyChartGeometry(importedTwoOff, { anchor: "E1" }, box);
+  assert(r.changed === true && r.anchor.offX === 0 && r.anchor.toCol === undefined && r.anchor.width === 704, "位置：两格图原来有格内偏移，放回格子左上角：算改动");
+  r = applyChartGeometry(importedTwo, { width: 704, height: 432 }, box);
+  assert(r.changed === true && r.anchor.toCol === undefined, "位置：两格图明确给了大小（哪怕等于现在的大小）：转按大小记");
+  r = applyChartGeometry({ ...createdOff, col: 1, row: 2 }, { anchor: "B3" });
+  assert(r.changed === true && r.anchor.offX === 0 && r.anchor.offY === 0, "位置：原来有格内偏移，放回格子左上角：算改动");
+  r = applyChartGeometry(created, {});
+  assert(r.changed === false && r.applied.length === 0 && r.anchor === created, "位置：什么都没给：原样返回");
+  r = applyChartGeometry(created, { anchor: "", width: null, height: undefined });
+  assert(r.changed === false && r.applied.length === 0, "位置：空串 / null / undefined 算没给（和收集 given 的口径一致）");
+  assert(sameChartAnchor(created, { ...created }) && !sameChartAnchor(created, createdOff) && !sameChartAnchor(importedTwo, { col: 4, row: 0, width: 704, height: 432 }), "位置：sameChartAnchor 比格子、偏移、宽高、「到哪格」");
+
+  // 回执只列生效的参数
+  let s = splitChartUpdateKeys(["range", "width", "height", "foo"], true);
+  assert(J(s) === J({ applied: ["range", "width", "height"], ignored: ["foo"] }), "参数清单：结构分支 + 几何，不认识的 foo 分出去");
+  s = splitChartUpdateKeys(["sheet", "title", "bar"], false);
+  assert(J(s) === J({ applied: ["title"], ignored: ["sheet", "bar"] }), "参数清单：不重画时 sheet 用不上");
+  s = splitChartUpdateKeys(["sheet", "range", "aggregateFunc"], true);
+  assert(J(s) === J({ applied: ["sheet", "range", "aggregateFunc"], ignored: [] }), "参数清单：重画时 sheet / aggregateFunc 生效");
+  s = splitChartUpdateKeys(["foo", "left"], false);
+  assert(s.applied.length === 0 && J(s.ignored) === J(["foo", "left"]), "参数清单：全不认识");
+  assert(J(CHART_UPDATE_KEYS) === J(["kind", "range", "categoryCol", "valueCols", "stack", "horizontal", "smooth", "dashed", "area", "secondaryAxis", "aggregate", "grouping", "sheet", "aggregateFunc", "title", "palette", "legend", "dataLabels", "subtitle", "xAxisTitle", "yAxisTitle", "yAxis2Title", "axisTitles", "axisUnit", "axisDecimals", "legendBorder", "seriesNames", "anchor", "anchorRow", "anchorCol", "width", "height"]), "参数清单：chart-update 认识的 33 个参数（多一个少一个都要在这里和任务目录两边一起改）");
+  assert(GEOMETRY_KEYS.length === 5 && STRUCTURAL_KEYS.length === 12, "参数清单：几何 5 个、结构 12 个");
+
+  // 像素解析、建图尺寸
+  assert(chartPx(undefined, "width") === undefined && chartPx(null, "width") === undefined && chartPx("", "width") === undefined, "像素：没给 → undefined");
+  assert(chartPx(900.4, "width") === 900 && chartPx("900.6", "width") === 901, "像素：四舍五入成整数");
+  let c = chartCreateSize({ width: 900, height: 340 }, { width: 605, height: 369 });
+  assert(c.width === 900 && c.height === 340, "建图尺寸：给了就用给的");
+  c = chartCreateSize({ width: 900 }, { width: 605, height: 369 });
+  assert(c.width === 900 && c.height === 369, "建图尺寸：只给 width，height 用默认");
+  c = chartCreateSize({}, { width: 605, height: 369 });
+  assert(c.width === 605 && c.height === 369, "建图尺寸：都不给就是默认大小（以前的行为）");
+  c = chartCreateSize({ width: 100, height: 50 }, { width: 605, height: 369 });
+  assert(c.width === 240 && c.height === 160, "建图尺寸：夹到 240×160");
+  throws(() => chartCreateSize({ width: -1 }, { width: 605, height: 369 }), "要是正数", "建图尺寸：负数报错");
+
+  // 图现在的表上大小；从工作簿门面量出图所在的表
+  assert(J(chartSizePx(created)) === J({ width: 605, height: 369 }) && J(chartSizePx(undefined)) === J({ width: null, height: null }), "大小回显：按大小记的图直接读；没有锚点为 null");
+  assert(J(chartSizePx(importedTwo)) === J({ width: null, height: null }) && J(chartSizePx(importedTwo, box)) === J({ width: 704, height: 432 }), "大小回显：两格图量不到为 null，有表就按格子量出 704×432");
+  const fakeWb: any = {
+    getSheetBySheetId: (id: string) => (id === "s1" ? { getRowHeight: () => 24, getColumnWidth: (i: number) => (i < 2 ? 120 : 88), getMaxColumns: () => 26, getMaxRows: () => 1000 } : null),
+    getSheetByName: (name: string) => (name === "旧名" ? { getRowHeight: () => 24, getColumnWidth: () => 88, getMaxColumns: () => 12, getMaxRows: () => 200 } : null),
+  };
+  const bx = chartSheetBox(fakeWb, { sheetId: "s1" });
+  assert(!!bx && bx.maxCol === 26 && bx.maxRow === 1000 && bx.sizeOf("row", 3) === 24 && bx.sizeOf("col", 0) === 120 && bx.sizeOf("col", 5) === 88, "量表：按 sheetId 找到表，量出行高列宽和行列数");
+  const byName = chartSheetBox(fakeWb, { sheetName: "旧名" });
+  assert(!!byName && byName.maxCol === 12 && byName.maxRow === 200, "量表：老记录没有 sheetId 时按表名找");
+  assert(chartSheetBox(fakeWb, { sheetId: "nope" }) === undefined && chartSheetBox(null, { sheetId: "s1" }) === undefined, "量表：找不到表、没有工作簿 → undefined");
+  assert(chartSheetBox({ getSheetBySheetId: () => { throw new Error("boom"); } }, { sheetId: "s1" }) === undefined, "量表：引擎抛错 → undefined");
+}
+/** 改过位置 / 大小的图存回 xlsx：drawing 里的 ext 就是新的像素大小 × 9525（EMU）；没动的图原样；重新打开读得回来 */
+async function testChartGeometryRoundTrip() {
+  const bytes = readFileSync(new URL("fixtures/charts.xlsx", import.meta.url));
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const anchorsOf = async (b: ArrayBuffer) => {
+    const xml = (await (await JSZip.loadAsync(b)).file("xl/drawings/drawing1.xml")?.async("string")) ?? "";
+    // drawing XML 有两种写法：Excel 存的多用默认命名空间（<oneCellAnchor>、<ext …>），应用自己建的是带 xdr: 前缀的。前缀可有可无
+    return [...xml.matchAll(/<(?:\w+:)?(oneCellAnchor|twoCellAnchor)>[\s\S]*?<\/(?:\w+:)?\1>/g)].map((m) => ({
+      col: m[0].match(/<(?:\w+:)?col>(\d+)<\/(?:\w+:)?col>/)?.[1], row: m[0].match(/<(?:\w+:)?row>(\d+)<\/(?:\w+:)?row>/)?.[1],
+      ext: m[0].match(/<(?:\w+:)?ext cx="(\d+)" cy="(\d+)"/)?.slice(1).join("x") ?? null,
+    }));
+  };
+  const snap: any = await xlsxToSnapshot(buf);
+  const imported = snap.__charts[0];
+  const before = await anchorsOf(buf);
+  // 导入的图：AI 挪到 A16、放大到 900×500。和修复后的 aiUpdateChartWith 写模型的方式一样——换锚点、置 anchorMoved，不碰 edited
+  imported.anchor = applyChartGeometry(imported.anchor, { anchor: "A16", width: 900, height: 500 }, { sizeOf: () => 24, maxCol: 26, maxRow: 1000 }).anchor;
+  imported.anchorMoved = true;
+  // 应用内建的图：锚在 A16、900×500
+  snap.__charts.push({
+    id: "created-a16", sheetId: imported.sheetId, sheetName: imported.sheetName, title: "建图后挪到 A16", kind: "bar", horizontal: false, grouping: "clustered",
+    series: [{ name: "收入", categories: ["1月", "2月"], values: [100, 120], type: "bar" }],
+    anchor: { col: 0, row: 15, width: 900, height: 500 }, source: "created",
+    range: { startRow: 0, startCol: 0, endRow: 2, endCol: 1, headerRow: true, headerCol: true, dataStartRow: 1, dataStartCol: 1, categoriesCol: 0, valueCols: [1] },
+  });
+  const out = await snapshotToXlsx(snap);
+  const after = await anchorsOf(out);
+  const want = `${900 * 9525}x${500 * 9525}`;     // 1 像素 = 9525 EMU
+  const atA16 = after.filter((a) => a.col === "0" && a.row === "15");
+  assert(atA16.length === 2 && atA16.every((a) => a.ext === want), `存回文件：在 A16、900×500 的两张图（一张导入后挪的、一张新建的）ext 都是 ${want} EMU（实际 ${JSON.stringify(atA16)}）`);
+  assert(after.length === before.length + 1 && JSON.stringify(after.slice(1, before.length)) === JSON.stringify(before.slice(1)), `存回文件：没动的导入图锚点原样，新建的那张追加在最后（改前 ${JSON.stringify(before)}，改后 ${JSON.stringify(after)}）`);
+  const back: any = await xlsxToSnapshot(out);
+  const a1 = back.__charts?.find((c: any) => c.title === imported.title)?.anchor ?? {};
+  const a2 = back.__charts?.find((c: any) => c.title === "建图后挪到 A16")?.anchor ?? {};
+  assert(a1.col === 0 && a1.row === 15 && a1.width === 900 && a1.height === 500, `存回再打开：导入后挪的图在 A16、900×500（实际 ${JSON.stringify(a1)}）`);
+  assert(a2.col === 0 && a2.row === 15 && a2.width === 900 && a2.height === 500, `存回再打开：新建的图在 A16、900×500（实际 ${JSON.stringify(a2)}）`);
+}
+
 async function main() {
   testDetectTitleRow();
   testBuildChartModelTitleRow();
@@ -386,9 +554,11 @@ async function main() {
   testDefaultChartSize();
   testResizeRect();
   testPatchResizedAnchor();
+  testChartGeometry();                       // 新增
   testAggregateFuncs();
   testWarmPalette();
   await testChartAnchorRoundTrip();
+  await testChartGeometryRoundTrip();        // 新增
   console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
   if (fail) process.exit(1);
 }
