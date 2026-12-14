@@ -235,10 +235,10 @@ export const zhCN = {
       closeUnsavedTitle: "未保存的修改",
       deleteChart: "确定删除这个图表吗？此操作不可撤销。",
       deleteSheet: "删除工作表「{name}」（不可撤销）",
-      largeFile: "检测到大文件：{rows} 行 × {cols} 列（约 {cells} 格）。\\n\\n普通模式会把全部数据装入内存（实测约 10GB）并卡死。\\n\\n是否用稀疏只读窗口打开？只加载当前视口，内存几十 MB。",
+      largeFile: "检测到大文件：{rows} 行 × {cols} 列（约 {cells} 格）。\n\n普通模式会把全部数据装入内存（实测约 10GB）并卡死。\n\n是否用稀疏只读窗口打开？只加载当前视口，内存几十 MB。",
       mergeDrops: "合并后将只保留左上角单元格内容，其余 {n} 个非空单元格会被丢弃。继续？",
-      overwriteFile: "{msg}\\n\\n是否仍用 SheetPi 里的内容覆盖文件？",
-      pivotSave: "当前文件包含 {n} 个数据透视表。\\n\\nSheetPi 不支持刷新/编辑透视表；保存或导出后 pivot 定义与缓存会丢失，只保留静态结果。\\n\\n仍要继续保存吗？",
+      overwriteFile: "{msg}\n\n是否仍用 SheetPi 里的内容覆盖文件？",
+      pivotSave: "当前文件包含 {n} 个数据透视表。\n\nSheetPi 不支持刷新/编辑透视表；保存或导出后 pivot 定义与缓存会丢失，只保留静态结果。\n\n仍要继续保存吗？",
     },
     err: {
       alreadyMerged: "该区域已合并",
