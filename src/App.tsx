@@ -3378,6 +3378,9 @@ export default function App() {
   };
   const aiUpdateChart = async (params: any) => {
     const updated = aiUpdateChartWith(chartWizardCtx, params);
+    // 位置 / 大小刚改过：先等图层按新锚点重画。React 还没提交时图框还在旧位置，旧位置正好完整可见就不会滚动，
+    // 回执还会按旧位置报「100% 可见」——实测移到 A16、放大到 900×500 后图有一半在屏幕外，回执却说完整可见
+    if (updated.geometryChanged) await new Promise((r) => setTimeout(r, 100));
     const shown = await revealChart(updated.id, updated.sheet, updated.anchorRow, updated.anchorCol);
     return { ...updated, ...shown, visibleInViewport: (shown.visiblePercent ?? 0) >= 95 };
   };

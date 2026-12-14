@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { chartRect, defaultChartSize, findFreeSpot } from "../chartLayout";
+import { GEOMETRY_KEYS, STRUCTURAL_KEYS, applyChartGeometry, chartSheetBox, chartSizePx, splitChartUpdateKeys } from "../chartGeometry";
 import { getAPI } from "../univer";
 import { CHART_PALETTES } from "../chartView";
 import { t, tf } from "../i18n";
@@ -344,11 +345,9 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
     };
   }
 
-/** 改动图表“画什么”的参数（给了其中任何一个就按新参数重画） */
-const STRUCTURAL_KEYS = ["kind", "range", "categoryCol", "valueCols", "stack", "horizontal", "smooth", "dashed", "area", "secondaryAxis", "aggregate", "grouping"];
-
   /**
-   * AI 原地修改图表：类型、数据范围、系列、堆叠、平滑这些都能改，位置和 id 不变。
+   * AI 原地修改图表：类型、数据范围、系列、堆叠、平滑这些都能改，位置和大小也能改（anchor / width / height）；id 不变。
+   * 位置 / 大小的算法在 src/chartGeometry.ts（这个文件顶层 import 了 univer，进不了 Node 测试）。
    * 以前这个任务只能改标题 / 图例 / 配色，模型想改类型或数据只能删除重建（删除还不可撤销、要确认）。
    * 没给的项沿用原图的设置：只改类型时，原来的堆叠 / 平滑 / 配色都还在。
    */
@@ -379,6 +378,19 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
   if (!old) throw new Error(id ? `找不到图表「${id}」` : "当前没有图表");
   const p = params ?? {};
   const given = Object.keys(p).filter((k) => k !== "id" && p[k] !== undefined && p[k] !== null && p[k] !== "");
+  const structural = given.some((k) => STRUCTURAL_KEYS.includes(k));
+  // 回执只列真正生效的参数，不认识的单独报。以前是把传进来的键原样回显：anchor / width / height 被列成“已改”，
+  // 其实从没人消费，模型以为改了（2026-12 QA 13 的“假成功”）。
+  const { applied, ignored } = splitChartUpdateKeys(given, structural);
+  if (given.length && !applied.length) {
+    throw new Error(`chart-update 没有可应用的参数：${ignored.join("、")} 不是它的参数（可用参数见任务目录；sheet / aggregateFunc 要和 range / aggregate 一起给）`);
+  }
+  // 位置 / 大小：纯几何修改，不重画。参数不合法在这里就报错——下面的写入一行都不会执行。
+  // 图所在的表按 sheetId 找（表改名后模型里的 sheetName 可能还是旧的）：导入的两格锚定图要先量出现在多大
+  const box = chartSheetBox((getAPI() as any)?.getActiveWorkbook?.(), old);
+  const geo = GEOMETRY_KEYS.some((k) => given.includes(k)) ? applyChartGeometry(old.anchor ?? {}, p, box) : null;
+  // 位置 / 大小之外还改了别的（标题、外观、画什么）
+  const contentTouched = applied.some((k) => !GEOMETRY_KEYS.includes(k));
   // 外观：给了哪项改哪项，其余沿用
   const style = { ...(old.style ?? {}) };
   if (p.palette) applyPalette(style, p.palette);
@@ -388,7 +400,7 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
   applyAxisStyle(style, p);
   let next: any;
   let built: ReturnType<typeof buildAiChartModel> | null = null;
-  if (given.some((k) => STRUCTURAL_KEYS.includes(k))) {
+  if (structural) {
     // 按新参数重画；没给的项从原图带过去
     const r = old.range ?? {};
     const a1 = Number.isFinite(Number(r.startRow)) && Number.isFinite(Number(r.endRow)) && Number.isFinite(Number(r.startCol)) && Number.isFinite(Number(r.endCol))
@@ -413,7 +425,7 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
     if (old.aggregate && old.aggregateFunc) merged.aggregateFunc = old.aggregateFunc;       // 聚合方式沿用（这次给了 aggregate 就以这次的为准）
     if (keepCols && r.categoriesCol != null) merged.categoryCol = Number(r.categoriesCol) - startCol;
     if (keepCols && Array.isArray(r.valueCols) && r.valueCols.length) merged.valueCols = relCols(r.valueCols);
-    for (const k of given) merged[k] = p[k];
+    for (const k of given) if (!GEOMETRY_KEYS.includes(k)) merged[k] = p[k];     // 位置 / 大小的参数不进重画
     if (!given.includes("grouping") && (given.includes("stack") || pieLike)) delete merged.grouping;
     if (given.includes("aggregate") && !given.includes("aggregateFunc")) delete merged.aggregateFunc;
     built = buildAiChartModel(merged);
@@ -428,8 +440,11 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
       edited: old.source === "imported" ? true : old.edited,
     };
   } else {
-    next = { ...old, style, ...(p.title ? { title: String(p.title) } : {}), edited: old.source === "imported" ? true : old.edited };
+    // 只挪位置 / 改大小时不算“编辑过”导入的图：edited 一旦是 true，存盘时会用应用自己的画法重写原图表 XML，原图的样式就丢了
+    next = { ...old, style, ...(p.title ? { title: String(p.title) } : {}), edited: old.source === "imported" && contentTouched ? true : old.edited };
   }
+  // 位置 / 大小真的变了才写回模型、才置 anchorMoved（存盘时靠它决定要不要改写导入图的 drawing；和手动拖动一样）
+  if (geo?.changed) next = { ...next, anchor: geo.anchor, anchorMoved: true };
   chartsRef.current[activeKey] = list.map((c) => (c.id === old.id ? next : c));
   setChartVersion((v) => v + 1);
   markUserEdited();
@@ -453,9 +468,16 @@ export function aiUpdateChartWith(ctx: ChartWizardCtx, params: any) {
     anchor: Number.isFinite(Number(a.col)) ? `${colLetter(Number(a.col))}${Number(a.row) + 1}` : null,
     anchorRow: Number.isFinite(Number(a.row)) ? Number(a.row) : 0,   // 0 基，给“切表 + 滚动到图”用
     anchorCol: Number.isFinite(Number(a.col)) ? Number(a.col) : 0,
-    changed: given,
+    // 表上像素（导入的「从哪格到哪格」的图没有记大小，按格子量）。和 chart-create 的回执、chart-list 用同一套词
+    ...chartSizePx(next.anchor, box),
+    changed: applied,   // 只列真正生效的参数
+    geometryChanged: !!geo?.changed,   // 位置 / 大小是不是真的变了（App 的包装据此先等图层重画，再滚动、量可见占比）
+    ...(ignored.length ? { ignored } : {}),   // 传了、但 chart-update 不认识的参数：没有生效
     style: next.style,   // 旧字段，保留给已有的调用方；新的看 state
-    hint: "已原地更新：位置和 id 不变，没有删除重建。还要改就用同一个 id 继续调 task(chart-update)。",
+    hint: "已原地更新：id 不变，没有删除重建。" + (geo?.changed ? "位置 / 大小已改，以返回的 anchor、width、height 为准。" : "")
+      + (geo?.notes ?? []).join("")
+      + (ignored.length ? `这些参数 chart-update 不认识、没有生效：${ignored.join("、")}（可用参数见任务目录）。` : "")
+      + "还要改就用同一个 id 继续调 task(chart-update)。",
   };
 }
 

@@ -10,6 +10,7 @@ import { AGENT_DESTRUCTIVE, isAgentToolName } from "../src/agent";
 import { taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
 import { DEEPSEEK_SERVER_TOOLS, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent } from "../src/webSearch";
 import { inferResizeTarget } from "../src/cellRef";
+import { CHART_UPDATE_KEYS } from "../src/chartGeometry";
 import { findLayoutIssues, rowSpans, wrappedLines, lineHeight, type LayoutCellInfo } from "../src/features/layoutCheck";
 
 // 本套件断言的是中文任务目录 / 中文提示词。Node 的 navigator.language 是 en-US，
@@ -303,6 +304,26 @@ function testChartTools() {
   const manual = src("../src/aiManual.ts");
   assert(manual.includes("看清细节可以放大") && manual.includes("只影响这一次截图"), "手册：缩放比例由模型判断，可以放大");
   assert(manual.includes("改图表：一律用 task(chart-update)") && manual.includes("不要为了修改而 chart-delete + chart-create"), "手册：改图表不删除重建");
+
+  // 位置 / 大小（2026-12 QA 13）：chart-update 以前把 anchor / width / height 回成“已改”，其实从没生效。
+  // 纯逻辑在 src/chartGeometry.ts，单测在 scripts/test-chart-wizards.ts；这里守接线和任务目录。
+  const geo = src("../src/chartGeometry.ts");
+  assert(geo.includes("export function applyChartGeometry(") && geo.includes("export function chartSheetBox("), "图表位置：位置 / 大小的算法在不依赖引擎的 src/chartGeometry.ts 里");
+  assert(wizard.includes('from "../chartGeometry"') && wizard.includes("applyChartGeometry(old.anchor ?? {}, p, box)"), "图表位置：aiUpdateChartWith 把位置 / 大小交给 applyChartGeometry");
+  assert(wizard.includes("splitChartUpdateKeys(given, structural)") && wizard.includes("changed: applied,") && !wizard.includes("changed: given,"), "图表位置：回执的 changed 只列真正生效的参数，不再回显传进来的键");
+  assert(wizard.includes('edited: old.source === "imported" && contentTouched ? true : old.edited'), "图表位置：只挪位置 / 改大小不把导入的图标成已编辑（否则存盘会重写它的图表 XML）");
+  assert(wizard.includes("if (geo?.changed) next = { ...next, anchor: geo.anchor, anchorMoved: true };"), "图表位置：位置 / 大小真的变了才置 anchorMoved");
+  assert(wizard.includes("if (!GEOMETRY_KEYS.includes(k)) merged[k] = p[k];"), "图表位置：位置 / 大小的参数不塞进重画");
+  assert(!wizard.includes("位置和 id 不变"), "图表位置：源码里不再写“位置和 id 不变”");
+  assert(wizard.includes("geometryChanged: !!geo?.changed,") && app.includes("if (updated.geometryChanged) await"), "图表位置：改完位置 / 大小，App 先等图层重画再滚动、量可见占比（否则按旧位置报可见）");
+  // 任务目录里 chart-update 声明的每个参数，实现都必须认识（再出现“声明了却不生效”这里会红）。
+  // 括号里是解释，不算声明；认识但没写进目录的只有 anchorRow / anchorCol 这类别名，允许
+  const taskLine = (id: string, lang?: string) => (taskCatalog(lang).split("\n").find((l) => l.startsWith(lang ? `- ${id} (` : `- ${id}（`)) ?? "").replace(/[（(][^）)]*[）)]/g, " ");
+  const catalogParams = (id: string, lang?: string) => [...new Set((taskLine(id, lang).match(lang ? /Params: (.*?) e\.g\. / : /参数：(.*?) 例：/)?.[1] ?? "").match(/[A-Za-z][A-Za-z0-9]*/g) ?? [])];
+  for (const lang of [undefined, "en-US"] as const) {
+    const declared = catalogParams("chart-update", lang), unknown = declared.filter((k) => k !== "id" && !CHART_UPDATE_KEYS.includes(k));   // id 是找图用的，不算改动
+    assert(declared.length > 10 && unknown.length === 0, `图表位置：${lang ?? "zh-CN"} 目录里 chart-update 声明的参数实现都认识（不认识的：${unknown.join("、") || "无"}）`);
+  }
 }
 
 function runnerSrc() { return src("../src/features/taskRunner.ts"); }
