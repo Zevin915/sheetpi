@@ -1,6 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { chartRect, defaultChartSize, findFreeSpot } from "../chartLayout";
-import { GEOMETRY_KEYS, STRUCTURAL_KEYS, applyChartGeometry, chartSheetBox, chartSizePx, splitChartUpdateKeys } from "../chartGeometry";
+import { GEOMETRY_KEYS, STRUCTURAL_KEYS, applyChartGeometry, chartCreateSize, chartSheetBox, chartSizePx, splitChartUpdateKeys } from "../chartGeometry";
 import { getAPI } from "../univer";
 import { CHART_PALETTES } from "../chartView";
 import { t, tf } from "../i18n";
@@ -308,9 +308,10 @@ export function aiCreateChartWith(ctx: ChartWizardCtx, params: any) {
     const { model, requestedKind, rg, sheet } = buildAiChartModel(params);
     model.sheetId = sheet.getSheetId?.() ?? model.sheetId;
     model.sheetName = sheet.getSheetName?.() ?? model.sheetName;
-    // 图的大小：按表格可视区域和当前缩放算（和界面里新建的图一致），不再写死 720×420
+    // 图的大小：没给 width / height 用按可视区域算的默认大小；给了就用给的（表上像素，夹到最小尺寸）。
+    // 以前这两个参数被悄悄忽略，模型传了也总是默认尺寸（2026-12 QA 13）。参数不合法在这里就报错，图还没加进去
     const view = visibleGridSize();
-    const { width: CHART_W, height: CHART_H } = defaultChartSize(view.width, view.height, sheet.getZoom?.() ?? 1);
+    const { width: CHART_W, height: CHART_H } = chartCreateSize(params, defaultChartSize(view.width, view.height, sheet.getZoom?.() ?? 1));
     // 默认放数据区右侧。右侧剩下的列放不下一张图时（图会超出这张表的列数，往下滚也滚不到头），放到数据区下方
     const colsFor = (start: number) => {
       let n = 0, acc = 0;

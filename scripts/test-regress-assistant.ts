@@ -333,6 +333,12 @@ function testChartTools() {
     assert(["width", "height"].every((k) => taskLine("chart-list", lang).includes(k)), `图表位置：${name} 目录里 chart-list 写了 width / height`);
   }
   assert(manual.includes("位置和大小也能改") && !manual.includes("位置和 id 不变"), "图表位置：手册说位置和大小也能改");
+
+  // 建图时的尺寸：width / height 以前被悄悄忽略
+  assert(wizard.includes("chartCreateSize(params, defaultChartSize("), "图表尺寸：chart-create 用 chartCreateSize 取 width / height（没给才是默认大小）");
+  for (const lang of [undefined, "en-US"] as const) {
+    assert(["width", "height"].every((k) => catalogParams("chart-create", lang).includes(k)), `图表尺寸：${lang ?? "zh-CN"} 目录里 chart-create 声明了 width / height`);
+  }
 }
 
 function runnerSrc() { return src("../src/features/taskRunner.ts"); }
