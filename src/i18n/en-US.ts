@@ -2376,6 +2376,7 @@ export const enUS: MessageTree = {
     resizeUnknownTarget: "Can't tell whether to resize rows or columns (got {got}{target}): add target=row|col. Rows look like 17:17, 3:5; columns like A:AN, C:C",
     rowHeightFixedNote: "The row height is now fixed at this value; writing longer text later won't grow it. Check for clipped rows with task(layout-check) after writing; use auto=true to fit the content instead",
     selectRangeToDedup: "Select the range to deduplicate first",
+    selectionOnlyNoBox: "With the current privacy setting, only the selected range can be read — first select the range to read in the sheet",
     sheetMissing: "Sheet doesn't exist",
     sheetNotFoundArg: "Sheet \"{name}\" not found",
     sheetNotFoundFrom: "Sheet \"{name}\" not found",

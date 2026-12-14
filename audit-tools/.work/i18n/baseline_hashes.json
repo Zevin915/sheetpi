@@ -1,0 +1,32 @@
+{
+ "src/aiManual.ts": {
+  "lines_with_cjk": 46,
+  "cjk_chars": 1362,
+  "sha256": "d90096844a797752"
+ },
+ "src/agent.ts": {
+  "lines_with_cjk": 47,
+  "cjk_chars": 0,
+  "sha256": "94bb85363f8509b6"
+ },
+ "src/tasks.ts": {
+  "lines_with_cjk": 65,
+  "cjk_chars": 0,
+  "sha256": "d5bff9c7892ce047"
+ },
+ "src/agent/toolRunner.ts": {
+  "lines_with_cjk": 2,
+  "cjk_chars": 0,
+  "sha256": "6bfc415423f9ab1a"
+ },
+ "src/help.ts": {
+  "lines_with_cjk": 0,
+  "cjk_chars": 0,
+  "sha256": "e3b0c44298fc1c14"
+ },
+ "src/features/taskRunner.ts": {
+  "lines_with_cjk": 23,
+  "cjk_chars": 167,
+  "sha256": "e925a975f37164b6"
+ }
+}

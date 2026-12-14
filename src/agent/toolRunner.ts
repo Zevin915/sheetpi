@@ -1296,7 +1296,8 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         startRow, startCol, endRow: startRow + rows - 1, endColumn: startCol + cols - 1,
       });
       if (inside !== true) {
-        if (!box) throw new Error("按当前隐私设置只能读取选中区域，请先在表格里选中要读取的范围");
+        // 这条当初双语抽取漏掉了（守卫基线重建后查语言包时发现）：补进语言包，中文逐字不变
+        if (!box) throw new Error(ti("tr.selectionOnlyNoBox"));
         throw new Error(tf("tr.wholeSheetOffError", { range: `${colLetter(box.startCol)}${box.startRow + 1}:${colLetter(box.endColumn)}${box.endRow + 1}` }));
       }
     }

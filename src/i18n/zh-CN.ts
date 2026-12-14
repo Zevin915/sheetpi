@@ -2371,6 +2371,7 @@ export const zhCN = {
     resizeUnknownTarget: "不确定要改行高还是列宽（收到 {got}{target}）：请加 target=row|col。行的写法：17:17、3:5；列的写法：A:AN、C:C",
     rowHeightFixedNote: "行高已固定为这个值；之后再写入更长的文字，行不会自动变高。写完用 task(layout-check) 核对有没有被裁的行；要按内容撑开用 auto=true",
     selectRangeToDedup: "请先选中要删除重复行的区域",
+    selectionOnlyNoBox: "按当前隐私设置只能读取选中区域，请先在表格里选中要读取的范围",
     sheetMissing: "工作表不存在",
     sheetNotFoundArg: "找不到工作表「{name}」",
     sheetNotFoundFrom: "找不到工作表「{name}」",
