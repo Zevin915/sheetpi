@@ -140,7 +140,8 @@ function testOtherSources() {
   const perms = cap.permissions as any[];
   const flat = JSON.stringify(perms);
   assert(!flat.includes('"path": "**"'), "桌面权限：不再放开整个磁盘");
-  assert(flat.includes("**/*.[xX][lL][sS][xX]") && flat.includes("**/*.[cC][sS][vV]") && flat.includes("[sS][hH][eE][eE][tT][xX].[tT][mM][pP]"), "桌面权限：文件范围收窄到表格文件与保存临时文件（大小写都覆盖）");
+  // 保存临时文件由应用自己生成（sparse.rs 的 `${output}.sheetpi.tmp`），扩展名恒为小写，不需要大小写通配
+  assert(flat.includes("**/*.[xX][lL][sS][xX]") && flat.includes("**/*.[cC][sS][vV]") && flat.includes("**/*.sheetpi.tmp"), "桌面权限：文件范围收窄到表格文件与保存临时文件（表格扩展名大小写都覆盖）");
   assert(perms.includes("dialog:allow-open") && perms.includes("dialog:allow-save"), "桌面权限：只保留用到的打开/保存对话框");
   assert(!perms.includes("dialog:default"), "桌面权限：不再整包启用 dialog");
 
@@ -262,7 +263,7 @@ function testWebSearch() {
 
   const agent = src("../src/agent.ts"), sidebar = src("../src/AgentSidebar.tsx"), prefs = src("../src/aiPrefs.ts");
   assert(agent.includes("choice?.server_tool_event") && agent.includes("delta.server_tool_calls") && agent.includes("delta.annotations"), "联网：流式解析搜索事件、完整记录和引用");
-  assert(agent.includes("...(opts.webSearch ? DEEPSEEK_SERVER_TOOLS : [])"), "联网：开关打开时才声明服务端工具");
+  assert(agent.includes('...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : [])'), "联网：开关打开时才声明服务端工具（仅 deepseek，kind 门控）");
   assert((sidebar.match(/withServerTools\(\{ role: "assistant" as const/g) ?? []).length === 2, "联网：两条进入历史的回复（带工具调用的、最终回答）都带上搜索记录");
   assert(sidebar.includes("buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn)"), "联网：手册按开关状态说明");
   assert(sidebar.includes("modelSupportsWebSearch(model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；不支持的模型不声明");
