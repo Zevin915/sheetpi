@@ -31,7 +31,7 @@ export const nativeXlsxInfo = (path: string) => invoke<NativeInfo>("native_xlsx_
 export const nativeXlsxQuery = (path: string, sheet: string, sql: string, page = 0, pageSize = 100) =>
   invoke<NativeQuery>("native_xlsx_query", { path, sheet, sql, page, pageSize });
 export interface SparseSheet { name: string; rows: number; cols: number; }
-export interface SparseOpen { path: string; sheets: SparseSheet[]; elapsed_ms: number; }
+export interface SparseOpen { path: string; pivots: number; sheets: SparseSheet[]; elapsed_ms: number; }
 export interface SparseRange { start_row: number; start_col: number; rows: number; cols: number; values: (string | null)[][]; }
 
 export const nativeOpen = (path: string) => invoke<NativeOpen>("native_open", { path });

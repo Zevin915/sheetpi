@@ -1563,6 +1563,7 @@ export default function App() {
         styles: {},
         __stats: { cells: first.rows * first.cols, rows: first.rows, cols: first.cols },
         __sparse: { path: r.ref.path, sheet: first.name, rows: first.rows, cols: first.cols },
+        ...(Number(info.pivots ?? 0) > 0 ? { __pivots: { count: Number(info.pivots), sheets: [] } } : {}),
       };
       await addDoc(snap, r.name, r.ref);
       showToast(trf("app.toast.openedSparse", { rows: first.rows.toLocaleString(), cols: first.cols }));
