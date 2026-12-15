@@ -2239,7 +2239,16 @@ export const enUS: MessageTree = {
     valueLabelCount: "Count · {h}",
   },
   pivot: {
-    view: "View",
+    blankLabel: "(blank)",
+    columnLabels: "Column Labels",
+    err: {
+      nonNumericField: "Value field \"{field}\" is not a numeric column; only Count is allowed",
+      noWorkbook: "No workbook is open",
+      sheetCreateFailed: "Could not create the pivot table worksheet",
+      sourceSheetMissing: "Source worksheet not found: {sheet}",
+      sourceRangeInvalid: "Invalid source range: {ref}",
+    },
+    grandTotal: "Grand Total",
     info: {
       agg: {
         avg: "Average",
@@ -2290,6 +2299,17 @@ export const enUS: MessageTree = {
       valueWithoutCaption: "{field} · {agg} (untitled)",
       values: "Values",
     },
+    refresh: {
+      hostSheetMissing: "Pivot table host worksheet not found: {sheet}",
+      noneCreated: "No pivot table created in this session can be refreshed",
+      notFound: "Pivot table not found: {name}",
+      sourceSheetMissing: "Pivot table source worksheet not found: {sheet}",
+      unsupportedImported: "In-app recalculation is not supported: imported pivot table structure (row/column/value fields and aggregations) is not parsed yet (see PB-2 parser interface requirement)",
+    },
+    rowLabels: "Row Labels",
+    sheetName: "Pivot Table",
+    sheetNameN: "Pivot Table_{n}",
+    view: "View",
   },
   theme: {
     autumn: "Autumn · Amber",

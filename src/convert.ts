@@ -12,6 +12,8 @@ import {
   addContentTypes, addPivotCachesToWorkbook, addPivotTablePartsElement, addSheetPivotRel, addWorkbookCacheRel,
   CT_PIVOT_CACHE_DEF, CT_PIVOT_CACHE_RECORDS, CT_PIVOT_TABLE, RT_PIVOT_CACHE_DEF, RT_PIVOT_CACHE_RECORDS, relsXml as buildRelsXml, sheetPathsFrom,
 } from "./pivot/wiring";
+import { PIVOT_INDENT_PX } from "./pivot/render";
+import { attachCreatedPivots, setPivotSaveOutput } from "./pivot/pivotStore";
 
 import type { Worksheet } from "exceljs";
 
@@ -1315,6 +1317,11 @@ function buildStyle(
   if (align.horizontal && H_ALIGN[align.horizontal]) st.ht = H_ALIGN[align.horizontal];
   if (align.vertical && V_ALIGN[align.vertical]) st.vt = V_ALIGN[align.vertical];
   if (align.wrapText) st.tb = 3; // WrapStrategy.WRAP
+  // Excel 对齐缩进（单位：字符）→ Univer 左内边距 pd.l（px）；与 applyExcelStyle 的导出映射互逆
+  if (align.indent !== undefined) {
+    const n = Math.round(Number(align.indent));
+    if (Number.isFinite(n) && n > 0) st.pd = { l: n * PIVOT_INDENT_PX };
+  }
 
   if (Object.keys(bd).length) st.bd = bd;
   if (pattern) st.n = { pattern };
@@ -1504,7 +1511,25 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   const guarded = await restoreSheetProtection(snapshot, filtered);
   const charts = await reattachCharts(snapshot, guarded);
   const withCharts = await reattachChartSheets(snapshot, charts);
-  return await reattachPivotParts(snapshot, withCharts);
+  const withPivots = await reattachPivotParts(snapshot, withCharts);
+  const hadCreatedDefs = Array.isArray(snapshot.__pivotDefs) && snapshot.__pivotDefs.length > 0;
+  const finalBuf = await attachCreatedPivots(snapshot, withPivots);
+  if (hadCreatedDefs) {
+    // 保存成功后 App 以这份「从输出文件里重新提取的透视元数据」为准，并清掉会话记录
+    try {
+      const pivots = await detectPivotTables(finalBuf);
+      const raw = pivots.count > 0 ? await extractPivotParts(finalBuf) : null;
+      const unitId = String(snapshot.__pivotUnitId ?? snapshot.id ?? "");
+      setPivotSaveOutput({
+        unitId,
+        raw,
+        count: pivots.count,
+        sheets: pivots.sheets,
+        ...(pivots.extras?.length ? { extras: pivots.extras } : {}),
+      });
+    } catch { /* 回执失败不影响保存 */ }
+  }
+  return finalBuf;
 }
 
 /** Excel 单格文本上限 32767 个字符，超出会让 sharedStrings 非法、Excel 打开时修复或截断。
@@ -1729,6 +1754,12 @@ function applyExcelStyle(ec: ExcelJS.Cell, st: any) {
   const vt = st.vt ?? V_ALIGN[st.verticalAlignment];
   if (vt) align.vertical = V_ALIGN_REV_NUM[vt] ?? "bottom";
   if (st.tb === 3 || st.wrapStrategy === "wrap") align.wrapText = true;
+  // Univer 左内边距 pd.l（px）→ Excel alignment.indent（单位：字符；与导入映射互逆）
+  const pdLeft = st.pd?.l ?? st.padding?.l;
+  if (typeof pdLeft === "number" && Number.isFinite(pdLeft) && pdLeft > 0) {
+    const indent = Math.round(pdLeft / PIVOT_INDENT_PX);
+    if (indent >= 1) align.indent = indent;
+  }
   if (Object.keys(align).length) ec.alignment = align;
 
   const b = st.bd ?? st.borders ?? {};
