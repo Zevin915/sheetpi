@@ -110,8 +110,9 @@ export function buildPivotSpec(
   return {
     name,
     source: { sheet: source.sheet, ref: source.ref },
-    // createPivotTable 会把 host.sheet 替换成新表名、cell 缺省 A1；这里给占位
-    host: { sheet: "", cell: "A1" },
+    // 占位宿主：validatePivotSpec（computePivot / 能力校验 / 预览都过它）要求非空；
+    // createPivotTable 会把 host.sheet 替换成新表名、cell 缺省 A1，这个值永远不会被写出去
+    host: { sheet: "__preview__", cell: "A1" },
     filters: cfg.filters.map(at),
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),

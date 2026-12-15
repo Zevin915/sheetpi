@@ -146,6 +146,7 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
   );
 
   return (
+    <>
     <div className="modal-mask" onClick={closeModal}>
       <div className="modal pivot-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">{t("pivot.modal.title")}</div>
@@ -289,48 +290,51 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
           <button className="primary" disabled={createBlocked} onClick={onBuildPivot}>{t("pivot.modal.create")}</button>
         </div>
       </div>
-
-      {fieldMenu && (
-        <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={230} anchorLeaveClose={false} closeOutside>
-          <div className="field-menu-head">{fieldName(menuFieldNum)}</div>
-          <div className="field-menu-section">
-            <div className="field-menu-label">{t("fieldMenu.role")}</div>
-            <div className="field-menu-grid">
-              <button className={"field-menu-btn" + (pivotCfg.filters.includes(menuFieldNum) ? " on" : "")}
-                onClick={() => { zoneAdd("filters", menuFieldNum); setFieldMenu(null); }}>{t("pivot.info.filters")}</button>
-              <button className={"field-menu-btn" + (pivotCfg.cols.includes(menuFieldNum) ? " on" : "")}
-                onClick={() => { zoneAdd("cols", menuFieldNum); setFieldMenu(null); }}>{t("fieldMenu.colField")}</button>
-              <button className={"field-menu-btn" + (pivotCfg.rows.includes(menuFieldNum) ? " on" : "")}
-                onClick={() => { zoneAdd("rows", menuFieldNum); setFieldMenu(null); }}>{t("fieldMenu.rowField")}</button>
-            </div>
-          </div>
-          <div className="field-menu-section">
-            <div className="field-menu-label">{t("fieldMenu.asValue")}</div>
-            <div className="field-menu-grid">
-              {PIVOT_AGGS.map((a) => {
-                const active = pivotCfg.values.find((x) => x.field === menuFieldNum)?.agg === a;
-                const allowed = menuAggAllowed(a);
-                return (
-                  <button key={a} className={"field-menu-btn" + (active ? " on" : "")} disabled={!allowed}
-                    title={allowed ? undefined : t("pivot.err.nonNumericFieldDisabled")}
-                    onClick={() => {
-                      const i = menuFieldNum;
-                      // 非数值列默认计数：添加值字段时按列类型挑一个允许的聚合
-                      setPivotCfg((p) => ({ ...p, values: [...p.values.filter((x) => x.field !== i), { field: i, agg: a }] }));
-                      setFieldMenu(null);
-                    }}>{AGG_LABEL[a]}</button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="field-menu-section">
-            <div className="field-menu-grid">
-              <button className="field-menu-btn danger"
-                onClick={() => { clearField(menuFieldNum); setFieldMenu(null); }}>{t("fieldMenu.clear")}</button>
-            </div>
-          </div>
-        </Popover>
-      )}
     </div>
+
+    {/* 字段菜单是 modal-mask 的兄弟节点（React 里 portal 事件沿 React 树冒泡，
+        放在 mask 里面会把菜单点击冒泡成「关闭弹窗」——与 App 顶层 FieldMenu 同款摆放） */}
+    {fieldMenu && (
+      <Popover anchor={fieldMenu.anchor} onClose={() => setFieldMenu(null)} width={230} anchorLeaveClose={false} closeOutside>
+        <div className="field-menu-head">{fieldName(menuFieldNum)}</div>
+        <div className="field-menu-section">
+          <div className="field-menu-label">{t("fieldMenu.role")}</div>
+          <div className="field-menu-grid">
+            <button className={"field-menu-btn" + (pivotCfg.filters.includes(menuFieldNum) ? " on" : "")}
+              onClick={() => { zoneAdd("filters", menuFieldNum); setFieldMenu(null); }}>{t("pivot.info.filters")}</button>
+            <button className={"field-menu-btn" + (pivotCfg.cols.includes(menuFieldNum) ? " on" : "")}
+              onClick={() => { zoneAdd("cols", menuFieldNum); setFieldMenu(null); }}>{t("fieldMenu.colField")}</button>
+            <button className={"field-menu-btn" + (pivotCfg.rows.includes(menuFieldNum) ? " on" : "")}
+              onClick={() => { zoneAdd("rows", menuFieldNum); setFieldMenu(null); }}>{t("fieldMenu.rowField")}</button>
+          </div>
+        </div>
+        <div className="field-menu-section">
+          <div className="field-menu-label">{t("fieldMenu.asValue")}</div>
+          <div className="field-menu-grid">
+            {PIVOT_AGGS.map((a) => {
+              const active = pivotCfg.values.find((x) => x.field === menuFieldNum)?.agg === a;
+              const allowed = menuAggAllowed(a);
+              return (
+                <button key={a} className={"field-menu-btn" + (active ? " on" : "")} disabled={!allowed}
+                  title={allowed ? undefined : t("pivot.err.nonNumericFieldDisabled")}
+                  onClick={() => {
+                    const i = menuFieldNum;
+                    // 非数值列的非计数项是禁用的（menuAggAllowed），能点到说明引擎允许
+                    setPivotCfg((p) => ({ ...p, values: [...p.values.filter((x) => x.field !== i), { field: i, agg: a }] }));
+                    setFieldMenu(null);
+                  }}>{AGG_LABEL[a]}</button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="field-menu-section">
+          <div className="field-menu-grid">
+            <button className="field-menu-btn danger"
+              onClick={() => { clearField(menuFieldNum); setFieldMenu(null); }}>{t("fieldMenu.clear")}</button>
+          </div>
+        </div>
+      </Popover>
+    )}
+    </>
   );
 }
