@@ -24,7 +24,7 @@ const TEMP_PREFIX: &str = "sheetpi-sparse-";
 pub struct SparseSheet { pub name: String, pub rows: u64, pub cols: u64 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct SparseOpen { pub path: String, pub sheets: Vec<SparseSheet>, pub elapsed_ms: u128 }
+pub struct SparseOpen { pub path: String, pub pivots: u32, pub sheets: Vec<SparseSheet>, pub elapsed_ms: u128 }
 
 #[derive(Debug, Serialize)]
 pub struct SparseRange {
@@ -36,6 +36,7 @@ pub struct SparseRange {
 }
 
 pub struct SparseBook {
+    pub pivots: u32,
     pub sheets: Vec<SparseSheet>,
     pub files: HashMap<String, PathBuf>,
     pub members: HashMap<String, String>,
@@ -121,6 +122,82 @@ fn tag_end(tag: &[u8]) -> Option<usize> {
         }
     }
     None
+}
+
+/// zip 条目是否透视表定义（`xl/pivotTables/*.xml`）。只看路径，不读内容。
+fn is_pivot_table_part(name: &str) -> bool {
+    let name = name.trim_start_matches('/');
+    name.strip_prefix("xl/pivotTables/").is_some_and(|rest| !rest.is_empty() && !rest.contains('/') && rest.ends_with(".xml"))
+}
+
+/// zip 条目是否透视缓存定义（`xl/pivotCache/pivotCacheDefinition*.xml`）。
+fn is_pivot_cache_definition_part(name: &str) -> bool {
+    let name = name.trim_start_matches('/');
+    name.strip_prefix("xl/pivotCache/pivotCacheDefinition").is_some_and(|rest| !rest.contains('/') && rest.ends_with(".xml"))
+}
+
+/// 起始标签里属性值的字节区间（值本身，不含引号）。
+fn attr_value_span(tag: &str, key: &str) -> Option<(usize, usize)> {
+    let bytes = tag.as_bytes();
+    let mut from = 0usize;
+    while let Some(p) = tag[from..].find(key).map(|p| p + from) {
+        if p > 0 && bytes[p - 1].is_ascii_whitespace() {
+            let after = &tag[p + key.len()..];
+            if let Some(v) = after.strip_prefix('=') {
+                let eq_end = p + key.len() + 1;
+                let q_len = v.len() - v.trim_start().len();
+                let v2 = &v[q_len..];
+                if let Some(q) = v2.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                    let vstart = eq_end + q_len + q.len_utf8();
+                    if let Some(rel) = v2[q.len_utf8()..].find(q) {
+                        return Some((vstart, vstart + rel));
+                    }
+                }
+            }
+        }
+        from = p + key.len().max(1);
+    }
+    None
+}
+
+/// 给根标签 `<pivotCacheDefinition …>` 打 `refreshOnLoad="1"`：已有该属性就改写其值，没有就在标签末尾补上。
+/// 只动第一个匹配的根标签（跳过 XML 声明/注释/DOCTYPE），其它内容原样保留；认不出根标签时原样返回。
+fn patch_refresh_on_load(xml: &str) -> String {
+    let mut pos = 0usize;
+    loop {
+        let Some(lt) = xml[pos..].find('<') else { return xml.to_string() };
+        let start = pos + lt;
+        if xml[start..].starts_with("<!--") {
+            match xml[start + 4..].find("-->") { Some(e) => { pos = start + 4 + e + 3; continue; } None => return xml.to_string() }
+        }
+        if xml[start..].starts_with("<?") {
+            match xml[start + 2..].find("?>") { Some(e) => { pos = start + 2 + e + 2; continue; } None => return xml.to_string() }
+        }
+        if xml[start..].starts_with("<!") {
+            match xml[start..].find('>') { Some(e) => { pos = start + e + 1; continue; } None => return xml.to_string() }
+        }
+        let Some(gt) = tag_end(&xml.as_bytes()[start..]) else { return xml.to_string() };
+        let end = start + gt + 1;
+        let head = &xml[start + 1..end];
+        let local = head.split(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/').next().unwrap_or("");
+        let local = local.rsplit(':').next().unwrap_or(local);
+        if local == "pivotCacheDefinition" {
+            let tag_str = &xml[start..end];
+            let new_tag = if let Some((vs, ve)) = attr_value_span(tag_str, "refreshOnLoad") {
+                format!("{}{}{}", &tag_str[..vs], "1", &tag_str[ve..])
+            } else if let Some(body) = tag_str.strip_suffix("/>") {
+                let trimmed = body.trim_end();
+                let ws = &body[trimmed.len()..];
+                format!("{trimmed} refreshOnLoad=\"1\"{ws}/>")
+            } else if let Some(body) = tag_str.strip_suffix('>') {
+                format!("{body} refreshOnLoad=\"1\">")
+            } else {
+                return xml.to_string();
+            };
+            return format!("{}{}{}", &xml[..start], new_tag, &xml[end..]);
+        }
+        return xml.to_string();
+    }
 }
 
 fn col_index(a1: &str) -> Option<u32> {
@@ -342,8 +419,9 @@ fn load_book_into(path: &str, temp_dir: &Path) -> Result<SparseBook, String> {
         files.insert(name.clone(), out);
         members.insert(name.clone(), member.clone());
     }
-    eprintln!("[sparse] open {} sheets in {}ms", sheets.len(), t.elapsed().as_millis());
-    Ok(SparseBook { sheets, files, members, offsets, shared, temp_dir: temp_dir.to_path_buf() })
+    let pivots = zip.file_names().filter_map(|n| n.ok()).filter(|n| is_pivot_table_part(n)).count() as u32;
+    eprintln!("[sparse] open {} sheets ({} pivots) in {}ms", sheets.len(), pivots, t.elapsed().as_millis());
+    Ok(SparseBook { pivots, sheets, files, members, offsets, shared, temp_dir: temp_dir.to_path_buf() })
 }
 
 /// 清掉异常退出留下的解压目录。只动 `dir` 下名为 sheetpi-sparse-<pid>-… 的目录，
@@ -465,15 +543,19 @@ fn parse_row_segment(seg: &[u8], shared: &[String], want_cols: std::ops::RangeIn
     (row_no, out)
 }
 
+pub fn sparse_open_info(path: &str, cache: &SparseCache) -> Result<SparseOpen, String> {
+    let t = Instant::now();
+    let mut guard = cache.0.lock().map_err(|_| "稀疏缓存锁失败")?;
+    if !guard.contains_key(path) {
+        guard.insert(path.to_string(), load_book(path)?);
+    }
+    let b = guard.get(path).ok_or("稀疏缓存缺失")?;
+    Ok(SparseOpen { path: path.to_string(), pivots: b.pivots, sheets: b.sheets.clone(), elapsed_ms: t.elapsed().as_millis() })
+}
+
 #[tauri::command]
 pub fn sparse_open(path: String, state: State<'_, SparseCache>) -> Result<SparseOpen, String> {
-    let t = Instant::now();
-    let mut guard = state.0.lock().map_err(|_| "稀疏缓存锁失败")?;
-    if !guard.contains_key(&path) {
-        guard.insert(path.clone(), load_book(&path)?);
-    }
-    let b = guard.get(&path).ok_or("稀疏缓存缺失")?;
-    Ok(SparseOpen { path, sheets: b.sheets.clone(), elapsed_ms: t.elapsed().as_millis() })
+    sparse_open_info(&path, &state)
 }
 
 #[tauri::command]
@@ -885,6 +967,7 @@ fn save_patched(path: &str, sheet: &str, edits: Vec<SparseEdit>, output: &str, b
     }
     // 有些工具按 dimension 判断已用范围：把原有范围和新写入的单元格取外框写回去
     let written: Vec<SparseEdit> = by_row.values().flatten().cloned().collect();
+    let has_edits = !by_row.is_empty();
     update_dimension(&patch_file, &written, || used_range(&source, &offs, &b.shared))?;
     // 生成新 zip：目标 worksheet 替换，其他条目原样复制
     let tmp = format!("{}.sheetpi.tmp", output);
@@ -900,6 +983,11 @@ fn save_patched(path: &str, sheet: &str, edits: Vec<SparseEdit>, output: &str, b
             if name == member {
                 let mut f = File::open(&patch_file).map_err(|e| e.to_string())?;
                 std::io::copy(&mut f, &mut zout).map_err(|e| e.to_string())?;
+            } else if has_edits && is_pivot_cache_definition_part(&name) {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).map_err(|e| e.to_string())?;
+                let patched = patch_refresh_on_load(&xml);
+                zout.write_all(patched.as_bytes()).map_err(|e| e.to_string())?;
             } else {
                 std::io::copy(&mut entry, &mut zout).map_err(|e| e.to_string())?;
             }
@@ -1544,5 +1632,141 @@ mod tests {
         let d = xml.find("<dimension").unwrap();
         assert!(d < xml.find("<sheetData").unwrap(), "dimension 要在 sheetData 之前：{xml}");
         assert_eq!(calamine_size(&out), (2, 1));
+    }
+
+    /// 往已经写好的 xlsx 里追加条目（模拟透视部件）。
+    fn add_parts(xlsx: &str, parts: &[(&str, &str)]) -> String {
+        let tmp = format!("{xlsx}.parts.tmp");
+        let mut zin = ZipArchive::new(File::open(xlsx).unwrap()).unwrap();
+        let mut zout = ZipWriter::new(File::create(&tmp).unwrap());
+        let opts = SimpleFileOptions::default();
+        for i in 0..zin.len() {
+            let mut e = zin.by_index(i).unwrap();
+            let name = e.name().unwrap().to_string();
+            zout.start_file(name, opts).unwrap();
+            std::io::copy(&mut e, &mut zout).unwrap();
+        }
+        for (name, body) in parts {
+            zout.start_file(*name, opts).unwrap();
+            zout.write_all(body.as_bytes()).unwrap();
+        }
+        zout.finish().unwrap();
+        fs::rename(&tmp, xlsx).unwrap();
+        xlsx.to_string()
+    }
+
+    fn zip_part(xlsx: &str, name: &str) -> Option<String> {
+        let mut z = ZipArchive::new(File::open(xlsx).unwrap()).unwrap();
+        let mut s = String::new();
+        z.by_name(name).ok()?.read_to_string(&mut s).ok()?;
+        Some(s)
+    }
+
+    fn zip_part_bytes(xlsx: &str, name: &str) -> Vec<u8> {
+        let mut z = ZipArchive::new(File::open(xlsx).unwrap()).unwrap();
+        let mut buf = Vec::new();
+        z.by_name(name).unwrap().read_to_end(&mut buf).unwrap();
+        buf
+    }
+
+    #[test]
+    fn patch_refresh_on_load_adds_or_replaces_only_on_root() {
+        let no_attr = r#"<?xml version="1.0" encoding="UTF-8"?><!-- c --><pivotCacheDefinition xmlns="x" saveData="0"><cacheSource refreshOnLoad="0"/></pivotCacheDefinition>"#;
+        let out = patch_refresh_on_load(no_attr);
+        assert!(out.starts_with(r#"<?xml version="1.0" encoding="UTF-8"?><!-- c --><pivotCacheDefinition xmlns="x" saveData="0" refreshOnLoad="1">"#), "{out}");
+        assert!(out.contains(r#"<cacheSource refreshOnLoad="0"/>"#), "只动根标签：{out}");
+        let has_attr = r#"<pivotCacheDefinition refreshOnLoad="0" saveData="0"/>"#;
+        assert_eq!(patch_refresh_on_load(has_attr), r#"<pivotCacheDefinition refreshOnLoad="1" saveData="0"/>"#);
+        let single = r#"<pivotCacheDefinition saveData='0' refreshOnLoad='0'/>"#;
+        assert_eq!(patch_refresh_on_load(single), r#"<pivotCacheDefinition saveData='0' refreshOnLoad='1'/>"#);
+        assert_eq!(patch_refresh_on_load("<other/>"), "<other/>");
+    }
+
+    #[test]
+    fn sparse_pivot_parts_survive_save_and_cache_gets_refresh_on_load() {
+        let dir = TestDir::new("pivot-save");
+        let root = dir.join("root");
+        let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#;
+        let src = build_xlsx(&dir, sheet, &[]);
+        let tpl = |name: &str| format!(r#"<pivotTableDefinition name="{name}" cacheId="1"/>"#);
+        add_parts(&src, &[
+            ("xl/pivotCache/pivotCacheDefinition1.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0"><cacheSource type="worksheet"><worksheetSource ref="A1:B2" sheet="Sheet1"/></cacheSource></pivotCacheDefinition>"#),
+            ("xl/pivotTables/pivotTable1.xml", &tpl("T1")),
+            ("xl/pivotTables/pivotTable2.xml", &tpl("T2")),
+        ]);
+        let cache = SparseCache::default();
+        let info = sparse_open_info(&src, &cache).expect("sparse_open_info");
+        assert_eq!(info.pivots, 2, "sparse_open 返回透视数（只数 xl/pivotTables/*.xml）");
+        let b = load_book_in(&src, &root).expect("load");
+        assert_eq!(b.pivots, 2, "只数 xl/pivotTables/*.xml");
+        let out = dir.join("saved.xlsx").to_string_lossy().to_string();
+        save_patched(&src, "Sheet1", vec![edit(2, 1, "x")], &out, &b).expect("save");
+        drop(b);
+        assert!(zip_part(&out, "xl/pivotTables/pivotTable1.xml").is_some(), "透视表部件保留");
+        assert!(zip_part(&out, "xl/pivotTables/pivotTable2.xml").is_some(), "两张透视表都保留");
+        let def = zip_part(&out, "xl/pivotCache/pivotCacheDefinition1.xml").expect("缓存定义保留");
+        assert!(def.contains(r#"saveData="0" refreshOnLoad="1">"#), "根标签补 refreshOnLoad=1：{def}");
+        assert_eq!(def.matches("refreshOnLoad").count(), 1);
+        assert_eq!(sheet_xml(&out).contains(">x<"), true, "工作表改动照常写入");
+        assert_eq!(calamine_cells(&out)[&(1, 1)], "x");
+    }
+
+    #[test]
+    fn sparse_pivot_refresh_on_load_replaces_existing_and_skips_without_edits() {
+        let dir = TestDir::new("pivot-replace");
+        let root = dir.join("root");
+        let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#;
+        let src = build_xlsx(&dir, sheet, &[]);
+        add_parts(&src, &[
+            ("xl/pivotCache/pivotCacheDefinition1.xml", r#"<pivotCacheDefinition refreshOnLoad="0" saveData="0"><cacheSource type="worksheet"><worksheetSource ref="A1:B2" sheet="Sheet1"/></cacheSource></pivotCacheDefinition>"#),
+            ("xl/pivotTables/pivotTable1.xml", r#"<pivotTableDefinition name="T1" cacheId="1"/>"#),
+        ]);
+        let b = load_book_in(&src, &root).expect("load");
+        assert_eq!(b.pivots, 1);
+        let out0 = dir.join("no-edit.xlsx").to_string_lossy().to_string();
+        save_patched(&src, "Sheet1", vec![], &out0, &b).expect("save");
+        let def0 = zip_part(&out0, "xl/pivotCache/pivotCacheDefinition1.xml").unwrap();
+        assert!(def0.contains(r#"refreshOnLoad="0""#), "无编辑不补丁：{def0}");
+        assert!(!def0.contains(r#"refreshOnLoad="1""#), "无编辑不补丁：{def0}");
+        let out1 = dir.join("edited.xlsx").to_string_lossy().to_string();
+        save_patched(&src, "Sheet1", vec![edit(2, 0, "y")], &out1, &b).expect("save");
+        drop(b);
+        let def1 = zip_part(&out1, "xl/pivotCache/pivotCacheDefinition1.xml").unwrap();
+        assert!(def1.contains(r#"refreshOnLoad="1""#), "已有属性改写为 1：{def1}");
+        assert!(!def1.contains(r#"refreshOnLoad="0""#), "{def1}");
+        assert!(def1.contains(r#"saveData="0""#), "{def1}");
+    }
+
+    #[test]
+    fn sparse_save_without_pivots_is_byte_identical_to_plain_copy() {
+        let dir = TestDir::new("pivot-byte");
+        let root = dir.join("root");
+        let sheet = r#"<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>"#;
+        let src = build_xlsx(&dir, sheet, &[]);
+        let out = dir.join("saved.xlsx").to_string_lossy().to_string();
+        let b = load_book_in(&src, &root).expect("load");
+        assert_eq!(b.pivots, 0);
+        save_patched(&src, "Sheet1", vec![edit(2, 1, "x")], &out, &b).expect("save");
+        drop(b);
+        // 旧行为：目标 worksheet 换成补丁后的内容，其余条目流式原样复制。按同样的顺序/选项重组一份，逐字节比对。
+        let patched_sheet = zip_part_bytes(&out, "xl/worksheets/sheet1.xml");
+        let legacy = dir.join("legacy.xlsx");
+        {
+            let mut zin = ZipArchive::new(File::open(&src).unwrap()).unwrap();
+            let mut zout = ZipWriter::new(File::create(&legacy).unwrap());
+            let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            for i in 0..zin.len() {
+                let mut e = zin.by_index(i).unwrap();
+                let name = e.name().unwrap().to_string();
+                zout.start_file(name.clone(), opts).unwrap();
+                if name == "xl/worksheets/sheet1.xml" {
+                    zout.write_all(&patched_sheet).unwrap();
+                } else {
+                    std::io::copy(&mut e, &mut zout).unwrap();
+                }
+            }
+            zout.finish().unwrap();
+        }
+        assert_eq!(fs::read(&out).unwrap(), fs::read(&legacy).unwrap(), "无透视文件输出应与改动前逐字节相同");
     }
 }
