@@ -86,6 +86,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），333 项。自带静音，可以直接跑
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
+pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报，现状链路 F4 复现多缓存缺陷）
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
 pnpm tsx scripts/test-regress-assistant.ts     # 智能助手：权限、任务风险、语音确认词、页面沙箱、能力手册
