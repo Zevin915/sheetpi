@@ -1761,7 +1761,7 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 - `move-region` 默认 write；`by=cells` 落点（减去和 source 重叠的部分）有内容时默认拒绝并列出会被覆盖的格子（`bo.moveCollision`），模型带 `overwrite: true` 重来才执行，此时 `taskRisk` 升 danger，确认卡附注 `sb.moveOverwriteNote`（仅确有覆盖时，最多列 5 个格子）。
 - `shift-range` 的 insert 是 write；delete 是 danger，确认卡附注 `sb.shiftDiscardNote`（仅 delete 且确有丢弃）。
 - `copy-range` / `autofill-range` 都是 write，不弹确认；`copy-range` 覆盖目标的情况在回执里披露 `overwrittenCells`。
-- 全部五条执行过（`changed !== false`）都返回 `undoable: true`（一条引擎命令 = 一步撤销）；算到 `changed: false` 时不发命令、不进撤销栈、不置脏、不弹确认卡，回执 `{ sheet, range, …, changed: false, note }`（`bo.samePositionNote` / `bo.noFormulasNote` / `bo.nothingToClear` / `bo.nothingToShiftNote`）。
+- 全部五条执行过（`changed !== false`）都返回 `undoable: true`（一条引擎命令 = 一步撤销）；算到 `changed: false` 时不发命令、不进撤销栈、不置脏，回执 `{ sheet, range, …, changed: false, note }`（`bo.samePositionNote` / `bo.noFormulasNote` / `bo.nothingToClear` / `bo.nothingToShiftNote`）。注意「不弹确认卡」只对 write 指令成立：danger 指令的确认卡按 `taskRisk` 只看参数、不看内容，空区域上的 `clear-range`、无可丢内容的 `shift-range delete` 在自主档下照常弹卡（卡上仍写「执行后可撤销」），点执行后才得到 `changed: false`（2026-12-15 独立验证 Y4a 实测，原「不弹确认卡」的说法按实际行为订正）。
 - `merge` 确认卡附注仍走 `mergeDiscardNote`；`AgentSidebar` 统一走 `taskConfirmNote(task, params)`。
 
 ### 44.3 回执字段
@@ -1808,6 +1808,6 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 - 过滤筛选隐藏行：copy / clear / autofill 一律拒绝（`bo.hiddenRows`，引擎会跳过它们）；move / shift 整块搬运不限制，隐藏行照样一起动；手动隐藏的行/列按普通格子处理。
 - 合并规则：被区域边界切开的合并一律拒绝；clear content 保留合并、formats/all 拆合并；move/copy 把源里的合并带走；shift insert 只允许整块在带内的合并、delete 遇合并一律拒绝；autofill 拒绝目标外侧有合并。
 - `shift-range` 的四条命令只认活动表：`withActiveSheet` 先 `activate()`（即使目标已是活动表也调用——快照里的 `mergeData` 要先 activate 才注册进 RefRangeService），执行后立刻切回；copy/move 执行完同样切回原活动表，撤销跨表操作时引擎会留在被改的表（同 Excel）。
-- `insert-range-move-down/right` 会按 range 的行高/列宽实际增加表的 `maxRows`/`maxCols`（与已用区域是否够到表底无关）；回执 `rowsAdded` / `colsAdded` 按执行前后实际差回填，有差就报。
+- `insert-range-move-down/right` 不一定长表：往下插要看 range 同列**下方**有没有内容、往右插看该行**右边**有没有内容，有才按 range 的行高/列宽实际增加表的 `maxRows`/`maxCols`（离表底多远都一样），而且是**累计**的——同一列连续插两次，表就长两次；回执 `rowsAdded` / `colsAdded` 按执行前后实际差回填，有差就报（2026-12-15 独立验证 X4 实测，订正「与已用区域是否够到表底无关」的旧说法）。
 - 单数字种子 `series` 照抄单值（5,5,5,5），不是按步长 1；`autofill` 目标形状不对时引擎不校验（乱填/清源尾/双向乱序列/斜向抛 TypeError），任务层先做形状校验。
 - `move-region` 落点（减去与 source 重叠部分）有内容时默认拒绝（`bo.moveCollision`），`overwrite: true` 才执行并升 danger；跨表 copy/move 一步撤销两张表一起还原。
