@@ -2064,7 +2064,8 @@ class TestClearRange:
         assert out["rejected"]["stBefore"] == out["rejected"]["stAfter"] == {"undos": 0, "redos": 1}
         assert out["all"]["res"] == {"ok": {
             "sheet": "明细", "range": "B6:D6", "what": "all",
-            "clearedCells": 1, "mergesRemoved": 1, "undoable": True,
+            # Y4(b) 起 all 的 clearedCells 把完整在内的合并格算进去（B6 有内容，C6/D6 只有合并覆盖，去重后 3）
+            "clearedCells": 3, "mergesRemoved": 1, "undoable": True,
         }}
         assert out["all"]["merges"] == []
         assert (out["all"]["b6"] or {}).get("v") is None
@@ -2124,7 +2125,8 @@ class TestClearRange:
         # 从没渲染过的旧表：按 sheet id 直接清，活动表不变
         assert out["afterOld"]["res"] == {"ok": {
             "sheet": "旧表", "range": "A1:C2", "what": "all",
-            "clearedCells": 3, "mergesRemoved": 1, "undoable": True,
+            # Y4(b) 起 all 的 clearedCells 把完整在内的合并格算进去（A1:B1 合并里多算 1 个无样式格）
+            "clearedCells": 4, "mergesRemoved": 1, "undoable": True,
         }}
         assert out["afterOld"]["old"] == [
             ["∅", "∅", "∅"],
