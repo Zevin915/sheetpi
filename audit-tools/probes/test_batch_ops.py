@@ -3018,7 +3018,7 @@ class TestShiftRange:
         assert out["res"] == {"ok": {
             "sheet": "明细", "range": "B2:B3", "op": "delete", "direction": "up",
             "discardedTotal": 2, "discarded": ["B2=b1", "B3=b2"], "shiftedCells": 2,
-            "refErrors": 1, "undoable": True,
+            "refErrors": 1, "refErrorCells": ["明细!D2"], "undoable": True,
         }}
         assert out["after"]["d2"] == "=#REF!*10"
         assert out["after"]["grid"][2][1] == "=B2*10"
@@ -3440,3 +3440,76 @@ class TestGroupsFollowMove:
         assert out["afterMove"]["row1"] == ['"b"', '"c"', '"d"', '"e"', '"a"', '"f"']
         assert out["afterMove"]["vis"] == "111111"   # 没折叠过就没有隐藏标记
         assert out["collapsed"]["vis"] == "100011"   # 修前是 110001（藏 d e a）
+
+
+# ===========================================================================
+# TestShiftRefErrors（Y2，docs/verify-20261215-batch-ops.md）—
+# shift delete 的 refErrors = 全簿真正新产生的断引用（区分原有 #REF!，跨表也数）
+# ===========================================================================
+
+
+class TestShiftRefErrors:
+    def test_counts_cross_sheet_breaks(self, page):
+        """报告 C1 复现：删 明细!B2:B3，本表 D1 与别表 汇总!A1/B1 共 3 个公式新断，全都要数。"""
+        body = r'''
+        const o = wb.getSheetByName("汇总");
+        const before = { a1: gm(o, "A1"), b1: gm(o, "B1"), d1: gm(sh, "D1") };
+        const r = await run("shift-range", { sheet: "明细", range: "B2:B3", op: "delete" });
+        await sleep(400);
+        const after = { r: r.ok, a1: gm(o, "A1"), b1: gm(o, "B1"), d1: gm(sh, "D1") };
+        api.undo(); await sleep(400);
+        const undo = { a1: gm(o, "A1"), b1: gm(o, "B1"), d1: gm(sh, "D1") };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3", "=B2*10"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ], extra_sheets=[{"name": "汇总", "cells": [["=明细!B2", "=SUM(明细!B2:B3)"]]}])
+        assert out["before"] == {"a1": "=明细!B2", "b1": "=SUM(明细!B2:B3)", "d1": "=B2*10"}
+        # 修前只报 1（只扫本表已用区域）；修后 3 个新断链全报，并列出格子
+        assert out["after"]["r"]["refErrors"] == 3
+        assert sorted(out["after"]["r"]["refErrorCells"]) == ["明细!D1", "汇总!A1", "汇总!B1"]
+        assert out["after"]["a1"] == "=#REF!" and out["after"]["b1"] == "=SUM(#REF!)"
+        # 撤销后公式全部还原
+        assert out["undo"] == out["before"]
+
+    def test_ignores_preexisting_ref_errors(self, page):
+        """报告 E4 复现：表里原有的 =#REF!*2 不算进 refErrors（修前误报 2，修后只报新断的 1）。"""
+        body = r'''
+        const r = await run("shift-range", { range: "B2:B3", op: "delete" });
+        await sleep(400);
+        return { r: r.ok, d1: gm(sh, "D1"), e1: gm(sh, "E1") };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3", "=B2*10", "=#REF!*2"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+        ])
+        assert out["r"]["refErrors"] == 1
+        assert out["r"]["refErrorCells"] == ["明细!D1"]
+        assert out["e1"] == "=#REF!*2"  # 原有的 #REF! 原样保留，不计入
+
+    def test_moved_preexisting_break_not_recounted(self, page):
+        """断链公式随格子被挤上去（挪位不算新断）：被删带下方原有的 #REF! 上移后不重复计数。"""
+        body = r'''
+        // B2:B5 全是原有 #REF!；删除 B2 后 B3:B5 上移，3 个原有断链挪位，不应报成新断
+        const r = await run("shift-range", { range: "B2", op: "delete" });
+        await sleep(400);
+        return { r, colB: fml(sh, 0, 1, 6, 1).map(x => x[0]) };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "=#REF!*1"],
+            ["a2", "=#REF!*2"],
+            ["a3", "=#REF!*3"],
+            ["a4", "=#REF!*4"],
+            ["a5", "=#REF!*5"],
+            ["a6", "tail"],
+        ])
+        assert out["r"]["ok"]["op"] == "delete" and out["r"]["ok"]["undoable"] is True
+        assert out["r"]["ok"]["op"] == "delete" and out["r"]["ok"]["undoable"] is True
+        assert "refErrors" not in out["r"]["ok"]  # 原有断链只是挪位，不算新断
+        # B2 被删（=REF!*1 随格子删除消失），B3:B5 上移、tail 上移——都是挪位不是新断
+        assert out["colB"] == ["=#REF!*1", "=#REF!*3", "=#REF!*4", "=#REF!*5", '"tail"', "∅"]

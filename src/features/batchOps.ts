@@ -542,6 +542,51 @@ function countRefErrors(sheet: any, rect: Rect): number {
   return n;
 }
 
+/**
+ * Y2（验证报告 docs/verify-20261215-batch-ops.md）：shift delete 的 refErrors 口径。
+ * 全簿扫各表已用区域里含 #REF! 的公式，按「表名 + 公式文本」聚合出格子列表。
+ * 用公式文本做身份：操作只是把原有断链公式挪位时，前后文本集合对得上，不会误报成新断链。
+ */
+function workbookRefErrors(api: any): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const wb = api?.getActiveWorkbook?.();
+    const sheets: any[] = wb?.getSheets?.() ?? [];
+    for (const sheet of sheets) {
+      const used = usedRect(sheet);
+      if (!used) continue;
+      const h = used.r2 - used.r1 + 1, w = used.c2 - used.c1 + 1;
+      if (h <= 0 || w <= 0) continue;
+      let matrix: any[][] = [];
+      try { matrix = sheet.getRange(used.r1, used.c1, h, w).getCellDatas?.() ?? []; } catch { continue; }
+      const name = String(sheet?.getSheetName?.() ?? "");
+      for (let i = 0; i < h; i++) {
+        for (let j = 0; j < w; j++) {
+          const cell = matrix?.[i]?.[j];
+          if (cell && cell.f !== null && cell.f !== undefined && String(cell.f).includes("#REF!")) {
+            const key = `${name}!${colLetter(used.c1 + j)}${used.r1 + i + 1}`;
+            const k = `${name}\u0000${String(cell.f)}`;
+            const arr = out.get(k);
+            if (arr) arr.push(key); else out.set(k, [key]);
+          }
+        }
+      }
+    }
+  } catch { /* 扫不出来就当没有（与 countRefErrors 的兜底口径一致） */ }
+  return out;
+}
+
+/** 前后做差：真正新产生的断引用（同文本格子数变多的才是新的）。 */
+function diffRefErrors(before: Map<string, string[]>, after: Map<string, string[]>): { total: number; cells: string[] } {
+  let total = 0;
+  const cells: string[] = [];
+  for (const [k, arr] of after) {
+    const b = before.get(k)?.length ?? 0;
+    if (arr.length > b) { total += arr.length - b; cells.push(...arr); }
+  }
+  return { total, cells };
+}
+
 async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
   const api = env.api;
   const whatRaw = args?.what;
@@ -1012,6 +1057,8 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
   const cmd = op === "insert"
     ? (direction === "down" ? "sheet.command.insert-range-move-down" : "sheet.command.insert-range-move-right")
     : (direction === "up" ? "sheet.command.delete-range-move-up" : "sheet.command.delete-range-move-left");
+  // Y2：delete 前把全簿 #REF! 公式记下来，执行后做差——只报真正新产生的断引用（原有 #REF! 挪位/被删不算，跨表也数）
+  const refErrorsBefore = op === "delete" ? workbookRefErrors(api) : null;
   let res: any;
   try {
     res = await withActiveSheet(wb, sheet, () => api.executeCommand(cmd, {
@@ -1040,9 +1087,7 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
       undoable: true,
     };
   }
-  let refErrors = 0;
-  const afterUsed = usedRect(sheet);
-  if (afterUsed) refErrors = countRefErrors(sheet, afterUsed);
+  const refErrorDiff = refErrorsBefore ? diffRefErrors(refErrorsBefore, workbookRefErrors(api)) : { total: 0, cells: [] };
   return {
     sheet: sheetName,
     range: rangeA1,
@@ -1051,7 +1096,7 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
     discardedTotal,
     discarded: cellList(discardedCells, 20).shown,
     shiftedCells,
-    ...(refErrors > 0 ? { refErrors } : {}),
+    ...(refErrorDiff.total > 0 ? { refErrors: refErrorDiff.total, refErrorCells: cellList(refErrorDiff.cells, 20).shown } : {}),
     undoable: true,
   };
 }

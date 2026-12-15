@@ -1773,7 +1773,7 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 | `clear-range` | `what`、`clearedCells`（实际清掉的格数：content 数有内容、formats 数有格式、all 数并集）、`mergesRemoved`（>0 才报） |
 | `copy-range` | `source`、`what`、`cells`、`formulasReplaced`（values）、`overwrittenCells`（非同位置）、`colWidths`（colWidths）、`mergesSet`（all/formats，>0）、`sourceSheet`（跨表）、`refErrors`（formulas/all，>0） |
 | `move-region` | `source`、`by`、`movedCells`、`overwrittenTotal` + `overwritten`（overwrite 且确有覆盖）、`mergesMoved`（by=cells，>0）、`hiddenRows`（>0）、`sourceSheet`（跨表） |
-| `shift-range` | `range`、`op`、`direction`、`shiftedCells`、`discardedTotal` + `discarded`（delete）、`rowsAdded` / `colsAdded`（insert，按执行前后实际表高/宽差，>0 才报）、`mergesMoved`（insert，>0）、`refErrors`（delete，>0） |
+| `shift-range` | `range`、`op`、`direction`、`shiftedCells`、`discardedTotal` + `discarded`（delete）、`rowsAdded` / `colsAdded`（insert，按执行前后实际表高/宽差，>0 才报）、`mergesMoved`（insert，>0）、`refErrors` + `refErrorCells`（delete，>0：本次真正新产生的断引用——delete 前后各扫一遍全簿的 `#REF!` 公式按「表 + 公式文本」做差，原有 `#REF!` 挪位 / 随格子被删都不算，跨表断链计入；格子列表 ≤20，总数看 `refErrors`） |
 | `autofill-range` | `source`、`applyType`、`filledCells`（target 减去 source 的部分里填完有内容的格数，formats 数有样式的格）、`overwrittenCells`（>0 且非 formats）、`mergesSet`（>0） |
 
 ### 44.4 和 rows-cols / write-range / formula-write 的分工
