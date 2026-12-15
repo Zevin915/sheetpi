@@ -78,7 +78,7 @@ function testNoWindowConfirm() {
   assert(/app\.confirm\.overwriteFile[\s\S]{0,40}\{ danger: true \}\)\)\)\s*\{\s*$/.test(app) || /!\(await appConfirm\(trf\("app\.confirm\.overwriteFile"/.test(app), "App.tsx 覆盖外部修改文件走 await appConfirm（⑨ 实证的数据丢失点）");
   assert(/canSparse && \(await appConfirm\(msg\)\)/.test(app), "App.tsx 稀疏打开确认走 await appConfirm（handleLargeOpen 已 async）");
   assert(/await handleLargeOpen\(r\)/.test(app), "handleLargeOpen 的调用点已 await（onOpen/openFromSystem/onRecent）");
-  assert(/!\(await confirmPivotLoss\(doc, silent, preservePivot\)\)/.test(app) && /!\(await confirmPivotLoss\(doc, false, preservePivot\)\)/.test(app), "透视丢失确认两处调用点已 await（保存/最近打开）");
+  assert(/!\(await confirmPivotLoss\(doc, silent, preservePivot, decision\.dropReasons\)\)/.test(app) && /!\(await confirmPivotLoss\(doc, false, preservePivot, decision\.dropReasons\)\)/.test(app), "透视丢失确认两处调用点已 await（保存/最近打开）");
   assert(/!\(await appConfirm\(trf\("app\.confirm\.mergeDrops"/.test(app), "合并丢弃确认走 await appConfirm（toggleMerge 已 async）");
   assert(/onDelete=\{async \(id\) => \{[\s\S]{0,120}await appConfirm\(tr\("app\.confirm\.deleteChart"/.test(app), "删图表确认走 await appConfirm");
   assert(/!\(await appConfirm\(tr\("sb\.clearConvConfirm"\)/.test(src("../src/AgentSidebar.tsx")), "AgentSidebar 清空对话确认走 await appConfirm");

@@ -86,6 +86,7 @@ import { FieldMenu, type FieldMenuCtx } from "./popovers/FieldMenu";
 import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/SheetsManagerPopover";
 import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
+import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -349,7 +350,7 @@ export default function App() {
     headers?: (string | null)[];
     wheelRow?: number; wheelCol?: number; wheelMoved?: boolean;
   }>>({});
-  const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[] } | null>(null);
+  const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[]; extras?: string[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number; sparse?: boolean } | null>(null);
   const [dataQuery, setDataQuery] = useState<null | {
     headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]>;
@@ -1356,7 +1357,7 @@ export default function App() {
     }
     const piv = doc.snapshot?.__pivots;
     const pcount = Number(doc.pivotCount ?? piv?.count ?? 0);
-    setPivotNotice(pcount ? { name: doc.name, count: pcount, sheets: doc.pivotSheets ?? piv?.sheets ?? [] } : null);
+    setPivotNotice(pcount ? { name: doc.name, count: pcount, sheets: doc.pivotSheets ?? piv?.sheets ?? [], extras: Array.isArray(piv?.extras) ? piv.extras : [] } : null);
     if (pcount) {
       window.setTimeout(() => showToast(trf("app.toast.pivotsDetected", { n: pcount })), 1100);
     }
@@ -1563,6 +1564,7 @@ export default function App() {
         styles: {},
         __stats: { cells: first.rows * first.cols, rows: first.rows, cols: first.cols },
         __sparse: { path: r.ref.path, sheet: first.name, rows: first.rows, cols: first.cols },
+        ...(Number(info.pivots ?? 0) > 0 ? { __pivots: { count: Number(info.pivots), sheets: [] } } : {}),
       };
       await addDoc(snap, r.name, r.ref);
       showToast(trf("app.toast.openedSparse", { rows: first.rows.toLocaleString(), cols: first.cols }));
@@ -1706,11 +1708,41 @@ export default function App() {
   };
 
   const pivotCountOf = (doc: Doc) => Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
-  const confirmPivotLoss = async (doc: Doc, silent = false, preserve = false): Promise<boolean> => {
+  const confirmPivotLoss = async (doc: Doc, silent = false, preserve = false, dropReasons: string[] = []): Promise<boolean> => {
     const count = pivotCountOf(doc);
-    if (!count || preserve) return true;
+    if (!count) return true;
+    if (preserve && !dropReasons.length) return true;
     if (silent) return false;
-    return appConfirm(trf("app.confirm.pivotSave", { n: count }), { danger: true });
+    const drops = dropReasons.map((r) => `· ${r}`).join("\n");
+    return appConfirm(trf("app.confirm.pivotSave", { n: count, drops }), { danger: true });
+  };
+  /** 保存成功后的透视状态收尾（规划 §4.2.1）：自检失败整包清零并报错；否则按计划收缩并写入粘性 raw */
+  const applyPivotSaveResult = (key: string, doc: Doc, decision: PreservationDecision, snapWithoutPivot: any, snapForSave: any, extra: Partial<Doc>) => {
+    const report = consumePivotSaveReport();
+    if (report?.selfCheckFailed?.length) {
+      patchDoc(key, { ...extra, snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+      showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
+      return { cleared: true, kept: false, selfCheckFailed: true };
+    }
+    if (!decision.preserve || decision.keptCount === 0) {
+      patchDoc(key, { ...extra, snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+      return { cleared: true, kept: false, selfCheckFailed: false };
+    }
+    const newRaw = decision.plan ? patchPivotRaw(doc.pivotRaw, decision.plan) : doc.pivotRaw;
+    const { __pivotRaw: _oldRaw, __pivotEdited: _editedFlag, ...snapBase } = snapForSave;
+    const snapPatched = { ...snapBase, __pivotRaw: newRaw };
+    patchDoc(key, { ...extra, snapshot: snapPatched, pivotCount: decision.keptCount, pivotSheets: decision.keptSheets, pivotRaw: newRaw });
+    return { cleared: false, kept: true, selfCheckFailed: false };
+  };
+  /** 保存成功后刷新提示条：有保留项时按保留集合更新，全剔除时收起 */
+  const refreshPivotNoticeAfterSave = (name: string, doc: Doc, out: { cleared: boolean; kept: boolean }, decision: PreservationDecision) => {
+    if (out.cleared) setPivotNotice(null);
+    else if (out.kept) setPivotNotice((prev) => ({
+      name,
+      count: decision.keptCount,
+      sheets: decision.keptSheets,
+      extras: prev?.extras ?? (Array.isArray(doc.snapshot?.__pivots?.extras) ? doc.snapshot.__pivots.extras : []),
+    }));
   };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
     logEvent({ type: "file.open", actor: "user", action: tr("app.tip.openWorkbook"), doc: fileName, detail: ref?.path ? "path" : ref ? "handle" : "memory" });
@@ -1788,13 +1820,17 @@ export default function App() {
         }
         return;
       }
-      const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
-      if (!(await confirmPivotLoss(doc, silent, preservePivot))) {
+      const edited = !!doc.dirty;
+      const decision = decidePivotPreservation(doc, snap, edited);
+      const preservePivot = decision.preserve;
+      if (!(await confirmPivotLoss(doc, silent, preservePivot, decision.dropReasons))) {
         if (!silent) setStatus("k:app.status.unsaved");
         return;
       }
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
-      const snapForSave = preservePivot ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw } : snapWithoutPivot;
+      const snapForSave = preservePivot
+        ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw, __pivotEdited: edited }
+        : snapWithoutPivot;
       const ref = doc.ref;
       // CSV 只能承载一张表；多表时静默自动保存会每 15s 报错，直接跳过
       if (ref && isCsvRef(ref) && snapshotSheetCount(snap) > 1) {
@@ -1811,41 +1847,37 @@ export default function App() {
         }
         // 写盘期间又有新编辑：不能标成已保存，也不清崩溃备份；静默自动保存稍后再写一次
         const newEdits = editSeqRef.current !== seq0;
-        patchDoc(key, preservePivot
-          ? { snapshot: snapForSave, dirty: newEdits }
-          : { snapshot: snap, dirty: newEdits, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+        const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { dirty: newEdits });
         autoSaveFailWarnedRef.current.delete(key);
         void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
+          refreshPivotNoticeAfterSave(doc.name, doc, pv, decision);
           if (newEdits) {
             dirtyRef.current = true; setDirty(true);
             setStatus("k:app.status.unsaved");
             if (silent) window.setTimeout(() => { void doSaveRef.current(true); }, 1500);
           } else {
-            if (!preservePivot) setPivotNotice(null);
             dirtyRef.current = false; setDirty(false);
             clearBackup().catch(() => {});
             setStatus(trf("app.status.savedAt", { time: new Date().toLocaleTimeString(getLang(), { hour12: false }) }));
-            if (!silent) showToast(preservePivot ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
+            if (!silent && !pv.selfCheckFailed) showToast(pv.kept ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
           }
         }
       } else {
         const r = await saveAsNew(snapForSave, doc.name);
         if (r?.kind === "saved") {
           const newEdits = editSeqRef.current !== seq0;
-          patchDoc(key, preservePivot
-            ? { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snapForSave }
-            : { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snap, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+          const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
           autoSaveFailWarnedRef.current.delete(key);
           void indexPagesForSavedFile(key, snap, oldIdentity);
           if (key === activeKeyRef.current) {
             nameRef.current = r.name;
+            refreshPivotNoticeAfterSave(r.name, doc, pv, decision);
             if (newEdits) {
               dirtyRef.current = true; setDirty(true);
               setStatus("k:app.status.unsaved");
               if (silent) window.setTimeout(() => { void doSaveRef.current(true); }, 1500);
             } else {
-              if (!preservePivot) setPivotNotice(null);
               dirtyRef.current = false; setDirty(false);
               setStatus("k:app.toast.savedAs");
               clearBackup().catch(() => {});
@@ -1854,7 +1886,12 @@ export default function App() {
           await addRecent(r.name, r.ref);
           refreshRecents();
         } else if (r?.kind === "downloaded") {
-          if (!silent) showToast(trf("app.toast.downloadedOne", { name: r.name }));
+          const report = consumePivotSaveReport();
+          if (report?.selfCheckFailed?.length) {
+            patchDoc(key, { snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+            if (key === activeKeyRef.current) setPivotNotice(null);
+            showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
+          } else if (!silent) showToast(trf("app.toast.downloadedOne", { name: r.name }));
         }
       }
     } catch (e: any) {
@@ -2165,8 +2202,7 @@ export default function App() {
       const activeDoc = docsRef.current.find((d) => d.key === activeKeyRef.current);
       if (activeDoc?.sparse || isLargeDoc(activeDoc)) return; // 稀疏/大文档不在后台反复 getSnapshot 备份
       const ref = activeDoc?.ref ?? null;
-      const pcount = activeDoc ? Number(activeDoc.pivotCount ?? activeDoc.snapshot?.__pivots?.count ?? 0) : 0;
-      if (autoSaveRef.current && ref && (ref.path || ref.handle) && !pcount) {
+      if (autoSaveRef.current && ref && (ref.path || ref.handle)) {
         doSave(true);
       } else {
         getSnapshot().then((snap) => {
@@ -2795,34 +2831,44 @@ export default function App() {
       const seq0 = editSeqRef.current;
       const snap = await getSnapshot();
       if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return; }
-      const preservePivot = !!doc.pivotRaw && !doc.dirty && pivotCountOf(doc) > 0;
-      if (!(await confirmPivotLoss(doc, false, preservePivot))) return;
+      const edited = !!doc.dirty;
+      const decision = decidePivotPreservation(doc, snap, edited);
+      const preservePivot = decision.preserve;
+      if (!(await confirmPivotLoss(doc, false, preservePivot, decision.dropReasons))) return;
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
-      const snapForSave = preservePivot ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw } : snapWithoutPivot;
+      const snapForSave = preservePivot
+        ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw, __pivotEdited: edited }
+        : snapWithoutPivot;
       const r = await saveAsNew(snapForSave, doc.name);
       if (r?.kind === "saved") {
         const newEdits = editSeqRef.current !== seq0;
-        patchDoc(key, preservePivot
-          ? { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snapForSave }
-          : { name: r.name, ref: r.ref, dirty: newEdits, snapshot: snap, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+        const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
         autoSaveFailWarnedRef.current.delete(key);
         // 文件换成了另一个：页面要跟着走到新文件的身份上，否则以后打开另存为的文件找不到页面
         void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
           nameRef.current = r.name;
+          refreshPivotNoticeAfterSave(r.name, doc, pv, decision);
           if (newEdits) {
             // 另存期间又有新编辑：新文件里没有这些内容，保持未保存
             dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
           } else {
-            if (!preservePivot) setPivotNotice(null);
             dirtyRef.current = false; setDirty(false); setStatus("k:app.toast.savedAs");
             clearBackup().catch(() => {});
+            if (pv.kept && !pv.selfCheckFailed) showToast(tr("app.toast.savedPivotKept"));
           }
         }
         await addRecent(r.name, r.ref); refreshRecents();
       } else if (r?.kind === "downloaded") {
-        setStatus("k:app.toast.downloaded");
-        showToast(trf("app.toast.downloadedOneFind", { name: r.name }));
+        const report = consumePivotSaveReport();
+        if (report?.selfCheckFailed?.length) {
+          patchDoc(key, { snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+          if (key === activeKeyRef.current) setPivotNotice(null);
+          showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
+        } else {
+          setStatus("k:app.toast.downloaded");
+          showToast(trf("app.toast.downloadedOneFind", { name: r.name }));
+        }
       }
     } catch (e: any) {
       showToast(tr("app.err.saveAsFailed") + (e?.message ?? e));
@@ -4012,7 +4058,7 @@ export default function App() {
       )}
       {pivotNotice && (
         <div className="pivot-notice">
-          <span>{trf("app.notice.pivotDetail", { n: pivotNotice.count, sheets: pivotNotice.sheets.length ? trf("app.label.sheetsInParens", { list: pivotNotice.sheets.join(tr("common.listSeparator")) }) : "" })}</span>
+          <span>{trf("app.notice.pivotDetail", { n: pivotNotice.count, sheets: pivotNotice.sheets.length ? trf("app.label.sheetsInParens", { list: pivotNotice.sheets.join(tr("common.listSeparator")) }) : "" })}{(pivotNotice.extras?.length ?? 0) > 0 ? ` ${tr("app.notice.pivotExtras")}` : ""}</span>
           <button onClick={() => setPivotNotice(null)} title={tr("app.tip.closeNotice")}>×</button>
         </div>
       )}
