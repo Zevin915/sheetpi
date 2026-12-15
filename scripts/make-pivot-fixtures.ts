@@ -9,7 +9,8 @@
 // 夹具设计见 docs/plan-20261215-pivot.md §3.2：
 //   F1  行=区域，值=求和(销售额)，紧凑布局
 //   F2  行=产品，页=季度，值=求和(销售额)，紧凑布局
-//   F3  行=区域+产品，列=季度，值=求和+计数，表格布局（compact=0 outline=0），带行列总计
+//   F3  行=区域+产品，列=季度，值=求和+计数，紧凑布局（布局属性照 Excel 样本：
+//       根 indent=0 outline=1 outlineData=1，行字段不带 compact/outline），带行列总计
 //   F4  两张透视表各用一张源表，两个缓存（复现 §1 第 3 条多缓存缺陷）
 //   F1s/F2s/F3s  哨兵版：结果区静态值全写 999999（判读是否自动刷新）
 // 全部夹具：SaveData=0 + refreshOnLoad=1，不写 pivotCacheRecords。
@@ -85,35 +86,49 @@ export interface PivotXmlSpec {
   colFields?: number[];
   pageFields?: number[];
   dataFields?: { fld: number; subtotal: "sum" | "count" }[];
-  classic?: boolean;                             // 表格布局 compact=0 outline=0
+  excelReal?: boolean;                           // F3：布局属性照 Excel 样本（2026-12-15 拍板紧凑布局）
+  sharedItemCount?: number[];                    // excelReal 时各字段的共享项数（items 全列表用）
+  location?: { firstHeaderRow: number; firstDataRow: number; firstDataCol: number };
 }
 
 export function pivotTableXml(spec: PivotXmlSpec): string {
-  const classic = !!spec.classic;
+  const real = !!spec.excelReal;
   const axisOf = (i: number): string | undefined =>
     spec.pageFields?.includes(i) ? "axisPage" : spec.colFields?.includes(i) ? "axisCol" : spec.rowFields?.includes(i) ? "axisRow" : undefined;
+
+  const itemsXml = (i: number): string => {
+    const n = spec.sharedItemCount?.[i] ?? 0;
+    if (!real || !n) return `<items count="1"><item x="0"/></items>`;
+    let s = "";
+    for (let k = 0; k < n; k++) s += `<item x="${k}"/>`;
+    return `<items count="${n + 1}">${s}<item t="default"/></items>`;
+  };
 
   const pivotFields = spec.fields.map((name, i) => {
     const axis = axisOf(i);
     if (axis === "axisRow" || axis === "axisCol") {
-      return `<pivotField axis="${axis}" compact="0" outline="0" showAll="0" defaultSubtotal="0"><items count="1"><item x="0"/></items></pivotField>`;
+      // Excel 样本（紧凑布局）的行/列字段不带 compact/outline，items 是全列表 + t="default" 收尾；
+      // excelize 蓝图（F1/F2/F4 保持原样）则写 compact="0" outline="0" + 单项占位
+      return real
+        ? `<pivotField axis="${axis}" showAll="0">${itemsXml(i)}</pivotField>`
+        : `<pivotField axis="${axis}" compact="0" outline="0" showAll="0" defaultSubtotal="0"><items count="1"><item x="0"/></items></pivotField>`;
     }
     if (axis === "axisPage") {
       return `<pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField>`;
     }
     if (spec.dataFields?.some((d) => d.fld === i)) {
-      return classic
-        ? `<pivotField dataField="1" compact="0" outline="0" showAll="0"/>`
-        : `<pivotField dataField="1" showAll="0"/>`;
+      return `<pivotField dataField="1" showAll="0"/>`;
     }
     return `<pivotField showAll="0"/>`;
   }).join("");
 
   let root = `<pivotTableDefinition ${NS_MAIN} name="${esc(spec.name)}" cacheId="${spec.cacheId}" dataCaption="值" showError="0" updatedVersion="8" minRefreshableVersion="3" showDrill="1" useAutoFormatting="1" pageOverThenDown="0" rowGrandTotals="1" colGrandTotals="1" mergeItem="0" createdVersion="3"`;
-  root += classic ? ` compact="0" compactData="0" gridDropZones="1">` : ` compactData="1">`;
+  // Excel 样本的根布局属性：indent="0" outline="1" outlineData="1"，不写 compact/compactData（规范默认都是开）
+  root += real ? ` indent="0" outline="1" outlineData="1">` : ` compactData="1">`;
 
+  const loc = spec.location ?? { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 };
   const parts: string[] = [];
-  parts.push(`<location ref="${spec.ref}" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>`);
+  parts.push(`<location ref="${spec.ref}" firstHeaderRow="${loc.firstHeaderRow}" firstDataRow="${loc.firstDataRow}" firstDataCol="${loc.firstDataCol}"/>`);
   parts.push(`<pivotFields count="${spec.fields.length}">${pivotFields}</pivotFields>`);
   if (spec.rowFields?.length) {
     parts.push(`<rowFields count="${spec.rowFields.length}">${spec.rowFields.map((x) => `<field x="${x}"/>`).join("")}</rowFields>`);
@@ -132,7 +147,11 @@ export function pivotTableXml(spec: PivotXmlSpec): string {
     parts.push(`<pageFields count="${spec.pageFields.length}">${spec.pageFields.map((x) => `<pageField fld="${x}"/>`).join("")}</pageFields>`);
   }
   if (spec.dataFields?.length) {
-    parts.push(`<dataFields count="${spec.dataFields.length}">${spec.dataFields.map((d) => `<dataField fld="${d.fld}" subtotal="${d.subtotal}"/>`).join("")}</dataFields>`);
+    parts.push(`<dataFields count="${spec.dataFields.length}">${spec.dataFields.map((d) =>
+      real
+        ? `<dataField fld="${d.fld}" subtotal="${d.subtotal}" baseField="0" baseItem="0"/>`
+        : `<dataField fld="${d.fld}" subtotal="${d.subtotal}"/>`,
+    ).join("")}</dataFields>`);
   }
   parts.push(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="1" showColStripes="1" showLastColumn="1"/>`);
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${root}${parts.join("")}</pivotTableDefinition>`;
@@ -187,54 +206,59 @@ function renderSingle(
   return { cells, ref: `A${startRow}:B${endRow}`, dim: page ? `A1:B${endRow}` : `A1:B${endRow}` };
 }
 
-/** F3 形状：2 行字段 + 1 列字段 + 2 值字段，表格布局 */
+/** F3 形状：2 行字段（紧凑布局并成一列，内层缩进）+ 1 列字段 + 2 值字段，小计落在分组标签行 */
 function renderF3(rows: OrderRow[], sentinel: boolean): { cells: Cell[]; ref: string; dim: string } {
   const agg = aggregate(rows);
   const cells: Cell[] = [];
   const startRow = 3;
-  // 表头两行：第 3 行 = 区域|产品|各季度标签（每季度占 2 列）|总计；第 4 行 = 值字段名
-  cells.push(cell(1, 3, "区域"), cell(2, 3, "产品"));
-  agg.quarters.forEach((q, i) => cells.push(cell(3 + i * 2, 3, q)));
-  cells.push(cell(3 + agg.quarters.length * 2, 3, "总计"));
-  agg.quarters.forEach((_, i) => {
-    cells.push(cell(3 + i * 2, 4, "求和项:销售额"));
-    cells.push(cell(4 + i * 2, 4, "计数项:销售额"));
-  });
-  const lastCol = 2 + agg.quarters.length * 2 + 2; // B 后 8 列值 + 2 列总计
-  cells.push(cell(lastCol - 1, 4, "求和项:销售额"), cell(lastCol, 4, "计数项:销售额"));
-  let r = 5;
+  const lastCol = 1 + agg.quarters.length * 2 + 2; // A（行标签一列）+ 8 列季度值 + 2 列总计
+  const valueCols: number[] = [];
+  for (let c = 2; c <= lastCol; c++) valueCols.push(c); // B..K 交替「求和项:销售额 / 计数项:销售额」
+  // 值列顺序：每季度（求和,计数）×4 + 总计（求和,计数）；偶数列 = 求和，奇数列 = 计数
+  const valFor = (c: number, pred: (x: OrderRow) => boolean): number => {
+    const isSum = c % 2 === 0;
+    const qi = Math.floor(c / 2) - 1;
+    const fn = isSum ? agg.sum : agg.cnt;
+    return qi >= 0 && qi < agg.quarters.length ? fn((x: OrderRow) => pred(x) && x.quarter === agg.quarters[qi]) : fn(pred);
+  };
+
+  // 表头三行（紧凑 + 列字段 + 多值字段）：角格=值标题｜列标签；行标签｜季度(跨2列)；求和/计数交替
+  cells.push(cell(1, 3, "求和项:销售额"), cell(2, 3, "列标签"));
+  cells.push(cell(1, 4, "行标签"));
+  agg.quarters.forEach((q, i) => cells.push(cell(2 + i * 2, 4, q)));
+  cells.push(cell(lastCol - 1, 4, "总计"));
+  valueCols.forEach((c) => cells.push(cell(c, 5, c % 2 === 0 ? "求和项:销售额" : "计数项:销售额")));
+
+  let r = 6;
   for (const region of agg.regions) {
+    if (sentinel) {
+      for (const c of [1, ...valueCols]) cells.push(cell(c, r, SENTINEL));
+    } else {
+      // 外层标签行：小计值就落在这一行（Excel 紧凑布局小计在上方）
+      cells.push(cell(1, r, region));
+      valueCols.forEach((c) => cells.push(cell(c, r, valFor(c, (x) => x.region === region))));
+    }
+    r++;
     for (const product of agg.products) {
       if (sentinel) {
-        for (let c = 1; c <= lastCol; c++) cells.push(cell(c, r, SENTINEL));
+        for (const c of [1, ...valueCols]) cells.push(cell(c, r, SENTINEL));
       } else {
-        cells.push(cell(1, r, region), cell(2, r, product));
-        agg.quarters.forEach((q, i) => {
-          const pred = (x: OrderRow) => x.region === region && x.product === product && x.quarter === q;
-          cells.push(cell(3 + i * 2, r, agg.sum(pred)));
-          cells.push(cell(4 + i * 2, r, agg.cnt(pred)));
-        });
-        const rp = (x: OrderRow) => x.region === region && x.product === product;
-        const c0 = 3 + agg.quarters.length * 2;
-        cells.push(cell(c0, r, agg.sum(rp)), cell(c0 + 1, r, agg.cnt(rp)));
+        cells.push(cell(1, r, `  ${product}`)); // 内层标签缩进一级（静态占位用前导空格，刷新后由透视表自己排版）
+        valueCols.forEach((c) =>
+          cells.push(cell(c, r, valFor(c, (x) => x.region === region && x.product === product))),
+        );
       }
       r++;
     }
   }
   if (sentinel) {
-    for (let c = 1; c <= lastCol; c++) cells.push(cell(c, r, SENTINEL));
+    for (const c of [1, ...valueCols]) cells.push(cell(c, r, SENTINEL));
   } else {
     cells.push(cell(1, r, "总计"));
-    agg.quarters.forEach((q, i) => {
-      const pred = (x: OrderRow) => x.quarter === q;
-      cells.push(cell(3 + i * 2, r, agg.sum(pred)));
-      cells.push(cell(4 + i * 2, r, agg.cnt(pred)));
-    });
-    const c0 = 3 + agg.quarters.length * 2;
-    cells.push(cell(c0, r, agg.sum(() => true)), cell(c0 + 1, r, agg.cnt(() => true)));
+    valueCols.forEach((c) => cells.push(cell(c, r, valFor(c, () => true))));
   }
   const endRow = r;
-  return { cells, ref: `A3:${colName(lastCol)}${endRow}`, dim: `A1:${colName(lastCol)}${endRow}` };
+  return { cells, ref: `A${startRow}:${colName(lastCol)}${endRow}`, dim: `A1:${colName(lastCol)}${endRow}` };
 }
 
 function cellsToXml(cells: Cell[]): string {
@@ -404,10 +428,12 @@ async function main() {
     const { plan } = singlePlans(rows, { rowField: "product", page: true, cacheId: 1, name: "PivotTable1" });
     files.push({ file: "F2.xlsx", buf: buildFixture("F2", [plan], [{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]) });
   }
-  { // F3 行=区域+产品 列=季度 值=求和+计数 表格布局
+  { // F3 行=区域+产品 列=季度 值=求和+计数 紧凑布局（照 Excel 样本：根 indent=0 outline=1 outlineData=1）
     const render = renderF3(rows, false);
     const spec: PivotXmlSpec = {
-      name: "PivotTable1", cacheId: 1, ref: render.ref, fields: FIELD_NAMES, classic: true,
+      name: "PivotTable1", cacheId: 1, ref: render.ref, fields: FIELD_NAMES, excelReal: true,
+      sharedItemCount: [3, 4, 4, 0], // 区域 3 项、产品 4 项、季度 4 项
+      location: { firstHeaderRow: 1, firstDataRow: 3, firstDataCol: 1 }, // 表头 3 行（角格行 + 季度行 + 求和/计数行）
       rowFields: [0, 1], colFields: [2], dataFields: [{ fld: 3, subtotal: "sum" }, { fld: 3, subtotal: "count" }],
     };
     const plan: PivotPlan = { hostSheetName: "透视表", ptXml: pivotTableXml(spec), cdXml: cacheDefinitionXml(FIELD_NAMES, "A1:D121", DATA_SHEET), staticCells: render.cells, dim: render.dim };
@@ -440,7 +466,9 @@ async function main() {
   { // F3s 哨兵版
     const render = renderF3(rows, true);
     const spec: PivotXmlSpec = {
-      name: "PivotTable1", cacheId: 1, ref: render.ref, fields: FIELD_NAMES, classic: true,
+      name: "PivotTable1", cacheId: 1, ref: render.ref, fields: FIELD_NAMES, excelReal: true,
+      sharedItemCount: [3, 4, 4, 0],
+      location: { firstHeaderRow: 1, firstDataRow: 3, firstDataCol: 1 },
       rowFields: [0, 1], colFields: [2], dataFields: [{ fld: 3, subtotal: "sum" }, { fld: 3, subtotal: "count" }],
     };
     const plan: PivotPlan = { hostSheetName: "透视表", ptXml: pivotTableXml(spec), cdXml: cacheDefinitionXml(FIELD_NAMES, "A1:D121", DATA_SHEET), staticCells: render.cells, dim: render.dim };
