@@ -291,3 +291,59 @@ export function parsePivotTableStructure(pivotTableXml: string): ParsedPivotTabl
 3. **缩进单位**：取 12px/级（`PIVOT_INDENT_PX`），满足 `pd.l` ↔ `alignment.indent` 往返与每级一档；后续如需更大/可视调档只改常量即可同步双向映射与渲染。
 4. **创建 API 命名/返回**：`createPivotTable` 忽略传入的 `host.sheet`（固定新表）、`host.cell` 缺省 A1；返回实际 `spec`（含自动去重后的 name）。
 5. **保存流程**：`snapshotToXlsx` 只负责在最终输出 buffer 上重新提取元数据并写入模块级回执；清会话记录与采纳 `__pivotRaw` 放在 App 保存成功分支（写回/另存/下载）执行，避免保存失败提前清空。
+
+## PB-3×PB-2 集成（分支 hz915/pivot-integrate）
+
+> PB-2（main 侧，`53b484d`）与 PB-3（`hz915/pivot-pb3`，基于 `b8dd6e6`）并行开发后合入：`git merge --no-ff hz915/pivot-pb3`，合并提交落在 `hz915/pivot-integrate`，验收后再并回 main。本节记录冲突解决、取舍、门禁与冒烟。
+
+### 1. 冲突清单与解决方式（4 文件 / 6 hunk，全部并集，无删减用例）
+
+| 文件 | hunk | 解决 |
+|---|---|---|
+| `scripts/test-pivot-create.ts` | ①用例大 hunk（PB-2 解析用例 436 行 vs PB-3 引擎/渲染用例 762 行） | **并集**：两边函数集完全不相交（PB-2：`testPivotParserFixtures`/`testPivotParserRecalcSupport` 及夹具常量；PB-3：`testComputeAggregations`/`testComputeVsSummaryAndLayout`/`testCompactRender`/`testIndentRoundTrip`/`testCreatedPivotSaveAndUndo`/`testPivotStoreAndRefreshCore` 及网格常量），全保留；`main()` 按板块顺序调用全部 8 个函数 |
+| 同上 | ②`main()` 调用区 | 两边调用合并，加板块注释区分 PB-2 / PB-3 |
+| `src/App.tsx` | ①导入区 | 两边导入并存：PB-2 `pivot/parse` + PB-3 `pivot/pivotStore` |
+| 同上 | ②收尾函数区 | 两边函数并存：PB-2 `openPivotInfo`/`closePivotInfo`（提示条「查看」→`PivotInfoModal`）+ PB-3 `applyCreatedPivotSaveResult`（保存成功采纳输出 `__pivotRaw` 并清会话记录）；互补功能，互不改动 |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | 各 1 | 两边 `pivot` 键合并为**单一块**（zh/en 结构一致）：PB-3 的 `blankLabel/columnLabels/err.*/grandTotal/refresh.*/rowLabels/sheetName/sheetNameN` + PB-2 的 `view/info.*`；**无重名键，未改名**，按字母序排 |
+
+合并产物修复两处（均为 git 合并机制问题，非语义冲突）：
+
+1. **重复导入**：PB-2 的 `import { xlsxToSnapshot } from "../src/convert"` 与 PB-3 的 `import { detectPivotTables, extractPivotParts, snapshotToXlsx, xlsxToSnapshot } from "../src/convert"` 在自动合并后并存，删掉单独一条（TS 2300 重复标识符）。
+2. **被公共尾行吞掉的收尾大括号**：大 hunk 两边各以「最后一个函数的 `}`」结尾，git 把该行当公共后缀只保留一份（归了 PB-3 侧），导致 PB-2 `testPivotParserRecalcSupport` 缺收尾 `}`（esbuild 报 Unexpected EOF；`tsc --noEmit` 因 tsconfig 不含 `scripts/` 未能兜住）。已补回。
+
+无「两分支对同一行为真正打架」的情况：提示条 DOM 上 PB-2 只在原结构上**追加**「查看」按钮（关闭按钮 `×` 保持 DOM 第一位，现有 e2e 15.7c 的 `.pivot-notice button` 首命中仍是 `×`，行为不变）；保存流程里 PB-2 的导入保真收尾（`applyPivotSaveResult`）与 PB-3 的会话创建收尾（`applyCreatedPivotSaveResult`）作用于不同的 snapshot 字段（`__pivotRaw`/`__pivots` vs `__pivotDefs`/`__pivotUnitId`），顺序执行互不覆盖。
+
+### 2. 门禁结果（合并后）
+
+| 命令 | 结果 |
+|---|---|
+| `pnpm exec tsc --noEmit` | 干净（0 错误） |
+| `scripts/test-pivot-create.ts` | **792 通过 / 0 失败**（= 213 基础 + PB-2 新增 432 + PB-3 新增 147；PB-2 分支单跑 645、PB-3 分支单跑 360，两边用例无一删减） |
+| `scripts/test-pivot.ts` | 61 通过 / 0 失败 |
+| `scripts/test-pivot-package.ts`（先生成夹具） | 57 通过 / 0 失败 |
+| `scripts/test-convert.ts` | 通过（退出码 0） |
+| `scripts/test-regressions.ts` | 121 ok / 0 FAIL |
+| `scripts/test-confirm-undo.ts` | 61 passed / 0 failed |
+| `scripts/test-i18n.ts` | 22 通过 / 0 失败 |
+| `scripts/test-i18n-live.ts` | 7 通过 / 0 失败 |
+| `scripts/test-ai-prompt-guard.ts` | 8 通过 / 0 失败 |
+| `scripts/test-regress-assistant.ts` | 236 ok / 0 FAIL |
+| `scripts/test-chart-wizards.ts` | 155 ok / 0 FAIL |
+| `scripts/test-feature-toggles.ts` | 38 通过 / 0 失败 |
+| `vite build` | 通过（仅有既有体积/动态导入提示；新增一条 `pivotStore.ts` 动态导入 `appHelpers.ts` 与静态导入并存的提示，不影响分块与运行） |
+
+夹具先行：`make-pivot-fixtures.ts`、`make-pivot-a-check.ts`、`make-test-xlsx.ts`、`make-big-xlsx.ts`（e2e 依赖后两者，新 worktree 需生成）。
+
+### 3. 浏览器冒烟（dev server 5223 + headless Chrome CDP，临时脚本未入库，28 通过 / 0 失败）
+
+- **PB-2「查看」弹窗**：F3.xlsx 导入后提示条出现（「检测到 1 个数据透视表…」）→「查看」按钮点击打开 `PivotInfoModal` → 内容含 `PivotTable1 / 求和项:销售额 / 计数项:销售额 / 订单明细 / 区域 / 产品 / 季度` →「关闭」按钮与 Esc 均能关闭、可重复打开。
+- **PB-3 创建→静态区→单步撤销→另存**：F1.xlsx 载入后 `pivotGridFromSnapshot` 读 `订单明细!A1:D121`（121 行）→ `createPivotTable(spec, grid)` 创建 `PivotTable9`（区域×求和项:销售额）→ 静态区紧凑布局正确（`行标签 | 求和项:销售额`，华北 227427 / 华东 173548 / 华南 221764 / 总计 622739）→ `undoProbe` 撤销栈顶一个批次合并 7 个 mutation → **单步 `api.undo()` 后宿主表消失（撤销联动生效）** → `api.redo()` 后恢复 → `getSnapshot` 带 `__pivotDefs:1` 且会话记录 `getPivotDefs=1`，同一快照上 PB-2 `parsePivotsFromRaw` 解析出导入透视 `PivotTable1`（两包 API 同树可用）→ `snapshotToXlsx` 另存输出 49774 字节，含**两张**透视表部件（`pivotTable1.xml`=F1 导入 + `pivotTable2.xml`=新建）与两个缓存定义，`[Content_Types].xml` 注册齐全，新建表缓存带 `refreshOnLoad="1"`（SaveData=0）。
+- **e2e**：`SHEETPI_URL=http://localhost:5223/ /usr/bin/python3 scripts/e2e.py`，RUN1 因 sql.js 依赖首跑预构建触发 Vite 整页 reload 在 131 ok 中止（与 PB-3 包当时的首跑现象一致，属环境时序非回归）；重启 dev server 复跑 **330 ok / 11 FAIL**，与既有基线（330 ok / 11 FAIL 尾段抖动）**逐条一致**（底部求和 pill / 万元 / 亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格），无新增失败；透视相关段（15.7c 提示条、15.7c2 编辑另存含 pivotTable 部件 / refreshOnLoad / pivotCaches / 编辑值）全部通过。
+
+### 4. 给 PB-4 的接口现状（同一棵树上全部可用，冒烟已实测）
+
+- PB-2 解析接口：`parsePivotsFromRaw` / `parsePivotsFromSnapshot` / `buildPivotList` / `pivotListFrom*`、`ParsedPivot` 类型——已与 PB-3 引擎共存于同一快照管线（冒烟里同一 `getSnapshot()` 上先 `parsePivotsFromRaw` 出导入透视、再 `getPivotDefs` 出会话创建透视）。
+- PB-3 创建接口：`createPivotTable(spec, grid, { lang })` / `renderPivotFromGrid` / `refreshPivot` / `readPivotSourceGrid` / `pivotGridFromSnapshot` / `getPivotDefs`——浏览器内动态 `/src/pivot/pivotStore.ts` 导入调用全通。
+- i18n：`pivot.*` 单块合并后 zh/en 键对称（`test-i18n` 22 项过），PB-4 直接 `t("pivot.view")` / `t("pivot.info.*")` / `t("pivot.err.*")` 取词。
+- 提示条：PB-4 做 PivotModal 时「查看」按钮（`.pivot-view-btn`）与 `openPivotInfo` 已在 App.tsx 就位，可直接复用或替换目标弹窗。
+- `refreshPivot` 对导入透视仍返回 `unsupported-imported`（文案指向 PB-2 解析器接口）；按解析结果重算导入透视属后续包工作，本合并不动（保 PB-2 导入保真优先）。
