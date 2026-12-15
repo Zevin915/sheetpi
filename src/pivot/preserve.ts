@@ -309,8 +309,18 @@ export interface DocLike { pivotRaw?: any; pivotCount?: number; snapshot?: any; 
 export function decidePivotPreservation(doc: DocLike, snapshot: any, edited: boolean): PreservationDecision {
   const raw = doc.pivotRaw as PivotRaw | undefined;
   const count = Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
-  if (!raw || !count) return { preserve: false, edited, needsConfirm: false, dropReasons: [], keptCount: 0, keptSheets: [], plan: null };
+  if (!count) return { preserve: false, edited, needsConfirm: false, dropReasons: [], keptCount: 0, keptSheets: [], plan: null };
+  if (!raw) {
+    return { preserve: false, edited, needsConfirm: true, dropReasons: ["透视表定义与缓存无法保留（未提取到原始部件）"], keptCount: 0, keptSheets: [], plan: null };
+  }
   const plan = planPivotPreservation(snapshot, raw, { edited });
+  // 总开关回退（规划 §4.6）：编辑后恢复「确认后剥离」的旧行为
+  if (edited && !PIVOT_PRESERVE_ON_EDIT) {
+    const derived = raw.tables?.length || raw.caches?.length ? { tables: raw.tables!, caches: raw.caches! } : deriveMetaFromRaw(raw);
+    const names = derived.tables.map((t) => `${t.name || t.path}：编辑后不保留透视定义与缓存`);
+    const dropReasons = names.length ? names : ["编辑后不保留透视定义与缓存"];
+    return { preserve: false, edited, needsConfirm: true, dropReasons, keptCount: 0, keptSheets: [], plan };
+  }
   return {
     preserve: true,
     edited,
@@ -341,19 +351,19 @@ export function patchPivotRaw(raw: PivotRaw, plan: PivotPlan): PivotRaw {
   for (const [p, b64] of Object.entries(raw.parts)) {
     const lower = p.toLowerCase();
     const base = lower
-      .replace(/^xl\/pivotTables\/_rels\//, "xl/pivotTables/")
-      .replace(/^xl\/pivotCache\/_rels\//, "xl/pivotCache/")
+      .replace(/^xl\/pivottables\/_rels\//, "xl/pivottables/")
+      .replace(/^xl\/pivotcache\/_rels\//, "xl/pivotcache/")
       .replace(/\.rels$/, "");
     let keep: boolean;
     let isCache = false;
-    if (/^xl\/pivotTables\//.test(lower)) {
+    if (/^xl\/pivottables\//.test(lower)) {
       keep = keptTablePaths.has(base);
-    } else if (/^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/.test(lower) || /^xl\/pivotCache\/_rels\//.test(lower)) {
+    } else if (/^xl\/pivotcache\/pivotcachedefinition[^/]*\.xml$/.test(lower) || /^xl\/pivotcache\/_rels\//.test(lower)) {
       keep = keptCachePaths.has(base);
-      isCache = /^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/.test(lower);
-    } else if (/^xl\/pivotCache\/pivotCacheRecords[^/]*\.xml$/.test(lower)) {
+      isCache = /^xl\/pivotcache\/pivotcachedefinition[^/]*\.xml$/.test(lower);
+    } else if (/^xl\/pivotcache\/pivotcacherecords[^/]*\.xml$/.test(lower)) {
       // records 由保留缓存的 .rels 引用：同号配套（recordsN ↔ definitionN）
-      const n = lower.match(/pivotCacheRecords([^/]*?)\.xml$/)?.[1] ?? "";
+      const n = lower.match(/pivotcacherecords([^/]*?)\.xml$/)?.[1] ?? "";
       keep = [...keptCachePaths].some((c) => c.includes(`pivotcachedefinition${n}`));
     } else {
       keep = false;
@@ -388,11 +398,21 @@ export function patchPivotRaw(raw: PivotRaw, plan: PivotPlan): PivotRaw {
         return plan.keepCaches.some((c) => c.meta.cacheId === id) ? tag : "";
       })
     : undefined;
+  const cacheRels = raw.cacheRels?.filter((r) => {
+    const t = r.target.replace(/^\//, "");
+    const p = (t.startsWith("xl/") ? t : `xl/${t}`).toLowerCase();
+    return keptCachePaths.has(p);
+  });
+  const caches = raw.caches?.filter((c) => keptCachePaths.has(c.path.toLowerCase()));
+  const tables = raw.tables?.filter((t) => keptTablePaths.has(t.path.toLowerCase()));
   return {
     ...raw,
     parts,
     relations,
     contentTypes,
     workbookPivotCaches: cachesBlock && /<pivotCache\b/.test(cachesBlock) ? cachesBlock : undefined,
+    cacheRels,
+    caches,
+    tables,
   };
 }

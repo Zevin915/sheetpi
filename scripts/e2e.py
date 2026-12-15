@@ -687,8 +687,80 @@ try:
       await new Promise(r => setTimeout(r, 200));
       return { text, cleared: !document.querySelector('.pivot-notice') };
     })()""")
-    check("2 个数据透视表" in str(r.get("text")) and "丢失" in str(r.get("text")), f"透视表提示可见: {r.get('text')}")
+    check("2 个数据透视表" in str(r.get("text")) and "保留" in str(r.get("text")) and "自动刷新" in str(r.get("text")), f"透视表提示可见: {r.get('text')}")
     check(r.get("cleared"), "透视表提示可关闭")
+
+    # 15.7c2 透视编辑后另存：带 __pivotRaw 的快照 → 改一格 → 另存 → 抓下载 → 回读部件
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/F1.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '透视-另存.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const wb = S.api.getActiveWorkbook();
+      const ws = wb.getSheetByName('订单明细');
+      try { wb.setActiveSheet?.(ws); } catch (e) {}
+      ws.getRange(1, 3, 1, 1).setValue(4321);
+      await new Promise(r => setTimeout(r, 500));
+      const doc = S.docs().find(d => d.name === '透视-另存.xlsx');
+      const dirtyAfterEdit = !!doc?.dirty;
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const modalText = document.querySelector('.modal-mask .modal-hint')?.textContent ?? '';
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let b64 = null, bytesLen = 0;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        bytesLen = ab.byteLength;
+        const u8 = new Uint8Array(ab);
+        let s = '';
+        for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+        b64 = btoa(s);
+      }
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { missing: false, dirtyAfterEdit, modalText, bytesLen, b64 };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"透视另存用例需要先生成夹具 public/test-assets/pivot/F1.xlsx（{r}）")
+    elif isinstance(r, dict):
+        check(r.get("dirtyAfterEdit"), "透视另存：改一格后文档标记未保存")
+        check("下载" in str(r.get("modalText")), f"透视另存：无文件系统权限时提示浏览器下载: {r.get('modalText')!r}")
+        check(bool(r.get("b64")), f"透视另存：另存触发下载（{r.get('bytesLen')} 字节）")
+        if r.get("b64"):
+            import base64, io, zipfile
+            zbuf = base64.b64decode(r["b64"])
+            with zipfile.ZipFile(io.BytesIO(zbuf)) as zf:
+                names = set(zf.namelist())
+                pt = "xl/pivotTables/pivotTable1.xml" in names
+                cd = zf.read("xl/pivotCache/pivotCacheDefinition1.xml").decode("utf-8") if "xl/pivotCache/pivotCacheDefinition1.xml" in names else ""
+                wb = zf.read("xl/workbook.xml").decode("utf-8") if "xl/workbook.xml" in names else ""
+                ct = zf.read("[Content_Types].xml").decode("utf-8") if "[Content_Types].xml" in names else ""
+                rels = [zf.read(n).decode("utf-8") for n in names if n.startswith("xl/worksheets/_rels/") and n.endswith(".rels")]
+                xmls = [zf.read(n).decode("utf-8") for n in names if n.startswith("xl/worksheets/") and n.endswith(".xml") and "/_rels/" not in n]
+            check(pt, "透视另存：输出含 pivotTable 部件")
+            check('refreshOnLoad="1"' in cd, "透视另存：编辑保存的缓存定义带 refreshOnLoad=1")
+            check("<pivotCaches" in wb, "透视另存：输出 workbook 有 <pivotCaches>")
+            check("pivotTable" in ct and any("pivotTable" in x for x in rels), "透视另存：Content_Types 与 sheet rels 接线保留")
+            check(any("4321" in x for x in xmls), "透视另存：编辑的源数据写入输出")
+    else:
+        check(False, f"透视另存用例异常: {r}")
 
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {

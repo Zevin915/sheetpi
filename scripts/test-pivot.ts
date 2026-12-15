@@ -301,23 +301,26 @@ async function t10() {
   assert(/worksheetSource[^>]*ref="A1:D121"/.test(cd ?? ""), "T10 ref 平移到新锚点（跨度不变）");
 }
 
-/** T11 人为塞一条坏接线：输出不含任何透视部件和悬空 rId，保存报告写明原因（PA-2） */
+/** T11 坏部件让自检不过：输出不含任何透视部件和悬空 rId，保存报告写明原因（PA-2 §4.2.6）
+ *  注：接线层的坏数据（悬空 rId、错 cacheId）在保真计划层就被剔除/重建 healed，到不了输出；
+ *  能穿透到自检兜底的是部件内容本身的矛盾——这里用 saveData=1 但没有 records 部件。 */
 async function t11() {
   const buf = await makeF1();
   const snap = await toSnapshot(buf);
   const raw: PivotRaw = snap.__pivotRaw;
+  const cdPath = Object.keys(raw.parts).find((p) => /pivotCacheDefinition/i.test(p))!;
+  const cdXml = Buffer.from(raw.parts[cdPath], "base64").toString("utf8");
   const broken: PivotRaw = {
     ...raw,
-    workbookPivotCaches: (raw.workbookPivotCaches ?? "").replace(/r:id="[^"]+"/, `r:id="rIdBogus"`),
-    cacheRels: [],
-    cacheRel: undefined,
+    parts: { ...raw.parts, [cdPath]: Buffer.from(cdXml.replace(/saveData="0"/, `saveData="1"`), "utf8").toString("base64") },
   };
   const out = await saveSnap({ ...snap, __pivotRaw: broken }, true);
   const report = consumePivotSaveReport();
   const errs = await checkPivotPackage(out);
   assert(errs.length === 0, `T11 自检兜底后校验器通过（无悬空 rId）${errs.length ? "：" + errs.join("；") : ""}`);
   assert(!out.file("xl/pivotTables/pivotTable1.xml"), "T11 输出不含透视部件");
-  assert(!!report?.selfCheckFailed?.length, `T11 保存报告写明原因：${report?.selfCheckFailed?.join("；") ?? "（无报告）"}`);
+  assert(!out.file(cdPath), "T11 输出不含坏缓存部件");
+  assert(!!report?.selfCheckFailed?.length, `T11 保存报告写明原因：${report?.selfCheckFailed?.slice(0, 2).join("；") ?? "（无报告）"}`);
 }
 
 /** T12 自动保存含透视的文件：决策函数——无剔除时放行，有剔除时跳过 */
@@ -390,10 +393,10 @@ const RUN: Record<string, () => Promise<void>> = {
   T1: t1, T2: t2, T3: t3, T4: t4, T5: t5, T6: t6, T7: t7, T8: t8, T9: t9, T10: t10, T11: t11, T12: t12,
   P5: p5, P6: p6, P7: p7, P8: p8, P9: p9, P10: p10,
 };
-// PA-1 阶段：T1/T2（多缓存修复）+ T12/P5-P10（纯函数层）；T3/T4/T5-T11 走完整保存链路，PA-2 交付后启用
+// 全量默认（PA-2 起）：T1-T12 走完整保存链路；P5-P10 是同一批场景在纯函数层的断言
 const ENABLED = process.env.PIVOT_T
   ? process.env.PIVOT_T.split(",")
-  : ["T1", "T2", "T12", "P5", "P6", "P7", "P8", "P9", "P10"];
+  : ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "P5", "P6", "P7", "P8", "P9", "P10"];
 
 async function main() {
   for (const k of ENABLED) {
