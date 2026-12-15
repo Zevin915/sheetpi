@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import {
   splitSheetA1, rectOf, a1Of, cellsOf, classifyMerges, fillDirection,
-  moveFinalStart, shiftBand, hasContent, cellList, type Rect,
+  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, type Rect,
 } from "../src/features/batchOps";
 import { TASKS, TASKS_EN, BATCH_OP_IDS, taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -109,6 +109,15 @@ function testPureFunctions() {
   const l5 = cellList(["a", "b"], 5);
   assert(l5.total === 2 && l5.shown.length === 2, "cellList：不足 limit 时全部保留");
   assert(eq(cellList([], 20), { total: 0, shown: [] }), "cellList：空列表");
+
+  // copyTargetRect / sameRect（copy-range 目标形状）
+  const src: Rect = { r1: 1, c1: 1, r2: 3, c2: 2 };
+  assert(eq(copyTargetRect(src, { r1: 5, c1: 7, r2: 5, c2: 7 }), { r1: 5, c1: 7, r2: 7, c2: 8 }), "copyTargetRect：单格 target 按 source 形状向右下展开");
+  assert(eq(copyTargetRect(src, { r1: 5, c1: 7, r2: 7, c2: 8 }), { r1: 5, c1: 7, r2: 7, c2: 8 }), "copyTargetRect：同尺寸区间原样使用");
+  assert(copyTargetRect(src, { r1: 5, c1: 7, r2: 6, c2: 8 }) === null, "copyTargetRect：尺寸不一致 → null");
+  assert(copyTargetRect(src, { r1: 5, c1: 7, r2: 7, c2: 9 }) === null, "copyTargetRect：多一列 → null");
+  assert(sameRect(src, { r1: 1, c1: 1, r2: 3, c2: 2 }), "sameRect：同矩形");
+  assert(!sameRect(src, { r1: 1, c1: 1, r2: 2, c2: 2 }), "sameRect：行数不同 → false");
 }
 
 function testRegistration() {
@@ -128,6 +137,15 @@ function testRegistration() {
   // 目录里每条新任务 id 只出现一次（在它自己的那一行）
   assert(count(zhCat, "- clear-range（") === 1, "登记：中文目录里 clear-range 行恰好 1 次");
   assert(count(enCat, "- clear-range (") === 1, "登记：英文目录里 clear-range 行恰好 1 次");
+
+  const copyZh = TASKS.filter((t) => t.id === "copy-range");
+  assert(copyZh.length === 1, "登记：TASKS 里 copy-range 恰好 1 条");
+  assert(!!TASKS_EN["copy-range"], "登记：TASKS_EN 里有 copy-range");
+  assert(copyZh[0]?.risk === "write" && taskRisk("copy-range") === "write", "登记：copy-range risk = write");
+  assert(taskUndoable("copy-range") === true, "登记：taskUndoable(copy-range) = true");
+  assert(BATCH_OP_IDS.has("copy-range"), "登记：BATCH_OP_IDS 含 copy-range");
+  assert(zhCat.includes("copy-range（复制区域·write）") && enCat.includes("copy-range (Copy range · write)"), "登记：目录含 copy-range 风险标注");
+  assert(count(zhCat, "- copy-range（") === 1 && count(enCat, "- copy-range (") === 1, "登记：中英目录里 copy-range 行各恰好 1 次");
 }
 
 function flatKeys(obj: any, prefix = ""): string[] {
@@ -169,6 +187,7 @@ function testWiring() {
   assert(toolRunner.includes('runBatchOp(String(args?.action ?? ""), args, { api, mark })'), "接线：toolRunner 把参数转发给 runBatchOp");
   const taskRunner = src("../src/features/taskRunner.ts");
   assert(taskRunner.includes('case "clear-range": return runAgentTool("range_batch_op", { action: "clear", ...p });'), "接线：taskRunner 有 clear-range case");
+  assert(taskRunner.includes('case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });'), "接线：taskRunner 有 copy-range case");
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes('taskConfirmNote(String(args?.task ?? ""), args?.params)'), "接线：AgentSidebar 确认卡附注走 taskConfirmNote");
   assert(sidebar.includes("function taskConfirmNote(task: string, params: any)"), "接线：AgentSidebar 定义了 taskConfirmNote");

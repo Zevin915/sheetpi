@@ -89,6 +89,7 @@ export const TASKS: TaskDef[] = [
 
   // ---- 区域批量操作（docs/plan-20261215-batch-ops.md）----
   { id: "clear-range", label: "清除区域", description: "把一块区域清空，行和列都留着：what=content 只清内容和公式（默认）|formats 只清格式（连同区域里的合并单元格）|all 全清。会丢数据，需确认。要删掉整行整列用 rows-cols。", params: "range 必填 what? sheet?", examples: ["清空 C2:C20 的内容，格式留着", "把 D 列的格式清掉"], risk: "danger" },
+  { id: "copy-range", label: "复制区域", description: "把 source 贴到 target，不占用剪贴板。what=all 连格式和合并（默认）|values 只贴算好的值，公式变成数值（把公式列换成纯数值列：source 和 target 写同一个区域）|formulas 只贴公式|formats 只贴格式|colWidths 只贴列宽。target 写一个格子 = 贴到以它为左上角的位置；贴到已有内容上会直接覆盖。", params: "source 必填 target 必填 what? sheet? sourceSheet?", examples: ["把 B2:B10 复制到 F2", "把 C2:C7 的公式换成数值"], risk: "write" },
 ];
 
 /** 任务的英文版（与 TASKS 同 id、同顺序）。中文版 TASKS 保持原样不动：中文模式下发给模型的内容必须逐字不变。 */
@@ -460,10 +461,11 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     examples: ["Show me the total row"],
   },
   "clear-range": { label: "Clear range", description: "Empty a region; rows and columns stay. what=content clears values and formulas only (default) | formats clears formatting only (including merged cells in the region) | all clears everything. Data loss, needs confirmation. To delete whole rows/columns use rows-cols.", params: "range required what? sheet?", examples: ["Clear C2:C20, keep the formatting", "Clear the formatting in column D"] },
+  "copy-range": { label: "Copy range", description: "Paste source onto target without using the clipboard. what=all with formatting and merged cells (default) | values pastes the computed values only, turning formulas into numbers (to turn a formula column into a plain-value column, use the same range for source and target) | formulas | formats | colWidths. A single-cell target means \"paste starting at this cell\"; existing content on the target is overwritten.", params: "source required target required what? sheet? sourceSheet?", examples: ["Copy B2:B10 to F2", "Turn the formulas in C2:C7 into values"] },
 };
 
 /** 区域批量操作的五条任务 id（B1 起逐批加入；确认卡/可撤销判断共用） */
-export const BATCH_OP_IDS = new Set<string>(["clear-range"]);
+export const BATCH_OP_IDS = new Set<string>(["clear-range", "copy-range"]);
 
 export function taskById(id: string): TaskDef | null {
   return TASKS.find((t) => t.id === id) ?? null;

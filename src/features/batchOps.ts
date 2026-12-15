@@ -14,6 +14,7 @@
 import { t, tf, getLang } from "../i18n";
 import { colLetter, parseColSpan, parseRowSpan } from "../cellRef";
 import { filterHiddenRows } from "../cellRead";
+import { ISheetClipboardService } from "@univerjs/preset-sheets-core";
 
 const MAX_CELLS = 20000;
 
@@ -135,6 +136,20 @@ export function cellList(cells: string[], limit: number): { total: number; shown
   return { total: cells.length, shown: cells.slice(0, Math.max(0, limit)) };
 }
 
+/** copy-range 的目标落点：target 是单格时按 source 形状向右下展开；是区间时必须同尺寸，否则 null。 */
+export function copyTargetRect(src: Rect, target: Rect): Rect | null {
+  const sh = src.r2 - src.r1 + 1, sw = src.c2 - src.c1 + 1;
+  if (target.r1 === target.r2 && target.c1 === target.c2) {
+    return { r1: target.r1, c1: target.c1, r2: target.r1 + sh - 1, c2: target.c1 + sw - 1 };
+  }
+  if ((target.r2 - target.r1 + 1) === sh && (target.c2 - target.c1 + 1) === sw) return { ...target };
+  return null;
+}
+
+export function sameRect(a: Rect, b: Rect): boolean {
+  return a.r1 === b.r1 && a.c1 === b.c1 && a.r2 === b.r2 && a.c2 === b.c2;
+}
+
 /* ========================================================================== */
 /* 执行器段                                                                    */
 /* ========================================================================== */
@@ -217,7 +232,21 @@ function expandWholeRange(text: string, sheet: any): string {
   return raw;
 }
 
-interface Area { sheet: any; sheetName: string; rect: Rect; rangeA1: string; raw: string }
+/** 整行/整列写法归一成 "C:C" / "C:E" / "3:5"；不是整行整列返回 undefined（回执里保留整列写法用）。 */
+function wholeFormOf(a1: string): string | undefined {
+  const raw = String(a1 ?? "").replace(/\$/g, "").replace(/\s+/g, "").trim();
+  if (/^[A-Za-z]+:[A-Za-z]+$/.test(raw)) {
+    const span = parseColSpan(raw);
+    if (span) return `${colLetter(span[0])}:${colLetter(span[1])}`;
+  }
+  if (/^\d+:\d+$/.test(raw)) {
+    const span = parseRowSpan(raw);
+    if (span) return `${span[0] + 1}:${span[1] + 1}`;
+  }
+  return undefined;
+}
+
+interface Area { sheet: any; sheetName: string; rect: Rect; rangeA1: string; raw: string; wholeForm?: string }
 
 /** 解析单表区域的参数：必填检查 → 表名解析 → 前缀校验 → 整行整列展开 → A1 解析 → 上限/越界。 */
 function resolveArea(api: any, sheetParam: any, rawArg: any, argName: string): Area {
@@ -232,6 +261,7 @@ function resolveArea(api: any, sheetParam: any, rawArg: any, argName: string): A
   if (parts.sheet !== undefined && normalizeSheetName(parts.sheet) !== normalizeSheetName(sheetName)) {
     throw new Error(tf("bo.sheetPrefix", { r: raw, a: parts.sheet, b: String(sheetParam ?? sheetName) }));
   }
+  const wholeForm = wholeFormOf(parts.a1);
   const expanded = expandWholeRange(parts.a1, sheet);
   const rect = rectOf(expanded);
   if (!rect) throw new Error(tf("bo.badRange", { r: raw }));
@@ -243,7 +273,7 @@ function resolveArea(api: any, sheetParam: any, rawArg: any, argName: string): A
   if (rows <= 0 || cols <= 0 || rect.r2 >= rows || rect.c2 >= cols) {
     throw new Error(tf("bo.outOfBounds", { r: rangeA1, rows, cols }));
   }
-  return { sheet, sheetName, rect, rangeA1, raw };
+  return { sheet, sheetName, rect, rangeA1, raw, wholeForm };
 }
 
 function cellShow(cell: any): string {
@@ -256,7 +286,7 @@ function cellShow(cell: any): string {
   return "";
 }
 
-interface CellScan { content: number; styled: number; either: number; contentCells: string[] }
+interface CellScan { content: number; styled: number; either: number; contentCells: string[]; formulas: number; formulaNoValue: number }
 
 function scanCells(sheet: any, rect: Rect): CellScan {
   const h = Math.max(0, rect.r2 - rect.r1 + 1);
@@ -265,13 +295,17 @@ function scanCells(sheet: any, rect: Rect): CellScan {
   if (h > 0 && w > 0) {
     try { matrix = sheet.getRange(rect.r1, rect.c1, h, w).getCellDatas?.() ?? []; } catch { matrix = []; }
   }
-  let content = 0, styled = 0, either = 0;
+  let content = 0, styled = 0, either = 0, formulas = 0, formulaNoValue = 0;
   const contentCells: string[] = [];
   for (let i = 0; i < h; i++) {
     for (let j = 0; j < w; j++) {
       const cell = matrix?.[i]?.[j] ?? null;
       const hc = hasContent(cell);
       const hs = !!cell && cell.s !== undefined && cell.s !== null && cell.s !== "";
+      if (cell && cell.f !== null && cell.f !== undefined && String(cell.f).trim() !== "") {
+        formulas++;
+        if (cell.v === null || cell.v === undefined) formulaNoValue++;
+      }
       if (hc) {
         content++;
         contentCells.push(`${colLetter(rect.c1 + j)}${rect.r1 + i + 1}=${cellShow(cell)}`);
@@ -280,7 +314,7 @@ function scanCells(sheet: any, rect: Rect): CellScan {
       if (hc || hs) either++;
     }
   }
-  return { content, styled, either, contentCells };
+  return { content, styled, either, contentCells, formulas, formulaNoValue };
 }
 
 function mergeRects(sheet: any): Rect[] {
@@ -377,12 +411,243 @@ async function runClear(args: any, env: BatchEnv): Promise<Record<string, unknow
   };
 }
 
+// --------------------------------------------------------------------------
+// copy-range
+// --------------------------------------------------------------------------
+
+const PASTE_TYPE = {
+  all: "default-paste",
+  values: "special-paste-value",
+  formulas: "special-paste-formula",
+  formats: "special-paste-format",
+  colWidths: "special-paste-col-width",
+} as const;
+
+export type CopyWhat = keyof typeof PASTE_TYPE;
+
+const toIrange = (r: Rect) => ({ startRow: r.r1, endRow: r.r2, startColumn: r.c1, endColumn: r.c2 });
+
+/** 复制的源列被引擎的离散范围挖掉（通常是筛选隐藏行）时内部抛这个，不包成 engineThrew。 */
+class CoverageError extends Error {}
+
+/** K2：必须用 import 的标识符取服务；injector.get("sheet.clipboard-service") 会抛错。 */
+export function clipboard(api: any): ISheetClipboardService {
+  return api._injector.get(ISheetClipboardService) as ISheetClipboardService;
+}
+
+export async function paste(
+  clip: ISheetClipboardService,
+  from: { unitId: string; subUnitId: string },
+  src: Rect,
+  what: CopyWhat,
+  to: { unitId: string; subUnitId: string },
+  dst: Rect,
+): Promise<boolean> {
+  const anyClip = clip as any;
+  const cc = anyClip.generateCopyContent(from.unitId, from.subUnitId, toIrange(src), { copyType: "COPY" });
+  anyClip.copyContentCache().set(cc.copyId, {
+    unitId: to.unitId,
+    subUnitId: from.subUnitId, // 缓存条目记的是源表
+    range: cc.discreteRange,
+    matrix: cc.matrixFragment,
+    copyType: "COPY",
+    skipCellCopy: false,
+  });
+  try {
+    // 兜底：筛选隐藏行可能被引擎从离散范围里挖掉；没覆盖整个 source 就按 hiddenRows 报
+    const rowSet = new Set<number>((cc?.discreteRange?.rows ?? []).map(Number));
+    const missing: number[] = [];
+    for (let rr = src.r1; rr <= src.r2; rr++) if (!rowSet.has(rr)) missing.push(rr);
+    if (missing.length) {
+      throw new CoverageError(tf("bo.hiddenRows", {
+        r: a1Of(src), n: missing.length, rows: missing.map((i) => i + 1).join(listSep()),
+      }));
+    }
+    return await anyClip.pasteByCopyId(cc.copyId, PASTE_TYPE[what], {
+      unitId: to.unitId,
+      subUnitId: to.subUnitId, // 贴的目标表（跨表时和源表不同）
+      range: toIrange(dst),
+    });
+  } finally {
+    try { anyClip.setShowMenu(false); } catch { /* ignore */ }
+    try { anyClip.copyContentCache().del(cc.copyId); } catch { /* ignore */ }
+  }
+}
+
+/** 贴值前等公式缓存值就绪：每 20ms 轮询，最多 2000ms。 */
+export async function waitValuesReady(sheet: any, rect: Rect): Promise<boolean> {
+  const deadline = Date.now() + 2000;
+  while (true) {
+    if (scanCells(sheet, rect).formulaNoValue === 0) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function restoreActiveSheet(wb: any, prev: any): void {
+  try {
+    if (!prev) return;
+    const cur = wb?.getActiveSheet?.();
+    if (cur && String(cur.getSheetId?.()) === String(prev.getSheetId?.())) return;
+    prev.activate?.();
+  } catch { /* 切回失败不影响结果 */ }
+}
+
+function countRefErrors(sheet: any, rect: Rect): number {
+  const h = Math.max(0, rect.r2 - rect.r1 + 1);
+  const w = Math.max(0, rect.c2 - rect.c1 + 1);
+  if (!h || !w) return 0;
+  let matrix: any[][] = [];
+  try { matrix = sheet.getRange(rect.r1, rect.c1, h, w).getCellDatas?.() ?? []; } catch { return 0; }
+  let n = 0;
+  for (let i = 0; i < h; i++) {
+    for (let j = 0; j < w; j++) {
+      const cell = matrix?.[i]?.[j];
+      if (cell && cell.f !== null && cell.f !== undefined && String(cell.f).includes("#REF!")) n++;
+    }
+  }
+  return n;
+}
+
+async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
+  const api = env.api;
+  const whatRaw = args?.what;
+  const what = whatRaw === undefined || whatRaw === null ? "all" : String(whatRaw);
+  if (!(what in PASTE_TYPE)) throw new Error(tf("bo.badWhat", {}));
+  const copyWhat = what as CopyWhat;
+
+  const sourceSheetParam = (args?.sourceSheet !== undefined && args?.sourceSheet !== null && String(args.sourceSheet).trim() !== "")
+    ? args.sourceSheet : args?.sheet;
+  const srcArea = resolveArea(api, sourceSheetParam, args?.source, "source");
+  const tgtArea = resolveArea(api, args?.sheet, args?.target, "target");
+  const srcRect = srcArea.rect;
+  const srcW = srcRect.c2 - srcRect.c1 + 1;
+  const sourceDisplay = srcArea.wholeForm ?? srcArea.rangeA1;
+  const tgt = tgtArea.rect;
+
+  let dstRect: Rect;
+  if (copyWhat === "colWidths") {
+    // 列宽只看列：source 有几列，就从 target 的左上列开始贴几列
+    dstRect = { r1: tgt.r1, c1: tgt.c1, r2: tgt.r2, c2: tgt.c1 + srcW - 1 };
+  } else {
+    const shaped = copyTargetRect(srcRect, tgt);
+    if (!shaped) {
+      throw new Error(tf("bo.shapeMismatch", { t: tgtArea.wholeForm ?? tgtArea.rangeA1, s: sourceDisplay }));
+    }
+    dstRect = shaped;
+  }
+  const rangeDisplay = tgtArea.wholeForm ?? a1Of(dstRect);
+
+  // 目标越界（单格 target 按 source 形状展开后可能超出表边界）
+  const tRows = Number(tgtArea.sheet?.getMaxRows?.() ?? 0);
+  const tCols = Number(tgtArea.sheet?.getMaxColumns?.() ?? 0);
+  if (dstRect.r2 >= tRows || dstRect.c2 >= tCols) {
+    throw new Error(tf("bo.outOfBounds", { r: a1Of(dstRect), rows: tRows, cols: tCols }));
+  }
+
+  // 筛选隐藏行：源在 sourceSheet 上的行、目标在 sheet 上的行
+  const srcHidden = hiddenRowsIn(srcArea.sheet, [srcRect]);
+  if (srcHidden.length) {
+    throw new Error(tf("bo.hiddenRows", {
+      r: sourceDisplay, n: srcHidden.length, rows: srcHidden.map((i) => i + 1).join(listSep()),
+    }));
+  }
+  const tgtHidden = hiddenRowsIn(tgtArea.sheet, [dstRect]);
+  if (tgtHidden.length) {
+    throw new Error(tf("bo.hiddenRows", {
+      r: rangeDisplay, n: tgtHidden.length, rows: tgtHidden.map((i) => i + 1).join(listSep()),
+    }));
+  }
+
+  // 合并检查
+  let srcInsideMerges = 0;
+  if (copyWhat !== "colWidths") {
+    const sCls = classifyMerges(mergeRects(srcArea.sheet), srcRect);
+    const tCls = classifyMerges(mergeRects(tgtArea.sheet), dstRect);
+    if (sCls.straddle.length) {
+      throw new Error(tf("bo.mergeStraddle", { r: sourceDisplay, cells: joinCellTexts(sCls.straddle.map(a1Of), 20) }));
+    }
+    if (tCls.straddle.length) {
+      throw new Error(tf("bo.mergeStraddle", { r: rangeDisplay, cells: joinCellTexts(tCls.straddle.map(a1Of), 20) }));
+    }
+    if (copyWhat === "values" || copyWhat === "formulas") {
+      if (sCls.inside.length) {
+        throw new Error(tf("bo.mergeInSource", { r: sourceDisplay, cells: joinCellTexts(sCls.inside.map(a1Of), 20) }));
+      }
+      if (tCls.inside.length) {
+        throw new Error(tf("bo.mergeInTarget", { r: rangeDisplay, cells: joinCellTexts(tCls.inside.map(a1Of), 20) }));
+      }
+    }
+    if (copyWhat === "all" || copyWhat === "formats") srcInsideMerges = sCls.inside.length;
+  }
+
+  const samePos = String(srcArea.sheet?.getSheetId?.()) === String(tgtArea.sheet?.getSheetId?.())
+    && sameRect(srcRect, dstRect);
+  if (samePos && copyWhat !== "values") {
+    return {
+      sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, what: copyWhat,
+      changed: false, note: tf("bo.samePositionNote", {}),
+    };
+  }
+
+  const srcScan = scanCells(srcArea.sheet, srcRect);
+  if (copyWhat === "values") {
+    if (samePos && srcScan.formulas === 0) {
+      return {
+        sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, what: copyWhat,
+        changed: false, note: tf("bo.noFormulasNote", {}),
+      };
+    }
+    if (srcScan.formulas > 0) {
+      const ready = await waitValuesReady(srcArea.sheet, srcRect);
+      if (!ready) throw new Error(tf("bo.valuesNotReady", {}));
+    }
+  }
+
+  const tgtScan = scanCells(tgtArea.sheet, dstRect);
+
+  const clip = clipboard(api);
+  const wb = api.getActiveWorkbook();
+  const unitId = String(wb.getId());
+  const prevActive = wb.getActiveSheet?.();
+  const from = { unitId, subUnitId: String(srcArea.sheet.getSheetId()) };
+  const to = { unitId, subUnitId: String(tgtArea.sheet.getSheetId()) };
+  let ok = false;
+  try {
+    ok = await paste(clip, from, srcRect, copyWhat, to, dstRect);
+  } catch (e: any) {
+    if (e instanceof CoverageError) throw e;
+    throw new Error(tf("bo.engineThrew", { msg: String(e?.message ?? e) }));
+  } finally {
+    restoreActiveSheet(wb, prevActive);
+  }
+  if (!ok) throw new Error(tf("bo.engineRefused", {}));
+
+  const refErrors = (copyWhat === "formulas" || copyWhat === "all") ? countRefErrors(tgtArea.sheet, dstRect) : 0;
+  const cross = String(srcArea.sheet?.getSheetId?.()) !== String(tgtArea.sheet?.getSheetId?.());
+  return {
+    sheet: tgtArea.sheetName,
+    source: sourceDisplay,
+    range: rangeDisplay,
+    what: copyWhat,
+    ...(copyWhat !== "colWidths" ? { cells: srcScan.content } : {}),
+    ...(copyWhat === "values" ? { formulasReplaced: srcScan.formulas } : {}),
+    ...(copyWhat !== "colWidths" && !samePos ? { overwrittenCells: tgtScan.content } : {}),
+    ...(copyWhat === "colWidths" ? { colWidths: srcW } : {}),
+    ...(srcInsideMerges > 0 ? { mergesSet: srcInsideMerges } : {}),
+    ...(cross ? { sourceSheet: srcArea.sheetName } : {}),
+    ...(refErrors > 0 ? { refErrors } : {}),
+    undoable: true,
+  };
+}
+
 export async function runBatchOp(
   action: string,
   args: any,
   env: BatchEnv,
 ): Promise<Record<string, unknown>> {
   if (action === "clear") return runClear(args, env);
+  if (action === "copy") return runCopy(args, env);
   throw new Error(tf("tr.unsupportedRangeOp", { action: String(action) }));
 }
 

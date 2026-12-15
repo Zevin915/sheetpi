@@ -3011,6 +3011,119 @@ try:
     check(all(str(v) == "" for v in (r.get("afterVals") or [])), f"clear-range：执行后 B2:B4 清空: {r.get('afterVals')}")
     check(r.get("undoBtn") is True and r.get("undoVals") == ["12345", "250000", "8000"], f"clear-range：撤销后三个值回来: undoBtn={r.get('undoBtn')} vals={r.get('undoVals')}")
 
+    # 15.7d41 主人那句话：助手一句话完成「把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列」
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('万元验收', 40, 8);
+      t.getRange(0, 0, 4, 2).setValues([['item', 'amount'], ['甲', 12345], ['乙', 250000], ['丙', 8000]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const tasks = [
+        { task: 'write-range', params: { sheet: '万元验收', range: 'C1', values: [['amount_wan']] } },
+        { task: 'formula-write', params: { sheet: '万元验收', range: 'C2:C4', formula: '=B2/10000' } },
+        { task: 'copy-range', params: { sheet: '万元验收', source: 'C2:C4', target: 'C2:C4', what: 'values' } },
+        { task: 'rows-cols', params: { sheet: '万元验收', action: 'delete-cols', range: 'B:B' } },
+      ];
+      const rounds = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        rounds.push(tools.map(m => String(m.content || '')));
+        const n = tools.length;
+        if (n < tasks.length) {
+          const call = tasks[n];
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_' + (n + 1), type: 'function',
+            function: { name: 'task', arguments: JSON.stringify(call) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '已把 amount 列换算成 amount_wan 列，并删除 amount 列。' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const modeText = mb ? mb.textContent : '';
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      let confirmCount = 0, confirmText = '', confirmClicked = false;
+      for (let i = 0; i < 300 && rounds.length < tasks.length + 1; i++) {
+        const card = document.querySelector('.agent-confirm');
+        if (card && !confirmClicked) {
+          confirmCount++;
+          confirmText = card.textContent || '';
+          confirmClicked = true;
+          card.querySelector('.agent-btn.primary')?.click();
+        } else if (!card) {
+          confirmClicked = false;
+        }
+        await new Promise(r => setTimeout(r, 100));
+      }
+      await new Promise(r => setTimeout(r, 500));
+      const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
+      const asst = [...document.querySelectorAll('.agent-msg.assistant .md')];
+      const finalText = asst.length ? String(asst[asst.length - 1].textContent || '') : '';
+      const gridOf = (h, w) => t.getRange(0, 0, h, w).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+      const finalGrid = gridOf(4, 2);
+      const undos = [...document.querySelectorAll('.agent-undo')];
+      const undoCount = undos.length;
+      undos[undos.length - 1]?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const undoGrid = gridOf(4, 3);
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { modeText, rounds: rounds.length, finalTools, confirmCount, confirmText, finalText, finalGrid, undoCount, undoGrid, cleared: !S.agentMock };
+    })()""")
+    try:
+        tools = [json.loads(x) for x in (r.get("finalTools") or [])]
+    except Exception:
+        tools = []
+    check(r.get("modeText") == "自主", f"主人场景：权限档为自主: {r.get('modeText')}")
+    check(len(tools) == 4 and all("error" not in t for t in tools), f"主人场景：四步工具调用依次执行且无 error: {len(tools)} / {[t.get('error') for t in tools]}")
+    ctext = str(r.get("confirmText") or "")
+    check(r.get("confirmCount") == 1 and "delete-cols" in ctext and "执行后可撤销" in ctext,
+          f"主人场景：只有删除列弹确认卡（可撤销）: count={r.get('confirmCount')} text={ctext[:120]}")
+    if len(tools) >= 1:
+        check(tools[0].get("written") == 1 and str(tools[0].get("range", "")).startswith("C1") and tools[0].get("sheet") == "万元验收",
+              f"主人场景：第1步 write-range 回执: {tools[0]}")
+    else:
+        check(False, "主人场景：第1步 write-range 回执缺失")
+    if len(tools) >= 2:
+        check(tools[1].get("written") == 3 and tools[1].get("formula") == "=B2/10000" and tools[1].get("range") == "C2:C4",
+              f"主人场景：第2步 formula-write 回执: {tools[1]}")
+    else:
+        check(False, "主人场景：第2步 formula-write 回执缺失")
+    if len(tools) >= 3:
+        t3 = {k: v for k, v in tools[2].items() if k != "_hint"}
+        check(t3 == {"sheet": "万元验收", "source": "C2:C4", "range": "C2:C4", "what": "values", "cells": 3, "formulasReplaced": 3, "undoable": True},
+              f"主人场景：第3步 copy-range 回执: {tools[2]}")
+    else:
+        check(False, "主人场景：第3步 copy-range 回执缺失")
+    if len(tools) >= 4:
+        check(tools[3].get("action") == "delete-cols" and tools[3].get("index") == 1 and tools[3].get("count") == 1 and tools[3].get("undoable") is True,
+              f"主人场景：第4步 rows-cols 回执: {tools[3]}")
+    else:
+        check(False, "主人场景：第4步 rows-cols 回执缺失")
+    ftext = str(r.get("finalText") or "")
+    check("amount_wan" in ftext and not str(r.get("error") or ""), f"主人场景：助手给出完成回复: {ftext[:60]}")
+    final_grid = r.get("finalGrid") or []
+    check(final_grid == [['"item"', '"amount_wan"'], ['"甲"', '1.2345'], ['"乙"', '25'], ['"丙"', '0.8']]
+          and not any(("#REF!" in c or c.startswith("=")) for row in final_grid for c in row),
+          f"主人场景：最终结果纯数值无公式/无 #REF!: {final_grid}")
+    undo_grid = r.get("undoGrid") or []
+    check(undo_grid == [['"item"', '"amount"', '"amount_wan"'], ['"甲"', '12345', '1.2345'], ['"乙"', '250000', '25'], ['"丙"', '8000', '0.8']],
+          f"主人场景：撤销一步后 amount 列回来、列顺序和数据还原: {undo_grid}")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64

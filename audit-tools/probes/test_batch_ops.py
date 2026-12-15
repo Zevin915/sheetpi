@@ -2159,3 +2159,427 @@ class TestClearRange:
         assert out["after"]["cells"] == out["before"]["cells"]
         assert out["after"]["st"] == out["before"]["st"]
         assert out["after"]["fout"] == [1]
+
+
+# ===========================================================================
+# TestCopyRange（12 条：4 形状 + what / 跨表 / 合并 / 同位置 / 覆盖 / 空格清目标 / 筛选隐藏 / 主人场景）
+# ===========================================================================
+
+COPY_GRID = [
+    ["item", "amount", "note", "extra", "tgt"],
+    ["甲", 12345, "n1", "x1", "old1"],
+    ["乙", 250000, "n2", "x2", "old2"],
+    ["丙", 8000, "n3", "x3", None],
+]
+
+OWNER_ROWS = [["item", "amount"], ["甲", 12345], ["乙", 250000], ["丙", 8000]]
+
+
+def _pad_rows(rows, cols=12):
+    return [list(r) + [None] * (cols - len(r)) for r in rows]
+
+
+class TestCopyRange:
+    @pytest.mark.parametrize("shape,expected_range,expected_cells", [
+        ("C2", "H2", 1),
+        ("B2:B4", "H2:H4", 3),
+        ("B2:D2", "H2:J2", 3),
+        ("B2:C4", "H2:I4", 6),
+    ])
+    def test_shapes(self, page, shape, expected_range, expected_cells):
+        body = r'''
+        const before = { grid: fml(sh,0,0,6,10), merges: merges(sh) };
+        const res = await run("copy-range", { sheet: "明细", source: P.shape, target: "H2", what: "all" });
+        await sleep(150);
+        const after = { grid: fml(sh,0,0,6,10), sel: a1(sh), active: activeName(), merges: merges(sh), st: S.undoProbe().status };
+        api.undo(); await sleep(200);
+        const undone = { grid: fml(sh,0,0,6,10), merges: merges(sh) };
+        return { before, res, after, undone };
+        '''
+        out = page(body, rows=30, cols=12, cells=COPY_GRID,
+                   params={"shape": shape})
+        assert out["res"] == {"ok": {
+            "sheet": "明细", "source": shape, "range": expected_range, "what": "all",
+            "cells": expected_cells, "overwrittenCells": 0, "undoable": True,
+        }}
+        src = _rect(shape)
+        dst = _rect(expected_range)
+        sr, sc = src["startRow"], src["startColumn"]
+        dr, dc = dst["startRow"], dst["startColumn"]
+        dh = dst["endRow"] - dr + 1
+        dw = dst["endColumn"] - dc + 1
+        for i in range(6):
+            for j in range(10):
+                in_dst = dr <= i <= dst["endRow"] and dc <= j <= dst["endColumn"]
+                if in_dst:
+                    expected = out["before"]["grid"][sr + (i - dr)][sc + (j - dc)]
+                    assert out["after"]["grid"][i][j] == expected, (shape, i, j)
+                else:
+                    assert out["after"]["grid"][i][j] == out["before"]["grid"][i][j], (shape, i, j)
+        assert out["after"]["sel"] == expected_range
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["st"] == {"undos": 1, "redos": 0}
+        assert out["after"]["merges"] == out["before"]["merges"]
+        assert out["undone"]["grid"] == out["before"]["grid"]
+        assert out["undone"]["merges"] == out["before"]["merges"]
+
+    def test_what(self, page):
+        body = r'''
+        sh.getRange("G2:G4").setFontWeight("bold");
+        sh.setColumnWidth(2, 200);
+        await sleep(200);
+        const snapState = () => ({
+          cells: fml(sh,0,0,10,10),
+          widths: [0,1,2,3,4,5,6,7,8,9].map(i => sh.getColumnWidth(i)),
+          bold: boldGrid(sh,0,0,10,10),
+        });
+        const initial = snapState();
+        const out = {};
+        out.values = await run("copy-range", { sheet: "明细", source: "C2:C4", target: "D6", what: "values" });
+        await sleep(250);
+        out.afterValues = { d6: g(sh,"D6"), d7: g(sh,"D7"), d8: g(sh,"D8") };
+        api.undo(); await sleep(200);
+        out.undoValues = snapState();
+        out.formulas = await run("copy-range", { sheet: "明细", source: "C2:C4", target: "F6", what: "formulas" });
+        await sleep(200);
+        out.afterFormulas = { f6: gm(sh,"F6"), f7: gm(sh,"F7"), f8: gm(sh,"F8") };
+        api.undo(); await sleep(200);
+        out.undoFormulas = snapState();
+        out.formats = await run("copy-range", { sheet: "明细", source: "G2:G4", target: "H2", what: "formats" });
+        await sleep(200);
+        out.afterFormats = { h2: bold(sh,"H2"), h3: bold(sh,"H3"), h4: bold(sh,"H4"), g2: bold(sh,"G2") };
+        api.undo(); await sleep(200);
+        out.undoFormats = snapState();
+        out.colWidths = await run("copy-range", { sheet: "明细", source: "C:C", target: "F:F", what: "colWidths" });
+        await sleep(200);
+        out.afterWidths = { widths: [0,1,2,3,4,5,6,7,8,9].map(i => sh.getColumnWidth(i)) };
+        api.undo(); await sleep(200);
+        out.undoWidths = { widths: [0,1,2,3,4,5,6,7,8,9].map(i => sh.getColumnWidth(i)) };
+        out.final = snapState();
+        return { initial, out };
+        '''
+        cells = _pad_rows([
+            ["item", "amount", "note"],
+            ["甲", 12345, "=B2*10", None, None, None, "p"],
+            ["乙", 250000, "=B3*10", None, None, None, "q"],
+            ["丙", 8000, "=B4*10", None, None, None, "r"],
+        ])
+        out = page(body, rows=30, cols=12, cells=cells)
+        o = out["out"]
+        assert o["values"] == {"ok": {
+            "sheet": "明细", "source": "C2:C4", "range": "D6:D8", "what": "values",
+            "cells": 3, "formulasReplaced": 3, "overwrittenCells": 0, "undoable": True,
+        }}
+        assert o["afterValues"]["d6"] == {"v": 123450, "f": None, "t": 2, "s": None}
+        assert o["afterValues"]["d7"] == {"v": 2500000, "f": None, "t": 2, "s": None}
+        assert o["afterValues"]["d8"] == {"v": 80000, "f": None, "t": 2, "s": None}
+        assert o["undoValues"] == out["initial"]
+        assert o["formulas"] == {"ok": {
+            "sheet": "明细", "source": "C2:C4", "range": "F6:F8", "what": "formulas",
+            "cells": 3, "overwrittenCells": 0, "undoable": True,
+        }}
+        assert o["afterFormulas"]["f6"] == "=E6*10"
+        assert o["afterFormulas"]["f7"] == "=E7*10"
+        assert o["afterFormulas"]["f8"] == "=E8*10"
+        assert o["undoFormulas"] == out["initial"]
+        assert o["formats"] == {"ok": {
+            "sheet": "明细", "source": "G2:G4", "range": "H2:H4", "what": "formats",
+            "cells": 3, "overwrittenCells": 0, "undoable": True,
+        }}
+        assert o["afterFormats"] == {"h2": True, "h3": True, "h4": True, "g2": True}
+        assert o["undoFormats"] == out["initial"]
+        assert o["colWidths"] == {"ok": {
+            "sheet": "明细", "source": "C:C", "range": "F:F", "what": "colWidths",
+            "colWidths": 1, "undoable": True,
+        }}
+        assert o["afterWidths"]["widths"][2] == 200
+        assert o["afterWidths"]["widths"][5] == 200
+        assert o["undoWidths"]["widths"][5] == out["initial"]["widths"][5]
+        assert o["final"] == out["initial"]
+
+    def test_cross_sheet(self, page):
+        body = r'''
+        const sumSh = wb.getSheetByName("汇总");
+        sh.getRange("F6").activate();
+        await sleep(100);
+        const beforeSel = a1(sh);
+        const beforeDet = fml(sh,0,1,4,2);
+        const beforeSum = fml(sumSh,0,0,4,2);
+        const res = await run("copy-range", { sheet: "汇总", sourceSheet: "明细", source: "B1:C4", target: "A1", what: "all" });
+        await sleep(250);
+        const after = { res, active: activeName(), sel: a1(sh), det: fml(sh,0,1,4,2), sum: fml(sumSh,0,0,4,2) };
+        api.undo(); await sleep(200);
+        const undo = { sum: fml(sumSh,0,0,4,2), det: fml(sh,0,1,4,2), active: activeName() };
+        return { beforeSel, beforeDet, beforeSum, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=_pad_rows([
+            ["hdr", "b1", "c1"],
+            [None, "b2", "c2"],
+            [None, "b3", "c3"],
+            [None, "b4", "c4"],
+        ]), extra_sheets=[{"name": "汇总", "cells": []}])
+        assert out["beforeSel"] == "F6"
+        assert out["beforeSum"] == [["∅", "∅"], ["∅", "∅"], ["∅", "∅"], ["∅", "∅"]]
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "汇总", "source": "B1:C4", "range": "A1:B4", "what": "all",
+            "cells": 8, "overwrittenCells": 0, "sourceSheet": "明细", "undoable": True,
+        }}
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["sel"] == "F6"
+        assert out["after"]["det"] == out["beforeDet"]
+        assert out["after"]["sum"] == out["beforeDet"]
+        assert out["undo"]["sum"] == out["beforeSum"]
+        assert out["undo"]["det"] == out["beforeDet"]
+
+    def test_merged_cells(self, page):
+        body = r'''
+        const beforeData = fml(sh,0,0,14,12);
+        const m0 = merges(sh);
+        const refSource = await run("copy-range", { sheet: "明细", source: "B2:C3", target: "A10", what: "values" });
+        const refTarget = await run("copy-range", { sheet: "明细", source: "E2:F3", target: "H2", what: "values" });
+        const refStraddle = await run("copy-range", { sheet: "明细", source: "K2:K3", target: "A12", what: "all" });
+        await sleep(100);
+        const afterRefuse = { m0, refSource, refTarget, refStraddle, merges: merges(sh), data: fml(sh,0,0,14,12) };
+        const ok = await run("copy-range", { sheet: "明细", source: "B2:C3", target: "A6", what: "all" });
+        await sleep(200);
+        const after = { ok, merges: merges(sh), block: fml(sh,5,0,2,2) };
+        api.undo(); await sleep(200);
+        const undo = { merges: merges(sh) };
+        return { beforeData, afterRefuse, after, undo };
+        '''
+        r0 = [None] * 12
+        r1 = [None] * 12
+        r1[1] = "s1"; r1[4] = "e1"; r1[5] = "f1"; r1[7] = "h1"; r1[10] = "k1"
+        r2 = [None] * 12
+        r2[1] = "s2"; r2[4] = "e2"; r2[5] = "f2"; r2[7] = "h3"; r2[8] = "i3"; r2[10] = "k3"
+        out = page(body, rows=30, cols=12, cells=[r0, r1, r2], merges=("B2:C2", "H2:I2", "K2:L2"))
+        assert out["beforeData"] == out["afterRefuse"]["data"]
+        assert out["afterRefuse"]["refSource"] == {"err": "源区域 B2:C3 里有合并单元格：B2:C2。只贴值或公式会把合并丢掉；要连合并一起带过去用 what=all 或 formats，或者先 task(unmerge)。"}
+        assert out["afterRefuse"]["refTarget"] == {"err": "目标位置 H2:I3 里有合并单元格：H2:I2。请先 task(unmerge)，或者换个位置。"}
+        assert out["afterRefuse"]["refStraddle"] == {"err": "区域 K2:K3 把合并单元格 K2:L2 切开了。请把区域改成正好包住整个合并单元格，或者先 task(unmerge)。"}
+        assert out["afterRefuse"]["m0"] == out["afterRefuse"]["merges"]
+        assert out["after"]["ok"] == {"ok": {
+            "sheet": "明细", "source": "B2:C3", "range": "A6:B7", "what": "all",
+            "cells": 2, "overwrittenCells": 0, "mergesSet": 1, "undoable": True,
+        }}
+        assert set(out["after"]["merges"]) == {"1,1:1,2", "1,7:1,8", "1,10:1,11", "5,0:5,1"}
+        assert out["after"]["block"] == [['"s1"', "∅"], ['"s2"', "∅"]]
+        assert set(out["undo"]["merges"]) == {"1,1:1,2", "1,7:1,8", "1,10:1,11"}
+
+    def test_same_position(self, page):
+        body = r'''
+        const before = fml(sh,0,0,4,3);
+        const w = await run("write-range", { sheet: "明细", range: "A1", values: [["mark"]] });
+        await sleep(150);
+        const st0 = S.undoProbe().status;
+        const rAll = await run("copy-range", { sheet: "明细", source: "B2:B4", target: "B2:B4", what: "all" });
+        const st1 = S.undoProbe().status;
+        const afterAll = fml(sh,0,0,4,3);
+        const rVals = await run("copy-range", { sheet: "明细", source: "B2:B4", target: "B2:B4", what: "values" });
+        const st2 = S.undoProbe().status;
+        const afterVals = fml(sh,0,0,4,3);
+        api.undo(); await sleep(200);
+        const st3 = S.undoProbe().status;
+        const afterUndo = fml(sh,0,0,4,3);
+        return { before, w, st0, rAll, st1, afterAll, rVals, st2, afterVals, st3, afterUndo };
+        '''
+        out = page(body, rows=30, cols=12, cells=_pad_rows([
+            ["h1", "h2", "h3"],
+            [None, 1, None],
+            [None, 2, None],
+            [None, 3, None],
+        ]))
+        assert "err" not in out["w"], out["w"]
+        assert out["st0"] == {"undos": 1, "redos": 0}
+        assert out["rAll"] == {"ok": {
+            "sheet": "明细", "source": "B2:B4", "range": "B2:B4", "what": "all",
+            "changed": False, "note": "source 和 target 是同一个位置，没有改动。",
+        }}
+        assert out["st1"] == out["st0"]
+        assert out["rVals"] == {"ok": {
+            "sheet": "明细", "source": "B2:B4", "range": "B2:B4", "what": "values",
+            "changed": False, "note": "源区域里没有公式，不需要贴值。",
+        }}
+        assert out["st2"] == out["st0"]
+        assert out["afterAll"] == out["afterVals"]
+        assert out["st3"] == {"undos": 0, "redos": 1}
+        assert out["afterUndo"] == out["before"]
+
+    def test_reports_overwritten_cells(self, page):
+        body = r'''
+        const before = fml(sh,0,0,4,5);
+        const res = await run("copy-range", { sheet: "明细", source: "A2:B2", target: "D2" });
+        await sleep(200);
+        const after = { res, d2: g(sh,"D2"), e2: g(sh,"E2"), a2: g(sh,"A2"), grid: fml(sh,0,0,4,5) };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,4,5) };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=_pad_rows([
+            ["h1", "h2", "h3", "h4", "h5"],
+            ["a1", "b1", None, "old1", "old2"],
+            ["a2", "b2", None, None, None],
+        ]))
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "明细", "source": "A2:B2", "range": "D2:E2", "what": "all",
+            "cells": 2, "overwrittenCells": 2, "undoable": True,
+        }}
+        assert out["after"]["d2"]["v"] == "a1"
+        assert out["after"]["e2"]["v"] == "b1"
+        assert out["after"]["a2"]["v"] == "a1"
+        assert out["undo"]["grid"] == out["before"]
+
+    def test_empty_cells_in_source_clear_the_target(self, page):
+        body = r'''
+        const before = fml(sh,0,0,4,8);
+        const res = await run("copy-range", { sheet: "明细", source: "D1:E2", target: "G1", what: "all" });
+        await sleep(200);
+        const after = { res, g1: g(sh,"G1"), h1: g(sh,"H1"), g2: g(sh,"G2"), h2: g(sh,"H2"), grid: fml(sh,0,0,4,8) };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,4,8) };
+        return { before, after, undo };
+        '''
+        r0 = [None] * 12
+        r0[4] = "srcE"; r0[6] = "oldG1"; r0[7] = "oldH1"
+        r1 = [None] * 12
+        r1[3] = "srcD"; r1[6] = "oldG2"; r1[7] = "oldH2"
+        out = page(body, rows=30, cols=12, cells=[r0, r1])
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "明细", "source": "D1:E2", "range": "G1:H2", "what": "all",
+            "cells": 2, "overwrittenCells": 4, "undoable": True,
+        }}
+        assert (out["after"]["g1"] or {}).get("v") is None
+        assert out["after"]["h1"]["v"] == "srcE"
+        assert out["after"]["g2"]["v"] == "srcD"
+        assert (out["after"]["h2"] or {}).get("v") is None
+        assert out["undo"]["grid"] == out["before"]
+
+    def test_filter_hidden_rows_are_refused(self, page):
+        # 源里有筛选隐藏行
+        body_src = r'''
+        const fout = await mkFilter(sh, "A1:B4", 0, ["h1", "a2", "a3"]);
+        const before = { grid: fml(sh,0,0,4,4), st: S.undoProbe().status };
+        const res = await run("copy-range", { sheet: "明细", source: "B2:B3", target: "F2", what: "all" });
+        await sleep(100);
+        const after = { grid: fml(sh,0,0,4,4), st: S.undoProbe().status, fout: sh.getFilter().getFilteredOutRows() };
+        return { fout, before, res, after };
+        '''
+        s = page(body_src, rows=30, cols=12, cells=_pad_rows([
+            ["h1", "h2"],
+            ["a1", "b1"],
+            ["a2", "b2"],
+            ["a3", "b3"],
+        ]))
+        assert s["fout"] == [1]
+        assert s["res"] == {"err": "区域 B2:B3 里有 1 行被筛选隐藏了（第 2 行），引擎会跳过它们。请先 task(filter-off) 取消筛选，或者把范围缩小到可见行。"}
+        assert s["after"]["grid"] == s["before"]["grid"]
+        assert s["after"]["st"] == s["before"]["st"]
+        assert s["after"]["fout"] == [1]
+
+        # 目标落点的行里有筛选隐藏行（源行可见）
+        body_tgt = r'''
+        const fout = await mkFilter(sh, "A1:B4", 0, ["h1", "a2", "a3"]);
+        const before = { grid: fml(sh,0,0,4,8), st: S.undoProbe().status };
+        const res = await run("copy-range", { sheet: "明细", source: "B3", target: "F2", what: "all" });
+        await sleep(100);
+        const after = { grid: fml(sh,0,0,4,8), st: S.undoProbe().status, fout: sh.getFilter().getFilteredOutRows() };
+        return { fout, before, res, after };
+        '''
+        t = page(body_tgt, rows=30, cols=12, cells=_pad_rows([
+            ["h1", "h2"],
+            ["a1", "b1"],
+            ["a2", "b2"],
+            ["a3", "b3"],
+        ]))
+        assert t["fout"] == [1]
+        assert t["res"] == {"err": "区域 F2 里有 1 行被筛选隐藏了（第 2 行），引擎会跳过它们。请先 task(filter-off) 取消筛选，或者把范围缩小到可见行。"}
+        assert t["after"]["grid"] == t["before"]["grid"]
+        assert t["after"]["st"] == t["before"]["st"]
+
+    def test_owner_scenario(self, page):
+        body = r'''
+        const grid = (h, w) => fml(sh,0,0,h,w);
+        const before = grid(4, 3);
+        const r1 = await run("write-range", { sheet: "万元验收", range: "C1", values: [["amount_wan"]] });
+        await sleep(150);
+        const r2 = await run("formula-write", { sheet: "万元验收", range: "C2:C4", formula: "=B2/10000" });
+        await sleep(250);
+        const afterFormula = grid(4, 3);
+        const r3 = await run("copy-range", { sheet: "万元验收", source: "C2:C4", target: "C2:C4", what: "values" });
+        await sleep(250);
+        const afterCopy = { c: [g(sh,"C2"), g(sh,"C3"), g(sh,"C4")], grid: grid(4, 3) };
+        const r4 = await run("rows-cols", { sheet: "万元验收", action: "delete-cols", range: "B:B" });
+        await sleep(300);
+        const afterDelete = { grid: grid(4, 2), b2: g(sh,"B2"), b3: g(sh,"B3"), b4: g(sh,"B4") };
+        api.undo(); await sleep(250);
+        const undo1 = { grid: grid(4, 3), c: [g(sh,"C2"), g(sh,"C3"), g(sh,"C4")] };
+        api.undo(); await sleep(250);
+        const undo2 = { grid: grid(4, 3) };
+        api.undo(); await sleep(250);
+        const undo3 = { grid: grid(4, 3) };
+        api.undo(); await sleep(250);
+        const undo4 = { grid: grid(4, 3), st: S.undoProbe().status };
+        return { before, r1, r2, afterFormula, r3, afterCopy, r4, afterDelete, undo1, undo2, undo3, undo4 };
+        '''
+        out = page(body, rows=30, cols=12, cells=OWNER_ROWS, sheet_name="万元验收", name="万元验收")
+        assert out["before"] == [
+            ['"item"', '"amount"', "∅"],
+            ['"甲"', "12345", "∅"],
+            ['"乙"', "250000", "∅"],
+            ['"丙"', "8000", "∅"],
+        ]
+        assert "err" not in out["r1"], out["r1"]
+        assert out["r1"]["ok"]["written"] == 1
+        assert out["r1"]["ok"]["range"] == "C1:C1"
+        assert out["r1"]["ok"]["sheet"] == "万元验收"
+        assert out["r2"] == {"ok": {"written": 3, "formula": "=B2/10000", "range": "C2:C4"}}
+        assert out["afterFormula"][0][2] == '"amount_wan"'
+        assert out["afterFormula"][1][2] == "=B2/10000"
+        assert out["afterFormula"][2][2] == "=B3/10000"
+        assert out["afterFormula"][3][2] == "=B4/10000"
+        assert out["r3"] == {"ok": {
+            "sheet": "万元验收", "source": "C2:C4", "range": "C2:C4", "what": "values",
+            "cells": 3, "formulasReplaced": 3, "undoable": True,
+        }}
+        assert out["afterCopy"]["c"] == [
+            {"v": 1.2345, "f": None, "t": 2, "s": None},
+            {"v": 25, "f": None, "t": 2, "s": None},
+            {"v": 0.8, "f": None, "t": 2, "s": None},
+        ]
+        assert out["afterCopy"]["grid"] == [
+            ['"item"', '"amount"', '"amount_wan"'],
+            ['"甲"', "12345", "1.2345"],
+            ['"乙"', "250000", "25"],
+            ['"丙"', "8000", "0.8"],
+        ]
+        assert out["r4"] == {"ok": {"action": "delete-cols", "index": 1, "count": 1, "undoable": True}}
+        assert out["afterDelete"]["grid"] == [
+            ['"item"', '"amount_wan"'],
+            ['"甲"', "1.2345"],
+            ['"乙"', "25"],
+            ['"丙"', "0.8"],
+        ]
+        assert not any("#REF!" in c for row in out["afterDelete"]["grid"] for c in row)
+        assert all(out["afterDelete"][k]["t"] == 2 and out["afterDelete"][k]["f"] is None for k in ("b2", "b3", "b4"))
+        # 撤销链四步可退；amount 列回来后 amount_wan 仍是纯数值、没有 #REF!
+        assert out["undo1"]["grid"] == [
+            ['"item"', '"amount"', '"amount_wan"'],
+            ['"甲"', "12345", "1.2345"],
+            ['"乙"', "250000", "25"],
+            ['"丙"', "8000", "0.8"],
+        ]
+        assert out["undo1"]["c"] == out["afterCopy"]["c"]
+        assert out["undo2"]["grid"] == [
+            ['"item"', '"amount"', '"amount_wan"'],
+            ['"甲"', "12345", "=B2/10000"],
+            ['"乙"', "250000", "=B3/10000"],
+            ['"丙"', "8000", "=B4/10000"],
+        ]
+        assert out["undo3"]["grid"] == [
+            ['"item"', '"amount"', '"amount_wan"'],
+            ['"甲"', "12345", "∅"],
+            ['"乙"', "250000", "∅"],
+            ['"丙"', "8000", "∅"],
+        ]
+        assert out["undo4"]["grid"] == out["before"]
+        assert out["undo4"]["st"] == {"undos": 0, "redos": 4}

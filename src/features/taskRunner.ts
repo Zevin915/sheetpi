@@ -298,6 +298,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "delete-sheets": return runAgentTool("sheet_op", { action: "delete-many", names: p.names });
       case "unmerge": return runAgentTool("format_op", { action: "unmerge", sheet: p.sheet, range: p.range });
       case "clear-range": return runAgentTool("range_batch_op", { action: "clear", ...p });
+      case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });
       default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
     }
 }
