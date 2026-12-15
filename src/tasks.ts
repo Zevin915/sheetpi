@@ -41,6 +41,7 @@ export const TASKS: TaskDef[] = [
   { id: "freeze", label: "冻结行列", description: "冻结前 N 行/前 N 列；mode=none 取消。", params: "rows? cols? mode? sheet?", examples: ["冻结第一列和第三行"], risk: "write" },
   { id: "sort", label: "排序", description: "按区域首列（或活动列）升序/降序排列整行。单列/单格选区会自动扩展成连续数据块（遇到整列空白就停，数据块之外的内容不参与排序，回执 sortedRange 是实际排序的区域）；首行是表头时自动跳过（数字表头也能识别），拿不准就传 hasHeader: true 或 false。排序一步可撤销（undoable）。", params: "direction=asc|desc sheet? range? hasHeader?", examples: ["按金额降序"], risk: "write" },
   { id: "text2num", label: "文本转数值", description: "把选中的文本数字批量转成数值。", params: "sheet? range?", examples: ["把金额列转成数值"], risk: "write" },
+  { id: "num2text", label: "字符转文字", description: "把选中区域的数字批量转成文本存储（Excel「数字存为文本」绿三角语义）。直接写文本、不过数字识别，整列结果一致；公式格和日期格不动，回执 converted 是转换数，skippedFormulas / skippedDates 是跳过的公式格 / 日期格式格数。", params: "sheet? range?", examples: ["把金额列转成文本"], risk: "write" },
   { id: "format-style", label: "设置格式", description: "设单元格样式。numberFormat 口语可说：百分比 / 百分比2位 / 千分位 / 千分位两位 / 万元 / 货币 / 日期 / 年月 / 整数 / 文本，或直接给格式码。border：true 四边细线、false 清除，或 {t,r,b,l: 线型}；borderStyle 给线型（thin/medium/thick/dashed/dotted），borderColor 给颜色。strike 删除线；fontFamily 字体。", params: "range style{bold,italic,underline,strike,fontSize,fontFamily,color,bg,align,valign,wrap,numberFormat,border,borderStyle,borderColor} sheet?", examples: ["把 C 列改成百分比，保留两位小数", "金额列加千分位", "给表头加粗黑边框", "A2 加删除线", "这张表统一用微软雅黑"], risk: "write" },
   { id: "merge", label: "合并单元格", description: "合并指定区域。", params: "range sheet?", examples: ["合并 A1:C1"], risk: "danger" },
   { id: "resize", label: "列宽行高", description: "调整列宽/行高，支持批量。按 range 的写法自动判断改行还是改列：行写 17:17、3:5，列写 A:AN、C:C。size=固定像素；auto=true 按内容自适应（行高、列宽都能用）。注意：行高固定之后再写入更长的文字，行不会自动变高，写完用 layout-check 核对。", params: "range（17:17 / A:AN / A17:C17 / all）target=row|col（A1 写法和 all 时必填）index? size? auto? sheet?", examples: ["把 A:AN 列宽设为 6", "49:200 行高 20", "第 38 行按内容自适应"], risk: "write" },
@@ -208,6 +209,12 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     description: "Convert the selected text numbers into real numbers in bulk.",
     params: "sheet? range?",
     examples: ["Turn the Amount column into numbers"],
+  },
+  "num2text": {
+    label: "Convert to text",
+    description: "Store the selected numbers as text in bulk (Excel's number-stored-as-text green triangle). Writes are forced to text without re-running number recognition, so the whole column converts consistently. Formula cells and date-formatted cells are left untouched: converted is how many cells changed, skippedFormulas / skippedDates count the skipped ones.",
+    params: "sheet? range?",
+    examples: ["Store the Amount column as text"],
   },
   "format-style": {
     label: "Set format",
