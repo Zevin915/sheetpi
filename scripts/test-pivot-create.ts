@@ -474,8 +474,8 @@ async function testLayoutToggles(): Promise<void> {
   );
   assert(pt.includes(`updatedVersion="8" minRefreshableVersion="3"`), "版本号：updatedVersion=8 minRefreshableVersion=3");
   assert(
-    pt.includes(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="1" showColStripes="1" showLastColumn="1"/>`),
-    "样式：PivotStyleLight16 配置",
+    pt.includes(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>`),
+    "样式：PivotStyleLight16 配置（无条纹，对齐 Excel 样本）",
   );
 
   const wbXml = (await readPart(zip, "xl/workbook.xml")) ?? "";
@@ -507,7 +507,7 @@ async function testLayoutToggles(): Promise<void> {
 
 const F3_PIVOT_TABLE_XML =
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-  `<pivotTableDefinition xmlns="${NS_MAIN}" name="PivotTable1" cacheId="1" dataCaption="值" showError="0" updatedVersion="8" minRefreshableVersion="3" showDrill="1" useAutoFormatting="1" pageOverThenDown="0" rowGrandTotals="1" colGrandTotals="1" mergeItem="0" createdVersion="3" indent="0" outline="1" outlineData="1"><location ref="A3:K21" firstHeaderRow="1" firstDataRow="3" firstDataCol="1"/><pivotFields count="4"><pivotField axis="axisRow" showAll="0"><items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField axis="axisCol" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="2"><field x="0"/><field x="1"/></rowFields><rowItems count="1"><i><x/></i></rowItems><colFields count="2"><field x="2"/><field x="-2"/></colFields><colItems count="1"><i/></colItems><dataFields count="2"><dataField fld="3" subtotal="sum" baseField="0" baseItem="0"/><dataField fld="3" subtotal="count" baseField="0" baseItem="0"/></dataFields><pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="1" showColStripes="1" showLastColumn="1"/></pivotTableDefinition>`;
+  `<pivotTableDefinition xmlns="${NS_MAIN}" name="PivotTable1" cacheId="1" dataCaption="值" showError="0" updatedVersion="8" minRefreshableVersion="3" showDrill="1" useAutoFormatting="1" pageOverThenDown="0" rowGrandTotals="1" colGrandTotals="1" mergeItem="0" createdVersion="3" indent="0" outline="1" outlineData="1"><location ref="A3:K21" firstHeaderRow="1" firstDataRow="3" firstDataCol="1"/><pivotFields count="4"><pivotField axis="axisRow" showAll="0"><items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField axis="axisCol" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="2"><field x="0"/><field x="1"/></rowFields><rowItems count="1"><i><x/></i></rowItems><colFields count="2"><field x="2"/><field x="-2"/></colFields><colItems count="1"><i/></colItems><dataFields count="2"><dataField fld="3" subtotal="sum" baseField="0" baseItem="0"/><dataField fld="3" subtotal="count" baseField="0" baseItem="0"/></dataFields><pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/></pivotTableDefinition>`;
 
 function makeF3Grid(): PivotGrid {
   const regions = ["华东", "华北", "华南"];

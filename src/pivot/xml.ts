@@ -523,7 +523,7 @@ function pivotTableDefinitionXml(
     `firstDataRow="${location.firstDataRow}" firstDataCol="${location.firstDataCol}"/>`;
   const styleXml =
     `<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" ` +
-    `showRowStripes="1" showColStripes="1" showLastColumn="1"/>`;
+    `showRowStripes="0" showColStripes="0" showLastColumn="1"/>`;
 
   return (
     `${XML_HEADER}<pivotTableDefinition ${rootAttrs.join(" ")}>${locationXml}` +
