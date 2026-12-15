@@ -1779,7 +1779,7 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 ### 44.4 和 rows-cols / write-range / formula-write 的分工
 
 - **`clear-range` vs `rows-cols`**：`clear-range` 只清区域里的单元格内容/格式，行和列都留着（整列写法 `C:C` 按已用区域展开）；要删掉整行整列用 `rows-cols`（`delete-rows` / `delete-cols`）。
-- **`copy-range` vs `write-range` / `formula-write`**：`copy-range` 复制现有内容（连接收格式、合并、列宽；`values` 原地把公式换成缓存值），不占用系统剪贴板；`write-range` 写的是字面数据（`=` 开头按文本，不解析公式）；`formula-write` 写公式并按位置平移相对引用。
+- **`copy-range` vs `write-range` / `formula-write`**：`copy-range` 复制现有内容（连接收格式、合并、列宽；`values` 原地把公式换成缓存值，贴到别的位置不继承源列的数字格式——日期会变成数字，目录文案已讲明），不占用系统剪贴板；`write-range` 写的是字面数据（`=` 开头按文本，不解析公式）；`formula-write` 写公式并按位置平移相对引用。
 - **`move-region` vs `rows-cols`**：`move-region` 的 `by=rows/cols` 是调整现有整行/整列的顺序（不覆盖数据）；`rows-cols` 是插入/删除/隐藏整行整列。`by=cells` 挪一块格子，落点碰撞默认拒绝。
 - **`shift-range` vs `rows-cols`**：`shift-range` 只在 `range` 覆盖的列（insert down/delete up）或行（insert right/delete left）里邻移，别处不动；整行整列的插入/删除用 `rows-cols`（`shift-range` 收到 `C:C` / `3:5` 会报 `bo.useRowsCols`）。
 - **`autofill-range` vs `formula-write`**：`autofill-range` 按样本规律（等差、编号、星期、日期、公式外推等）填充；整列写公式优先 `formula-write`。`target` 必须包含 `source` 且只朝一个方向延伸，否则 `bo.badFillTarget`。

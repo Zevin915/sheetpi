@@ -187,6 +187,7 @@ function testRegistration() {
   assert(BATCH_OP_IDS.has("copy-range"), "登记：BATCH_OP_IDS 含 copy-range");
   assert(zhCat.includes("copy-range（复制区域·write）") && enCat.includes("copy-range (Copy range · write)"), "登记：目录含 copy-range 风险标注");
   assert(count(zhCat, "- copy-range（") === 1 && count(enCat, "- copy-range (") === 1, "登记：中英目录里 copy-range 行各恰好 1 次");
+  assert(zhCat.includes("贴到别的位置不继承源列的数字格式") && enCat.includes("does not inherit the source column's number formats"), "登记：目录讲清 values 贴到别处不继承数字格式（Y5）");
 
   const moveZh = TASKS.filter((t) => t.id === "move-region");
   assert(moveZh.length === 1 && !!TASKS_EN["move-region"], "登记：TASKS / TASKS_EN 里 move-region 各恰好 1 条");
