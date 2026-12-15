@@ -83,6 +83,7 @@ audit-tools/
 │   ├── requirements.txt       Python 依赖（websocket-client、pytest）
 │   ├── test_batch_ops.py      pytest 回归：批量区域操作的引擎事实与任务层用例
 │   ├── verify_batch_ops_probe.py  批量区域操作的独立验证探针（25 条，只打印不断言、不进 89 条门禁；docs/verify-20261215-batch-ops.md 的复现用）
+│   ├── verify_batch_ops_reverify_probe.py  批量区域操作的复验探针（21 条，只打印不断言、不进门禁；docs/verify-20261215-batch-ops.md §7 的复现用，含分组跟随的边界矩阵）
 │   ├── probe_round1..8.py     审计过程中按时间顺序写的 8 轮探针（编号见下表）
 │   ├── shots.py               UI 走查截图（主界面/侧栏/设置/弹窗/最小宽度/深色主题…）
 │   ├── compare_refs.py        dev 与生产构建对照（@/#// 引用补全）

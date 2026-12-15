@@ -98,6 +98,7 @@ pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
 pnpm tsx scripts/test-regress-assistant.ts     # 智能助手：权限、任务风险、语音确认词、页面沙箱、能力手册
 pnpm tsx scripts/test-batch-ops.ts             # 区域批量操作：纯函数、任务登记项、i18n 对称、接线源码守卫
+pnpm tsx scripts/verify-batch-ops-remap.ts    # 区域批量操作：整行/整列移动后分组重映射的穷举核对（映射后连续的情形必须全对；不对则 exit 1）
 pnpm tsx scripts/test-regress-files-summary.ts # 文件读写：CSV 显示值、会话恢复、写回冲突检查、加密文件、多文件拖放
 pnpm tsx scripts/test-companion.ts             # AI 伴随纯逻辑：悬停识别、建议、单元格命中校准、冷却
 pnpm tsx scripts/test-companion-prefs.ts       # AI 伴随设置：默认值、旧存档补齐、读写往返
