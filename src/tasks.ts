@@ -86,6 +86,9 @@ export const TASKS: TaskDef[] = [
   { id: "chart-collection", label: "图表集合", description: "把当前工作簿里的所有图表整理到一张「图表集合」表：同表每行两张、统一 480×300。", params: "无", examples: ["把图都收到一起"], risk: "write" },
   { id: "auto-sum", label: "自动求和", description: "对当前选区的每列在下方（放不下时右侧）写入 =SUM() 公式，和底栏 Σ 按钮一样。先用 range 选中再调。", params: "无（用当前选区）", examples: ["给这几列加个合计"], risk: "write" },
   { id: "zoom-to-selection", label: "缩放到选区", description: "把当前选区放大 / 缩小到刚好装满屏幕，并滚到位（“带我看合计那行”）。", params: "无（用当前选区）", examples: ["带我看合计那行"], risk: "read" },
+
+  // ---- 区域批量操作（docs/plan-20261215-batch-ops.md）----
+  { id: "clear-range", label: "清除区域", description: "把一块区域清空，行和列都留着：what=content 只清内容和公式（默认）|formats 只清格式（连同区域里的合并单元格）|all 全清。会丢数据，需确认。要删掉整行整列用 rows-cols。", params: "range 必填 what? sheet?", examples: ["清空 C2:C20 的内容，格式留着", "把 D 列的格式清掉"], risk: "danger" },
 ];
 
 /** 任务的英文版（与 TASKS 同 id、同顺序）。中文版 TASKS 保持原样不动：中文模式下发给模型的内容必须逐字不变。 */
@@ -456,7 +459,11 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     params: "none (uses the current selection)",
     examples: ["Show me the total row"],
   },
+  "clear-range": { label: "Clear range", description: "Empty a region; rows and columns stay. what=content clears values and formulas only (default) | formats clears formatting only (including merged cells in the region) | all clears everything. Data loss, needs confirmation. To delete whole rows/columns use rows-cols.", params: "range required what? sheet?", examples: ["Clear C2:C20, keep the formatting", "Clear the formatting in column D"] },
 };
+
+/** 区域批量操作的五条任务 id（B1 起逐批加入；确认卡/可撤销判断共用） */
+export const BATCH_OP_IDS = new Set<string>(["clear-range"]);
 
 export function taskById(id: string): TaskDef | null {
   return TASKS.find((t) => t.id === id) ?? null;
@@ -501,6 +508,7 @@ function rangeRowCount(range: any): number | null {
  * 条件与执行层（src/App.tsx）返回 undoable 的地方保持一致；事先无法判断的不承诺。
  */
 export function taskUndoable(id: string, params?: any): boolean {
+  if (BATCH_OP_IDS.has(id)) return true;
   if (id === "rows-cols") {
     const action = String(params?.action ?? "");
     return action === "delete-rows" || action === "delete-cols";

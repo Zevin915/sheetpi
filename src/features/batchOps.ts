@@ -1,0 +1,418 @@
+/**
+ * 助手「区域批量操作」五条指令的实现（docs/plan-20261215-batch-ops.md）：
+ *   clear-range / copy-range / move-region / shift-range / autofill-range
+ *
+ * 分两段：
+ *  - 纯函数段（不依赖 Univer / DOM，Node 里可由 scripts/test-batch-ops.ts 直接 import 测试）；
+ *  - 执行器段（接 api，由 src/agent/toolRunner.ts 的 range_batch_op 分支调用）。
+ *
+ * 说明：这里不静态 import ../appHelpers、../meta、../commands、../univer —— 它们顶层会把
+ * Univer 和 CSS 带进来，导致 Node 测试无法加载本模块（同 src/mergeDiscard.ts 的做法）。
+ * 工作表名解析、整行整列展开按现有实现（meta.resolveSheet / appHelpers.expandWholeRange）的
+ * 口径在本模块内实现，执行器与确认卡附注共用同一套函数，保证「确认卡上写的 = 实际会执行的」。
+ */
+import { t, tf, getLang } from "../i18n";
+import { colLetter, parseColSpan, parseRowSpan } from "../cellRef";
+import { filterHiddenRows } from "../cellRead";
+
+const MAX_CELLS = 20000;
+
+/* ========================================================================== */
+/* 纯函数段                                                                    */
+/* ========================================================================== */
+
+export interface Rect { r1: number; c1: number; r2: number; c2: number } // 0 基、闭区间
+
+function colIndex(letters: string): number {
+  let n = 0;
+  for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/** 按最后一个 "!" 拆工作表前缀，去掉成对引号（'a!b'!A1 → sheet="a!b", a1="A1"）。 */
+export function splitSheetA1(text: string): { sheet?: string; a1: string } | null {
+  const raw = String(text ?? "").trim();
+  if (!raw) return null;
+  const idx = raw.lastIndexOf("!");
+  if (idx < 0) return { a1: raw };
+  const a1 = raw.slice(idx + 1).trim();
+  let sheet = raw.slice(0, idx).trim();
+  if (!a1 || !sheet) return null;
+  const q = sheet[0];
+  if ((q === "'" || q === "\"") && sheet.length >= 2 && sheet[sheet.length - 1] === q) {
+    sheet = sheet.slice(1, -1);
+    sheet = q === "'" ? sheet.replace(/''/g, "'") : sheet.replace(/""/g, "\"");
+  }
+  if (!sheet) return null;
+  return { sheet, a1 };
+}
+
+/** 解析普通 A1 区域（单格 / 区间；倒序区间按小的在前；去空白和 $）。不支持整行整列（需先展开）。 */
+export function rectOf(a1: string): Rect | null {
+  const text = String(a1 ?? "").replace(/\$/g, "").replace(/\s+/g, "").toUpperCase();
+  if (!text) return null;
+  const m = text.match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/);
+  if (!m) return null;
+  const c1 = colIndex(m[1]);
+  const r1 = Number(m[2]) - 1;
+  const c2 = m[3] ? colIndex(m[3]) : c1;
+  const r2 = m[4] ? Number(m[4]) - 1 : r1;
+  if (![c1, r1, c2, r2].every(Number.isFinite) || r1 < 0 || r2 < 0 || c1 < 0 || c2 < 0) return null;
+  return {
+    r1: Math.min(r1, r2), c1: Math.min(c1, c2),
+    r2: Math.max(r1, r2), c2: Math.max(c1, c2),
+  };
+}
+
+export function a1Of(r: Rect): string {
+  const a = `${colLetter(r.c1)}${r.r1 + 1}`;
+  const b = `${colLetter(r.c2)}${r.r2 + 1}`;
+  return a === b ? a : `${a}:${b}`;
+}
+
+export function cellsOf(r: Rect): number {
+  if (r.r2 < r.r1 || r.c2 < r.c1) return 0;
+  return (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+}
+
+export function classifyMerges(merges: Rect[], r: Rect): { inside: Rect[]; straddle: Rect[] } {
+  const inside: Rect[] = [];
+  const straddle: Rect[] = [];
+  for (const m of merges) {
+    const insideR = m.r1 >= r.r1 && m.r2 <= r.r2 && m.c1 >= r.c1 && m.c2 <= r.c2;
+    if (insideR) { inside.push(m); continue; }
+    const hits = !(m.r2 < r.r1 || m.r1 > r.r2 || m.c2 < r.c1 || m.c1 > r.c2);
+    if (hits) straddle.push(m);
+  }
+  return { inside, straddle };
+}
+
+/** target 必须等于「source 加上单侧的一条带」；返回延伸方向，否则 null。 */
+export function fillDirection(src: Rect, dst: Rect): "down" | "up" | "right" | "left" | null {
+  const sameCols = src.c1 === dst.c1 && src.c2 === dst.c2;
+  const sameRows = src.r1 === dst.r1 && src.r2 === dst.r2;
+  if (sameCols && src.r1 === dst.r1 && dst.r2 > src.r2) return "down";
+  if (sameCols && src.r2 === dst.r2 && dst.r1 < src.r1) return "up";
+  if (sameRows && src.c1 === dst.c1 && dst.c2 > src.c2) return "right";
+  if (sameRows && src.c2 === dst.c2 && dst.c1 < src.c1) return "left";
+  return null;
+}
+
+/** 整行/整列移动到目标 start 后，源块的新起点（0 基）。 */
+export function moveFinalStart(s: number, n: number, t: number): number {
+  return t <= s ? t : t - n;
+}
+
+/**
+ * 邻移的受影响的带。
+ *  - insert down：range 下方（同列）会被推下去的带；insert right：range 右方（同行）的带
+ *  - delete up：range 同列从 range 首行到已用区域末行的带；delete left：同理按列
+ *  - delete 时 dropped = range 本身（被删掉的格子）
+ */
+export function shiftBand(
+  r: Rect, used: Rect, op: "insert" | "delete", dir: "down" | "right" | "up" | "left",
+): { band: Rect; dropped?: Rect } {
+  let band: Rect;
+  if (dir === "down") band = { r1: r.r2 + 1, c1: r.c1, r2: Math.max(r.r2, used.r2), c2: r.c2 };
+  else if (dir === "right") band = { r1: r.r1, c1: r.c2 + 1, r2: r.r2, c2: Math.max(r.c2, used.c2) };
+  else if (dir === "up") band = { r1: r.r1, c1: r.c1, r2: Math.max(r.r2, used.r2), c2: r.c2 };
+  else band = { r1: r.r1, c1: r.c1, r2: r.r2, c2: Math.max(r.c2, used.c2) };
+  return op === "delete" ? { band, dropped: r } : { band };
+}
+
+/** 有内容：v 非空（空串/纯空白不算），或有公式 f。 */
+export function hasContent(cell: any): boolean {
+  if (!cell) return false;
+  const f = cell.f;
+  if (f !== null && f !== undefined && String(f).trim() !== "") return true;
+  const v = cell.v;
+  if (v === null || v === undefined) return false;
+  if (typeof v === "string" && v.trim() === "") return false;
+  return true;
+}
+
+export function cellList(cells: string[], limit: number): { total: number; shown: string[] } {
+  return { total: cells.length, shown: cells.slice(0, Math.max(0, limit)) };
+}
+
+/* ========================================================================== */
+/* 执行器段                                                                    */
+/* ========================================================================== */
+
+export interface BatchEnv { api: any; mark(): void }
+
+function listSep(): string {
+  return t("common.listSeparator");
+}
+
+function normalizeSheetName(s: any): string {
+  return String(s ?? "").replace(/\s+/g, "").replace(/[「」"'‘’“”]/g, "").toLowerCase();
+}
+
+function stripSheetSuffix(s: string): string {
+  return s.replace(/(工作表|sheet|表)$/i, "");
+}
+
+/** 取工作表：没给表名取活动表；给了按 meta.resolveSheet 的口径模糊匹配（错误文案沿用 commands.*）。 */
+function sheetOf(api: any, name?: any): any {
+  const wb = api?.getActiveWorkbook?.();
+  if (!wb) throw new Error(t("commands.noWorkbook"));
+  if (name === undefined || name === null || String(name).trim() === "") {
+    const active = wb.getActiveSheet?.();
+    if (!active) throw new Error(t("commands.noActiveSheet"));
+    return active;
+  }
+  const q = String(name);
+  const sheets: any[] = wb.getSheets?.() ?? [];
+  const entries = sheets.map((sh: any) => {
+    const nm = String(sh?.getSheetName?.() ?? "");
+    return { sh, name: nm, norm: normalizeSheetName(nm) };
+  });
+  const nq = normalizeSheetName(q);
+  const exact = entries.filter((e) => e.norm === nq);
+  if (exact.length === 1) return exact[0].sh;
+  if (exact.length > 1) throw new Error(tf("commands.sheetAmbiguous", { name: q, list: exact.map((e) => e.name).join(listSep()) }));
+  const includes = entries.filter((e) => e.norm.includes(nq) || nq.includes(e.norm));
+  if (includes.length === 1) return includes[0].sh;
+  if (includes.length > 1) throw new Error(tf("commands.sheetAmbiguous", { name: q, list: includes.map((e) => e.name).join(listSep()) }));
+  const target = stripSheetSuffix(nq);
+  const fuzzy = entries.filter((e) => stripSheetSuffix(e.norm) === target);
+  if (fuzzy.length === 1) return fuzzy[0].sh;
+  throw new Error(tf("commands.sheetNotFound", { name: q, list: entries.map((e) => e.name).join(listSep()) }));
+}
+
+function usedRect(sheet: any): Rect | null {
+  try {
+    const r = sheet?.getDataRange?.()?.getRange?.();
+    if (!r) return null;
+    return {
+      r1: Number(r.startRow ?? 0), c1: Number(r.startColumn ?? 0),
+      r2: Number(r.endRow ?? 0), c2: Number(r.endColumn ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 整行/整列写法（C:C、A:B、3:5）→ 已用区域内的 A1 区域；其它写法原样返回。
+ *  口径同 appHelpers.expandWholeRange（这里内联一份，原因见文件头注释）。 */
+function expandWholeRange(text: string, sheet: any): string {
+  const raw = String(text ?? "").replace(/\$/g, "").replace(/\s+/g, "").trim();
+  if (!raw) return raw;
+  const used = usedRect(sheet);
+  const maxRow = Math.max(0, Number(sheet?.getMaxRows?.() ?? 0) - 1);
+  const maxCol = Math.max(0, Number(sheet?.getMaxColumns?.() ?? 0) - 1);
+  const r1 = used ? Math.max(0, used.r1) : 0;
+  const r2 = used ? Math.max(r1, used.r2) : Math.min(maxRow || 999, 999);
+  const c1 = used ? Math.max(0, used.c1) : 0;
+  const c2 = used ? Math.max(c1, used.c2) : Math.min(maxCol || 25, 25);
+  const colSpan = raw.match(/^([A-Z]+):([A-Z]+)$/i);
+  if (colSpan) {
+    const span = parseColSpan(raw);
+    if (!span) return raw;
+    return `${colLetter(span[0])}${r1 + 1}:${colLetter(span[1])}${r2 + 1}`;
+  }
+  const rowSpan = parseRowSpan(raw);
+  if (rowSpan) return `${colLetter(c1)}${rowSpan[0] + 1}:${colLetter(c2)}${rowSpan[1] + 1}`;
+  return raw;
+}
+
+interface Area { sheet: any; sheetName: string; rect: Rect; rangeA1: string; raw: string }
+
+/** 解析单表区域的参数：必填检查 → 表名解析 → 前缀校验 → 整行整列展开 → A1 解析 → 上限/越界。 */
+function resolveArea(api: any, sheetParam: any, rawArg: any, argName: string): Area {
+  if (rawArg === undefined || rawArg === null || String(rawArg).trim() === "") {
+    throw new Error(tf("bo.needArg", { name: argName }));
+  }
+  const raw = String(rawArg);
+  const parts = splitSheetA1(raw);
+  if (!parts) throw new Error(tf("bo.badRange", { r: raw }));
+  const sheet = sheetOf(api, sheetParam);
+  const sheetName = String(sheet?.getSheetName?.() ?? "");
+  if (parts.sheet !== undefined && normalizeSheetName(parts.sheet) !== normalizeSheetName(sheetName)) {
+    throw new Error(tf("bo.sheetPrefix", { r: raw, a: parts.sheet, b: String(sheetParam ?? sheetName) }));
+  }
+  const expanded = expandWholeRange(parts.a1, sheet);
+  const rect = rectOf(expanded);
+  if (!rect) throw new Error(tf("bo.badRange", { r: raw }));
+  const rangeA1 = a1Of(rect);
+  const n = cellsOf(rect);
+  if (n > MAX_CELLS) throw new Error(tf("bo.tooLarge", { r: rangeA1, n, max: MAX_CELLS }));
+  const rows = Number(sheet?.getMaxRows?.() ?? 0);
+  const cols = Number(sheet?.getMaxColumns?.() ?? 0);
+  if (rows <= 0 || cols <= 0 || rect.r2 >= rows || rect.c2 >= cols) {
+    throw new Error(tf("bo.outOfBounds", { r: rangeA1, rows, cols }));
+  }
+  return { sheet, sheetName, rect, rangeA1, raw };
+}
+
+function cellShow(cell: any): string {
+  if (!cell) return "";
+  if (cell.v !== null && cell.v !== undefined && String(cell.v).trim() !== "") return String(cell.v);
+  if (cell.f !== null && cell.f !== undefined && String(cell.f).trim() !== "") {
+    const s = String(cell.f);
+    return s.startsWith("=") ? s : `=${s}`;
+  }
+  return "";
+}
+
+interface CellScan { content: number; styled: number; either: number; contentCells: string[] }
+
+function scanCells(sheet: any, rect: Rect): CellScan {
+  const h = Math.max(0, rect.r2 - rect.r1 + 1);
+  const w = Math.max(0, rect.c2 - rect.c1 + 1);
+  let matrix: any[][] = [];
+  if (h > 0 && w > 0) {
+    try { matrix = sheet.getRange(rect.r1, rect.c1, h, w).getCellDatas?.() ?? []; } catch { matrix = []; }
+  }
+  let content = 0, styled = 0, either = 0;
+  const contentCells: string[] = [];
+  for (let i = 0; i < h; i++) {
+    for (let j = 0; j < w; j++) {
+      const cell = matrix?.[i]?.[j] ?? null;
+      const hc = hasContent(cell);
+      const hs = !!cell && cell.s !== undefined && cell.s !== null && cell.s !== "";
+      if (hc) {
+        content++;
+        contentCells.push(`${colLetter(rect.c1 + j)}${rect.r1 + i + 1}=${cellShow(cell)}`);
+      }
+      if (hs) styled++;
+      if (hc || hs) either++;
+    }
+  }
+  return { content, styled, either, contentCells };
+}
+
+function mergeRects(sheet: any): Rect[] {
+  try {
+    const arr = sheet?.getMergeData?.() ?? [];
+    return arr.map((m: any) => {
+      let x: any = m;
+      try { x = m?.getRange?.() ?? m?.range ?? m; } catch { /* 保持原对象 */ }
+      return {
+        r1: Number(x?.startRow ?? 0), c1: Number(x?.startColumn ?? 0),
+        r2: Number(x?.endRow ?? 0), c2: Number(x?.endColumn ?? 0),
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function hiddenRowsIn(sheet: any, rects: Rect[]): number[] {
+  const hidden = filterHiddenRows(sheet);
+  const out = new Set<number>();
+  for (const r of rects) {
+    for (const row of hidden) if (row >= r.r1 && row <= r.r2) out.add(row);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+function joinCellTexts(cells: string[], limit: number): string {
+  const { total, shown } = cellList(cells, limit);
+  return shown.join(listSep()) + (total > shown.length ? "…" : "");
+}
+
+// --------------------------------------------------------------------------
+// clear-range
+// --------------------------------------------------------------------------
+
+async function runClear(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
+  const api = env.api;
+  const whatRaw = args?.what;
+  const what = whatRaw === undefined || whatRaw === null ? "content" : String(whatRaw);
+  if (what !== "content" && what !== "formats" && what !== "all") {
+    throw new Error(tf("bo.badClearWhat", {}));
+  }
+  const area = resolveArea(api, args?.sheet, args?.range, "range");
+  const { sheet, rect, rangeA1, sheetName } = area;
+
+  const hidden = hiddenRowsIn(sheet, [rect]);
+  if (hidden.length) {
+    throw new Error(tf("bo.hiddenRows", {
+      r: rangeA1, n: hidden.length, rows: hidden.map((i) => i + 1).join(listSep()),
+    }));
+  }
+
+  const beforeMerges = mergeRects(sheet);
+  const cls = classifyMerges(beforeMerges, rect);
+  if ((what === "formats" || what === "all") && cls.straddle.length) {
+    throw new Error(tf("bo.mergeStraddle", {
+      r: rangeA1, cells: joinCellTexts(cls.straddle.map(a1Of), 20),
+    }));
+  }
+
+  const scan = scanCells(sheet, rect);
+  const clearedCells = what === "content" ? scan.content : what === "formats" ? scan.styled : scan.either;
+  if (clearedCells === 0) {
+    return { sheet: sheetName, range: rangeA1, what, changed: false, note: tf("bo.nothingToClear", {}) };
+  }
+
+  const wb = api.getActiveWorkbook();
+  const cmd = what === "content"
+    ? "sheet.command.clear-selection-content"
+    : what === "formats"
+      ? "sheet.command.clear-selection-format"
+      : "sheet.command.clear-selection-all";
+  let res: any;
+  try {
+    res = await api.executeCommand(cmd, {
+      unitId: wb.getId(),
+      subUnitId: sheet.getSheetId(),
+      ranges: [{ startRow: rect.r1, endRow: rect.r2, startColumn: rect.c1, endColumn: rect.c2 }],
+    });
+  } catch (e: any) {
+    throw new Error(tf("bo.engineThrew", { msg: String(e?.message ?? e) }));
+  }
+  if (res === false) throw new Error(tf("bo.engineRefused", {}));
+
+  const mergesRemoved = what === "content" ? 0 : Math.max(0, beforeMerges.length - mergeRects(sheet).length);
+  return {
+    sheet: sheetName,
+    range: rangeA1,
+    what,
+    clearedCells,
+    ...(mergesRemoved > 0 ? { mergesRemoved } : {}),
+    undoable: true,
+  };
+}
+
+export async function runBatchOp(
+  action: string,
+  args: any,
+  env: BatchEnv,
+): Promise<Record<string, unknown>> {
+  if (action === "clear") return runClear(args, env);
+  throw new Error(tf("tr.unsupportedRangeOp", { action: String(action) }));
+}
+
+/**
+ * 确认卡附注（AgentSidebar 的 taskConfirmNote 调用）。算不出来返回 undefined，
+ * 确认卡照常弹。api 由调用方传入（AgentSidebar 已有 getAPI），本模块不静态依赖 univer。
+ */
+export function batchOpConfirmNote(task: string, params: any, api?: any): string | undefined {
+  if (task !== "clear-range" || !api) return undefined;
+  const p = params ?? {};
+  const whatRaw = p.what;
+  const what = whatRaw === undefined || whatRaw === null ? "content" : String(whatRaw);
+  if (what !== "content" && what !== "formats" && what !== "all") return undefined;
+  try {
+    const area = resolveArea(api, p.sheet, p.range, "range");
+    const hidden = hiddenRowsIn(area.sheet, [area.rect]);
+    if (hidden.length) return undefined;
+    const cls = classifyMerges(mergeRects(area.sheet), area.rect);
+    if ((what === "formats" || what === "all") && cls.straddle.length) return undefined;
+    const scan = scanCells(area.sheet, area.rect);
+    const parts: string[] = [];
+    if ((what === "content" || what === "all") && scan.content > 0) {
+      parts.push(tf("sb.clearNote", { n: scan.content, cells: joinCellTexts(scan.contentCells, 5) }));
+    }
+    if ((what === "formats" || what === "all") && cls.inside.length > 0) {
+      parts.push(tf("sb.clearMergeNote", { n: cls.inside.length, cells: joinCellTexts(cls.inside.map(a1Of), 5) }));
+    }
+    if (!parts.length) return undefined;
+    return parts.join(getLang() === "en-US" ? " " : "");
+  } catch {
+    return undefined;
+  }
+}

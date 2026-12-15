@@ -108,8 +108,13 @@ const gm = (s, ref) => { const c = g(s, ref); return c ? (c.f ? '=' + String(c.f
 const fml = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
 const dump = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? { v: x.v ?? null, f: x.f ?? null, t: x.t ?? null, s: x.s ?? null } : null));
 const bold = (s, ref) => { try { return !!s.getRange(ref).getCellStyle()?.bold; } catch (e) { return 'ERR:' + e.message; } };
+const contentGrid = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => !!x && ((x.v !== null && x.v !== undefined && String(x.v).trim() !== "") || (x.f !== null && x.f !== undefined && String(x.f).trim() !== ""))));
+const boldGrid = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map((row, ri) => row.map((x, ci) => { if (!x) return false; try { return !!s.getRange(r + ri, c + ci, 1, 1).getCellStyle()?.bold; } catch (e) { return false; } }));
+const vals = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? `${JSON.stringify(x.v ?? null)}${x.f ? ' f=' + x.f : ''}` : '∅').join(' | '));
+const run = async (task, params) => { try { return { ok: await S.runTask(task, params) }; } catch (e) { return { err: String(e.message || e) }; } };
 const mkFilter = async (sh, rangeA1, col, keep) => { const f = sh.getRange(rangeA1).createFilter(); await sleep(100); f.setColumnFilterCriteria(col, { colId: col, filters: { filters: keep, blank: false } }); await sleep(150); return sh.getFilter().getFilteredOutRows(); };
 const tabColor = (name) => { const e = [...document.querySelectorAll('span.univer-truncate')].find(x => String(x.textContent || '').trim() === name); return e ? getComputedStyle(e).color : null; };
+const uiActive = (...names) => { const cs = names.map(tabColor); const i = cs.findIndex(c => c && cs.filter(x => x === c).length === 1); return i >= 0 ? names[i] : null; };
 const clipSvc = async () => { const m = await import('/node_modules/.vite/deps/@univerjs_preset-sheets-core.js'); return api._injector.get(m.ISheetClipboardService); };
 const PT = { all: 'default-paste', values: 'special-paste-value', formulas: 'special-paste-formula', formats: 'special-paste-format', colWidths: 'special-paste-col-width' };
 const doPaste = async (clip, from, src, what, to, dst) => {
@@ -152,7 +157,8 @@ def page(chrome):
             ))
         snap = _snap(sheets, styles=styles, name=name)
         setup = (
-            "const SNAP = %s;\n" % json.dumps(snap, ensure_ascii=False)
+            "const P = %s;\n" % json.dumps(params or {}, ensure_ascii=False)
+            + "const SNAP = %s;\n" % json.dumps(snap, ensure_ascii=False)
             + "await S.loadSnapshot(SNAP, SNAP.name + '.xlsx', null);\n"
             + "await sleep(700);\n"
             + "const sh = api.getActiveWorkbook().getActiveSheet();\n"
@@ -160,8 +166,6 @@ def page(chrome):
             + "const unitId = wb.getId();\n"
             + "const sid = sh.getSheetId();\n"
         )
-        if params is not None:
-            setup += "const P = %s;\n" % json.dumps(params, ensure_ascii=False)
         return chrome.ev(js(HELPERS + setup + body))
 
     return go
@@ -380,14 +384,14 @@ class TestClipboardSpike:
         const active1 = activeName();
         const oldSh = wb.getSheetByName("旧表");
         const srcSh = wb.getSheetByName("汇总");
-        const vals = fml(oldSh,2,1,2,2);
+        const destVals = fml(oldSh,2,1,2,2);
         const srcVals = fml(srcSh,0,0,2,2);
         const st1 = S.undoProbe();
         api.undo(); await sleep(200);
         const active2 = activeName();
         const s3vals = fml(oldSh,2,1,2,2);
         const st2 = S.undoProbe();
-        return { active0, ok, active1, vals, srcVals, st1: st1.status, active2, s3vals, st2: st2.status };
+        return { active0, ok, active1, destVals, srcVals, st1: st1.status, active2, s3vals, st2: st2.status };
         '''
         out = page(body, rows=30, cols=12, cells=[["main"]], extra_sheets=[
             {"name": "汇总", "cells": [["src1", "src2"], ["s3", "s4"]]},
@@ -396,7 +400,7 @@ class TestClipboardSpike:
         assert out["active0"] == "明细"
         assert out["ok"] is True
         assert out["active1"] == "旧表"
-        assert out["vals"] == [['"src1"', '"src2"'], ['"s3"', '"s4"']]
+        assert out["destVals"] == [['"src1"', '"src2"'], ['"s3"', '"s4"']]
         assert out["srcVals"] == [['"src1"', '"src2"'], ['"s3"', '"s4"']]
         assert out["st1"]["undos"] == 1
         assert out["active2"] == "旧表"
@@ -1924,3 +1928,234 @@ class TestEngineFacts:
         assert g8["afterUndo"]["sum"] == [["∅", "∅"], ["∅", "∅"]]
         assert g8["afterUndo"]["meta"] == "汇总"
         assert g8["selAfterSwitchBack"] == "F6"
+
+
+# ===========================================================================
+# TestClearRange（15 条：12 形状×what + 合并 / 整列与旧表 / 筛选隐藏行）
+# ===========================================================================
+
+CLEAR_STYLES = {"h": {"bl": 1}}
+CLEAR_SHAPES = ["B2", "B2:B5", "B2:E2", "B2:D5"]
+CLEAR_WHATS = ["content", "formats", "all"]
+
+
+def _clear_grid_cells():
+    """GRID（A1:E4）叠上 BASE_V（B2:F5 占位数字），再加几处加粗与一个纯样式空格。
+    样式：B2 / E4 / B5 内容+加粗，D3 纯样式空格，G2 范围外纯样式空格；B6:D6 合并放快照里。"""
+    style = lambda **kw: {"t": 2, "s": "h", **kw}  # noqa: E731
+    return [
+        ["item", "amount", "note", None, "tgt", None, None, None],
+        ["甲", {"v": 11, "t": 2, "s": "h"}, 12, 13, 14, 15, {"s": "h"}, None],
+        ["乙", 21, 22, {"s": "h"}, 24, 25, None, None],
+        ["丙", 31, 32, 33, {"v": 34, "t": 2, "s": "h"}, 35, None, None],
+        [None, {"v": 41, "t": 2, "s": "h"}, 42, 43, 44, 45, None, None],
+        [None, "m6", None, None, None, None, None, None],
+        [None, None, None, None, None, None, None, None],
+        [None, None, None, None, None, None, None, None],
+    ]
+
+
+class TestClearRange:
+    @pytest.mark.parametrize("what", CLEAR_WHATS)
+    @pytest.mark.parametrize("shape", CLEAR_SHAPES)
+    def test_shapes(self, page, shape, what):
+        body = r'''
+        const before = {
+          cells: fml(sh,0,0,8,8), content: contentGrid(sh,0,0,8,8), bold: boldGrid(sh,0,0,8,8), merges: merges(sh),
+        };
+        const res = await run("clear-range", { sheet: "明细", range: P.shape, what: P.what });
+        await sleep(150);
+        const after = {
+          cells: fml(sh,0,0,8,8), content: contentGrid(sh,0,0,8,8), bold: boldGrid(sh,0,0,8,8),
+          merges: merges(sh), active: activeName(), st: S.undoProbe().status,
+        };
+        api.undo(); await sleep(200);
+        const undone = {
+          cells: fml(sh,0,0,8,8), content: contentGrid(sh,0,0,8,8), bold: boldGrid(sh,0,0,8,8), merges: merges(sh),
+        };
+        return { before, res, after, undone };
+        '''
+        out = page(body, rows=20, cols=10, styles=CLEAR_STYLES,
+                   cells=_clear_grid_cells(), merges=("B6:D6",),
+                   params={"shape": shape, "what": what})
+        assert "err" not in out["res"], out["res"]
+        r = out["res"]["ok"]
+        rect = _rect(shape)
+        r1, c1, r2, c2 = rect["startRow"], rect["startColumn"], rect["endRow"], rect["endColumn"]
+        before_c = out["before"]["content"]
+        before_b = out["before"]["bold"]
+        inside = lambda i, j: r1 <= i <= r2 and c1 <= j <= c2  # noqa: E731
+        if what == "content":
+            expected = sum(1 for i in range(8) for j in range(8) if inside(i, j) and before_c[i][j])
+        elif what == "formats":
+            expected = sum(1 for i in range(8) for j in range(8) if inside(i, j) and before_b[i][j])
+        else:
+            expected = sum(1 for i in range(8) for j in range(8) if inside(i, j) and (before_c[i][j] or before_b[i][j]))
+        assert r == {
+            "sheet": "明细", "range": shape, "what": what,
+            "clearedCells": expected, "undoable": True,
+        }
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["st"] == {"undos": 1, "redos": 0}
+        assert out["after"]["merges"] == out["before"]["merges"] == ["5,1:5,3"]
+        for i in range(8):
+            for j in range(8):
+                ac, ab = out["after"]["content"][i][j], out["after"]["bold"][i][j]
+                bc, bb = before_c[i][j], before_b[i][j]
+                if inside(i, j):
+                    if what == "content":
+                        assert ac is False and ab == bb, (shape, what, i, j)
+                    elif what == "formats":
+                        assert ac == bc and ab is False, (shape, what, i, j)
+                    else:
+                        assert ac is False and ab is False, (shape, what, i, j)
+                else:
+                    assert ac == bc and ab == bb, (shape, what, i, j)
+        assert out["undone"]["cells"] == out["before"]["cells"]
+        assert out["undone"]["content"] == out["before"]["content"]
+        assert out["undone"]["bold"] == out["before"]["bold"]
+        assert out["undone"]["merges"] == out["before"]["merges"]
+
+    def test_merged_cells(self, page):
+        body = r'''
+        const p0 = S.undoProbe().status;
+        const m0 = merges(sh);
+        const rContent = await run("clear-range", { sheet: "明细", range: "B6:D6", what: "content" });
+        await sleep(150);
+        const content = { res: rContent, merges: merges(sh), b6: g(sh,"B6"), e6: g(sh,"E6"), st: S.undoProbe().status };
+        api.undo(); await sleep(150);
+        const afterContentUndo = { merges: merges(sh), b6: g(sh,"B6"), st: S.undoProbe().status };
+        const stBeforeReject = S.undoProbe().status;
+        const badRange = await run("clear-range", { sheet: "明细", range: "B6:C6", what: "formats" });
+        await sleep(100);
+        const rejected = { res: badRange, merges: merges(sh), b6: g(sh,"B6"), stBefore: stBeforeReject, stAfter: S.undoProbe().status };
+        const rAll = await run("clear-range", { sheet: "明细", range: "B6:D6", what: "all" });
+        await sleep(150);
+        const all = { res: rAll, merges: merges(sh), b6: g(sh,"B6"), e6: g(sh,"E6") };
+        api.undo(); await sleep(200);
+        const afterAllUndo = { merges: merges(sh), b6: g(sh,"B6"), e6: g(sh,"E6") };
+        return { p0, m0, content, afterContentUndo, rejected, all, afterAllUndo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            [],
+            [],
+            [],
+            [],
+            [],
+            [None, "top", None, None, "keep"],
+        ], merges=("B6:D6",))
+        assert out["p0"] == {"undos": 0, "redos": 0}
+        assert out["m0"] == ["5,1:5,3"]
+        assert out["content"]["res"] == {"ok": {
+            "sheet": "明细", "range": "B6:D6", "what": "content",
+            "clearedCells": 1, "undoable": True,
+        }}
+        assert out["content"]["merges"] == ["5,1:5,3"]
+        assert (out["content"]["b6"] or {}).get("v") is None
+        assert out["content"]["e6"]["v"] == "keep"
+        assert out["content"]["st"] == {"undos": 1, "redos": 0}
+        assert out["afterContentUndo"]["merges"] == ["5,1:5,3"]
+        assert out["afterContentUndo"]["b6"]["v"] == "top"
+        assert out["afterContentUndo"]["st"] == {"undos": 0, "redos": 1}
+        # B6:C6 把合并 B6:D6 切开：拒绝，数据不动，不进撤销栈
+        assert out["rejected"]["res"] == {"err": "区域 B6:C6 把合并单元格 B6:D6 切开了。请把区域改成正好包住整个合并单元格，或者先 task(unmerge)。"}
+        assert out["rejected"]["merges"] == ["5,1:5,3"]
+        assert out["rejected"]["b6"]["v"] == "top"
+        assert out["rejected"]["stBefore"] == out["rejected"]["stAfter"] == {"undos": 0, "redos": 1}
+        assert out["all"]["res"] == {"ok": {
+            "sheet": "明细", "range": "B6:D6", "what": "all",
+            "clearedCells": 1, "mergesRemoved": 1, "undoable": True,
+        }}
+        assert out["all"]["merges"] == []
+        assert (out["all"]["b6"] or {}).get("v") is None
+        assert out["all"]["e6"]["v"] == "keep"
+        assert out["afterAllUndo"]["merges"] == ["5,1:5,3"]
+        assert out["afterAllUndo"]["b6"]["v"] == "top"
+        assert out["afterAllUndo"]["e6"]["v"] == "keep"
+
+    def test_whole_column_form_and_other_sheet(self, page):
+        body = r'''
+        const old = wb.getSheetByName("旧表");
+        const beforeMain = fml(sh,0,0,4,4);
+        const beforeOld = fml(old,0,0,3,3);
+        const beforeOldMerges = merges(old);
+        const rCol = await run("clear-range", { range: "C:C", what: "content" });
+        await sleep(150);
+        const afterCol = {
+          res: rCol, main: fml(sh,0,0,4,4), active: activeName(), ui: uiActive("明细", "旧表"),
+          st: S.undoProbe().status,
+        };
+        api.undo(); await sleep(200);
+        const undoCol = { main: fml(sh,0,0,4,4), old: fml(old,0,0,3,3) };
+        const rOld = await run("clear-range", { sheet: "旧表", range: "A1:C2", what: "all" });
+        await sleep(150);
+        const afterOld = {
+          res: rOld, old: fml(old,0,0,3,3), merges: merges(old),
+          active: activeName(), ui: uiActive("明细", "旧表"), st: S.undoProbe().status,
+        };
+        api.undo(); await sleep(200);
+        const undoOld = { old: fml(old,0,0,3,3), merges: merges(old), active: activeName() };
+        return { beforeMain, beforeOld, beforeOldMerges, afterCol, undoCol, afterOld, undoOld };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["甲", "x", "c1", "d1"],
+            ["乙", "y", "c2", "d2"],
+            ["丙", "z", "c3", "d3"],
+            ["丁", "w", "c4", "d4"],
+        ], extra_sheets=[
+            {"name": "旧表", "cells": [["x1", None, "x3"], ["y1", None, None], ["z1", None, None]], "merges": ("A1:B1",)},
+        ])
+        assert out["afterCol"]["res"] == {"ok": {
+            "sheet": "明细", "range": "C1:C4", "what": "content",
+            "clearedCells": 4, "undoable": True,
+        }}
+        assert out["afterCol"]["main"] == [
+            ['"甲"', '"x"', "∅", '"d1"'],
+            ['"乙"', '"y"', "∅", '"d2"'],
+            ['"丙"', '"z"', "∅", '"d3"'],
+            ['"丁"', '"w"', "∅", '"d4"'],
+        ]
+        assert out["afterCol"]["active"] == "明细"
+        assert out["afterCol"]["ui"] == "明细"
+        assert out["afterCol"]["st"] == {"undos": 1, "redos": 0}
+        assert out["undoCol"]["main"] == out["beforeMain"]
+        assert out["undoCol"]["old"] == out["beforeOld"]
+        assert out["beforeOldMerges"] == ["0,0:0,1"]
+        # 从没渲染过的旧表：按 sheet id 直接清，活动表不变
+        assert out["afterOld"]["res"] == {"ok": {
+            "sheet": "旧表", "range": "A1:C2", "what": "all",
+            "clearedCells": 3, "mergesRemoved": 1, "undoable": True,
+        }}
+        assert out["afterOld"]["old"] == [
+            ["∅", "∅", "∅"],
+            ["∅", "∅", "∅"],
+            ['"z1"', "∅", "∅"],
+        ]
+        assert out["afterOld"]["merges"] == []
+        assert out["afterOld"]["active"] == "明细"
+        assert out["afterOld"]["ui"] == "明细"
+        assert out["afterOld"]["st"] == {"undos": 1, "redos": 0}
+        assert out["undoOld"]["old"] == out["beforeOld"]
+        assert out["undoOld"]["merges"] == ["0,0:0,1"]
+        assert out["undoOld"]["active"] == "明细"
+
+    def test_filter_hidden_rows_are_refused(self, page):
+        body = r'''
+        const fout = await mkFilter(sh, "A1:B4", 0, ["h1", "a2", "a3"]);
+        const before = { cells: fml(sh,0,0,4,2), st: S.undoProbe().status };
+        const res = await run("clear-range", { range: "B2:B3", what: "content" });
+        await sleep(100);
+        const after = { cells: fml(sh,0,0,4,2), st: S.undoProbe().status, fout: sh.getFilter().getFilteredOutRows() };
+        return { fout, before, res, after };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2"],
+            ["a1", "b1"],
+            ["a2", "b2"],
+            ["a3", "b3"],
+        ])
+        assert out["fout"] == [1]
+        assert out["res"] == {"err": "区域 B2:B3 里有 1 行被筛选隐藏了（第 2 行），引擎会跳过它们。请先 task(filter-off) 取消筛选，或者把范围缩小到可见行。"}
+        assert out["after"]["cells"] == out["before"]["cells"]
+        assert out["after"]["st"] == out["before"]["st"]
+        assert out["after"]["fout"] == [1]

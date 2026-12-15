@@ -1,0 +1,188 @@
+// 区域批量操作（docs/plan-20261215-batch-ops.md）纯函数、登记项、i18n 对称、接线守卫。
+// 运行：pnpm tsx scripts/test-batch-ops.ts
+import { readFileSync } from "node:fs";
+import {
+  splitSheetA1, rectOf, a1Of, cellsOf, classifyMerges, fillDirection,
+  moveFinalStart, shiftBand, hasContent, cellList, type Rect,
+} from "../src/features/batchOps";
+import { TASKS, TASKS_EN, BATCH_OP_IDS, taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
+import { zhCN } from "../src/i18n/zh-CN";
+import { enUS } from "../src/i18n/en-US";
+
+let ok = 0, fail = 0;
+function assert(cond: any, msg: string) {
+  if (cond) { ok++; console.log("ok:", msg); }
+  else { fail++; console.error("FAIL:", msg); }
+}
+const eq = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b);
+const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+const count = (s: string, sub: string) => s.split(sub).length - 1;
+
+function testPureFunctions() {
+  // rectOf
+  assert(eq(rectOf("B2"), { r1: 1, c1: 1, r2: 1, c2: 1 }), "rectOf：单格 B2");
+  assert(eq(rectOf("B2:D5"), { r1: 1, c1: 1, r2: 4, c2: 3 }), "rectOf：区间 B2:D5");
+  assert(eq(rectOf("D5:B2"), { r1: 1, c1: 1, r2: 4, c2: 3 }), "rectOf：倒序区间 D5:B2 按小的在前");
+  assert(eq(rectOf(" $b$2 : $d$5 "), { r1: 1, c1: 1, r2: 4, c2: 3 }), "rectOf：去 $、空白、大小写");
+  assert(rectOf("C:C") === null, "rectOf：整列写法不在这里解析（先按已用区域展开）");
+  assert(rectOf("3:5") === null, "rectOf：整行写法不在这里解析（先按已用区域展开）");
+  assert(rectOf("") === null && rectOf("C") === null && rectOf("B0") === null, "rectOf：非法写法返回 null");
+  assert(rectOf("A1:B2:C3") === null && rectOf("Sheet1!A1") === null, "rectOf：多段 / 带表名前缀返回 null");
+
+  // a1Of / cellsOf
+  assert(a1Of({ r1: 1, c1: 1, r2: 1, c2: 1 }) === "B2", "a1Of：单格不带冒号");
+  assert(a1Of({ r1: 1, c1: 1, r2: 4, c2: 3 }) === "B2:D5", "a1Of：区间 B2:D5");
+  assert(a1Of({ r1: 0, c1: 26, r2: 0, c2: 26 }) === "AA1", "a1Of：双字母列 AA1");
+  assert(cellsOf({ r1: 1, c1: 1, r2: 1, c2: 1 }) === 1, "cellsOf：单格 = 1");
+  assert(cellsOf({ r1: 1, c1: 0, r2: 4, c2: 3 }) === 16, "cellsOf：4 行 × 4 列 = 16");
+  assert(cellsOf({ r1: 3, c1: 1, r2: 2, c2: 1 }) === 0, "cellsOf：空矩形 = 0");
+
+  // splitSheetA1
+  assert(eq(splitSheetA1("A1"), { a1: "A1" }), "splitSheetA1：无表名前缀");
+  assert(eq(splitSheetA1("明细!B2:B4"), { sheet: "明细", a1: "B2:B4" }), "splitSheetA1：普通表名前缀");
+  assert(eq(splitSheetA1("'销售 明细'!A1"), { sheet: "销售 明细", a1: "A1" }), "splitSheetA1：带引号、带空格的表名");
+  assert(eq(splitSheetA1("'a!b'!C3:D4"), { sheet: "a!b", a1: "C3:D4" }), "splitSheetA1：表名里有 !（按最后一个 ! 拆）");
+  assert(eq(splitSheetA1("\"q\"!A1"), { sheet: "q", a1: "A1" }), "splitSheetA1：双引号表名");
+  assert(eq(splitSheetA1("'it''s'!A1"), { sheet: "it's", a1: "A1" }), "splitSheetA1：单引号转义");
+  assert(splitSheetA1("") === null && splitSheetA1("明细!") === null && splitSheetA1("!A1") === null, "splitSheetA1：空 / 缺表名 / 缺区域返回 null");
+
+  // classifyMerges
+  const merges: Rect[] = [
+    { r1: 0, c1: 0, r2: 0, c2: 1 },
+    { r1: 1, c1: 0, r2: 2, c2: 1 },
+    { r1: 1, c1: 1, r2: 1, c2: 2 },
+    { r1: 0, c1: 1, r2: 1, c2: 2 },
+    { r1: 3, c1: 0, r2: 4, c2: 1 },
+    { r1: 2, c1: 2, r2: 3, c2: 3 },
+  ];
+  const cls = classifyMerges(merges, { r1: 1, c1: 0, r2: 2, c2: 2 });
+  assert(eq(cls.inside, [merges[1], merges[2]]), "classifyMerges：完整在内的合并");
+  assert(eq(cls.straddle, [merges[3], merges[5]]), "classifyMerges：被切开的合并（含只压一角）");
+
+  // fillDirection
+  const s: Rect = { r1: 1, c1: 1, r2: 2, c2: 1 };
+  assert(fillDirection(s, { r1: 1, c1: 1, r2: 4, c2: 1 }) === "down", "fillDirection：向下");
+  assert(fillDirection(s, { r1: 0, c1: 1, r2: 2, c2: 1 }) === "up", "fillDirection：向上");
+  assert(fillDirection(s, { r1: 1, c1: 1, r2: 2, c2: 3 }) === "right", "fillDirection：向右");
+  assert(fillDirection(s, { r1: 1, c1: 0, r2: 2, c2: 1 }) === "left", "fillDirection：向左");
+  assert(fillDirection(s, { r1: 1, c1: 1, r2: 2, c2: 1 }) === null, "fillDirection：同位置 → null");
+  assert(fillDirection(s, { r1: 4, c1: 1, r2: 5, c2: 1 }) === null, "fillDirection：不相交 → null");
+  assert(fillDirection(s, { r1: 1, c1: 2, r2: 4, c2: 2 }) === null, "fillDirection：斜向 → null");
+  assert(fillDirection(s, { r1: 0, c1: 1, r2: 4, c2: 1 }) === null, "fillDirection：双向延伸 → null");
+  assert(fillDirection(s, { r1: 1, c1: 1, r2: 4, c2: 2 }) === null, "fillDirection：同时向下向右 → null");
+  assert(fillDirection(s, { r1: 1, c1: 1, r2: 1, c2: 1 }) === null, "fillDirection：目标在源里面 → null");
+
+  // moveFinalStart
+  assert(moveFinalStart(2, 2, 0) === 0, "moveFinalStart：往上移，t <= s → t");
+  assert(moveFinalStart(2, 2, 2) === 2, "moveFinalStart：同位置 t <= s → t");
+  assert(moveFinalStart(2, 2, 5) === 3, "moveFinalStart：往下移，t > s → t - n");
+  assert(moveFinalStart(2, 2, 3) === 1, "moveFinalStart：紧邻下方 t - n");
+  assert(moveFinalStart(0, 3, 4) === 1, "moveFinalStart：从顶部往下移");
+
+  // shiftBand
+  const used: Rect = { r1: 0, c1: 0, r2: 9, c2: 5 };
+  const r: Rect = { r1: 1, c1: 1, r2: 2, c2: 3 };
+  const insDown = shiftBand(r, used, "insert", "down");
+  assert(eq(insDown.band, { r1: 3, c1: 1, r2: 9, c2: 3 }) && !insDown.dropped, "shiftBand：insert down 取 range 下方的带");
+  const insRight = shiftBand(r, used, "insert", "right");
+  assert(eq(insRight.band, { r1: 1, c1: 4, r2: 2, c2: 5 }) && !insRight.dropped, "shiftBand：insert right 取 range 右方的带");
+  const delUp = shiftBand(r, used, "delete", "up");
+  assert(eq(delUp.band, { r1: 1, c1: 1, r2: 9, c2: 3 }) && eq(delUp.dropped, r), "shiftBand：delete up 从 range 首行到已用末行，dropped = range");
+  const delLeft = shiftBand(r, used, "delete", "left");
+  assert(eq(delLeft.band, { r1: 1, c1: 1, r2: 2, c2: 5 }) && eq(delLeft.dropped, r), "shiftBand：delete left 从 range 首列到已用末列，dropped = range");
+  const emptyDown = shiftBand({ r1: 1, c1: 1, r2: 2, c2: 3 }, { r1: 0, c1: 0, r2: 2, c2: 5 }, "insert", "down");
+  assert(emptyDown.band.r1 > emptyDown.band.r2 && cellsOf(emptyDown.band) === 0, "shiftBand：range 已到已用区域底部时 insert down 的带为空");
+  const emptyRight = shiftBand({ r1: 1, c1: 1, r2: 2, c2: 5 }, { r1: 0, c1: 0, r2: 9, c2: 5 }, "insert", "right");
+  assert(emptyRight.band.c1 > emptyRight.band.c2 && cellsOf(emptyRight.band) === 0, "shiftBand：range 已到已用区域右边时 insert right 的带为空");
+  const edgeDelUp = shiftBand({ r1: 5, c1: 1, r2: 6, c2: 1 }, { r1: 0, c1: 0, r2: 3, c2: 5 }, "delete", "up");
+  assert(eq(edgeDelUp.band, { r1: 5, c1: 1, r2: 6, c2: 1 }) && eq(edgeDelUp.dropped, { r1: 5, c1: 1, r2: 6, c2: 1 }), "shiftBand：range 在已用区域之外时 delete up 的带就是 range 本身（越界预估）");
+
+  // hasContent
+  assert(hasContent({ v: "甲" }) && hasContent({ v: 0 }) && hasContent({ v: false }), "hasContent：非空值（含 0 / false）算有内容");
+  assert(hasContent({ f: "=A1+1", v: null }), "hasContent：有公式算有内容");
+  assert(!hasContent(null) && !hasContent({ v: null }) && !hasContent({ v: "" }) && !hasContent({ v: "  " }), "hasContent：null / 空串 / 纯空白不算");
+
+  // cellList
+  const many = Array.from({ length: 25 }, (_, i) => `A${i + 1}=${i}`);
+  const l20 = cellList(many, 20);
+  assert(l20.total === 25 && l20.shown.length === 20 && l20.shown[0] === "A1=0" && l20.shown[19] === "A20=19", "cellList：截断到 20，total 正确");
+  const l5 = cellList(["a", "b"], 5);
+  assert(l5.total === 2 && l5.shown.length === 2, "cellList：不足 limit 时全部保留");
+  assert(eq(cellList([], 20), { total: 0, shown: [] }), "cellList：空列表");
+}
+
+function testRegistration() {
+  // 目录里恰好一条（B1 起逐批把新指令加进来，这里对本批已落地的 id 断言）
+  const zhTasks = TASKS.filter((t) => t.id === "clear-range");
+  assert(zhTasks.length === 1, "登记：TASKS 里 clear-range 恰好 1 条");
+  assert(!!TASKS_EN["clear-range"], "登记：TASKS_EN 里有 clear-range");
+  assert(Object.keys(TASKS_EN).length === TASKS.length, "登记：TASKS 与 TASKS_EN 条数一致");
+  assert(TASKS.every((t) => !!TASKS_EN[t.id]), "登记：TASKS 每条都有英文版");
+  assert(zhTasks[0]?.risk === "danger", "登记：clear-range risk = danger");
+  assert(taskRisk("clear-range") === "danger", "登记：taskRisk(clear-range) = danger");
+  assert(taskUndoable("clear-range") === true, "登记：taskUndoable(clear-range) = true");
+  assert(BATCH_OP_IDS.has("clear-range"), "登记：BATCH_OP_IDS 含 clear-range");
+  const zhCat = taskCatalog("zh-CN"), enCat = taskCatalog("en-US");
+  assert(zhCat.includes("clear-range（清除区域·danger）"), "登记：中文目录含 clear-range 风险标注");
+  assert(enCat.includes("clear-range (Clear range · danger)"), "登记：英文目录含 clear-range 风险标注");
+  // 目录里每条新任务 id 只出现一次（在它自己的那一行）
+  assert(count(zhCat, "- clear-range（") === 1, "登记：中文目录里 clear-range 行恰好 1 次");
+  assert(count(enCat, "- clear-range (") === 1, "登记：英文目录里 clear-range 行恰好 1 次");
+}
+
+function flatKeys(obj: any, prefix = ""): string[] {
+  const out: string[] = [];
+  for (const k of Object.keys(obj ?? {})) {
+    const p = prefix ? `${prefix}.${k}` : k;
+    const v = obj[k];
+    if (v && typeof v === "object" && !Array.isArray(v)) out.push(...flatKeys(v, p));
+    else out.push(p);
+  }
+  return out.sort();
+}
+
+function placeholders(s: string): string[] {
+  return [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+}
+
+function testI18n() {
+  const zhBo = flatKeys((zhCN as any).bo);
+  const enBo = flatKeys((enUS as any).bo);
+  assert(zhBo.length > 0 && eq(zhBo, enBo), `i18n：bo.* 中英键集合一致（zh ${zhBo.length} / en ${enBo.length}）`);
+  const zhSb = (zhCN as any).sb, enSb = (enUS as any).sb;
+  for (const k of ["clearNote", "clearMergeNote"]) {
+    assert(typeof zhSb[k] === "string" && typeof enSb[k] === "string", `i18n：sb.${k} 中英都有`);
+    assert(eq(placeholders(zhSb[k]), placeholders(enSb[k])), `i18n：sb.${k} 占位符一致`);
+  }
+  const bo = (zhCN as any).bo, ebo = (enUS as any).bo;
+  for (const k of zhBo) {
+    const z = k.split(".").reduce((o, x) => o?.[x], bo);
+    const e = k.split(".").reduce((o, x) => o?.[x], ebo);
+    assert(eq(placeholders(z), placeholders(e)), `i18n：bo.${k} 占位符一致`);
+  }
+}
+
+function testWiring() {
+  const toolRunner = src("../src/agent/toolRunner.ts");
+  assert(toolRunner.includes('name === "range_batch_op"'), "接线：toolRunner 有 range_batch_op 分支");
+  assert(toolRunner.includes('|| name === "range_batch_op"'), "接线：skipRangeExpand 跳过 range_batch_op");
+  assert(toolRunner.includes('runBatchOp(String(args?.action ?? ""), args, { api, mark })'), "接线：toolRunner 把参数转发给 runBatchOp");
+  const taskRunner = src("../src/features/taskRunner.ts");
+  assert(taskRunner.includes('case "clear-range": return runAgentTool("range_batch_op", { action: "clear", ...p });'), "接线：taskRunner 有 clear-range case");
+  const sidebar = src("../src/AgentSidebar.tsx");
+  assert(sidebar.includes('taskConfirmNote(String(args?.task ?? ""), args?.params)'), "接线：AgentSidebar 确认卡附注走 taskConfirmNote");
+  assert(sidebar.includes("function taskConfirmNote(task: string, params: any)"), "接线：AgentSidebar 定义了 taskConfirmNote");
+  assert(sidebar.includes('if (task === "merge") return mergeDiscardNote(params);'), "接线：merge 仍走 mergeDiscardNote");
+  assert(sidebar.includes("batchOpConfirmNote(task, params"), "接线：taskConfirmNote 调用 batchOpConfirmNote");
+  const ops = src("../src/features/batchOps.ts");
+  assert(!ops.includes("__SHEETPI__"), "接线：batchOps.ts 不依赖 window.__SHEETPI__");
+  assert(!ops.includes('from "../univer"'), "接线：batchOps.ts 不静态 import univer（Node 可测）");
+}
+
+testPureFunctions();
+testRegistration();
+testI18n();
+testWiring();
+
+console.log(`\n结果: ${ok} ok, ${fail} FAIL`);
+if (fail) process.exit(1);

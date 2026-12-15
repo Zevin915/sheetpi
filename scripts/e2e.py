@@ -2927,6 +2927,90 @@ try:
     })()""")
     check(r.get("active") == "上下文页" and int(r.get("pages") or 0) >= 1 and r.get("title") == "上下文页2" and r.get("has"), f"页面上下文/page-update: {r}")
 
+    # 15.7d40 clear-range 的确认卡（取消、执行、撤销）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('清除验收', 40, 8);
+      t.getRange(0, 0, 4, 2).setValues([['项目', '金额'], ['甲', 12345], ['乙', 250000], ['丙', 8000]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const calls = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        calls.push({ user: String(msgs[lastUser]?.content || ''), tools: tools.map(m => String(m.content || '')) });
+        if (tools.length === 0) {
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_' + calls.length, type: 'function',
+            function: { name: 'task', arguments: JSON.stringify({ task: 'clear-range', params: { sheet: '清除验收', range: 'B2:B4', what: 'content' } }) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '好的' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const modeText = mb ? mb.textContent : '';
+      const sendMsg = async (text) => {
+        const ta = document.querySelector('.agent-inputbox textarea');
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(ta, text); ta.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 120));
+        document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      };
+      await sendMsg('清空清除验收里金额列数据区的内容');
+      for (let i = 0; i < 50 && !document.querySelector('.agent-confirm'); i++) await new Promise(r => setTimeout(r, 100));
+      const card1 = !!document.querySelector('.agent-confirm');
+      const card1Text = document.querySelector('.agent-confirm')?.textContent || '';
+      [...document.querySelectorAll('.agent-confirm .agent-btn')].find(b => String(b.textContent || '').trim() === '取消')?.click();
+      for (let i = 0; i < 60 && !(calls.length >= 2 && calls[1].tools.length >= 1); i++) await new Promise(r => setTimeout(r, 100));
+      const cancelTool = calls[1]?.tools?.[0] || '';
+      await new Promise(r => setTimeout(r, 300));
+      const vals = () => [t.getRange('B2').getDisplayValue(), t.getRange('B3').getDisplayValue(), t.getRange('B4').getDisplayValue()];
+      const beforeVals = vals();
+      await sendMsg('清空清除验收里金额列数据区的内容');
+      for (let i = 0; i < 50 && !document.querySelector('.agent-confirm'); i++) await new Promise(r => setTimeout(r, 100));
+      const card2Text = document.querySelector('.agent-confirm')?.textContent || '';
+      const note2 = document.querySelector('.agent-confirm-note')?.textContent || '';
+      const hint2 = document.querySelector('.agent-confirm-hint')?.textContent || '';
+      const callsBeforeExec = calls.length;
+      document.querySelector('.agent-confirm .agent-btn.primary')?.click();
+      for (let i = 0; i < 80 && !(calls.length > callsBeforeExec && calls[calls.length - 1].tools.length >= 1); i++) await new Promise(r => setTimeout(r, 100));
+      const receiptTool = calls[calls.length - 1]?.tools?.[0] || '';
+      await new Promise(r => setTimeout(r, 300));
+      const afterVals = vals();
+      const undos = [...document.querySelectorAll('.agent-undo')];
+      const undoBtn = undos.length > 0;
+      undos[undos.length - 1]?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const undoVals = vals();
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { modeText, card1, card1Text, calls: calls.length, cancelTool, beforeVals, card2Text, note2, hint2, receiptTool, afterVals, undoBtn, undoVals, cleared: !S.agentMock };
+    })()""")
+    try:
+        receipt = json.loads(r.get("receiptTool") or "{}")
+    except Exception:
+        receipt = {}
+    check(r.get("modeText") == "自主" and r.get("card1"), f"clear-range：自主档下 danger 仍弹确认卡: {r.get('modeText')} / card={r.get('card1')}")
+    check(r.get("cancelTool") == '{"cancelled":true,"reason":"用户取消"}', f"clear-range：取消确认 → cancelled tool 消息: {r.get('cancelTool')}")
+    check(r.get("beforeVals") == ["12345", "250000", "8000"], f"clear-range：取消后数据不动: {r.get('beforeVals')}")
+    c2 = str(r.get("card2Text") or "")
+    check("清除" in c2 and "3 个有内容的单元格：B2=12345、B3=250000、B4=8000" in c2 and "执行后可撤销" in c2,
+          f"clear-range：确认卡附注（可撤销）: note={r.get('note2')} hint={r.get('hint2')}")
+    check(r.get("note2") == "将清除 3 个有内容的单元格：B2=12345、B3=250000、B4=8000（可撤销）", f"clear-range：确认卡附注文案: {r.get('note2')}")
+    check(receipt.get("sheet") == "清除验收" and receipt.get("range") == "B2:B4" and receipt.get("what") == "content"
+          and receipt.get("clearedCells") == 3 and receipt.get("undoable") is True, f"clear-range：回执字段: {receipt}")
+    check(all(str(v) == "" for v in (r.get("afterVals") or [])), f"clear-range：执行后 B2:B4 清空: {r.get('afterVals')}")
+    check(r.get("undoBtn") is True and r.get("undoVals") == ["12345", "250000", "8000"], f"clear-range：撤销后三个值回来: undoBtn={r.get('undoBtn')} vals={r.get('undoVals')}")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64
