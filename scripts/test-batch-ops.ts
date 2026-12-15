@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import {
   splitSheetA1, rectOf, a1Of, cellsOf, classifyMerges, fillDirection,
-  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, collisionCellsFrom, type Rect,
+  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, collisionCellsFrom,
+  remapGroupForLineMove, type Rect,
 } from "../src/features/batchOps";
 import { TASKS, TASKS_EN, BATCH_OP_IDS, taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -79,6 +80,48 @@ function testPureFunctions() {
   assert(moveFinalStart(2, 2, 3) === 1, "moveFinalStart：紧邻下方 t - n");
   assert(moveFinalStart(0, 3, 4) === 1, "moveFinalStart：从顶部往下移");
 
+  // remapGroupForLineMove（Y1：整行/整列移动后分组跟随）
+  const rg = (kind: "row" | "col", start: number, count: number, s: number, n: number, t: number) =>
+    remapGroupForLineMove(kind, start, count, s, n, t);
+  // 报告 Y1 复现：分组 [4,8) 折叠，第 2 行（0 基 1）移到第 10 行前（t=9）→ 组跟到 [3,7)
+  assert(eq(rg("row", 4, 4, 1, 1, 9), { start: 3, count: 4 }), "remapGroup：Y1 复现——移行后分组 [4,8)→[3,7)");
+  // 报告 Y3 复现：列分组 [2,5)，A 列移到 F 列前（t=5）→ 组跟到 [1,4)
+  assert(eq(rg("col", 2, 3, 0, 1, 5), { start: 1, count: 3 }), "remapGroup：Y3 复现——移列后分组 [2,5)→[1,4)");
+  // 整组在被挪带里：跟着数据走到落点
+  assert(eq(rg("row", 2, 2, 1, 4, 10), { start: 7, count: 2 }), "remapGroup：整组在被挪带里跟着走");
+  // 往上移：夹在落点和源之间的组整体 + n（组整段都在带 [t, s) 里）
+  assert(eq(rg("row", 3, 2, 6, 2, 2), { start: 5, count: 2 }), "remapGroup：上移时带内组整体 +n");
+  // 往上移：落点之前 / 被挪带之后的组不动
+  assert(eq(rg("row", 0, 1, 6, 2, 2), { start: 0, count: 1 }), "remapGroup：上移时落点前的组不动");
+  assert(eq(rg("row", 9, 2, 6, 2, 2), { start: 9, count: 2 }), "remapGroup：上移时被挪带后的组不动");
+  // 往下移：夹在被挪带和落点之间的组整体 - n；落点之后的组不动
+  assert(eq(rg("row", 4, 4, 1, 1, 9), { start: 3, count: 4 }), "remapGroup：下移时带内组整体 -n");
+  assert(eq(rg("row", 11, 2, 1, 1, 9), { start: 11, count: 2 }), "remapGroup：下移时落点后的组不动");
+  // 撤销（反向 move）：[3,7) 随反向移动回到 [4,8)
+  assert(eq(rg("row", 3, 4, 8, 1, 1), { start: 4, count: 4 }), "remapGroup：撤销反向移动把组移回原位");
+  // 跨边界（glm-5.4 复验后按参照语义 + N9 最长段）：带原位置在组内且映射不连续时留最长段
+  assert(eq(rg("row", 3, 4, 4, 2, 8), { start: 3, count: 2 }), "remapGroup：部分重叠长度并列取含原首行映射的段");
+  // N9 复验样本：组 0 基 [9,16)（10-16 行），第 15 行（0 基 14）移到第 3 行前——
+  // 被带走的小段 [2,3) 不再顶掉原处大头，留住 [10,16)
+  assert(eq(rg("row", 9, 7, 14, 1, 2), { start: 10, count: 6 }), "remapGroup：N9 上挪小段不顶掉原处大头（复验样本）");
+  assert(eq(rg("row", 4, 2, 4, 2, 0), { start: 0, count: 2 }), "remapGroup：整组正好是被挪带时跟着落点走");
+  // 复验记错的 C1（组包住整条带、落点在组内 = 组内挪行）：映射连续，count 不变
+  assert(eq(rg("row", 0, 3, 1, 1, 0), { start: 0, count: 3 }), "remapGroup：C1 组内挪行整组保留（复验样本 0/3/1/1/0）");
+  // C2（组包住带、落点在组外）：取最长的一段 [5,9)（N9 前「留最小映射段」会把大头丢掉）
+  assert(eq(rg("row", 3, 6, 5, 2, 2), { start: 5, count: 4 }), "remapGroup：C2 组包住带落点在组外留最长段");
+  // D（部分重叠）：长度并列 → 取含组原首行映射位置（map(3)=7）的那段
+  assert(eq(rg("row", 3, 4, 5, 4, 2), { start: 7, count: 2 }), "remapGroup：D 部分重叠并列取含原首行映射的段");
+  // 带原位置不在组内、映射不连续（落点插进组里）：按插行语义撑大 count+n
+  assert(eq(rg("row", 4, 4, 0, 2, 6), { start: 2, count: 6 }), "remapGroup：落点插进组里撑大 count+n");
+  // 行 / 列同一套映射
+  assert(eq(rg("col", 0, 3, 1, 1, 0), rg("row", 0, 3, 1, 1, 0)), "remapGroup：行 / 列同一套映射");
+  // 同位 / 落点在被挪带内部：原样返回
+  assert(eq(rg("row", 4, 4, 1, 1, 1), { start: 4, count: 4 }), "remapGroup：t = s 同位不动");
+  assert(eq(rg("row", 4, 4, 1, 1, 2), { start: 4, count: 4 }), "remapGroup：t = s+n 同位不动");
+  assert(eq(rg("row", 4, 4, 1, 4, 3), { start: 4, count: 4 }), "remapGroup：落点在被挪带内部原样返回");
+  // 无效参数兜底
+  assert(eq(rg("row", 4, 4, 1, 0, 5), { start: 4, count: 4 }), "remapGroup：n=0 原样返回");
+
   // shiftBand
   const used: Rect = { r1: 0, c1: 0, r2: 9, c2: 5 };
   const r: Rect = { r1: 1, c1: 1, r2: 2, c2: 3 };
@@ -131,6 +174,64 @@ function testPureFunctions() {
   assert(eq(collisionCellsFrom([[{ v: "", t: 1 }, { f: "=1+2", v: null }]], { r1: 0, c1: 0, r2: 0, c2: 1 }, null), ["B1==1+2"]), "collisionCellsFrom：空串不算、公式算内容");
 }
 
+function testRemapExhaustive() {
+  // glm-5.4 复验（2026-12-16）的穷举口径做成属性测试：14 行、组 1-5 行、带 1-3 行、全落点，
+  // 行 / 列两类各穷举一遍。断言三条性质：
+  //   ① 映射后仍连续的情形（组内换位 / 落点在组内 / 整段平移）必须得到唯一正确答案；
+  //   ② 连续情形正向再反向（带从落点挪回原插入位置）必须回到原区间；
+  //   ③ N9：映射后拆成多段的情形，留下的那段不得短于其它任何一段。
+  const ROWS = 14;
+  const mapOf = (s: number, n: number, t: number) => {
+    const f = t <= s ? t : t - n;
+    return (r: number): number =>
+      r >= s && r < s + n ? r - s + f
+        : t <= s ? (r >= t && r < s ? r + n : r)
+        : (r >= s + n && r < t ? r - n : r);
+  };
+  let sweepTotal = 0, contiguousCases = 0, contiguousCol = 0, nonContiguous = 0, bad = 0;
+  const badSamples: string[] = [];
+  for (const kind of ["row", "col"] as const) {
+    for (let g0 = 0; g0 < ROWS; g0++) for (let gc = 1; gc <= 5 && g0 + gc <= ROWS; gc++)
+      for (let s = 0; s < ROWS; s++) for (let n = 1; n <= 3 && s + n <= ROWS; n++) for (let t = 0; t <= ROWS; t++) {
+        if (t === s || (s < t && t < s + n)) continue;
+        sweepTotal++;
+        const map = mapOf(s, n, t);
+        const ms: number[] = [];
+        for (let r = g0; r < g0 + gc; r++) ms.push(map(r));
+        ms.sort((a, b) => a - b);
+        const contiguous = ms.every((x, i) => i === 0 || x === ms[i - 1] + 1);
+        const ng = remapGroupForLineMove(kind, g0, gc, s, n, t);
+        if (contiguous) {
+          contiguousCases++;
+          if (kind === "col") contiguousCol++;
+          // ① 唯一正确答案
+          if (!ng || ng.start !== ms[0] || ng.count !== ms.length) {
+            bad++;
+            if (badSamples.length < 3) badSamples.push(`${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+          }
+          // ② 对合：带从落点 f 挪回原插入位置（up 的反向插入位是 s+n，down 是 s），区间应复原
+          const f = t <= s ? t : t - n;
+          const t2 = t <= s ? s + n : s;
+          const ng2 = ng ? remapGroupForLineMove(kind, ng.start, ng.count, f, n, t2) : null;
+          if (!ng2 || ng2.start !== g0 || ng2.count !== gc) {
+            bad++;
+            if (badSamples.length < 3) badSamples.push(`对合 ${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+          }
+        } else {
+          // ③ N9：多段情形留下的段不得短于其它任何一段（撑大分支 count+n 也天然满足）
+          nonContiguous++;
+          let runMax = 1, run = 1;
+          for (let i = 1; i < ms.length; i++) { run = ms[i] === ms[i - 1] + 1 ? run + 1 : 1; runMax = Math.max(runMax, run); }
+          if (!ng || ng.count < runMax) {
+            bad++;
+            if (badSamples.length < 3) badSamples.push(`N9 ${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t} 留 ${ng ? ng.count : "∅"} < 最长段 ${runMax}`);
+          }
+        }
+      }
+  }
+  assert(bad === 0, `remapGroup 穷举属性测试全对（参数组合 ${sweepTotal}，映射连续 ${contiguousCases} 例断言「唯一答案 + 正反复原」、不连续 ${nonContiguous} 例断言 N9 最长段，共 ${contiguousCases * 2 + nonContiguous} 条性质全过）${bad ? " 反例: " + badSamples.join("；") : ""}`);
+}
+
 function testRegistration() {
   // 目录里恰好一条（B1 起逐批把新指令加进来，这里对本批已落地的 id 断言）
   const zhTasks = TASKS.filter((t) => t.id === "clear-range");
@@ -157,6 +258,7 @@ function testRegistration() {
   assert(BATCH_OP_IDS.has("copy-range"), "登记：BATCH_OP_IDS 含 copy-range");
   assert(zhCat.includes("copy-range（复制区域·write）") && enCat.includes("copy-range (Copy range · write)"), "登记：目录含 copy-range 风险标注");
   assert(count(zhCat, "- copy-range（") === 1 && count(enCat, "- copy-range (") === 1, "登记：中英目录里 copy-range 行各恰好 1 次");
+  assert(zhCat.includes("贴到别的位置不继承源列的数字格式") && enCat.includes("does not inherit the source column's number formats"), "登记：目录讲清 values 贴到别处不继承数字格式（Y5）");
 
   const moveZh = TASKS.filter((t) => t.id === "move-region");
   assert(moveZh.length === 1 && !!TASKS_EN["move-region"], "登记：TASKS / TASKS_EN 里 move-region 各恰好 1 条");
@@ -213,7 +315,7 @@ function testI18n() {
   const enBo = flatKeys((enUS as any).bo);
   assert(zhBo.length > 0 && eq(zhBo, enBo), `i18n：bo.* 中英键集合一致（zh ${zhBo.length} / en ${enBo.length}）`);
   const zhSb = (zhCN as any).sb, enSb = (enUS as any).sb;
-  for (const k of ["clearNote", "clearMergeNote"]) {
+  for (const k of ["clearNote", "clearMergeNote", "clearMergeOnlyNote"]) {
     assert(typeof zhSb[k] === "string" && typeof enSb[k] === "string", `i18n：sb.${k} 中英都有`);
     assert(eq(placeholders(zhSb[k]), placeholders(enSb[k])), `i18n：sb.${k} 占位符一致`);
   }
@@ -247,6 +349,7 @@ function testWiring() {
 }
 
 testPureFunctions();
+testRemapExhaustive();
 testRegistration();
 testI18n();
 testWiring();

@@ -84,7 +84,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），333 项。自带静音，可以直接跑
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），433 项。自带静音，可以直接跑
 SHEETPI_URL=http://127.0.0.1:5188/ .venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q  # 批量区域操作：引擎事实 + 任务层（需 dev server）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
 pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报；F4 多缓存缺陷已修复，断言已翻转）
@@ -98,6 +98,7 @@ pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
 pnpm tsx scripts/test-regress-assistant.ts     # 智能助手：权限、任务风险、语音确认词、页面沙箱、能力手册
 pnpm tsx scripts/test-batch-ops.ts             # 区域批量操作：纯函数、任务登记项、i18n 对称、接线源码守卫
+pnpm tsx scripts/verify-batch-ops-remap.ts    # 区域批量操作：整行/整列移动后分组重映射的穷举核对（映射连续的情形全对、撤销回原区间、被带走一部分时留下的那段不能最短；不对则 exit 1）
 pnpm tsx scripts/test-regress-files-summary.ts # 文件读写：CSV 显示值、会话恢复、写回冲突检查、加密文件、多文件拖放
 pnpm tsx scripts/test-companion.ts             # AI 伴随纯逻辑：悬停识别、建议、单元格命中校准、冷却
 pnpm tsx scripts/test-companion-prefs.ts       # AI 伴随设置：默认值、旧存档补齐、读写往返
@@ -386,7 +387,7 @@ src/
   App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4309 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（333 项，含 8 个语音用例；自带静音：进程级 --mute-audio + 页面加载前拦截音频 API）
+  e2e.py        CDP 端到端（433 项，含 8 个语音用例；自带静音：进程级 --mute-audio + 页面加载前拦截音频 API）
   test-convert.ts 转换回环
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   test-regress-markdown.tsx / test-regress-assistant.ts / test-regress-files-summary.ts  专项回归（AI 回答渲染、智能助手、文件读写与汇总）

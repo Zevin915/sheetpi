@@ -105,6 +105,61 @@ export function moveFinalStart(s: number, n: number, t: number): number {
 }
 
 /**
+ * Y1（验证报告 docs/verify-20261215-batch-ops.md）：整行/整列移动（引擎 mutation
+ * `sheet.mutation.move-rows` / `move-columns`，AI、手动拖动、撤销/重做都走它）之后，
+ * 大纲分组区间跟着数据重映射。引擎口径：把 [s, s+n) 挪到插入位置 t（「移到它前面」），
+ * 落点 f = moveFinalStart(s, n, t)；夹在源和落点之间的行/列整体 ± n。
+ *
+ * 语义（glm-5.4 复验 2026-12-16 给出的参照实现 + N9 修正，穷举 14 行/组 1-5/带 1-3/全落点
+ * 共 30540 种里 22244 种有唯一正确答案，正向反向可回原区间）：
+ * 把分组每一行按行置换映射后排序——
+ *  1) 映射后仍连续 → 直接用（组内换位、落点在组内自然覆盖，count 不变）；
+ *  2) 不连续且被挪带原位置不在组内（= 落点插进了组里）→ 按插行语义把组撑大 count+n；
+ *  3) 否则取最长的一段连续区间（N9：被带走的小段不该顶掉原处大头）；并列取含「组原首行
+ *     映射位置」的那段；再并列取最靠上。
+ * 分组的单区间模型表达不了「拆成两段」的真实落位，2) / 3) 是与插行 / 删行分支同风格的取舍。
+ */
+export function remapGroupForLineMove(
+  kind: "row" | "col", start: number, count: number, s: number, n: number, t: number,
+): { start: number; count: number } | null {
+  if ((kind !== "row" && kind !== "col") || count <= 0) return { start, count };
+  if (![start, count, s, n, t].every(Number.isFinite) || n <= 0) return { start, count };
+  if (t === s || t === s + n) return { start, count }; // 同位（runMove 已拦，这里兜底）
+  if (t > s && t < s + n) return { start, count };     // 落点在被挪带内部：引擎不会发这种参数
+  const f = t <= s ? t : t - n;
+  // 行置换：被挪带内的行平移到落点；夹在源和落点之间的行整体 ± n；其余不动
+  const map = (r: number): number =>
+    r >= s && r < s + n ? r - s + f
+      : t <= s ? (r >= t && r < s ? r + n : r)
+      : (r >= s + n && r < t ? r - n : r);
+  const mapped: number[] = [];
+  for (let r = start; r < start + count; r++) mapped.push(map(r));
+  mapped.sort((a, b) => a - b);
+  const contiguous = mapped.every((x, i) => i === 0 || x === mapped[i - 1] + 1);
+  if (contiguous) return { start: mapped[0], count };
+  const bandWasInGroup = start < s + n && start + count > s;
+  if (!bandWasInGroup) return { start: Math.min(mapped[0], f), count: count + n }; // 落点插进组里：撑大
+  // 带原位置在组内、映射后拆成多段（N9）：取最长的一段——被带走的小段不该顶掉原处大头；
+  // 并列取含「组原首行映射位置」的那段；再并列取最靠上（防御，前两条已能定唯一）
+  const firstMapped = map(start);
+  const runs: Array<{ start: number; count: number }> = [];
+  let rs = mapped[0], rk = 1;
+  for (let i = 1; i < mapped.length; i++) {
+    if (mapped[i] === rs + rk) rk++;
+    else { runs.push({ start: rs, count: rk }); rs = mapped[i]; rk = 1; }
+  }
+  runs.push({ start: rs, count: rk });
+  const inRun = (r: { start: number; count: number }, x: number) => x >= r.start && x < r.start + r.count;
+  const best = runs.reduce((a, b) => {
+    if (b.count !== a.count) return b.count > a.count ? b : a;
+    const ia = inRun(a, firstMapped), ib = inRun(b, firstMapped);
+    if (ia !== ib) return ia ? a : b;
+    return b.start < a.start ? b : a;
+  });
+  return { start: best.start, count: best.count };
+}
+
+/**
  * 邻移的受影响的带。
  *  - insert down：range 下方（同列）会被推下去的带；insert right：range 右方（同行）的带
  *  - delete up：range 同列从 range 首行到已用区域末行的带；delete left：同理按列
@@ -286,22 +341,24 @@ function cellShow(cell: any): string {
   return "";
 }
 
-interface CellScan { content: number; styled: number; either: number; contentCells: string[]; formulas: number; formulaNoValue: number }
+interface CellScan { content: number; styled: number; either: number; styledOrCovered: number; eitherOrCovered: number; contentCells: string[]; formulas: number; formulaNoValue: number }
 
-function scanCells(sheet: any, rect: Rect): CellScan {
+/** extraCover：额外算「受影响」的格子集合（键 "行:列" 0 基）——clear formats/all 时把完整在内的合并格算进去（Y4b）。 */
+function scanCells(sheet: any, rect: Rect, extraCover?: Set<string>): CellScan {
   const h = Math.max(0, rect.r2 - rect.r1 + 1);
   const w = Math.max(0, rect.c2 - rect.c1 + 1);
   let matrix: any[][] = [];
   if (h > 0 && w > 0) {
     try { matrix = sheet.getRange(rect.r1, rect.c1, h, w).getCellDatas?.() ?? []; } catch { matrix = []; }
   }
-  let content = 0, styled = 0, either = 0, formulas = 0, formulaNoValue = 0;
+  let content = 0, styled = 0, either = 0, styledOrCovered = 0, eitherOrCovered = 0, formulas = 0, formulaNoValue = 0;
   const contentCells: string[] = [];
   for (let i = 0; i < h; i++) {
     for (let j = 0; j < w; j++) {
       const cell = matrix?.[i]?.[j] ?? null;
       const hc = hasContent(cell);
       const hs = !!cell && cell.s !== undefined && cell.s !== null && cell.s !== "";
+      const cov = extraCover ? extraCover.has(`${rect.r1 + i}:${rect.c1 + j}`) : false;
       if (cell && cell.f !== null && cell.f !== undefined && String(cell.f).trim() !== "") {
         formulas++;
         if (cell.v === null || cell.v === undefined) formulaNoValue++;
@@ -312,9 +369,11 @@ function scanCells(sheet: any, rect: Rect): CellScan {
       }
       if (hs) styled++;
       if (hc || hs) either++;
+      if (hs || cov) styledOrCovered++;
+      if (hc || hs || cov) eitherOrCovered++;
     }
   }
-  return { content, styled, either, contentCells, formulas, formulaNoValue };
+  return { content, styled, either, styledOrCovered, eitherOrCovered, contentCells, formulas, formulaNoValue };
 }
 
 function mergeRects(sheet: any): Rect[] {
@@ -376,8 +435,17 @@ async function runClear(args: any, env: BatchEnv): Promise<Record<string, unknow
     }));
   }
 
-  const scan = scanCells(sheet, rect);
-  const clearedCells = what === "content" ? scan.content : what === "formats" ? scan.styled : scan.either;
+  // Y4(b)（验证报告）：formats/all 遇到「只有无样式合并」的区域也要照常执行——
+  // 清格式会拆掉这些合并，clearedCells 把完整在内的合并格算进去，确认卡说的才是实际会发生的
+  const mergeCover: Set<string> | undefined = what === "content" ? undefined : (() => {
+    const s = new Set<string>();
+    for (const m of cls.inside) {
+      for (let i = m.r1; i <= m.r2; i++) for (let j = m.c1; j <= m.c2; j++) s.add(`${i}:${j}`);
+    }
+    return s.size ? s : undefined;
+  })();
+  const scan = scanCells(sheet, rect, mergeCover);
+  const clearedCells = what === "content" ? scan.content : what === "formats" ? scan.styledOrCovered : scan.eitherOrCovered;
   if (clearedCells === 0) {
     return { sheet: sheetName, range: rangeA1, what, changed: false, note: tf("bo.nothingToClear", {}) };
   }
@@ -424,6 +492,10 @@ const PASTE_TYPE = {
 } as const;
 
 export type CopyWhat = keyof typeof PASTE_TYPE;
+
+// J1（验证报告）：枚举校验不能用 `in`——原型链上的 "constructor" / "toString" 会被放行；
+// tsconfig 的 lib 还没有 Object.hasOwn，用 Set 挡
+const PASTE_WHAT_KEYS: ReadonlySet<string> = new Set(Object.keys(PASTE_TYPE));
 
 const toIrange = (r: Rect) => ({ startRow: r.r1, endRow: r.r2, startColumn: r.c1, endColumn: r.c2 });
 
@@ -509,11 +581,57 @@ function countRefErrors(sheet: any, rect: Rect): number {
   return n;
 }
 
+/**
+ * Y2（验证报告 docs/verify-20261215-batch-ops.md）：shift delete 的 refErrors 口径。
+ * 全簿扫各表已用区域里含 #REF! 的公式，按「表名 + 公式文本」聚合出格子列表。
+ * 用公式文本做身份：操作只是把原有断链公式挪位时，前后文本集合对得上，不会误报成新断链。
+ */
+function workbookRefErrors(api: any): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  try {
+    const wb = api?.getActiveWorkbook?.();
+    const sheets: any[] = wb?.getSheets?.() ?? [];
+    for (const sheet of sheets) {
+      const used = usedRect(sheet);
+      if (!used) continue;
+      const h = used.r2 - used.r1 + 1, w = used.c2 - used.c1 + 1;
+      if (h <= 0 || w <= 0) continue;
+      let matrix: any[][] = [];
+      try { matrix = sheet.getRange(used.r1, used.c1, h, w).getCellDatas?.() ?? []; } catch { continue; }
+      const name = String(sheet?.getSheetName?.() ?? "");
+      for (let i = 0; i < h; i++) {
+        for (let j = 0; j < w; j++) {
+          const cell = matrix?.[i]?.[j];
+          if (cell && cell.f !== null && cell.f !== undefined && String(cell.f).includes("#REF!")) {
+            const key = `${name}!${colLetter(used.c1 + j)}${used.r1 + i + 1}`;
+            const k = `${name}\u0000${String(cell.f)}`;
+            const arr = out.get(k);
+            if (arr) arr.push(key); else out.set(k, [key]);
+          }
+        }
+      }
+    }
+  } catch { /* 扫不出来就当没有（与 countRefErrors 的兜底口径一致） */ }
+  return out;
+}
+
+/** 前后做差：真正新产生的断引用（同文本格子数变多的才是新的）。 */
+function diffRefErrors(before: Map<string, string[]>, after: Map<string, string[]>): { total: number; cells: string[] } {
+  let total = 0;
+  const cells: string[] = [];
+  for (const [k, arr] of after) {
+    const b = before.get(k)?.length ?? 0;
+    if (arr.length > b) { total += arr.length - b; cells.push(...arr); }
+  }
+  return { total, cells };
+}
+
 async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
   const api = env.api;
   const whatRaw = args?.what;
   const what = whatRaw === undefined || whatRaw === null ? "all" : String(whatRaw);
-  if (!(what in PASTE_TYPE)) throw new Error(tf("bo.badWhat", {}));
+  // J1（验证报告）：不能用 `in`——原型链上的 "constructor" / "toString" 会被放行
+  if (!PASTE_WHAT_KEYS.has(what)) throw new Error(tf("bo.badWhat", {}));
   const copyWhat = what as CopyWhat;
 
   const sourceSheetParam = (args?.sourceSheet !== undefined && args?.sourceSheet !== null && String(args.sourceSheet).trim() !== "")
@@ -605,6 +723,17 @@ async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown
   }
 
   const tgtScan = scanCells(tgtArea.sheet, dstRect);
+
+  // Y3（验证报告）：源和目标都没有内容/样式/合并时，贴了也是空对空——按「什么都不会改就不执行」：
+  // 回 changed:false、不进撤销栈、不置脏（colWidths 看不到列宽，不在判断内，照常执行）
+  if (copyWhat !== "colWidths" && srcScan.either === 0 && srcInsideMerges === 0
+    && tgtScan.either === 0
+    && classifyMerges(mergeRects(tgtArea.sheet), dstRect).inside.length === 0) {
+    return {
+      sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, what: copyWhat,
+      changed: false, note: tf("bo.nothingToCopy", {}),
+    };
+  }
 
   const clip = clipboard(api);
   const wb = api.getActiveWorkbook();
@@ -764,6 +893,13 @@ async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown
     }
     const overwrite = collision.length > 0 && args?.overwrite === true;
     const srcScan = scanCells(srcArea.sheet, srcRect);
+    // Y3：源没有内容/样式/合并、落点上也没有东西时，挪了也是空对空——不算改动（不进撤销栈、不置脏）
+    if (srcScan.either === 0 && sCls.inside.length === 0 && collision.length === 0) {
+      return {
+        sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, by: "cells",
+        changed: false, note: tf("bo.nothingToMove", {}),
+      };
+    }
     const hiddenCount = countHiddenRows([
       { sheet: srcArea.sheet, rect: srcRect },
       { sheet: tgtArea.sheet, rect: dstRect },
@@ -979,6 +1115,8 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
   const cmd = op === "insert"
     ? (direction === "down" ? "sheet.command.insert-range-move-down" : "sheet.command.insert-range-move-right")
     : (direction === "up" ? "sheet.command.delete-range-move-up" : "sheet.command.delete-range-move-left");
+  // Y2：delete 前把全簿 #REF! 公式记下来，执行后做差——只报真正新产生的断引用（原有 #REF! 挪位/被删不算，跨表也数）
+  const refErrorsBefore = op === "delete" ? workbookRefErrors(api) : null;
   let res: any;
   try {
     res = await withActiveSheet(wb, sheet, () => api.executeCommand(cmd, {
@@ -1007,9 +1145,7 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
       undoable: true,
     };
   }
-  let refErrors = 0;
-  const afterUsed = usedRect(sheet);
-  if (afterUsed) refErrors = countRefErrors(sheet, afterUsed);
+  const refErrorDiff = refErrorsBefore ? diffRefErrors(refErrorsBefore, workbookRefErrors(api)) : { total: 0, cells: [] };
   return {
     sheet: sheetName,
     range: rangeA1,
@@ -1018,7 +1154,7 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
     discardedTotal,
     discarded: cellList(discardedCells, 20).shown,
     shiftedCells,
-    ...(refErrors > 0 ? { refErrors } : {}),
+    ...(refErrorDiff.total > 0 ? { refErrors: refErrorDiff.total, refErrorCells: cellList(refErrorDiff.cells, 20).shown } : {}),
     undoable: true,
   };
 }
@@ -1036,6 +1172,8 @@ const ENGINE_APPLY_TYPE = {
 
 type AutofillApply = keyof typeof ENGINE_APPLY_TYPE;
 
+const AUTOFILL_APPLY_KEYS: ReadonlySet<string> = new Set(Object.keys(ENGINE_APPLY_TYPE));
+
 function autofillOutsideRect(src: Rect, tgt: Rect, dir: "down" | "up" | "right" | "left"): Rect {
   if (dir === "down") return { r1: src.r2 + 1, c1: src.c1, r2: tgt.r2, c2: src.c2 };
   if (dir === "up") return { r1: tgt.r1, c1: src.c1, r2: src.r1 - 1, c2: src.c2 };
@@ -1047,7 +1185,8 @@ async function runAutofill(args: any, env: BatchEnv): Promise<Record<string, unk
   const api = env.api;
   const applyRaw = args?.applyType;
   const applyType = applyRaw === undefined || applyRaw === null ? "series" : String(applyRaw);
-  if (!(applyType in ENGINE_APPLY_TYPE)) throw new Error(tf("bo.badApplyType", {}));
+  // J1（验证报告）：不能用 `in`——原型链上的 "toString" 会被放行
+  if (!AUTOFILL_APPLY_KEYS.has(applyType)) throw new Error(tf("bo.badApplyType", {}));
   const apply = applyType as AutofillApply;
 
   const srcArea = resolveArea(api, args?.sheet, args?.source, "source");
@@ -1088,7 +1227,16 @@ async function runAutofill(args: any, env: BatchEnv): Promise<Record<string, unk
     }));
   }
 
-  const overwritten = apply === "formats" ? 0 : scanCells(sheet, outside).content;
+  const srcScan = scanCells(sheet, srcRect);
+  const outBefore = scanCells(sheet, outside);
+  // Y3：源没有内容/样式/合并、延伸区里也没有东西时，填了也是空对空——不算改动（不进撤销栈、不置脏）
+  if (srcScan.either === 0 && sCls.inside.length === 0 && outBefore.either === 0) {
+    return {
+      sheet: sheetName, source: sourceDisplay, range: targetDisplay, applyType: apply,
+      changed: false, note: tf("bo.nothingToFill", {}),
+    };
+  }
+  const overwritten = apply === "formats" ? 0 : outBefore.content;
 
   const wb = api.getActiveWorkbook();
   const unitId = String(wb.getId());
@@ -1204,7 +1352,8 @@ export function batchOpConfirmNote(task: string, params: any, api?: any): string
       parts.push(tf("sb.clearNote", { n: scan.content, cells: joinCellTexts(scan.contentCells, 5) }));
     }
     if ((what === "formats" || what === "all") && cls.inside.length > 0) {
-      parts.push(tf("sb.clearMergeNote", { n: cls.inside.length, cells: joinCellTexts(cls.inside.map(a1Of), 5) }));
+      // 没有首句时用不带「并」的独立文案（J4）；Y4(b) 后「只有无样式合并」会真的执行，这句是常见路径
+      parts.push(tf(parts.length ? "sb.clearMergeNote" : "sb.clearMergeOnlyNote", { n: cls.inside.length, cells: joinCellTexts(cls.inside.map(a1Of), 5) }));
     }
     if (!parts.length) return undefined;
     return parts.join(getLang() === "en-US" ? " " : "");

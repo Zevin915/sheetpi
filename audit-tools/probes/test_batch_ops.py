@@ -2064,7 +2064,8 @@ class TestClearRange:
         assert out["rejected"]["stBefore"] == out["rejected"]["stAfter"] == {"undos": 0, "redos": 1}
         assert out["all"]["res"] == {"ok": {
             "sheet": "明细", "range": "B6:D6", "what": "all",
-            "clearedCells": 1, "mergesRemoved": 1, "undoable": True,
+            # Y4(b) 起 all 的 clearedCells 把完整在内的合并格算进去（B6 有内容，C6/D6 只有合并覆盖，去重后 3）
+            "clearedCells": 3, "mergesRemoved": 1, "undoable": True,
         }}
         assert out["all"]["merges"] == []
         assert (out["all"]["b6"] or {}).get("v") is None
@@ -2124,7 +2125,8 @@ class TestClearRange:
         # 从没渲染过的旧表：按 sheet id 直接清，活动表不变
         assert out["afterOld"]["res"] == {"ok": {
             "sheet": "旧表", "range": "A1:C2", "what": "all",
-            "clearedCells": 3, "mergesRemoved": 1, "undoable": True,
+            # Y4(b) 起 all 的 clearedCells 把完整在内的合并格算进去（A1:B1 合并里多算 1 个无样式格）
+            "clearedCells": 4, "mergesRemoved": 1, "undoable": True,
         }}
         assert out["afterOld"]["old"] == [
             ["∅", "∅", "∅"],
@@ -3018,7 +3020,7 @@ class TestShiftRange:
         assert out["res"] == {"ok": {
             "sheet": "明细", "range": "B2:B3", "op": "delete", "direction": "up",
             "discardedTotal": 2, "discarded": ["B2=b1", "B3=b2"], "shiftedCells": 2,
-            "refErrors": 1, "undoable": True,
+            "refErrors": 1, "refErrorCells": ["明细!D2"], "undoable": True,
         }}
         assert out["after"]["d2"] == "=#REF!*10"
         assert out["after"]["grid"][2][1] == "=B2*10"
@@ -3353,3 +3355,294 @@ class TestAutofillRange:
         assert out["after"]["grid"] == out["before"]["grid"]
         assert out["after"]["st"] == out["before"]["st"]
         assert out["after"]["fout"] == [1, 3]
+
+
+# ===========================================================================
+# TestGroupsFollowMove（Y1，docs/verify-20261215-batch-ops.md）—
+# move-region by=rows/cols 之后大纲分组跟着数据走（折叠/展开都对得上行）
+# ===========================================================================
+
+VIS_ROWS12 = r'''
+const visRows = () => { const rd = sh._worksheet.getRowManager().getRowData() || {}; return [...Array(12)].map((_, i) => (rd[i] && rd[i].hd ? 0 : 1)).join(''); };
+'''
+VIS_COLS6 = r'''
+const visCols = () => { const cd = sh._worksheet.getColumnManager().getColumnData() || {}; return [...Array(6)].map((_, i) => (cd[i] && cd[i].hd ? 0 : 1)).join(''); };
+'''
+
+
+class TestGroupsFollowMove:
+    def test_rows_collapsed_then_move_then_expand(self, page):
+        """报告 Y1 复现：分组 [4,8) 折叠后把第 2 行移到第 10 行前，展开必须一行都不藏死。"""
+        body = VIS_ROWS12 + r'''
+        sh.getRange("A1:A12").setValues(Array.from({ length: 12 }, (_, i) => [i + 1]));
+        await sleep(150);
+        const grp = await run("group", { action: "create", kind: "row", start: 4, count: 4 });  // 第 5-8 行（0 基 [4,8)）
+        const t1 = await run("group", { action: "toggle", id: grp.ok.id });                     // 折叠
+        await sleep(250);
+        const before = { grp: grp.ok, vis: visRows() };
+        const m = await run("move-region", { by: "rows", source: "2:2", target: "10:10" });
+        await sleep(300);
+        const after = { m: m.ok, vals: fml(sh, 0, 0, 12, 1).map(r => r[0]), vis: visRows() };
+        const t2 = await run("group", { action: "toggle", id: grp.ok.id });                     // 展开
+        await sleep(300);
+        const expanded = { vis: visRows() };
+        const t3 = await run("group", { action: "toggle", id: grp.ok.id });                     // 再折叠
+        await sleep(300);
+        const recollapsed = { vis: visRows() };
+        return { before, after, expanded, recollapsed };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["h"]])
+        assert out["before"]["grp"]["start"] == 4 and out["before"]["grp"]["count"] == 4
+        assert out["before"]["vis"] == "111100001111"  # 折叠藏 0 基 4-7（数据 5 6 7 8）
+        # 第 2 行移到第 10 行前：数据 3..9 上移一格，2 落到 0 基 8；隐藏标记跟着行走 → 0 基 3-6
+        assert out["after"]["vals"] == ["1", "3", "4", "5", "6", "7", "8", "9", "2", "10", "11", "12"]
+        assert out["after"]["vis"] == "111000011111"
+        assert out["after"]["m"]["by"] == "rows" and out["after"]["m"]["undoable"] is True
+        # 修前缺陷：展开后 111011111111（0 基 3 藏死）；修后展开必须全部可见
+        assert out["expanded"]["vis"] == "111111111111"
+        # 再折叠藏回分组的真实行（0 基 3-6 = 数据 5 6 7 8）
+        assert out["recollapsed"]["vis"] == "111000011111"
+
+    def test_rows_move_then_collapse_hides_right_rows(self, page):
+        """报告 Y2 复现：先移行再折叠，藏的必须正好是搬走的数据（5 6 7 8）。"""
+        body = VIS_ROWS12 + r'''
+        sh.getRange("A1:A12").setValues(Array.from({ length: 12 }, (_, i) => [i + 1]));
+        await sleep(150);
+        const grp = await run("group", { action: "create", kind: "row", start: 4, count: 4 });
+        const m = await run("move-region", { by: "rows", source: "2:2", target: "10:10" });
+        await sleep(300);
+        const afterMove = { vis: visRows() };
+        const t1 = await run("group", { action: "toggle", id: grp.ok.id });                     // 折叠
+        await sleep(300);
+        const collapsed = { vis: visRows(), vals: fml(sh, 0, 0, 12, 1).map(r => r[0]) };
+        return { afterMove, collapsed };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["h"]])
+        # 组没折叠过、没有隐藏标记，移行后全部可见；重映射要到第一次折叠才看得见
+        assert out["afterMove"]["vis"] == "111111111111"
+        assert out["collapsed"]["vis"] == "111000011111"
+        assert [out["collapsed"]["vals"][i] for i in (3, 4, 5, 6)] == ["5", "6", "7", "8"]
+
+    def test_cols_move_then_collapse_hides_right_cols(self, page):
+        """报告 Y3 复现：列分组 C-E，把 A 列移到 F 列前，折叠必须藏 B-D（c d e）。"""
+        body = VIS_COLS6 + r'''
+        sh.getRange("A1:F1").setValues([["a", "b", "c", "d", "e", "f"]]);
+        await sleep(150);
+        const grp = await run("group", { action: "create", kind: "col", start: 2, count: 3 });  // C-E 列（0 基 [2,5)）
+        const m = await run("move-region", { by: "cols", source: "A:A", target: "F:F" });
+        await sleep(300);
+        const afterMove = { row1: fml(sh, 0, 0, 1, 6)[0], vis: visCols() };
+        const t1 = await run("group", { action: "toggle", id: grp.ok.id });                     // 折叠
+        await sleep(300);
+        const collapsed = { vis: visCols() };
+        return { afterMove, collapsed };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["h"]])
+        # A 列移到 F 前：b c d e 上移一格，a 落到 0 基 4
+        assert out["afterMove"]["row1"] == ['"b"', '"c"', '"d"', '"e"', '"a"', '"f"']
+        assert out["afterMove"]["vis"] == "111111"   # 没折叠过就没有隐藏标记
+        assert out["collapsed"]["vis"] == "100011"   # 修前是 110001（藏 d e a）
+
+
+# ===========================================================================
+# TestShiftRefErrors（Y2，docs/verify-20261215-batch-ops.md）—
+# shift delete 的 refErrors = 全簿真正新产生的断引用（区分原有 #REF!，跨表也数）
+# ===========================================================================
+
+
+class TestShiftRefErrors:
+    def test_counts_cross_sheet_breaks(self, page):
+        """报告 C1 复现：删 明细!B2:B3，本表 D1 与别表 汇总!A1/B1 共 3 个公式新断，全都要数。"""
+        body = r'''
+        const o = wb.getSheetByName("汇总");
+        const before = { a1: gm(o, "A1"), b1: gm(o, "B1"), d1: gm(sh, "D1") };
+        const r = await run("shift-range", { sheet: "明细", range: "B2:B3", op: "delete" });
+        await sleep(400);
+        const after = { r: r.ok, a1: gm(o, "A1"), b1: gm(o, "B1"), d1: gm(sh, "D1") };
+        api.undo(); await sleep(400);
+        const undo = { a1: gm(o, "A1"), b1: gm(o, "B1"), d1: gm(sh, "D1") };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3", "=B2*10"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ], extra_sheets=[{"name": "汇总", "cells": [["=明细!B2", "=SUM(明细!B2:B3)"]]}])
+        assert out["before"] == {"a1": "=明细!B2", "b1": "=SUM(明细!B2:B3)", "d1": "=B2*10"}
+        # 修前只报 1（只扫本表已用区域）；修后 3 个新断链全报，并列出格子
+        assert out["after"]["r"]["refErrors"] == 3
+        assert sorted(out["after"]["r"]["refErrorCells"]) == ["明细!D1", "汇总!A1", "汇总!B1"]
+        assert out["after"]["a1"] == "=#REF!" and out["after"]["b1"] == "=SUM(#REF!)"
+        # 撤销后公式全部还原
+        assert out["undo"] == out["before"]
+
+    def test_ignores_preexisting_ref_errors(self, page):
+        """报告 E4 复现：表里原有的 =#REF!*2 不算进 refErrors（修前误报 2，修后只报新断的 1）。"""
+        body = r'''
+        const r = await run("shift-range", { range: "B2:B3", op: "delete" });
+        await sleep(400);
+        return { r: r.ok, d1: gm(sh, "D1"), e1: gm(sh, "E1") };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3", "=B2*10", "=#REF!*2"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+        ])
+        assert out["r"]["refErrors"] == 1
+        assert out["r"]["refErrorCells"] == ["明细!D1"]
+        assert out["e1"] == "=#REF!*2"  # 原有的 #REF! 原样保留，不计入
+
+    def test_moved_preexisting_break_not_recounted(self, page):
+        """断链公式随格子被挤上去（挪位不算新断）：被删带下方原有的 #REF! 上移后不重复计数。"""
+        body = r'''
+        // B2:B5 全是原有 #REF!；删除 B2 后 B3:B5 上移，3 个原有断链挪位，不应报成新断
+        const r = await run("shift-range", { range: "B2", op: "delete" });
+        await sleep(400);
+        return { r, colB: fml(sh, 0, 1, 6, 1).map(x => x[0]) };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "=#REF!*1"],
+            ["a2", "=#REF!*2"],
+            ["a3", "=#REF!*3"],
+            ["a4", "=#REF!*4"],
+            ["a5", "=#REF!*5"],
+            ["a6", "tail"],
+        ])
+        assert out["r"]["ok"]["op"] == "delete" and out["r"]["ok"]["undoable"] is True
+        assert out["r"]["ok"]["op"] == "delete" and out["r"]["ok"]["undoable"] is True
+        assert "refErrors" not in out["r"]["ok"]  # 原有断链只是挪位，不算新断
+        # B2 被删（=REF!*1 随格子删除消失），B3:B5 上移、tail 上移——都是挪位不是新断
+        assert out["colB"] == ["=#REF!*1", "=#REF!*3", "=#REF!*4", "=#REF!*5", '"tail"', "∅"]
+
+
+# ===========================================================================
+# TestNoopEmptyRegions（Y3，docs/verify-20261215-batch-ops.md）—
+# 空区域上的 copy / move(cells) / autofill 不再假成功：changed:false、不置脏、不进撤销栈
+# ===========================================================================
+
+
+class TestNoopEmptyRegions:
+    @staticmethod
+    def _noop_body(task, params_js):
+        return r'''
+        const st0 = S.undoProbe().status;
+        const d0 = S.docs().slice(-1)[0]?.dirty;
+        const r = await run("TASK", PARAMS);
+        await sleep(250);
+        const st1 = S.undoProbe().status;
+        const d1 = S.docs().slice(-1)[0]?.dirty;
+        // 再做一步真实改动，验证撤销退掉的是它而不是空操作
+        sh.getRange("T1").setValues([[1]]);
+        await sleep(150);
+        const st2 = S.undoProbe().status;
+        api.undo(); await sleep(300);
+        return { d0, r: r.ok ?? r.err, d1, st0, st1, t1: gm(sh, "T1"), st3: S.undoProbe().status };
+        '''.replace("TASK", task).replace("PARAMS", params_js)
+
+    def _assert_noop(self, out, note):
+        r = out["r"]
+        assert r.get("changed") is False, r
+        assert r.get("note") == note, r
+        assert "undoable" not in r, r  # 没有可撤销的一步
+        assert out["d0"] is False and out["d1"] is False  # 干净文档没有被置脏（U3）
+        assert out["st0"] == out["st1"] == {"undos": 0, "redos": 0}  # 撤销栈没有空条目（B1/B2/B3）
+        # 空操作之后做真实改动再撤销，T1 退掉——撤销按钮那条链路是通的（F4）；撤销条目退到 redo 栈
+        assert out["t1"] == "∅"
+        assert out["st3"] == {"undos": 0, "redos": 1}
+
+    def test_copy_empty_to_empty(self, page):
+        """报告 B1/U3 复现：copy-range 空源→空目标，changed:false、不置脏、无撤销条目。"""
+        out = page(self._noop_body("copy-range", '{ sheet: "明细", source: "AA10", target: "AB20" }'),
+                   rows=30, cols=40, cells=[["h"]])
+        self._assert_noop(out, "source 和 target 都没有内容、样式或合并，贴了也是空对空，没有改动。")
+        assert out["r"]["what"] == "all" and out["r"]["source"] == "AA10" and out["r"]["range"] == "AB20"
+
+    def test_move_empty_to_empty(self, page):
+        """报告 B2 复现：move-region 空源→空落点，changed:false。"""
+        out = page(self._noop_body("move-region", '{ sheet: "明细", source: "AA10", target: "AB20" }'),
+                   rows=30, cols=40, cells=[["h"]])
+        self._assert_noop(out, "source 和 target 都没有内容或样式，挪了也是空对空，没有改动。")
+        assert out["r"]["by"] == "cells"
+
+    def test_autofill_empty_source(self, page):
+        """报告 B3 复现：autofill-range 空源，changed:false。"""
+        out = page(self._noop_body("autofill-range", '{ sheet: "明细", source: "AA10:AA11", target: "AA10:AA20" }'),
+                   rows=30, cols=40, cells=[["h"]])
+        self._assert_noop(out, "source 和要填充的位置都没有内容或样式，填了也是空对空，没有改动。")
+        assert out["r"]["applyType"] == "series"
+
+
+# ===========================================================================
+# TestClearUnstyledMerge（Y4b，docs/verify-20261215-batch-ops.md）—
+# formats/all 清「只有无样式合并」的区域：照常执行拆掉合并，不再是 changed:false
+# ===========================================================================
+
+
+class TestClearUnstyledMerge:
+    def test_formats_on_unstyled_merge_executes(self, page):
+        """报告 X6/Y4b 复现：B5:C5 是无样式合并，clear what=formats 必须真的拆掉它。"""
+        body = r'''
+        const before = { merges: merges(sh), st0: S.undoProbe().status };
+        const r = await run("clear-range", { range: "B5:C5", what: "formats" });
+        await sleep(300);
+        const after = { r: r.ok ?? r.err, merges: merges(sh), st: S.undoProbe().status };
+        api.undo(); await sleep(300);
+        const undo = { merges: merges(sh) };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=12, cols=8, cells=[["h"]], merges=["B5:C5"])
+        # 修前回 changed:false「没有可清除的内容」，合并还在；修后照常执行
+        assert out["after"]["r"]["undoable"] is True and out["after"]["r"].get("changed") is None
+        assert out["after"]["r"]["what"] == "formats"
+        assert out["after"]["r"]["clearedCells"] == 2   # 合并的两个格都算被清
+        assert out["after"]["r"]["mergesRemoved"] == 1
+        assert out["after"]["merges"] == []             # 合并被拆掉
+        assert out["undo"]["merges"] == ["4,1:4,2"]     # 撤销还原
+
+    def test_all_on_styled_and_merge_combo_counts_union(self, page):
+        """all 的 clearedCells = 有内容 ∪ 有样式 ∪ 合并格（去重）：样式格不因合并覆盖双计。"""
+        body = r'''
+        const r = await run("clear-range", { range: "B2:D3", what: "all" });
+        await sleep(300);
+        return { r: r.ok ?? r.err, merges: merges(sh), grid: contentGrid(sh, 1, 1, 2, 3) };
+        '''
+        # B2 有内容、C2 有样式（百分比数字格式），D2 是无样式合并的锚（D2:D3 在 B2:D3 内），B3/C3 空
+        styles = {"p": {"n": {"pattern": "0.0%"}}}
+        out = page(body, rows=12, cols=8, styles=styles, cells=[
+            ["h"],
+            [None, "keep", {"v": 0.5, "t": 2, "s": "p"}, None],
+            [None, None, None, None],
+        ], merges=["D2:D3"])
+        assert out["r"]["what"] == "all" and out["r"]["undoable"] is True
+        # B2(内容) + C2(样式) + D2/D3(合并 2 格) = 4；无重复计数
+        assert out["r"]["clearedCells"] == 4
+        assert out["merges"] == []
+        assert out["grid"] == [[False, False, False], [False, False, False]]
+
+
+# ===========================================================================
+# TestEnumGuard（J1，docs/verify-20261215-batch-ops.md 建议项）—
+# 枚举校验不再放行原型链上的名字（"constructor" / "toString"）
+# ===========================================================================
+
+
+class TestEnumGuard:
+    def test_copy_what_rejects_prototype_names(self, page):
+        """报告 X2 复现：what="constructor" 修前被放行（实际什么都没贴），修后干净拒绝。"""
+        body = r'''
+        const r = await run("copy-range", { sheet: "明细", source: "A1", target: "C1", what: "constructor" });
+        return { r: r.ok ?? r.err };
+        '''
+        out = page(body, rows=10, cols=8, cells=[["h1", None, None]])
+        assert out["r"] == "what 只能是 all / values / formulas / formats / colWidths。"
+
+    def test_autofill_applytype_rejects_prototype_names(self, page):
+        """applyType="toString" 修前被放行，修后干净拒绝。"""
+        body = r'''
+        const r = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B5", applyType: "toString" });
+        return { r: r.ok ?? r.err };
+        '''
+        out = page(body, rows=10, cols=8, cells=[[None], [None, 1], [None, 2]])
+        assert out["r"] == "applyType 只能是 series / copy / formats / values。"
