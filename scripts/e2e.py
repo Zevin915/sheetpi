@@ -879,6 +879,221 @@ try:
     else:
         check(False, f"透视创建弹窗用例异常: {r}")
 
+    # 15.7c4 透视任务链路（PB-7）：加载 F1 夹具 → runTask("pivot-create") → 新表静态值 → pivot-list → 另存抓下载 → 回读部件
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/F1.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '透视任务.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const created = await S.runTask('pivot-create', {
+        sheet: '订单明细', rows: ['区域'], cols: ['季度'],
+        values: [{ field: '销售额', agg: 'sum' }], name: 'PivotTablePB7',
+      });
+      await new Promise(r => setTimeout(r, 400));
+      const sheetName = S.api.getActiveWorkbook().getActiveSheet().getSheetName();
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const cells = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), f2: g('F2'), a6: g('A6'), f6: g('F6') };
+      const list = await S.runTask('pivot-list', {});
+      const item = (list.pivots || []).find(p => p.name === created.created);
+      const listMeta = item ? { origin: item.origin, hostSheet: item.hostSheet, sourceSheet: item.sourceSheet, sourceRef: item.sourceRef, rows: item.rows, cols: item.cols, values: item.values } : null;
+      // 另存（无文件系统权限 → 浏览器下载路径）→ 抓 blob → 浏览器内解包回读 + 整包自检
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const modalText = document.querySelector('.modal-mask .modal-hint')?.textContent ?? '';
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let bytesLen = 0, zipChecks = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        bytesLen = ab.byteLength;
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (!S.JSZip || !S.checkPivotPackage) return { missing: false, noHooks: true, bytesLen };
+        const zip = await S.JSZip.loadAsync(ab);
+        const names = Object.keys(zip.files);
+        const ptNames = names.filter(n => /^xl\/pivotTables\/pivotTable\d+\.xml$/.test(n)).sort();
+        const cdNames = names.filter(n => /^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(n));
+        const recNames = names.filter(n => n.startsWith('xl/pivotCache/pivotCacheRecords'));
+        const ptXmls = {};
+        for (const n of ptNames) ptXmls[n] = await zip.file(n).async('string');
+        const cds = [];
+        for (const n of cdNames) cds.push(await zip.file(n).async('string'));
+        const errors = await S.checkPivotPackage(zip);
+        const newPart = Object.values(ptXmls).find(x => x.includes('name="PivotTablePB7"')) ?? '';
+        zipChecks = {
+          ptCount: ptNames.length,
+          importedKept: Object.values(ptXmls).some(x => x.includes('name="PivotTable1"')),
+          newFound: !!newPart,
+          newCompact: newPart.includes('outline="1"') && newPart.includes('outlineData="1"'),
+          cdCount: cdNames.length,
+          allRefresh: cds.length > 0 && cds.every(x => x.includes('refreshOnLoad="1"')),
+          allSaveData0: cds.length > 0 && cds.every(x => x.includes('saveData="0"')),
+          recordsCount: recNames.length,
+          checkErrors: errors,
+        };
+      }
+      const listAfter = await S.runTask('pivot-list', {});
+      const itemAfter = (listAfter.pivots || []).find(p => p.name === created.created);
+      const originAfter = itemAfter ? itemAfter.origin : null;
+      const doc = S.docs().find(d => d.name === '透视任务.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { missing: false, created: created.created, retSheet: created.sheet, tableRows: created.tableRows, tableCols: created.tableCols, undoable: created.undoable, sheetName, cells, listMeta, modalText, bytesLen, zipChecks, originAfter };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"透视任务用例需要先生成夹具 public/test-assets/pivot/F1.xlsx（{r}）")
+    elif isinstance(r, dict) and r.get("noHooks"):
+        check(False, f"透视任务：调试钩子 JSZip/checkPivotPackage 未就绪（{r}）")
+    elif isinstance(r, dict):
+        check(r.get("created") == "PivotTablePB7", f"透视任务：pivot-create 回执名称（{r.get('created')}）")
+        check(str(r.get("retSheet") or "").startswith("数据透视表") and str(r.get("sheetName") or "").startswith("数据透视表"), f"透视任务：新工作表出现（{r.get('retSheet')} / {r.get('sheetName')}）")
+        check(int(r.get("tableRows") or 0) == 6 and int(r.get("tableCols") or 0) == 6, f"透视任务：回执尺寸 6×6（{r.get('tableRows')}×{r.get('tableCols')}）")
+        check(bool(r.get("undoable")), "透视任务：回执 undoable")
+        c = r.get("cells") or {}
+        check(c.get("a1") == "求和项:销售额" and c.get("b1") == "列标签", f"透视任务：表头（{c.get('a1')} | {c.get('b1')}）")
+        check(c.get("a2") == "行标签" and c.get("b2") == "Q1" and c.get("f2") == "总计", f"透视任务：行标签行 + 列项 + 总计列（{c.get('a2')} | {c.get('b2')} | {c.get('f2')}）")
+        check(c.get("a6") == "总计" and c.get("f6") == "622739", f"透视任务：总计行 622739（{c.get('a6')} / {c.get('f6')}）")
+        lm = r.get("listMeta") or {}
+        check(lm.get("origin") == "session" and lm.get("hostSheet") == "数据透视表", f"透视任务：pivot-list 返回新建透视表（origin={lm.get('origin')} host={lm.get('hostSheet')}）")
+        check(lm.get("sourceSheet") == "订单明细" and lm.get("sourceRef") == "A1:D121", f"透视任务：pivot-list 源区域（{lm.get('sourceSheet')}!{lm.get('sourceRef')}）")
+        check(lm.get("rows") == ["区域"] and lm.get("cols") == ["季度"], f"透视任务：pivot-list 行列字段（{lm.get('rows')} / {lm.get('cols')}）")
+        vs = (lm.get("values") or [{}])[0]
+        check(vs.get("caption") == "求和项:销售额", f"透视任务：pivot-list 值字段标题（{vs.get('caption')}）")
+        check("下载" in str(r.get("modalText")), f"透视任务：另存走浏览器下载提示: {r.get('modalText')!r}")
+        zc = r.get("zipChecks") or {}
+        check(bool(r.get("bytesLen")), f"透视任务：另存触发下载（{r.get('bytesLen')} 字节）")
+        check(zc.get("ptCount") == 2, f"透视任务：输出含 2 个 pivotTable 部件（F1 导入 + 新建，{zc.get('ptCount')}）")
+        check(zc.get("importedKept"), "透视任务：F1 导入透视表部件原样保留")
+        check(zc.get("newFound"), "透视任务：新建 PivotTablePB7 部件存在")
+        check(zc.get("newCompact"), "透视任务：新建部件为紧凑布局属性")
+        check(zc.get("cdCount") == 2, f"透视任务：输出含 2 个缓存定义（{zc.get('cdCount')}）")
+        check(zc.get("allRefresh"), "透视任务：缓存定义带 refreshOnLoad=1")
+        check(zc.get("allSaveData0"), "透视任务：缓存定义 saveData=0")
+        check(zc.get("recordsCount") == 0, f"透视任务：不写 records（{zc.get('recordsCount')}）")
+        check(zc.get("checkErrors") == [], f"透视任务：checkPivotPackage 过（{zc.get('checkErrors')}）")
+        check(r.get("originAfter") == "imported", f"透视任务：保存后 pivot-list 仍返回该表（origin={r.get('originAfter')}，会话记录已清、走 A 保真）")
+    else:
+        check(False, f"透视任务用例异常: {r}")
+
+    # 15.7c5 导入透视表 + 会话新建共存（PB-7）：加载 F3 → runTask("pivot-create") → 两张并存 → 另存 → 回读两套部件
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/F3.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '透视共存.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const noticeText = document.querySelector('.pivot-notice')?.textContent ?? '';
+      const list0 = await S.runTask('pivot-list', {});
+      const importedItem = (list0.pivots || []).find(p => p.origin === 'imported');
+      const importedName = importedItem ? importedItem.name : null;
+      const created = await S.runTask('pivot-create', { sheet: '订单明细', rows: ['产品'], values: [{ field: '销售额', agg: 'count' }] });
+      await new Promise(r => setTimeout(r, 400));
+      const sheetName = S.api.getActiveWorkbook().getActiveSheet().getSheetName();
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const cells = { a1: g('A1'), b1: g('B1'), a6: g('A6'), b6: g('B6') };
+      const list1 = await S.runTask('pivot-list', {});
+      const names1 = (list1.pivots || []).map(p => ({ origin: p.origin, name: p.name }));
+      // 另存 → 抓下载 → 回读：两套部件、接线齐全、整包自检过
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let bytesLen = 0, zipChecks = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        bytesLen = ab.byteLength;
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (!S.JSZip || !S.checkPivotPackage) return { missing: false, noHooks: true, bytesLen };
+        const zip = await S.JSZip.loadAsync(ab);
+        const names = Object.keys(zip.files);
+        const ptNames = names.filter(n => /^xl\/pivotTables\/pivotTable\d+\.xml$/.test(n)).sort();
+        const cdNames = names.filter(n => /^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(n)).sort();
+        const recNames = names.filter(n => n.startsWith('xl/pivotCache/pivotCacheRecords'));
+        const pts = {};
+        for (const n of ptNames) pts[n] = await zip.file(n).async('string');
+        const cds = [];
+        for (const n of cdNames) cds.push(await zip.file(n).async('string'));
+        const errors = await S.checkPivotPackage(zip);
+        const ptKeys = Object.keys(pts);
+        const importedPt = ptKeys.length ? pts[ptKeys[0]] : '';
+        const newPt = ptKeys.length > 1 ? pts[ptKeys[1]] : '';
+        zipChecks = {
+          ptCount: ptNames.length,
+          importedKept: importedPt.includes('outline="1"') && importedPt.includes('outlineData="1"'),
+          newHasName: newPt.includes('name="' + created.created + '"'),
+          cdCount: cdNames.length,
+          allRefresh: cds.length > 0 && cds.every(x => x.includes('refreshOnLoad="1"')),
+          recordsCount: recNames.length,
+          checkErrors: errors,
+        };
+      }
+      const listAfter = await S.runTask('pivot-list', {});
+      const namesAfter = (listAfter.pivots || []).map(p => ({ origin: p.origin, name: p.name }));
+      const doc = S.docs().find(d => d.name === '透视共存.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { missing: false, noticeText, importedName, created: created.created, retSheet: created.sheet, sheetName, cells, names1, bytesLen, zipChecks, namesAfter };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"透视共存用例需要先生成夹具 public/test-assets/pivot/F3.xlsx（{r}）")
+    elif isinstance(r, dict) and r.get("noHooks"):
+        check(False, f"透视共存：调试钩子 JSZip/checkPivotPackage 未就绪（{r}）")
+    elif isinstance(r, dict):
+        check("1 个数据透视表" in str(r.get("noticeText")), f"透视共存：F3 导入提示条出现: {str(r.get('noticeText'))[:60]!r}")
+        check(r.get("importedName") == "PivotTable1", f"透视共存：导入透视表名（{r.get('importedName')}）")
+        check(r.get("created") == "PivotTable2", f"透视共存：新建表名避开导入名（{r.get('created')}）")
+        check(str(r.get("sheetName") or "").startswith("数据透视表"), f"透视共存：新工作表出现（{r.get('sheetName')}）")
+        c = r.get("cells") or {}
+        check(c.get("a1") == "行标签" and c.get("b1") == "计数项:销售额", f"透视共存：单值无列字段表头（{c.get('a1')} | {c.get('b1')}）")
+        check(c.get("a6") == "总计" and c.get("b6") == "120", f"透视共存：总计行计数 120（{c.get('a6')} / {c.get('b6')}）")
+        n1 = r.get("names1") or []
+        check(len(n1) == 2 and {x.get("name") for x in n1} == {"PivotTable1", "PivotTable2"}, f"透视共存：保存前 pivot-list 两张并存（{n1}）")
+        check(bool(r.get("bytesLen")), f"透视共存：另存触发下载（{r.get('bytesLen')} 字节）")
+        zc = r.get("zipChecks") or {}
+        check(zc.get("ptCount") == 2, f"透视共存：输出含 2 个 pivotTable 部件（{zc.get('ptCount')}）")
+        check(zc.get("importedKept"), "透视共存：导入透视表部件原样保留（紧凑布局属性在）")
+        check(zc.get("newHasName"), f"透视共存：新建透视表部件 name={r.get('created')}")
+        check(zc.get("cdCount") == 2, f"透视共存：输出含 2 个缓存定义（{zc.get('cdCount')}）")
+        check(zc.get("allRefresh"), "透视共存：两个缓存定义都带 refreshOnLoad=1")
+        check(zc.get("recordsCount") == 0, f"透视共存：不写 records（{zc.get('recordsCount')}）")
+        check(zc.get("checkErrors") == [], f"透视共存：checkPivotPackage 过（{zc.get('checkErrors')}）")
+        na = r.get("namesAfter") or []
+        check(len(na) == 2 and all(x.get("origin") == "imported" for x in na), f"透视共存：保存后两张都走导入保真（{na}）")
+    else:
+        check(False, f"透视共存用例异常: {r}")
+
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;

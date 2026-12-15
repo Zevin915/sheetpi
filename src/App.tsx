@@ -2243,6 +2243,9 @@ export default function App() {
       import("./convert").then((m) => { (window as any).__SHEETPI__.xlsxToSnapshot = m.xlsxToSnapshot; });
       import("./sort").then((m) => { (window as any).__SHEETPI__.sortSelection = m.sortSelection; });
       import("./summary").then((m) => { (window as any).__SHEETPI__.buildSummary = m.buildSummary; });
+      // 透视探针 / e2e 用：浏览器内解包输出并跑整包自检（页面级 import('/@id/jszip') 依赖优化器状态不可靠，走模块图）
+      import("jszip").then((m) => { (window as any).__SHEETPI__.JSZip = m.default; });
+      import("./pivot/packageCheck").then((m) => { (window as any).__SHEETPI__.checkPivotPackage = m.checkPivotPackage; });
     }
 
     // daily 功能调试钩子（自动化探针用；独立对象，不动现有 __SHEETPI__）
