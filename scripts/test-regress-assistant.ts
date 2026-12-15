@@ -43,6 +43,7 @@ function testTaskRisk() {
   assert(taskRisk("rows-cols", { action: "hide-cols" }) === "write", "任务风险：rows-cols hide-cols = write");
 
   assert(taskRisk("no-such-task") === "write", "任务风险：未知任务保守按 write");
+  assert(taskRisk("clear-range") === "danger", "任务风险：clear-range = danger");
   const cat = taskCatalog();
   assert(cat.includes("dedup（标记/删除重复·write；remove=true 时 danger）"), "任务目录：dedup 标出 remove=true 时 danger");
   assert(cat.includes("rows-cols（行列操作·write；delete-rows/delete-cols 时 danger）"), "任务目录：rows-cols 标出 delete 时 danger");
@@ -62,6 +63,7 @@ function testUndoable() {
   assert(taskUndoable("rows-cols", { action: "delete-cols", range: "C:D" }), "可撤销：rows-cols delete-cols");
   assert(!taskUndoable("rows-cols", { action: "insert-rows", index: 2, count: 2 }), "不可撤销：rows-cols insert-rows");
   assert(taskUndoable("format-paint", { source: "A1", target: "A2:C10" }), "可撤销：format-paint");
+  assert(taskUndoable("clear-range") === true, "可撤销：clear-range");
   assert(!taskUndoable("beautify"), "不可撤销：beautify（走自己的“再点还原”，不是工具撤销）");
 }
 
@@ -92,6 +94,7 @@ function testSidebarSource() {
   assert(s.includes("if (!isAgentToolName(name))"), "侧栏：执行层拒绝清单外的工具名");
   assert(s.includes("AGENT_DESTRUCTIVE.has(name)"), "侧栏：AGENT_DESTRUCTIVE 用于旧工具名的危险判定");
   assert(s.includes("taskRisk(String(args?.task ?? \"\"), args?.params ?? {})"), "侧栏：任务风险带上参数判定");
+  assert(s.includes("taskConfirmNote(String(args?.task ?? \"\"), args?.params)"), "侧栏：确认卡附注统一走 taskConfirmNote（merge + 区域批量操作）");
   assert(s.includes("taskUndoable(String(pending.args?.task") && s.includes("sb.undoableHint") && zhPack.includes("执行后可撤销"), "确认框：只有可撤销任务才显示“执行后可撤销”");
   // 1.8 catalog
   assert(s.includes("catalog?: AgentCatalog;"), "侧栏：catalog 是可选的 AgentCatalog");

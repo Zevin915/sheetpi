@@ -86,6 +86,13 @@ export const TASKS: TaskDef[] = [
   { id: "chart-collection", label: "图表集合", description: "把当前工作簿里的所有图表整理到一张「图表集合」表：同表每行两张、统一 480×300。", params: "无", examples: ["把图都收到一起"], risk: "write" },
   { id: "auto-sum", label: "自动求和", description: "对当前选区的每列在下方（放不下时右侧）写入 =SUM() 公式，和底栏 Σ 按钮一样。先用 range 选中再调。", params: "无（用当前选区）", examples: ["给这几列加个合计"], risk: "write" },
   { id: "zoom-to-selection", label: "缩放到选区", description: "把当前选区放大 / 缩小到刚好装满屏幕，并滚到位（“带我看合计那行”）。", params: "无（用当前选区）", examples: ["带我看合计那行"], risk: "read" },
+
+  // ---- 区域批量操作（docs/plan-20261215-batch-ops.md）----
+  { id: "clear-range", label: "清除区域", description: "把一块区域清空，行和列都留着：what=content 只清内容和公式（默认）|formats 只清格式（连同区域里的合并单元格）|all 全清。会丢数据，需确认。要删掉整行整列用 rows-cols。", params: "range 必填 what? sheet?", examples: ["清空 C2:C20 的内容，格式留着", "把 D 列的格式清掉"], risk: "danger" },
+  { id: "copy-range", label: "复制区域", description: "把 source 贴到 target，不占用剪贴板。what=all 连格式和合并（默认）|values 只贴算好的值，公式变成数值（把公式列换成纯数值列：source 和 target 写同一个区域）|formulas 只贴公式|formats 只贴格式|colWidths 只贴列宽。target 写一个格子 = 贴到以它为左上角的位置；贴到已有内容上会直接覆盖。", params: "source 必填 target 必填 what? sheet? sourceSheet?", examples: ["把 B2:B10 复制到 F2", "把 C2:C7 的公式换成数值"], risk: "write" },
+  { id: "move-region", label: "移动区域", description: "把 source 挪到 target，原位置清空。by=cells 挪一块格子（默认，target 是落点的左上角）；by=rows / cols 挪整行 / 整列（target 的意思是「移到它前面」）。落点上已经有内容时不执行，回执里会列出是哪些格子；确认要覆盖就加 overwrite: true（会弹确认）。", params: "source 必填 target 必填 by? overwrite? sheet? targetSheet?", examples: ["把 C2:D10 挪到 F2", "把第 3 行移到第 1 行前面", "把 C 列移到 A 列前面"], risk: "write" },
+  { id: "shift-range", label: "插入/删除单元格", description: "只在 range 这一块里插入或删除单元格，像 Excel 的「插入单元格 / 删除单元格」：op=insert 把下方的格子往下推（direction=down）或把右边的往右推（right）；op=delete 删掉 range 里的单元格，下方（up）或右边（left）的补上来。整行整列的插入删除用 rows-cols。删除会丢数据，需确认。", params: "range 必填（普通区域，如 B2:B3） op 必填（insert / delete） direction? sheet?", examples: ["在 B2:B3 插入空单元格，下面的往下挪", "删除 C2:C5，下面的往上补"], risk: "write" },
+  { id: "autofill-range", label: "智能填充", description: "按 source 里的规律把 target 填满，像拖填充柄：等差数列、编号、星期、日期，认不出规律就照抄。target 必须包含 source，并且只朝一个方向延伸。applyType=series 按规律（默认）|copy 原样照抄|formats 只填格式|values 只填内容。整列写公式优先用 formula-write。", params: "source 必填 target 必填 applyType? sheet?", examples: ["按 B2:B3 的规律填到 B10", "把第 2 行的格式填到第 3 到 10 行"], risk: "write" },
 ];
 
 /** 任务的英文版（与 TASKS 同 id、同顺序）。中文版 TASKS 保持原样不动：中文模式下发给模型的内容必须逐字不变。 */
@@ -456,7 +463,15 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     params: "none (uses the current selection)",
     examples: ["Show me the total row"],
   },
+  "clear-range": { label: "Clear range", description: "Empty a region; rows and columns stay. what=content clears values and formulas only (default) | formats clears formatting only (including merged cells in the region) | all clears everything. Data loss, needs confirmation. To delete whole rows/columns use rows-cols.", params: "range required what? sheet?", examples: ["Clear C2:C20, keep the formatting", "Clear the formatting in column D"] },
+  "copy-range": { label: "Copy range", description: "Paste source onto target without using the clipboard. what=all with formatting and merged cells (default) | values pastes the computed values only, turning formulas into numbers (to turn a formula column into a plain-value column, use the same range for source and target) | formulas | formats | colWidths. A single-cell target means \"paste starting at this cell\"; existing content on the target is overwritten.", params: "source required target required what? sheet? sourceSheet?", examples: ["Copy B2:B10 to F2", "Turn the formulas in C2:C7 into values"] },
+  "move-region": { label: "Move region", description: "Move source to target; the original place is emptied. by=cells moves a block (default; target is the top-left cell of the destination) ; by=rows / cols moves whole rows / columns (target means \"move before it\"). If the destination already has content nothing happens and the receipt lists those cells; add overwrite: true once the user confirms (asks for confirmation).", params: "source required target required by? overwrite? sheet? targetSheet?", examples: ["Move C2:D10 to F2", "Move row 3 above row 1", "Move column C before column A"] },
+  "shift-range": { label: "Insert / delete cells", description: "Insert or delete cells inside range only, like Excel's Insert Cells / Delete Cells: op=insert pushes the cells below down (direction=down) or the cells to the right further right (right); op=delete removes the cells in range and the cells below (up) or to the right (left) close the gap. For whole rows/columns use rows-cols. Deleting loses data and needs confirmation.", params: "range required (a plain range like B2:B3) op required (insert / delete) direction? sheet?", examples: ["Insert blank cells at B2:B3, pushing the cells below down", "Delete C2:C5, cells below close the gap"] },
+  "autofill-range": { label: "AutoFill", description: "Fill target by extending the pattern in source, like dragging the fill handle: number sequences, IDs, weekdays, dates; unrecognised text is copied. target must contain source and extend in one direction only. applyType=series follows the pattern (default) | copy repeats | formats fills formatting only | values fills content only. For formula columns prefer formula-write.", params: "source required target required applyType? sheet?", examples: ["Fill down to B10 following B2:B3", "Copy row 2's formatting to rows 3-10"] },
 };
+
+/** 区域批量操作的五条任务 id（B1 起逐批加入；确认卡/可撤销判断共用） */
+export const BATCH_OP_IDS = new Set<string>(["clear-range", "copy-range", "move-region", "shift-range", "autofill-range"]);
 
 export function taskById(id: string): TaskDef | null {
   return TASKS.find((t) => t.id === id) ?? null;
@@ -471,6 +486,8 @@ export function taskRisk(id: string, params?: any): TaskRisk {
     const action = String(params?.action ?? "");
     if (action === "delete-rows" || action === "delete-cols") return "danger";
   }
+  if (id === "move-region" && params?.by !== "rows" && params?.by !== "cols" && params?.overwrite === true) return "danger";
+  if (id === "shift-range" && params?.op === "delete") return "danger";
   return def.risk;
 }
 
@@ -478,6 +495,8 @@ export function taskRisk(id: string, params?: any): TaskRisk {
 function catalogRisk(t: TaskDef, en = false): string {
   if (t.id === "dedup") return en ? "write; danger when remove=true" : "write；remove=true 时 danger";
   if (t.id === "rows-cols") return en ? "write; danger for delete-rows/delete-cols" : "write；delete-rows/delete-cols 时 danger";
+  if (t.id === "move-region") return en ? "write; danger when by=cells with overwrite=true" : "write；by=cells 且 overwrite=true 时 danger";
+  if (t.id === "shift-range") return en ? "write; danger when op=delete" : "write；op=delete 时 danger";
   return t.risk;
 }
 
@@ -501,6 +520,7 @@ function rangeRowCount(range: any): number | null {
  * 条件与执行层（src/App.tsx）返回 undoable 的地方保持一致；事先无法判断的不承诺。
  */
 export function taskUndoable(id: string, params?: any): boolean {
+  if (BATCH_OP_IDS.has(id)) return true;
   if (id === "rows-cols") {
     const action = String(params?.action ?? "");
     return action === "delete-rows" || action === "delete-cols";

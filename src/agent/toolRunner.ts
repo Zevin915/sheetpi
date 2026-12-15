@@ -11,6 +11,7 @@ import {
   type Doc,
 } from "../appHelpers";
 import { measureText, runLayoutCheck } from "../features/layoutCheck";
+import { runBatchOp } from "../features/batchOps";
 import { textToNumbers } from "../text2num";
 import { numbersToTextWith } from "../numToText";
 import { sortSelection } from "../sort";
@@ -145,7 +146,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
   const cctx = () => cmdCtxRef.current as CommandCtx;
   // 整列/整行写法（C:C、A:B、3:5）先展开到已用区域内，再交给区域解析。
   // 例外：行高 / 列宽自己按写法判断该改行还是该改列（17:17 是行、A:AN 是列），要先看到原始写法
-  const skipRangeExpand = name === "view_op" && String((args as any)?.action ?? "") === "resize";
+  const skipRangeExpand = (name === "view_op" && String((args as any)?.action ?? "") === "resize") || name === "range_batch_op";
   if (args && typeof args === "object" && !skipRangeExpand) {
     const targetSheet = sheetByName(args.sheet);
     if (targetSheet) {
@@ -426,6 +427,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { expanded: `${colLetter(ir.startColumn)}${ir.startRow + 1}:${colLetter(ir.endColumn)}${ir.endRow + 1}` };
     }
     throw new Error(tf("tr.unsupportedRangeOp", { action: action }));
+  }
+  if (name === "range_batch_op") {
+    const out = await runBatchOp(String(args?.action ?? ""), args, { api, mark });
+    if (out.changed !== false) { mark(); invalidateMeta(); } // 没有改动就不置脏，和回执保持一致
+    return out;
   }
   if (name === "format_op") {
     const action = String(args.action ?? "style");

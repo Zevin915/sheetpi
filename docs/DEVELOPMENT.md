@@ -85,6 +85,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 
 ```bash
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），333 项。自带静音，可以直接跑
+SHEETPI_URL=http://127.0.0.1:5188/ .venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q  # 批量区域操作：引擎事实 + 任务层（需 dev server）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
 pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报，现状链路 F4 复现多缓存缺陷）
 pnpm tsx scripts/test-pivot.ts   # 透视 A 保真场景矩阵（T1-T12 + P5-P10；T13 在 src-tauri 的 cargo 单测）
@@ -93,6 +94,7 @@ pnpm tsx scripts/make-pivot-a-check.ts # 透视 A 目验包：生成 A-T3/T5/T6/
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
 pnpm tsx scripts/test-regress-assistant.ts     # 智能助手：权限、任务风险、语音确认词、页面沙箱、能力手册
+pnpm tsx scripts/test-batch-ops.ts             # 区域批量操作：纯函数、任务登记项、i18n 对称、接线源码守卫
 pnpm tsx scripts/test-regress-files-summary.ts # 文件读写：CSV 显示值、会话恢复、写回冲突检查、加密文件、多文件拖放
 pnpm tsx scripts/test-companion.ts             # AI 伴随纯逻辑：悬停识别、建议、单元格命中校准、冷却
 pnpm tsx scripts/test-companion-prefs.ts       # AI 伴随设置：默认值、旧存档补齐、读写往返

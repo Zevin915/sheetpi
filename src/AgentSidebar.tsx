@@ -9,6 +9,7 @@ import { addUsage, formatCost, formatTokens, getTodayUsage, type UsageRow } from
 import { taskRisk, taskUndoable, truncateToolResult, quoteUnsafeBigInts } from "./tasks";
 import { parseA1Range } from "./appHelpers";
 import { scanMergeDiscards } from "./mergeDiscard";
+import { batchOpConfirmNote } from "./features/batchOps";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
 import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
@@ -1110,6 +1111,16 @@ export function AgentSidebar(props: Props) {
     }
   }
 
+  /** 确认卡附注：merge 沿用 mergeDiscardNote，区域批量操作走 batchOpConfirmNote（src/features/batchOps.ts）。算不出来就不带附注，确认卡照常弹。 */
+  function taskConfirmNote(task: string, params: any): string | undefined {
+    try {
+      if (task === "merge") return mergeDiscardNote(params);
+      return batchOpConfirmNote(task, params, getAPI() as any);
+    } catch {
+      return undefined;
+    }
+  }
+
   function answer(ok: boolean) {
     confirmRef.current?.(ok);
     confirmRef.current = null;
@@ -1770,9 +1781,8 @@ export function AgentSidebar(props: Props) {
               continue;
             }
             if (needConfirm(name, args)) {
-              // QA 03：合并的确认卡列出将丢弃的格。算 note 的这一步放在 try/catch 里（在
-              // mergeDiscardNote 内部），算不出来就不带 note，确认卡照常弹
-              const confirmNote = name === "task" && String(args?.task ?? "") === "merge" ? mergeDiscardNote(args?.params) : undefined;
+              // QA 03：合并的确认卡列出将丢弃的格；区域批量操作走 taskConfirmNote（内部 try/catch），算不出来就不带 note，确认卡照常弹
+              const confirmNote = name === "task" ? taskConfirmNote(String(args?.task ?? ""), args?.params) : undefined;
               const ok = await askConfirm(name, resolvedDisplayArgs(args), confirmNote);
               if (!ok) {
                 list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: "用户取消" }) }];

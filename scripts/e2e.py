@@ -2999,6 +2999,453 @@ try:
     })()""")
     check(r.get("active") == "上下文页" and int(r.get("pages") or 0) >= 1 and r.get("title") == "上下文页2" and r.get("has"), f"页面上下文/page-update: {r}")
 
+    # 15.7d40 clear-range 的确认卡（取消、执行、撤销）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('清除验收', 40, 8);
+      t.getRange(0, 0, 4, 2).setValues([['项目', '金额'], ['甲', 12345], ['乙', 250000], ['丙', 8000]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const calls = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        calls.push({ user: String(msgs[lastUser]?.content || ''), tools: tools.map(m => String(m.content || '')) });
+        if (tools.length === 0) {
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_' + calls.length, type: 'function',
+            function: { name: 'task', arguments: JSON.stringify({ task: 'clear-range', params: { sheet: '清除验收', range: 'B2:B4', what: 'content' } }) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '好的' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const modeText = mb ? mb.textContent : '';
+      const sendMsg = async (text) => {
+        const ta = document.querySelector('.agent-inputbox textarea');
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(ta, text); ta.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 120));
+        document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      };
+      await sendMsg('清空清除验收里金额列数据区的内容');
+      for (let i = 0; i < 50 && !document.querySelector('.agent-confirm'); i++) await new Promise(r => setTimeout(r, 100));
+      const card1 = !!document.querySelector('.agent-confirm');
+      const card1Text = document.querySelector('.agent-confirm')?.textContent || '';
+      [...document.querySelectorAll('.agent-confirm .agent-btn')].find(b => String(b.textContent || '').trim() === '取消')?.click();
+      for (let i = 0; i < 60 && !(calls.length >= 2 && calls[1].tools.length >= 1); i++) await new Promise(r => setTimeout(r, 100));
+      const cancelTool = calls[1]?.tools?.[0] || '';
+      await new Promise(r => setTimeout(r, 300));
+      const vals = () => [t.getRange('B2').getDisplayValue(), t.getRange('B3').getDisplayValue(), t.getRange('B4').getDisplayValue()];
+      const beforeVals = vals();
+      await sendMsg('清空清除验收里金额列数据区的内容');
+      for (let i = 0; i < 50 && !document.querySelector('.agent-confirm'); i++) await new Promise(r => setTimeout(r, 100));
+      const card2Text = document.querySelector('.agent-confirm')?.textContent || '';
+      const note2 = document.querySelector('.agent-confirm-note')?.textContent || '';
+      const hint2 = document.querySelector('.agent-confirm-hint')?.textContent || '';
+      const callsBeforeExec = calls.length;
+      document.querySelector('.agent-confirm .agent-btn.primary')?.click();
+      for (let i = 0; i < 80 && !(calls.length > callsBeforeExec && calls[calls.length - 1].tools.length >= 1); i++) await new Promise(r => setTimeout(r, 100));
+      const receiptTool = calls[calls.length - 1]?.tools?.[0] || '';
+      await new Promise(r => setTimeout(r, 300));
+      const afterVals = vals();
+      const undos = [...document.querySelectorAll('.agent-undo')];
+      const undoBtn = undos.length > 0;
+      undos[undos.length - 1]?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const undoVals = vals();
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { modeText, card1, card1Text, calls: calls.length, cancelTool, beforeVals, card2Text, note2, hint2, receiptTool, afterVals, undoBtn, undoVals, cleared: !S.agentMock };
+    })()""")
+    try:
+        receipt = json.loads(r.get("receiptTool") or "{}")
+    except Exception:
+        receipt = {}
+    check(r.get("modeText") == "自主" and r.get("card1"), f"clear-range：自主档下 danger 仍弹确认卡: {r.get('modeText')} / card={r.get('card1')}")
+    check(r.get("cancelTool") == '{"cancelled":true,"reason":"用户取消"}', f"clear-range：取消确认 → cancelled tool 消息: {r.get('cancelTool')}")
+    check(r.get("beforeVals") == ["12345", "250000", "8000"], f"clear-range：取消后数据不动: {r.get('beforeVals')}")
+    c2 = str(r.get("card2Text") or "")
+    check("清除" in c2 and "3 个有内容的单元格：B2=12345、B3=250000、B4=8000" in c2 and "执行后可撤销" in c2,
+          f"clear-range：确认卡附注（可撤销）: note={r.get('note2')} hint={r.get('hint2')}")
+    check(r.get("note2") == "将清除 3 个有内容的单元格：B2=12345、B3=250000、B4=8000（可撤销）", f"clear-range：确认卡附注文案: {r.get('note2')}")
+    check(receipt.get("sheet") == "清除验收" and receipt.get("range") == "B2:B4" and receipt.get("what") == "content"
+          and receipt.get("clearedCells") == 3 and receipt.get("undoable") is True, f"clear-range：回执字段: {receipt}")
+    check(all(str(v) == "" for v in (r.get("afterVals") or [])), f"clear-range：执行后 B2:B4 清空: {r.get('afterVals')}")
+    check(r.get("undoBtn") is True and r.get("undoVals") == ["12345", "250000", "8000"], f"clear-range：撤销后三个值回来: undoBtn={r.get('undoBtn')} vals={r.get('undoVals')}")
+
+    # 15.7d41 主人那句话：助手一句话完成「把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列」
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('万元验收', 40, 8);
+      t.getRange(0, 0, 4, 2).setValues([['item', 'amount'], ['甲', 12345], ['乙', 250000], ['丙', 8000]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const tasks = [
+        { task: 'write-range', params: { sheet: '万元验收', range: 'C1', values: [['amount_wan']] } },
+        { task: 'formula-write', params: { sheet: '万元验收', range: 'C2:C4', formula: '=B2/10000' } },
+        { task: 'copy-range', params: { sheet: '万元验收', source: 'C2:C4', target: 'C2:C4', what: 'values' } },
+        { task: 'rows-cols', params: { sheet: '万元验收', action: 'delete-cols', range: 'B:B' } },
+      ];
+      const rounds = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        rounds.push(tools.map(m => String(m.content || '')));
+        const n = tools.length;
+        if (n < tasks.length) {
+          const call = tasks[n];
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_' + (n + 1), type: 'function',
+            function: { name: 'task', arguments: JSON.stringify(call) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '已把 amount 列换算成 amount_wan 列，并删除 amount 列。' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const modeText = mb ? mb.textContent : '';
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      let confirmCount = 0, confirmText = '', confirmClicked = false;
+      for (let i = 0; i < 300 && rounds.length < tasks.length + 1; i++) {
+        const card = document.querySelector('.agent-confirm');
+        if (card && !confirmClicked) {
+          confirmCount++;
+          confirmText = card.textContent || '';
+          confirmClicked = true;
+          card.querySelector('.agent-btn.primary')?.click();
+        } else if (!card) {
+          confirmClicked = false;
+        }
+        await new Promise(r => setTimeout(r, 100));
+      }
+      await new Promise(r => setTimeout(r, 500));
+      const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
+      const asst = [...document.querySelectorAll('.agent-msg.assistant .md')];
+      const finalText = asst.length ? String(asst[asst.length - 1].textContent || '') : '';
+      const gridOf = (h, w) => t.getRange(0, 0, h, w).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+      const finalGrid = gridOf(4, 2);
+      const undos = [...document.querySelectorAll('.agent-undo')];
+      const undoCount = undos.length;
+      undos[undos.length - 1]?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const undoGrid = gridOf(4, 3);
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { modeText, rounds: rounds.length, finalTools, confirmCount, confirmText, finalText, finalGrid, undoCount, undoGrid, cleared: !S.agentMock };
+    })()""")
+    try:
+        tools = [json.loads(x) for x in (r.get("finalTools") or [])]
+    except Exception:
+        tools = []
+    check(r.get("modeText") == "自主", f"主人场景：权限档为自主: {r.get('modeText')}")
+    check(len(tools) == 4 and all("error" not in t for t in tools), f"主人场景：四步工具调用依次执行且无 error: {len(tools)} / {[t.get('error') for t in tools]}")
+    ctext = str(r.get("confirmText") or "")
+    check(r.get("confirmCount") == 1 and "delete-cols" in ctext and "执行后可撤销" in ctext,
+          f"主人场景：只有删除列弹确认卡（可撤销）: count={r.get('confirmCount')} text={ctext[:120]}")
+    if len(tools) >= 1:
+        check(tools[0].get("written") == 1 and str(tools[0].get("range", "")).startswith("C1") and tools[0].get("sheet") == "万元验收",
+              f"主人场景：第1步 write-range 回执: {tools[0]}")
+    else:
+        check(False, "主人场景：第1步 write-range 回执缺失")
+    if len(tools) >= 2:
+        check(tools[1].get("written") == 3 and tools[1].get("formula") == "=B2/10000" and tools[1].get("range") == "C2:C4",
+              f"主人场景：第2步 formula-write 回执: {tools[1]}")
+    else:
+        check(False, "主人场景：第2步 formula-write 回执缺失")
+    if len(tools) >= 3:
+        t3 = {k: v for k, v in tools[2].items() if k != "_hint"}
+        check(t3 == {"sheet": "万元验收", "source": "C2:C4", "range": "C2:C4", "what": "values", "cells": 3, "formulasReplaced": 3, "undoable": True},
+              f"主人场景：第3步 copy-range 回执: {tools[2]}")
+    else:
+        check(False, "主人场景：第3步 copy-range 回执缺失")
+    if len(tools) >= 4:
+        check(tools[3].get("action") == "delete-cols" and tools[3].get("index") == 1 and tools[3].get("count") == 1 and tools[3].get("undoable") is True,
+              f"主人场景：第4步 rows-cols 回执: {tools[3]}")
+    else:
+        check(False, "主人场景：第4步 rows-cols 回执缺失")
+    ftext = str(r.get("finalText") or "")
+    check("amount_wan" in ftext and not str(r.get("error") or ""), f"主人场景：助手给出完成回复: {ftext[:60]}")
+    final_grid = r.get("finalGrid") or []
+    check(final_grid == [['"item"', '"amount_wan"'], ['"甲"', '1.2345'], ['"乙"', '25'], ['"丙"', '0.8']]
+          and not any(("#REF!" in c or c.startswith("=")) for row in final_grid for c in row),
+          f"主人场景：最终结果纯数值无公式/无 #REF!: {final_grid}")
+    undo_grid = r.get("undoGrid") or []
+    check(undo_grid == [['"item"', '"amount"', '"amount_wan"'], ['"甲"', '12345', '1.2345'], ['"乙"', '250000', '25'], ['"丙"', '8000', '0.8']],
+          f"主人场景：撤销一步后 amount 列回来、列顺序和数据还原: {undo_grid}")
+
+    # 15.7d42 不弹卡的 write（整列移动、插入单元格）和弹卡的 danger（删除单元格）
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('移动验收', 40, 8);
+      t.getRange(0, 0, 4, 3).setValues([['item', 'amount', 'note'], ['甲', 12345, 'n1'], ['乙', 250000, 'n2'], ['丙', 8000, 'n3']]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const tasks = [
+        { task: 'move-region', params: { sheet: '移动验收', source: 'C:C', target: 'A:A', by: 'cols' } },
+        { task: 'shift-range', params: { sheet: '移动验收', range: 'B2:B3', op: 'insert' } },
+        { task: 'shift-range', params: { sheet: '移动验收', range: 'C2:C3', op: 'delete' } },
+      ];
+      const rounds = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        rounds.push(tools.map(m => String(m.content || '')));
+        const n = tools.length;
+        if (n < tasks.length) {
+          const call = tasks[n];
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_' + (n + 1), type: 'function', function: { name: 'task', arguments: JSON.stringify(call) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '已移动列并完成插入删除。' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '先移列，再在 B2:B3 插入，再删除 C2:C3'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      let confirmCount = 0, confirmNote = '', confirmText = '', confirmClicked = false;
+      for (let i = 0; i < 300 && rounds.length < tasks.length + 1; i++) {
+        const card = document.querySelector('.agent-confirm');
+        if (card && !confirmClicked) {
+          confirmCount++;
+          confirmNote = card.querySelector('.agent-confirm-note')?.textContent || '';
+          confirmText = card.textContent || '';
+          confirmClicked = true;
+          card.querySelector('.agent-btn.primary')?.click();
+        } else if (!card) {
+          confirmClicked = false;
+        }
+        await new Promise(r => setTimeout(r, 100));
+      }
+      await new Promise(r => setTimeout(r, 500));
+      const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
+      const grid = t.getRange(0, 0, 6, 3).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+      const finalText = (() => { const a = [...document.querySelectorAll('.agent-msg.assistant .md')]; return a.length ? String(a[a.length - 1].textContent || '') : ''; })();
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      try { wb.deleteSheet(t); } catch (e) {}
+      return { finalTools, grid, confirmCount, confirmNote, confirmText, finalText, modeText: mb ? mb.textContent : '', cleared: !S.agentMock };
+    })()""")
+    try:
+        d42_tools = [json.loads(x) for x in (r.get("finalTools") or [])]
+    except Exception:
+        d42_tools = []
+    check(r.get("modeText") == "自主", f"d42：权限档为自主: {r.get('modeText')}")
+    check(len(d42_tools) == 3 and all("error" not in x for x in d42_tools), f"d42：三步工具调用依次执行且无 error: {d42_tools}")
+    t1_42 = {k: v for k, v in (d42_tools[0] if len(d42_tools) > 0 else {}).items() if k != "_hint"}
+    check(t1_42 == {"sheet": "移动验收", "source": "C:C", "range": "A:A", "by": "cols", "movedCells": 4, "undoable": True},
+          f"d42：第1步 move-region 整列移动回执: {d42_tools[:1]}")
+    t2_42 = {k: v for k, v in (d42_tools[1] if len(d42_tools) > 1 else {}).items() if k != "_hint"}
+    check(t2_42 == {"sheet": "移动验收", "range": "B2:B3", "op": "insert", "direction": "down", "shiftedCells": 1, "rowsAdded": 2, "undoable": True},
+          f"d42：第2步 shift-range insert 回执: {d42_tools[1:2]}")
+    t3_42 = {k: v for k, v in (d42_tools[2] if len(d42_tools) > 2 else {}).items() if k != "_hint"}
+    check(t3_42 == {"sheet": "移动验收", "range": "C2:C3", "op": "delete", "direction": "up", "discardedTotal": 2, "discarded": ["C2=12345", "C3=250000"], "shiftedCells": 1, "undoable": True},
+          f"d42：第3步 shift-range delete 回执: {d42_tools[2:3]}")
+    check(r.get("confirmCount") == 1 and "2 个有内容的单元格会丢掉" in str(r.get("confirmText") or "")
+          and "C2=12345、C3=250000" in str(r.get("confirmText") or "") and "执行后可撤销" in str(r.get("confirmText") or ""),
+          f"d42：只有删除单元格弹确认卡: count={r.get('confirmCount')} note={r.get('confirmNote')}")
+    check(r.get("confirmNote") == "被挤出去的 2 个有内容的单元格会丢掉：C2=12345、C3=250000（可撤销）", f"d42：删除确认卡附注: {r.get('confirmNote')}")
+    check(r.get("grid") == [
+        ['"note"', '"item"', '"amount"'],
+        ['"n1"', "∅", '8000'],
+        ['"n2"', "∅", "∅"],
+        ['"n3"', '"甲"', "∅"],
+        ["∅", '"乙"', "∅"],
+        ["∅", '"丙"', "∅"],
+    ], f"d42：三步后的结果: {r.get('grid')}")
+
+    # 15.7d44 move 的碰撞拒绝和覆盖预览
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('移动验收', 40, 8);
+      t.getRange(0, 0, 4, 5).setValues([
+        ['item', 'amount', 'note', null, 'tgt'],
+        ['甲', 12345, 'n1', null, 'old1'],
+        ['乙', 250000, 'n2', null, 'old2'],
+        ['丙', 8000, 'n3', null, null],
+      ]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      const gridOf = (h, w) => t.getRange(0, 0, h, w).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+      const initial = gridOf(4, 5);
+      const rounds = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        rounds.push(tools.map(m => String(m.content || '')));
+        const n = tools.length;
+        const call = (id, params) => ({ choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+          id, type: 'function', function: { name: 'task', arguments: JSON.stringify({ task: 'move-region', params }) }
+        }] } }] });
+        if (n === 0) return call('call_1', { sheet: '移动验收', source: 'C2:C3', target: 'E2:E3' });
+        if (n < 3) return call('call_' + (n + 1), { sheet: '移动验收', source: 'C2:C3', target: 'E2:E3', overwrite: true });
+        return { choices: [{ message: { role: 'assistant', content: '已把 C2:C3 移到 E2:E3。' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '把 C2:C3 挪到 E2:E3'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      const waitFor = async (pred, tries = 200) => { for (let i = 0; i < tries && !pred(); i++) await new Promise(r => setTimeout(r, 100)); return pred(); };
+      const c1 = await waitFor(() => !!document.querySelector('.agent-confirm'));
+      const card1Round = rounds.length;
+      const card1 = document.querySelector('.agent-confirm');
+      const card1Note = card1?.querySelector('.agent-confirm-note')?.textContent || '';
+      const card1Text = card1?.textContent || '';
+      [...(card1?.querySelectorAll('.agent-btn') || [])].find(b => String(b.textContent || '').trim() === '取消')?.click();
+      await waitFor(() => rounds.length >= 3, 100);
+      await new Promise(r => setTimeout(r, 250));
+      const afterCancelGrid = gridOf(4, 5);
+      const c2 = await waitFor(() => !!document.querySelector('.agent-confirm'), 100);
+      const card2 = document.querySelector('.agent-confirm');
+      const card2Note = card2?.querySelector('.agent-confirm-note')?.textContent || '';
+      const card2Text = card2?.textContent || '';
+      card2?.querySelector('.agent-btn.primary')?.click();
+      await waitFor(() => rounds.length >= 4, 150);
+      await new Promise(r => setTimeout(r, 400));
+      const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
+      const finalGrid = gridOf(4, 5);
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      try { wb.deleteSheet(t); } catch (e) {}
+      return { initial, c1: !!c1, c2: !!c2, card1Round, card1Note, card1Text, card2Note, card2Text, afterCancelGrid, finalTools, finalGrid, cleared: !S.agentMock };
+    })()""")
+    try:
+        d44_tools = [json.loads(x) for x in (r.get("finalTools") or [])]
+    except Exception:
+        d44_tools = []
+    err44 = "目标位置上已有 2 个有内容的格子：E2=old1、E3=old2。确认要覆盖就加 overwrite: true，或者换个位置。"
+    check(len(d44_tools) >= 1 and d44_tools[0] == {"error": err44}, f"move 碰撞拒绝（未带 overwrite）: {d44_tools[:1]}")
+    note_expected = "将覆盖目标位置上 2 个有内容的单元格：E2=old1、E3=old2（可撤销）"
+    check(r.get("c1") is True and r.get("card1Round") == 2 and r.get("card1Note") == note_expected and "执行后可撤销" in str(r.get("card1Text") or ""),
+          f"move overwrite 确认卡预览: round={r.get('card1Round')} note={r.get('card1Note')}")
+    check(len(d44_tools) >= 2 and d44_tools[1] == {"cancelled": True, "reason": "用户取消"}, f"move overwrite 取消确认 tool 消息: {d44_tools[1:2]}")
+    check(r.get("afterCancelGrid") == r.get("initial"), f"move overwrite 取消后数据不动: {r.get('afterCancelGrid')}")
+    check(r.get("c2") is True and r.get("card2Note") == note_expected, f"move overwrite 重发再次弹卡: {r.get('c2')} / {r.get('card2Note')}")
+    if len(d44_tools) >= 3:
+        t44 = {k: v for k, v in d44_tools[2].items() if k != "_hint"}
+        check(t44 == {"sheet": "移动验收", "source": "C2:C3", "range": "E2:E3", "by": "cells", "movedCells": 2, "overwrittenTotal": 2, "overwritten": ["E2=old1", "E3=old2"], "undoable": True},
+              f"move overwrite 执行回执: {d44_tools[2]}")
+    else:
+        check(False, f"move overwrite 执行回执缺失: {d44_tools}")
+    check(r.get("finalGrid") == [
+        ['"item"', '"amount"', '"note"', "∅", '"tgt"'],
+        ['"甲"', '12345', "∅", "∅", '"n1"'],
+        ['"乙"', '250000', "∅", "∅", '"n2"'],
+        ['"丙"', '8000', '"n3"', "∅", "∅"],
+    ], f"move overwrite 执行后落点结果: {r.get('finalGrid')}")
+
+    # 15.7d43 autofill 不弹卡；目录里有 5 条新指令
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('填充验收', 40, 8);
+      t.getRange(1, 1, 2, 1).setValues([[1], [2]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      let sysText = '';
+      const rounds = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        if (!sysText) sysText = msgs.filter(m => m.role === 'system').map(m => String(m.content || '')).join('\\n');
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        rounds.push(tools.map(m => String(m.content || '')));
+        if (tools.length === 0) {
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_1', type: 'function',
+            function: { name: 'task', arguments: JSON.stringify({ task: 'autofill-range', params: { sheet: '填充验收', source: 'B2:B3', target: 'B2:B6' } }) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '已按规律填好。' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '按 B2:B3 的规律填到 B6'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      let confirmSeen = false;
+      for (let i = 0; i < 200 && rounds.length < 2; i++) {
+        if (document.querySelector('.agent-confirm')) confirmSeen = true;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
+      const vals = t.getRange(1, 1, 5, 1).getCellDatas().map(row => row.map(x => x ? JSON.stringify(x.v ?? null) : '∅'));
+      const catCounts = {};
+      for (const id of ['clear-range', 'copy-range', 'move-region', 'shift-range', 'autofill-range']) {
+        catCounts[id] = (sysText.split('- ' + id + '（').length - 1) + (sysText.split('- ' + id + ' (').length - 1);
+      }
+      const catHas = !!sysText && sysText.includes('autofill-range');
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      try { wb.deleteSheet(t); } catch (e) {}
+      return { finalTools, vals, confirmSeen, catCounts, catHas, modeText: mb ? mb.textContent : '', cleared: !S.agentMock };
+    })()""")
+    try:
+        d43_tools = [json.loads(x) for x in (r.get("finalTools") or [])]
+    except Exception:
+        d43_tools = []
+    check(r.get("catHas") and all(int(v) == 1 for v in (r.get("catCounts") or {}).values()) and len(r.get("catCounts") or {}) == 5,
+          f"autofill：目录文本含 5 条新指令各 1 次: {r.get('catCounts')}")
+    t43 = {k: v for k, v in (d43_tools[0] if d43_tools else {}).items() if k != "_hint"}
+    check(t43 == {"sheet": "填充验收", "source": "B2:B3", "range": "B2:B6", "applyType": "series", "filledCells": 3, "undoable": True},
+          f"autofill：回执: {d43_tools[:1]}")
+    check(r.get("vals") == [["1"], ["2"], ["3"], ["4"], ["5"]], f"autofill：B2:B6 = 1 2 3 4 5: {r.get('vals')}")
+    check(r.get("confirmSeen") is False, f"autofill：全程 0 张卡: {r.get('confirmSeen')}")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64

@@ -341,7 +341,7 @@ meta.register({
 
 | 层 | 内容 | 位置 | 变更频率 |
 |---|---|---|---|
-| L0 | 角色 + 规则 + 工具 schema + 《SheetPi 智能助手手册》（工具 8 个、任务目录 60 个、528 个公式、功能索引、设置项；运行时由 `src/aiManual.ts` 生成，约 15.6k 字符，按字符数估算约 1 万 tokens；2026-11-25 实测） | system（第一条） | 几乎不变 |
+| L0 | 角色 + 规则 + 工具 schema + 《SheetPi 智能助手手册》（工具 8 个、任务目录 60 个、528 个公式、功能索引、设置项；运行时由 `src/aiManual.ts` 生成，约 15.6k 字符，按字符数估算约 1 万 tokens；2026-11-25 实测。2026-12 加 5 条区域操作后 66 个（含在途 char2text 的 num2text；规划原文按 65 计），长度见 §44） | system（第一条） | 几乎不变 |
 | L1 | 工作簿摘要（sheet 列表） | 首条 user（环境快照） | 打开/切标签时 |
 | L2 | 焦点表字段 + 焦点/选区 + 版本号 | 每轮 user 末尾（动态块） | 每轮 |
 | L3 | 引用 chip / 选区值 / 工具读取 | 消息或工具结果 | 按需 |
@@ -1151,7 +1151,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 模型只看到 8 个工具：`get_context`、`describe_sheet`、`task`、`ask_user`、`skill_op`、`capture_page`、`read_page_image`、`screenshot`（后增的 `skill_op` 见 §31，`capture_page`/`read_page_image` 见 §37）。
 - 原子工具（range_op/format_op/data_op/summary_op/view_op/file_op/workbook_op/formula_op/sheet_op/run_command）**不再暴露**，模型无法自己拼。
 - `task` 的参数只描述槽位；真实执行在 `runTask` 里对接现有函数/命令。
-- 任务目录 60 个，分 read / write / danger（`src/tasks.ts`，2026-12-04 核对）。
+- 任务目录 66 个，分 read / write / danger（`src/tasks.ts`，2026-12-15 核对；原 60 条 + 在途 char2text 的 `num2text` + 5 条区域批量操作）。
   - 2026-12-03 第一批新增 11 个：`undo` / `redo` / `export-csv` / `unmerge` / `sheet-copy` / `sheet-move` / `sheet-hide` / `delete-sheets` / `chart-collection` / `auto-sum` / `zoom-to-selection`。来源：用户让语音助手自己探查功能缺失（73 条清单），标“不可调用”的有一半**界面早就有、AI 调不到**。
   - 同批扩参数：`format-style` 加 `numberFormat`（口语：百分比 / 千分位两位 / 万元 / 货币 / 日期）、`border`、`strike`、`fontFamily`；`chart-create` / `chart-update` 加 `xAxisTitle` / `yAxisTitle` / `axisUnit`（元 / 万元 / 亿 / 百分比）/ `axisDecimals` / `legendBorder` / `seriesNames`（`applyAxisStyle`，建图改图共用）。
   - 语音侧：近音纠正（`src/homophone.ts`，字段名当词典按拼音比，“藏林段 / 降临段”→“账龄段”；`resolveColumn` 加近音层）、重复指令去重（只管实时 / 自动对话）、长任务进度播报。
@@ -1740,3 +1740,74 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 - **回执**：`changed` 只列真正生效的参数，不认识的进 `ignored` 并在 hint 里点名；传了参数但一个都不认识直接报错。回执带 `width` / `height`（图现在的表上像素，与 chart-list、chart-create 同一套词）和 `geometryChanged`；App 据此先等图层重画再滚动、量可见占比（否则按旧位置报可见）。
 - **实现**：纯逻辑（几何换算、参数清单、量表）放在不依赖引擎的 `src/chartGeometry.ts`，单测在 `scripts/test-chart-wizards.ts`（89 → 155）；接线由 `scripts/test-regress-assistant.ts` 的源码断言（216 → 236）和 `audit-tools/probes/chart_layout_probe.py`（95 项）、`chart_size_probe.py`（17 项）把关。
 - **取舍**：不收区域锚点（A16:H30 报错，大小用 width / height）；chart-create 不收位置（由应用自动摆放避开数据，要指定位置建完用 chart-update 两步走）；几何改动不进 undo 栈（和手动拖拽一致）；表的列数有限（新建表默认 26 列），锚点越界报错，图的右边超出表不拦，`visiblePercent` 如实变低。
+
+## 44. 助手批量区域操作（2026-12-15）
+
+完整设计与实施记录见 `docs/plan-20261215-batch-ops.md`（分支 `hz915/batch-ops-api`，B0–B6 一个批次一个提交）。核心是 `src/features/batchOps.ts`：不依赖 Univer/DOM 的纯函数段（Node 测试可直接 import）+ 执行器段（`runBatchOp` 分发、确认卡附注 `batchOpConfirmNote`）；`range_batch_op` 只是 `toolRunner.ts` 里的转发分支。
+
+### 44.1 五条指令一览
+
+| 指令 | 做什么 | 风险（`taskRisk`） | 跨表 | 引擎通道 |
+|---|---|---|---|---|
+| `clear-range` | 清除区域内容 / 格式 / 全部（`what=content` 默认 / `formats` / `all`） | **danger**（三种 `what` 都是） | — | `clear-selection-content` / `-format` / `-all` |
+| `copy-range` | 按 `what=all`（默认）/ `values` / `formulas` / `formats` / `colWidths` 把 source 贴到 target，不占系统剪贴板 | write | 是（`sourceSheet`） | 复制缓存 + `pasteByCopyId` |
+| `move-region` | 移动一块格子（`by=cells`，默认）/ 整行（`rows`）/ 整列（`cols`），原位置清空 | write；`by=cells` 且 `overwrite: true` → **danger** | `by=cells` 是（`targetSheet`） | `move-range` / `move-rows` / `move-cols` |
+| `shift-range` | 区域级插入 / 删除单元格：`op=insert`（`direction=down` 默认 / `right`）、`op=delete`（`up` 默认 / `left`），只在 range 覆盖的带里邻移 | insert 是 write；**delete 是 danger** | — | `insert-range-move-down/right`、`delete-range-move-up/left` |
+| `autofill-range` | 按 source 的规律填满 target（必须包含 source 且只朝一个方向延伸）；`applyType=series`（默认）/ `copy` / `formats` / `values` | write | — | `auto-fill` |
+
+### 44.2 风险与确认口径
+
+- `clear-range` 恒为 danger：清除内容一定丢数据；`formats`/`all` 还会拆分区域内的合并单元格。确认卡附注用 `sb.clearNote`（有内容时）与 `sb.clearMergeNote`（有合并时）。
+- `move-region` 默认 write；`by=cells` 落点（减去和 source 重叠的部分）有内容时默认拒绝并列出会被覆盖的格子（`bo.moveCollision`），模型带 `overwrite: true` 重来才执行，此时 `taskRisk` 升 danger，确认卡附注 `sb.moveOverwriteNote`（仅确有覆盖时，最多列 5 个格子）。
+- `shift-range` 的 insert 是 write；delete 是 danger，确认卡附注 `sb.shiftDiscardNote`（仅 delete 且确有丢弃）。
+- `copy-range` / `autofill-range` 都是 write，不弹确认；`copy-range` 覆盖目标的情况在回执里披露 `overwrittenCells`。
+- 全部五条执行过（`changed !== false`）都返回 `undoable: true`（一条引擎命令 = 一步撤销）；算到 `changed: false` 时不发命令、不进撤销栈、不置脏、不弹确认卡，回执 `{ sheet, range, …, changed: false, note }`（`bo.samePositionNote` / `bo.noFormulasNote` / `bo.nothingToClear` / `bo.nothingToShiftNote`）。
+- `merge` 确认卡附注仍走 `mergeDiscardNote`；`AgentSidebar` 统一走 `taskConfirmNote(task, params)`。
+
+### 44.3 回执字段
+
+回执一律扁平 JSON，顶层总有字符串 `sheet`、`range`；数组键不用 `rows / columns / items / data / charts / values`（避免和通用上下文键混）；列表最多 20 条并另给 `*Total`；确认卡附注最多 5 条。
+
+| 指令 | 字段 |
+|---|---|
+| `clear-range` | `what`、`clearedCells`（实际清掉的格数：content 数有内容、formats 数有格式、all 数并集）、`mergesRemoved`（>0 才报） |
+| `copy-range` | `source`、`what`、`cells`、`formulasReplaced`（values）、`overwrittenCells`（非同位置）、`colWidths`（colWidths）、`mergesSet`（all/formats，>0）、`sourceSheet`（跨表）、`refErrors`（formulas/all，>0） |
+| `move-region` | `source`、`by`、`movedCells`、`overwrittenTotal` + `overwritten`（overwrite 且确有覆盖）、`mergesMoved`（by=cells，>0）、`hiddenRows`（>0）、`sourceSheet`（跨表） |
+| `shift-range` | `range`、`op`、`direction`、`shiftedCells`、`discardedTotal` + `discarded`（delete）、`rowsAdded` / `colsAdded`（insert，按执行前后实际表高/宽差，>0 才报）、`mergesMoved`（insert，>0）、`refErrors`（delete，>0） |
+| `autofill-range` | `source`、`applyType`、`filledCells`（target 减去 source 的部分里填完有内容的格数，formats 数有样式的格）、`overwrittenCells`（>0 且非 formats）、`mergesSet`（>0） |
+
+### 44.4 和 rows-cols / write-range / formula-write 的分工
+
+- **`clear-range` vs `rows-cols`**：`clear-range` 只清区域里的单元格内容/格式，行和列都留着（整列写法 `C:C` 按已用区域展开）；要删掉整行整列用 `rows-cols`（`delete-rows` / `delete-cols`）。
+- **`copy-range` vs `write-range` / `formula-write`**：`copy-range` 复制现有内容（连接收格式、合并、列宽；`values` 原地把公式换成缓存值），不占用系统剪贴板；`write-range` 写的是字面数据（`=` 开头按文本，不解析公式）；`formula-write` 写公式并按位置平移相对引用。
+- **`move-region` vs `rows-cols`**：`move-region` 的 `by=rows/cols` 是调整现有整行/整列的顺序（不覆盖数据）；`rows-cols` 是插入/删除/隐藏整行整列。`by=cells` 挪一块格子，落点碰撞默认拒绝。
+- **`shift-range` vs `rows-cols`**：`shift-range` 只在 `range` 覆盖的列（insert down/delete up）或行（insert right/delete left）里邻移，别处不动；整行整列的插入/删除用 `rows-cols`（`shift-range` 收到 `C:C` / `3:5` 会报 `bo.useRowsCols`）。
+- **`autofill-range` vs `formula-write`**：`autofill-range` 按样本规律（等差、编号、星期、日期、公式外推等）填充；整列写公式优先 `formula-write`。`target` 必须包含 `source` 且只朝一个方向延伸，否则 `bo.badFillTarget`。
+
+### 44.5 主人场景四步（已闭环，e2e 15.7d41）
+
+「把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列」（底图「万元验收」A1:B4：`item`/`amount`，甲 12345、乙 250000、丙 8000）：
+
+1. `write-range`：C1 = `amount_wan`
+2. `formula-write`：C2:C4 = `=B2/10000`、`=B3/10000`、`=B4/10000`
+3. `copy-range { source:"C2:C4", target:"C2:C4", what:"values" }` → 回执 `{"sheet":"万元验收","source":"C2:C4","range":"C2:C4","what":"values","cells":3,"formulasReplaced":3,"undoable":true}`（原地把公式换成缓存数值）
+4. `rows-cols { action:"delete-cols", range:"B:B" }` → 现有 danger 确认卡，执行后 A 列 = item/甲/乙/丙，B 列 = amount_wan **1.2345 / 25 / 0.8**（纯数值、没有 `#REF!`）
+
+撤销一步：被删的 amount 列回来（A=item/amount/amount_wan，C 列仍是纯数值）。注：规划 §5.5/附录 B 原文把期望值写成 1234.5 / 25000 / 800（相当于 /10），2026-12-15 协调者裁定公式 `/10000` 正确、期望值按算术 1.2345 / 25 / 0.8，原数字是笔误。
+
+### 44.6 验证与提示词长度
+
+- **L0 提示词重新实量（2026-12-15）**：`buildAiManual('', '', 30)` = **23,996 字符**（其中 `taskCatalog` 任务目录 **10,361 字符**，66 条任务），`agentSystemPrompt()` = 696 字符；手册 + 角色系统文本合计约 **24.7k 字符**（按字符粗估约 1.6 万 tokens；工具 JSON schema 另计）。旧 §7.1 表里的 15.6k 是 2026-11-25 的历史实测，保留不改。
+- **pytest 89 条**（`audit-tools/probes/test_batch_ops.py`）：`TestClipboardSpike` 12 + `TestEngineFacts` 21 + `TestClearRange` 15 + `TestCopyRange` 12 + `TestMoveRegion` 10 + `TestShiftRange` 13 + `TestAutofillRange` 6；对 dev 构建 + 无头 Chrome 跑，数据全部自造。
+- **tsx 守卫**：新增 `scripts/test-batch-ops.ts`（纯函数、登记项、i18n 对称、接线源码断言，B6 时 154 项全过）；`test-regress-assistant.ts` 239、`test-i18n` 22、`test-confirm-undo` 61、`test-ai-prompt-guard` 8（未带 `--update-baseline`）。
+- **e2e**：新增 15.7d40（clear-range 确认卡/取消/执行/撤销）、15.7d41（主人场景四步）、15.7d42（整列移动 + 插入单元格 + 删除单元格）、15.7d43（autofill 不弹卡 + 目录 5 条新指令）、15.7d44（move 碰撞拒绝 + 覆盖预览/取消/执行）全部绿，环境既有 11 条红与 B0 基线逐项一致。
+
+### 44.7 实现里钉住的引擎事实与取舍
+
+- 剪贴板走 `generateCopyContent → copyContentCache().set → pasteByCopyId`，全程不写系统剪贴板（`navigator.clipboard.writeText` 调用 0 次）；`what=values` 的公式格缓存值为 null 时每 20ms 轮询、最多 2000ms（`bo.valuesNotReady`），刚写完公式立刻贴值不会贴出一列空。
+- 过滤筛选隐藏行：copy / clear / autofill 一律拒绝（`bo.hiddenRows`，引擎会跳过它们）；move / shift 整块搬运不限制，隐藏行照样一起动；手动隐藏的行/列按普通格子处理。
+- 合并规则：被区域边界切开的合并一律拒绝；clear content 保留合并、formats/all 拆合并；move/copy 把源里的合并带走；shift insert 只允许整块在带内的合并、delete 遇合并一律拒绝；autofill 拒绝目标外侧有合并。
+- `shift-range` 的四条命令只认活动表：`withActiveSheet` 先 `activate()`（即使目标已是活动表也调用——快照里的 `mergeData` 要先 activate 才注册进 RefRangeService），执行后立刻切回；copy/move 执行完同样切回原活动表，撤销跨表操作时引擎会留在被改的表（同 Excel）。
+- `insert-range-move-down/right` 会按 range 的行高/列宽实际增加表的 `maxRows`/`maxCols`（与已用区域是否够到表底无关）；回执 `rowsAdded` / `colsAdded` 按执行前后实际差回填，有差就报。
+- 单数字种子 `series` 照抄单值（5,5,5,5），不是按步长 1；`autofill` 目标形状不对时引擎不校验（乱填/清源尾/双向乱序列/斜向抛 TypeError），任务层先做形状校验。
+- `move-region` 落点（减去与 source 重叠部分）有内容时默认拒绝（`bo.moveCollision`），`overwrite: true` 才执行并升 danger；跨表 copy/move 一步撤销两张表一起还原。
