@@ -84,7 +84,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 自动化测试（需 dev server 存活）：
 
 ```bash
-.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），333 项。自带静音，可以直接跑
+.venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），433 项。自带静音，可以直接跑
 SHEETPI_URL=http://127.0.0.1:5188/ .venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q  # 批量区域操作：引擎事实 + 任务层（需 dev server）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
 pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报；F4 多缓存缺陷已修复，断言已翻转）
@@ -386,7 +386,7 @@ src/
   App.tsx       外壳与状态：文档 / 会话 / 持久化、初始化、工具栏与格式栏、表格区，以及上面各模块的接线（4309 行）
   App.css       设计令牌 + 组件样式（含四季主题）
 scripts/
-  e2e.py        CDP 端到端（333 项，含 8 个语音用例；自带静音：进程级 --mute-audio + 页面加载前拦截音频 API）
+  e2e.py        CDP 端到端（433 项，含 8 个语音用例；自带静音：进程级 --mute-audio + 页面加载前拦截音频 API）
   test-convert.ts 转换回环
   test-regressions.ts CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表回归
   test-regress-markdown.tsx / test-regress-assistant.ts / test-regress-files-summary.ts  专项回归（AI 回答渲染、智能助手、文件读写与汇总）

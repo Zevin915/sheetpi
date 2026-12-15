@@ -30,7 +30,7 @@ cd sheetx
 # 0) 生成浏览器探针要用的输入文件
 pnpm tsx audit-tools/node/mk-input.ts
 
-# 1) 项目的 e2e（原件自带静音，含语音用例共 333 项；直接跑，不需要生成副本）
+# 1) 项目的 e2e（原件自带静音，含语音用例共 433 项；直接跑，不需要生成副本）
 .venv/bin/python3 scripts/e2e.py
 .venv/bin/python3 audit-tools/probes/mute_selfcheck.py   # 静音保证自检（6 项）：改过 harness 的 AUDIO_STUB 或启动参数后跑一次
 
