@@ -87,10 +87,13 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 .venv/bin/python3 scripts/e2e.py   # 浏览器端到端（含智能侧栏/语音/页面/图表），333 项。自带静音，可以直接跑
 SHEETPI_URL=http://127.0.0.1:5188/ .venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q  # 批量区域操作：引擎事实 + 任务层（需 dev server）
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
-pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报，现状链路 F4 复现多缓存缺陷）
+pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报；F4 多缓存缺陷已修复，断言已翻转）
 pnpm tsx scripts/test-pivot.ts   # 透视 A 保真场景矩阵（T1-T12 + P5-P10；T13 在 src-tauri 的 cargo 单测）
-pnpm tsx scripts/test-pivot-create.ts # 透视 B 创建：PB-0/PB-1 模型与 XML 写出器 + PB-3 聚合/渲染/缩进/撤销联动/刷新
+pnpm tsx scripts/test-pivot-create.ts # 透视 B 创建：PB-0/PB-1 模型与 XML 写出器 + PB-3 聚合/渲染/缩进/撤销联动/刷新 + PB-2 解析
+pnpm tsx scripts/test-pivot-getpivotdata.ts # 透视 B GETPIVOTDATA：中/英文标签匹配（值标题/源字段名/小计/总计）、扫描上限、注册覆盖
 pnpm tsx scripts/make-pivot-a-check.ts # 透视 A 目验包：生成 A-T3/T5/T6/T8/T10 五份产物到 public/test-assets/pivot/a/
+# 透视的 e2e 段是 15.7 / 15.7c 系列（导入提示条、创建 UI、AI 任务、另存回读、导入共存，见 scripts/e2e.py）；
+# 它吃 public/test-assets/pivot/ 下的夹具——夹具不入库：合并 main 后（新 worktree）跑 e2e 前先 pnpm tsx scripts/make-pivot-fixtures.ts 生成，连同 make-test-xlsx / make-big-xlsx。
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
 pnpm tsx scripts/test-regress-assistant.ts     # 智能助手：权限、任务风险、语音确认词、页面沙箱、能力手册
@@ -253,6 +256,7 @@ dig +short CNAME www.sheetpi.com         # www.sheetpi.com.pages.dnsoe6.com
 | 一键目录 | 生成「目录」sheet 并置于第一个：序号、工作表、链接、状态、数据行数、数据列；点击「打开」跳转；可反复生成 `目录_1` |
 | 查找 / 替换 | 按内容、公式文本或显示值查找（百分比、日期、千分位都能搜到）；范围：当前表 / 当前工作簿 / 所有工作簿；下一个 / 上一个 / 取消；生成「查找」结果表（工作簿、工作表、单元格、内容、打开），最多列出 900 条并备注总数；替换与全部替换（全部替换进一个撤销分组，⌘Z 一次恢复）；可选手项：区分大小写、整个单元格匹配、通配符（刷新后保持，`sheetx.search.opts.v1`） |
 | 汇总表 | 选中数据区（单格/单行自动扩展）→ 透视式字段布局（行/列/值，可调顺序）→ 公式矩阵写入「汇总表」；精确匹配数字/文本（`ISTEXT/EXACT`/`ISNUMBER`），空分组保留为 `(空白)`；单位元/万/亿、小数位、多值字段、拆分多表、列类别>20 提示、>50 拒绝、表名 `_1/_2` 不覆盖 |
+| 数据透视表 | 选区 → 四区弹窗（筛选/列/行/值，实时预览）或 AI 任务 `pivot-create` / `pivot-list` / `pivot-refresh`，在新工作表创建**真透视表**（紧凑布局）；保存后在 Excel / WPS 可刷新、可拖字段；`GETPIVOTDATA` 支持中文标签；实现与边界见 `docs/pivot-b-report.md` 与下面「已知边界」的透视小节 |
 | 描述统计 | 每列输出计数/缺失值/去重/最小/最大/求和/均值/中位数/众数；重名 `描述统计_1` |
 | 日期提取 | 选中日期列 → 年（YYYY）或年月（yyyyMM），放到右侧新列或最后一列；输出**数值**；非日期逐行提示；这一列大多是没有日期格式的普通数字（如金额）时拒绝执行并提示 |
 | 分组 | 行/列持久分组（± 覆盖层、连线），可折叠/展开/删除/展开当前表；插入、删除行时分组范围跟着调整；多级 Excel outline level 双向保留；隐藏行列与 Excel outline 双向兼容 |
@@ -272,7 +276,7 @@ dig +short CNAME www.sheetpi.com         # www.sheetpi.com.pages.dnsoe6.com
 | 元数据 | 顶栏“结构”打开面板（只读）：工作表/数据区域/表头行与置信度/字段名/类型/非空率/样本；每 700ms 自动刷新；“AI 看到的结构”页签展示发给模型的摘要 |
 | 可读性 | 六个主题的可见文字对比度都不低于 4.5:1（大字 3:1），由 `visual_audit.py` 检查；取值和规则见 [DESIGN-SPEC.md](DESIGN-SPEC.md)。侧栏和结构面板里还有不少 9–10px 的小字，没有放大 |
 | 智能设置 | 设置 → 智能：API Key（AES-GCM 加密保存/清除/记住此设备；桌面版不经过系统钥匙串，填一次一直有效）、模型、权限模式（问答只读/审批/自主）、回答风格、语言、默认操作域、是否允许读取整表、是否显示工具调用过程、关闭侧栏后是否保留对话、追加系统指令、查看内置提示词；连接状态显示在侧栏顶部；DeepSeek 暂未开放第三方账号登录 |
-| 透视保真 | 未编辑的含 pivot 文件保存时回填原始 pivotTable/pivotCache 部件与关系；编辑后保存会提示并静态化 |
+| 透视保真 | 含 pivot 文件保存时回填原始 pivotTable/pivotCache 部件与关系：未编辑逐字节回注；编辑后回注并给缓存补 `refreshOnLoad="1"`（Excel / WPS 打开自动刷新）；有剔除项（透视图/切片器/日程表等）时手动保存先弹清单确认、自动保存跳过本轮；整包自检失败输出剔除全部透视部件并提示。详见 `docs/pivot-a-report.md` |
 | 帮助 | 设置旁 ? 帮助中心：分类索引、搜索、示例、快捷键；帮助模式悬停/点击控件显示说明并阻止误触 |
 | 使用日志 | 记录启动/关闭、工作簿打开/新建/关闭/切换、工作表增删隐藏、命令、AI 请求/工具/错误、功能入口；只记名称/区域/耗时，不记内容与 Key；IndexedDB 保留 7 天，设置 → 通用可导出 JSON / 清空。存储选择见 [日志与本地数据.md](日志与本地数据.md) |
 | 设置 | 功能显示开关 54 个，分文件 / 数据处理 / 格式栏 / 界面与顶栏四组：工具栏按钮、格式栏各组按钮（总开关加字体字号、粗斜下划线、格式刷、颜色、水平 / 垂直对齐、自动换行、合并、边框、清除、数字格式 12 个细分开关）、公式栏、语音助手麦克风、帮助、极简、全屏、底栏求和 / 缩放 / 网格线、滚动方向盘、工作表边导航等；隐藏按钮不影响快捷键，「恢复全部默认」恢复全显。另有图标大小、主题、悬浮菜单收起速度、默认打开说明、快捷键速查 |
@@ -313,7 +317,7 @@ dig +short CNAME www.sheetpi.com         # www.sheetpi.com.pages.dnsoe6.com
 - CSV 只支持单表写回；多表时请另存为 xlsx
 - 深色主题用 Univer `darkBlueTheme` 同步画布，并把表格默认文字改成浅色；四季主题画布保持默认
 - 格式刷已补数字格式/换行/四边一致边框；混合边框不复制
-- 无透视表 / 协同 / 打印 / 宏；导入透视表只保留静态值，SheetPi 保存/导出会丢失 pivot 定义与缓存（已用真实文件验证）；AI 助手/语音/页面已实现（见 AI能力设计.md）；桌面版 macOS 安装包已能打出（Apple 芯片、未签名），Windows 版待打
+- 无协同 / 打印 / 宏；透视表已支持创建、保真与 GETPIVOTDATA（见下面「透视表已知限制」）；AI 助手/语音/页面已实现（见 AI能力设计.md）；桌面版 macOS 安装包已能打出（Apple 芯片、未签名），Windows 版待打
 - 会话恢复最多保留 50 个标签；所有标签的快照合计超过约 50 万格时，只跳过放不下的那个标签并提示是哪一个，其余照常保存；清除站点数据会丢失恢复记录
 - 排序是整表重建，排序后不能用 ⌘Z 撤销
 - 图表保存的是创建时的数据，单元格改了之后图不会自动更新
@@ -321,6 +325,12 @@ dig +short CNAME www.sheetpi.com         # www.sheetpi.com.pages.dnsoe6.com
 - 桌面端稀疏模式保存前不检查文件是否被别的程序改过（普通模式会检查）
 - 标签切换用快照重载，撤销栈不跨文档保留
 - 单元格里键入 `-1e999`、`-1e309`、`-Infinity` 这类“负号 + 超出双精度上限”的值，屏幕显示 `-Infinity`，但保存后变成空格（Univer 把它解析成数字类型、值为 null；正数侧的 `1e999` / `Infinity` 存成文本是对的）。触发输入极罕见，没有在引擎写入路径上加拦截；边缘探针 `edge_probe.py` 的 E3b 把它列为已知项
+
+### 透视表已知限制（2026-12-15 B-b 收口）
+
+- 创建：新工作表、单一连续区域源、紧凑布局 v1（大纲 / 表格布局后续）；值字段 1-3 个；不做分组、值显示方式；页字段（筛选区）只写入、不参与计算；大文件（稀疏）模式没有创建入口（AI 任务会拒绝并建议改用 Σ 汇总）。
+- GETPIVOTDATA：上游按格子扫描实现，扫描上限 200 行 × 50 列（超大透视表可能 `#REF!`）；多值 + 列字段布局下有两处上游扫描边界——裸总计返回「总计」标签文本、第二值字段查询返回 `#REF!`（单值布局全部正确，见 `docs/pivot-pb7-report.md` §5 问题 2）。
+- 导入透视表：带分组、计算字段或值显示方式时不支持应用内重算（`pivot-refresh` 返回不支持；部件仍随保存保留，Excel / WPS 里可刷新）；透视图 / 切片器 / 日程表仅提示不保证保留。
 
 ## 结构
 

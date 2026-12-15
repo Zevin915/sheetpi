@@ -102,6 +102,7 @@ The key is yours, encrypted and stored on your machine. Everything else works wi
 |---|---|
 | Files | Open, edit and save `.xlsx` / `.csv`, writing back to the original file rather than a copy |
 | Compatibility | 528 Excel-compatible functions; styles, charts, images, comments, filters and data validation survive a round trip |
+| Pivot tables | Select your data, drop fields (Filter / Column / Row / Value) and build a real pivot table on a new sheet — or ask the AI in one sentence. Saved files refresh and re-drag fields in Excel / WPS; pivot tables in imported files survive edits and saves; pull values with `=GETPIVOTDATA` |
 | Big files | The desktop build opens a million rows in about 3.5 seconds in a native window, without freezing the UI |
 | Themes | Six themes (light, dark, spring, summer, autumn, winter) — title bar, toolbar and formula bar all recolour |
 | Languages | 简体中文 / English, switched in Settings and applied instantly: interface, engine menus, AI prompts and replies, and speech all follow |
@@ -117,7 +118,7 @@ It is still an `.xlsx` file. No migration, and no asking colleagues to switch.
 | xlsx / csv, header detected automatically | Save writes back to the original file, not a copy |
 | 528 functions, written the way Excel writes them | Or save as a new xlsx, or export the current sheet to CSV |
 | Styles, charts, images, comments, filters, data validation and frozen panes survive both ways | The desktop app supports Finder's Open With and dragging onto the icon |
-| Files with pivot tables open and display, but pivots cannot be refreshed or edited | What the AI builds is just ordinary cells and charts once saved |
+| Files with pivot tables open and display; pivot tables survive edits and saves (Excel / WPS refresh them on open) | AI-built summary sheets and charts come out as ordinary cells and charts; AI-built pivot tables are real pivot tables |
 | The legacy `.xls` format is not supported | In Excel or WPS, formulas and formatting behave as usual |
 
 ## Download
@@ -133,7 +134,7 @@ The Windows desktop app shipped with 0.1.7: `SheetPi_0.1.7_x64-setup.exe` (15.9 
 
 Better stated up front than explained later:
 
-- Files with pivot tables open and display fine, but pivots **cannot be refreshed or edited**, and saving drops the pivot definition and cache. Keep the original for those files; for everyday summaries use the one-click summary.
+- Pivot tables use the compact layout v1 (outline / tabular layouts later) and take 1-3 value fields; pivot charts, slicers and timelines are not supported yet; imported pivots that use grouping, calculated fields or value display modes cannot be recalculated in the app (they still refresh in Excel / WPS). For everyday summaries there is also the one-click summary.
 - The legacy `.xls` format is not supported.
 - No real-time collaboration, printing or macros yet.
 - The build is unsigned and not notarised.

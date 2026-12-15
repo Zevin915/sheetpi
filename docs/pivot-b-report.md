@@ -528,3 +528,41 @@ export function parsePivotTableStructure(pivotTableXml: string): ParsedPivotTabl
 1. **导入透视表应用内刷新**：仍返回 `unsupported-imported`（PB-2 已提供行/列/值结构解析，按 `docs/pivot-b-report.md` §8 的衔接方案接入属后续包工作量，本包未动 pivotStore）。
 2. **pivot-list 空表 note**、`filters` 参数、`values[{field,agg}]` 里 agg 缺省 sum 等分支已实现；空表 note 分支未被无头用例覆盖（复用的浏览器 profile 会恢复上一会话文档），逻辑为单行三元，tsc 键检查已覆盖。
 3. **PB-7**：e2e 新段（另存 → 回读透视部件）不动 `scripts/e2e.py`（本包边界）；三端目验与 G-B 门禁归 PB-7/PB-8。
+
+## PB-8：帮助条目 + 文档收口
+
+> 日期：2026-12-15 ｜ 执行：Orca worker（`task_0c9463e8435d`，dispatch `ctx_bc717691dfb1`）
+> 分支：`hz915/pivot-pb8`（基于 main `1d2e124`；未 push、未 bump 版本、未碰 main 与「进度记录」）
+> 规划依据：`docs/plan-20261215-pivot.md` §6 PB-8 行（§5.3 相关行）；素材：本文全文 + `docs/pivot-pb7-report.md` §8。
+> 全部文案与文档无真实业务数据（示例用「区域 / 季度 / 销售额」等自造通用字段名）。
+
+### 1. 提交索引
+
+| 提交 | 内容 |
+|---|---|
+| `a16a5ed` | 代码：`src/help.ts` 新增 `pivot` 条目（summary 之后、category=data）与 `HELP_BUTTONS.pivot`；i18n zh/en `help.pivot.*`、`helpBtn.pivot.label` 新键 |
+| `68d522b` | 独立提交：`audit-tools/.work/i18n/baseline_help_index.txt` 手工补「数据透视表」一行 |
+| 本文所属提交 | 文档：README.md / README.en.md / docs/DEVELOPMENT.md + 本节 |
+
+### 2. 改动文件清单
+
+| 文件 | 内容 |
+|---|---|
+| `src/help.ts` | `buildHelpEntries` 在 `summary` 后插 `pivot` 条目（data 分类，example + match + keywords）；`HELP_BUTTONS` 加 `pivot`（复用 `pivotGrid` 图标，帮助中心导航与按钮悬停用） |
+| `src/i18n/zh-CN.ts`、`en-US.ts` | `help` 块新增 `pivot`（title/summary/detail/example/keywords/match，zh/en 对称）；`helpBtn` 块新增 `pivot.label`。detail 覆盖：工具栏 Σ 旁按钮四区配置、AI 一句话 `pivot-create`、存出后 Excel/WPS 可刷新可拖字段、导入透视表编辑保存不丢、中文 GETPIVOTDATA 用法一句（值标题/源字段名、带列字段要带列项）、暂不支持清单（大文件模式转汇总表、透视图/切片器/日程表仅提示、导入表带分组/计算字段/值显示方式不支持应用内重算） |
+| `audit-tools/.work/i18n/baseline_help_index.txt` | 按守卫同款拼法重建后 diff **只有 1 行新增**（插在「汇总表」之后）；中文提示词基线（`baseline_hashes.json` / `baseline_cjk_lines.json`）未动 |
+| `README.md`、`README.en.md` | 「其他 / Also worth knowing」功能清单加「数据透视表」一行（创建+保真+GETPIVOTDATA，一行不放长文）；「兼容 Excel 和 WPS」表与「已知边界 / Known limits」里两条**过时的透视表述已订正**（旧文说「保存会丢失透视定义」「不能刷新或编辑」，与 A 保真/B 创建的现状相反） |
+| `docs/DEVELOPMENT.md` | 测试清单补 `test-pivot-getpivotdata.ts` 一行 + e2e 15.7 系列段说明与「合并 main 后跑 e2e 前先 `make-pivot-fixtures.ts` 生成夹具（未入库）」的注明；`test-pivot-package` 注释订正（F4 多缓存缺陷已修复）；功能总览加「数据透视表」行、`透视保真` 行按 A 实际行为订正；「已知边界」订正后新增「透视表已知限制（2026-12-15 B-b 收口）」小节：紧凑布局 v1、值字段 1-3 个、页字段只写不算、GETPIVOTDATA 200×50 上限与多值+列字段两处上游扫描边界、导入表分组/计算字段/值显示方式不支持应用内重算、透视图/切片器仅提示 |
+
+### 3. 守卫与门禁
+
+- `scripts/test-ai-prompt-guard.ts`（**不带** `--update-baseline`）：**8 通过 / 0 失败**。帮助索引基线 diff 只有预期的一条新增行；源码中文基线（aiManual/agent/tasks/toolRunner/taskRunner）缺 0 片段，无需刷新。
+- `pnpm exec tsc --noEmit`：0 错误（zh/en 键对称由编译期类型兜住）。
+- `scripts/test-i18n.ts` 22/0；`scripts/test-i18n-live.ts` 7/0（含「英文模式 45 条帮助无残留中文」）；`test-regress-assistant.ts` **264 ok / 0 FAIL**；`test-feature-toggles.ts` 38/0；`vite build` 通过（仅既有 INEFFECTIVE_DYNAMIC_IMPORT 提示）。
+- 未跑全量 e2e / 透视套件：本包只改帮助文案与文档，不动功能代码（`git diff 1d2e124 --stat` 可核：help.ts、两份语言包、基线、README×2、DEVELOPMENT、本报告，无其他文件）。
+
+### 4. 给后续包的备注
+
+- 帮助条目的 `match: ["数据透视表"]` 按 `helpForElement` 最长命中规则匹配工具栏按钮原生 title（`app.menu.pivot`），帮助模式悬停按钮即出本条。
+- 帮助中心导航图标复用 PB-4 的 `pivotGrid` 图标；无新增功能开关（按钮仍跟 `summary` 开关成族，`test-feature-toggles` 不变绿即不变）。
+- A 阶段遗留（PA-2 §9）：守卫 `--update-baseline` 不刷新 `baseline_help_index.txt`——本次按已知限制手工重建；若后续要修，建议在守卫脚本里把该文件的重建并入 `--update-baseline`。
