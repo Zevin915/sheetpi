@@ -14,6 +14,7 @@ import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
 import { setPromptHost, type AppPromptRequest } from "./appPrompt";
 import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
+import { onBuildPivotWith, onOpenPivotWith, EMPTY_PIVOT_CFG, type PivotCfg, type PivotSourceState, type PivotWizardCtx } from "./features/pivotWizard";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
 import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
 import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith, jumpToHitLightWith, jumpToHitWith, makeSearchSheetWith, nextHitIndexWith, readLiveCellWith, replaceAllHitsWith, replaceOneWith, runSearchWith, searchLinkJumpWith, snapshotCellOfWith, snapshotCellWriteWith, writeLiveReplacementWith, nextSearchWith, type SearchFeatureCtx } from "./features/searchFeature";
@@ -78,6 +79,7 @@ import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
 import { SummaryModal, type SummaryModalCtx } from "./modals/SummaryModal";
 import { PivotInfoModal } from "./modals/PivotInfoModal";
+import { PivotModal, type PivotModalCtx } from "./modals/PivotModal";
 import { SearchModal, type SearchModalCtx } from "./modals/SearchModal";
 import { PagesPanel, type PagesPanelCtx } from "./modals/PagesPanel";
 import { HelpCenter, type HelpCenterCtx } from "./modals/HelpCenter";
@@ -89,7 +91,7 @@ import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 import { parsePivotsFromRaw, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, getPivotDefsForSnapshot, registerPivotDef } from "./pivot/pivotStore";
+import { clearPivotDefs, consumePivotSaveOutput, getPivotDefs, getPivotDefsForSnapshot, registerPivotDef } from "./pivot/pivotStore";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -451,6 +453,14 @@ export default function App() {
     unit: "yuan" | "wan" | "yi"; decimals: number; split: boolean;
   }>({ rowFields: [0], colFields: [], values: [], unit: "yuan", decimals: 2, split: false });
 
+  /* 透视表创建弹窗（PB-4）：状态与上下文，照 summary 一组 */
+  const [showPivot, setShowPivot] = useState(false);
+  const [pivotCfg, setPivotCfg] = useState<PivotCfg>(EMPTY_PIVOT_CFG);
+  const [pivotFieldsState, setPivotFieldsState] = useState<string[] | null>(null);
+  const [pivotFieldTypes, setPivotFieldTypes] = useState<boolean[]>([]);
+  const [pivotSource, setPivotSource] = useState<PivotSourceState | null>(null);
+  const [pivotFieldMenu, setPivotFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
+
   const summaryColEstimate = useMemo(() => {
     if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
     const body = summarySourceData.slice(1);
@@ -598,11 +608,12 @@ export default function App() {
       if (e.key !== "Escape") return;
       if (showSettings) { e.preventDefault(); setShowSettings(false); }
       else if (showSummary) { e.preventDefault(); setShowSummary(false); }
+      else if (showPivot) { e.preventDefault(); setShowPivot(false); }
       else if (showSearch) { e.preventDefault(); setShowSearch(false); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showSettings, showSummary, showSearch]);
+  }, [showSettings, showSummary, showPivot, showSearch]);
 
   /* 查找选项持久化（sheetpi.search.opts.v1，刷新后保持）；选项变了旧结果不再可靠，清空 */
   useEffect(() => {
@@ -3720,6 +3731,25 @@ export default function App() {
 
   const onOpenSummary = () => onOpenSummaryWith(chartWizardCtx);
 
+  /* 透视表入口（PB-4）：下一个透视表名取导入表名 + 会话记录之外未用的 PivotTable{n}，
+   * createPivotTable 内部还会对会话记录再去重一次 */
+  const nextPivotName = () => {
+    const used = new Set<string>();
+    try {
+      const doc = docsRef.current.find((x) => x.key === activeKeyRef.current);
+      const raw = doc?.pivotRaw ?? doc?.snapshot?.__pivotRaw ?? null;
+      if (raw) for (const p of parsePivotsFromRaw(raw)) used.add(p.name);
+    } catch { /* ignore */ }
+    try {
+      const uid = String((getAPI() as any).getActiveWorkbook()?.getId?.() ?? "");
+      if (uid) for (const d of getPivotDefs(uid)) used.add(d.spec?.name ?? "");
+    } catch { /* ignore */ }
+    for (let i = 1; ; i++) { const n = `PivotTable${i}`; if (!used.has(n)) return n; }
+  };
+
+  const onOpenPivot = () => onOpenPivotWith(pivotWizardCtx);
+  const onBuildPivot = () => onBuildPivotWith(pivotWizardCtx);
+
   const moveField = (kind: "row" | "col" | "value", index: number, dir: -1 | 1) => {
     setSumCfg((p) => {
       if (kind === "value") {
@@ -3946,7 +3976,7 @@ export default function App() {
     blocked: () => {
       // 帮助模式 / 各类弹窗与下拉 / AI 正在工作或等待确认时不出浮条
       const why = (r: string) => { (window as any).__companionBlockedWhy = r; return true; };
-      if (helpMode || showHelp || showSettings || showSkills || showSummary || dataQuery || showVoice) return why(`state:${helpMode},${showHelp},${showSettings},${showSkills},${showSummary},${dataQuery},${showVoice}`);
+      if (helpMode || showHelp || showSettings || showSkills || showSummary || showPivot || dataQuery || showVoice) return why(`state:${helpMode},${showHelp},${showSettings},${showSkills},${showSummary},${showPivot},${dataQuery},${showVoice}`);
       if (voiceStatus !== "idle") return why(`voice:${voiceStatus}`);
       if (typeof document === "undefined") return why("nodoc");
       // .modal-mask 一查即中；Univer 的 .univer-popup 常驻 DOM（闲置时定位在 -9997），
@@ -4031,6 +4061,18 @@ export default function App() {
   const chartModalCtx: ChartModalCtx = { chartAggregate, chartAxis2Decimals, chartAxis2Format, chartAxisDecimals, chartAxisFormat, chartAxisX, chartAxisY, chartAxisY2, chartBarDataLabels, chartBarLabelDecimals, chartBarLabelFormat, chartBarLabelPos, chartCategoryCol, chartComboSwap, chartDataLabelPos, chartDataLabels, chartFields, chartGrouping, chartHorizontal, chartKind, chartLabelDecimals, chartLabelFormat, chartLegend, chartLegendBorder, chartLineDataLabels, chartLineLabelDecimals, chartLineLabelFormat, chartLineLabelPos, chartLinkFormat, chartPalette, chartPreviewModel, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartShowAxisTitles, chartShowAxisX, chartShowAxisXTitle, chartShowAxisY, chartShowAxisY2, chartShowAxisY2Title, chartShowAxisYTitle, chartSubtitle, chartTab, chartTitle, chartValueCols, editingChartId, expandChartRange, insertChart, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setEditingChartId, setShowChart, showToast, toggleComboAxes };
   const settingsModalCtx: SettingsModalCtx = { agentKey, aiPrefs, autoSave, forgetAgentKey, has, resetAllSettings, setAgentKey, setSettingsTab, setShowSettings, settingsTab, showToast, toggleFeature, uiPrefs, updateAiPrefs, updateAutoSave, updateUiPrefs };
   const summaryModalCtx: SummaryModalCtx = { fieldMenu, moveField, onBuildSummary, setFieldMenu, setShowSummary, setSumCfg, sumCfg, summaryColEstimate, summaryFieldsState: summaryFieldsState!, summaryFieldTypes, summaryHeaderLooksData, typeOverrides };
+
+  /* 透视表（PB-4）：向导上下文 + 弹窗上下文（照 summary 一组） */
+  const pivotWizardCtx: PivotWizardCtx = {
+    activeDocIsSparse, activeKeyRef, dirtyRef, docsRef, ensureSummarySelection,
+    nextPivotName, onOpenSummary, pivotCfg, pivotFieldTypes,
+    pivotFieldsState, pivotSource, setDirty, setPivotCfg, setPivotFieldMenu,
+    setPivotFieldTypes, setPivotFieldsState, setPivotSource, setShowPivot, setStatus, showToast,
+  };
+  const pivotModalCtx: PivotModalCtx = {
+    pivotCfg, pivotFieldTypes, pivotFieldsState: pivotFieldsState ?? [], pivotSource,
+    fieldMenu: pivotFieldMenu, setFieldMenu: setPivotFieldMenu, setPivotCfg, setShowPivot, onBuildPivot,
+  };
   const searchModalCtx: SearchModalCtx = { jumpToHit, makeSearchSheet, nextSearch, replaceAllHits, replaceOne, runSearch, searchFormula, searchOpts, searchPos, searchQ, searchReplace, searchResults, searchScope, setSearchFormula, setSearchOpts, setSearchPos, setSearchQ, setSearchReplace, setSearchResults, setSearchScope, setShowSearch };
   const pagesPanelCtx: PagesPanelCtx = { activeKey, activePageId, markPagesEdited, openPage, pagesRef, pagesVersion, savePagesNow, setActivePageId, setPagesVersion, setShowPages };
   const fieldMenuCtx: FieldMenuCtx = { fieldMenu: fieldMenu!, setFieldMenu, setSumCfg, setTypeOverrides, sumCfg, summaryFieldsState, summaryFieldTypes, typeOverrides };
@@ -4201,6 +4243,12 @@ export default function App() {
         {has("summary") && (
           <button className="icon-btn txt-btn" title={tr("app.menu.summary")} onClick={onOpenSummary}>
             <span className="txt-icon">Σ</span>
+          </button>
+        )}
+        {/* 数据透视表：复用 summary 开关（规划 §5.2.4 不新增功能开关），按钮放在 Σ 旁边 */}
+        {has("summary") && (
+          <button className="icon-btn" title={tr("app.menu.pivot")} onClick={onOpenPivot}>
+            <Icon name="pivotGrid" />
           </button>
         )}
         {has("sql") && (
@@ -4599,6 +4647,8 @@ export default function App() {
       )}
 
       {showSummary && summaryFieldsState && <SummaryModal ctx={summaryModalCtx} />}
+
+      {showPivot && pivotFieldsState && pivotSource && <PivotModal ctx={pivotModalCtx} />}
 
       {pivotInfo && (
         <PivotInfoModal ctx={{ pivots: pivotInfo.pivots, docName: pivotInfo.name, onClose: closePivotInfo }} />

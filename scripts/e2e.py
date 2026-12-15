@@ -762,6 +762,123 @@ try:
     else:
         check(False, f"透视另存用例异常: {r}")
 
+    # 15.7c3 透视创建弹窗（PB-4）：选区 → 打开弹窗 → 配行/列/值 → 确认 → 新表静态区 → Esc/重开
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const snap = await S.getSnapshot();
+      await S.loadSnapshot(snap, '透视创建.xlsx', null);
+      await new Promise(r => setTimeout(r, 600));
+      const wb = S.api.getActiveWorkbook();
+      const ws = wb.getActiveSheet();
+      const srcName = ws.getSheetName();
+      // 自造通用假数据：区域 / 产品 / 季度 / 销售额（东区/西区、甲/乙、Q1/Q2）
+      const rows = [
+        ['区域', '产品', '季度', '销售额'],
+        ['东区', '甲', 'Q1', 100], ['东区', '乙', 'Q2', 200], ['东区', '甲', 'Q1', 50],
+        ['西区', '甲', 'Q1', 70], ['西区', '乙', 'Q2', 80], ['西区', '甲', 'Q2', 150],
+        ['东区', '乙', 'Q2', 30], ['西区', '乙', 'Q1', 60], ['东区', '甲', 'Q2', 120],
+        ['西区', '甲', 'Q1', 90], ['东区', '乙', 'Q1', 110],
+      ];
+      ws.getRange(0, 0, rows.length, 4).setValues(rows);
+      await new Promise(r => setTimeout(r, 400));
+      ws.setActiveRange(ws.getRange(0, 0, rows.length, 4));
+      await new Promise(r => setTimeout(r, 300));
+      const btn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').includes('数据透视表'));
+      if (!btn) return { error: '透视按钮未找到' };
+      btn.click();
+      await new Promise(r => setTimeout(r, 400));
+      const modal = document.querySelector('.pivot-modal');
+      if (!modal) return { error: '透视弹窗未出现' };
+      const emptyPreview = !!modal.querySelector('.pivot-preview-empty');
+      const chips = [...modal.querySelectorAll('.field-chip-btn')];
+      const numChip = chips.findIndex(c => c.classList.contains('num'));
+      const pick = async (chip, item) => {
+        chip.click();
+        await new Promise(r => setTimeout(r, 260));
+        const pops = [...document.querySelectorAll('.popover')];
+        const pop = pops[pops.length - 1];
+        const target = pop ? [...pop.querySelectorAll('button')].find(e => e.textContent === item) : null;
+        if (!target) return false;
+        target.click();
+        await new Promise(r => setTimeout(r, 260));
+        return true;
+      };
+      const okRow = await pick(chips[0], '行字段');
+      const okCol = await pick(chips[2], '列字段');
+      const okVal = numChip >= 0 ? await pick(chips[numChip], '求和') : false;
+      await new Promise(r => setTimeout(r, 300));
+      const modal2 = document.querySelector('.pivot-modal');
+      const previewTable = modal2?.querySelector('.pivot-live-preview table');
+      const previewText = previewTable?.textContent ?? '';
+      const previewHasHeader = previewText.includes('求和项:销售额') && previewText.includes('列标签') && previewText.includes('总计');
+      const createBtn = [...(modal2?.querySelectorAll('.modal-actions button') ?? [])].find(b => b.textContent === '创建');
+      if (!createBtn) return { error: '创建按钮未找到', okRow, okCol, okVal };
+      const createDisabled = createBtn.disabled;
+      createBtn.click();
+      let sheetName = null;
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        sheetName = S.api.getActiveWorkbook().getActiveSheet().getSheetName();
+        if ((sheetName || '').startsWith('数据透视表')) break;
+      }
+      const closed = !document.querySelector('.pivot-modal');
+      const doc = S.docs().find(d => d.name === '透视创建.xlsx');
+      const dirty = !!doc?.dirty;
+      // 静态区抽查（单行字段：表头 2 行 = 值标题|列标签 + 行标签|列项|总计）
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const cells = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), d3: g('D3'), a4: g('A4'), d4: g('D4'), a5: g('A5'), d5: g('D5') };
+      // Esc 关闭 → 回到源表选区 → 重开 → Esc 再关
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await new Promise(r => setTimeout(r, 300));
+      const closedByEsc = !document.querySelector('.pivot-modal');
+      const wb2 = S.api.getActiveWorkbook();
+      const srcWs = wb2.getSheetByName(srcName);
+      wb2.setActiveSheet(srcWs);
+      srcWs.setActiveRange(srcWs.getRange(0, 0, rows.length, 4));
+      await new Promise(r => setTimeout(r, 300));
+      btn.click();
+      await new Promise(r => setTimeout(r, 400));
+      const reopened = !!document.querySelector('.pivot-modal');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await new Promise(r => setTimeout(r, 300));
+      const reclosed = !document.querySelector('.pivot-modal');
+      return { emptyPreview, okRow, okCol, okVal, numChip, previewHasHeader, createDisabled, closed, sheetName, dirty, cells, closedByEsc, reopened, reclosed };
+    })()""")
+    if isinstance(r, dict) and r.get("error"):
+        check(False, f"透视创建弹窗用例失败: {r}")
+    elif isinstance(r, dict):
+        check(r.get("emptyPreview"), "透视弹窗：未配置时预览为空态")
+        check(r.get("numChip", -1) >= 0, f"透视弹窗：数值列芯片有 num 标识（index {r.get('numChip')}）")
+        check(r.get("okRow") and r.get("okCol") and r.get("okVal"), f"透视弹窗：行/列/值字段配置成功（{r.get('okRow')}/{r.get('okCol')}/{r.get('okVal')}）")
+        check(r.get("previewHasHeader"), f"透视弹窗：预览含表头（求和项:销售额 / 列标签 / 总计）: {str(r.get('previewHasHeader'))}")
+        check(r.get("createDisabled") is False, "透视弹窗：配置齐全后创建按钮可点")
+        check(r.get("closed"), "透视创建：确认后弹窗关闭")
+        check(str(r.get("sheetName") or "").startswith("数据透视表"), f"透视创建：新工作表出现（{r.get('sheetName')}）")
+        check(r.get("dirty"), "透视创建：文档标记未保存（PB-4 补 dirty/toast）")
+        c = r.get("cells") or {}
+        check(c.get("a1") == "求和项:销售额" and c.get("b1") == "列标签", f"透视创建：静态区表头两格（{c.get('a1')} | {c.get('b1')}）")
+        check(c.get("a2") == "行标签" and c.get("b2") == "Q1", f"透视创建：第二行行标签 + 列项（{c.get('a2')} | {c.get('b2')}）")
+        check(c.get("a3") == "东区" and c.get("d3") == "610", f"透视创建：东区行小计 610（{c.get('a3')} / {c.get('d3')}）")
+        check(c.get("a4") == "西区" and c.get("d4") == "450", f"透视创建：西区行 450（{c.get('a4')} / {c.get('d4')}）")
+        check(c.get("a5") == "总计" and c.get("d5") == "1060", f"透视创建：总计行 1060（{c.get('a5')} / {c.get('d5')}）")
+        check(r.get("closedByEsc"), "透视弹窗：Esc 可关闭")
+        check(r.get("reopened") and r.get("reclosed"), "透视弹窗：可重开并可再关")
+        doc2 = evalexpr("""(async () => {
+          const S = window.__SHEETPI__;
+          const doc = S.docs().find(d => d.name === '透视创建.xlsx');
+          if (!doc) return { gone: true };
+          const p = S.closeDoc(doc.key);
+          await new Promise(r => setTimeout(r, 300));
+          const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+          discard?.click();
+          await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+          return { gone: !S.docs().find(d => d.name === '透视创建.xlsx') };
+        })()""")
+        check(bool(doc2.get("gone")), "透视创建：用例文档清理（不保存关闭）")
+    else:
+        check(False, f"透视创建弹窗用例异常: {r}")
+
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;
