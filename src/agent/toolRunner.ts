@@ -23,10 +23,14 @@ import type { UiPrefs } from "../uiPrefs";
 import type { CompanionHost } from "../CompanionLayer";
 import { getViewportScroll, setViewportScroll } from "../repaint";
 import { rectWithinSelection } from "../tasks";
-import { readRangeBlocks, displayEqualsRaw, manualHiddenRows, filterHiddenRows } from "../cellRead";
+import { readRangeBlocks, displayEqualsRaw, manualHiddenRows, filterHiddenRows, packResultWithinBudget, sliceRows } from "../cellRead";
 import { convertWriteValues } from "../writeValues";
 import { scanMergeDiscards } from "../mergeDiscard";
 import type { DateExtractResult } from "../features/ops";
+
+/** read_range 单次读取的格数上限（A1 / 数值两条路径共用）。写入侧同为 20000（手册「限制」一节），
+ * 超上限直接报错；更大的区域由结果预算截断 + nextRange 续读覆盖（cellRead.READ_RESULT_BUDGET） */
+const READ_CELLS_CAP = 20000;
 
 export type AgentToolCtx = {
   activeKey: string;
@@ -1282,7 +1286,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     if (args.range) {
       if (!a1) throw new Error(tf("tr.badRangeA1", { range: args.range }));
       startRow = a1.row; startCol = a1.col; rows = a1.rows; cols = a1.cols;
-      if (rows * cols > 5000) throw new Error(tf("tr.readTooManyCells", { range: args.range, n: rows * cols }));
+      if (rows * cols > READ_CELLS_CAP) throw new Error(tf("tr.readTooManyCells", { range: args.range, n: rows * cols }));
+    } else if (rows * cols > READ_CELLS_CAP) {
+      // 数值路径同样设上限（原来只有 A1 路径有检查）：单次读取的引擎开销和结果大小都要有界
+      throw new Error(tf("tr.readTooManyCells", { range: `${colLetter(startCol)}${startRow + 1}`, n: rows * cols }));
     }
     // 设置里“允许读取整表”默认关闭：关闭时只允许读当前选区，请求越界直接报错，不移动选区也不截回
     if (!aiPrefs.allowWholeSheet) {
@@ -1307,47 +1314,62 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     // 对应，防「读 A1:A10 改第 3 行」在筛掉两行后写错行），只把隐藏行号标注出来
     const filterAbs = filterHiddenRows(sh);
     const manualAbs = manualHiddenRows(sh);
-    const hiddenRows: number[] = [];
+    const hiddenAbs = new Set<number>();
     let filterCount = 0;
     let manualCount = 0;
+    const keepRows: number[] = [];
     for (let r = 0; r < rows; r++) {
       const abs = startRow + r;
       const byFilter = filterAbs.has(abs);
       const byManual = !byFilter && manualAbs.has(abs);
       if (byFilter || byManual) {
-        hiddenRows.push(r);
+        hiddenAbs.add(r);
         if (byFilter) filterCount++;
         else manualCount++;
       }
+      if (args.visibleOnly !== true || !(byFilter || byManual)) keepRows.push(r);
     }
-    // display / formulas 按需返回（17/18）：完全相同时不带，省 token
-    const needDisplay = blocks.displays.some((row, ri) => row.some((d, ci) => !displayEqualsRaw(blocks.raws[ri][ci], d)));
-    const hasFormula = blocks.formulas.some((row) => row.some((f) => f !== null));
     const rangeA1 = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`;
-    if (args.visibleOnly === true) {
-      const keep: number[] = [];
-      for (let r = 0; r < rows; r++) if (!hiddenRows.includes(r)) keep.push(r);
-      return {
-        values: keep.map((r) => blocks.raws[r]),
-        ...(needDisplay ? { display: keep.map((r) => blocks.displays[r]) } : {}),
-        ...(hasFormula ? { formulas: keep.map((r) => blocks.formulas[r]) } : {}),
-        rowNumbers: keep.map((r) => startRow + r + 1),
-        hiddenRows,
+    // 大区域按预算返回（QA 2026-12-15）：结果写回模型历史前有 8000 字符截断，超限会变成
+    // 半截 JSON 预览——助手拿不到数据也不知道怎么续读。这里自己按 READ_RESULT_BUDGET 截：
+    // 永远返回完整 JSON，截断时带 totalRows/shownRows/nextStartRow/nextRange，助手按 nextRange 续读
+    const buildResult = (n: number) => {
+      const kept = keepRows.slice(0, n);
+      const vals = sliceRows(blocks.raws, kept);
+      const disp = sliceRows(blocks.displays, kept);
+      const fs = sliceRows(blocks.formulas, kept);
+      const keptHidden = kept.filter((r) => hiddenAbs.has(r));
+      // display / formulas 按需返回（17/18）：完全相同时不带，省 token
+      const needDisplay = disp.some((row, ri) => row.some((d, ci) => !displayEqualsRaw(vals[ri][ci], d)));
+      const hasFormula = fs.some((row) => row.some((f) => f !== null));
+      const out: any = {
+        values: vals,
+        ...(needDisplay ? { display: disp } : {}),
+        ...(hasFormula ? { formulas: fs } : {}),
+        hiddenRows: keptHidden,
         sheet: sh.getSheetName?.(),
         range: rangeA1,
       };
-    }
-    return {
-      values: blocks.raws,
-      ...(needDisplay ? { display: blocks.displays } : {}),
-      ...(hasFormula ? { formulas: blocks.formulas } : {}),
-      hiddenRows,
-      ...(hiddenRows.length
-        ? { note: [filterCount ? tf("tr.readFilterHidden", { n: filterCount }) : "", manualCount ? tf("tr.readManualHidden", { n: manualCount }) : ""].filter(Boolean).join(" ") }
-        : {}),
-      sheet: sh.getSheetName?.(),
-      range: rangeA1,
+      if (args.visibleOnly === true) out.rowNumbers = kept.map((r) => startRow + r + 1);
+      if (n < keepRows.length) {
+        const nextRow = startRow + keepRows[n]; // 下一个未返回行的绝对 0 基行号
+        out.truncated = true;
+        out.totalRows = keepRows.length;
+        out.shownRows = n;
+        out.nextStartRow = nextRow;
+        out.nextRange = `${colLetter(startCol)}${nextRow + 1}:${colLetter(startCol + cols - 1)}${startRow + rows}`;
+      }
+      return out;
     };
+    const packed = packResultWithinBudget(buildResult, keepRows.length);
+    const out = packed.result as any;
+    // note（原有隐藏行说明 + 新增截断续读指引）：只在实际有内容要说明时才带
+    const noteParts: string[] = [];
+    if (filterCount) noteParts.push(tf("tr.readFilterHidden", { n: filterCount }));
+    if (manualCount) noteParts.push(tf("tr.readManualHidden", { n: manualCount }));
+    if (packed.truncated) noteParts.push(tf("tr.readTruncated", { total: keepRows.length, shown: packed.shown, next: out.nextRange }));
+    if (noteParts.length) out.note = noteParts.join(" ");
+    return out;
   }
   if (name === "list_formulas") {
     const q = String(args.query ?? "").trim().toUpperCase();
