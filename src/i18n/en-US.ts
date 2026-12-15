@@ -1378,6 +1378,14 @@ export const enUS: MessageTree = {
       summary: "Copy the current cell's formatting to another range.",
       title: "Format Painter",
     },
+    pivot: {
+      detail: "The button next to Σ Summary on the toolbar: select a data range, drag fields into the Filter / Column / Row / Value zones with a live preview, and a compact-layout pivot table is created on a new sheet. You can also just tell the AI \"summarise sales by region and quarter\" — it runs the pivot-create task. The saved xlsx opens in Excel / WPS as a real pivot table: drag fields, change the aggregation, and it refreshes when opened; files that already contain pivot tables keep them through edits and saves. To pull a value, use =GETPIVOTDATA(\"Sum of Sales\", A1, \"Region\", \"East\") — the first argument is the value field caption (or the source field name); with a column field, include the column item. Not supported yet: creating pivots in large-file mode (falls back to a summary sheet); pivot charts / slicers / timelines (prompt only); recalculating imported pivots that use grouping, calculated fields or value display modes in the app (they still refresh in Excel / WPS).",
+      example: "\"Summarise sales by region, quarters as columns\" → a new sheet appears with a row-labels × column-labels matrix and grand totals.",
+      keywords: ["pivot", "pivot table", "row labels", "column labels", "GETPIVOTDATA", "透视"],
+      match: ["Pivot Table"],
+      summary: "Select your data and drop fields (Filter / Column / Row / Value) to build a real Excel pivot table — or ask the AI in one sentence.",
+      title: "Pivot Table",
+    },
     recents: {
       detail: "Keeps the last 10 files. After re-authorizing in the browser they open directly; if a handle has expired you'll be asked to pick the file again.",
       keywords: ["history", "file"],
@@ -1550,6 +1558,9 @@ export const enUS: MessageTree = {
     },
     paint: {
       label: "Format Painter",
+    },
+    pivot: {
+      label: "Pivot Table",
     },
     recents: {
       label: "Recents",
