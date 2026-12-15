@@ -131,7 +131,7 @@
 | # | 事实 | 对设计的影响 |
 |---|---|---|
 | F1 | `sheet.command.auto-fill`（参数 `{unitId, subUnitId, sourceRange, targetRange, applyType}`）：`SERIES` / `COPY` / `ONLY_FORMAT` / `NO_FORMAT` 都生效，不传按 `SERIES`；认参数里的表（没渲染过也行），不改活动表 | `applyType` 四个取值 |
-| F2 | `SERIES`：数字等差（10, 20 → 30, 40）、`A1`/`A2` → `A3`、周一 / 周二 → 周三、`第1项` → `第3项`、日期样文字按天加、纯文字照抄、单个数字种子按步长 1、公式按规律外推（引用平移，越界出 `#REF!`） | 目录文案照此描述 |
+| F2 | `SERIES`：数字等差（10, 20 → 30, 40）、`A1`/`A2` → `A3`、周一 / 周二 → 周三、`第1项` → `第3项`、日期样文字按天加、纯文字照抄、单个数字种子照抄单值（5,5,5,5；引擎实际，非按步长 1）、公式按规律外推（引用平移，越界出 `#REF!`） | 目录文案照此描述 |
 | F3 | 目标形状不对时引擎**不报错**：目标 == 源 → false；目标在源里面 → true 但没变化；双向延伸 → true 但乱填；斜向（又下又右）→ **抛 TypeError** | 我们这一层做形状校验 + try / catch |
 | F4 | 目标和源不相邻时，从源一直填到目标末尾 | 形状校验里一并拦掉 |
 | F5 | 目标里原有的内容**直接覆盖**；目标里有合并 → 合并被拆并被覆盖；源里有合并 → 按规律整块复制（K1:K2 → K3:K4、K5:K6） | 合并规则 |
@@ -481,7 +481,7 @@ try {
 | `applyType` | `series`（默认）/ `copy` / `formats` / `values` | → 引擎 `SERIES` / `COPY` / `ONLY_FORMAT` / `NO_FORMAT` |
 | `sheet?` | | 省略 = 活动表 |
 
-`series` 能认的规律（✔，F2）：数字等差、`A1`/`A2` 这类字母 + 数字、星期、`第1项` 这类夹数字的文字、日期样文字按天加、公式按规律外推；认不出规律的纯文字照抄；单个数字种子按步长 1。
+`series` 能认的规律（✔，F2）：数字等差、`A1`/`A2` 这类字母 + 数字、星期、`第1项` 这类夹数字的文字、日期样文字按天加、公式按规律外推；认不出规律的纯文字照抄；单个数字种子照抄单值（引擎实际 5,5,5,5；B0 已钉死，2026-12-15 协调者裁定）。
 
 执行步骤：
 
@@ -1291,19 +1291,28 @@ def _rect(a1):
             "endRow": max(r1, r2), "endColumn": max(c1, c2)}
 
 
+def _cell(v):
+    """一格：dict 直接透传（可带 t=2 / 公式 / 样式 s）；bool → t=1（须在数字前判）、数字 t=2、
+    文字 t=1、= 开头当公式 {"f": v, "v": None}（保留前导 =）；None 跳过。"""
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, bool):
+        return {"v": v, "t": 1}
+    if isinstance(v, (int, float)):
+        return {"v": v, "t": 2}
+    if isinstance(v, str) and v.startswith("="):
+        return {"f": v, "v": None}
+    return {"v": v, "t": 1}
+
+
 def _cell_data(cells):
-    """二维数组 → cellData：数字 t=2、文字 t=1、= 开头当公式 {"f": …}、None 跳过、从 A1 排。"""
+    """二维数组 → cellData：Univer 快照的嵌套结构 { "行": { "列": cell } }；None 跳过、从 A1 排。"""
     out = {}
     for r, row in enumerate(cells or ()):
-        for c, v in enumerate(row):
+        for c, v in enumerate(row or ()):
             if v is None:
                 continue
-            if isinstance(v, (int, float)):
-                out["%d_%d" % (r, c)] = {"v": v, "t": 2}
-            elif isinstance(v, str) and v.startswith("="):
-                out["%d_%d" % (r, c)] = {"f": v[1:]}
-            else:
-                out["%d_%d" % (r, c)] = {"v": v, "t": 1}
+            out.setdefault(str(r), {})[str(c)] = _cell(v)
     return out
 
 
@@ -1351,7 +1360,7 @@ def _sheet(sid, name, rows, cols, cells, merges):
 | 14 | `test_commands_right_after_formula_write_keep_the_formulas` | N8 | 公式刚写完立刻执行命令（邻移 / 清除等），公式不被吞掉、仍在原格或按规则跟着走 |
 | 15 | `test_clear_commands_by_sheet_id` | C1–C4 | 三条 `clear-selection-*`（参数 `{unitId, subUnitId, ranges}`）认参数里的表、从没渲染过的表也能清、活动表不变；`-all` 清内容+样式+合并；`-format` 拆掉和范围有交集的合并（包括只沾到边的）；`-content` 保留合并但跳过筛选隐藏行（手动隐藏行照清）；整列 5200 行约 8 ms、20000 格约 21 ms |
 | 16 | `test_clear_by_sheet_id_makes_cross_sheet_formulas_recalculate` | C5 | 用表 id 清除后，别的表里引用它的公式重新算出新值 |
-| 17 | `test_autofill_apply_types` | F1、F2、F8 | `SERIES` / `COPY` / `ONLY_FORMAT` / `NO_FORMAT` 都生效，不传按 `SERIES`；认参数里的表、不改活动表；`SERIES` 认数字等差、`A1`/`A2` → `A3`、星期、`第1项`、日期样文字、公式外推，纯文字照抄、单个数字种子步长 1；`filledCells` 只算 source 以外的格子 |
+| 17 | `test_autofill_apply_types` | F1、F2、F8 | `SERIES` / `COPY` / `ONLY_FORMAT` / `NO_FORMAT` 都生效，不传按 `SERIES`；认参数里的表、不改活动表；`SERIES` 认数字等差、`A1`/`A2` → `A3`、星期、`第1项`、日期样文字、公式外推，纯文字照抄、单个数字种子照抄单值（5,5,5,5）；`filledCells` 只算 source 以外的格子 |
 | 18 | `test_autofill_shape_and_merges` | F3、F4、F5 | 目标形状不对：目标 == 源 → false；目标在源里面 → true 但无变化；双向延伸 → true 但乱填；斜向 → 抛 TypeError；目标和源不相邻 → 从源一直填到目标末尾；目标内容直接覆盖、目标合并被拆、源里的合并按规律整块复制（K1:K2 → K3:K4、K5:K6） |
 | 19 | `test_autofill_hidden_rows_and_undo` | F6、F7 | 被筛选隐藏的行跳过（不填）、手动隐藏的行照填；一步撤销；2 行填到 5000 行约 30 ms |
 | 20 | `test_noop_commands_still_enter_the_undo_stack` | G9 | 引擎命令级的 no-op（比如空区域的邻移）仍进撤销栈；所以任务层在算到 `changed: false` 时不发命令（§2.1.5） |

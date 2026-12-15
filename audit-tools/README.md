@@ -64,7 +64,7 @@ PROBE_WS_TIMEOUT=90 .venv/bin/python3 audit-tools/probes/probe_big_table_tasks.p
 
 ## pytest 回归
 
-批量区域操作（clear-range / copy-range / move-region / shift-range / autofill-range）的引擎事实与任务层用例固化在 `probes/test_batch_ops.py`，对着 dev server + headless Chrome 跑：
+批量区域操作（clear-range / copy-range / move-region / shift-range / autofill-range）的引擎事实与任务层用例固化在 `probes/test_batch_ops.py`（共 89 条：B0 剪贴板 spike + 引擎事实 33 条，B1–B5 任务层 56 条），对着 dev server + headless Chrome 跑：
 
 ```bash
 .venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q
