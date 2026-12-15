@@ -158,3 +158,27 @@ pnpm exec tsx scripts/make-pivot-a-check.ts
 ## 10. 补记：夹具默认样式修正（主人目验后）
 
 主人目验反馈透视表保真正常，但打开看到灰色行/列条纹背景。来源是夹具生成器 `scripts/make-pivot-fixtures.ts:157` 的 `pivotTableStyleInfo` 沿用了 excelize 蓝图的 `showRowStripes="1" showColStripes="1"`；已改为与 Excel 真实新建样本（`tests/fixtures/pivot/reference/ExcelPivotTableSample-apache-poi.xlsx`）一致的 `name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"`（关闭条纹）。随后按生成器重新生成 `public/test-assets/pivot/` 全部夹具（F1/F2/F3/F4/F1s/F2s/F3s 与 `current/*`）及 A 目验包 5 份（`public/test-assets/pivot/a/`），产物内 17 个 pivotTable 部件均确认条纹为 0；数值期望不变（F1 汇总 华北 227427 / 总计 622739，A-T3 刷新后 华北 229952 / 总计 625264，A-T8 总计 742739）。修正提交紧随 `9813dc2`，复跑 `tsc` 干净、`test-pivot` 61/0、`test-pivot-package` 57/0、`test-regressions` 121/0、`test-confirm-undo` 61/0、`test-convert` 通过。
+
+## 11. 补记：值字段 dataField 显式命名（主人目验第二轮）
+
+主人目验反馈 WPS 打开后值字段不显示名称（表头值列空白、右侧「值」区域芯片空白）。根因：夹具 `pivotTable*.xml` 的 `dataField` 没有 `name` 属性，WPS 刷新/重建布局时读不到名字就清空表头与值区芯片。修正：
+
+- `scripts/make-pivot-fixtures.ts`：`PivotXmlSpec.dataFields` 每项新增必填 `name: string`；新增导出 `dataFieldName(subtotal, field)`，按规划 §3.2 映射 sum→`求和项:字段名`、count→`计数项:字段名`、average→`平均值项:字段名`、max→`最大值项:字段名`、min→`最小值项:字段名`；渲染为 `<dataField name="${esc(d.name)}" fld="…" subtotal="…" …/>`（属性值走现有 `esc` 转义，位置在 `fld` 前）。
+- `scripts/test-pivot.ts`、`scripts/make-pivot-a-check.ts` 的夹具构造同步用 `dataFieldName` 填写（值字段为 `销售额`）。
+- 重跑 `make-pivot-fixtures.ts` 与 `make-pivot-a-check.ts`，重新生成 `public/test-assets/pivot/` 下 F1/F1s/F2/F2s/F3/F3s/F4 与 `current/{F1,F3,F4}-current.xlsx`，以及 `public/test-assets/pivot/a/` 5 份；`pivotTableStyleInfo` 保持 `showRowStripes="0" showColStripes="0" showLastColumn="1"`。
+
+解包核对（17 个 pivotTable 部件、20 个 dataField，全部非空且 `styleInfo` 条纹为 0；有静态表头的文件里名字与 sheet 缓存表头逐字一致）：
+
+| 文件 | pivotTable 部件的 dataField name 实测值 | sheet 缓存表头 |
+|---|---|---|
+| `F1.xlsx` / `F1s.xlsx` | pivotTable1：`求和项:销售额`（sum） | F1：`求和项:销售额`；F1s 为哨兵版无表头（`999999`） |
+| `F2.xlsx` / `F2s.xlsx` | pivotTable1：`求和项:销售额`（sum） | F2：`求和项:销售额`；F2s 为哨兵版无表头 |
+| `F3.xlsx` / `F3s.xlsx` | pivotTable1：`求和项:销售额`（sum）、`计数项:销售额`（count） | `求和项:销售额`、`计数项:销售额` |
+| `F4.xlsx` | pivotTable1：`求和项:销售额`（sum）；pivotTable2：`求和项:销售额`（sum） | `求和项:销售额` |
+| `current/F1-current.xlsx` | pivotTable1：`求和项:销售额`（sum） | `求和项:销售额` |
+| `current/F3-current.xlsx` | pivotTable1：`求和项:销售额`（sum）、`计数项:销售额`（count） | `求和项:销售额`、`计数项:销售额` |
+| `current/F4-current.xlsx` | pivotTable1：`求和项:销售额`（sum）；pivotTable2：`求和项:销售额`（sum） | `求和项:销售额` |
+| `a/A-T3-edited.xlsx`、`A-T5-src-renamed.xlsx`、`A-T6-host-renamed.xlsx`、`A-T10-relocated.xlsx` | pivotTable1：`求和项:销售额`（sum） | `求和项:销售额` |
+| `a/A-T8-drop-host.xlsx` | pivotTable2：`求和项:销售额`（sum） | 无静态表头（按 test-pivot T8 构造，原样保留） |
+
+数值期望不变（F1 汇总 华北 227427 / 总计 622739；A-T3 刷新后 华北 229952 / 总计 625264；A-T8 总计 742739）。复跑：`tsc` 干净；`test-pivot` 61/0、`test-pivot-package` 57/0、`test-confirm-undo` 61/0、`test-regressions` 121/0、`test-convert` 通过；e2e `330 ok / 11 FAIL`（与修正前基线同清单的既有尾段抖动，透视 15.7c 与 15.7c2 8 项全过，另存下载 43685 字节）。修正提交紧随 `192f82d`。

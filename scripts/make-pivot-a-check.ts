@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 import { checkPivotPackage } from "../src/pivot/packageCheck";
 import {
-  buildFixture, buildOrderRows, cacheDefinitionXml, pivotTableXml, singlePlans,
+  buildFixture, buildOrderRows, cacheDefinitionXml, dataFieldName, pivotTableXml, singlePlans,
   FIELD_NAMES, DATA_SHEET, type PivotPlan,
 } from "./make-pivot-fixtures";
 
@@ -31,7 +31,7 @@ async function makeF4() {
   const rows2 = rows.map((r) => ({ ...r, amount: r.amount + 1000 }));
   const mk = (hostName: string, cacheId: number, name: string, srcSheet: string): PivotPlan => ({
     hostSheetName: hostName,
-    ptXml: pivotTableXml({ name, cacheId, ref: "A3:B6", fields: FIELD_NAMES, rowFields: [0], dataFields: [{ fld: 3, subtotal: "sum" }] }),
+    ptXml: pivotTableXml({ name, cacheId, ref: "A3:B6", fields: FIELD_NAMES, rowFields: [0], dataFields: [{ name: dataFieldName("sum", FIELD_NAMES[3]), fld: 3, subtotal: "sum" }] }),
     cdXml: cacheDefinitionXml(FIELD_NAMES, "A1:D121", srcSheet),
     staticCells: [],
     dim: "A1:B1",

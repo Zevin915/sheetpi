@@ -16,6 +16,7 @@ import {
   buildFixture,
   buildOrderRows,
   cacheDefinitionXml,
+  dataFieldName,
   pivotTableXml,
   singlePlans,
   FIELD_NAMES,
@@ -52,7 +53,7 @@ async function makeF4(): Promise<ArrayBuffer> {
   const mk = (hostName: string, cacheId: number, name: string, srcSheet: string, rows_: typeof rows): PivotPlan => {
     const render = { ref: "A3:B6" };
     const spec = {
-      name, cacheId, ref: render.ref, fields: FIELD_NAMES, rowFields: [0], dataFields: [{ fld: 3, subtotal: "sum" as const }],
+      name, cacheId, ref: render.ref, fields: FIELD_NAMES, rowFields: [0], dataFields: [{ name: dataFieldName("sum", FIELD_NAMES[3]), fld: 3, subtotal: "sum" as const }],
     };
     return {
       hostSheetName: hostName,
