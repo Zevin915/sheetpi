@@ -859,6 +859,170 @@ async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown
   return { sheet: sheetName, source: s.display, range: finalDisplay, by, movedCells, undoable: true };
 }
 
+// --------------------------------------------------------------------------
+// shift-range
+// --------------------------------------------------------------------------
+
+function resolveShiftArea(api: any, sheetParam: any, rawArg: any): Area {
+  if (rawArg === undefined || rawArg === null || String(rawArg).trim() === "") {
+    throw new Error(tf("bo.needArg", { name: "range" }));
+  }
+  const raw = String(rawArg);
+  const parts = splitSheetA1(raw);
+  if (!parts) throw new Error(tf("bo.badRange", { r: raw }));
+  const sheet = sheetOf(api, sheetParam);
+  const sheetName = String(sheet?.getSheetName?.() ?? "");
+  if (parts.sheet !== undefined && normalizeSheetName(parts.sheet) !== normalizeSheetName(sheetName)) {
+    throw new Error(tf("bo.sheetPrefix", { r: raw, a: parts.sheet, b: String(sheetParam ?? sheetName) }));
+  }
+  const a1 = parts.a1.replace(/\$/g, "").replace(/\s+/g, "").trim();
+  if (/^[A-Za-z]+:[A-Za-z]+$/.test(a1) || /^\d+:\d+$/.test(a1)) {
+    throw new Error(tf("bo.useRowsCols", {}));
+  }
+  const rect = rectOf(a1);
+  if (!rect) throw new Error(tf("bo.badRange", { r: raw }));
+  const rangeA1 = a1Of(rect);
+  const n = cellsOf(rect);
+  if (n > MAX_CELLS) throw new Error(tf("bo.tooLarge", { r: rangeA1, n, max: MAX_CELLS }));
+  const rows = Number(sheet?.getMaxRows?.() ?? 0);
+  const cols = Number(sheet?.getMaxColumns?.() ?? 0);
+  if (rows <= 0 || cols <= 0 || rect.r2 >= rows || rect.c2 >= cols) {
+    throw new Error(tf("bo.outOfBounds", { r: rangeA1, rows, cols }));
+  }
+  return { sheet, sheetName, rect, rangeA1, raw };
+}
+
+/** 邻移只认活动表：先激活目标表（即使已是活动表也 activate，注册快照 mergeData），执行完立刻切回。 */
+async function withActiveSheet(wb: any, target: any, fn: () => Promise<any>): Promise<any> {
+  const prev = wb?.getActiveSheet?.();
+  try {
+    target?.activate?.();
+    return await fn();
+  } finally {
+    try {
+      if (prev) {
+        const cur = wb?.getActiveSheet?.();
+        if (!cur || String(cur.getSheetId?.()) !== String(prev.getSheetId?.())) prev.activate?.();
+      }
+    } catch { /* 切回失败不影响结果 */ }
+  }
+}
+
+async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
+  const api = env.api;
+  const area = resolveShiftArea(api, args?.sheet, args?.range);
+  const { sheet, sheetName, rect, rangeA1 } = area;
+
+  const opRaw = args?.op;
+  if (opRaw === undefined || opRaw === null || String(opRaw).trim() === "") {
+    throw new Error(tf("bo.needArg", { name: "op" }));
+  }
+  const op = String(opRaw);
+  if (op !== "insert" && op !== "delete") throw new Error(tf("bo.badOp", {}));
+  const allowed = op === "insert" ? ["down", "right"] as const : ["up", "left"] as const;
+  const dirRaw = args?.direction;
+  const direction = (dirRaw === undefined || dirRaw === null || String(dirRaw).trim() === ""
+    ? (op === "insert" ? "down" : "up")
+    : String(dirRaw)) as "down" | "right" | "up" | "left";
+  if (!(allowed as readonly string[]).includes(direction)) {
+    throw new Error(tf("bo.badDirection", { op, allowed: allowed.join(listSep()) }));
+  }
+
+  const merges = mergeRects(sheet);
+  const intersects = (m: Rect, r: Rect) => !(m.r2 < r.r1 || m.r1 > r.r2 || m.c2 < r.c1 || m.c1 > r.c2);
+  const used = usedRect(sheet) ?? { r1: rect.r1, c1: rect.c1, r2: rect.r2, c2: rect.c2 };
+
+  let mergesMoved = 0;
+  if (op === "delete") {
+    const hits = merges.filter((m) => intersects(m, rect));
+    if (hits.length) {
+      throw new Error(tf("bo.mergeInDelete", { r: rangeA1, cells: joinCellTexts(hits.map(a1Of), 20) }));
+    }
+  } else {
+    const zone: Rect = direction === "down"
+      ? { r1: rect.r1, c1: rect.c1, r2: Math.max(rect.r2, used.r2), c2: rect.c2 }
+      : { r1: rect.r1, c1: rect.c1, r2: rect.r2, c2: Math.max(rect.c2, used.c2) };
+    const zCls = classifyMerges(merges, zone);
+    if (zCls.straddle.length) {
+      throw new Error(tf("bo.mergeStraddle", { r: rangeA1, cells: joinCellTexts(zCls.straddle.map(a1Of), 20) }));
+    }
+    mergesMoved = zCls.inside.length;
+  }
+
+  const { band, dropped } = shiftBand(rect, used, op, direction);
+  const bandScan = scanCells(sheet, band);
+  let discardedCells: string[] = [];
+  let discardedTotal = 0;
+  let shiftedCells = 0;
+  if (op === "delete") {
+    const droppedScan = scanCells(sheet, dropped ?? rect);
+    discardedCells = droppedScan.contentCells;
+    discardedTotal = droppedScan.content;
+    const droppedInsideBand = intersectRect(band, dropped ?? rect);
+    const droppedInBand = droppedInsideBand ? scanCells(sheet, droppedInsideBand).content : 0;
+    shiftedCells = Math.max(0, bandScan.content - droppedInBand);
+    if (discardedTotal === 0 && shiftedCells === 0) {
+      return {
+        sheet: sheetName, range: rangeA1, op, direction,
+        changed: false, note: tf("bo.nothingToShiftNote", {}),
+      };
+    }
+  } else {
+    shiftedCells = bandScan.content;
+  }
+
+  const wb = api.getActiveWorkbook();
+  const unitId = String(wb.getId());
+  const subUnitId = String(sheet.getSheetId());
+  const beforeRows = Number(sheet.getMaxRows?.() ?? 0);
+  const beforeCols = Number(sheet.getMaxColumns?.() ?? 0);
+  const cmd = op === "insert"
+    ? (direction === "down" ? "sheet.command.insert-range-move-down" : "sheet.command.insert-range-move-right")
+    : (direction === "up" ? "sheet.command.delete-range-move-up" : "sheet.command.delete-range-move-left");
+  let res: any;
+  try {
+    res = await withActiveSheet(wb, sheet, () => api.executeCommand(cmd, {
+      unitId, subUnitId, range: toIrange(rect),
+    }));
+  } catch (e: any) {
+    throw new Error(tf("bo.engineThrew", { msg: String(e?.message ?? e) }));
+  }
+  if (res === false) throw new Error(tf("bo.engineRefused", {}));
+
+  const afterRows = Number(sheet.getMaxRows?.() ?? 0);
+  const afterCols = Number(sheet.getMaxColumns?.() ?? 0);
+  const rowsAdded = Math.max(0, afterRows - beforeRows);
+  const colsAdded = Math.max(0, afterCols - beforeCols);
+
+  if (op === "insert") {
+    return {
+      sheet: sheetName,
+      range: rangeA1,
+      op,
+      direction,
+      shiftedCells,
+      ...(rowsAdded > 0 ? { rowsAdded } : {}),
+      ...(colsAdded > 0 ? { colsAdded } : {}),
+      ...(mergesMoved > 0 ? { mergesMoved } : {}),
+      undoable: true,
+    };
+  }
+  let refErrors = 0;
+  const afterUsed = usedRect(sheet);
+  if (afterUsed) refErrors = countRefErrors(sheet, afterUsed);
+  return {
+    sheet: sheetName,
+    range: rangeA1,
+    op,
+    direction,
+    discardedTotal,
+    discarded: cellList(discardedCells, 20).shown,
+    shiftedCells,
+    ...(refErrors > 0 ? { refErrors } : {}),
+    undoable: true,
+  };
+}
+
 export async function runBatchOp(
   action: string,
   args: any,
@@ -867,6 +1031,7 @@ export async function runBatchOp(
   if (action === "clear") return runClear(args, env);
   if (action === "copy") return runCopy(args, env);
   if (action === "move") return runMove(args, env);
+  if (action === "shift") return runShift(args, env);
   throw new Error(tf("tr.unsupportedRangeOp", { action: String(action) }));
 }
 
@@ -893,6 +1058,30 @@ export function batchOpConfirmNote(task: string, params: any, api?: any): string
       );
       if (!collision.length) return undefined;
       return tf("sb.moveOverwriteNote", { n: collision.length, cells: joinCellTexts(collision, 5) });
+    } catch {
+      return undefined;
+    }
+  }
+  if (task === "shift-range") {
+    const op = String(p.op ?? "");
+    if (op !== "delete") return undefined;
+    const dirRaw = p.direction;
+    const direction = dirRaw === undefined || dirRaw === null || String(dirRaw).trim() === "" ? "up" : String(dirRaw);
+    if (direction !== "up" && direction !== "left") return undefined;
+    try {
+      const area = resolveShiftArea(api, p.sheet, p.range);
+      const hits = mergeRects(area.sheet).filter((m) =>
+        !(m.r2 < area.rect.r1 || m.r1 > area.rect.r2 || m.c2 < area.rect.c1 || m.c1 > area.rect.c2));
+      if (hits.length) return undefined;
+      const used = usedRect(area.sheet) ?? { r1: area.rect.r1, c1: area.rect.c1, r2: area.rect.r2, c2: area.rect.c2 };
+      const { band, dropped } = shiftBand(area.rect, used, "delete", direction as "up" | "left");
+      const droppedScan = scanCells(area.sheet, dropped ?? area.rect);
+      if (droppedScan.content === 0) return undefined;
+      const overlap = intersectRect(band, dropped ?? area.rect);
+      const droppedInBand = overlap ? scanCells(area.sheet, overlap).content : 0;
+      const shifted = Math.max(0, scanCells(area.sheet, band).content - droppedInBand);
+      if (droppedScan.content + shifted === 0) return undefined;
+      return tf("sb.shiftDiscardNote", { n: droppedScan.content, cells: joinCellTexts(droppedScan.contentCells, 5) });
     } catch {
       return undefined;
     }

@@ -169,6 +169,16 @@ function testRegistration() {
   assert(BATCH_OP_IDS.has("move-region"), "登记：BATCH_OP_IDS 含 move-region");
   assert(zhCat.includes("move-region（移动区域·write；by=cells 且 overwrite=true 时 danger）"), "登记：中文目录 move-region 风险标注");
   assert(enCat.includes("move-region (Move region · write; danger when by=cells with overwrite=true)"), "登记：英文目录 move-region 风险标注");
+
+  const shiftZh = TASKS.filter((t) => t.id === "shift-range");
+  assert(shiftZh.length === 1 && !!TASKS_EN["shift-range"], "登记：TASKS / TASKS_EN 里 shift-range 各恰好 1 条");
+  assert(shiftZh[0]?.risk === "write" && taskRisk("shift-range") === "write", "登记：shift-range 默认 risk = write");
+  assert(taskRisk("shift-range", { op: "insert" }) === "write", "登记：shift-range op=insert = write");
+  assert(taskRisk("shift-range", { op: "delete" }) === "danger", "登记：shift-range op=delete = danger");
+  assert(taskUndoable("shift-range") === true, "登记：taskUndoable(shift-range) = true");
+  assert(BATCH_OP_IDS.has("shift-range"), "登记：BATCH_OP_IDS 含 shift-range");
+  assert(zhCat.includes("shift-range（插入/删除单元格·write；op=delete 时 danger）"), "登记：中文目录 shift-range 风险标注");
+  assert(enCat.includes("shift-range (Insert / delete cells · write; danger when op=delete)"), "登记：英文目录 shift-range 风险标注");
 }
 
 function flatKeys(obj: any, prefix = ""): string[] {
@@ -212,6 +222,7 @@ function testWiring() {
   assert(taskRunner.includes('case "clear-range": return runAgentTool("range_batch_op", { action: "clear", ...p });'), "接线：taskRunner 有 clear-range case");
   assert(taskRunner.includes('case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });'), "接线：taskRunner 有 copy-range case");
   assert(taskRunner.includes('case "move-region": return runAgentTool("range_batch_op", { action: "move", ...p });'), "接线：taskRunner 有 move-region case");
+  assert(taskRunner.includes('case "shift-range": return runAgentTool("range_batch_op", { action: "shift", ...p });'), "接线：taskRunner 有 shift-range case");
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes('taskConfirmNote(String(args?.task ?? ""), args?.params)'), "接线：AgentSidebar 确认卡附注走 taskConfirmNote");
   assert(sidebar.includes("function taskConfirmNote(task: string, params: any)"), "接线：AgentSidebar 定义了 taskConfirmNote");

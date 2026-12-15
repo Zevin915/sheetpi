@@ -3124,7 +3124,7 @@ try:
     check(undo_grid == [['"item"', '"amount"', '"amount_wan"'], ['"甲"', '12345', '1.2345'], ['"乙"', '250000', '25'], ['"丙"', '8000', '0.8']],
           f"主人场景：撤销一步后 amount 列回来、列顺序和数据还原: {undo_grid}")
 
-    # 15.7d42 move-region 整列移动（B3；邻移部分在 B4 追加）
+    # 15.7d42 不弹卡的 write（整列移动、插入单元格）和弹卡的 danger（删除单元格）
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;
       const wb = S.api.getActiveWorkbook();
@@ -3132,6 +3132,11 @@ try:
       t.getRange(0, 0, 4, 3).setValues([['item', 'amount', 'note'], ['甲', 12345, 'n1'], ['乙', 250000, 'n2'], ['丙', 8000, 'n3']]);
       wb.setActiveSheet(t);
       await new Promise(r => setTimeout(r, 300));
+      const tasks = [
+        { task: 'move-region', params: { sheet: '移动验收', source: 'C:C', target: 'A:A', by: 'cols' } },
+        { task: 'shift-range', params: { sheet: '移动验收', range: 'B2:B3', op: 'insert' } },
+        { task: 'shift-range', params: { sheet: '移动验收', range: 'C2:C3', op: 'delete' } },
+      ];
       const rounds = [];
       S.agentMock = async (opts) => {
         const msgs = opts.messages || [];
@@ -3139,13 +3144,14 @@ try:
         for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
         const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
         rounds.push(tools.map(m => String(m.content || '')));
-        if (tools.length === 0) {
+        const n = tools.length;
+        if (n < tasks.length) {
+          const call = tasks[n];
           return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
-            id: 'call_1', type: 'function',
-            function: { name: 'task', arguments: JSON.stringify({ task: 'move-region', params: { sheet: '移动验收', source: 'C:C', target: 'A:A', by: 'cols' } }) }
+            id: 'call_' + (n + 1), type: 'function', function: { name: 'task', arguments: JSON.stringify(call) }
           }] } }] };
         }
-        return { choices: [{ message: { role: 'assistant', content: '列已移动。' } }] };
+        return { choices: [{ message: { role: 'assistant', content: '已移动列并完成插入删除。' } }] };
       };
       if (!document.querySelector('.agent-sidebar')) {
         document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
@@ -3155,33 +3161,60 @@ try:
       for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
       const ta = document.querySelector('.agent-inputbox textarea');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(ta, '把 C 列移到 A 列前面'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      setter.call(ta, '先移列，再在 B2:B3 插入，再删除 C2:C3'); ta.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise(r => setTimeout(r, 120));
       document.querySelector('.agent-composer .agent-btn.primary')?.click();
-      let confirmSeen = false;
-      for (let i = 0; i < 200 && rounds.length < 2; i++) {
-        if (document.querySelector('.agent-confirm')) confirmSeen = true;
+      let confirmCount = 0, confirmNote = '', confirmText = '', confirmClicked = false;
+      for (let i = 0; i < 300 && rounds.length < tasks.length + 1; i++) {
+        const card = document.querySelector('.agent-confirm');
+        if (card && !confirmClicked) {
+          confirmCount++;
+          confirmNote = card.querySelector('.agent-confirm-note')?.textContent || '';
+          confirmText = card.textContent || '';
+          confirmClicked = true;
+          card.querySelector('.agent-btn.primary')?.click();
+        } else if (!card) {
+          confirmClicked = false;
+        }
         await new Promise(r => setTimeout(r, 100));
       }
-      await new Promise(r => setTimeout(r, 400));
+      await new Promise(r => setTimeout(r, 500));
       const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
-      const grid = t.getRange(0, 0, 4, 3).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+      const grid = t.getRange(0, 0, 6, 3).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+      const finalText = (() => { const a = [...document.querySelectorAll('.agent-msg.assistant .md')]; return a.length ? String(a[a.length - 1].textContent || '') : ''; })();
       delete S.agentMock;
       document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
       await new Promise(r => setTimeout(r, 200));
       try { wb.deleteSheet(t); } catch (e) {}
-      return { finalTools, grid, confirmSeen, modeText: mb ? mb.textContent : '', cleared: !S.agentMock };
+      return { finalTools, grid, confirmCount, confirmNote, confirmText, finalText, modeText: mb ? mb.textContent : '', cleared: !S.agentMock };
     })()""")
     try:
         d42_tools = [json.loads(x) for x in (r.get("finalTools") or [])]
     except Exception:
         d42_tools = []
-    t0_42 = {k: v for k, v in (d42_tools[0] if d42_tools else {}).items() if k != "_hint"}
-    check(d42_tools and "error" not in d42_tools[0] and t0_42 == {"sheet": "移动验收", "source": "C:C", "range": "A:A", "by": "cols", "movedCells": 4, "undoable": True},
-          f"move-region 整列移动回执: {d42_tools[:1]}")
-    check(r.get("confirmSeen") is False, f"move-region 整列移动不弹卡: {r.get('confirmSeen')}")
-    check(r.get("grid") == [['"note"', '"item"', '"amount"'], ['"n1"', '"甲"', '12345'], ['"n2"', '"乙"', '250000'], ['"n3"', '"丙"', '8000']],
-          f"move-region 整列移动结果（列顺序 C 到 A 前）: {r.get('grid')}")
+    check(r.get("modeText") == "自主", f"d42：权限档为自主: {r.get('modeText')}")
+    check(len(d42_tools) == 3 and all("error" not in x for x in d42_tools), f"d42：三步工具调用依次执行且无 error: {d42_tools}")
+    t1_42 = {k: v for k, v in (d42_tools[0] if len(d42_tools) > 0 else {}).items() if k != "_hint"}
+    check(t1_42 == {"sheet": "移动验收", "source": "C:C", "range": "A:A", "by": "cols", "movedCells": 4, "undoable": True},
+          f"d42：第1步 move-region 整列移动回执: {d42_tools[:1]}")
+    t2_42 = {k: v for k, v in (d42_tools[1] if len(d42_tools) > 1 else {}).items() if k != "_hint"}
+    check(t2_42 == {"sheet": "移动验收", "range": "B2:B3", "op": "insert", "direction": "down", "shiftedCells": 1, "rowsAdded": 2, "undoable": True},
+          f"d42：第2步 shift-range insert 回执: {d42_tools[1:2]}")
+    t3_42 = {k: v for k, v in (d42_tools[2] if len(d42_tools) > 2 else {}).items() if k != "_hint"}
+    check(t3_42 == {"sheet": "移动验收", "range": "C2:C3", "op": "delete", "direction": "up", "discardedTotal": 2, "discarded": ["C2=12345", "C3=250000"], "shiftedCells": 1, "undoable": True},
+          f"d42：第3步 shift-range delete 回执: {d42_tools[2:3]}")
+    check(r.get("confirmCount") == 1 and "2 个有内容的单元格会丢掉" in str(r.get("confirmText") or "")
+          and "C2=12345、C3=250000" in str(r.get("confirmText") or "") and "执行后可撤销" in str(r.get("confirmText") or ""),
+          f"d42：只有删除单元格弹确认卡: count={r.get('confirmCount')} note={r.get('confirmNote')}")
+    check(r.get("confirmNote") == "被挤出去的 2 个有内容的单元格会丢掉：C2=12345、C3=250000（可撤销）", f"d42：删除确认卡附注: {r.get('confirmNote')}")
+    check(r.get("grid") == [
+        ['"note"', '"item"', '"amount"'],
+        ['"n1"', "∅", '8000'],
+        ['"n2"', "∅", "∅"],
+        ['"n3"', '"甲"', "∅"],
+        ["∅", '"乙"', "∅"],
+        ["∅", '"丙"', "∅"],
+    ], f"d42：三步后的结果: {r.get('grid')}")
 
     # 15.7d44 move 的碰撞拒绝和覆盖预览
     r = evalexpr("""(async () => {

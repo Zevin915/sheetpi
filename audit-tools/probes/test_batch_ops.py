@@ -2871,3 +2871,279 @@ class TestMoveRegion:
         assert out["after"]["active"] == "明细"
         assert out["after"]["st"] == {"undos": out["st0"]["undos"] + 1, "redos": 0}
         assert out["undo"]["grid"] == out["before"]["grid"]
+
+
+# ===========================================================================
+# TestShiftRange（13 条：8 形状×op + 长表 / 删除回执与引用 / 合并 / 整列与跨表 / 空口袋）
+# ===========================================================================
+
+SHIFT_GRID = [
+    ["h1", "h2", "h3", "h4", "h5"],
+    ["a1", "b1", "c1", "d1", "e1"],
+    ["a2", "b2", "c2", "d2", "e2"],
+    ["a3", "b3", "c3", "d3", "e3"],
+    ["a4", "b4", "c4", "d4", "e4"],
+]
+
+
+def _col_letter(n):
+    s = ""
+    n += 1
+    while n > 0:
+        s = chr(65 + (n - 1) % 26) + s
+        n = (n - 1) // 26
+    return s
+
+
+def _shift_expected_grid(before, shape, op, direction):
+    r = _rect(shape)
+    r1, c1, r2, c2 = r["startRow"], r["startColumn"], r["endRow"], r["endColumn"]
+    h = r2 - r1 + 1
+    w = c2 - c1 + 1
+    rows, cols = len(before), len(before[0])
+    out = [row[:] for row in before]
+    if op == "insert" and direction == "down":
+        for c in range(c1, c2 + 1):
+            old = [before[i][c] for i in range(rows)]
+            for i in range(r1, rows):
+                out[i][c] = "∅" if i < r1 + h else old[i - h]
+    elif op == "insert" and direction == "right":
+        for i in range(r1, r2 + 1):
+            old = before[i]
+            for c in range(c1, cols):
+                out[i][c] = "∅" if c < c1 + w else old[c - w]
+    elif op == "delete" and direction == "up":
+        for c in range(c1, c2 + 1):
+            old = [before[i][c] for i in range(rows)]
+            for i in range(r1, rows):
+                out[i][c] = old[i + h] if i + h < rows else "∅"
+    elif op == "delete" and direction == "left":
+        for i in range(r1, r2 + 1):
+            old = before[i]
+            for c in range(c1, cols):
+                out[i][c] = old[c + w] if c + w < cols else "∅"
+    return out
+
+
+class TestShiftRange:
+    @pytest.mark.parametrize("op", ["insert", "delete"])
+    @pytest.mark.parametrize("shape", ["B3", "B2:B3", "B2:C2", "B2:C3"])
+    def test_shapes(self, page, shape, op):
+        body = r'''
+        const before = { grid: fml(sh,0,0,7,8), rows: sh.getMaxRows(), cols: sh.getMaxColumns(), active: activeName() };
+        const res = await run("shift-range", { sheet: "明细", range: P.shape, op: P.op });
+        await sleep(200);
+        const after = {
+          grid: fml(sh,0,0,7,8), rows: sh.getMaxRows(), cols: sh.getMaxColumns(),
+          active: activeName(), st: S.undoProbe().status,
+        };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,7,8), rows: sh.getMaxRows(), cols: sh.getMaxColumns() };
+        return { before, res, after, undo };
+        '''
+        out = page(body, rows=30, cols=8, cells=SHIFT_GRID, params={"shape": shape, "op": op})
+        direction = "down" if op == "insert" else "up"
+        rect = _rect(shape)
+        r1, c1, r2, c2 = rect["startRow"], rect["startColumn"], rect["endRow"], rect["endColumn"]
+        h = r2 - r1 + 1
+        used_r2, used_c2 = 4, 4
+        if op == "insert":
+            # 带 = range 末行+1 .. 已用末行（同列）
+            shifted = sum(1 for i in range(r2 + 1, used_r2 + 1) for j in range(c1, c2 + 1) if SHIFT_GRID[i][j] not in (None, ""))
+            expected_res = {"ok": {
+                "sheet": "明细", "range": shape, "op": "insert", "direction": direction,
+                "shiftedCells": shifted, "rowsAdded": h, "undoable": True,
+            }}
+            expected_rows_after = 30 + h
+        else:
+            discarded = [f"{_col_letter(j)}{i+1}={SHIFT_GRID[i][j]}"
+                         for i in range(r1, r2 + 1) for j in range(c1, c2 + 1)
+                         if SHIFT_GRID[i][j] not in (None, "")]
+            shifted = sum(1 for i in range(r2 + 1, used_r2 + 1) for j in range(c1, c2 + 1) if SHIFT_GRID[i][j] not in (None, ""))
+            expected_res = {"ok": {
+                "sheet": "明细", "range": shape, "op": "delete", "direction": direction,
+                "discardedTotal": len(discarded), "discarded": discarded,
+                "shiftedCells": shifted, "undoable": True,
+            }}
+            expected_rows_after = 30
+        assert out["res"] == expected_res
+        assert out["after"]["grid"] == _shift_expected_grid(out["before"]["grid"], shape, op, direction)
+        assert out["after"]["rows"] == expected_rows_after
+        assert out["after"]["cols"] == 8
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["st"] == {"undos": 1, "redos": 0}
+        assert out["undo"]["grid"] == out["before"]["grid"]
+        assert out["undo"]["rows"] == 30
+        assert out["undo"]["cols"] == 8
+
+    def test_insert_grows_the_sheet_when_needed(self, page):
+        body = r'''
+        const before = { rows: sh.getMaxRows(), colB: fml(sh,0,1,5,1) };
+        const res = await run("shift-range", { sheet: "明细", range: "B2:B3", op: "insert" });
+        await sleep(200);
+        const after = { res, rows: sh.getMaxRows(), colB: fml(sh,0,1,7,1) };
+        api.undo(); await sleep(200);
+        const undo = { rows: sh.getMaxRows(), colB: fml(sh,0,1,5,1) };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=5, cols=4, cells=[row[:4] for row in SHIFT_GRID[:5]])
+        assert out["before"]["rows"] == 5
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "明细", "range": "B2:B3", "op": "insert", "direction": "down",
+            "shiftedCells": 2, "rowsAdded": 2, "undoable": True,
+        }}
+        assert out["after"]["rows"] == 7
+        assert _col(out["after"]["colB"])[:7] == ['"h2"', "∅", "∅", '"b1"', '"b2"', '"b3"', '"b4"']
+        assert out["undo"]["rows"] == 5
+        assert out["undo"]["colB"] == out["before"]["colB"]
+
+    def test_delete_reports_discarded_and_broken_references(self, page):
+        body = r'''
+        const before = { grid: fml(sh,0,0,6,4) };
+        const res = await run("shift-range", { sheet: "明细", range: "B2:B3", op: "delete" });
+        await sleep(250);
+        const after = { res, grid: fml(sh,0,0,6,4), b2: g(sh,"B2"), b3: g(sh,"B3"), d2: gm(sh,"D2"), st: S.undoProbe().status };
+        api.undo(); await sleep(250);
+        const undo = { grid: fml(sh,0,0,6,4), d2: gm(sh,"D2"), b5: gm(sh,"B5") };
+        return { before, res, after, undo };
+        '''
+        cells = _pad_rows([
+            [None, "h2", None, "h4"],
+            ["a2", "b1", None, "=B2*10"],
+            [None, "b2"],
+            [None, "b3"],
+            [None, "=B4*10"],
+        ], cols=4)
+        out = page(body, rows=30, cols=8, cells=cells)
+        assert out["res"] == {"ok": {
+            "sheet": "明细", "range": "B2:B3", "op": "delete", "direction": "up",
+            "discardedTotal": 2, "discarded": ["B2=b1", "B3=b2"], "shiftedCells": 2,
+            "refErrors": 1, "undoable": True,
+        }}
+        assert out["after"]["d2"] == "=#REF!*10"
+        assert out["after"]["grid"][2][1] == "=B2*10"
+        assert out["after"]["b2"]["v"] == "b3"
+        assert out["after"]["st"] == {"undos": 1, "redos": 0}
+        assert out["undo"]["grid"] == out["before"]["grid"]
+        assert out["undo"]["d2"] == "=B2*10"
+        assert out["undo"]["b5"] == "=B4*10"
+
+    def test_merged_cells(self, page):
+        body = r'''
+        sh.getRange("B3:C4").merge();
+        await sleep(150);
+        const m0 = merges(sh);
+        const st0 = S.undoProbe().status;
+        const ok = await run("shift-range", { sheet: "明细", range: "B2:C2", op: "insert" });
+        await sleep(200);
+        const after = { ok, merges: merges(sh), st: S.undoProbe().status };
+        api.undo(); await sleep(200);
+        const undo = { merges: merges(sh) };
+        const beforeRefuse = { merges: merges(sh), grid: fml(sh,0,0,6,4), st: S.undoProbe().status };
+        const straddle = await run("shift-range", { sheet: "明细", range: "B2", op: "insert" });
+        const delInside = await run("shift-range", { sheet: "明细", range: "B3:C4", op: "delete" });
+        const delCut = await run("shift-range", { sheet: "明细", range: "B3:B4", op: "delete" });
+        await sleep(100);
+        const afterRefuse = { merges: merges(sh), grid: fml(sh,0,0,6,4), st: S.undoProbe().status };
+        return { m0, st0, ok, after, undo, beforeRefuse, straddle, delInside, delCut, afterRefuse };
+        '''
+        cells = _pad_rows([
+            ["h1", "h2", "h3"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ], cols=4)
+        out = page(body, rows=20, cols=8, cells=cells)
+        assert out["m0"] == ["2,1:3,2"]
+        assert out["ok"] == {"ok": {
+            "sheet": "明细", "range": "B2:C2", "op": "insert", "direction": "down",
+            "shiftedCells": 3, "rowsAdded": 1, "mergesMoved": 1, "undoable": True,
+        }}
+        assert out["after"]["merges"] == ["3,1:4,2"]
+        assert out["after"]["st"] == {"undos": out["st0"]["undos"] + 1, "redos": 0}
+        assert out["undo"]["merges"] == ["2,1:3,2"]
+        assert out["straddle"] == {"err": "区域 B2 把合并单元格 B3:C4 切开了。请把区域改成正好包住整个合并单元格，或者先 task(unmerge)。"}
+        assert out["delInside"] == {"err": "要删除的范围 B3:C4 里有合并单元格：B3:C4，删除后合并会错位。请先 task(unmerge)。"}
+        assert out["delCut"] == {"err": "要删除的范围 B3:B4 里有合并单元格：B3:C4，删除后合并会错位。请先 task(unmerge)。"}
+        assert out["afterRefuse"]["merges"] == out["beforeRefuse"]["merges"]
+        assert out["afterRefuse"]["grid"] == out["beforeRefuse"]["grid"]
+        assert out["afterRefuse"]["st"] == out["beforeRefuse"]["st"]
+
+    def test_forms_directions_and_other_sheet(self, page):
+        body = r'''
+        const old = wb.getSheetByName("旧表");
+        const beforeOld = fml(old,0,0,4,2);
+        const st0 = S.undoProbe().status;
+        const useRows = await run("shift-range", { sheet: "旧表", range: "A:A", op: "insert" });
+        const badDir1 = await run("shift-range", { sheet: "旧表", range: "A1:A2", op: "insert", direction: "up" });
+        const badDir2 = await run("shift-range", { sheet: "旧表", range: "A1:A2", op: "delete", direction: "down" });
+        const delOld = await run("shift-range", { sheet: "旧表", range: "A1:A2", op: "delete" });
+        await sleep(200);
+        const afterOld = { res: delOld, active: activeName(), ui: uiActive("明细", "旧表"), old: fml(old,0,0,4,2), st: S.undoProbe().status };
+        api.undo(); await sleep(200);
+        const undoOld = { old: fml(old,0,0,4,2), active: activeName(), ui: uiActive("明细", "旧表") };
+        // 主表上测 right / left 方向
+        const insRight = await run("shift-range", { sheet: "明细", range: "B3", op: "insert", direction: "right" });
+        await sleep(200);
+        const afterRight = { res: insRight, active: activeName(), ui: uiActive("明细", "旧表"), grid: fml(sh,0,0,6,8), cols: sh.getMaxColumns() };
+        api.undo(); await sleep(200);
+        const delLeft = await run("shift-range", { sheet: "明细", range: "B3", op: "delete", direction: "left" });
+        await sleep(200);
+        const afterLeft = { res: delLeft, active: activeName(), ui: uiActive("明细", "旧表"), grid: fml(sh,0,0,6,8) };
+        api.undo(); await sleep(200);
+        return { beforeOld, st0, useRows, badDir1, badDir2, afterOld, undoOld, afterRight, afterLeft, undoGrid: fml(sh,0,0,6,8) };
+        '''
+        out = page(body, rows=30, cols=8, cells=SHIFT_GRID, extra_sheets=[
+            {"name": "旧表", "cells": [["x", "k1"], ["y", "k2"], ["z1", "k3"], ["z2", "k4"]]},
+        ])
+        assert out["useRows"] == {"err": "shift-range 只接受普通区域（如 B3:C4）。整行整列的插入删除请用 task(rows-cols)。"}
+        assert out["badDir1"] == {"err": "op=insert 时 direction 只能是 down、right。"}
+        assert out["badDir2"] == {"err": "op=delete 时 direction 只能是 up、left。"}
+        assert out["afterOld"]["res"] == {"ok": {
+            "sheet": "旧表", "range": "A1:A2", "op": "delete", "direction": "up",
+            "discardedTotal": 2, "discarded": ["A1=x", "A2=y"], "shiftedCells": 2, "undoable": True,
+        }}
+        assert out["afterOld"]["old"] == [['"z1"', '"k1"'], ['"z2"', '"k2"'], ["∅", '"k3"'], ["∅", '"k4"']]
+        assert out["afterOld"]["active"] == "明细"
+        assert out["afterOld"]["ui"] == "明细"
+        assert out["afterOld"]["st"] == {"undos": out["st0"]["undos"] + 1, "redos": 0}
+        assert out["undoOld"]["old"] == out["beforeOld"]
+        assert out["undoOld"]["active"] == "明细"
+        assert out["undoOld"]["ui"] == "明细"
+        # right：B3 行右移，右侧 c2,d2,e2 三个格子被推；表宽 +1
+        assert out["afterRight"]["res"] == {"ok": {
+            "sheet": "明细", "range": "B3", "op": "insert", "direction": "right",
+            "shiftedCells": 3, "colsAdded": 1, "undoable": True,
+        }}
+        assert out["afterRight"]["cols"] == 9
+        assert out["afterRight"]["grid"][2][:6] == ['"a2"', "∅", '"b2"', '"c2"', '"d2"', '"e2"']
+        assert out["afterRight"]["active"] == "明细"
+        assert out["afterRight"]["ui"] == "明细"
+        # left：删除 B3，右侧 c2,d2,e2 左补
+        assert out["afterLeft"]["res"] == {"ok": {
+            "sheet": "明细", "range": "B3", "op": "delete", "direction": "left",
+            "discardedTotal": 1, "discarded": ["B3=b2"], "shiftedCells": 3, "undoable": True,
+        }}
+        assert out["afterLeft"]["grid"][2][:5] == ['"a2"', '"c2"', '"d2"', '"e2"', "∅"]
+        assert out["afterLeft"]["active"] == "明细"
+        assert out["afterLeft"]["ui"] == "明细"
+        assert out["undoGrid"][0] == ['"h1"', '"h2"', '"h3"', '"h4"', '"h5"', "∅", "∅", "∅"]
+
+    def test_delete_on_an_empty_pocket_does_nothing(self, page):
+        body = r'''
+        const before = fml(sh,0,0,5,5);
+        const st0 = S.undoProbe().status;
+        const res = await run("shift-range", { sheet: "明细", range: "C3:C4", op: "delete" });
+        await sleep(100);
+        const after = fml(sh,0,0,5,5);
+        const st1 = S.undoProbe().status;
+        return { before, st0, res, after, st1 };
+        '''
+        out = page(body, rows=30, cols=8, cells=_pad_rows([["a", "b"]], cols=5))
+        assert out["res"] == {"ok": {
+            "sheet": "明细", "range": "C3:C4", "op": "delete", "direction": "up",
+            "changed": False, "note": "要删除的范围外面没有会被挤出去或有内容的格子，没有改动。",
+        }}
+        assert out["after"] == out["before"]
+        assert out["st1"] == out["st0"]
