@@ -82,6 +82,7 @@ audit-tools/
 │   ├── harness.py             通用骨架：启动（等调试端口就绪）、就绪判断、执行探针、保存结果、清理
 │   ├── requirements.txt       Python 依赖（websocket-client、pytest）
 │   ├── test_batch_ops.py      pytest 回归：批量区域操作的引擎事实与任务层用例
+│   ├── verify_batch_ops_probe.py  批量区域操作的独立验证探针（25 条，只打印不断言、不进 89 条门禁；docs/verify-20261215-batch-ops.md 的复现用）
 │   ├── probe_round1..8.py     审计过程中按时间顺序写的 8 轮探针（编号见下表）
 │   ├── shots.py               UI 走查截图（主界面/侧栏/设置/弹窗/最小宽度/深色主题…）
 │   ├── compare_refs.py        dev 与生产构建对照（@/#// 引用补全）
