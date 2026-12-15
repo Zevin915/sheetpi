@@ -64,6 +64,7 @@ function testUndoable() {
   assert(!taskUndoable("rows-cols", { action: "insert-rows", index: 2, count: 2 }), "不可撤销：rows-cols insert-rows");
   assert(taskUndoable("format-paint", { source: "A1", target: "A2:C10" }), "可撤销：format-paint");
   assert(taskUndoable("clear-range") === true, "可撤销：clear-range");
+  assert(taskUndoable("pivot-create") === true, "可撤销：pivot-create（建表 + 写静态区在同一个撤销批次）");
   assert(!taskUndoable("beautify"), "不可撤销：beautify（走自己的“再点还原”，不是工具撤销）");
 }
 
@@ -383,6 +384,35 @@ testKeyStoreSource();
 testResizeAndLayout();
 testChartTools();
 testOverlayFollowSource();
+
+/** 透视 PB-5：三条 AI 任务的接线、风险分级与目录分工文案 */
+function testPivotTasks() {
+  assert(taskRisk("pivot-create") === "write", "透视：pivot-create = write");
+  assert(taskRisk("pivot-list") === "read", "透视：pivot-list = read");
+  assert(taskRisk("pivot-refresh") === "write", "透视：pivot-refresh = write");
+  const cat = taskCatalog();
+  const catEn = taskCatalog("en-US");
+  assert(cat.includes("pivot-create（创建透视表·write）") && cat.includes("summary 出静态汇总表、PIVOT 公式随数据实时重算、pivot-create 出真透视表"), "透视：目录里有 pivot-create，写明与 summary / PIVOT 公式的分工");
+  assert(cat.includes("pivot-list（列出透视表·read）") && cat.includes("筛选/列/行/值四个区的字段"), "透视：目录里有 pivot-list（read），说明返回名称/宿主表/源区域/四区字段");
+  assert(cat.includes("pivot-refresh（刷新透视表·write）") && cat.includes("unsupported-imported"), "透视：目录里有 pivot-refresh，写明不支持重算时说明原因");
+  assert(catEn.includes("pivot-create (Create pivot table · write)") && catEn.includes("pivot-list (List pivot tables · read)") && catEn.includes("pivot-refresh (Refresh pivot table · write)"), "透视：英文目录三条都有，风险分级一致");
+  const agentSrc = src("../src/agent.ts");
+  assert(!agentSrc.includes("pivot-"), "透视：AGENT_DESTRUCTIVE 不收 pivot 任务（与 summary 同级的 write）");
+  const runner = src("../src/features/taskRunner.ts");
+  assert(runner.includes('case "pivot-create": return runAgentTool("pivot_op", { action: "create", ...p });')
+    && runner.includes('case "pivot-list": return runAgentTool("pivot_op", { action: "list", ...p });')
+    && runner.includes('case "pivot-refresh": return runAgentTool("pivot_op", { action: "refresh", ...p });'), "透视：任务执行层三个 case 都接到 pivot_op");
+  const tr = src("../src/agent/toolRunner.ts");
+  assert(tr.includes('if (name === "pivot_op")') && tr.includes("createPivotTable(specP, gridP") && tr.includes("refreshPivot({") && tr.includes("pivotListFromRaw(rawP)"), "透视：pivot_op 执行器调 pivotStore / parse，不重复造轮子");
+  const zhPackP = src("../src/i18n/zh-CN.ts"), enPackP = src("../src/i18n/en-US.ts");
+  for (const [label, pack] of [["zh", zhPackP], ["en", enPackP]] as const) {
+    for (const key of ["task: {", "create: {", "list: {", "refresh: {", "blankField", "sparseBlocked", "unknownAction"]) {
+      assert(pack.includes(key), `透视：${label} 语言包 pivot 块里有 ${key}`);
+    }
+  }
+}
+
+testPivotTasks();
 testTaskRisk();
 testUndoable();
 testToolWhitelist();

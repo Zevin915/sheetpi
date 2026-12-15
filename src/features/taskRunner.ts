@@ -71,6 +71,9 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "layout-check": return runAgentTool("layout_check", { sheet: p.sheet, range: p.range });
       case "describe": return runAgentTool("data_op", { action: "describe", sheet: p.sheet, range: p.range });
       case "summary": return runAgentTool("summary_op", { ...p });
+      case "pivot-create": return runAgentTool("pivot_op", { action: "create", ...p });
+      case "pivot-list": return runAgentTool("pivot_op", { action: "list", ...p });
+      case "pivot-refresh": return runAgentTool("pivot_op", { action: "refresh", ...p });
       case "filter-on": return runAgentTool("data_op", { action: "filter-on", sheet: p.sheet, range: p.range });
       case "filter-off": return runAgentTool("data_op", { action: "filter-off", sheet: p.sheet });
       case "filter-set": return runAgentTool("data_op", { action: "filter-set", sheet: p.sheet, column: p.column, values: p.values, blank: p.blank });

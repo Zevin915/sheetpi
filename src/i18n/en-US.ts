@@ -2322,6 +2322,9 @@ export const enUS: MessageTree = {
       previewTrunc: "showing first 8 rows × 6 columns",
       title: "Pivot Table",
     },
+    list: {
+      empty: "No pivot tables in this workbook (none were created in this session either).",
+    },
     refresh: {
       hostSheetMissing: "Pivot table host worksheet not found: {sheet}",
       noneCreated: "No pivot table created in this session can be refreshed",
@@ -2335,6 +2338,34 @@ export const enUS: MessageTree = {
     sparseFallback: "Pivot tables are not supported in large-file (sparse) mode yet — opening the Summary table instead",
     toast: {
       created: "Pivot table created: new sheet \"{name}\" ({rows} rows × {cols} columns)",
+    },
+    task: {
+      blankField: "Field name cannot be empty",
+      blankHeader: "Column {col} has no header name in the source range's first row; use a column name from the source range",
+      create: {
+        description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. 1-3 value fields; non-numeric columns allow count only.",
+        example: "Build a pivot table by region and product, summing amount",
+        label: "Create pivot table",
+        params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?",
+      },
+      createNote: "SheetPi shows a static result; after saving, Excel / WPS open it as a refreshable pivot table.",
+      fieldOutsideRange: "Field \"{field}\" is outside the source range {range}; use a column inside it",
+      list: {
+        description: "List this workbook's pivot tables: name, host sheet, source range, the fields in all four zones (filters/columns/rows/values), and whether in-app refresh is supported.",
+        example: "Which pivot tables are there?",
+        label: "List pivot tables",
+        params: "none",
+      },
+      needRowOrColField: "Give at least one row field or column field",
+      needTwoRows: "The source range needs at least a header row and one data row",
+      refresh: {
+        description: "Recalculate a pivot table's static area from the current source data (for pivot tables created in this session). Pivot tables that don't support in-app refresh (imported ones, or ones with grouping or calculated fields) explain why in the result (unsupported-imported etc.) and are left untouched.",
+        example: "Refresh this pivot table",
+        label: "Refresh pivot table",
+        params: "name? (default: refresh all)",
+      },
+      sparseBlocked: "Pivot tables aren't supported in large-file mode; use the summary sheet instead",
+      unknownAction: "Unknown pivot action: {action}",
     },
     view: "View",
   },
