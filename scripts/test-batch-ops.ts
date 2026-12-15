@@ -99,15 +99,18 @@ function testPureFunctions() {
   assert(eq(rg("row", 11, 2, 1, 1, 9), { start: 11, count: 2 }), "remapGroup：下移时落点后的组不动");
   // 撤销（反向 move）：[3,7) 随反向移动回到 [4,8)
   assert(eq(rg("row", 3, 4, 8, 1, 1), { start: 4, count: 4 }), "remapGroup：撤销反向移动把组移回原位");
-  // 跨边界（glm-5.4 复验后按参照语义）：带原位置在组内且映射不连续 → 留映射后含首行的那段
-  assert(eq(rg("row", 3, 4, 4, 2, 8), { start: 3, count: 2 }), "remapGroup：部分重叠留含首行的连续段");
+  // 跨边界（glm-5.4 复验后按参照语义 + N9 最长段）：带原位置在组内且映射不连续时留最长段
+  assert(eq(rg("row", 3, 4, 4, 2, 8), { start: 3, count: 2 }), "remapGroup：部分重叠长度并列取含原首行映射的段");
+  // N9 复验样本：组 0 基 [9,16)（10-16 行），第 15 行（0 基 14）移到第 3 行前——
+  // 被带走的小段 [2,3) 不再顶掉原处大头，留住 [10,16)
+  assert(eq(rg("row", 9, 7, 14, 1, 2), { start: 10, count: 6 }), "remapGroup：N9 上挪小段不顶掉原处大头（复验样本）");
   assert(eq(rg("row", 4, 2, 4, 2, 0), { start: 0, count: 2 }), "remapGroup：整组正好是被挪带时跟着落点走");
   // 复验记错的 C1（组包住整条带、落点在组内 = 组内挪行）：映射连续，count 不变
   assert(eq(rg("row", 0, 3, 1, 1, 0), { start: 0, count: 3 }), "remapGroup：C1 组内挪行整组保留（复验样本 0/3/1/1/0）");
-  // C2（组包住带、落点在组外）：留含首行（最小映射值）的那段
-  assert(eq(rg("row", 3, 6, 5, 2, 2), { start: 2, count: 2 }), "remapGroup：C2 组包住带落点在组外留首段");
-  // D（部分重叠）：同上口径
-  assert(eq(rg("row", 3, 4, 5, 4, 2), { start: 2, count: 2 }), "remapGroup：D 部分重叠留含首行的段");
+  // C2（组包住带、落点在组外）：取最长的一段 [5,9)（N9 前「留最小映射段」会把大头丢掉）
+  assert(eq(rg("row", 3, 6, 5, 2, 2), { start: 5, count: 4 }), "remapGroup：C2 组包住带落点在组外留最长段");
+  // D（部分重叠）：长度并列 → 取含组原首行映射位置（map(3)=7）的那段
+  assert(eq(rg("row", 3, 4, 5, 4, 2), { start: 7, count: 2 }), "remapGroup：D 部分重叠并列取含原首行映射的段");
   // 带原位置不在组内、映射不连续（落点插进组里）：按插行语义撑大 count+n
   assert(eq(rg("row", 4, 4, 0, 2, 6), { start: 2, count: 6 }), "remapGroup：落点插进组里撑大 count+n");
   // 行 / 列同一套映射
@@ -173,9 +176,10 @@ function testPureFunctions() {
 
 function testRemapExhaustive() {
   // glm-5.4 复验（2026-12-16）的穷举口径做成属性测试：14 行、组 1-5 行、带 1-3 行、全落点，
-  // 行 / 列两类各穷举一遍。断言两条性质：
+  // 行 / 列两类各穷举一遍。断言三条性质：
   //   ① 映射后仍连续的情形（组内换位 / 落点在组内 / 整段平移）必须得到唯一正确答案；
-  //   ② 连续情形正向再反向（带从落点挪回原插入位置）必须回到原区间。
+  //   ② 连续情形正向再反向（带从落点挪回原插入位置）必须回到原区间；
+  //   ③ N9：映射后拆成多段的情形，留下的那段不得短于其它任何一段。
   const ROWS = 14;
   const mapOf = (s: number, n: number, t: number) => {
     const f = t <= s ? t : t - n;
@@ -184,7 +188,7 @@ function testRemapExhaustive() {
         : t <= s ? (r >= t && r < s ? r + n : r)
         : (r >= s + n && r < t ? r - n : r);
   };
-  let sweepTotal = 0, contiguousCases = 0, contiguousCol = 0, bad = 0;
+  let sweepTotal = 0, contiguousCases = 0, contiguousCol = 0, nonContiguous = 0, bad = 0;
   const badSamples: string[] = [];
   for (const kind of ["row", "col"] as const) {
     for (let g0 = 0; g0 < ROWS; g0++) for (let gc = 1; gc <= 5 && g0 + gc <= ROWS; gc++)
@@ -195,25 +199,37 @@ function testRemapExhaustive() {
         const ms: number[] = [];
         for (let r = g0; r < g0 + gc; r++) ms.push(map(r));
         ms.sort((a, b) => a - b);
-        if (!ms.every((x, i) => i === 0 || x === ms[i - 1] + 1)) continue;
-        contiguousCases++;
-        if (kind === "col") contiguousCol++;
+        const contiguous = ms.every((x, i) => i === 0 || x === ms[i - 1] + 1);
         const ng = remapGroupForLineMove(kind, g0, gc, s, n, t);
-        if (!ng || ng.start !== ms[0] || ng.count !== ms.length) {
-          bad++;
-          if (badSamples.length < 3) badSamples.push(`${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
-        }
-        // 对合：带从落点 f 挪回原插入位置（up 的反向插入位是 s+n，down 是 s），区间应复原
-        const f = t <= s ? t : t - n;
-        const t2 = t <= s ? s + n : s;
-        const ng2 = ng ? remapGroupForLineMove(kind, ng.start, ng.count, f, n, t2) : null;
-        if (!ng2 || ng2.start !== g0 || ng2.count !== gc) {
-          bad++;
-          if (badSamples.length < 3) badSamples.push(`对合 ${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+        if (contiguous) {
+          contiguousCases++;
+          if (kind === "col") contiguousCol++;
+          // ① 唯一正确答案
+          if (!ng || ng.start !== ms[0] || ng.count !== ms.length) {
+            bad++;
+            if (badSamples.length < 3) badSamples.push(`${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+          }
+          // ② 对合：带从落点 f 挪回原插入位置（up 的反向插入位是 s+n，down 是 s），区间应复原
+          const f = t <= s ? t : t - n;
+          const t2 = t <= s ? s + n : s;
+          const ng2 = ng ? remapGroupForLineMove(kind, ng.start, ng.count, f, n, t2) : null;
+          if (!ng2 || ng2.start !== g0 || ng2.count !== gc) {
+            bad++;
+            if (badSamples.length < 3) badSamples.push(`对合 ${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+          }
+        } else {
+          // ③ N9：多段情形留下的段不得短于其它任何一段（撑大分支 count+n 也天然满足）
+          nonContiguous++;
+          let runMax = 1, run = 1;
+          for (let i = 1; i < ms.length; i++) { run = ms[i] === ms[i - 1] + 1 ? run + 1 : 1; runMax = Math.max(runMax, run); }
+          if (!ng || ng.count < runMax) {
+            bad++;
+            if (badSamples.length < 3) badSamples.push(`N9 ${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t} 留 ${ng ? ng.count : "∅"} < 最长段 ${runMax}`);
+          }
         }
       }
   }
-  assert(bad === 0, `remapGroup 穷举属性测试全对（参数组合 ${sweepTotal}，映射连续 ${contiguousCases} 例，映射正确 + 正反复原共 ${contiguousCases * 2} 条性质全过）${bad ? " 反例: " + badSamples.join("；") : ""}`);
+  assert(bad === 0, `remapGroup 穷举属性测试全对（参数组合 ${sweepTotal}，映射连续 ${contiguousCases} 例断言「唯一答案 + 正反复原」、不连续 ${nonContiguous} 例断言 N9 最长段，共 ${contiguousCases * 2 + nonContiguous} 条性质全过）${bad ? " 反例: " + badSamples.join("；") : ""}`);
 }
 
 function testRegistration() {

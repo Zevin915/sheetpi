@@ -110,12 +110,13 @@ export function moveFinalStart(s: number, n: number, t: number): number {
  * 大纲分组区间跟着数据重映射。引擎口径：把 [s, s+n) 挪到插入位置 t（「移到它前面」），
  * 落点 f = moveFinalStart(s, n, t)；夹在源和落点之间的行/列整体 ± n。
  *
- * 语义（glm-5.4 复验 2026-12-16 给出的参照实现，穷举 14 行/组 1-5/带 1-3/全落点
- * 共 30540 种里 22244 种有唯一正确答案，参照 22244/22244 全对、正向反向可回原区间）：
+ * 语义（glm-5.4 复验 2026-12-16 给出的参照实现 + N9 修正，穷举 14 行/组 1-5/带 1-3/全落点
+ * 共 30540 种里 22244 种有唯一正确答案，正向反向可回原区间）：
  * 把分组每一行按行置换映射后排序——
  *  1) 映射后仍连续 → 直接用（组内换位、落点在组内自然覆盖，count 不变）；
  *  2) 不连续且被挪带原位置不在组内（= 落点插进了组里）→ 按插行语义把组撑大 count+n；
- *  3) 否则保留映射后含首行（最小映射值）的那段连续区间。
+ *  3) 否则取最长的一段连续区间（N9：被带走的小段不该顶掉原处大头）；并列取含「组原首行
+ *     映射位置」的那段；再并列取最靠上。
  * 分组的单区间模型表达不了「拆成两段」的真实落位，2) / 3) 是与插行 / 删行分支同风格的取舍。
  */
 export function remapGroupForLineMove(
@@ -138,10 +139,24 @@ export function remapGroupForLineMove(
   if (contiguous) return { start: mapped[0], count };
   const bandWasInGroup = start < s + n && start + count > s;
   if (!bandWasInGroup) return { start: Math.min(mapped[0], f), count: count + n }; // 落点插进组里：撑大
-  const set = new Set(mapped);                                                     // 带原位置在组内：留含首行的那段
-  let k = 1;
-  while (set.has(mapped[0] + k)) k++;
-  return { start: mapped[0], count: k };
+  // 带原位置在组内、映射后拆成多段（N9）：取最长的一段——被带走的小段不该顶掉原处大头；
+  // 并列取含「组原首行映射位置」的那段；再并列取最靠上（防御，前两条已能定唯一）
+  const firstMapped = map(start);
+  const runs: Array<{ start: number; count: number }> = [];
+  let rs = mapped[0], rk = 1;
+  for (let i = 1; i < mapped.length; i++) {
+    if (mapped[i] === rs + rk) rk++;
+    else { runs.push({ start: rs, count: rk }); rs = mapped[i]; rk = 1; }
+  }
+  runs.push({ start: rs, count: rk });
+  const inRun = (r: { start: number; count: number }, x: number) => x >= r.start && x < r.start + r.count;
+  const best = runs.reduce((a, b) => {
+    if (b.count !== a.count) return b.count > a.count ? b : a;
+    const ia = inRun(a, firstMapped), ib = inRun(b, firstMapped);
+    if (ia !== ib) return ia ? a : b;
+    return b.start < a.start ? b : a;
+  });
+  return { start: best.start, count: best.count };
 }
 
 /**
