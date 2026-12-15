@@ -64,6 +64,9 @@ function bump(cat: string, wrong: boolean, sample: string) {
 let total = 0, exact = 0, exactWrong = 0, nonExact = 0, implPure = 0, refPure = 0;
 let invCases = 0, invFail = 0, refInvFail = 0;
 let withKindMismatch = 0;
+// 「组被带走一部分」的留存统计（见循环里的说明）
+let straddleCases = 0, straddleGc = 0, straddleImpl = 0, straddleLongest = 0, straddleUnchanged = 0;
+let implBelowUnchanged = 0, unchangedBelowLongest = 0, longestAboveImpl = 0, longestBelowImpl = 0, longestBelowUnchanged = 0;
 
 for (let g0 = 0; g0 < ROWS; g0++) {
   for (let gc = 1; gc <= MAX_GC && g0 + gc <= ROWS; gc++) {
@@ -106,6 +109,24 @@ for (let g0 = 0; g0 < ROWS; g0++) {
             const pure = (ng: RC | null) => rowsOf(ng).length > 0 && rowsOf(ng).every(x => set.has(x) || (x >= f && x < f + n));
             if (pure(got)) implPure++;
             if (pure(remapRef(g0, gc, s, n, t))) refPure++;
+            // 「组被带走一部分」的形态没有唯一正确答案，但留下的那段有多长是可以比的：
+            // 对照「留最长的一段」和「区间不变」（= 没有重映射时的效果）。只出数字，不进 PASS / FAIL。
+            const bandWasInGroup = g0 < s + n && g0 + gc > s;
+            if (bandWasInGroup) {
+              straddleCases++; straddleGc += gc;
+              const keptImpl = got ? got.count : 0;
+              straddleImpl += keptImpl;
+              let longest = 1, cur = 1;
+              for (let i = 1; i < ms.length; i++) { cur = ms[i] === ms[i - 1] + 1 ? cur + 1 : 1; if (cur > longest) longest = cur; }
+              straddleLongest += longest;
+              const keptUnchanged = ms.filter(x => x >= g0 && x < g0 + gc).length;
+              straddleUnchanged += keptUnchanged;
+              if (keptImpl < keptUnchanged) implBelowUnchanged++;
+              if (keptUnchanged < longest) unchangedBelowLongest++;
+              if (longest < keptUnchanged) longestBelowUnchanged++;
+              if (longest > keptImpl) longestAboveImpl++;
+              if (longest < keptImpl) longestBelowImpl++;
+            }
           }
         }
       }
@@ -119,6 +140,10 @@ console.log(`  共 ${total} 种；映射后连续（有唯一正确答案）${ex
 for (const k of Object.keys(cats).sort()) console.log(`    ${k}：${cats[k].total} 种，错 ${cats[k].wrong}${cats[k].sample ? `，例 ${cats[k].sample}` : ""}`);
 console.log(`  对合（正向再反向回到原区间）：${invCases} 种，失败 ${invFail}（参照实现失败 ${refInvFail}）`);
 console.log(`  映射后不连续（没有唯一正确答案）${nonExact} 种：现实现的记录只含本组行 / 刚落下的被挪带 ${implPure} 种（${pct(implPure, nonExact)}%），参照实现 ${refPure} 种`);
+if (straddleCases) {
+  console.log(`  其中「组被带走一部分」${straddleCases} 种，平均留住的本组行：现实现 ${pct(straddleImpl, straddleGc)}% / 留最长的一段 ${pct(straddleLongest, straddleGc)}% / 区间不变（不重映射）${pct(straddleUnchanged, straddleGc)}%`);
+  console.log(`    现实现留得比「区间不变」还少的 ${implBelowUnchanged} 种；「区间不变」比「留最长的一段」少的 ${unchangedBelowLongest} 种、多的 ${longestBelowUnchanged} 种；最长的一段比现实现多留的 ${longestAboveImpl} 种、少留的 ${longestBelowImpl} 种`);
+}
 if (withKindMismatch) console.log(`  row / col 两个方向结果不一致：${withKindMismatch} 种`);
 if (exactWrong > 0 || invFail > 0 || withKindMismatch > 0) {
   console.log("结果: FAIL（映射连续的情形必须全部正确，且正向再反向要回到原区间）");
