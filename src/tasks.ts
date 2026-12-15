@@ -31,6 +31,9 @@ export const TASKS: TaskDef[] = [
   // 写
   { id: "describe", label: "描述统计", description: "对当前数据区生成「描述统计」表（非空/数值/文本/缺失/去重/最小/最大/求和/均值/中位数/众数）。一次完成，不要用公式逐项算。", params: "sheet? range?", examples: ["描述统计当前表格"], risk: "write" },
   { id: "summary", label: "汇总/透视", description: "按行/列字段分组，对值字段聚合，生成汇总表。字段用列名。", params: "rowFields[] colFields[] values[{field,agg}] unit? decimals? split? sheet? range?", examples: ["按区域汇总金额"], risk: "write" },
+  { id: "pivot-create", label: "创建透视表", description: "创建 Excel 可刷新的真透视表。和汇总的分工：summary 出静态汇总表、PIVOT 公式随数据实时重算、pivot-create 出真透视表。字段用列名；总是在新工作表创建（「数据透视表」「数据透视表_N」）；布局固定紧凑（行字段并成一列、内层标签缩进、外层带小计和行列总计），不提供布局参数。值字段 1-3 个；非数值列只能用 count。", params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?", examples: ["按区域和产品做张透视表，汇总金额"], risk: "write" },
+  { id: "pivot-list", label: "列出透视表", description: "列出当前工作簿的透视表：名称、宿主表、源区域，和筛选/列/行/值四个区的字段，以及是否支持应用内重算。", params: "无", examples: ["现在有哪些透视表"], risk: "read" },
+  { id: "pivot-refresh", label: "刷新透视表", description: "按当前源数据重算透视表的静态区（本次会话里创建的透视表）。不支持应用内重算的透视表（导入的、带分组或计算字段的）会在返回里说明原因（unsupported-imported 等），不会改它的内容。", params: "name?（省略=刷新全部）", examples: ["刷新这张透视表"], risk: "write" },
   { id: "filter-on", label: "开启筛选", description: "对选区（含表头）开启筛选。", params: "sheet? range?", examples: ["给这个表加筛选"], risk: "write" },
   { id: "filter-off", label: "取消筛选", description: "取消当前工作表的筛选。", params: "sheet?", examples: ["取消筛选"], risk: "write" },
   { id: "filter-set", label: "设置筛选条件", description: "只保留某列的指定值（可含空白）。", params: "column values[] blank? sheet?", examples: ["城市只看上海和北京"], risk: "write" },
@@ -156,6 +159,24 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     description: "Group by row and/or column fields, aggregate the value fields, and build a summary sheet. Fields are column names.",
     params: "rowFields[] colFields[] values[{field,agg}] unit? decimals? split? sheet? range?",
     examples: ["Summarize amount by region"],
+  },
+  "pivot-create": {
+    label: "Create pivot table",
+    description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. 1-3 value fields; non-numeric columns allow count only.",
+    params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?",
+    examples: ["Build a pivot table by region and product, summing amount"],
+  },
+  "pivot-list": {
+    label: "List pivot tables",
+    description: "List this workbook's pivot tables: name, host sheet, source range, the fields in all four zones (filters/columns/rows/values), and whether in-app refresh is supported.",
+    params: "none",
+    examples: ["Which pivot tables are there?"],
+  },
+  "pivot-refresh": {
+    label: "Refresh pivot table",
+    description: "Recalculate a pivot table's static area from the current source data (for pivot tables created in this session). Pivot tables that don't support in-app refresh (imported ones, or ones with grouping or calculated fields) explain why in the result (unsupported-imported etc.) and are left untouched.",
+    params: "name? (default: refresh all)",
+    examples: ["Refresh this pivot table"],
   },
   "filter-on": {
     label: "Turn filter on",
@@ -521,6 +542,7 @@ function rangeRowCount(range: any): number | null {
  */
 export function taskUndoable(id: string, params?: any): boolean {
   if (BATCH_OP_IDS.has(id)) return true;
+  if (id === "pivot-create") return true;   // 建表 + 写静态区在同一个撤销批次里，一步可撤销
   if (id === "rows-cols") {
     const action = String(params?.action ?? "");
     return action === "delete-rows" || action === "delete-cols";

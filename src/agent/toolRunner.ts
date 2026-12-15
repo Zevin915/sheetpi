@@ -18,6 +18,10 @@ import { sortSelection } from "../sort";
 import { shiftFormula } from "../formula";
 import { FORMULA_NAMES } from "../formulaList";
 import { buildSummary } from "../summary";
+import { getLang } from "../i18n";
+import { createPivotTable, getPivotDefs, readPivotSourceGrid, refreshPivot } from "../pivot/pivotStore";
+import { pivotListFromRaw } from "../pivot/parse";
+import { defaultValueCaption, type PivotSpec } from "../pivot/model";
 import { capturePageToPng } from "../PageOverlay";
 import type { PageDoc } from "../pages";
 import type { AiPrefs } from "../aiPrefs";
@@ -861,6 +865,122 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     });
     mark(); invalidateMeta();
     return { sheet: result.sheetName, rows: result.rows, rowKeys: result.rowKeys, colKeys: result.colKeys };
+  }
+  if (name === "pivot_op") {
+    // 透视表三件事（PB-5）：执行逻辑调 pivotStore 的 createPivotTable / refreshPivot，
+    // pivot-list 的数据来源是 getPivotDefs（会话内创建）+ pivotListFromRaw（导入）。字段解析照 summary_op
+    // 的做法用 getMeta() 的列信息（列名 / 字母 / 数字都能认）。
+    const action = String(args.action ?? "");
+    const unitIdP = String(wb.getId?.() ?? "");
+    const docP = docsRef.current.find((d) => d.key === activeKeyRef.current) ?? null;
+    const rawP = docP?.pivotRaw ?? docP?.snapshot?.__pivotRaw ?? null;
+    if (action === "create") {
+      const lang = getLang();
+      if (docP?.sparse) throw new Error(ti("pivot.task.sparseBlocked"));
+      // 源区域：给了 range 用它；没给用该表（默认活动表）的已用区域
+      const tP = resolveTarget({ sheet: args.sheet, range: args.range, useSelection: false, useDataRange: true }, cctx());
+      const srcName = String(tP.sheet.getSheetName?.() ?? "");
+      const source = { sheet: srcName, ref: `${colLetter(tP.bounds.c1)}${tP.bounds.r1 + 1}:${colLetter(tP.bounds.c2)}${tP.bounds.r2 + 1}` };
+      const gridP = readPivotSourceGrid(wb, source, lang);
+      if (!Array.isArray(gridP) || gridP.length < 2) throw new Error(ti("pivot.task.needTwoRows"));
+      // 字段 → 源区域表头里的字段名（照 summary_op：getMeta 的列信息按列名/字母/数字找，落不到源区域里就报错）
+      const metaP = getMeta();
+      const smP = metaP?.sheets.find((x) => x.name === srcName) ?? null;
+      const colsP = smP?.primary?.columns ?? [];
+      const headerAt = (absIdx: number): string => {
+        const cell = (gridP[0] as any[])[absIdx - tP.bounds.c1];
+        const text = cell === null || cell === undefined ? "" : (cell && typeof cell === "object" && "error" in (cell as any) ? String((cell as any).error) : String(cell));
+        if (!text.trim()) throw new Error(tf("pivot.task.blankHeader", { col: colLetter(absIdx) }));
+        return text;
+      };
+      const resolvePivotField = (v: any): string => {
+        const text = String(v ?? "").trim();
+        if (!text) throw new Error(ti("pivot.task.blankField"));
+        const norm = text.replace(/\s+/g, "");
+        const hit = colsP.find((c) => c.name && c.name === text)
+          ?? colsP.find((c) => c.name && c.name.replace(/\s+/g, "") === norm)
+          ?? colsP.find((c) => c.letter && String(c.letter).toUpperCase() === text.toUpperCase());
+        if (!hit) throw new Error(tf("tr.fieldNotFoundList", { field: text, list: colsP.filter((c) => c.name).slice(0, 20).map((c) => c.name).join(ti("common.listSeparator")) }));
+        const abs = Number(hit.index);
+        if (abs < tP.bounds.c1 || abs > tP.bounds.c2) throw new Error(tf("pivot.task.fieldOutsideRange", { field: text, range: source.ref }));
+        return headerAt(abs);
+      };
+      const rowsP = (Array.isArray(args.rows) ? args.rows : []).map(resolvePivotField);
+      const colsP2 = (Array.isArray(args.cols) ? args.cols : []).map(resolvePivotField);
+      const filtersP = (Array.isArray(args.filters) ? args.filters : []).map(resolvePivotField);
+      if (!rowsP.length && !colsP2.length) throw new Error(ti("pivot.task.needRowOrColField"));
+      const valuesIn = Array.isArray(args.values) ? args.values : [];
+      if (!valuesIn.length) throw new Error(ti("tr.needValueField"));
+      if (valuesIn.length > 3) throw new Error(ti("pivot.err.tooManyValues"));
+      const valuesP = valuesIn.map((v: any) => {
+        const field = resolvePivotField(v && typeof v === "object" ? v.field : v);
+        const agg = String((v && typeof v === "object" ? v.agg : "") || "sum");
+        return { field, agg, caption: defaultValueCaption(field, agg as any, lang) };
+      });
+      // 名称：没给按 PivotTable1/2… 顺延；给了但和已有（会话内 + 导入）重名时加后缀——
+      // createPivotTable 只对会话内记录去重，导入表的占用在这里避开
+      const usedP = new Set<string>(getPivotDefs(unitIdP).map((d) => d.spec?.name ?? ""));
+      for (const nm of rawP ? pivotListFromRaw(rawP).map((p) => p.name) : []) if (nm) usedP.add(nm);
+      let pivotName = typeof args.name === "string" && args.name.trim() ? args.name.trim() : "";
+      if (!pivotName) { for (let i = 1; ; i++) { if (!usedP.has(`PivotTable${i}`)) { pivotName = `PivotTable${i}`; break; } } }
+      else if (usedP.has(pivotName)) { const base = pivotName; for (let i = 2; ; i++) { if (!usedP.has(`${base}_${i}`)) { pivotName = `${base}_${i}`; break; } } }
+      const specP: PivotSpec = {
+        name: pivotName,
+        source,
+        host: { sheet: "", cell: "A1" },   // createPivotTable 会替换成新表名
+        filters: filtersP,
+        rows: rowsP,
+        cols: colsP2,
+        values: valuesP as any,
+        layout: "compact",
+        rowSubtotals: true,
+        rowGrandTotals: true,
+        colGrandTotals: true,
+      };
+      const created = await createPivotTable(specP, gridP, { lang });
+      mark(); invalidateMeta();
+      return {
+        created: created.spec.name,
+        sheet: created.sheetName,
+        source: `${srcName}!${source.ref}`,
+        rows: rowsP, cols: colsP2, filters: filtersP,
+        values: created.spec.values.map((v) => ({ field: v.field, agg: v.agg, caption: v.caption })),
+        tableRows: created.render.rows,
+        tableCols: created.render.cols,
+        undoable: true,
+        note: ti("pivot.task.createNote"),
+      };
+    }
+    if (action === "list") {
+      // 会话内创建的 + 导入的；origin 标出来源，导入的带 recalc（是否支持应用内重算）
+      const sessionP = getPivotDefs(unitIdP).map((d) => ({
+        origin: "session",
+        name: d.spec?.name ?? "",
+        hostSheet: d.spec?.host?.sheet ?? "",
+        hostCell: d.spec?.host?.cell ?? "A1",
+        sourceSheet: d.spec?.source?.sheet ?? "",
+        sourceRef: d.spec?.source?.ref ?? "",
+        filters: d.spec?.filters ?? [],
+        cols: d.spec?.cols ?? [],
+        rows: d.spec?.rows ?? [],
+        values: (d.spec?.values ?? []).map((v) => ({ field: v.field, agg: v.agg, caption: v.caption })),
+        recalc: { supported: true, reasons: [] },
+      }));
+      const importedP = rawP ? pivotListFromRaw(rawP).map((p) => ({ origin: "imported" as const, ...p })) : [];
+      const items = [...sessionP, ...importedP];
+      return { count: items.length, pivots: items, ...(items.length ? {} : { note: ti("pivot.list.empty") }) };
+    }
+    if (action === "refresh") {
+      const importedNamesP = rawP ? pivotListFromRaw(rawP).map((p) => p.name).filter(Boolean) : [];
+      const res = await refreshPivot({
+        name: args.name != null && String(args.name).trim() ? String(args.name).trim() : undefined,
+        unitId: unitIdP,
+        importedNames: importedNamesP,
+      });
+      if (res.refreshed.length > 0) { mark(); invalidateMeta(); }
+      return { ...res, undoable: res.refreshed.length > 0 };
+    }
+    throw new Error(tf("pivot.task.unknownAction", { action }));
   }
   if (name === "view_op") {
     const action = String(args.action ?? "");

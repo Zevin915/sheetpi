@@ -2246,6 +2246,7 @@ export const zhCN = {
       sheetCreateFailed: "无法创建数据透视表工作表",
       sourceSheetMissing: "找不到源工作表：{sheet}",
       sourceRangeInvalid: "源区域无效：{ref}",
+      tooManyValues: "值字段最多 3 个",
     },
     grandTotal: "总计",
     info: {
@@ -2298,6 +2299,9 @@ export const zhCN = {
       valueWithoutCaption: "{field} · {agg}（无标题）",
       values: "值",
     },
+    list: {
+      empty: "当前工作簿没有透视表（本次会话里也没有创建过）。",
+    },
     refresh: {
       hostSheetMissing: "透视表宿主工作表不存在：{sheet}",
       noneCreated: "当前工作簿没有本次会话创建的透视表可刷新",
@@ -2308,6 +2312,34 @@ export const zhCN = {
     rowLabels: "行标签",
     sheetName: "数据透视表",
     sheetNameN: "数据透视表_{n}",
+    task: {
+      blankField: "字段名不能为空",
+      blankHeader: "列 {col} 在源区域首行没有表头名，请改用源区域里的列名",
+      create: {
+        description: "创建 Excel 可刷新的真透视表。和汇总的分工：summary 出静态汇总表、PIVOT 公式随数据实时重算、pivot-create 出真透视表。字段用列名；总是在新工作表创建（「数据透视表」「数据透视表_N」）；布局固定紧凑（行字段并成一列、内层标签缩进、外层带小计和行列总计），不提供布局参数。值字段 1-3 个；非数值列只能用 count。",
+        example: "按区域和产品做张透视表，汇总金额",
+        label: "创建透视表",
+        params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?",
+      },
+      createNote: "SheetPi 里显示的是静态结果；保存后用 Excel / WPS 打开才是可刷新的真透视表。",
+      fieldOutsideRange: "字段「{field}」在源区域 {range} 之外，请改用源区域里的列",
+      list: {
+        description: "列出当前工作簿的透视表：名称、宿主表、源区域，和筛选/列/行/值四个区的字段，以及是否支持应用内重算。",
+        example: "现在有哪些透视表",
+        label: "列出透视表",
+        params: "无",
+      },
+      needRowOrColField: "至少要给一个行字段或列字段",
+      needTwoRows: "源区域至少要有表头行和一行数据",
+      refresh: {
+        description: "按当前源数据重算透视表的静态区（本次会话里创建的透视表）。不支持应用内重算的透视表（导入的、带分组或计算字段的）会在返回里说明原因（unsupported-imported 等），不会改它的内容。",
+        example: "刷新这张透视表",
+        label: "刷新透视表",
+        params: "name?（省略=刷新全部）",
+      },
+      sparseBlocked: "大文件模式下不支持创建透视表，请改用汇总表（summary）",
+      unknownAction: "未知透视表操作：{action}",
+    },
     view: "查看",
   },
   theme: {

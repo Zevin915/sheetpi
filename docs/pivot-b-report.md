@@ -397,3 +397,62 @@ export function parsePivotTableStructure(pivotTableXml: string): ParsedPivotTabl
 3. **`Getpivotdata` 类不可导入**：规划假设不成立（§1），已按 `BaseFunction` 子类实现；若未来 Univer 导出该类，可无缝换基类。
 4. **公式描述**：未给 GETPIVOTDATA 重新注册 `registerDescriptions`（沿用上游英文描述）；如需中文函数说明可在后续包补。
 5. **PB-7**：e2e 新段与三端/应用内 G-B 验证未做（本包边界）；带列字段锚点的查询写法见 §3 的怪癖说明。
+
+## PB-5：AI 任务三处接线（pivot-create / pivot-list / pivot-refresh）
+
+### 1. 提交与改动文件
+
+分支 `hz915/pivot-pb5`（基于 main d2e3bcc）。改动 6 文件，全部只插入、不改既有行（DeepSeek 前缀缓存守卫保持绿色）：
+
+| 文件 | 改动 |
+|---|---|
+| `src/tasks.ts` | `TASKS` 在 `summary` 之后插三条（pivot-create write / pivot-list read / pivot-refresh write），目录文案写明与 `summary`、`PIVOT` 公式的分工；`TASKS_EN` 在 `summary` 条目之后同序三条；`taskUndoable` 加一行：pivot-create 可一步撤销（建表 + 写静态区同一撤销批次） |
+| `src/features/taskRunner.ts` | `summary` case 之后插三个 case，全部转 `runAgentTool("pivot_op", { action, ...p })` |
+| `src/agent/toolRunner.ts` | import 区加 pivotStore / parse / model 的导入；`summary_op` 块之后加 `pivot_op` 块（create / list / refresh 三个分支）；`AgentToolCtx` 未动 |
+| `src/i18n/zh-CN.ts`、`en-US.ts` | 现有 `pivot` 块内加 `err.tooManyValues`、`list.empty`、`task.*`（三条任务的中英文目录文案 + 执行期消息），zh/en 同步 |
+
+### 2. 任务参数（与规划 §5.2.5 一致）
+
+| 任务 | 风险 | 参数 | 行为 |
+|---|---|---|---|
+| `pivot-create` | write | `range? sheet? rows[] cols[] filters? values[{field, agg}] name?` | 字段用列名（字母 / 1 基列号也认，照 summary_op 的 getMeta 解析，落不到源区域报错）；`range` 缺省用该表已用区域（`useDataRange`）；**总在新工作表创建**（「数据透视表」/「Pivot Table」/`_N`），布局固定紧凑、不提供参数；值字段 1-3 个（>3 先给本地化报错，引擎内 validatePivotSpec 兜底）；非数值列只允许 count（引擎 `computePivot` 的能力检查，报错即不建表）；`name` 缺省按 `PivotTable1/2…` 顺延，重名对「会话记录 + 导入表」加 `_2` 后缀；sparse（大文件模式）下直接拒绝并提示改用 summary；小计/行列总计按 §5.1 拍板默认全开（rowSubtotals / rowGrandTotals / colGrandTotals = true） |
+| `pivot-list` | read | 无 | 会话内创建的（`getPivotDefs`，origin=session）+ 导入的（`pivotListFromRaw(doc.pivotRaw ?? snapshot.__pivotRaw)`，origin=imported），每条含名称、宿主表/格、源区域、四区字段、值字段（field/agg/caption）、recalc；空表带 note |
+| `pivot-refresh` | write | `name?` | 调 `refreshPivot({ name, unitId, importedNames })`，`refreshed` / `unsupported`（含 code + reason）原样返回；`undoable` 按是否真的刷新了表 |
+
+执行路径：`task → taskRunner(pivot_op) → toolRunner → pivotStore.createPivotTable / refreshPivot / getPivotDefs + parse.pivotListFromRaw`——与后续 PB-4 PivotModal 的 UI 路径同调 `createPivotTable`，不重复造轮子。风险分级与 `summary` 相同（write，不进 `AGENT_DESTRUCTIVE`，`src/agent.ts` 未改）。
+
+### 3. 测试结果（全部本包复跑）
+
+| 命令 | 结果 |
+|---|---|
+| `pnpm exec tsc --noEmit` | 干净（含 zh/en 键对称与占位符检查） |
+| `scripts/test-regress-assistant.ts` | **264 ok / 0 FAIL**（新增 testPivotTasks：三条任务风险/目录文案（zh+en）/AGENT_DESTRUCTIVE 不收 pivot/runner 三 case/pivot_op 调 pivotStore 断言；taskUndoable(pivot-create)=true） |
+| `scripts/test-i18n.ts` / `test-i18n-live.ts` | 22/0、7/0 |
+| `scripts/test-ai-prompt-guard.ts` | **8/0，未刷基线**——三条任务只插入不改动，基线中文片段全部原样保留 |
+| `scripts/test-pivot-create.ts` / `test-pivot-package.ts` / `test-pivot-getpivotdata.ts` / `test-batch-ops.ts` | 792/0、57/0、49/0、154 ok/0（夹具需先 `make-pivot-fixtures.ts` + `make-pivot-a-check.ts`） |
+| 无头浏览器（vite :5391 + CDP，加载 `F1.xlsx`） | 见 §4 |
+
+### 4. 无头浏览器执行一致性（自造数据夹具 F1）
+
+- `runTask("pivot-create", { sheet:"订单明细", rows:["区域"], cols:["季度"], values:[{field:"销售额",agg:"sum"}], name:"PivotTableAI" })`：新表「数据透视表」出现并激活，回执 `created/sheet/source("订单明细!A1:D121")/rows/cols/values(含 caption 求和项:销售额)/tableRows 6/tableCols 6/undoable/note`；静态区与 §5.2.3 紧凑布局逐格一致（A1=求和项:销售额、B1=列标签、A2=行标签、B2:E2=Q1..Q4、F2=总计、F6=总计值 622739）。
+- `runTask("pivot-list")`：两条都在——PivotTableAI（origin=session，宿主 数据透视表!A1）与导入的 PivotTable1（origin=imported，宿主 透视表!A3，四区字段与 recalc 来自 PB-2 解析）。
+- `runTask("pivot-refresh", { name:"PivotTable1" })`（导入表）：`ok:false` + `code:"unsupported-imported"` + 本地化原因，`undoable:false`。
+- `runTask("pivot-refresh", { name:"PivotTableAI" })`（会话表）：改源数据一格（+1000）→ 总计 622739→623739；还原 → 刷新回 622739；`undoable:true`。语言切到 en-US 后 reason / sheetName（Pivot Table）/ caption（Sum of Amount）均走英文包。
+- 错误路径：非数值列 sum → 「值字段「产品」不是数值列，只能使用计数」（引擎抛，不建表）；4 个值字段 → 「值字段最多 3 个」。
+- 与 UI 路径的一致性：PivotModal 在 PB-4 分支尚未合并，本包一致性落到 API 层——任务链路与 UI 将来同调 `createPivotTable`，静态区布局 / 会话登记行为已按 PB-3 文档逐格核对。
+
+### 5. 提示词实量（buildAiManual 长度）
+
+| 量值 | main（前） | PB-5（后） | 增量 |
+|---|---|---|---|
+| 中文任务目录 `taskCatalog("zh-CN")` | 10,361 字符 | 10,900 字符 | **+539**（约 5.2%） |
+| 英文任务目录 `taskCatalog("en-US")` | 20,314 字符 | 21,683 字符 | **+1,369** |
+| `buildAiManual`（Node 实量，同一 prefs 入参，目录段随语言） | 37,030 字符 | 38,399 字符 | **+1,369**（中文界面约 +539） |
+
+增量全部来自三条任务目录行；aiManual.ts / agent.ts / help.ts 无改动。插入位置在 `summary` 之后，`summary` 之前的前缀逐字不变，前缀缓存仍可命中到 summary 行为止。
+
+### 6. 已知限制与遗留
+
+1. **导入透视表应用内刷新**：仍返回 `unsupported-imported`（PB-2 已提供行/列/值结构解析，按 `docs/pivot-b-report.md` §8 的衔接方案接入属后续包工作量，本包未动 pivotStore）。
+2. **pivot-list 空表 note**、`filters` 参数、`values[{field,agg}]` 里 agg 缺省 sum 等分支已实现；空表 note 分支未被无头用例覆盖（复用的浏览器 profile 会恢复上一会话文档），逻辑为单行三元，tsc 键检查已覆盖。
+3. **PB-7**：e2e 新段（另存 → 回读透视部件）不动 `scripts/e2e.py`（本包边界）；三端目验与 G-B 门禁归 PB-7/PB-8。
