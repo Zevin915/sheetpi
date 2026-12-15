@@ -99,9 +99,19 @@ function testPureFunctions() {
   assert(eq(rg("row", 11, 2, 1, 1, 9), { start: 11, count: 2 }), "remapGroup：下移时落点后的组不动");
   // 撤销（反向 move）：[3,7) 随反向移动回到 [4,8)
   assert(eq(rg("row", 3, 4, 8, 1, 1), { start: 4, count: 4 }), "remapGroup：撤销反向移动把组移回原位");
-  // 跨边界：按 remove 分支口径裁剪（保留头部）；整组在被挪带里时跟着走、不会被裁没
-  assert(eq(rg("row", 3, 4, 4, 2, 8), { start: 3, count: 2 }), "remapGroup：跨边界组裁剪保留头部");
+  // 跨边界（glm-5.4 复验后按参照语义）：带原位置在组内且映射不连续 → 留映射后含首行的那段
+  assert(eq(rg("row", 3, 4, 4, 2, 8), { start: 3, count: 2 }), "remapGroup：部分重叠留含首行的连续段");
   assert(eq(rg("row", 4, 2, 4, 2, 0), { start: 0, count: 2 }), "remapGroup：整组正好是被挪带时跟着落点走");
+  // 复验记错的 C1（组包住整条带、落点在组内 = 组内挪行）：映射连续，count 不变
+  assert(eq(rg("row", 0, 3, 1, 1, 0), { start: 0, count: 3 }), "remapGroup：C1 组内挪行整组保留（复验样本 0/3/1/1/0）");
+  // C2（组包住带、落点在组外）：留含首行（最小映射值）的那段
+  assert(eq(rg("row", 3, 6, 5, 2, 2), { start: 2, count: 2 }), "remapGroup：C2 组包住带落点在组外留首段");
+  // D（部分重叠）：同上口径
+  assert(eq(rg("row", 3, 4, 5, 4, 2), { start: 2, count: 2 }), "remapGroup：D 部分重叠留含首行的段");
+  // 带原位置不在组内、映射不连续（落点插进组里）：按插行语义撑大 count+n
+  assert(eq(rg("row", 4, 4, 0, 2, 6), { start: 2, count: 6 }), "remapGroup：落点插进组里撑大 count+n");
+  // 行 / 列同一套映射
+  assert(eq(rg("col", 0, 3, 1, 1, 0), rg("row", 0, 3, 1, 1, 0)), "remapGroup：行 / 列同一套映射");
   // 同位 / 落点在被挪带内部：原样返回
   assert(eq(rg("row", 4, 4, 1, 1, 1), { start: 4, count: 4 }), "remapGroup：t = s 同位不动");
   assert(eq(rg("row", 4, 4, 1, 1, 2), { start: 4, count: 4 }), "remapGroup：t = s+n 同位不动");
@@ -159,6 +169,51 @@ function testPureFunctions() {
   const overlap: Rect = { r1: 4, c1: 4, r2: 4, c2: 4 }; // 源和目标重叠的 E5
   assert(eq(collisionCellsFrom(matrix, dst, overlap), ["F6=9"]), "collisionCellsFrom：重叠部分不算碰撞");
   assert(eq(collisionCellsFrom([[{ v: "", t: 1 }, { f: "=1+2", v: null }]], { r1: 0, c1: 0, r2: 0, c2: 1 }, null), ["B1==1+2"]), "collisionCellsFrom：空串不算、公式算内容");
+}
+
+function testRemapExhaustive() {
+  // glm-5.4 复验（2026-12-16）的穷举口径做成属性测试：14 行、组 1-5 行、带 1-3 行、全落点，
+  // 行 / 列两类各穷举一遍。断言两条性质：
+  //   ① 映射后仍连续的情形（组内换位 / 落点在组内 / 整段平移）必须得到唯一正确答案；
+  //   ② 连续情形正向再反向（带从落点挪回原插入位置）必须回到原区间。
+  const ROWS = 14;
+  const mapOf = (s: number, n: number, t: number) => {
+    const f = t <= s ? t : t - n;
+    return (r: number): number =>
+      r >= s && r < s + n ? r - s + f
+        : t <= s ? (r >= t && r < s ? r + n : r)
+        : (r >= s + n && r < t ? r - n : r);
+  };
+  let sweepTotal = 0, contiguousCases = 0, contiguousCol = 0, bad = 0;
+  const badSamples: string[] = [];
+  for (const kind of ["row", "col"] as const) {
+    for (let g0 = 0; g0 < ROWS; g0++) for (let gc = 1; gc <= 5 && g0 + gc <= ROWS; gc++)
+      for (let s = 0; s < ROWS; s++) for (let n = 1; n <= 3 && s + n <= ROWS; n++) for (let t = 0; t <= ROWS; t++) {
+        if (t === s || (s < t && t < s + n)) continue;
+        sweepTotal++;
+        const map = mapOf(s, n, t);
+        const ms: number[] = [];
+        for (let r = g0; r < g0 + gc; r++) ms.push(map(r));
+        ms.sort((a, b) => a - b);
+        if (!ms.every((x, i) => i === 0 || x === ms[i - 1] + 1)) continue;
+        contiguousCases++;
+        if (kind === "col") contiguousCol++;
+        const ng = remapGroupForLineMove(kind, g0, gc, s, n, t);
+        if (!ng || ng.start !== ms[0] || ng.count !== ms.length) {
+          bad++;
+          if (badSamples.length < 3) badSamples.push(`${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+        }
+        // 对合：带从落点 f 挪回原插入位置（up 的反向插入位是 s+n，down 是 s），区间应复原
+        const f = t <= s ? t : t - n;
+        const t2 = t <= s ? s + n : s;
+        const ng2 = ng ? remapGroupForLineMove(kind, ng.start, ng.count, f, n, t2) : null;
+        if (!ng2 || ng2.start !== g0 || ng2.count !== gc) {
+          bad++;
+          if (badSamples.length < 3) badSamples.push(`对合 ${kind} 组[${g0},${g0 + gc}) 带[${s},${s + n}) t=${t}`);
+        }
+      }
+  }
+  assert(bad === 0, `remapGroup 穷举属性测试全对（参数组合 ${sweepTotal}，映射连续 ${contiguousCases} 例，映射正确 + 正反复原共 ${contiguousCases * 2} 条性质全过）${bad ? " 反例: " + badSamples.join("；") : ""}`);
 }
 
 function testRegistration() {
@@ -278,6 +333,7 @@ function testWiring() {
 }
 
 testPureFunctions();
+testRemapExhaustive();
 testRegistration();
 testI18n();
 testWiring();

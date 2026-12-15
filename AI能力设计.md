@@ -1151,7 +1151,7 @@ user N: 用户原话 + [环境] 焦点/选区/字段/metaVersion/偏好
 - 模型只看到 8 个工具：`get_context`、`describe_sheet`、`task`、`ask_user`、`skill_op`、`capture_page`、`read_page_image`、`screenshot`（后增的 `skill_op` 见 §31，`capture_page`/`read_page_image` 见 §37）。
 - 原子工具（range_op/format_op/data_op/summary_op/view_op/file_op/workbook_op/formula_op/sheet_op/run_command）**不再暴露**，模型无法自己拼。
 - `task` 的参数只描述槽位；真实执行在 `runTask` 里对接现有函数/命令。
-- 任务目录 66 个，分 read / write / danger（`src/tasks.ts`，2026-12-15 核对；原 60 条 + 在途 char2text 的 `num2text` + 5 条区域批量操作）。
+- 任务目录 69 个，分 read / write / danger（`src/tasks.ts`，2026-12-16 核对；原 60 条 + 在途 char2text 的 `num2text` + 5 条区域批量操作 + 3 条透视任务（PB-5：pivot-create / pivot-list / pivot-refresh）。2026-12-15 核对时是 66）。
   - 2026-12-03 第一批新增 11 个：`undo` / `redo` / `export-csv` / `unmerge` / `sheet-copy` / `sheet-move` / `sheet-hide` / `delete-sheets` / `chart-collection` / `auto-sum` / `zoom-to-selection`。来源：用户让语音助手自己探查功能缺失（73 条清单），标“不可调用”的有一半**界面早就有、AI 调不到**。
   - 同批扩参数：`format-style` 加 `numberFormat`（口语：百分比 / 千分位两位 / 万元 / 货币 / 日期）、`border`、`strike`、`fontFamily`；`chart-create` / `chart-update` 加 `xAxisTitle` / `yAxisTitle` / `axisUnit`（元 / 万元 / 亿 / 百分比）/ `axisDecimals` / `legendBorder` / `seriesNames`（`applyAxisStyle`，建图改图共用）。
   - 语音侧：近音纠正（`src/homophone.ts`，字段名当词典按拼音比，“藏林段 / 降临段”→“账龄段”；`resolveColumn` 加近音层）、重复指令去重（只管实时 / 自动对话）、长任务进度播报。
@@ -1797,7 +1797,7 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 
 ### 44.6 验证与提示词长度
 
-- **L0 提示词重新实量（2026-12-15）**：`buildAiManual('', '', 30)` = **23,996 字符**（其中 `taskCatalog` 任务目录 **10,361 字符**，66 条任务），`agentSystemPrompt()` = 696 字符；手册 + 角色系统文本合计约 **24.7k 字符**（按字符粗估约 1.6 万 tokens；工具 JSON schema 另计）。旧 §7.1 表里的 15.6k 是 2026-11-25 的历史实测，保留不改。
+- **L0 提示词重新实量（2026-12-16）**：`buildAiManual('', '', 30)` = **24,719 字符**（其中 `taskCatalog` 任务目录 **10,925 字符**，69 条任务：2026-12-15 的 66 条 + 透视 PB-5 新增 3 条），`agentSystemPrompt()` = 696 字符；手册 + 角色系统文本合计约 **25.4k 字符**（按字符粗估约 1.7 万 tokens；工具 JSON schema 另计）。旧 §7.1 表里的 15.6k 是 2026-11-25 的历史实测，保留不改；2026-12-15 那轮的 23,996 / 10,361 / 66 在进度记录里留档。
 - **pytest 89 条**（`audit-tools/probes/test_batch_ops.py`）：`TestClipboardSpike` 12 + `TestEngineFacts` 21 + `TestClearRange` 15 + `TestCopyRange` 12 + `TestMoveRegion` 10 + `TestShiftRange` 13 + `TestAutofillRange` 6；对 dev 构建 + 无头 Chrome 跑，数据全部自造。
 - **tsx 守卫**：新增 `scripts/test-batch-ops.ts`（纯函数、登记项、i18n 对称、接线源码断言，B6 时 154 项全过）；`test-regress-assistant.ts` 239、`test-i18n` 22、`test-confirm-undo` 61、`test-ai-prompt-guard` 8（未带 `--update-baseline`）。
 - **e2e**：新增 15.7d40（clear-range 确认卡/取消/执行/撤销）、15.7d41（主人场景四步）、15.7d42（整列移动 + 插入单元格 + 删除单元格）、15.7d43（autofill 不弹卡 + 目录 5 条新指令）、15.7d44（move 碰撞拒绝 + 覆盖预览/取消/执行）全部绿，环境既有 11 条红与 B0 基线逐项一致。
@@ -1808,6 +1808,6 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 - 过滤筛选隐藏行：copy / clear / autofill 一律拒绝（`bo.hiddenRows`，引擎会跳过它们）；move / shift 整块搬运不限制，隐藏行照样一起动；手动隐藏的行/列按普通格子处理。
 - 合并规则：被区域边界切开的合并一律拒绝；clear content 保留合并、formats/all 拆合并；move/copy 把源里的合并带走；shift insert 只允许整块在带内的合并、delete 遇合并一律拒绝；autofill 拒绝目标外侧有合并。
 - `shift-range` 的四条命令只认活动表：`withActiveSheet` 先 `activate()`（即使目标已是活动表也调用——快照里的 `mergeData` 要先 activate 才注册进 RefRangeService），执行后立刻切回；copy/move 执行完同样切回原活动表，撤销跨表操作时引擎会留在被改的表（同 Excel）。
-- `insert-range-move-down/right` 不一定长表：往下插要看 range 同列**下方**有没有内容、往右插看该行**右边**有没有内容，有才按 range 的行高/列宽实际增加表的 `maxRows`/`maxCols`（离表底多远都一样），而且是**累计**的——同一列连续插两次，表就长两次；回执 `rowsAdded` / `colsAdded` 按执行前后实际差回填，有差就报（2026-12-15 独立验证 X4 实测，订正「与已用区域是否够到表底无关」的旧说法）。
+- `insert-range-move-down/right` 不一定长表，增长由引擎按已用区域算（2026-12-16 干净快照逐例探钉）：往下插加 `max(「range 各列已用末行」+ range 高 − 「全表已用末行」, 0)` 行，往右插加 `max(「range 各行已用最右列」+ range 宽 − 「全表已用最右列」, 0)` 列——被插的行/列里**靠左 / 靠上**的内容同样会加列宽 / 表高（不是只看右方 / 下方），内容只在别的行 / 列时可能一列不加；连续插入会**累计**把表越撑越长；回执 `rowsAdded` / `colsAdded` 按执行前后实际差回填，有差就报（订正 2026-12-15 写的「只看下方 / 右方」与更早的「与已用区域是否够到表底无关」）。
 - 单数字种子 `series` 照抄单值（5,5,5,5），不是按步长 1；`autofill` 目标形状不对时引擎不校验（乱填/清源尾/双向乱序列/斜向抛 TypeError），任务层先做形状校验。
 - `move-region` 落点（减去与 source 重叠部分）有内容时默认拒绝（`bo.moveCollision`），`overwrite: true` 才执行并升 danger；跨表 copy/move 一步撤销两张表一起还原。

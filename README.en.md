@@ -70,7 +70,7 @@ The AI is not a plugin bolted onto a sidebar; it is part of the sheet. It knows 
 
 **Also**
 
-- **66 built-in tasks**: filter, sort, summarise, chart, format, write formulas, SQL queries
+- **69 built-in tasks**: filter, sort, summarise, chart, format, write formulas, SQL queries, pivot tables
 - **Batch range operations**: clear, copy (values/formulas/formats/column widths), move blocks/rows/columns, insert/delete cells, pattern autofill
 - **Three permission levels**: read-only, ask-before-writing, autonomous. Deleting, clearing and saving always ask, whatever the level
 - **Every step undoable**: the AI's changes share one undo stack with yours. ⌘Z is still ⌘Z
