@@ -82,6 +82,8 @@ export interface PivotSharedItem {
 }
 
 export interface PivotSharedItems {
+  /** 对应源字段名（顺序与源表头列序一致） */
+  field: string;
   /** 去重后的共享项，按首次出现顺序排列 */
   items: PivotSharedItem[];
   /** 以下标志省略 undefined，写出时统一用 0/1 布尔风格 */
@@ -296,6 +298,13 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
     throw new Error(`源网格列数（${fields.length}）与源区域 ${sourceRange.ref} 的 ${rangeWidth} 列不一致`);
   }
   if (grid.length < 2) throw new Error("源区域至少要有表头行和一行数据");
+  for (let r = 1; r < grid.length; r++) {
+    const row = grid[r];
+    if (!Array.isArray(row)) throw new Error(`源网格第 ${r + 1} 行不是数组`);
+    if (row.length > fields.length) {
+      throw new Error(`源网格第 ${r + 1} 行有 ${row.length} 列，超过表头的 ${fields.length} 列`);
+    }
+  }
 
   const zones: PivotZone[] = ["filters", "rows", "cols"];
   const zoneOf = new Map<string, PivotZone>();
