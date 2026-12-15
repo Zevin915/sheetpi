@@ -397,3 +397,76 @@ export function parsePivotTableStructure(pivotTableXml: string): ParsedPivotTabl
 3. **`Getpivotdata` 类不可导入**：规划假设不成立（§1），已按 `BaseFunction` 子类实现；若未来 Univer 导出该类，可无缝换基类。
 4. **公式描述**：未给 GETPIVOTDATA 重新注册 `registerDescriptions`（沿用上游英文描述）；如需中文函数说明可在后续包补。
 5. **PB-7**：e2e 新段与三端/应用内 G-B 验证未做（本包边界）；带列字段锚点的查询写法见 §3 的怪癖说明。
+
+## PB-4：四区创建 UI（PivotModal + pivotWizard）与 App 接线
+
+> 日期：2026-12-15 ｜ 执行：Orca worker（`task_a01f69da0da2`，dispatch `ctx_619456f4878d`）
+> 分支：`hz915/pivot-pb4`（基于 main `8a6e9ab`；未 push、未 bump 版本、未碰「进度记录」）
+> 规划依据：`docs/plan-20261215-pivot.md` §5.2.4 / §5.3 / §5.5 / §6（PB-4 行）；PB-3 契约见本文上一节。
+> 测试数据全部为脚本自造的通用假数据（东区/西区、甲/乙、Q1/Q2、100/200 等），无任何真实业务数据。
+
+### 1. 提交索引
+
+| 提交 | 内容 |
+|---|---|
+| `f27d509` | 代码：`src/modals/PivotModal.tsx`、`src/features/pivotWizard.ts`、`src/App.css`（只追加）、i18n `pivot.modal.*` 等新键（zh/en）、`src/ui/icons.tsx` pivotGrid 图标、`scripts/test-chart-wizards.ts` 补 pivotWizard 纯函数断言 |
+| `0363db3` | 代码：`src/App.tsx` 接线；`scripts/e2e.py` 新段 15.7c3（16 项检查） |
+| `8ceb044` | 修复：弹窗菜单 portal 冒泡误关弹窗、`buildPivotSpec` host 占位空串导致校验恒抛（两处都是无头冒烟发现） |
+| 本文所属提交 | 文档：本节 |
+
+### 2. 文件清单
+
+| 文件 | 性质 | 内容 |
+|---|---|---|
+| `src/modals/PivotModal.tsx` | 新增 | 照 SummaryModal 模式：字段云（num/txt 配色 + 角色徽标）+ 私有 FieldMenu（Popover，筛选/列/行角色切换、五档聚合、清除该字段）、四个投放区（筛选/列/行/值，值芯片带聚合下拉、非数值列禁非计数项）、确认前前 8 行 × 6 列实时预览（直接调 `renderPivotFromGrid`）、能力校验警示条、Esc/遮罩关闭。菜单是 modal-mask 的**兄弟节点**（见 §5 坑 1） |
+| `src/features/pivotWizard.ts` | 新增 | `onOpenPivotWith`（稀疏模式转「汇总表」并提示、`ensureSummarySelection` 扩选 + `summaryFields` 同款标题行判定、`readPivotSourceGrid` 读源网格、20 万格上限）、`onBuildPivotWith`（能力拦截 → `createPivotTable` → dirty + toast）、纯函数 `buildPivotSpec` / `pivotFieldNumFlags`（Node 可测，`summaryFields`/`getAPI` 走动态 import 避免拉进 CSS） |
+| `src/App.tsx` | 改 | `showPivot` / `pivotCfg` / `pivotFieldsState` / `pivotFieldTypes` / `pivotSource` / `pivotFieldMenu` 状态；工具栏按钮在「Σ 汇总」旁、同受 `has("summary")` 控制（不新增开关）；`nextPivotName` 取导入表名（`parsePivotsFromRaw`）+ 会话记录之外未用的 `PivotTable{n}`；Esc 统一关闭与伴随浮条 guard 加 `showPivot`；弹窗渲染在 SummaryModal 之后 |
+| `src/App.css` | 改 | 只追加：`.pivot-zones` 四区网格、`.pivot-live-preview` 预览表格、`.pivot-agg-select`、`.pivot-warning`（含深色主题）、`.pivot-preview-empty/foot/title`、`.pivot-modal` 宽度 |
+| `src/i18n/zh-CN.ts`、`en-US.ts` | 改 | 并入既有 `pivot` 单块：`modal.*`（title/hint/filterHint/preview*/fieldsTitle/create/errSpec/aggTitle）、`sparseFallback`、`toast.created`、`err.needTwoRows/needValue/nonNumericFieldDisabled/tooLarge/tooManyValues`；`app.menu.pivot`。复用既有键：`fieldMenu.role/rowField/colField/clear`、`sumModal.*` 徽标与移动、`pivot.info.none/filters/columns/rows/values`、`chartWizard.noSummaryArea/selectHeaderArea` |
+| `src/ui/icons.tsx` | 改 | 新增 `pivotGrid` 图标（表格 + 分组格线条，追加不改既有） |
+| `scripts/test-chart-wizards.ts` | 改 | 补 `testPivotWizardSpec`：数值启发式（千分位算数值、纯整数编号/YYYYMM 算文本）、`buildPivotSpec` 映射/caption/布局默认、`validatePivotSpec` 通过与同字段双区拦截、能力校验（数值列五档全开、文本列仅计数、原因带字段名）。155 → **167 ok / 0 FAIL** |
+| `scripts/e2e.py` | 改 | 新段 15.7c3（见 §4） |
+
+### 3. 交互流程与预览契约实现
+
+**流程**：选区（单格/单行自动扩到数据区，合并大标题行跳过——沿用 `onOpenSummaryWith` 的做法）→ 工具栏「数据透视表」→ `onOpenPivotWith`：
+1. 稀疏（大文件）模式：toast「已为你打开汇总表」并直接转 `onOpenSummary`（规划 v1 边界）；
+2. 读源：`ensureSummarySelection` 扩选 → `summaryFields` 判表头 → 标题行跳过 → `readPivotSourceGrid`（原始值 + 日期列显示文本启发式，与创建走同一份网格）→ 20 万格上限拦截；
+3. 弹窗内拖配（点字段芯片开菜单选角色/聚合；值芯片上有聚合下拉，非数值列的非计数项 disabled）；
+4. 预览：`useMemo` 里 `buildPivotSpec` → `renderPivotFromGrid`，按 `cells` 画前 8 行 × 6 列——`style.bg` 即表头底色、`style.indent` 换算 `padding-left`、`null` 画占位点；同一 memo 顺带跑 `pivotValueFieldCapabilities` 与 `validatePivotSpec`，违规给警示条并禁用创建按钮；
+5. 确认：`onBuildPivotWith` 再拦一次能力 → `createPivotTable`（PB-3 的 API：新表「数据透视表/_N」、值+样式+列宽一个撤销批次）→ **dirty + toast 由本包补**（PB-3 不管这两件事）。
+
+**预览一致性（契约：预览必须与写进工作表的结果一致）**：预览与创建共用同一份 `renderPivotFromGrid(spec, grid)` 输出——预览读 `render.cells`，创建走 `writePivotRenderToSheet(render)`，天然同源。无头冒烟做了实match：页面里 `import('/src/pivot/render.ts')` 按同一 spec/grid 算期望值，与**预览 DOM**（8×6 窗口，文本/表头底色/缩进 padding）和**最终静态区**（10×7 全量 `getDisplayValues`）三方逐格比对，**两处 mismatches 均为 0**；静态区样式实读 A1 = `{bl:1,bg:{rgb:"#D9E1F2"}}`、内层标签 A5 = `{pd:{l:12}}`。
+
+**透视表命名**：`nextPivotName()` 在 App 侧合并「导入透视表名（`parsePivotsFromRaw(doc.pivotRaw)`）+ 本会话 `getPivotDefs`」取未用的 `PivotTable{n}`；`createPivotTable` 内部还会对会话记录再去重一次（`_2` 后缀）。
+
+### 4. 测试结果
+
+| 门禁 | 结果 |
+|---|---|
+| `pnpm exec tsc --noEmit` | 干净（strict + noUnusedLocals） |
+| `scripts/test-chart-wizards.ts` | **167 ok / 0 FAIL**（原 155 + PB-4 12 项） |
+| `scripts/test-pivot-create.ts`（先生成夹具） | 792 通过 / 0 失败（不退步） |
+| `scripts/test-pivot-package.ts` | 57 通过 / 0 失败 |
+| `scripts/test-regressions.ts` | 121 ok / 0 FAIL |
+| `scripts/test-confirm-undo.ts` | 61 passed / 0 failed |
+| `scripts/test-i18n.ts` / `test-i18n-live.ts` | 22 / 7 通过，0 失败（zh/en 新键对称） |
+| `scripts/test-ai-prompt-guard.ts` | 8 通过 / 0 失败 |
+| `scripts/test-feature-toggles.ts` | 38 通过 / 0 失败（复用 summary 开关，无新增） |
+| `vite build` | 通过（仅既有 INEFFECTIVE_DYNAMIC_IMPORT 提示，新增 `pivotWizard→summary/univer` 动态导入与静态导入并存，不影响分块） |
+| **e2e 全量**（dev server 5233） | **346 ok / 11 FAIL**——与既有基线（330 ok / 11 条尾段抖动）**逐条一致**，346 = 330 + 新段 16 项，无新增失败。首跑因 sql.js 依赖预构建触发 Vite 整页 reload 在 131 ok 中止（既有环境现象），重启 dev server 复跑得到上述结果 |
+| **无头冒烟**（headless Chrome + CDP 探针，临时脚本未入库） | 两个行字段 + 一个列字段 + 两个值字段：五次芯片配置全成、预览 8×6 与期望渲染逐格一致（0 mismatch）、创建「数据透视表」10×7 静态区与期望渲染逐格一致（0 mismatch，总计 1060/计数 11 位置正确）、表头样式/缩进如上、**`api.undo()` 单步后宿主表消失、`api.redo()` 恢复** |
+
+**e2e 15.7c3 覆盖**：选区 → 工具栏按钮打开弹窗 → 空态预览 → num 芯片标识 → 行/列/值三次菜单配置 → 预览含表头（求和项:销售额 / 列标签 / 总计）→ 创建可点 → 确认后弹窗关、新表出现、文档 dirty → 静态区六格抽查（表头两行 + 东区 610 / 西区 450 / 总计 1060）→ Esc 关 → 回源表重选区重开 → Esc 再关 → 用例文档不保存清理。
+
+### 5. 已知限制与遗留
+
+1. **弹窗菜单必须挂在 modal-mask 外**：React portal 的点击事件沿 **React 树**冒泡（不是 DOM 树）——菜单放进 mask 里会把每次菜单点击冒泡成 mask 的「关闭弹窗」。首版踩了这坑（首个角色选完弹窗即消失），已改为 mask 的兄弟节点（与 App 顶层 FieldMenu 摆放一致）。后续给弹窗内嵌 Popover 的包注意同一坑。
+2. **`buildPivotSpec` 的 host 占位必须非空**：`validatePivotSpec`（`computePivot` / 能力校验 / 预览都过它）要求宿主表名非空；占位值永远会被 `createPivotTable` 替换，但不能给空串（首版给空串导致预览恒抛、创建按钮永不可点）。
+3. **筛选区（页字段）只写不算**：v1 compute 不按页字段筛选（PB-3 已知限制 §10.3），弹窗筛选区有「筛选字段暂不参与计算」角标；字段会进 `spec.filters` 并写出 XML `pageFields`。
+4. **预览窗口固定 8×6**：超出部分标「仅显示前 8 行 × 6 列」；行列数展示在预览脚注（`共 X 行 × Y 列`）。
+5. **同一个字段不能同时当两个值字段**（如「销售额求和 + 销售额计数」）：UI 按 field 去重（与 SummaryModal 同款），需要双聚合时 v1 不支持。
+6. **值字段能力拦截是双层的**：菜单/下拉按引擎口径（列里 ≥1 个有限数值即数值列）禁用不允许项；确认时再跑 `pivotValueFieldCapabilities` 兜底。数值启发式（≥80% 数值格）只用于芯片配色与徽标。
+7. **20 万格上限**沿用规划 §5.6：超限 toast 建议改用「Σ 汇总」。
+8. **pivot-refresh 未接 UI**（规划边界：PB-7 后统一考虑入口），未留任何半成品代码。
+9. **测试遗留**：`audit-tools/probes/` 的冒烟探针按临时处理未入库；如 PB-7 需要固化探针，可按 §3 的三方比对思路重写。

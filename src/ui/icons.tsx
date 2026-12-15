@@ -118,6 +118,10 @@ const ICONS: Record<string, ReactElement> = {
   rowcolsize: (
     <svg viewBox="0 0 24 24"><line x1="4" y1="4" x2="20" y2="4" /><line x1="4" y1="20" x2="20" y2="20" /><line x1="12" y1="8" x2="12" y2="16" /><polyline points="9.5 10.5 12 8 14.5 10.5" /><polyline points="9.5 13.5 12 16 14.5 13.5" /></svg>
   ),
+  // 数据透视表（PB-4）：表格 + 左上角分组格
+  pivotGrid: (
+    <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><line x1="3.5" y1="9.5" x2="20.5" y2="9.5" /><line x1="9.5" y1="4.5" x2="9.5" y2="19.5" /><line x1="9.5" y1="14.5" x2="20.5" y2="14.5" /></svg>
+  ),
 };
 
 export function Icon({ name }: { name: string }) {

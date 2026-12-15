@@ -9,6 +9,9 @@ import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
 import { setLangPref } from "../src/i18n";
+import { buildPivotSpec, pivotFieldNumFlags } from "../src/features/pivotWizard";
+import { validatePivotSpec } from "../src/pivot/model";
+import { pivotValueFieldCapabilities } from "../src/pivot/compute";
 
 // 本套件断言的默认文案是中文（例如没标题行时默认叫「图表」）。Node 里 navigator.language 是 en-US，
 // 不显式指定的话语言会跟着环境走、断言中文就会挂。这里固定成中文：测的是中文界面的行为。
@@ -546,6 +549,51 @@ async function testChartGeometryRoundTrip() {
   assert(a2.col === 0 && a2.row === 15 && a2.width === 900 && a2.height === 500, `存回再打开：新建的图在 A16、900×500（实际 ${JSON.stringify(a2)}）`);
 }
 
+/* ===== 透视表创建向导（PB-4）：纯函数部分与汇总向导共用这套标题行判定思路，一起在这里回归 ===== */
+function testPivotWizardSpec() {
+  const fields = ["区域", "产品", "季度", "销售额", "订单号", "促销"];
+  const grid: any[][] = [
+    fields,
+    ["东区", "甲", "Q1", 100, "20260101", "是"],
+    ["东区", "乙", "Q2", 200, "20260102", "否"],
+    ["西区", "甲", "Q1", "1,200", "202601", "是"],
+    ["西区", "乙", "Q2", "", "202602", "否"],
+    ["东区", "甲", "Q2", 50, "20260103", "否"],
+  ];
+  // 数值列启发式（与 onOpenSummaryWith 的 typeFlags 同口径）：销售额是数值列；订单号（纯整数编号 / YYYYMM）是文本列
+  const flags = pivotFieldNumFlags(grid);
+  assert(flags[3] === true, "透视数值启发式：销售额（含千分位串）算数值列");
+  assert(flags[4] === false, "透视数值启发式：订单号（纯整数 / YYYYMM）不算数值列");
+  assert(flags[0] === false && flags[1] === false && flags[2] === false && flags[5] === false, "透视数值启发式：区域 / 产品 / 季度 / 促销是文本列");
+
+  const cfg = { filters: [5], rows: [0, 1], cols: [2], values: [{ field: 3, agg: "sum" as const }, { field: 4, agg: "count" as const }] };
+  const spec = buildPivotSpec(cfg, fields, { sheet: "订单明细", ref: "A1:F6" }, "PivotTable1");
+  assert(spec.rows.join("|") === "区域|产品" && spec.cols[0] === "季度" && spec.filters[0] === "促销", "buildPivotSpec：下标按 pivotFieldsState 映射成字段名");
+  assert(spec.values.map((v) => `${v.field}:${v.agg}:${v.caption}`).join(" / ") === "销售额:sum:求和项:销售额 / 订单号:count:计数项:订单号", `buildPivotSpec：值字段 caption 用 defaultValueCaption（实际 ${spec.values.map((v) => v.caption).join(" / ")}）`);
+  assert(spec.layout === "compact" && spec.rowSubtotals === true && spec.rowGrandTotals === true && spec.colGrandTotals === true, "buildPivotSpec：布局固定紧凑、总计/小计默认全开");
+  assert(spec.source.sheet === "订单明细" && spec.source.ref === "A1:F6", "buildPivotSpec：源表与区域原样带入（host 由 createPivotTable 替换）");
+  // 组装出来的 spec 必须过模型校验（区域 6 列 × 7 行与网格一致；createPivotTable 会替换 host）
+  const inWorkbook: any = { ...spec, host: { sheet: "数据透视表", cell: "A1" } };
+  let validated = true;
+  try { validatePivotSpec(inWorkbook, grid); } catch { validated = false; }
+  assert(validated, "buildPivotSpec：组装的 spec 过 validatePivotSpec（含行列数与源区域一致）");
+  // 同一字段进两个区：模型校验要拦（UI 由芯片互斥保证，这里防纯函数退化）
+  let dupRejected = false;
+  try { validatePivotSpec({ ...inWorkbook, filters: [2] }, grid); } catch { dupRejected = true; }
+  assert(dupRejected, "模型校验：同一字段同时进筛选区和列区被拦");
+
+  // 能力校验（UI 侧拦截与引擎一致）：非数值列只能计数
+  const caps = pivotValueFieldCapabilities(inWorkbook, grid);
+  const sumCap = caps.find((c) => c.field === "销售额");
+  const countCap = caps.find((c) => c.field === "订单号");
+  assert(!!sumCap?.allowed && sumCap.allowedAggs.length === 5, "能力校验：销售额（数值列）五种聚合都允许");
+  assert(!!countCap && countCap.allowed && countCap.allowedAggs.join(",") === "count", "能力校验：订单号（文本列）的计数被允许、可选聚合只有计数");
+  // 同一文本列配非计数聚合 → 不允许，且原因带字段名（UI 靠它拦创建）
+  const capsBad = pivotValueFieldCapabilities({ ...inWorkbook, values: [{ field: "订单号", agg: "sum", caption: "求和项:订单号" }] }, grid);
+  const badCap = capsBad[0];
+  assert(!badCap.allowed && !!badCap.reason && badCap.reason.includes("订单号"), `能力校验：文本列求和不允许并给带字段名的原因（实际 ${badCap.reason}）`);
+}
+
 async function main() {
   testDetectTitleRow();
   testBuildChartModelTitleRow();
@@ -555,6 +603,7 @@ async function main() {
   testResizeRect();
   testPatchResizedAnchor();
   testChartGeometry();                       // 新增
+  testPivotWizardSpec();                     // PB-4：透视创建向导纯函数
   testAggregateFuncs();
   testWarmPalette();
   await testChartAnchorRoundTrip();
