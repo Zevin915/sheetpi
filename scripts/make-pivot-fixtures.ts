@@ -154,7 +154,7 @@ export function pivotTableXml(spec: PivotXmlSpec): string {
         : `<dataField fld="${d.fld}" subtotal="${d.subtotal}"/>`,
     ).join("")}</dataFields>`);
   }
-  parts.push(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="1" showColStripes="1" showLastColumn="1"/>`);
+  parts.push(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>`);
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${root}${parts.join("")}</pivotTableDefinition>`;
 }
 

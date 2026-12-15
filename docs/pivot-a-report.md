@@ -154,3 +154,7 @@ pnpm exec tsx scripts/make-pivot-a-check.ts
 - **e2e 尾段 11 条 FAIL**：既有/偶发，与透视无关，未在本分支修复；判定回归请按失败清单 diff。
 - **`test-ai-prompt-guard.ts --update-baseline` 不刷新帮助索引**：见 §5.5，建议后续单独修。
 - 未推送远程、未改版本号、未触碰 `main` 与「进度记录」。
+
+## 10. 补记：夹具默认样式修正（主人目验后）
+
+主人目验反馈透视表保真正常，但打开看到灰色行/列条纹背景。来源是夹具生成器 `scripts/make-pivot-fixtures.ts:157` 的 `pivotTableStyleInfo` 沿用了 excelize 蓝图的 `showRowStripes="1" showColStripes="1"`；已改为与 Excel 真实新建样本（`tests/fixtures/pivot/reference/ExcelPivotTableSample-apache-poi.xlsx`）一致的 `name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"`（关闭条纹）。随后按生成器重新生成 `public/test-assets/pivot/` 全部夹具（F1/F2/F3/F4/F1s/F2s/F3s 与 `current/*`）及 A 目验包 5 份（`public/test-assets/pivot/a/`），产物内 17 个 pivotTable 部件均确认条纹为 0；数值期望不变（F1 汇总 华北 227427 / 总计 622739，A-T3 刷新后 华北 229952 / 总计 625264，A-T8 总计 742739）。修正提交紧随 `9813dc2`，复跑 `tsc` 干净、`test-pivot` 61/0、`test-pivot-package` 57/0、`test-regressions` 121/0、`test-confirm-undo` 61/0、`test-convert` 通过。
