@@ -77,6 +77,7 @@ import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
 import { SummaryModal, type SummaryModalCtx } from "./modals/SummaryModal";
+import { PivotInfoModal } from "./modals/PivotInfoModal";
 import { SearchModal, type SearchModalCtx } from "./modals/SearchModal";
 import { PagesPanel, type PagesPanelCtx } from "./modals/PagesPanel";
 import { HelpCenter, type HelpCenterCtx } from "./modals/HelpCenter";
@@ -87,6 +88,7 @@ import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/S
 import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
+import { parsePivotsFromRaw, type ParsedPivot } from "./pivot/parse";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -351,6 +353,7 @@ export default function App() {
     wheelRow?: number; wheelCol?: number; wheelMoved?: boolean;
   }>>({});
   const [pivotNotice, setPivotNotice] = useState<{ name: string; count: number; sheets: string[]; extras?: string[] } | null>(null);
+  const [pivotInfo, setPivotInfo] = useState<{ name: string; pivots: ParsedPivot[] } | null>(null);
   const [largeFileNotice, setLargeFileNotice] = useState<{ name: string; cells: number; rows: number; cols: number; sparse?: boolean } | null>(null);
   const [dataQuery, setDataQuery] = useState<null | {
     headers: any[]; totalRows: number; getChunk: (start: number, count: number) => Promise<any[][]>;
@@ -1744,6 +1747,16 @@ export default function App() {
       extras: prev?.extras ?? (Array.isArray(doc.snapshot?.__pivots?.extras) ? doc.snapshot.__pivots.extras : []),
     }));
   };
+  /** 提示条「查看」：从当前文档的 __pivotRaw 解析只读结构，打开 PivotInfoModal（PB-2） */
+  const openPivotInfo = () => {
+    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    const raw = doc?.pivotRaw ?? doc?.snapshot?.__pivotRaw ?? null;
+    setPivotInfo({
+      name: doc?.name ?? pivotNotice?.name ?? "",
+      pivots: parsePivotsFromRaw(raw),
+    });
+  };
+  const closePivotInfo = () => setPivotInfo(null);
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
     logEvent({ type: "file.open", actor: "user", action: tr("app.tip.openWorkbook"), doc: fileName, detail: ref?.path ? "path" : ref ? "handle" : "memory" });
     let existing: Doc | undefined;
@@ -4059,7 +4072,15 @@ export default function App() {
       {pivotNotice && (
         <div className="pivot-notice">
           <span>{trf("app.notice.pivotDetail", { n: pivotNotice.count, sheets: pivotNotice.sheets.length ? trf("app.label.sheetsInParens", { list: pivotNotice.sheets.join(tr("common.listSeparator")) }) : "" })}{(pivotNotice.extras?.length ?? 0) > 0 ? ` ${tr("app.notice.pivotExtras")}` : ""}</span>
-          <button onClick={() => setPivotNotice(null)} title={tr("app.tip.closeNotice")}>×</button>
+          <button onClick={() => setPivotNotice(null)} title={tr("app.tip.closeNotice")} style={{ order: 2 }}>×</button>
+          <button
+            className="pivot-view-btn"
+            onClick={openPivotInfo}
+            style={{
+              order: 1, fontSize: 11.5, lineHeight: 1.3, padding: "3px 9px", border: "1px solid rgba(138,75,0,0.3)",
+              borderRadius: 6, background: "transparent", color: "inherit", cursor: "pointer", whiteSpace: "nowrap",
+            }}
+          >{tr("pivot.view")}</button>
         </div>
       )}
 
@@ -4512,6 +4533,10 @@ export default function App() {
       )}
 
       {showSummary && summaryFieldsState && <SummaryModal ctx={summaryModalCtx} />}
+
+      {pivotInfo && (
+        <PivotInfoModal ctx={{ pivots: pivotInfo.pivots, docName: pivotInfo.name, onClose: closePivotInfo }} />
+      )}
 
       {fieldMenu && <FieldMenu ctx={fieldMenuCtx} />}
 
