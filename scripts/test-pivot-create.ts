@@ -31,6 +31,35 @@ import {
   estimatePivotLayout,
   scanPivotSharedItems,
 } from "../src/pivot/xml";
+import {
+  assertPivotValueCapabilities,
+  computePivot,
+  pivotValueFieldCapabilities,
+  pivotValuesEqual,
+  type PivotComputedValue,
+} from "../src/pivot/compute";
+import {
+  PIVOT_INDENT_PX,
+  PIVOT_RENDER_COLORS,
+  pivotHeaderSignature,
+  renderCellAt,
+  renderPivot,
+  renderPivotFromGrid,
+  type PivotRenderStyle,
+} from "../src/pivot/render";
+import {
+  attachCreatedPivots,
+  clearPivotDefs,
+  computeRefreshedPivot,
+  consumePivotSaveOutput,
+  getPivotDefs,
+  hostMatchesPivotHeader,
+  pivotGridFromSnapshot,
+  registerPivotDef,
+  resetPivotDefsForTests,
+  type PivotSessionDef,
+} from "../src/pivot/pivotStore";
+import { detectPivotTables, extractPivotParts, snapshotToXlsx, xlsxToSnapshot } from "../src/convert";
 
 let ok = 0;
 let fail = 0;
@@ -1045,6 +1074,769 @@ async function testPureFunctionsAndErrors(): Promise<void> {
   );
 }
 
+// ---------- PB-3：聚合引擎 / 紧凑布局渲染 / 缩进映射 / 撤销联动 / 保存 ----------
+
+const zhOpts = { lang: "zh-CN" as const };
+
+const aggGrid: PivotGrid = [
+  ["组", "值", "备注"],
+  ["甲", 10, "a"],
+  ["甲", 20, ""],
+  ["甲", null, null],
+  ["甲", "-", "x"],
+  ["乙", -5, true],
+  ["乙", 0, "  "],
+  ["乙", null, ""],
+  ["丙", null, "z"],
+];
+
+function aggSpec(field: string, agg: PivotSpec["values"][number]["agg"], overrides: Partial<PivotSpec> = {}): PivotSpec {
+  return {
+    name: "AggPivot",
+    source: { sheet: "明细", ref: "A1:C9" },
+    host: { sheet: "透视", cell: "A1" },
+    filters: [],
+    rows: ["组"],
+    cols: [],
+    values: [{ field, agg, caption: `${agg}:${field}` }],
+    layout: "compact",
+    rowSubtotals: true,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+    ...overrides,
+  };
+}
+
+function rowByPath(rows: { path: string[]; label: string; kind: string }[], path: string[]): any {
+  return rows.find((r) => r.kind === "leaf" && r.path.join("\u0001") === path.join("\u0001"));
+}
+
+function testComputeAggregations(): void {
+  console.log("== PB-3: 聚合规则（空白/文本、能力校验） ==");
+  const sum = computePivot(aggSpec("值", "sum"), aggGrid, zhOpts);
+  const bySum = (label: string) => sum.rows.find((r) => r.label === label);
+  assert(pivotValuesEqual(bySum("甲")?.values[0] as any, 30), "求和：甲 = 30（忽略文本与空白）");
+  assert(pivotValuesEqual(bySum("乙")?.values[0] as any, -5), "求和：乙 = -5（负数与 0）");
+  assert(pivotValuesEqual(bySum("丙")?.values[0] as any, 0), "求和：丙全空 = 0（与 summary 同口径）");
+  assert(pivotValuesEqual(sum.grandTotal.values[0] as any, 25), "求和：总计 = 25");
+  assert(sum.grandTotal.kind === "grandTotal" && sum.grandTotal.label === "总计", "总计行标签（zh-CN）");
+
+  const cnt = computePivot(aggSpec("值", "count"), aggGrid, zhOpts);
+  const byCnt = (label: string) => cnt.rows.find((r) => r.label === label);
+  assert(byCnt("甲")?.values[0] === 3, "计数(值)：甲 = 3（10/20/\"-\"，空白不算）");
+  assert(byCnt("乙")?.values[0] === 2, "计数(值)：乙 = 2（-5/0，空白不算）");
+  assert(byCnt("丙")?.values[0] === 0, "计数(值)：丙 = 0");
+  assert(cnt.grandTotal.values[0] === 5, "计数(值)：总计 = 5");
+
+  const avg = computePivot(aggSpec("值", "avg"), aggGrid, zhOpts);
+  const byAvg = (label: string) => avg.rows.find((r) => r.label === label);
+  assert(pivotValuesEqual(byAvg("甲")?.values[0] as any, 15), "平均：甲 = 15");
+  assert(pivotValuesEqual(byAvg("乙")?.values[0] as any, -2.5), "平均：乙 = -2.5");
+  assert(byAvg("丙")?.values[0] === null, "平均：丙无数值 = 空白（null）");
+  assert(pivotValuesEqual(avg.grandTotal.values[0] as any, 6.25), "平均：总计 = 25/4 = 6.25（只除数到数值格）");
+
+  const max = computePivot(aggSpec("值", "max"), aggGrid, zhOpts);
+  const byMax = (label: string) => max.rows.find((r) => r.label === label);
+  assert(pivotValuesEqual(byMax("甲")?.values[0] as any, 20), "最大：甲 = 20");
+  assert(pivotValuesEqual(byMax("乙")?.values[0] as any, 0), "最大：乙 = 0");
+  assert(byMax("丙")?.values[0] === null, "最大：丙无数值 = 空白");
+  assert(pivotValuesEqual(max.grandTotal.values[0] as any, 20), "最大：总计 = 20");
+
+  const min = computePivot(aggSpec("值", "min"), aggGrid, zhOpts);
+  const byMin = (label: string) => min.rows.find((r) => r.label === label);
+  assert(pivotValuesEqual(byMin("甲")?.values[0] as any, 10), "最小：甲 = 10（忽略文本 \"-\"）");
+  assert(pivotValuesEqual(byMin("乙")?.values[0] as any, -5), "最小：乙 = -5");
+  assert(byMin("丙")?.values[0] === null, "最小：丙无数值 = 空白");
+  assert(pivotValuesEqual(min.grandTotal.values[0] as any, -5), "最小：总计 = -5");
+
+  const cntNote = computePivot(aggSpec("备注", "count"), aggGrid, zhOpts);
+  const byNote = (label: string) => cntNote.rows.find((r) => r.label === label);
+  assert(byNote("甲")?.values[0] === 2, "计数(备注)：甲 = 2（a/x；空串不算）");
+  assert(byNote("乙")?.values[0] === 2, "计数(备注)：乙 = 2（true 与空格串算非空）");
+  assert(byNote("丙")?.values[0] === 1, "计数(备注)：丙 = 1");
+  assert(cntNote.grandTotal.values[0] === 5, "计数(备注)：总计 = 5");
+
+  const caps = pivotValueFieldCapabilities(aggSpec("值", "sum"), aggGrid, zhOpts);
+  assert(
+    caps.length === 1 && caps[0].numericField === true && caps[0].numericCells === 4 && caps[0].nonEmptyCells === 5 && caps[0].allowed,
+    "能力校验：数值列（4 数值 / 5 非空）允许求和",
+  );
+  const noteCaps = pivotValueFieldCapabilities(aggSpec("备注", "sum"), aggGrid, zhOpts);
+  assert(
+    noteCaps[0].numericField === false && noteCaps[0].allowed === false &&
+      noteCaps[0].allowedAggs.join(",") === "count" && /只能使用计数/.test(noteCaps[0].reason ?? ""),
+    "能力校验：非数值列只允许计数",
+  );
+  assertThrows(
+    () => computePivot(aggSpec("备注", "sum"), aggGrid, zhOpts),
+    /只能使用计数/,
+    "能力校验：文本列求和抛错（UI/AI 可先调用能力校验拦）",
+  );
+  assertThrows(
+    () => assertPivotValueCapabilities(aggSpec("备注", "avg"), aggGrid, zhOpts),
+    /只能使用计数/,
+    "assertPivotValueCapabilities 抛错",
+  );
+  assert(!assertThrowsProbe(() => assertPivotValueCapabilities(aggSpec("备注", "count"), aggGrid, zhOpts)), "计数对文本列放行");
+  assert(pivotValuesEqual(1.0000000001, 1, 1e-6) && !pivotValuesEqual(1.2, 1.1), "pivotValuesEqual 浮点容差");
+}
+
+function assertThrowsProbe(fn: () => unknown): boolean {
+  try {
+    fn();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+const summaryGrid: PivotGrid = [
+  ["地区", "产品", "季度", "金额"],
+  ["东区", "甲", "Q1", 100],
+  ["东区", "甲", "Q2", 200],
+  ["东区", "乙", "Q1", 50],
+  ["西区", "甲", "Q1", 70],
+  ["西区", "甲", "Q2", "-"],
+  ["西区", "乙", "Q2", 30],
+  ["西区", "乙", "Q2", null],
+];
+
+function summaryLikeRows(grid: PivotGrid, predicates: Record<string, string>, colField: string | null, colVal: string | null): PivotGrid {
+  const headers = grid[0].map(String);
+  const data = grid.slice(1);
+  return data.filter((row) => {
+    for (const [f, v] of Object.entries(predicates)) {
+      const idx = headers.indexOf(f);
+      const raw = idx >= 0 ? row[idx] : undefined;
+      if (String(raw ?? "") !== v) return false;
+    }
+    if (colField !== null && colVal !== null) {
+      const idx = headers.indexOf(colField);
+      if (String(row[idx] ?? "") !== colVal) return false;
+    }
+    return true;
+  }) as PivotGrid;
+}
+
+function summaryLikeSum(rows: PivotGrid, field: string): number {
+  const idx = summaryGrid[0].map(String).indexOf(field);
+  let total = 0;
+  for (const row of rows) {
+    const v = row[idx];
+    if (typeof v === "number" && Number.isFinite(v)) total += v;
+  }
+  return total;
+}
+
+function summaryLikeCount(rows: PivotGrid, field: string): number {
+  const idx = summaryGrid[0].map(String).indexOf(field);
+  let n = 0;
+  for (const row of rows) {
+    const v = row[idx];
+    if (v !== null && v !== undefined && v !== "") n++;
+  }
+  return n;
+}
+
+function testComputeVsSummaryAndLayout(): void {
+  console.log("== PB-3: 与 summary.ts 同口径对拍 / 列展开顺序 / 小计总计 ==");
+  const spec: PivotSpec = {
+    name: "SummaryLike",
+    source: { sheet: "明细", ref: "A1:D8" },
+    host: { sheet: "透视", cell: "A1" },
+    filters: [],
+    rows: ["地区", "产品"],
+    cols: ["季度"],
+    values: [
+      { field: "金额", agg: "sum", caption: "求和项:金额" },
+      { field: "金额", agg: "count", caption: "计数项:金额" },
+    ],
+    layout: "compact",
+    rowSubtotals: true,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+  };
+  const computed = computePivot(spec, summaryGrid, zhOpts);
+
+  // 列展开顺序：列组合升序 → 每组内按值字段顺序 → 末尾列总计（按值字段顺序）
+  assert(
+    JSON.stringify(computed.columns.map((c) => `${c.isTotal ? "T" : "G"}:${c.colLabels.join("/")}:${c.value.agg}`)) ===
+      JSON.stringify(["G:Q1:sum", "G:Q1:count", "G:Q2:sum", "G:Q2:count", "T::sum", "T::count"]),
+    "列展开顺序：Q1(求和,计数) → Q2(求和,计数) → 总计(求和,计数)",
+  );
+  assert(
+    computed.columns.slice(0, 4).every((c) => c.groupIndex === Math.floor(computed.columns.indexOf(c) / 2)) &&
+      computed.columns[4].groupIndex === -1 && computed.columns[4].isTotal === true && computed.columns[5].isTotal === true,
+    "列对象：groupIndex / isTotal 标记正确",
+  );
+
+  const colIndex = (q: string, agg: "sum" | "count") =>
+    computed.columns.findIndex((c) => !c.isTotal && c.colLabels[0] === q && c.value.agg === agg);
+  const totalIndex = (agg: "sum" | "count") => computed.columns.findIndex((c) => c.isTotal && c.value.agg === agg);
+
+  // 叶子逐格与 summary 口径对拍（同样的行字段 / 列字段 / 值字段）
+  const leafQue = rowByPath(computed.rows, ["东区", "甲"]);
+  assert(!!leafQue, "存在叶子 东区/甲");
+  assert(pivotValuesEqual(leafQue.values[colIndex("Q1", "sum")], summaryLikeSum(summaryLikeRows(summaryGrid, { 地区: "东区", 产品: "甲" }, "季度", "Q1"), "金额")), "对拍：东区/甲 Q1 求和");
+  assert(pivotValuesEqual(leafQue.values[colIndex("Q2", "sum")], summaryLikeSum(summaryLikeRows(summaryGrid, { 地区: "东区", 产品: "甲" }, "季度", "Q2"), "金额")), "对拍：东区/甲 Q2 求和");
+  assert(leafQue.values[colIndex("Q1", "count")] === summaryLikeCount(summaryLikeRows(summaryGrid, { 地区: "东区", 产品: "甲" }, "季度", "Q1"), "金额"), "对拍：东区/甲 Q1 计数");
+  assert(leafQue.values[totalIndex("sum")] === summaryLikeSum(summaryLikeRows(summaryGrid, { 地区: "东区", 产品: "甲" }, null, null), "金额"), "对拍：东区/甲 行总计求和");
+
+  const leafWest = rowByPath(computed.rows, ["西区", "甲"]);
+  assert(
+    pivotValuesEqual(leafWest.values[colIndex("Q2", "sum")] as any, 0) &&
+      leafWest.values[colIndex("Q2", "count")] === 1,
+    "文本/空白：西区/甲 Q2（只有文本 \"-\"）求和 0、计数 1",
+  );
+  assert(
+    leafWest.values[colIndex("Q1", "sum")] === 70 && leafWest.values[colIndex("Q1", "count")] === 1,
+    "对拍：西区/甲 Q1 = 70 / 1",
+  );
+  const leafWestB = rowByPath(computed.rows, ["西区", "乙"]);
+  assert(
+    leafWestB.values[colIndex("Q2", "count")] === 1 && pivotValuesEqual(leafWestB.values[colIndex("Q2", "sum")] as any, 30),
+    "计数不计空白：西区/乙 Q2（30 + 空白）计数 1、求和 30",
+  );
+
+  // 小计与总计位置：每个外层组先出小计行（kind=subtotal，带小计值），再出叶子
+  const shape = computed.rows.map((r) => `${r.kind}:${r.level}:${r.path.join("/")}:${r.label}`);
+  assert(
+    JSON.stringify(shape) ===
+      JSON.stringify([
+        "subtotal:0:东区:东区",
+        "leaf:1:东区/甲:甲",
+        "leaf:1:东区/乙:乙",
+        "subtotal:0:西区:西区",
+        "leaf:1:西区/甲:甲",
+        "leaf:1:西区/乙:乙",
+      ]),
+    "小计行落在分组标签行（外层小计在子项之前）",
+  );
+  const subEast = computed.rows.find((r) => r.kind === "subtotal" && r.label === "东区")!;
+  assert(
+    pivotValuesEqual(subEast.values[colIndex("Q1", "sum")] as any, summaryLikeSum(summaryLikeRows(summaryGrid, { 地区: "东区" }, "季度", "Q1"), "金额")) &&
+      pivotValuesEqual(subEast.values[colIndex("Q2", "sum")] as any, summaryLikeSum(summaryLikeRows(summaryGrid, { 地区: "东区" }, "季度", "Q2"), "金额")),
+    "小计值：东区 Q1/Q2 与 summary 口径一致",
+  );
+  assert(
+    pivotValuesEqual(computed.grandTotal.values[totalIndex("sum")] as any, 450) &&
+      computed.grandTotal.values[totalIndex("count")] === 6,
+    "总计值：全局求和 450、计数 6",
+  );
+  assert(
+    computed.grandTotal.values[colIndex("Q1", "sum")] === 220 &&
+      computed.grandTotal.values[colIndex("Q2", "sum")] === 230,
+    "总计行按列：Q1=220、Q2=230",
+  );
+  assert(computed.grandTotal.path.length === 0 && computed.grandTotal.level === 0, "总计行 path 为空");
+
+  // 关闭列总计 / 关闭行小计 / 多值无列字段
+  const noColTotal = computePivot({ ...spec, colGrandTotals: false }, summaryGrid, zhOpts);
+  assert(noColTotal.columns.length === 4 && noColTotal.columns.every((c) => !c.isTotal), "colGrandTotals=false：不展开列总计列");
+  assert(noColTotal.rows[0].rowTotals.length === 2, "rowTotals 始终按值字段提供（不受列总计开关影响）");
+
+  const noSub = computePivot({ ...spec, rowSubtotals: false }, summaryGrid, zhOpts);
+  assert(noSub.rows.length === 4 && noSub.rows.every((r) => r.kind === "leaf"), "rowSubtotals=false：只有叶子行");
+  assert(noSub.rows.every((r) => r.level === 1), "rowSubtotals=false：叶子行缩进层级仍为 1");
+
+  const multiNoCols = computePivot(
+    {
+      ...spec,
+      cols: [],
+      values: [
+        { field: "金额", agg: "sum", caption: "求和项:金额" },
+        { field: "金额", agg: "avg", caption: "平均值项:金额" },
+      ],
+    },
+    summaryGrid,
+    zhOpts,
+  );
+  assert(
+    multiNoCols.columns.length === 2 && multiNoCols.columns.every((c) => c.colLabels.length === 0 && !c.isTotal) &&
+      multiNoCols.columns[0].value.agg === "sum" && multiNoCols.columns[1].value.agg === "avg",
+    "多值无列字段：列顺序 = 值字段顺序",
+  );
+}
+
+const renderGrid: PivotGrid = [
+  ["区域", "产品", "季度", "销售额"],
+  ["东区", "甲", "Q1", 100],
+  ["东区", "甲", "Q2", 200],
+  ["东区", "乙", "Q1", 50],
+  ["西区", "甲", "Q1", 70],
+  ["西区", "甲", "Q2", 80],
+];
+
+function renderTestSpec(overrides: Partial<PivotSpec> = {}): PivotSpec {
+  return {
+    name: "PivotTable1",
+    source: { sheet: "明细", ref: "A1:D6" },
+    host: { sheet: "数据透视表", cell: "A3" },
+    filters: [],
+    rows: ["区域", "产品"],
+    cols: ["季度"],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    layout: "compact",
+    rowSubtotals: true,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+    ...overrides,
+  };
+}
+
+function testCompactRender(): void {
+  console.log("== PB-3: 紧凑布局静态渲染 ==");
+  const spec = renderTestSpec();
+  const computed = computePivot(spec, renderGrid, zhOpts);
+  const render = renderPivot(spec, computed);
+  const cell = (r: number, c: number) => renderCellAt(render, r, c);
+
+  assert(render.headerRows === 2, "有列字段：两行表头");
+  assert(render.rows === 8 && render.cols === 4, "渲染尺寸：8 行 × 4 列（2 表头 + 5 行 + 总计）");
+  assert(JSON.stringify(render.dimensions) === JSON.stringify({ headerRows: 2, dataRows: 5, totalRows: 8, totalCols: 4 }), "dimensions 与 estimatePivotLayout 口径一致");
+  assert(render.anchor.cell === "A3" && render.anchor.row === 3 && render.anchor.col === 1, "anchor 来自 host.cell");
+
+  // 表头三格：值标题 / 列标签 / 行标签
+  assert(cell(0, 0)?.v === "求和项:销售额" && cell(0, 1)?.v === "列标签", "表头第一行：值标题 | 列标签");
+  assert(cell(1, 0)?.v === "行标签" && cell(1, 1)?.v === "Q1" && cell(1, 2)?.v === "Q2" && cell(1, 3)?.v === "总计", "表头第二行：行标签 | 列项 + 总计");
+  assert(render.header.topLeft === "求和项:销售额" && render.header.rowLabels === "行标签" && render.header.columnLabels === "列标签", "header 信息三格");
+  for (let c = 0; c < render.cols; c++) {
+    assert(cell(0, c)?.style?.bold === true && cell(0, c)?.style?.bg === PIVOT_RENDER_COLORS.headerBg, `表头加粗加底色（列 ${c}）`);
+  }
+
+  // 外层标签只写一次 + 小计落在分组标签行
+  const col0Labels = render.cells.filter((x) => x.c === 0 && x.r >= render.headerRows).map((x) => x.v);
+  assert(col0Labels.filter((v) => v === "东区").length === 1, "外层标签 东区 只写一次");
+  assert(col0Labels.filter((v) => v === "西区").length === 1, "外层标签 西区 只写一次");
+  assert(JSON.stringify(render.body.map((b) => `${b.kind}:${b.label}`)) === JSON.stringify([
+    "subtotal:东区",
+    "leaf:甲",
+    "leaf:乙",
+    "subtotal:西区",
+    "leaf:甲",
+    "grandTotal:总计",
+  ]), "行顺序：外层小计 → 子项 → 下一个外层 → 末尾总计");
+  assert(cell(2, 0)?.role === "subtotalLabel" && cell(2, 0)?.style?.bold === true, "外层标签行（小计行）加粗");
+  assert(cell(2, 0)?.style?.indent === undefined, "外层标签不缩进");
+  assert(cell(2, 1)?.v === 150 && cell(2, 2)?.v === 200 && cell(2, 3)?.v === 350, "小计值落在分组标签那一行（东区）");
+  assert(cell(5, 0)?.v === "西区" && cell(5, 1)?.v === 70 && cell(5, 2)?.v === 80 && cell(5, 3)?.v === 150, "小计值落在分组标签那一行（西区）");
+
+  // 内层标签缩进一级（pd.l → style.indent）
+  assert(cell(3, 0)?.v === "甲" && cell(3, 0)?.style?.indent === PIVOT_INDENT_PX, "内层标签缩进一级（甲）");
+  assert(cell(4, 0)?.v === "乙" && cell(4, 0)?.style?.indent === PIVOT_INDENT_PX, "内层标签缩进一级（乙）");
+  assert(cell(3, 1)?.v === 100 && cell(3, 2)?.v === 200 && cell(3, 3)?.v === 300, "子项值：东区/甲");
+  assert(cell(3, 0)?.style?.bold !== true, "子项行不加粗");
+
+  // 总计行
+  const last = render.rows - 1;
+  assert(cell(last, 0)?.v === "总计" && cell(last, 0)?.role === "grandTotalLabel" && cell(last, 0)?.style?.bold === true, "末尾总计行加粗");
+  assert(cell(last, 1)?.v === 220 && cell(last, 2)?.v === 280 && cell(last, 3)?.v === 500, "总计值 Q1=220 / Q2=280 / 总计=500");
+  assert(cell(last, 1)?.style?.bold === true, "总计行数值格加粗");
+
+  // 列宽：首列留够缩进后的最长标签
+  assert(render.colWidths.length === 4 && render.colWidths[0] >= 88, "列宽数组覆盖全部列");
+  assert(render.colWidths[0] > PIVOT_INDENT_PX, "首列宽度计入缩进");
+  const maxLeafLen = Math.max(...render.body.filter((b) => b.kind === "leaf").map((b) => textUnits(b.label)));
+  assert(render.colWidths[0] >= maxLeafLen * 7 + 16 + PIVOT_INDENT_PX, "首列宽度按缩进后最长标签留够");
+
+  // 无列字段单值：一行表头
+  const flatSpec = renderTestSpec({ rows: ["区域"], cols: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }] });
+  const flat = renderPivotFromGrid(flatSpec, renderGrid, zhOpts).render;
+  assert(flat.headerRows === 1 && flat.rows === 4 && flat.cols === 2, "无列字段单值：1 行表头、2 列");
+  assert(renderCellAt(flat, 0, 0)?.v === "行标签" && renderCellAt(flat, 0, 1)?.v === "求和项:销售额", "无列字段表头：行标签 | 值标题");
+  assert(renderCellAt(flat, 1, 0)?.v === "东区" && renderCellAt(flat, 1, 1)?.v === 350, "无列字段数据行：东区 350");
+  assert(renderCellAt(flat, 2, 0)?.v === "西区" && renderCellAt(flat, 2, 1)?.v === 150, "无列字段数据行：西区 150");
+  assert(renderCellAt(flat, 3, 0)?.v === "总计" && renderCellAt(flat, 3, 1)?.v === 500, "无列字段总计行：500");
+
+  // 多值 + 列字段：三行表头（值标题/列标签 → 行标签/列项 → 值标题行）
+  const multiSpec = renderTestSpec({
+    rows: ["区域"],
+    cols: ["季度"],
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "销售额", agg: "count", caption: "计数项:销售额" },
+    ],
+  });
+  const multi = renderPivotFromGrid(multiSpec, renderGrid, zhOpts).render;
+  assert(multi.headerRows === 3, "多值 + 列字段：三行表头");
+  assert(renderCellAt(multi, 0, 0)?.v === "求和项:销售额" && renderCellAt(multi, 0, 1)?.v === "列标签", "多值表头第一行");
+  assert(renderCellAt(multi, 1, 0)?.v === "行标签" && renderCellAt(multi, 1, 1)?.v === "Q1" && renderCellAt(multi, 1, 3)?.v === "Q2" && renderCellAt(multi, 1, 5)?.v === "总计", "多值表头第二行：列项组 + 总计");
+  assert(renderCellAt(multi, 2, 1)?.v === "求和项:销售额" && renderCellAt(multi, 2, 2)?.v === "计数项:销售额" && renderCellAt(multi, 2, 6)?.v === "计数项:销售额", "多值表头第三行：各值列标题");
+  assert(multi.cols === 7 && renderCellAt(multi, multi.rows - 1, 0)?.v === "总计", "多值 + 列字段：1 标签 + 2 季度 × 2 值 + 2 总计列");
+
+  // 无列字段多值：两行表头（与 xml.ts firstDataRow 对齐）
+  const multiNoCols = renderPivotFromGrid({ ...multiSpec, cols: [] }, renderGrid, zhOpts).render;
+  assert(multiNoCols.headerRows === 2, "无列字段多值：两行表头");
+  assert(renderCellAt(multiNoCols, 0, 0)?.v === "求和项:销售额" && renderCellAt(multiNoCols, 0, 1)?.v === "列标签", "无列字段多值第一行");
+  assert(renderCellAt(multiNoCols, 1, 0)?.v === "行标签" && renderCellAt(multiNoCols, 1, 1)?.v === "求和项:销售额" && renderCellAt(multiNoCols, 1, 2)?.v === "计数项:销售额", "无列字段多值第二行");
+
+  // 总计开关
+  const noGrand = renderPivotFromGrid({ ...spec, rowGrandTotals: false }, renderGrid, zhOpts).render;
+  assert(noGrand.body.every((b) => b.kind !== "grandTotal") && noGrand.rows === 7, "rowGrandTotals=false：不输出总计行");
+  const noColGrand = renderPivotFromGrid({ ...spec, colGrandTotals: false }, renderGrid, zhOpts).render;
+  assert(noColGrand.cols === 3 && renderCellAt(noColGrand, 1, 0)?.v === "行标签", "colGrandTotals=false：不输出总计列");
+  const noSub = renderPivotFromGrid({ ...spec, rowSubtotals: false }, renderGrid, zhOpts).render;
+  assert(noSub.body.every((b) => b.kind !== "subtotal") && noSub.rows === 6, "rowSubtotals=false：不输出小计行（2 表头 + 3 叶 + 总计 = 6 行）");
+
+  // 完整组合数据下，渲染尺寸与 PB-1 的 estimatePivotLayout 对齐
+  const completeGrid: PivotGrid = [...renderGrid, ["西区", "乙", "Q1", 60], ["西区", "乙", "Q2", 40]];
+  const completeSpec = renderTestSpec({ source: { sheet: "明细", ref: "A1:D8" } });
+  const completeRender = renderPivotFromGrid(completeSpec, completeGrid, zhOpts).render;
+  const estimate = estimatePivotLayout(completeSpec, scanPivotSharedItems(completeSpec, completeGrid));
+  assert(
+    completeRender.dimensions.totalRows === estimate.totalRows &&
+      completeRender.dimensions.totalCols === estimate.totalCols &&
+      completeRender.dimensions.dataRows === estimate.dataRows &&
+      completeRender.headerRows === estimate.headerRows,
+    "完整组合：渲染尺寸（行/列/表头）与 estimatePivotLayout 一致",
+  );
+}
+
+function textUnits(v: unknown): number {
+  if (v === null || v === undefined) return 0;
+  let n = 0;
+  for (const ch of String(v)) n += /[⺀-鿿豈-﫿＀-￯]/.test(ch) ? 2 : 1;
+  return n;
+}
+
+interface SnapCellInput {
+  r: number;
+  c: number;
+  v?: any;
+  style?: any;
+}
+
+function makeTestSnapshot(
+  sheets: { id: string; name: string; cells?: SnapCellInput[] }[],
+  extra: Record<string, any> = {},
+): any {
+  const styles: Record<string, any> = {};
+  const styleIds = new Map<string, string>();
+  const styleIdOf = (s: any): string => {
+    const key = JSON.stringify(s);
+    let id = styleIds.get(key);
+    if (!id) {
+      id = `st${styleIds.size}`;
+      styleIds.set(key, id);
+      styles[id] = JSON.parse(key);
+    }
+    return id;
+  };
+  const sheetMap: Record<string, any> = {};
+  for (const sh of sheets) {
+    const cellData: Record<string, Record<string, any>> = {};
+    for (const c of sh.cells ?? []) {
+      const row = (cellData[c.r] ??= {});
+      const cell: any = {};
+      if (c.v !== undefined && c.v !== null && c.v !== "") cell.v = c.v;
+      if (c.style) cell.s = styleIdOf(c.style);
+      if (Object.keys(cell).length) row[c.c] = cell;
+    }
+    sheetMap[sh.id] = {
+      id: sh.id,
+      name: sh.name,
+      rowCount: 200,
+      columnCount: 26,
+      defaultRowHeight: 24,
+      defaultColumnWidth: 88,
+      cellData,
+      freeze: { xSplit: 0, ySplit: 0, startRow: 0, startColumn: 0 },
+    };
+  }
+  return {
+    id: "wbtest",
+    name: "wbtest",
+    sheetOrder: sheets.map((s) => s.id),
+    styles,
+    sheets: sheetMap,
+    ...extra,
+  };
+}
+
+function gridToSnapCells(grid: PivotGrid, startRow0 = 0, startCol0 = 0): SnapCellInput[] {
+  const out: SnapCellInput[] = [];
+  for (let r = 0; r < grid.length; r++) {
+    for (let c = 0; c < (grid[r]?.length ?? 0); c++) {
+      const v = grid[r][c];
+      if (v === null || v === undefined || v === "") continue;
+      out.push({ r: startRow0 + r, c: startCol0 + c, v });
+    }
+  }
+  return out;
+}
+
+function renderStyleToSnap(style?: PivotRenderStyle): any | undefined {
+  if (!style) return undefined;
+  const s: any = {};
+  if (style.bold) s.bl = 1;
+  if (style.bg) s.bg = { rgb: style.bg };
+  if (style.indent) s.pd = { l: style.indent };
+  if (style.numFmt) s.n = { pattern: style.numFmt };
+  return Object.keys(s).length ? s : undefined;
+}
+
+function createdPivotSnapshot(
+  spec: PivotSpec,
+  grid: PivotGrid,
+  render: ReturnType<typeof renderPivotFromGrid>["render"],
+  mutate?: (snapshot: any, meta: { hostRow0: number; hostCol0: number }) => void,
+): any {
+  const srcRange = parseRangeRef(spec.source.ref);
+  const anchor = parseCellRef(spec.host.cell);
+  const hostRow0 = anchor.row - 1;
+  const hostCol0 = anchor.col - 1;
+  const hostCells: SnapCellInput[] = [];
+  for (const cell of render.cells) {
+    const style = renderStyleToSnap(cell.style);
+    if (cell.v === null && !style) continue;
+    hostCells.push({
+      r: hostRow0 + cell.r,
+      c: hostCol0 + cell.c,
+      ...(cell.v !== null ? { v: cell.v } : {}),
+      ...(style ? { style } : {}),
+    });
+  }
+  const def: PivotSessionDef = {
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    hostSheetId: "sheet2",
+  };
+  const snap = makeTestSnapshot(
+    [
+      { id: "sheet1", name: spec.source.sheet, cells: gridToSnapCells(grid, srcRange.start.row - 1, srcRange.start.col - 1) },
+      { id: "sheet2", name: spec.host.sheet, cells: hostCells },
+    ],
+    { id: "wb-created", name: "wb-created", __pivotDefs: [def], __pivotUnitId: "wb-created" },
+  );
+  mutate?.(snap, { hostRow0, hostCol0 });
+  return snap;
+}
+
+async function testIndentRoundTrip(): Promise<void> {
+  console.log("== PB-3: pd.l ↔ alignment.indent 双向映射 ==");
+  const snap = makeTestSnapshot(
+    [
+      {
+        id: "sheet1",
+        name: "缩进",
+        cells: [
+          { r: 0, c: 0, v: "一级", style: { bl: 1, pd: { l: PIVOT_INDENT_PX } } },
+          { r: 1, c: 0, v: "二级", style: { pd: { l: PIVOT_INDENT_PX * 2 } } },
+          { r: 2, c: 0, v: "无缩进" },
+        ],
+      },
+    ],
+    { id: "wb-indent", name: "wb-indent" },
+  );
+  const out = await snapshotToXlsx(snap);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(out);
+  const ws = wb.worksheets[0];
+  assert(ws.getCell(1, 1).alignment?.indent === 1, "导出：pd.l=12 → exceljs alignment.indent=1");
+  assert(ws.getCell(2, 1).alignment?.indent === 2, "导出：pd.l=24 → exceljs alignment.indent=2");
+  assert(ws.getCell(3, 1).alignment?.indent === undefined, "导出：无 pd.l 不写 alignment.indent");
+  const zip = await JSZip.loadAsync(out);
+  const stylesXml = await readPart(zip, "xl/styles.xml");
+  assert(!!stylesXml && /\bindent="1"/.test(stylesXml) && /\bindent="2"/.test(stylesXml), "导出：styles.xml 写入 indent=1/2");
+
+  const back = await xlsxToSnapshot(out);
+  const sheet = Array.isArray(back.sheets) ? back.sheets[0] : Object.values(back.sheets)[0];
+  const styleOf = (r: number, c: number) => {
+    const cell = sheet.cellData?.[String(r)]?.[String(c)];
+    const s = cell?.s;
+    if (s == null) return null;
+    return typeof s === "string" ? back.styles?.[s] : s;
+  };
+  const st1 = styleOf(0, 0);
+  assert(st1?.pd?.l === PIVOT_INDENT_PX && st1?.bl === 1, "导入回来：pd.l=12 不变，且保留粗体");
+  const st2 = styleOf(1, 0);
+  assert(st2?.pd?.l === PIVOT_INDENT_PX * 2, "导入回来：pd.l=24 不变");
+  const st3 = styleOf(2, 0);
+  assert(!st3?.pd?.l, "导入回来：未缩进格不产生 pd.l");
+
+  // 反向：外部带 alignment.indent 的文件导入 → pd.l → 再导出仍为 alignment.indent
+  const wbIn = new ExcelJS.Workbook();
+  const wsIn = wbIn.addWorksheet("外部");
+  wsIn.getCell(1, 1).value = "外部缩进";
+  wsIn.getCell(1, 1).alignment = { indent: 3, horizontal: "left" };
+  const bufIn = (await wbIn.xlsx.writeBuffer()) as ArrayBuffer;
+  const snapIn = await xlsxToSnapshot(bufIn);
+  const shIn = Array.isArray(snapIn.sheets) ? snapIn.sheets[0] : Object.values(snapIn.sheets)[0];
+  const sIn = shIn.cellData?.["0"]?.["0"]?.s;
+  const stIn = typeof sIn === "string" ? snapIn.styles?.[sIn] : sIn;
+  assert(stIn?.pd?.l === PIVOT_INDENT_PX * 3, "导入：外部 alignment.indent=3 → pd.l=36");
+  const outIn = await snapshotToXlsx(snapIn);
+  const wbOut = new ExcelJS.Workbook();
+  await wbOut.xlsx.load(outIn);
+  assert(wbOut.worksheets[0].getCell(1, 1).alignment?.indent === 3, "导出：pd.l=36 → alignment.indent=3（往返不变）");
+}
+
+async function testCreatedPivotSaveAndUndo(): Promise<void> {
+  console.log("== PB-3: 创建→保存（snapshotToXlsx）/ 撤销联动 / 输出回执 ==");
+  resetPivotDefsForTests();
+  const spec = renderTestSpec();
+  const { computed, render } = renderPivotFromGrid(spec, renderGrid, zhOpts);
+
+  // 创建 → 保存
+  const snap = createdPivotSnapshot(spec, renderGrid, render);
+  const out = await snapshotToXlsx(snap);
+  const zip = await JSZip.loadAsync(out);
+  await checkPackage(zip, "创建→保存成品");
+  assert(!!zip.file("xl/pivotTables/pivotTable1.xml"), "创建→保存：输出含 pivotTable 部件");
+  assert(!!zip.file("xl/pivotCache/pivotCacheDefinition1.xml"), "创建→保存：输出含 pivotCacheDefinition 部件");
+  const ptXml = (await readPart(zip, "xl/pivotTables/pivotTable1.xml")) ?? "";
+  assert(
+    ptXml.includes(`name="${spec.name}"`) && ptXml.includes(`indent="0" outline="1" outlineData="1"`) && ptXml.includes(`dataField name="求和项:销售额"`),
+    "创建→保存：pivotTable 紧凑布局 + dataField name",
+  );
+  assert(
+    ptXml.includes(`<location ref="A3:D10" firstHeaderRow="1" firstDataRow="2" firstDataCol="1"/>`),
+    "创建→保存：location 按实际渲染尺寸（A3:D10，而非笛卡尔积估算）",
+  );
+  const cdXml = (await readPart(zip, "xl/pivotCache/pivotCacheDefinition1.xml")) ?? "";
+  assert(
+    cdXml.includes(`saveData="0" refreshOnLoad="1"`) && cdXml.includes(`<worksheetSource ref="A1:D6" sheet="明细"/>`),
+    "创建→保存：cacheDefinition saveData=0 + refreshOnLoad=1 + worksheetSource",
+  );
+  const detected = await detectPivotTables(out);
+  assert(detected.count === 1 && detected.sheets.includes(spec.host.sheet), "创建→保存：detectPivotTables 识别 1 张（宿主表正确）");
+  const raw = await extractPivotParts(out);
+  assert(!!raw && raw.tables?.length === 1 && raw.tables[0].name === spec.name && raw.tables[0].hostSheet === spec.host.sheet, "创建→保存：extractPivotParts 提取到新建定义");
+  const info = consumePivotSaveOutput("wb-created");
+  assert(
+    !!info && info.count === 1 && !!info.raw && info.raw.tables?.[0]?.name === spec.name && info.sheets.includes(spec.host.sheet),
+    "保存输出回执：重新提取的 __pivotRaw / count / sheets",
+  );
+  assert(consumePivotSaveOutput("wb-created") === null, "保存输出回执只消费一次");
+
+  // 再解析仍是透视表（A 的导入路径），静态区与样式保留
+  const reparsed = await xlsxToSnapshot(out);
+  assert(reparsed.__pivots?.count === 1 && reparsed.__pivotRaw?.tables?.[0]?.name === spec.name, "保存后 xlsxToSnapshot 再解析仍是透视表");
+  const hostSheet = (Array.isArray(reparsed.sheets) ? reparsed.sheets : Object.values(reparsed.sheets)).find(
+    (s: any) => s.name === spec.host.sheet,
+  ) as any;
+  assert(!!hostSheet, "再解析：宿主表存在");
+  const anchor = parseCellRef(spec.host.cell);
+  const hostCell = (r: number, c: number) => hostSheet.cellData?.[String(anchor.row - 1 + r)]?.[String(anchor.col - 1 + c)];
+  assert(hostCell(0, 0)?.v === "求和项:销售额" && hostCell(1, 0)?.v === "行标签", "再解析：静态表头保留");
+  assert(hostCell(2, 0)?.v === "东区" && hostCell(3, 0)?.v === "甲", "再解析：静态行标签保留");
+  const leafStyleId = hostCell(3, 0)?.s;
+  const leafStyle = typeof leafStyleId === "string" ? reparsed.styles?.[leafStyleId] : leafStyleId;
+  assert(leafStyle?.pd?.l === PIVOT_INDENT_PX && leafStyle?.bl !== 1, "再解析：内层标签缩进经导出/导入仍为 pd.l=12（且不加粗）");
+  const headerStyleId = hostCell(0, 0)?.s;
+  const headerStyle = typeof headerStyleId === "string" ? reparsed.styles?.[headerStyleId] : headerStyleId;
+  assert(headerStyle?.bl === 1 && String(headerStyle?.bg?.rgb ?? "").toUpperCase() === PIVOT_RENDER_COLORS.headerBg, "再解析：表头粗体 + 底色保留");
+  assert(reparsed.__pivotRaw?.caches?.[0]?.def?.refreshOnLoad === "1", "再解析：缓存元数据 refreshOnLoad=1");
+
+  // 撤销联动：宿主表静态写入被撤销（表头没了）→ 静默丢弃定义，不写透视部件
+  const snapUndo = createdPivotSnapshot(spec, renderGrid, render, (s) => {
+    s.sheets["sheet2"].cellData = {};
+  });
+  const dropped: string[] = [];
+  const baseZip = makeMinimalXlsx(["明细", spec.host.sheet]);
+  const baseBuf = (await baseZip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const afterDrop = await attachCreatedPivots(snapUndo, baseBuf, { onDrop: (_d, reason) => dropped.push(reason) });
+  const zipDrop = await JSZip.loadAsync(afterDrop);
+  assert(!Object.keys(zipDrop.files).some((p) => p.startsWith("xl/pivotTables/")), "撤销联动：表头被撤销 → 静默丢弃定义（无透视部件）");
+  assert(dropped.includes("host-header-mismatch"), "撤销联动：丢弃原因 host-header-mismatch");
+  const outUndo = await snapshotToXlsx(snapUndo);
+  assert((await detectPivotTables(outUndo)).count === 0, "撤销联动：snapshotToXlsx 输出不含透视表");
+  const undoZip = await JSZip.loadAsync(outUndo);
+  await checkPackage(undoZip, "撤销后输出（无透视）");
+  // 直接校验 hostMatchesPivotHeader
+  assert(hostMatchesPivotHeader(snapUndo, snapUndo.__pivotDefs[0]) === false, "hostMatchesPivotHeader：表头不一致返回 false");
+
+  // 只改数据区（表头仍在）：定义保留
+  const snapBody = createdPivotSnapshot(spec, renderGrid, render, (s, meta) => {
+    const r = meta.hostRow0 + render.headerRows;
+    const c = meta.hostCol0 + 1;
+    const cell = s.sheets["sheet2"].cellData[String(r)]?.[String(c)];
+    if (cell) cell.v = 99999;
+  });
+  assert(hostMatchesPivotHeader(snapBody, snapBody.__pivotDefs[0]) === true, "hostMatchesPivotHeader：只改数据区仍一致");
+  const outBody = await snapshotToXlsx(snapBody);
+  assert((await detectPivotTables(outBody)).count === 1, "撤销联动：只改数据区、表头仍在 → 定义保留");
+
+  // 表头被改：丢弃
+  const snapHeader = createdPivotSnapshot(spec, renderGrid, render, (s, meta) => {
+    const cell = s.sheets["sheet2"].cellData[String(meta.hostRow0)]?.[String(meta.hostCol0)];
+    if (cell) cell.v = "改过的表头";
+  });
+  const outHeader = await snapshotToXlsx(snapHeader);
+  assert((await detectPivotTables(outHeader)).count === 0, "撤销联动：表头被改 → 静默丢弃");
+
+  // 宿主表被删：丢弃
+  const snapNoHost = createdPivotSnapshot(spec, renderGrid, render, (s) => {
+    delete s.sheets["sheet2"];
+    s.sheetOrder = s.sheetOrder.filter((id: string) => id !== "sheet2");
+  });
+  assert(hostMatchesPivotHeader(snapNoHost, snapNoHost.__pivotDefs[0]) === false, "hostMatchesPivotHeader：宿主表不存在返回 false");
+  const outNoHost = await snapshotToXlsx(snapNoHost);
+  assert((await detectPivotTables(outNoHost)).count === 0, "撤销联动：宿主表不存在 → 丢弃");
+  void computed;
+}
+
+function testPivotStoreAndRefreshCore(): void {
+  console.log("== PB-3: 会话记录 / 快照抽网格 / 刷新核心（纯函数） ==");
+  resetPivotDefsForTests();
+  const spec = renderTestSpec();
+  const { render } = renderPivotFromGrid(spec, renderGrid, zhOpts);
+  const def: PivotSessionDef = {
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    hostSheetId: "sheet2",
+  };
+  registerPivotDef("u1", def);
+  assert(getPivotDefs("u1").length === 1 && getPivotDefs("u1")[0].spec.name === spec.name, "registerPivotDef / getPivotDefs");
+  registerPivotDef("u1", { ...def, spec: { ...spec, host: { sheet: "改名表", cell: "A1" } } });
+  assert(getPivotDefs("u1").length === 1 && getPivotDefs("u1")[0].spec.host.sheet === "改名表", "同名注册覆盖更新");
+  clearPivotDefs("u1", ["不存在"]);
+  assert(getPivotDefs("u1").length === 1, "clearPivotDefs 指定不存在的名字不动");
+  clearPivotDefs("u1", [spec.name]);
+  assert(getPivotDefs("u1").length === 0, "clearPivotDefs 按名字清理");
+  registerPivotDef("u1", def);
+  clearPivotDefs("u1");
+  assert(getPivotDefs("u1").length === 0, "clearPivotDefs 清空工作簿");
+  const cloneCheck = getPivotDefs("u1");
+  registerPivotDef("u2", def);
+  cloneCheck.push(def);
+  assert(getPivotDefs("u2").length === 1, "注册表返回副本，外部修改不影响");
+
+  // 快照抽源网格
+  const snap = makeTestSnapshot([{ id: "sheet1", name: "明细", cells: gridToSnapCells(renderGrid) }]);
+  const grid = pivotGridFromSnapshot(snap, { sheet: "明细", ref: "A1:D6" });
+  assert(
+    !!grid && grid.length === 6 && grid[0].join(",") === "区域,产品,季度,销售额" && grid[1][3] === 100 && grid[5][3] === 80 && grid[1][1] === "甲",
+    "pivotGridFromSnapshot 按 ref 抽源网格",
+  );
+  assert(pivotGridFromSnapshot(snap, { sheet: "不存在", ref: "A1:D6" }) === null, "pivotGridFromSnapshot 缺表返回 null");
+
+  // 刷新核心：按新源数据重算，更新表头指纹与尺寸
+  const grid2 = renderGrid.map((r) => r.slice()) as PivotGrid;
+  grid2[1][3] = 1000;
+  for (const row of grid2.slice(1) as any[][]) if (row[2] === "Q2") row[2] = "Q3";
+  const next = computeRefreshedPivot(def, grid2, zhOpts);
+  const leaf = next.computed.rows.find((r) => r.kind === "leaf" && r.path.join("/") === "东区/甲")!;
+  const eastSub = next.computed.rows.find((r) => r.kind === "subtotal" && r.label === "东区")!;
+  assert(next.render.cells.some((c) => c.v === 1000), "刷新核心：静态区按新数据重算（1000 出现）");
+  assert(pivotValuesEqual(eastSub.values[0] as any, 1050), "刷新核心：东区小计 = 1050");
+  assert(pivotValuesEqual(next.computed.grandTotal.values[2] as any, 1400), "刷新核心：总计 = 1400");
+  assert(leaf.values[0] === 1000, "刷新核心：叶子值更新");
+  assert(next.def.rows === next.render.rows && next.def.cols === next.render.cols, "刷新核心：会话定义尺寸更新");
+  assert(
+    JSON.stringify(next.def.header) === JSON.stringify(pivotHeaderSignature(next.render)) &&
+      next.def.headerRows === next.render.headerRows,
+    "刷新核心：表头指纹更新",
+  );
+  assert(hostMatchesPivotHeader(snap, { ...def, header: next.def.header }) === false, "刷新后指纹与旧静态区不一致（列标签 Q2→Q3，需重写后才一致）");
+}
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -1058,6 +1850,12 @@ async function main(): Promise<void> {
   await testPoiCoexistence();
   await testExcelJsIntegration();
   await testPureFunctionsAndErrors();
+  testComputeAggregations();
+  testComputeVsSummaryAndLayout();
+  testCompactRender();
+  await testIndentRoundTrip();
+  await testCreatedPivotSaveAndUndo();
+  testPivotStoreAndRefreshCore();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

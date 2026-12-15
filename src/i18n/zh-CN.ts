@@ -2233,6 +2233,28 @@ export const zhCN = {
     valueLabel: "{agg}·{h}",
     valueLabelCount: "计数·{h}",
   },
+  pivot: {
+    blankLabel: "(空白)",
+    columnLabels: "列标签",
+    err: {
+      nonNumericField: "值字段「{field}」不是数值列，只能使用计数",
+      noWorkbook: "没有打开的工作簿",
+      sheetCreateFailed: "无法创建数据透视表工作表",
+      sourceSheetMissing: "找不到源工作表：{sheet}",
+      sourceRangeInvalid: "源区域无效：{ref}",
+    },
+    grandTotal: "总计",
+    refresh: {
+      hostSheetMissing: "透视表宿主工作表不存在：{sheet}",
+      noneCreated: "当前工作簿没有本次会话创建的透视表可刷新",
+      notFound: "找不到透视表：{name}",
+      sourceSheetMissing: "透视表源工作表不存在：{sheet}",
+      unsupportedImported: "不支持应用内重算：导入透视表的结构解析尚未提供行/列/值字段与聚合方式（见 PB-2 解析器接口需求）",
+    },
+    rowLabels: "行标签",
+    sheetName: "数据透视表",
+    sheetNameN: "数据透视表_{n}",
+  },
   theme: {
     autumn: "秋·琥珀",
     dark: "深色",

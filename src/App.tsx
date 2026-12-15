@@ -87,6 +87,7 @@ import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/S
 import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
+import { clearPivotDefs, consumePivotSaveOutput, getPivotDefsForSnapshot, registerPivotDef } from "./pivot/pivotStore";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -1228,6 +1229,15 @@ export default function App() {
       snap.__chartRaw = chartRawRef.current[key] ?? [];
       snap.__images = imagesRef.current[key] ?? [];
       snap.__chartsheets = chartSheetsRef.current[key] ?? [];
+      // 本次会话创建的透视表定义（按工作簿 unit id 记）：保存时 snapshotToXlsx 据此写真透视表
+      try {
+        const unitId = String((wb as any).getId?.() ?? "");
+        const defs = unitId ? getPivotDefsForSnapshot(unitId) : [];
+        if (defs.length) {
+          snap.__pivotDefs = defs;
+          snap.__pivotUnitId = unitId;
+        }
+      } catch { /* 拿不到会话记录不影响快照 */ }
       return snap;
     } catch { return null; }
   }, []);
@@ -1318,6 +1328,13 @@ export default function App() {
     const normalized = Array.isArray(doc.snapshot.sheets)
       ? { ...doc.snapshot, sheets: Object.fromEntries(doc.snapshot.sheets.map((s: any) => [s.id, s])) }
       : doc.snapshot;
+    // 会话恢复点里可能带着本次会话创建的透视表定义（__pivotDefs）：重新登记到 pivotStore，
+    // 否则刷新页面后第一次保存会因为注册表为空而丢掉透视定义
+    try {
+      const defs = Array.isArray((doc.snapshot as any)?.__pivotDefs) ? ((doc.snapshot as any).__pivotDefs as any[]) : [];
+      const uid = String((normalized as any)?.id ?? (doc.snapshot as any)?.id ?? "");
+      if (uid && defs.length) for (const def of defs) registerPivotDef(uid, def);
+    } catch { /* ignore */ }
     // 从快照恢复分组（xlsx outline 或上次会话保存的 __groups）
     const incoming = (doc.snapshot?.__groups ?? []).filter((g: any) => g && g.kind && typeof g.start === "number");
     groupsRef.current[doc.key] = incoming;
@@ -1744,6 +1761,30 @@ export default function App() {
       extras: prev?.extras ?? (Array.isArray(doc.snapshot?.__pivots?.extras) ? doc.snapshot.__pivots.extras : []),
     }));
   };
+  /** 本次保存包含会话内创建的透视表：保存成功后用输出文件重新提取的透视元数据收尾，并清掉对应的会话定义 */
+  const applyCreatedPivotSaveResult = (key: string, snapForSave: any, extra: Partial<Doc>) => {
+    const defs: any[] = Array.isArray(snapForSave?.__pivotDefs) ? snapForSave.__pivotDefs : [];
+    if (!defs.length) return { applied: false, count: 0, sheets: [] as string[], pivotsInfo: null as any };
+    const unitId = String(snapForSave.__pivotUnitId ?? snapForSave.id ?? "");
+    const out = consumePivotSaveOutput(unitId);
+    const names = defs.map((d) => d?.spec?.name).filter((n: any): n is string => typeof n === "string" && n.length > 0);
+    if (unitId) clearPivotDefs(unitId, names.length ? names : undefined);
+    const { __pivotDefs: _pd, __pivotUnitId: _pu, __pivotRaw: _pr, __pivotEdited: _pe, ...snapBase } = snapForSave;
+    if (out && out.raw && out.count > 0) {
+      const pivotsInfo: any = { count: out.count, sheets: out.sheets, ...(out.extras?.length ? { extras: out.extras } : {}) };
+      patchDoc(key, {
+        ...extra,
+        snapshot: { ...snapBase, __pivots: pivotsInfo, __pivotRaw: out.raw },
+        pivotCount: out.count,
+        pivotSheets: out.sheets,
+        pivotRaw: out.raw,
+      });
+      return { applied: true, count: out.count, sheets: out.sheets as string[], pivotsInfo };
+    }
+    // 输出里没有透视表（例如定义因撤销联动被静默丢弃 / 无可用源表）：清掉文档透视状态
+    patchDoc(key, { ...extra, snapshot: snapBase, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
+    return { applied: true, count: 0, sheets: [] as string[], pivotsInfo: null as any };
+  };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
     logEvent({ type: "file.open", actor: "user", action: tr("app.tip.openWorkbook"), doc: fileName, detail: ref?.path ? "path" : ref ? "handle" : "memory" });
     let existing: Doc | undefined;
@@ -1848,10 +1889,15 @@ export default function App() {
         // 写盘期间又有新编辑：不能标成已保存，也不清崩溃备份；静默自动保存稍后再写一次
         const newEdits = editSeqRef.current !== seq0;
         const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { dirty: newEdits });
+        const created = applyCreatedPivotSaveResult(key, snapForSave, { dirty: newEdits });
         autoSaveFailWarnedRef.current.delete(key);
         void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
           refreshPivotNoticeAfterSave(doc.name, doc, pv, decision);
+          if (created.applied) {
+            if (!created.count || !created.pivotsInfo) setPivotNotice(null);
+            else setPivotNotice({ name: doc.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
+          }
           if (newEdits) {
             dirtyRef.current = true; setDirty(true);
             setStatus("k:app.status.unsaved");
@@ -1860,7 +1906,8 @@ export default function App() {
             dirtyRef.current = false; setDirty(false);
             clearBackup().catch(() => {});
             setStatus(trf("app.status.savedAt", { time: new Date().toLocaleTimeString(getLang(), { hour12: false }) }));
-            if (!silent && !pv.selfCheckFailed) showToast(pv.kept ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
+            const keptAny = pv.kept || (created.applied && created.count > 0);
+            if (!silent && !pv.selfCheckFailed) showToast(keptAny ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
           }
         }
       } else {
@@ -1868,11 +1915,16 @@ export default function App() {
         if (r?.kind === "saved") {
           const newEdits = editSeqRef.current !== seq0;
           const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
+          const created = applyCreatedPivotSaveResult(key, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
           autoSaveFailWarnedRef.current.delete(key);
           void indexPagesForSavedFile(key, snap, oldIdentity);
           if (key === activeKeyRef.current) {
             nameRef.current = r.name;
             refreshPivotNoticeAfterSave(r.name, doc, pv, decision);
+            if (created.applied) {
+              if (!created.count || !created.pivotsInfo) setPivotNotice(null);
+              else setPivotNotice({ name: r.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
+            }
             if (newEdits) {
               dirtyRef.current = true; setDirty(true);
               setStatus("k:app.status.unsaved");
@@ -1887,10 +1939,14 @@ export default function App() {
           refreshRecents();
         } else if (r?.kind === "downloaded") {
           const report = consumePivotSaveReport();
+          const created = applyCreatedPivotSaveResult(key, snapForSave, {});
           if (report?.selfCheckFailed?.length) {
             patchDoc(key, { snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
             if (key === activeKeyRef.current) setPivotNotice(null);
             showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
+          } else if (created.applied && created.count > 0) {
+            if (key === activeKeyRef.current && created.pivotsInfo) setPivotNotice({ name: doc.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
+            if (!silent) showToast(tr("app.toast.savedPivotKept"));
           } else if (!silent) showToast(trf("app.toast.downloadedOne", { name: r.name }));
         }
       }
@@ -2843,28 +2899,38 @@ export default function App() {
       if (r?.kind === "saved") {
         const newEdits = editSeqRef.current !== seq0;
         const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
+        const created = applyCreatedPivotSaveResult(key, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
         autoSaveFailWarnedRef.current.delete(key);
         // 文件换成了另一个：页面要跟着走到新文件的身份上，否则以后打开另存为的文件找不到页面
         void indexPagesForSavedFile(key, snap, oldIdentity);
         if (key === activeKeyRef.current) {
           nameRef.current = r.name;
           refreshPivotNoticeAfterSave(r.name, doc, pv, decision);
+          if (created.applied) {
+            if (!created.count || !created.pivotsInfo) setPivotNotice(null);
+            else setPivotNotice({ name: r.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
+          }
           if (newEdits) {
             // 另存期间又有新编辑：新文件里没有这些内容，保持未保存
             dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
           } else {
             dirtyRef.current = false; setDirty(false); setStatus("k:app.toast.savedAs");
             clearBackup().catch(() => {});
-            if (pv.kept && !pv.selfCheckFailed) showToast(tr("app.toast.savedPivotKept"));
+            const keptAny = pv.kept || (created.applied && created.count > 0);
+            if (keptAny && !pv.selfCheckFailed) showToast(tr("app.toast.savedPivotKept"));
           }
         }
         await addRecent(r.name, r.ref); refreshRecents();
       } else if (r?.kind === "downloaded") {
         const report = consumePivotSaveReport();
+        const created = applyCreatedPivotSaveResult(key, snapForSave, {});
         if (report?.selfCheckFailed?.length) {
           patchDoc(key, { snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
           if (key === activeKeyRef.current) setPivotNotice(null);
           showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
+        } else if (created.applied && created.count > 0) {
+          if (key === activeKeyRef.current && created.pivotsInfo) setPivotNotice({ name: doc.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
+          showToast(tr("app.toast.savedPivotKept"));
         } else {
           setStatus("k:app.toast.downloaded");
           showToast(trf("app.toast.downloadedOneFind", { name: r.name }));
