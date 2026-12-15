@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import {
   splitSheetA1, rectOf, a1Of, cellsOf, classifyMerges, fillDirection,
-  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, type Rect,
+  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, collisionCellsFrom, type Rect,
 } from "../src/features/batchOps";
 import { TASKS, TASKS_EN, BATCH_OP_IDS, taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -118,6 +118,17 @@ function testPureFunctions() {
   assert(copyTargetRect(src, { r1: 5, c1: 7, r2: 7, c2: 9 }) === null, "copyTargetRect：多一列 → null");
   assert(sameRect(src, { r1: 1, c1: 1, r2: 3, c2: 2 }), "sameRect：同矩形");
   assert(!sameRect(src, { r1: 1, c1: 1, r2: 2, c2: 2 }), "sameRect：行数不同 → false");
+
+  // collisionCellsFrom（move-region 碰撞格子的集合）
+  const dst: Rect = { r1: 4, c1: 4, r2: 5, c2: 5 }; // E5:F6
+  const matrix = [
+    [{ v: "old1", t: 1 }, null],
+    [null, { v: 9, t: 2 }],
+  ];
+  assert(eq(collisionCellsFrom(matrix, dst, null), ["E5=old1", "F6=9"]), "collisionCellsFrom：有内容的格子按 格子=值 列出");
+  const overlap: Rect = { r1: 4, c1: 4, r2: 4, c2: 4 }; // 源和目标重叠的 E5
+  assert(eq(collisionCellsFrom(matrix, dst, overlap), ["F6=9"]), "collisionCellsFrom：重叠部分不算碰撞");
+  assert(eq(collisionCellsFrom([[{ v: "", t: 1 }, { f: "=1+2", v: null }]], { r1: 0, c1: 0, r2: 0, c2: 1 }, null), ["B1==1+2"]), "collisionCellsFrom：空串不算、公式算内容");
 }
 
 function testRegistration() {
@@ -146,6 +157,18 @@ function testRegistration() {
   assert(BATCH_OP_IDS.has("copy-range"), "登记：BATCH_OP_IDS 含 copy-range");
   assert(zhCat.includes("copy-range（复制区域·write）") && enCat.includes("copy-range (Copy range · write)"), "登记：目录含 copy-range 风险标注");
   assert(count(zhCat, "- copy-range（") === 1 && count(enCat, "- copy-range (") === 1, "登记：中英目录里 copy-range 行各恰好 1 次");
+
+  const moveZh = TASKS.filter((t) => t.id === "move-region");
+  assert(moveZh.length === 1 && !!TASKS_EN["move-region"], "登记：TASKS / TASKS_EN 里 move-region 各恰好 1 条");
+  assert(moveZh[0]?.risk === "write" && taskRisk("move-region") === "write", "登记：move-region 默认 risk = write");
+  assert(taskRisk("move-region", { by: "cells", overwrite: true }) === "danger", "登记：move-region by=cells + overwrite=true 升 danger");
+  assert(taskRisk("move-region", { overwrite: true }) === "danger", "登记：move-region 省略 by（默认 cells）+ overwrite=true 升 danger");
+  assert(taskRisk("move-region", { by: "rows", overwrite: true }) === "write", "登记：move-region by=rows + overwrite=true 仍 write");
+  assert(taskRisk("move-region", { by: "cols", overwrite: "true" }) === "write", "登记：move-region overwrite 只认严格 true");
+  assert(taskUndoable("move-region") === true, "登记：taskUndoable(move-region) = true");
+  assert(BATCH_OP_IDS.has("move-region"), "登记：BATCH_OP_IDS 含 move-region");
+  assert(zhCat.includes("move-region（移动区域·write；by=cells 且 overwrite=true 时 danger）"), "登记：中文目录 move-region 风险标注");
+  assert(enCat.includes("move-region (Move region · write; danger when by=cells with overwrite=true)"), "登记：英文目录 move-region 风险标注");
 }
 
 function flatKeys(obj: any, prefix = ""): string[] {
@@ -188,6 +211,7 @@ function testWiring() {
   const taskRunner = src("../src/features/taskRunner.ts");
   assert(taskRunner.includes('case "clear-range": return runAgentTool("range_batch_op", { action: "clear", ...p });'), "接线：taskRunner 有 clear-range case");
   assert(taskRunner.includes('case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });'), "接线：taskRunner 有 copy-range case");
+  assert(taskRunner.includes('case "move-region": return runAgentTool("range_batch_op", { action: "move", ...p });'), "接线：taskRunner 有 move-region case");
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes('taskConfirmNote(String(args?.task ?? ""), args?.params)'), "接线：AgentSidebar 确认卡附注走 taskConfirmNote");
   assert(sidebar.includes("function taskConfirmNote(task: string, params: any)"), "接线：AgentSidebar 定义了 taskConfirmNote");

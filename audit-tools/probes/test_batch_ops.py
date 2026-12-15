@@ -2583,3 +2583,291 @@ class TestCopyRange:
         ]
         assert out["undo4"]["grid"] == out["before"]
         assert out["undo4"]["st"] == {"undos": 0, "redos": 4}
+
+
+# ===========================================================================
+# TestMoveRegion（10 条：4 形状 + 重叠 / 碰撞与覆盖 / 整行整列 / 跨表 / 合并 / 隐藏行）
+# ===========================================================================
+
+class TestMoveRegion:
+    @pytest.mark.parametrize("shape,expected_range,expected_cells", [
+        ("C2", "H2", 1),
+        ("C2:C4", "H2:H4", 3),
+        ("B2:D2", "H2:J2", 3),
+        ("C2:D3", "H2:I3", 4),
+    ])
+    def test_cells_shapes(self, page, shape, expected_range, expected_cells):
+        body = r'''
+        const before = { grid: fml(sh,0,0,6,10), merges: merges(sh) };
+        const res = await run("move-region", { sheet: "明细", source: P.shape, target: "H2" });
+        await sleep(200);
+        const after = { grid: fml(sh,0,0,6,10), sel: a1(sh), active: activeName(), merges: merges(sh), st: S.undoProbe().status };
+        api.undo(); await sleep(200);
+        const undone = { grid: fml(sh,0,0,6,10), merges: merges(sh) };
+        return { before, res, after, undone };
+        '''
+        out = page(body, rows=30, cols=12, cells=COPY_GRID, params={"shape": shape})
+        assert out["res"] == {"ok": {
+            "sheet": "明细", "source": shape, "range": expected_range, "by": "cells",
+            "movedCells": expected_cells, "undoable": True,
+        }}
+        src = _rect(shape)
+        dst = _rect(expected_range)
+        sr, sc = src["startRow"], src["startColumn"]
+        dr, dc = dst["startRow"], dst["startColumn"]
+        for i in range(6):
+            for j in range(10):
+                in_src = src["startRow"] <= i <= src["endRow"] and sc <= j <= src["endColumn"]
+                in_dst = dr <= i <= dst["endRow"] and dc <= j <= dst["endColumn"]
+                if in_dst:
+                    expected = out["before"]["grid"][sr + (i - dr)][sc + (j - dc)]
+                    assert out["after"]["grid"][i][j] == expected, (shape, i, j)
+                elif in_src:
+                    assert out["after"]["grid"][i][j] == "∅", (shape, i, j)
+                else:
+                    assert out["after"]["grid"][i][j] == out["before"]["grid"][i][j], (shape, i, j)
+        assert out["after"]["sel"] == expected_range
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["st"] == {"undos": 1, "redos": 0}
+        assert out["after"]["merges"] == out["before"]["merges"]
+        # R9：撤销后落点必须清空、源还原
+        assert out["undone"]["grid"] == out["before"]["grid"]
+
+    def test_cells_source_and_target_overlap_is_not_a_collision(self, page):
+        body = r'''
+        const before = fml(sh,0,2,5,1);
+        const res = await run("move-region", { sheet: "明细", source: "C3:C4", target: "C2" });
+        await sleep(200);
+        const after = { res, colC: fml(sh,0,2,5,1), sel: a1(sh) };
+        api.undo(); await sleep(200);
+        const undo = { colC: fml(sh,0,2,5,1) };
+        return { before, after, undo };
+        '''
+        rows = [[None, None, "note"], [None, None, None], [None, None, "n2"], [None, None, "n3"], [None, None, None]]
+        out = page(body, rows=30, cols=12, cells=rows)
+        assert out["before"] == [['"note"'], ["∅"], ['"n2"'], ['"n3"'], ["∅"]]
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "明细", "source": "C3:C4", "range": "C2:C3", "by": "cells",
+            "movedCells": 2, "undoable": True,
+        }}
+        assert out["after"]["colC"] == [['"note"'], ['"n2"'], ['"n3"'], ["∅"], ["∅"]]
+        assert out["after"]["sel"] == "C2:C3"
+        assert out["undo"]["colC"] == out["before"]
+
+    def test_cells_collision_is_refused_unless_overwrite(self, page):
+        body = r'''
+        const before = fml(sh,0,0,4,6);
+        const st0 = S.undoProbe().status;
+        const refused = await run("move-region", { sheet: "明细", source: "C2:C3", target: "E2" });
+        await sleep(100);
+        const refusedStr = await run("move-region", { sheet: "明细", source: "C2:C3", target: "E2", overwrite: "true" });
+        await sleep(100);
+        const afterRefused = { grid: fml(sh,0,0,4,6), st: S.undoProbe().status };
+        const ok = await run("move-region", { sheet: "明细", source: "C2:C3", target: "E2", overwrite: true });
+        await sleep(200);
+        const after = { ok, grid: fml(sh,0,0,4,6), e2: g(sh,"E2"), e3: g(sh,"E3"), c2: g(sh,"C2"), c3: g(sh,"C3"), sel: a1(sh) };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,4,6) };
+        return { before, st0, refused, refusedStr, afterRefused, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=COPY_GRID)
+        collision_err = "目标位置上已有 2 个有内容的格子：E2=old1、E3=old2。确认要覆盖就加 overwrite: true，或者换个位置。"
+        assert out["refused"] == {"err": collision_err}
+        assert out["refusedStr"] == {"err": collision_err}
+        assert out["afterRefused"]["grid"] == out["before"]
+        assert out["afterRefused"]["st"] == out["st0"]
+        assert out["after"]["ok"] == {"ok": {
+            "sheet": "明细", "source": "C2:C3", "range": "E2:E3", "by": "cells",
+            "movedCells": 2, "overwrittenTotal": 2, "overwritten": ["E2=old1", "E3=old2"], "undoable": True,
+        }}
+        assert out["after"]["e2"]["v"] == "n1"
+        assert out["after"]["e3"]["v"] == "n2"
+        assert (out["after"]["c2"] or {}).get("v") is None
+        assert (out["after"]["c3"] or {}).get("v") is None
+        assert out["after"]["sel"] == "E2:E3"
+        assert out["undo"]["grid"] == out["before"]
+
+    def test_rows_and_cols(self, page):
+        # rows：2:3 → 6:6；最终位置 4:5；movedCells 6；同位置 / 紧邻后面不执行
+        body_r = r'''
+        const before = fml(sh,0,0,6,3);
+        const res = await run("move-region", { sheet: "明细", source: "2:3", target: "6:6", by: "rows" });
+        await sleep(200);
+        const after = { res, colA: fml(sh,0,0,6,1), grid: fml(sh,0,0,6,3), active: activeName(), st: S.undoProbe().status };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,6,3) };
+        const same = await run("move-region", { sheet: "明细", source: "2:3", target: "2:2", by: "rows" });
+        const afterSelf = await run("move-region", { sheet: "明细", source: "2:3", target: "4:4", by: "rows" });
+        const badForm = await run("move-region", { sheet: "明细", source: "B2:C3", target: "6:6", by: "rows" });
+        const inside = await run("move-region", { sheet: "明细", source: "2:4", target: "3:3", by: "rows" });
+        return { before, res, after, undo, same, afterSelf, badForm, inside };
+        '''
+        rows_fixture = _pad_rows([
+            ["h1", "h2", "h3"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+            ["a5", "b5", "c5"],
+        ])
+        r = page(body_r, rows=30, cols=6, cells=rows_fixture)
+        assert r["res"] == {"ok": {
+            "sheet": "明细", "source": "2:3", "range": "4:5", "by": "rows",
+            "movedCells": 6, "undoable": True,
+        }}
+        assert _col(r["after"]["colA"]) == ['"h1"', '"a3"', '"a4"', '"a1"', '"a2"', '"a5"']
+        assert r["after"]["grid"][1] == ['"a3"', '"b3"', '"c3"']
+        assert r["after"]["grid"][2] == ['"a4"', '"b4"', '"c4"']
+        assert r["after"]["grid"][3] == ['"a1"', '"b1"', '"c1"']
+        assert r["after"]["grid"][4] == ['"a2"', '"b2"', '"c2"']
+        assert r["after"]["active"] == "明细"
+        assert r["after"]["st"] == {"undos": 1, "redos": 0}
+        assert r["undo"]["grid"] == r["before"]
+        assert r["same"] == {"ok": {
+            "sheet": "明细", "source": "2:3", "range": "2:3", "by": "rows",
+            "changed": False, "note": "source 和 target 是同一个位置，没有改动。",
+        }}
+        assert r["afterSelf"] == {"ok": {
+            "sheet": "明细", "source": "2:3", "range": "2:3", "by": "rows",
+            "changed": False, "note": "source 和 target 是同一个位置，没有改动。",
+        }}
+        assert r["badForm"] == {"err": "by=rows 时 source 和 target 要写整行或整列（如 3:5、C:C）。"}
+        assert r["inside"] == {"err": "target 落在 source 自己的范围里（2:4）。移动整行整列时 target 的意思是「移到它前面」。"}
+
+        # cols：B:B → A:A；最终位置 A:A；movedCells 4；列顺序 B、A、C；同位置不执行
+        body_c = r'''
+        const before = fml(sh,0,0,4,3);
+        const res = await run("move-region", { sheet: "明细", source: "B:B", target: "A:A", by: "cols" });
+        await sleep(200);
+        const after = { res, grid: fml(sh,0,0,4,3), active: activeName(), st: S.undoProbe().status };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,4,3) };
+        const same = await run("move-region", { sheet: "明细", source: "B:B", target: "B:B", by: "cols" });
+        return { before, res, after, undo, same };
+        '''
+        c = page(body_c, rows=30, cols=6, cells=_pad_rows([
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ]))
+        assert c["res"] == {"ok": {
+            "sheet": "明细", "source": "B:B", "range": "A:A", "by": "cols",
+            "movedCells": 4, "undoable": True,
+        }}
+        assert c["after"]["grid"] == [
+            ['"b1"', '"a1"', '"c1"'],
+            ['"b2"', '"a2"', '"c2"'],
+            ['"b3"', '"a3"', '"c3"'],
+            ['"b4"', '"a4"', '"c4"'],
+        ]
+        assert c["after"]["active"] == "明细"
+        assert c["after"]["st"] == {"undos": 1, "redos": 0}
+        assert c["undo"]["grid"] == c["before"]
+        assert c["same"] == {"ok": {
+            "sheet": "明细", "source": "B:B", "range": "B:B", "by": "cols",
+            "changed": False, "note": "source 和 target 是同一个位置，没有改动。",
+        }}
+
+    def test_cells_cross_sheet(self, page):
+        body = r'''
+        const sumSh = wb.getSheetByName("汇总");
+        sh.getRange("F6").activate();
+        await sleep(100);
+        const before = { sel: a1(sh), det: fml(sh,1,1,3,2), sum: fml(sumSh,0,0,3,2) };
+        const res = await run("move-region", { sheet: "明细", targetSheet: "汇总", source: "B2:C4", target: "A1" });
+        await sleep(250);
+        const after = { res, active: activeName(), sel: a1(sh), det: fml(sh,1,1,3,2), sum: fml(sumSh,0,0,3,2) };
+        api.undo(); await sleep(200);
+        const undo = { det: fml(sh,1,1,3,2), sum: fml(sumSh,0,0,3,2) };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=_pad_rows([
+            ["hdr"],
+            [None, "p1", "q1"],
+            [None, "p2", "q2"],
+            [None, "p3", "q3"],
+        ]), extra_sheets=[{"name": "汇总", "cells": []}])
+        assert out["before"]["sel"] == "F6"
+        assert out["before"]["det"] == [['"p1"', '"q1"'], ['"p2"', '"q2"'], ['"p3"', '"q3"']]
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "汇总", "source": "B2:C4", "range": "A1:B3", "by": "cells",
+            "movedCells": 6, "sourceSheet": "明细", "undoable": True,
+        }}
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["sel"] == "F6"
+        assert out["after"]["det"] == [["∅", "∅"], ["∅", "∅"], ["∅", "∅"]]
+        assert out["after"]["sum"] == [['"p1"', '"q1"'], ['"p2"', '"q2"'], ['"p3"', '"q3"']]
+        assert out["undo"]["det"] == out["before"]["det"]
+        assert out["undo"]["sum"] == out["before"]["sum"]
+
+    def test_cells_with_merged_cells(self, page):
+        body = r'''
+        const before = fml(sh,0,0,8,12);
+        const m0 = merges(sh);
+        const st0 = S.undoProbe().status;
+        const refStraddle = await run("move-region", { sheet: "明细", source: "K2:K3", target: "A12" });
+        const refTarget = await run("move-region", { sheet: "明细", source: "E2:F3", target: "H2" });
+        await sleep(100);
+        const afterRefuse = { m0, st: S.undoProbe().status, merges: merges(sh), grid: fml(sh,0,0,8,12) };
+        const ok = await run("move-region", { sheet: "明细", source: "B2:C3", target: "A6" });
+        await sleep(200);
+        const after = { ok, merges: merges(sh), block: fml(sh,5,0,2,2), srcBlock: fml(sh,1,1,2,2) };
+        api.undo(); await sleep(200);
+        const undo = { merges: merges(sh), grid: fml(sh,0,0,8,12) };
+        return { before, st0, refStraddle, refTarget, afterRefuse, after, undo };
+        '''
+        r0 = [None] * 12
+        r1 = [None] * 12
+        r1[1] = "s1"; r1[4] = "e1"; r1[5] = "f1"; r1[7] = "h1"; r1[10] = "k1"
+        r2 = [None] * 12
+        r2[1] = "s2"; r2[4] = "e2"; r2[5] = "f2"; r2[7] = "h3"; r2[8] = "i3"; r2[10] = "k3"
+        out = page(body, rows=30, cols=12, cells=[r0, r1, r2], merges=("B2:C2", "H2:I2", "K2:L2"))
+        assert out["refStraddle"] == {"err": "区域 K2:K3 把合并单元格 K2:L2 切开了。请把区域改成正好包住整个合并单元格，或者先 task(unmerge)。"}
+        assert out["refTarget"] == {"err": "目标位置 H2:I3 里有合并单元格：H2:I2。请先 task(unmerge)，或者换个位置。"}
+        assert out["afterRefuse"]["merges"] == out["afterRefuse"]["m0"]
+        assert out["afterRefuse"]["grid"] == out["before"]
+        assert out["afterRefuse"]["st"] == out["st0"]
+        assert out["after"]["ok"] == {"ok": {
+            "sheet": "明细", "source": "B2:C3", "range": "A6:B7", "by": "cells",
+            "movedCells": 2, "mergesMoved": 1, "undoable": True,
+        }}
+        assert set(out["after"]["merges"]) == {"1,7:1,8", "1,10:1,11", "5,0:5,1"}
+        assert out["after"]["block"] == [['"s1"', "∅"], ['"s2"', "∅"]]
+        assert out["after"]["srcBlock"] == [["∅", "∅"], ["∅", "∅"]]
+        assert set(out["undo"]["merges"]) == {"1,1:1,2", "1,7:1,8", "1,10:1,11"}
+        assert out["undo"]["grid"] == out["before"]
+
+    def test_filter_hidden_rows_move_along(self, page):
+        body = r'''
+        const fout = await mkFilter(sh, "A1:C5", 0, ["h1", "a1", "a3", "a4"]);
+        const st0 = S.undoProbe().status;
+        const before = { grid: fml(sh,0,0,5,8) };
+        const res = await run("move-region", { sheet: "明细", source: "A2:C3", target: "F2" });
+        await sleep(250);
+        const after = {
+          res, grid: fml(sh,0,0,5,8), block: fml(sh,1,5,2,3), srcBlock: fml(sh,1,0,2,3),
+          filtered: sh.getFilter().getFilteredOutRows(), active: activeName(), st: S.undoProbe().status,
+        };
+        api.undo(); await sleep(200);
+        const undo = { grid: fml(sh,0,0,5,8) };
+        return { fout, st0, before, after, undo };
+        '''
+        out = page(body, rows=30, cols=8, cells=_pad_rows([
+            ["h1", "h2", "h3"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ], cols=8))
+        assert out["fout"] == [2]
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "明细", "source": "A2:C3", "range": "F2:H3", "by": "cells",
+            "movedCells": 6, "hiddenRows": 1, "undoable": True,
+        }}
+        assert out["after"]["block"] == [['"a1"', '"b1"', '"c1"'], ['"a2"', '"b2"', '"c2"']]
+        assert out["after"]["srcBlock"] == [["∅", "∅", "∅"], ["∅", "∅", "∅"]]
+        assert out["after"]["filtered"] == [2]
+        assert out["after"]["active"] == "明细"
+        assert out["after"]["st"] == {"undos": out["st0"]["undos"] + 1, "redos": 0}
+        assert out["undo"]["grid"] == out["before"]["grid"]

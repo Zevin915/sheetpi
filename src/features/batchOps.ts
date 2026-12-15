@@ -641,6 +641,224 @@ async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown
   };
 }
 
+// --------------------------------------------------------------------------
+// move-region
+// --------------------------------------------------------------------------
+
+function intersectRect(a: Rect, b: Rect): Rect | null {
+  const r1 = Math.max(a.r1, b.r1), c1 = Math.max(a.c1, b.c1);
+  const r2 = Math.min(a.r2, b.r2), c2 = Math.min(a.c2, b.c2);
+  return r1 <= r2 && c1 <= c2 ? { r1, c1, r2, c2 } : null;
+}
+
+/** 碰撞扫描的纯函数部分：矩阵（相对 dst 起点）+ 重叠矩形 → 有内容的格子列表（行优先）。 */
+export function collisionCellsFrom(matrix: any[][], dst: Rect, overlap: Rect | null): string[] {
+  const h = Math.max(0, dst.r2 - dst.r1 + 1), w = Math.max(0, dst.c2 - dst.c1 + 1);
+  const out: string[] = [];
+  for (let i = 0; i < h; i++) {
+    for (let j = 0; j < w; j++) {
+      const rr = dst.r1 + i, cc = dst.c1 + j;
+      if (overlap && rr >= overlap.r1 && rr <= overlap.r2 && cc >= overlap.c1 && cc <= overlap.c2) continue;
+      const cell = matrix?.[i]?.[j] ?? null;
+      if (hasContent(cell)) out.push(`${colLetter(cc)}${rr + 1}=${cellShow(cell)}`);
+    }
+  }
+  return out;
+}
+
+/** 落点里除了和 source 重叠的部分（同表）之外，有内容的格子 → "E2=old1" 列表（行优先）。 */
+function collisionCells(tgtSheet: any, dst: Rect, srcSheetId: string, srcRect: Rect, tgtSheetId: string): string[] {
+  const h = Math.max(0, dst.r2 - dst.r1 + 1), w = Math.max(0, dst.c2 - dst.c1 + 1);
+  if (!h || !w) return [];
+  let matrix: any[][] = [];
+  try { matrix = tgtSheet.getRange(dst.r1, dst.c1, h, w).getCellDatas?.() ?? []; } catch { matrix = []; }
+  const overlap = srcSheetId === tgtSheetId ? intersectRect(srcRect, dst) : null;
+  return collisionCellsFrom(matrix, dst, overlap);
+}
+
+function moveCellsContext(api: any, args: any) {
+  const srcArea = resolveArea(api, args?.sheet, args?.source, "source");
+  const targetSheetParam = (args?.targetSheet !== undefined && args?.targetSheet !== null && String(args.targetSheet).trim() !== "")
+    ? args.targetSheet : args?.sheet;
+  const tgtArea = resolveArea(api, targetSheetParam, args?.target, "target");
+  const srcRect = srcArea.rect;
+  const sourceDisplay = srcArea.wholeForm ?? srcArea.rangeA1;
+  const shaped = copyTargetRect(srcRect, tgtArea.rect);
+  if (!shaped) {
+    throw new Error(tf("bo.shapeMismatch", { t: tgtArea.wholeForm ?? tgtArea.rangeA1, s: sourceDisplay }));
+  }
+  const dstRect = shaped;
+  const rangeDisplay = tgtArea.wholeForm ?? a1Of(dstRect);
+  const tRows = Number(tgtArea.sheet?.getMaxRows?.() ?? 0);
+  const tCols = Number(tgtArea.sheet?.getMaxColumns?.() ?? 0);
+  if (dstRect.r2 >= tRows || dstRect.c2 >= tCols) {
+    throw new Error(tf("bo.outOfBounds", { r: a1Of(dstRect), rows: tRows, cols: tCols }));
+  }
+  const samePos = String(srcArea.sheet?.getSheetId?.()) === String(tgtArea.sheet?.getSheetId?.())
+    && sameRect(srcRect, dstRect);
+  return { srcArea, tgtArea, srcRect, dstRect, sourceDisplay, rangeDisplay, samePos };
+}
+
+interface LineSpan { start: number; count: number; display: string }
+
+function parseLineArg(rawArg: any, argName: string, by: "rows" | "cols", sheetName: string): LineSpan {
+  if (rawArg === undefined || rawArg === null || String(rawArg).trim() === "") {
+    throw new Error(tf("bo.needArg", { name: argName }));
+  }
+  const raw = String(rawArg);
+  const parts = splitSheetA1(raw);
+  if (!parts) throw new Error(tf("bo.badRange", { r: raw }));
+  if (parts.sheet !== undefined && normalizeSheetName(parts.sheet) !== normalizeSheetName(sheetName)) {
+    throw new Error(tf("bo.sheetPrefix", { r: raw, a: parts.sheet, b: sheetName }));
+  }
+  const a1 = parts.a1.replace(/\$/g, "").replace(/\s+/g, "").trim();
+  if (by === "rows") {
+    if (!/^\d+:\d+$/.test(a1)) throw new Error(tf("bo.needWholeForm", { by }));
+    const span = parseRowSpan(a1);
+    if (!span) throw new Error(tf("bo.badRange", { r: raw }));
+    return { start: span[0], count: span[1] - span[0] + 1, display: `${span[0] + 1}:${span[1] + 1}` };
+  }
+  if (!/^[A-Za-z]+:[A-Za-z]+$/.test(a1)) throw new Error(tf("bo.needWholeForm", { by }));
+  const span = parseColSpan(a1);
+  if (!span) throw new Error(tf("bo.badRange", { r: raw }));
+  return { start: span[0], count: span[1] - span[0] + 1, display: `${colLetter(span[0])}:${colLetter(span[1])}` };
+}
+
+function countHiddenRows(entries: { sheet: any; rect: Rect }[]): number {
+  const seen = new Set<string>();
+  for (const { sheet, rect } of entries) {
+    const sid = String(sheet?.getSheetId?.() ?? "");
+    for (const row of filterHiddenRows(sheet)) {
+      if (row >= rect.r1 && row <= rect.r2) seen.add(`${sid}:${row}`);
+    }
+  }
+  return seen.size;
+}
+
+async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
+  const api = env.api;
+  const byRaw = args?.by;
+  const by = byRaw === undefined || byRaw === null ? "cells" : String(byRaw);
+  if (by !== "cells" && by !== "rows" && by !== "cols") throw new Error(tf("bo.badBy", {}));
+
+  if (by === "cells") {
+    const ctx = moveCellsContext(api, args);
+    const { srcArea, tgtArea, srcRect, dstRect, sourceDisplay, rangeDisplay, samePos } = ctx;
+    const srcId = String(srcArea.sheet.getSheetId());
+    const tgtId = String(tgtArea.sheet.getSheetId());
+    if (samePos) {
+      return { sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, by: "cells", changed: false, note: tf("bo.samePositionNote", {}) };
+    }
+    const sCls = classifyMerges(mergeRects(srcArea.sheet), srcRect);
+    if (sCls.straddle.length) {
+      throw new Error(tf("bo.mergeStraddle", { r: sourceDisplay, cells: joinCellTexts(sCls.straddle.map(a1Of), 20) }));
+    }
+    const tCls = classifyMerges(mergeRects(tgtArea.sheet), dstRect);
+    const tHits = [...tCls.inside, ...tCls.straddle];
+    if (tHits.length) {
+      throw new Error(tf("bo.mergeInTarget", { r: rangeDisplay, cells: joinCellTexts(tHits.map(a1Of), 20) }));
+    }
+    const collision = collisionCells(tgtArea.sheet, dstRect, srcId, srcRect, tgtId);
+    if (collision.length && args?.overwrite !== true) {
+      throw new Error(tf("bo.moveCollision", { n: collision.length, cells: joinCellTexts(collision, 20) }));
+    }
+    const overwrite = collision.length > 0 && args?.overwrite === true;
+    const srcScan = scanCells(srcArea.sheet, srcRect);
+    const hiddenCount = countHiddenRows([
+      { sheet: srcArea.sheet, rect: srcRect },
+      { sheet: tgtArea.sheet, rect: dstRect },
+    ]);
+
+    const wb = api.getActiveWorkbook();
+    const unitId = String(wb.getId());
+    const prevActive = wb.getActiveSheet?.();
+    let res: any;
+    try {
+      res = await api.executeCommand("sheet.command.move-range", {
+        fromUnitId: unitId, fromSubUnitId: srcId,
+        toUnitId: unitId, toSubUnitId: tgtId,
+        fromRange: toIrange(srcRect), toRange: toIrange(dstRect),
+      });
+    } catch (e: any) {
+      throw new Error(tf("bo.engineThrew", { msg: String(e?.message ?? e) }));
+    } finally {
+      restoreActiveSheet(wb, prevActive);
+    }
+    if (res === false) throw new Error(tf("bo.engineRefused", {}));
+    return {
+      sheet: tgtArea.sheetName,
+      source: sourceDisplay,
+      range: rangeDisplay,
+      by: "cells",
+      movedCells: srcScan.content,
+      ...(overwrite ? { overwrittenTotal: collision.length, overwritten: cellList(collision, 20).shown } : {}),
+      ...(sCls.inside.length > 0 ? { mergesMoved: sCls.inside.length } : {}),
+      ...(hiddenCount > 0 ? { hiddenRows: hiddenCount } : {}),
+      ...(srcId !== tgtId ? { sourceSheet: srcArea.sheetName } : {}),
+      undoable: true,
+    };
+  }
+
+  // by=rows / cols：整行 / 整列换位置
+  const sheet = sheetOf(api, args?.sheet);
+  const sheetName = String(sheet?.getSheetName?.() ?? "");
+  const s = parseLineArg(args?.source, "source", by, sheetName);
+  const tgtSpan = parseLineArg(args?.target, "target", by, sheetName);
+  const maxRows = Number(sheet?.getMaxRows?.() ?? 0);
+  const maxCols = Number(sheet?.getMaxColumns?.() ?? 0);
+  const maxLines = by === "rows" ? maxRows : maxCols;
+  const oob = () => new Error(tf("bo.outOfBounds", { r: s.display, rows: maxRows, cols: maxCols }));
+  if (s.start + s.count - 1 >= maxLines) throw oob();
+  const t = tgtSpan.start;
+  if (t < 0 || t >= maxLines) throw oob();
+  if (t === s.start || t === s.start + s.count) {
+    return { sheet: sheetName, source: s.display, range: s.display, by, changed: false, note: tf("bo.samePositionNote", {}) };
+  }
+  if (t > s.start && t < s.start + s.count) {
+    throw new Error(tf("bo.targetInsideSource", { s: s.display }));
+  }
+  const finalStart = moveFinalStart(s.start, s.count, t);
+  const finalEnd = finalStart + s.count - 1;
+  if (finalStart < 0 || finalEnd >= maxLines) throw oob();
+  const finalDisplay = by === "rows"
+    ? `${finalStart + 1}:${finalEnd + 1}`
+    : `${colLetter(finalStart)}:${colLetter(finalEnd)}`;
+
+  const band: Rect = by === "rows"
+    ? { r1: s.start, c1: 0, r2: s.start + s.count - 1, c2: Math.max(0, maxCols - 1) }
+    : { r1: 0, c1: s.start, r2: Math.max(0, maxRows - 1), c2: s.start + s.count - 1 };
+  const movedCells = scanCells(sheet, band).content;
+
+  const wb = api.getActiveWorkbook();
+  const unitId = String(wb.getId());
+  const subUnitId = String(sheet.getSheetId());
+  let params: any;
+  let cmd: string;
+  if (by === "rows") {
+    cmd = "sheet.command.move-rows";
+    const range = { startRow: s.start, endRow: s.start + s.count - 1, startColumn: 0, endColumn: Math.max(0, maxCols - 1), rangeType: 1 };
+    params = {
+      unitId, subUnitId, range, fromRange: range,
+      toRange: { startRow: t, endRow: t, startColumn: 0, endColumn: Math.max(0, maxCols - 1), rangeType: 1 },
+    };
+  } else {
+    cmd = "sheet.command.move-cols";
+    const range = { startRow: 0, endRow: Math.max(0, maxRows - 1), startColumn: s.start, endColumn: s.start + s.count - 1, rangeType: 2 };
+    params = {
+      unitId, subUnitId, range, fromRange: range,
+      toRange: { startRow: 0, endRow: Math.max(0, maxRows - 1), startColumn: t, endColumn: t, rangeType: 2 },
+    };
+  }
+  let res: any;
+  try {
+    res = await api.executeCommand(cmd, params);
+  } catch (e: any) {
+    throw new Error(tf("bo.engineThrew", { msg: String(e?.message ?? e) }));
+  }
+  if (res === false) throw new Error(tf("bo.engineRefused", {}));
+  return { sheet: sheetName, source: s.display, range: finalDisplay, by, movedCells, undoable: true };
+}
+
 export async function runBatchOp(
   action: string,
   args: any,
@@ -648,6 +866,7 @@ export async function runBatchOp(
 ): Promise<Record<string, unknown>> {
   if (action === "clear") return runClear(args, env);
   if (action === "copy") return runCopy(args, env);
+  if (action === "move") return runMove(args, env);
   throw new Error(tf("tr.unsupportedRangeOp", { action: String(action) }));
 }
 
@@ -656,8 +875,29 @@ export async function runBatchOp(
  * 确认卡照常弹。api 由调用方传入（AgentSidebar 已有 getAPI），本模块不静态依赖 univer。
  */
 export function batchOpConfirmNote(task: string, params: any, api?: any): string | undefined {
-  if (task !== "clear-range" || !api) return undefined;
+  if (!api) return undefined;
   const p = params ?? {};
+  if (task === "move-region") {
+    const by = p.by === undefined || p.by === null ? "cells" : String(p.by);
+    if (by !== "cells" || p.overwrite !== true) return undefined;
+    try {
+      const ctx = moveCellsContext(api, p);
+      if (ctx.samePos) return undefined;
+      const sCls = classifyMerges(mergeRects(ctx.srcArea.sheet), ctx.srcRect);
+      if (sCls.straddle.length) return undefined;
+      const tCls = classifyMerges(mergeRects(ctx.tgtArea.sheet), ctx.dstRect);
+      if (tCls.inside.length || tCls.straddle.length) return undefined;
+      const collision = collisionCells(
+        ctx.tgtArea.sheet, ctx.dstRect,
+        String(ctx.srcArea.sheet.getSheetId()), ctx.srcRect, String(ctx.tgtArea.sheet.getSheetId()),
+      );
+      if (!collision.length) return undefined;
+      return tf("sb.moveOverwriteNote", { n: collision.length, cells: joinCellTexts(collision, 5) });
+    } catch {
+      return undefined;
+    }
+  }
+  if (task !== "clear-range") return undefined;
   const whatRaw = p.what;
   const what = whatRaw === undefined || whatRaw === null ? "content" : String(whatRaw);
   if (what !== "content" && what !== "formats" && what !== "all") return undefined;
