@@ -11,6 +11,7 @@
 
 import { splitArgs } from "./formulaNormalize";
 import { t, tf, getLang } from "./i18n";
+import { registerSheetPiPivotData } from "./pivot/getpivotdata";
 
 type Matrix = any[][];
 type Agg = "sum" | "count" | "avg" | "min" | "max";
@@ -239,6 +240,8 @@ export function registerSheetPiFormulas(api: any): boolean {
     if (!formula?.registerFunction) return false;
     formula.registerFunction("PIVOT", (...args: any[]) => pivotFormula(...args), t("formulas.pivot.desc"));
     formula.registerFunction("WHERE", (...args: any[]) => whereFormula(...args), t("formulas.where.desc"));
+    // GETPIVOTDATA 中文标签层（PB-6）：覆盖 Univer 自带的英文标签执行器；失败只告警不影响 PIVOT/WHERE
+    registerSheetPiPivotData(api);
     return true;
   } catch (e) {
     console.warn("[SheetPi] 自定义公式注册失败", e);
