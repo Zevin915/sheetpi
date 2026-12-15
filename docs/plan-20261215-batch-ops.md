@@ -1,8 +1,3 @@
-# SheetPi 助手批量区域操作 API：全量实施规划（草稿，分段提交中）
-
-> 基于调研文档 docs/research-20261215-batch-ops.md（fe90c8e，分支 hz915/sheetpi-range-batch-api）。
-> 状态：草稿。§0–§4 已成稿，§5 测试与验收、§6 目录文案、§7 风险、§8 实现说明与附录待补。
-
 # 助手批量区域操作 API · 全量实施规划
 
 > 日期：2026-12-15 · 基于 0.1.9 + main `2e0181d` · 分支 `hz915/batch-ops-api-plan`
@@ -24,7 +19,7 @@
 | `shift-range` | 区域级插入 / 删除单元格，旁边邻移 | insert 是 write；**delete 是 danger** | — | `insert-range-move-down/right`、`delete-range-move-up/left` | B4 |
 | `autofill-range` | 按样本的规律填满 target | write | — | `auto-fill` | B5 |
 
-主人那句话「把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列」缺的那一步（把算好的一列变成纯数值）就是 `copy-range what=values` 原地贴。四步的预期回执和验收脚本在 §5.5。
+主人那句话「把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列」缺的那一步（把算好的一列变成纯数值）就是 `copy-range what=values` 原地贴。四步的预期回执和验收脚本在 §5.5 与附录 B。
 
 ### 0.2 五个开放问题的决断
 
@@ -768,7 +763,7 @@ B0 仍然排在最前面：规划期是在 main `2e0181d` 的 dev 构建上量�
 | 文件 | 改动 |
 |---|---|
 | `audit-tools/probes/requirements.txt`（新） | `websocket-client>=1.6`、`pytest>=8` |
-| `audit-tools/probes/test_batch_ops.py`（新） | 附录 A 里的 `TestClipboardSpike` + `TestEngineFacts`，共 27 条。任务层用例这时不加（任务还不存在，加了就是红的） |
+| `audit-tools/probes/test_batch_ops.py`（新） | 附录 A 里的 `TestClipboardSpike` + `TestEngineFacts`，共 33 条（§5.3；规划期先跑过其中 27 条，§1.4）。任务层用例这时不加（任务还不存在，加了就是红的） |
 | `.gitignore` | 加 `.pytest_cache/` |
 | `audit-tools/README.md` | 「快速开始」的 Python 依赖一行改成指向 requirements；加一小节「pytest 回归」；目录树加这两行 |
 | `docs/DEVELOPMENT.md` | 测试清单（87–105 行）加一行 pytest |
@@ -921,4 +916,642 @@ B0 仍然排在最前面：规划期是在 main `2e0181d` 的 dev 构建上量�
 
 为了让这张表成立，实现时守两条：**每个批次的改动只往各文件的固定位置追加**（目录末尾、i18n 文件末尾、`taskRisk` 末尾）；**共用的辅助函数不写在某一条指令的执行器里面**，都放在 `batchOps.ts` 的纯函数段。
 
+## 5 测试与验收
 
+### 5.1 分层和门禁的对应
+
+| 层 | 跑什么 | 抓什么 | 从哪个批次开始有 |
+|---|---|---|---|
+| pytest（`audit-tools/probes/test_batch_ops.py`） | 对着 dev 构建 + headless Chrome：先装一份自造工作簿，再在页面里跑用例 | 引擎事实；每条指令的行为、回执、撤销、拒绝文案 | B0（基础 33 条）；B1–B5 每批加一个类 |
+| tsx 守卫（`scripts/test-batch-ops.ts` 和现有的几个） | Node 里直接跑的纯函数和源码断言 | 区域解析、合并分类、形状校验、登记项、i18n 对称、确认链接线、提示词基线 | B1 |
+| e2e（`scripts/e2e.py`） | 走真实的助手链路：mock 模型、真实工具执行、确认卡、权限档、撤销按钮 | 模型拿到的回执、确认卡、权限档、撤销按钮 | B1（15.7d40） |
+
+三层缺一不可：pytest 管「引擎和任务层」，tsx 管「接线和纯逻辑」，e2e 管「助手链路」。§5.6 是命令，§5.7 是 e2e 的判定口径。
+
+规划期的验证做到哪一步（实话实说）：
+
+- 引擎事实和剪贴板通道的 33 条在 dev 构建上跑绿过 ✔（§1.2）。
+- 任务层的预期是用「把任务调用换成引擎命令」的办法演练的，44 条里 40 条和引擎的真实结果一致 ✔，4 条没定位完（§1.4）。
+- **pytest 文件本身没保住**（放草稿的临时目录在规划期被清掉）。所以下面的用例是按清单重新写，不是照抄一个跑绿的文件；每个批次写自己那一个类，红了先怀疑用例、再怀疑设计，两边都对不上就停下来报告（§8）。
+
+### 5.2 pytest：环境和写法约定
+
+环境在 §4.2 的 B0。跑法：`.venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q`（dev server 不在 5188 时带 `SHEETPI_URL`）。一个用例约 1 s，Chrome 冷启动约 3 s。
+
+夹具（一个文件里的固定写法，各批次照用）：
+
+```python
+@pytest.fixture
+def page(chrome):
+    """返回 go(body, **kw)：先装载一份自造工作簿，再在页面里跑 body（JS，return 的值带回 Python）。
+    body 里可用：P（params）、sh（活动表）、vals / fml / R / a1 / activeName / merges / uiActive / run / copyTo，以及 harness 的 S / api / sleep。
+    extra_sheets 里的表只写进快照、不在页面上碰过，所以是「从未渲染过」的表：
+        extra_sheets=[{"name": "汇总"}, {"name": "旧表", "cells": [[...]], "merges": ["A3:B3"]}]
+    参数一律走 params=（页面里是 P）；body 写成普通字符串，不要用 f-string 拼 JS。
+    """
+    def go(body, cells=None, name="批量操作", sheet_name="明细", rows=60, cols=24,
+           extra_sheets=(), params=None):
+        sheets = {"s1": _sheet("s1", sheet_name, rows, cols, cells, ())}
+        for i, x in enumerate(extra_sheets, start=2):
+            sid = "s%d" % i
+            sheets[sid] = _sheet(sid, x["name"], x.get("rows", 60), x.get("cols", 24), x.get("cells"), x.get("merges", ()))
+        snap = {"id": "t", "name": name, "sheetOrder": list(sheets), "sheets": sheets, "styles": {}}
+        setup = ("const P = %s;\nconst SNAP = %s;\n"
+                 "const sh = await (async () => { await S.loadSnapshot(SNAP, SNAP.name + '.xlsx', null); await sleep(900); return api.getActiveWorkbook().getActiveSheet(); })();\n"
+                 % (json.dumps(params or {}, ensure_ascii=False), json.dumps(snap, ensure_ascii=False)))
+        return chrome.ev(js(HELPERS + setup + body))
+    return go
+```
+
+`_sheet(sid, name, rows, cols, cells, merge_cells)` 生成快照里的一张表：`rowCount` / `columnCount` / `cellData`（`_cell_data(cells)`：数字 `t=2`、文字 `t=1`、以 `=` 开头的字符串当公式 `{"f": …}`、`None` 跳过）/ `mergeData`（`[_rect(m) …]`）。`launch_chrome / dispose / js` 来自 `audit-tools/probes/harness.py`。
+
+页面里的辅助（`HELPERS`，拼在每段 body 前面）：
+
+```js
+const vals = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? `${JSON.stringify(x.v ?? null)}${x.f ? ' f=' + x.f : ''}` : '∅').join(' | '));
+const R = (r1, c1, r2, c2) => ({ startRow: r1, endRow: r2, startColumn: c1, endColumn: c2 });
+const a1 = (s) => { try { return String(s.getSelection()?.getActiveRange?.()?.getA1Notation?.()); } catch (e) { return 'n/a'; } };
+const activeName = () => api.getActiveWorkbook().getActiveSheet().getSheetName();
+const merges = (s) => (s.getMergeData ? s.getMergeData() : []).map(m => { let r = null; try { r = m.getRange ? m.getRange() : (m.range || m); } catch (e) {} return r && typeof r === 'object' ? `${r.startRow},${r.startColumn}:${r.endRow},${r.endColumn}` : String(m); });
+const run = async (task, params) => { try { return { ok: await S.runTask(task, params) }; } catch (e) { return { err: String(e.message || e) }; } };
+// 界面上的活动页签：页签文字的颜色里独一份的那个就是活动表（引擎的页签条没有 active 类名，只靠颜色区分）
+const tabColor = (name) => { const e = [...document.querySelectorAll('span.univer-truncate')].find(x => String(x.textContent || '').trim() === name); return e ? getComputedStyle(e).color : null; };
+const uiActive = (...names) => { const cs = names.map(tabColor); const i = cs.findIndex(c => c && cs.filter(x => x === c).length === 1); return i >= 0 ? names[i] : null; };
+// 每格显示成「值」或「=公式」；公式格只看公式文本（刚写完 / 刚还原的公式，缓存值可能还没算）
+const fml = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+```
+
+自造数据（全部是占位内容，不含任何真实业务数据）：
+
+```python
+GRID = [                                  # A1:E4。B2:F5 的初值另见 TestClearRange（BASE_V）
+    ["item", "amount", "note", None, "tgt"],
+    ["甲", 12345, "n1", None, "old1"],
+    ["乙", 250000, "n2", None, "old2"],
+    ["丙", 8000, "n3", None, None],
+]
+MOVE_ROWS_GRID = GRID + [["a"], ["b"], ["c"], ["d"], ["e"]]       # A5:A9 再放 5 个占位
+SHIFT_GRID = [                            # A1:E5，邻移用例的底图
+    ["h1", "h2", "h3", "h4", "h5"],
+    ["a1", "b1", "c1", "d1", "e1"],
+    ["a2", "b2", "c2", "d2", "e2"],
+    ["a3", "b3", "c3", "d3", "e3"],
+    ["a4", "b4", "c4", "d4", "e4"],
+]
+OWNER_ROWS = [["item", "amount"], ["甲", 12345], ["乙", 250000], ["丙", 8000], ["丁", 666666], ["戊", 1024], ["己", 30000]]
+```
+
+写用例时容易踩的坑（都是规划期实际踩过的）：
+
+1. `S.runTask` 直达任务层，**不经过确认卡**（确认链只在 `AgentSidebar`）。所以 danger 指令可以在这一层直接测；确认卡、权限档留给 e2e。
+2. `run()` 把抛出的错误收成 `{ err: "文案" }`，成功是 `{ ok: 回执 }`。断言拒绝就是断言 `err` 的全文。
+3. `vals()` 返回的是**每行一条字符串**（`"甲" | 12345 | "n1"`）。多列的快照不要拿它和二维列表比；要逐格比就用 `fml()`（二维数组）。
+4. 公式格刚写完、刚撤销回来时缓存值可能是 null：断言公式文本用 `fml()`；要断言值先等值就绪（`copy what=values` 的用例里必须等，K4）。
+5. 从没渲染过的表：合并要写进快照（`extra_sheets` 的 `merges`），不要对它调 `range.merge()`（会把那张表变成活动表，G2）。
+6. `cells` 从 A1 开始排，`None` 是空格子。要让数据落在第 2–3 行，第 1 行得先占位（ autofill 的三个用例就栽在这上面：种子写到了 B1:B2，用例却按 B2:B3 断言）。
+7. `FWorksheet` 没有 `getRowCount()`，用 `getMaxRows()` / `getMaxColumns()`；`FRange` 没有 `getCellValue()`，用 `getRange(...).getCellDatas()[0][0]?.v`。
+8. 每个用例调一次 `page(...)`，开的是新页面，互不串状态。body 里不要重复声明 `HELPERS` 已有的名字。
+
+### 5.3 用例矩阵
+
+形状维度统一取这几种：**单格 / 单列 / 单行 / 多列块**；边角统一取：**含合并单元格 / 空区域 / 被筛选隐藏的行 / 跨表 / 同位置**。
+
+**B0 · `TestClipboardSpike`（12 条）** —— 调研第 7 节问题 1 的判定标准 S1–S8（§3.1），每条对应一个事实：闭环可用且结果正确（K1）；不写系统剪贴板（`navigator.clipboard.writeText` 调用 0 次）；不动选区；五种贴法各生效（K3）；刚写完的公式立刻贴值会贴出空（K4）；一步撤销、同位置不进撤销栈（K5）；跨表（从没渲染过的表当源、当目标，K6、K15）；副作用清理（粘贴浮标关掉、复制缓存里我们的 copyId 删掉，K13）。
+
+**B0 · `TestEngineFacts`（21 条）** —— 把 §1.2 里设计依赖的事实钉死，每条对应一个或几个事实编号：
+
+| 组 | 覆盖的事实 |
+|---|---|
+| 粘贴 | K7（目标形状）、K8（空格子清空目标）、K9（贴值不带数字格式）、K11（拒绝形态）、K12（筛选隐藏行）、K14（合并的几种情形） |
+| 移动 | M1（静默覆盖、公式、合并）、M2（跨表）、M3（变成活动表）、M4（隐藏行）、M5（`move-rows` 参数和落点）、M6（重叠移动）、M7（选区只有一格） |
+| 邻移 | N1、N2（只认活动表、激活后立即生效）、N3（长行）、N4（引用）、N5（合并）、N6（撤销与性能）；`test_shift_delete_discards_the_range_itself`、`test_shift_delete_at_the_sheet_bottom_vacates_rows`（N7）；`test_shift_delete_breaks_references_and_undo_restores`（N4）；`test_commands_right_after_formula_write_keep_the_formulas`（N8）；`test_noop_commands_still_enter_the_undo_stack`（G9） |
+| 清除 | C1–C4；`test_clear_by_sheet_id_makes_cross_sheet_formulas_recalculate`（C5） |
+| 填充 | F1–F8 |
+| 通用 | G1、G2、G7、G8 |
+
+**B1 · `TestClearRange`（15 条）**
+
+| 用例 | 验什么 | 关键预期 |
+|---|---|---|
+| `test_shapes`：B2 / B2:B5 / B2:E2 / B2:D5 × `content` / `formats` / `all`（12 条） | 只动该动的格子；回执数字；一步撤销完整还原 | `{ sheet:"明细", range:<形状>, what, clearedCells:n, undoable:true }`。n 是实际格数：`content` 数区域里有内容的，`formats` 数有格式的，`all` 数两者并集；`undone == before` |
+| `test_merged_cells` | B6:D6 合并：`content` 只清左上角的值、合并留着；B6:C6 把合并切开 → 拒绝；整块 `all` → 连合并一起清；被拒绝的那次不进撤销栈 | `clearedCells: 1`；`all` 多一个 `mergesRemoved: 1`；拒绝文案见 §2.8 |
+| `test_whole_column_form_and_other_sheet` | `C:C` 按已用区域展开成 `C1:C4`；`sheet: "旧表"`（从没渲染过）也能清、活动表不变；撤销还原值和合并 | `clearedCells: 4`；旧表 `clearedCells: 3, mergesRemoved: 1`；`active: "明细"` |
+| `test_filter_hidden_rows_are_refused` | 区域里有筛选隐藏行 → 拒绝，数据不动 | `区域 B2:B3 里有 1 行被筛选隐藏了（第 2 行），…` |
+
+**B2 · `TestCopyRange`（12 条）**
+
+| 用例 | 验什么 | 关键预期 |
+|---|---|---|
+| `test_shapes`：C2 / B2:B4 / B2:D2 / B2:C4 → H2（4 条） | 落点写一个格子时按 source 的形状落位；选区落在结果上；撤销 | `range` = H2 / H2:H4 / H2:J2 / H2:I4；`cells` = 1 / 3 / 3 / 6；移动后的整表和「按矩形复制」算出来的模型逐格一致 |
+| `test_what` | 五种 `what` | `values`：D6:D8 = 123450 / 2500000 / 80000，`formulasReplaced: 3`；`formulas`：F6:F8 = `=F2*10`…；`formats`：H2:H4 加粗；`colWidths`：`C:C → F:F`，`colWidths: 1`，F 列宽 200。四次撤销后全部还原 |
+| `test_cross_sheet` | 明细 B1:C4 → 汇总 A1；用户还在明细、选区没动；一步撤销 | 回执带 `sourceSheet: "明细"`，`cells: 8`；`active: "明细"`、选区 `F6` |
+| `test_merged_cells` | 源里的合并整块带过去；贴值时源里有合并、目标里有合并、源把合并切开 → 三种拒绝 | `mergesSet: 1`；三段文案见 §2.8 |
+| `test_same_position` | 同位置 `all` → 不执行；同位置 `values` 而源里没有公式 → 不执行 | `changed: false` + `bo.samePositionNote` / `bo.noFormulasNote`；这时撤销一步退掉的是之前的写标记 |
+| `test_reports_overwritten_cells` | 落点原有内容被盖 → 回执披露 | `overwrittenCells: 2`；撤销后 old1 / old2 回来 |
+| `test_empty_cells_in_source_clear_the_target` | 源里的空格子把目标清空（K8） | D1:E2 → G1:H2：`cells: 2`，G1 和 H2 是空的 |
+| `test_filter_hidden_rows_are_refused` | 源或目标的行里有筛选隐藏行 → 拒绝 | 文案见 §2.8 |
+| `test_owner_scenario` | 主人那句话的四步（任务层） | 四个回执逐个对（§5.5）；撤销链四步可退，amount 列回来后是纯数值、没有 `#REF!` |
+
+**B3 · `TestMoveRegion`（10 条）**
+
+| 用例 | 验什么 | 关键预期 |
+|---|---|---|
+| `test_cells_shapes`：C2 / C2:C4 / B2:D2 / C2:D3 → H2（4 条） | 矩形平移、别的格子不变；选区落在**整个**落点上；撤销 | `movedCells` = 1 / 3 / 3 / 4；`range` = H2 / H2:H4 / H2:J2 / H2:I3。**这一批先写这条**：它同时钉风险 R9（撤销后落点必须清空） |
+| `test_cells_source_and_target_overlap_is_not_a_collision` | C3:C4 → C2 不算碰撞 | `movedCells: 2`；C1:C5 = note / n2 / n3 / 空 / 空；撤销还原 |
+| `test_cells_collision_is_refused_unless_overwrite` | 落点上有内容：默认拒绝、数据不动、不进撤销栈；`overwrite: true` 才执行并列出被覆盖的格子 | `目标位置上已有 2 个有内容的格子：E2=old1、E3=old2。…`；执行后 `overwrittenTotal: 2, overwritten: ["E2=old1", "E3=old2"]` |
+| `test_rows_and_cols` | `2:3 → 6:6`；`B:B → A:A`；同位置不执行 | rows：`range: "4:5", movedCells: 6`；cols：`range: "A:A", movedCells: 4`，列顺序变成 B、A、C；同位置 `changed: false` |
+| `test_cells_cross_sheet` | 明细 B2:C4 → 汇总 A1；用户还在明细、选区没动；一步撤销两张表 | `sourceSheet: "明细"`，`movedCells: 6`；撤销后源和目标都还原 |
+| `test_cells_with_merged_cells` | 源里的合并跟着走；源把合并切开、落点里有合并 → 拒绝 | `mergesMoved: 1`；文案见 §2.8 |
+| `test_filter_hidden_rows_move_along` | 被筛选隐藏的行照样整块移动，回执提示 | `hiddenRows: 1` |
+
+**B4 · `TestShiftRange`（13 条）**
+
+| 用例 | 验什么 | 关键预期 |
+|---|---|---|
+| `test_shapes`：B3 / B2:B3 / B2:C2 / B2:C3 × `insert` / `delete`（8 条） | 四种形状的邻移结果和「按带平移」的模型逐格一致；活动表不变；一步撤销 | 回执数字（`shiftedCells` / `discardedTotal` / `shiftedCells`）和模型一致；insert 默认 `down`，delete 默认 `up` |
+| `test_insert_grows_the_sheet_when_needed` | 表只有 5 行，B2:B3 往下插 → 表长到 7 行；撤销回到 5 行 | `shiftedCells: 2, rowsAdded: 2` |
+| `test_delete_reports_discarded_and_broken_references` | 删 B2:B3：回执列出 range 里丢掉的格子；没跟着挪、却引用了被删格子的公式变 `#REF!`；跟着挪的公式不断；撤销后公式回来 | `{ …, "op":"delete", "direction":"up", "discardedTotal":2, "discarded":["B2=b1","B3=b2"], "shiftedCells":2, "refErrors":1, "undoable":true }`；D2 的 `=B2*10` 变 `=#REF!*10`，从 B5 挪到 B3 的公式变成 `=B2*10` |
+| `test_merged_cells` | 插入：带里的合并跟着走；合并被 range 切开 → 拒绝。删除：范围里有合并一律拒绝 | `shiftedCells: 3, mergesMoved: 1`；文案见 §2.8 |
+| `test_forms_directions_and_other_sheet` | 整列写法 → 让用 rows-cols；direction 和 op 不配 → 报错；省略时有默认值；在别的表上执行，活动表和页签都不变 | `op=insert 时 direction 只能是 down、right。`；旧表 A1:A2：`discardedTotal: 2, discarded: ["A1=x","A2=y"], shiftedCells: 2`；`active` 和页签都是明细 |
+| `test_delete_on_an_empty_pocket_does_nothing` | range 里没内容、旁边也没有会被挪动的格子 → 不执行、不进撤销栈 | `changed: false` + `bo.nothingToShiftNote` |
+
+**B5 · `TestAutofillRange`（6 条）**
+
+| 用例 | 验什么 | 关键预期 |
+|---|---|---|
+| `test_four_directions` | 向下 / 向右 / 向上 / 向左，种子 1、2 | 下、右 → 1 2 3 4 5；上 → -1 0 1 2；左 → -2 -1 0 1 2；`filledCells` = 3 / 3 / 2 / 3 |
+| `test_apply_types` | `copy` / `formats` / `values`（种子 B2:B3 = 1、2，已加粗） | `copy` → B2:B6 = 1 2 1 2 1；`formats` → C4:C6 只有样式、值是空的；`values` → D4:D6 = 3 4 5、不加粗。每条 `filledCells: 3`（只算 source 以外，F8） |
+| `test_bad_targets_are_refused` | 不相交 / 斜向 / 反向包含 / `applyType` 拼错 / 同位置 | `bo.badFillTarget`、`bo.badApplyType`；同位置 `changed: false`；数据不动 |
+| `test_merged_cells` | 源里的竖向合并按规律整块复制；target 里有合并 → 拒绝 | B2:B3 → B2:B7：`filledCells: 2, mergesSet: 2`；拒绝文案见 §2.8 |
+| `test_reports_overwritten_cells` | 填的过程盖掉原有内容 → 回执披露 | `overwrittenCells: 1`；撤销后 99 回来 |
+| `test_filter_hidden_rows_are_refused` | 目标的行里有筛选隐藏行 → 拒绝 | `区域 B2:B5 里有 2 行被筛选隐藏了（第 2、4 行），…` |
+
+合计：B0 33 条，B1–B5 共 56 条，全量 89 条。
+
+### 5.4 tsx 守卫
+
+`scripts/test-batch-ops.ts`（B1 新建，每批追加自己那几组；和 `test-regress-assistant.ts` 同一做法：能 import 的纯函数直接测，依赖 Univer DOM 的接线读源码 + 正则把关）：
+
+| 组 | 断什么 |
+|---|---|
+| 纯函数 | `rectOf`（单格、区间、倒序区间、整列、整行、非法写法）、`a1Of`、`cellsOf`、`splitSheetA1`（带引号的表名、`!` 在表名里）、`classifyMerges`（在内 / 被切开 / 不相交）、`fillDirection`（四个方向 + 不相交 / 斜向 / 双向 → null）、`moveFinalStart`（`t <= s ? t : t - n`）、`shiftBand`（四个方向的带和越界预估）、`cellList`（截断到 20、`total` 正确） |
+| 登记项 | 5 个 id 在 `TASKS` 和 `TASKS_EN` 里各恰好 1 条；`risk` 字段和 §2.7 一致；`BATCH_OP_IDS` 和目录里的 5 条对得上 |
+| i18n 对称 | `bo.*`、新增的 `sb.*` 在 zh / en 两边键集合相同（`scripts/test-i18n.ts` 也会查，这里只查这两个命名空间） |
+| 接线（源码断言） | `toolRunner.ts`：有 `name === "range_batch_op"` 分支、`skipRangeExpand` 里有它；`AgentSidebar.tsx`：确认链调用的是 `taskConfirmNote(String(args?.task ?? ""), args?.params)`；`taskRisk` 里 shift delete 和 move overwrite 两行；`taskRunner.ts` 里每个 `case` |
+
+每个批次还要跑的现有守卫（都不带参数跑）：`pnpm tsx scripts/test-regress-assistant.ts`、`pnpm tsx scripts/test-i18n.ts`、`pnpm tsx scripts/test-confirm-undo.ts`、`pnpm tsx scripts/test-ai-prompt-guard.ts`，外加 `pnpm tsc --noEmit`。
+
+提示词守卫的口径：目录多了 5 条，发给模型的提示词一定变长。`test-ai-prompt-guard.ts` 是**只增不减**的守卫——跑出来只允许出现新增行；出现删行或改行就是回归。**不要用 `--update-baseline`**，要不要更新基线由主人定。
+
+### 5.5 e2e
+
+写法和现有的 15.7 系列一致（`evalexpr` 里跑一段页面脚本，`S.agentMock` 固定模型每一轮发的工具调用，`check(cond, msg)` 逐条断言）。mock 的轮次按「上一条用户消息之后的 tool 消息条数」数，不要按整段对话数（取消确认卡之后模型会重发，tool 消息会多一条）。
+
+| 编号 | 批次 | 验什么 | 步骤和预期 |
+|---|---|---|---|
+| 15.7d40 | B1 | clear-range 的确认卡（取消、执行、撤销） | 自主档。清「清除验收」B2:B4 的内容。① 卡片出现后点「取消」→ tool 消息 `{"cancelled":true,"reason":"用户取消"}`，数据不动。② 再发一次：卡片文字含「清除」「3 个有内容的单元格：B2=12345、B3=250000、B4=8000」「执行后可撤销」→ 点「执行」→ 回执 `{"sheet":"清除验收","range":"B2:B4","what":"content","clearedCells":3,"undoable":true}`，B2:B4 空了。③ 点撤销 → 三个值回来 |
+| 15.7d41 | B2 | **主人那句话**：助手一句话完成「把 amount 列除以 10000 存为 amount_wan 列，然后删除 amount 列」 | 完整脚本和 10 条 check 见附录 B。规划期实跑过：现在 8 绿，2 红（等 copy-range） |
+| 15.7d42 | B3 + B4 | 不弹卡的 write（整列移动、插入单元格）和弹卡的 danger（删除单元格）在同一段对话里 | 自主档，底图「移动验收」A1:C4（item / amount / note 三列，甲 12345 n1、乙 250000 n2、丙 8000 n3）。助手连做三步：`move-region { source:"C:C", target:"A:A", by:"cols" }` → `shift-range { range:"B2:B3", op:"insert" }` → `shift-range { range:"C2:C3", op:"delete" }`。预期只有 **1 张卡**（第三步，文字含「删除后这 2 个有内容的单元格会丢掉」）；回执依次是 `{"sheet":"移动验收","source":"C:C","range":"A:A","by":"cols","movedCells":4,"undoable":true}`、`{"sheet":"移动验收","range":"B2:B3","op":"insert","direction":"down","shiftedCells":1,"undoable":true}`、`{"sheet":"移动验收","range":"C2:C3","op":"delete","direction":"up","discardedTotal":2,"discarded":["C2=12345","C3=250000"],"shiftedCells":1,"undoable":true}`。结果：A 列 = note n1 n2 n3，B 列 = item 空 空 空 空 丙，C 列 = amount 8000 |
+| 15.7d43 | B5 | autofill 不弹卡；目录里有 5 条新指令 | ① 目录文本含 clear-range / copy-range / move-region / shift-range / autofill-range 各 1 次。② 自主档，B2:B3 = 1、2，助手发 `autofill-range { source:"B2:B3", target:"B2:B6" }` → 回执 `{"sheet":"填充验收","source":"B2:B3","range":"B2:B6","applyType":"series","filledCells":3,"undoable":true}`，B2:B6 = 1 2 3 4 5，全程 0 张卡 |
+| 15.7d44 | B3 | move 的碰撞拒绝和覆盖预览 | 自主档，底图同 GRID（E 列放 tgt / old1 / old2）。① `move-region { source:"C2:C3", target:"E2:E3" }`（没带 overwrite）→ 不弹卡，tool 消息 `{"error":"目标位置上已有 2 个有内容的格子：E2=old1、E3=old2。确认要覆盖就加 overwrite: true，或者换个位置。"}`，数据不动。② 模型带 `overwrite: true` 重发 → 弹卡，文字含「将覆盖目标位置上 2 个有内容的单元格：E2=old1、E3=old2」「执行后可撤销」→ 点「取消」→ `{"cancelled":true,"reason":"用户取消"}`，数据不动。③ 再发 → 点「执行」→ 回执 `{"sheet":"移动验收","source":"C2:C3","range":"E2:E3","by":"cells","movedCells":2,"overwrittenTotal":2,"overwritten":["E2=old1","E3=old2"],"undoable":true}` |
+
+15.7d40、d42、d43、d44 **没有演练过**，上面是步骤和预期；落地时按 15.7d41 的写法补成脚本。底图一律自造数据。
+
+**15.7d41 主人场景的四步和预期回执**（底图自造：「万元验收」A1:B4 = `item` / `amount`，甲 12345、乙 250000、丙 8000）：
+
+| 步 | 工具调用 | 预期回执 / 结果 |
+|---|---|---|
+| 1 | `write-range` 写 C1 = `amount_wan` | 现有 write-range 回执（按现有 e2e 口径断言） |
+| 2 | `formula-write` 写 C2:C4 = `=B2/10000`、`=B3/10000`、`=B4/10000` | 现有 formula-write 回执（按现有 e2e 口径断言） |
+| 3 | `copy-range { source: "C2:C4", target: "C2:C4", what: "values" }` | `{"sheet":"万元验收","source":"C2:C4","range":"C2:C4","what":"values","cells":3,"formulasReplaced":3,"undoable":true}`（**规划期红，等 B2**） |
+| 4 | `rows-cols { action: "delete-cols", range: "B:B" }` | 弹 1 张确认卡（删除类 danger），点「执行」后现有 rows-cols 回执（按现有 e2e 口径断言）；之后 A 列 = item / 甲 / 乙 / 丙，B 列 = amount_wan 1234.5 / 25000 / 800（纯数值，没有 `#REF!`） |
+
+10 条 check 的分部：8 绿 = 权限档（自主）、四步都执行、只有第 4 步弹确认卡、三个现有回执（第 1 / 2 / 4 步）、收尾文字、撤销一步；2 红 = 第 3 步 copy-range 回执和第 4 步之后的纯数值结果（等 copy-range）。完整脚本见附录 B。
+
+### 5.6 门禁命令
+
+```bash
+# ① tsx 守卫 + 类型检查（绝对全绿）
+pnpm tsc --noEmit
+pnpm tsx scripts/test-batch-ops.ts
+pnpm tsx scripts/test-regress-assistant.ts
+pnpm tsx scripts/test-i18n.ts
+pnpm tsx scripts/test-confirm-undo.ts
+pnpm tsx scripts/test-ai-prompt-guard.ts          # 只增不减；不要带 --update-baseline
+
+# ② pytest（绝对全绿）。dev server 别用 5188——那是别的 worktree 的
+pnpm vite --port 5189 --strictPort --host 127.0.0.1 &
+SHEETPI_URL=http://127.0.0.1:5189/ .venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q
+
+# ③ e2e（和同环境基线比失败清单，见 §5.7）。冷启动的 dev server 先预热一遍
+SHEETPI_URL=http://127.0.0.1:5189/ .venv/bin/python3 scripts/e2e.py
+```
+
+每个批次提交之前跑 ① 和 ②，再加自己那一条 e2e；B6 上把 ③ 完整跑一遍。
+
+### 5.7 e2e 的回归怎么判
+
+e2e 在 main 上**不是绝对全绿**：`2e0181d` 的基线是 333 个 check，322 绿 / 11 红（10 条稳定红 + 1 条「页面写回表格」时好时坏）。所以门禁里的「e2e 全绿」按下面的口径判：
+
+1. 正式跑之前先对着刚起的 dev server 跑一遍预热（冷启动时 15.7e 会崩，是既有问题，不是回归）。
+2. **新增的用例（15.7d40–d44）必须全绿**，这是绝对条件。
+3. 其余用例和**同一台机器、同一个 dev server 状态**下 main 的失败清单逐条比：不允许出现新的失败条目。基线清单在 B0 的时候现跑一份存档，不要用本文的数字硬套。
+4. 出现新失败先判断是不是抖动：单独重跑那一条，连续两次都红才算回归。
+
+## 6 目录文案与助手用法
+
+模型只看到 `task` 一个工具，每条指令在它眼里就是任务目录里的一行：`- id（label·风险）：描述 参数：… 例：第一个例子`（`src/tasks.ts:526`）。**例子只进第一个**，所以每条的 `examples[0]` 要是最典型的那种用法。文案的目标是让模型自己分得清：什么时候用这几条、什么时候该用 write-range / rows-cols / formula-write。
+
+### 6.1 中文（追加在 `TASKS` 末尾）
+
+```ts
+  // ---- 区域批量操作（docs/plan-20261215-batch-ops.md）----
+  { id: "clear-range", label: "清除区域", description: "把一块区域清空，行和列都留着：what=content 只清内容和公式（默认）|formats 只清格式（连同区域里的合并单元格）|all 全清。会丢数据，需确认。要删掉整行整列用 rows-cols。", params: "range 必填 what? sheet?", examples: ["清空 C2:C20 的内容，格式留着", "把 D 列的格式清掉"], risk: "danger" },
+  { id: "copy-range", label: "复制区域", description: "把 source 贴到 target，不占用剪贴板。what=all 连格式和合并（默认）|values 只贴算好的值，公式变成数值（把公式列换成纯数值列：source 和 target 写同一个区域）|formulas 只贴公式|formats 只贴格式|colWidths 只贴列宽。target 写一个格子 = 贴到以它为左上角的位置；贴到已有内容上会直接覆盖。", params: "source 必填 target 必填 what? sheet? sourceSheet?", examples: ["把 B2:B10 复制到 F2", "把 C2:C7 的公式换成数值"], risk: "write" },
+  { id: "move-region", label: "移动区域", description: "把 source 挪到 target，原位置清空。by=cells 挪一块格子（默认，target 是落点的左上角）；by=rows / cols 挪整行 / 整列（target 的意思是「移到它前面」）。落点上已经有内容时不执行，回执里会列出是哪些格子；确认要覆盖就加 overwrite: true（会弹确认）。", params: "source 必填 target 必填 by? overwrite? sheet? targetSheet?", examples: ["把 C2:D10 挪到 F2", "把第 3 行移到第 1 行前面", "把 C 列移到 A 列前面"], risk: "write" },
+  { id: "shift-range", label: "插入/删除单元格", description: "只在 range 这一块里插入或删除单元格，像 Excel 的「插入单元格 / 删除单元格」：op=insert 把下方的格子往下推（direction=down）或把右边的往右推（right）；op=delete 删掉 range 里的单元格，下方（up）或右边（left）的补上来。整行整列的插入删除用 rows-cols。删除会丢数据，需确认。", params: "range 必填（普通区域，如 B2:B3） op 必填（insert / delete） direction? sheet?", examples: ["在 B2:B3 插入空单元格，下面的往下挪", "删除 C2:C5，下面的往上补"], risk: "write" },
+  { id: "autofill-range", label: "智能填充", description: "按 source 里的规律把 target 填满，像拖填充柄：等差数列、编号、星期、日期，认不出规律就照抄。target 必须包含 source，并且只朝一个方向延伸。applyType=series 按规律（默认）|copy 原样照抄|formats 只填格式|values 只填内容。整列写公式优先用 formula-write。", params: "source 必填 target 必填 applyType? sheet?", examples: ["按 B2:B3 的规律填到 B10", "把第 2 行的格式填到第 3 到 10 行"], risk: "write" },
+```
+
+### 6.2 英文（追加在 `TASKS_EN`，四个字段，没有 `risk`）
+
+```ts
+  "clear-range": { label: "Clear range", description: "Empty a region; rows and columns stay. what=content clears values and formulas only (default) | formats clears formatting only (including merged cells in the region) | all clears everything. Data loss, needs confirmation. To delete whole rows/columns use rows-cols.", params: "range required what? sheet?", examples: ["Clear C2:C20, keep the formatting", "Clear the formatting in column D"] },
+  "copy-range": { label: "Copy range", description: "Paste source onto target without using the clipboard. what=all with formatting and merged cells (default) | values pastes the computed values only, turning formulas into numbers (to turn a formula column into a plain-value column, use the same range for source and target) | formulas | formats | colWidths. A single-cell target means \"paste starting at this cell\"; existing content on the target is overwritten.", params: "source required target required what? sheet? sourceSheet?", examples: ["Copy B2:B10 to F2", "Turn the formulas in C2:C7 into values"] },
+  "move-region": { label: "Move region", description: "Move source to target; the original place is emptied. by=cells moves a block (default; target is the top-left cell of the destination) ; by=rows / cols moves whole rows / columns (target means \"move before it\"). If the destination already has content nothing happens and the receipt lists those cells; add overwrite: true once the user confirms (asks for confirmation).", params: "source required target required by? overwrite? sheet? targetSheet?", examples: ["Move C2:D10 to F2", "Move row 3 above row 1", "Move column C before column A"] },
+  "shift-range": { label: "Insert / delete cells", description: "Insert or delete cells inside range only, like Excel's Insert Cells / Delete Cells: op=insert pushes the cells below down (direction=down) or the cells to the right further right (right); op=delete removes the cells in range and the cells below (up) or to the right (left) close the gap. For whole rows/columns use rows-cols. Deleting loses data and needs confirmation.", params: "range required (a plain range like B2:B3) op required (insert / delete) direction? sheet?", examples: ["Insert blank cells at B2:B3, pushing the cells below down", "Delete C2:C5, cells below close the gap"] },
+  "autofill-range": { label: "AutoFill", description: "Fill target by extending the pattern in source, like dragging the fill handle: number sequences, IDs, weekdays, dates; unrecognised text is copied. target must contain source and extend in one direction only. applyType=series follows the pattern (default) | copy repeats | formats fills formatting only | values fills content only. For formula columns prefer formula-write.", params: "source required target required applyType? sheet?", examples: ["Fill down to B10 following B2:B3", "Copy row 2's formatting to rows 3-10"] },
+```
+
+### 6.3 风险标注
+
+- `risk` 字段照 §2.7：clear-range 是 `danger`；其余四条写 `write`。
+- 「按参数升级」的两条在 `catalogRisk` 里写明（§2.7 的代码）：shift-range → 「write；op=delete 时 danger」，move-region → 「write；by=cells 且 overwrite=true 时 danger」。和 rows-cols（「write；delete-rows/delete-cols 时 danger」）、dedup 同一个写法。
+
+### 6.4 手册（`src/aiManual.ts`）
+
+手册第四节末尾（read-range 那条之后）加两行配方，讲的是「几条指令怎么串起来用」，目录里放不下的内容放这儿：
+
+```text
+- 公式列换成纯数值列（算好以后不想留公式）：task(formula-write) 把整列公式写好 → task(copy-range, source 和 target 写同一个区域, what=values) 原地换成数值 → 需要时再 task(rows-cols, action=delete-cols) 删掉原列。不要删掉公式还引用着的那一列，否则公式会变成 #REF!。
+- 挪位置、插空格、按规律补：挪一块格子或整行整列用 task(move-region)；只在某一列（行）里插几个空格或删几个格子、让旁边补位用 task(shift-range)；按编号 / 日期 / 等差数列补齐用 task(autofill-range)。落点或 range 上有别人的内容时先看回执，不要自己猜。
+```
+
+第 1 行随 B2 落（主人场景在这一批闭环），第 2 行随 B5 落（autofill 是最后一条）。
+
+### 6.5 文档收口清单（B6）
+
+| 文件 | 改什么 |
+|---|---|
+| `src/aiManual.ts` | B6 重新量一次 L0 提示词的长度（目录 + 手册），数字写进下面 §44 |
+| `AI能力设计.md` | 新增 `## 44. 助手批量区域操作（日期）`：一页纸——五条指令一览（照 §0.1）、风险口径（§2.7）、回执字段（附录 D）、和 rows-cols / write-range 的分工、主人场景的四步；1154 行的「任务目录 60 个」改成 65 个并更新日期；344 行是带日期的实测值，不改数字，句末补一句「2026-12 加 5 条区域操作后 65 个，长度见 §44」 |
+| `进度记录.md` | 文件末尾加一条：做了什么、五条指令、门禁结果、遗留 |
+| `docs/DEVELOPMENT.md` | B0 已经加了 pytest 一行；B6 核对测试清单里有没有 `scripts/test-batch-ops.ts`，没有就加 |
+| `README.md` / `README.en.md` | 功能清单里列了助手能力就各加一行，没列就不动 |
+| `audit-tools/README.md` | B0 已加（requirements、pytest 回归小节）；B6 核对用例数 |
+
+## 7 风险与规避
+
+| # | 风险 | 规避 |
+|---|---|---|
+| R1 | 升级 Univer 后引擎行为变了（贴法、命令返回值、合并处理） | `TestClipboardSpike` + `TestEngineFacts` 把 §1.2 的事实钉成 33 条测试；以后升级先跑它。S1、S2、S4–S6、S8 里任何一条红了，copy-range 要重新评估路线（§3.1） |
+| R2 | 公式刚写完就贴值，贴出一列空，引擎还返回 true（K4） | `waitValuesReady` 守卫 + `bo.valuesNotReady`；主人场景的 e2e（15.7d41）直接盖住这条路径 |
+| R3 | 模型把 target / range 的形状写错，引擎不报错但乱填、乱平铺（K7、F3、F4） | 我们这一层先校验形状：`bo.shapeMismatch`、`bo.badFillTarget`；autofill 外面套 `try / catch` |
+| R4 | move 的落点选错，数据被悄悄盖掉（M1） | 默认拒绝 + `overwrite: true` 才执行（§3.2），执行时升 danger、确认卡列格子 |
+| R5 | 提示词变长：目录多 5 条 | 每条描述控制在一百多字，例子只进第一个；量出来的数字写进 §44。提示词守卫只允许新增行 |
+| R6 | 和两条在途修复挤在同一个文件里 | 改动全部落在不相邻的位置、只追加（§4.3）；同步 main 一律 `git merge main`，不 rebase |
+| R7 | e2e 在 main 上本来就有 11 条红，冷启动还会崩 | 门禁按「新增用例全绿 + 失败清单不比基线多」判（§5.7） |
+| R8 | pytest 是新引进的，环境没固化 | `requirements.txt` + README 说明（B0）；两组 Python 版本都跑通过 |
+| R9 | **多格移动撤销后落点可能留残**：演练里 C2:C4 → H2 再撤销，H3 还留着 `n2`。没定位完（可能是引擎 move-range + undo 的真实问题，也可能是演练脚本自己的问题） | B3 的第一条用例就是它（`test_cells_shapes`）：先只跑这一条。复现了就停下来报告，附上最小复现；不要在任务层自己打补丁 |
+| R10 | 删除单元格丢数据、把别处的公式变成 `#REF!`（N4、N7） | delete 是 danger；确认卡列出会丢的格子（`sb.shiftDiscardNote`）；回执带 `discarded` 和 `refErrors` |
+| R11 | 测试依赖 `window.__SHEETPI__` 调试钩子 | 只有测试和探针用它；产品代码不得依赖调试钩子（`docs/DEVELOPMENT.md` 的铁律）。`batchOps.ts` 走正常的 import |
+| R12 | 从没渲染过的表（懒渲染）上的读取 / 清除行为和活动表不一样 | 已实测：缓存值装载后就有（K15）、清除带表 id 可用（C1）、跨表粘贴 / 移动可用（K6、M2）；`TestEngineFacts` 里钉住 |
+
+## 8 给实现 worker 的说明
+
+**范围**：按 §4 的 B0–B6 做完，分支 `hz915/batch-ops-api`（B0、B1 可以从现在的 main 切，B2 之前和 B6 之前各 `git merge main` 一次）。一个批次一个提交，提交信息用 §4.2 各批次的标题。只做这五条指令和它们的测试、文档；调研里提到但本文没采纳的（transpose、组合兜底路线、`range_op` 别名）不做。
+
+**每个批次的节奏**：
+
+1. 动手前读这一批对应的小节：设计在 §2.x，用例在 §5.3，接线位置在 §4.2。
+2. 先写这一批的测试（pytest 一个类 + `scripts/test-batch-ops.ts` 的一组 + 一条 e2e），跑红；再写实现，跑到绿。
+3. 门禁：§5.6 的 ① 和 ② 绝对全绿，自己那条 e2e 绿。然后提交。
+4. 提交之后 `git status` 必须干净；`src/` 的改动要和 §4.2 的表对得上。
+
+**和本文不一致的时候**（引擎的实际行为和 §1.2 写的不一样、或者某个预期值怎么调都是红的）：**停下来报告**（`orca orchestration ask` 问协调者），把最小复现和实际输出贴上。不要就地改设计，也不要把断言改松。设计依赖的事实就那几条：K1–K15、M1–M7、N1–N8、C1–C5、F1–F8、G1–G9（§1.2 与附录 A）。
+
+**环境**：
+
+- dev server 用空闲端口（比如 5189），`SHEETPI_URL` 指过去。**5188 是别的 worktree 的，不要动。**
+- pytest 环境、依赖装法在 §4.2 的 B0。
+- e2e 冷启动会崩，正式跑之前先预热一遍（§5.7）。
+
+**纪律**（和规划任务相同）：
+
+- 示例和测试数据一律自造（甲乙丙、item / amount / note、12345 这种），**真实业务数据不得出现**在代码、测试、文档、提交信息里。
+- 提交信息末尾 `Co-Authored-By: Claude Code <noreply@anthropic.com>`。
+- 提示词守卫不带 `--update-baseline`；要不要更新基线由主人定。
+- 不改现有任务的回执和文案；`range_op clear` 旧别名不动。
+- 产品代码不得依赖 `window.__SHEETPI__`。
+
+**本文的测试清单怎么用**：§5.3 和附录 A 是用例的清单和预期值，不是现成的文件——规划期跑绿的那份 pytest 没保住（§1.4）。B0 按 §5.2 的夹具约定和附录 A 把 33 条基础用例重新写出来；每个批次写自己那一个类。写的时候对照 §5.2 末尾那八条「容易踩的坑」。
+
+**做完之后要报的**：每个批次的门禁结果（tsx、pytest、e2e 各多少条、红的清单）；和本文不一致的地方；`进度记录.md` 条目的提交 SHA。
+
+## 附录 A：pytest 骨架（`audit-tools/probes/test_batch_ops.py`）
+
+规划期实跑时 40 条收集（`TestClipboardSpike` 12 + `TestEngineFacts` 15 + 任务层形状用例 12 + 主人场景 1）：27 绿 / 13 红（§1.4）；之后补测的 M7、N7、N8、C5、F8、G9 六条事实也跑绿（§5.1 的 33 条），按 §5.3 记为 `TestEngineFacts` 21 条，任务层用例归入 B1–B5 各类；**B0 只落 `TestClipboardSpike` + `TestEngineFacts`，共 33 条**（§4.2 B0、§5.3 合计）。下面是用例清单、预期值和固定写法，不是可以直接跑的文件（§8）。
+
+### A.1 模块头与快照小工具
+
+`page` 夹具和 `HELPERS` 见 §5.2，这里补夹具用到的三个小函数：
+
+```python
+import json
+import pytest
+from harness import launch_chrome, dispose, js   # audit-tools/probes/harness.py
+
+
+def _rect(a1):
+    """A1 写法（如 A3:B3）→ 快照 mergeData 的 0 基闭区间；倒序按小的在前。"""
+    refs = a1.split(":")
+    if len(refs) == 1:
+        refs = refs * 2
+
+    def cell(ref):
+        letters = "".join(ch for ch in ref if ch.isalpha()).upper()
+        row = int("".join(ch for ch in ref if ch.isdigit())) - 1
+        col = 0
+        for ch in letters:
+            col = col * 26 + ord(ch) - 64
+        return row, col - 1
+
+    (r1, c1), (r2, c2) = cell(refs[0]), cell(refs[1])
+    return {"startRow": min(r1, r2), "startColumn": min(c1, c2),
+            "endRow": max(r1, r2), "endColumn": max(c1, c2)}
+
+
+def _cell_data(cells):
+    """二维数组 → cellData：数字 t=2、文字 t=1、= 开头当公式 {"f": …}、None 跳过、从 A1 排。"""
+    out = {}
+    for r, row in enumerate(cells or ()):
+        for c, v in enumerate(row):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                out["%d_%d" % (r, c)] = {"v": v, "t": 2}
+            elif isinstance(v, str) and v.startswith("="):
+                out["%d_%d" % (r, c)] = {"f": v[1:]}
+            else:
+                out["%d_%d" % (r, c)] = {"v": v, "t": 1}
+    return out
+
+
+def _sheet(sid, name, rows, cols, cells, merges):
+    """一张表的快照：rowCount / columnCount / cellData / mergeData。"""
+    return {"id": sid, "name": name, "rowCount": rows, "columnCount": cols,
+            "cellData": _cell_data(cells),
+            "mergeData": [_rect(m) for m in (merges or ())]}
+```
+
+### A.2 `TestClipboardSpike`（12 条）
+
+`test_s1`–`test_s8` 与 §3.1 的 S1–S8 编号一致；`test_s2_paste_types` 参数化五种 `what`（`PASTE_TYPE` 见附录 C），所以 8 个方法收集成 12 条。
+
+| 测试方法 | 对应 | 验什么（断言要点） |
+|---|---|---|
+| `test_s1_no_selection_no_system_clipboard` | S1 | 生成复制内容不依赖、也不改动选区；贴到指定目标结果正确；`navigator.clipboard.writeText` 调用计数 0（K1） |
+| `test_s2_paste_types[all / formulas / values / formats / colWidths]`（5 条） | S2 | 五种贴法各生效、各改各的（K3）：`default-paste` 值+公式+样式+合并、不带列宽；`special-paste-formula` 不带样式；`special-paste-value` 只缓存值；`special-paste-format` 样式+合并；`special-paste-col-width` 只列宽 |
+| `test_s3_values_use_cached_value` | S3 | 公式格贴出来的是缓存值；刚写完公式（缓存 null）立刻贴值 → 引擎返回 true 但目标全空（K4，守卫 `waitValuesReady` 的依据） |
+| `test_s4_single_undo_and_noop` | S4 | 一次粘贴 = 一步撤销；同位置 no-op 不进撤销栈（K5） |
+| `test_s5_cross_sheet_undo` | S5 | 跨表可用（源、目标都可以是从没渲染过的表），一步撤销两张表一起还原（K6、K15） |
+| `test_s6_refused_leaves_data` | S6 | 贴值只盖住某个合并单元格的一半 → 返回 false、数据不动（K11） |
+| `test_s7_filter_hidden_rows_skipped` | S7 | 被筛选隐藏的行不进复制内容（`cc.discreteRange` 不覆盖整个 source，K12） |
+| `test_s8_side_effects_cleaned` | S8 | 三个副作用可枚举、可清理（K13）：粘贴浮标亮起（`setShowMenu(false)` 关掉）；复制缓存里留下 copyId（`copyContentCache().del(copyId)` 删掉）；同表粘贴后选区落到目标上 |
+
+### A.3 `TestEngineFacts`（21 条）
+
+编号 M7、N7、N8、C5、F8、G9 是规划期实跑后补入的六条（§5.3 的分组表），与 §1.2 已有的编号连续；§1.2 没展开的以本表为准。每组都只断言引擎行为，不做任务层包装。
+
+| # | 测试方法 | 事实 | 断言点 / 预期值 |
+|---|---|---|---|
+| 1 | `test_paste_target_shape` | K7 | 1×2 源贴单格目标 → 以左上角落位；源比目标大 → 目标被撑成源形状；源比目标小 → 平铺（1×2 → 1×6）。这是引擎行为；我们这层在调引擎前校验形状（§2.3 第 1 步） |
+| 2 | `test_paste_empty_and_values` | K8、K9 | 源里的空格子把目标对应格清空；贴值到别的格子不带数字格式（日期显示 46023、百分比显示 0.256）；原地贴值保留本格原有的数字格式 |
+| 3 | `test_paste_merges_and_refusal` | K11、K14 | 源把合并切开 → 贴过去的合并伸到目标区域外；目标整块盖住已有合并 → 被替换（撤销时数据和合并一起还原）；贴值整块盖住合并 → 返回 true 但合并还在、值藏在下面；贴格式带合并；贴值只盖住合并一半 → 返回 false、数据不动 |
+| 4 | `test_paste_skips_filter_hidden_rows` | K12 | 被筛选隐藏的行不进复制内容（少行）；手动隐藏的行照常复制 |
+| 5 | `test_move_range_overwrites_and_adjusts_formulas` | M1、M3 | 同表 `move-range`：目标上有内容时静默覆盖；公式引用跟着改；区域里的合并跟着走（源把合并切开 → 整个合并跟着走、伸到落点外；落点和合并只重叠一部分 → false）；执行后涉及的表变成活动表（同一张表不是活动表时也会） |
+| 6 | `test_move_range_cross_sheet` | M2 | 跨表移动可用：两边的引用都跟着改，一步撤销两张表一起还原 |
+| 7 | `test_move_range_hidden_rows` | M4 | 区域内被筛选隐藏的行照样整块一起移动（不跳行）；行高不跟着走 |
+| 8 | `test_move_rows_cols_and_overlap` | M5、M6、M7 | `move-rows` / `move-cols`：行高列宽跟着走、公式跟着改、一步撤销；落点按原位置算 `t <= s ? t : t - n`；带普通区域类型（没有 `rangeType`）返回 false；不改活动表；重叠移动（挪一两格）结果正确、一步撤销、选区落在最终位置；选区只有一格（M7）的行为钉住 |
+| 9 | `test_shift_only_active_sheet` | N1、N2 | 四条邻移命令只认活动表：参数里的表 id 指向别的表时照样作用在活动表上、返回 true；`setActiveSheet` 后立刻执行就生效；做完切回原表、撤销正常 |
+| 10 | `test_shift_insert_grows_and_merges` | N3、N5 | 被推的数据够到表底时表会真的长行 / 长列（12 → 14 行、5200 → 5202 行）；插入时合并被区域切开 → 合并被破坏；完整在区域内 → 跟着走 |
+| 11 | `test_shift_delete_breaks_references_and_undo_restores` | N4、N6 | 删除后被删格子上的引用变 `#REF!`、下方的引用上移；插入后下方的引用跟着下移；一步撤销还原值和合并；5000 行 × 4 列邻移约 21 ms |
+| 12 | `test_shift_delete_discards_the_range_itself` | N7 | 删除命令里被删的就是 `range` 自身（丢的是 range 里的格子）；删除时合并被切开 → 被移除；完整在范围内 → 会错位盖到上面的行（B3:C4 → B1:C3） |
+| 13 | `test_shift_delete_at_the_sheet_bottom_vacates_rows` | N7 | 在表底删除单元格：被删区域腾空、不会把数据挪出表外（空出的行按实跑结果钉住） |
+| 14 | `test_commands_right_after_formula_write_keep_the_formulas` | N8 | 公式刚写完立刻执行命令（邻移 / 清除等），公式不被吞掉、仍在原格或按规则跟着走 |
+| 15 | `test_clear_commands_by_sheet_id` | C1–C4 | 三条 `clear-selection-*`（参数 `{unitId, subUnitId, ranges}`）认参数里的表、从没渲染过的表也能清、活动表不变；`-all` 清内容+样式+合并；`-format` 拆掉和范围有交集的合并（包括只沾到边的）；`-content` 保留合并但跳过筛选隐藏行（手动隐藏行照清）；整列 5200 行约 8 ms、20000 格约 21 ms |
+| 16 | `test_clear_by_sheet_id_makes_cross_sheet_formulas_recalculate` | C5 | 用表 id 清除后，别的表里引用它的公式重新算出新值 |
+| 17 | `test_autofill_apply_types` | F1、F2、F8 | `SERIES` / `COPY` / `ONLY_FORMAT` / `NO_FORMAT` 都生效，不传按 `SERIES`；认参数里的表、不改活动表；`SERIES` 认数字等差、`A1`/`A2` → `A3`、星期、`第1项`、日期样文字、公式外推，纯文字照抄、单个数字种子步长 1；`filledCells` 只算 source 以外的格子 |
+| 18 | `test_autofill_shape_and_merges` | F3、F4、F5 | 目标形状不对：目标 == 源 → false；目标在源里面 → true 但无变化；双向延伸 → true 但乱填；斜向 → 抛 TypeError；目标和源不相邻 → 从源一直填到目标末尾；目标内容直接覆盖、目标合并被拆、源里的合并按规律整块复制（K1:K2 → K3:K4、K5:K6） |
+| 19 | `test_autofill_hidden_rows_and_undo` | F6、F7 | 被筛选隐藏的行跳过（不填）、手动隐藏的行照填；一步撤销；2 行填到 5000 行约 30 ms |
+| 20 | `test_noop_commands_still_enter_the_undo_stack` | G9 | 引擎命令级的 no-op（比如空区域的邻移）仍进撤销栈；所以任务层在算到 `changed: false` 时不发命令（§2.1.5） |
+| 21 | `test_general_sheet_and_selection_behaviors` | G1、G2、G7、G8 | 引擎只对筛选隐藏的行特殊处理（手动隐藏的行、隐藏列按普通格子）；对非活动表调 `FRange.merge()` 会把那张表变成活动表，`setValues` 等不会；「激活 → 邻移 → 同步切回」三处活动表都还是原表、撤销正常；跨表粘贴后切回原表再撤销，数据照常还原但引擎会把用户带到被改的表，撤销前原表选区没被带走 |
+
+### A.4 任务层样例（B1–B5 按 §5.3 扩成各类）
+
+**形状矩阵（`TestClearRange.test_shapes`，12 条；B1）** —— §5.2 的 `GRID` 注释提到的 `BASE_V` 在这里给出（B2:F5 的初值，纯占位数字；和 `GRID` 合成一份 self-made 底图，B6:D6 的合并按 G2 写进快照）：
+
+```python
+BASE_V = [                                  # B2:F5 的初值；和 GRID 的 A1:E4 一起用
+    [11, 12, 13, 14, 15],
+    [21, 22, 23, 24, 25],
+    [31, 32, 33, 34, 35],
+    [41, 42, 43, 44, 45],
+]
+SHAPES = ["B2", "B2:B5", "B2:E2", "B2:D5"]
+WHATS = ["content", "formats", "all"]
+```
+
+12 条 = `SHAPES × WHATS`，共用断言：
+
+- 只动该动的格子，别的格子逐格不变（`fml()` 对比；格式看样式有没有被清）；
+- `clearedCells` = 执行前扫描出的实际格数：`content` 数有内容的、`formats` 数有格式的、`all` 数两者并集；
+- 回执 `{ sheet, range, what, clearedCells, undoable: true }`，空区域时 `changed: false`；
+- 一步撤销后整表还原到 `before`。
+
+**主人场景（`TestCopyRange.test_owner_scenario`，附录 A 最后一条；B2）** —— 四步和预期回执见 §5.5，完整 e2e 见附录 B。任务层的断言：
+
+1. 四个回执逐个对（第 1、2、4 步是现有任务回执，第 3 步 copy-range 回执带 `cells: 3, formulasReplaced: 3`）；
+2. 撤销链四步可退；四步退回后 amount 列回来，amount_wan 列始终是纯数值、没有 `#REF!`（若省略 copy-range 直接删列，整列公式会变成 `=#REF!/10000`，§1.4）。
+
+## 附录 B：e2e 15.7d41（主人场景）脚本与 10 条 check
+
+底图一律自造：「万元验收」A1:B4 = `item` / `amount`，甲 12345、乙 250000、丙 8000。权限档：自主（新 profile 默认）。mock 模型按 §5.5 的写法固定每一轮的工具调用；轮次按「上一条用户消息之后的 tool 消息条数」数。
+
+```python
+# scripts/e2e.py · 15.7d41（骨架；参数名按现有 write-range / formula-write 目录补全）
+# 四轮工具调用：
+#   1) task write-range    { sheet:"万元验收", ...写 C1 = "amount_wan" }
+#   2) task formula-write  { sheet:"万元验收", ...写 C2:C4 = =B2/10000、=B3/10000、=B4/10000 }
+#   3) task copy-range     { sheet:"万元验收", source:"C2:C4", target:"C2:C4", what:"values" }
+#   4) task rows-cols      { sheet:"万元验收", action:"delete-cols", range:"B:B" }
+#
+# 第 4 步是 danger：确认卡出现，文字含删除列 / 可撤销；点「执行」后继续。
+# 之后检查结果，再点撤销按钮一次，看 amount 列回来。
+# 四步预期回执见 §5.5；第 3 步 copy-range 回执必须逐字等于：
+#   {"sheet":"万元验收","source":"C2:C4","range":"C2:C4","what":"values","cells":3,"formulasReplaced":3,"undoable":true}
+```
+
+10 条 check（规划期实跑：8 绿，2 红等 copy-range）：
+
+| # | check | 内容 | 规划期 |
+|---|---|---|---|
+| 1 | 权限档 | 新 profile 默认「自主」 | 绿 |
+| 2 | 四步都执行 | 四轮工具调用依次出现、无 `error` | 绿 |
+| 3 | 只有删除列弹确认卡 | 前 3 步 0 张卡；第 4 步 1 张卡，点「执行」 | 绿 |
+| 4 | 第 1 步回执 | write-range 回执符合现有写法（按现有 e2e 口径） | 绿 |
+| 5 | 第 2 步回执 | formula-write 回执符合现有写法 | 绿 |
+| 6 | 第 4 步回执 | rows-cols 回执符合现有写法 | 绿 |
+| 7 | 第 3 步回执 | copy-range 回执逐字等于上面那条 JSON | **红（等 B2）** |
+| 8 | 收尾文字 | 助手给出完成回复，不报错、不再追问 | 绿 |
+| 9 | 最终结果 | A 列 = item / 甲 / 乙 / 丙；B 列 = amount_wan 1234.5 / 25000 / 800；`fml()` 里没有公式、没有 `#REF!` | **红（等 B2）** |
+| 10 | 撤销一步 | 点一次撤销：被删的 amount 列回来，列顺序和数据还原 | 绿 |
+
+第 9 条同时是 R2（公式刚写完就贴值贴出一列空）的端到端证据；第 10 条只点一次撤销，验证「一条引擎命令 = 一步撤销」。
+
+## 附录 C：copy-range 的完整调用序列
+
+`what` → 引擎粘贴类型（§2.3 效果表、§3.1 S2）：
+
+| `what` | `PASTE_TYPE` | 引擎行为 |
+|---|---|---|
+| `all` | `default-paste` | 值 + 公式 + 样式 + 合并（不带列宽） |
+| `values` | `special-paste-value` | 只贴缓存值（公式变成值）；贴到别处不带数字格式，原地贴保留本格原有格式 |
+| `formulas` | `special-paste-formula` | 只贴公式（相对引用平移，不带样式） |
+| `formats` | `special-paste-format` | 只贴样式 + 合并 |
+| `colWidths` | `special-paste-col-width` | 只贴列宽 |
+
+`src/features/batchOps.ts` 的 `clipboard()` / `paste()`（§2.9）参考实现：
+
+```ts
+import { ISheetClipboardService } from "@univerjs/preset-sheets-core";
+
+const PASTE_TYPE = {
+  all: "default-paste",
+  values: "special-paste-value",
+  formulas: "special-paste-formula",
+  formats: "special-paste-format",
+  colWidths: "special-paste-col-width",
+} as const;
+
+const toRange = (r: Rect) => ({
+  startRow: r.r1, endRow: r.r2, startColumn: r.c1, endColumn: r.c2,
+});
+
+export function clipboard(api: any): ISheetClipboardService {
+  // K2：必须用导入的标识符取服务；injector.get("sheet.clipboard-service") 会抛错
+  return api._injector.get(ISheetClipboardService) as ISheetClipboardService;
+}
+
+export async function paste(
+  clip: ISheetClipboardService,
+  from: { unitId: string; subUnitId: string },
+  src: Rect,
+  what: keyof typeof PASTE_TYPE,
+  to: { unitId: string; subUnitId: string },
+  dst: Rect,
+): Promise<boolean> {
+  const cc = clip.generateCopyContent(from.unitId, from.subUnitId, toRange(src), { copyType: "COPY" });
+  clip.copyContentCache().set(cc.copyId, {
+    unitId: to.unitId,
+    subUnitId: from.subUnitId,          // 缓存条目记的是源表
+    range: cc.discreteRange,
+    matrix: cc.matrixFragment,
+    copyType: "COPY",
+    skipCellCopy: false,
+  });
+  try {
+    return await clip.pasteByCopyId(cc.copyId, PASTE_TYPE[what], {
+      unitId: to.unitId,
+      subUnitId: to.subUnitId,          // 贴的目标表（跨表时和源表不同）
+      range: toRange(dst),
+    });
+  } finally {
+    clip.setShowMenu(false);            // K13：关掉「粘贴选项」浮标
+    clip.copyContentCache().del(cc.copyId);   // K13：删掉我们的 copyId
+  }
+}
+```
+
+调用前后的约定（§2.3 执行步骤）：
+
+1. **贴值前等值就绪**：`what=values` 且 source 里有公式格、缓存值还是 null → 每 20 ms 轮询、最多等 2000 ms，超时报 `bo.valuesNotReady`（K4）；source 里没有公式格且原地贴 → `changed: false`（`bo.noFormulasNote`），贴到别处不用等。
+2. **覆盖检查**：生成 `cc` 后核对 `cc.discreteRange` 覆盖整个 source；没覆盖（筛选隐藏行被引擎挖掉）→ 按 `bo.hiddenRows` 报（K12）。
+3. **拒绝与异常**：`paste` 返回 false → `bo.engineRefused`；抛异常 → `bo.engineThrew`。拒绝都发生在数据改动之前（K11）。
+4. **活动表**：跨表粘贴引擎会把目标表变成活动表（K6），执行前记下活动表，执行后切回；切回不影响撤销。
+5. **公式引用**：`formulas` / `all` 贴完扫 target 里含 `#REF!` 的公式格，回执带 `refErrors`（K10）。
+6. **收尾**：同表粘贴选区落到目标上（保留，和现有写任务一致）；跨表时用户当前表的选区不动。`finally` 的两步清理无论如何都会执行。
+
+## 附录 D：回执字段
+
+所有回执扁平、顶层一定有字符串 `sheet` 和 `range`（`_hint` 只读 `out.sheet` 和 `out.range ?? …`，G4）；数组键不用 `rows / columns / items / data / charts / values`（G5）。执行过（`changed !== false`）的回执带 `undoable: true`；什么都不改时回 `{ sheet, range, changed: false, note }`，不置脏、不进撤销栈、不弹确认卡（§2.1.5）。列表最多 20 条 + 同名 `*Total`；确认卡附注最多 5 条。
+
+### D.1 通用字段
+
+| 字段 | 类型 | 何时出现 | 含义 |
+|---|---|---|---|
+| `sheet` | string | 总是 | 指令所在 / 目标表名；跨表时是目标表 |
+| `range` | string | 总是 | clear：清除区域；copy：贴到的目标区域；move：最终位置（`by=rows/cols` 是整行整列写法）；shift：请求的 `range`；autofill：`target` |
+| `source` | string | copy / move / autofill | 源区域写法 |
+| `undoable` | true | 执行过 | 一条引擎命令 = 一步撤销 |
+| `changed` | false | 无改动 | 没有执行任何命令 |
+| `note` | string | 仅 `changed: false` | i18n 文案，见 D.4 |
+
+### D.2 各指令字段
+
+| 指令 | 字段 | 类型 | 何时出现 / 含义 |
+|---|---|---|---|
+| clear-range | `what` | string | `content` / `formats` / `all` |
+| | `clearedCells` | number | 实际清掉的格数（`content` 数有内容的、`formats` 数有格式的、`all` 数并集） |
+| | `mergesRemoved` | number | `formats` / `all` 拆掉的合并数，>0 才报 |
+| copy-range | `what` | string | `all` / `values` / `formulas` / `formats` / `colWidths` |
+| | `cells` | number | source 里有内容的格数 |
+| | `formulasReplaced` | number | `values`：source 里的公式格数 |
+| | `overwrittenCells` | number | 非同位置：target 原有内容的格数（源里的空格子也会清目标，K8） |
+| | `mergesSet` | number | `all` / `formats`：带过去的合并数，>0 才报 |
+| | `colWidths` | number | `colWidths`：贴过去的列数 |
+| | `refErrors` | number | `formulas` / `all`：target 里含 `#REF!` 的公式格数，>0 才报 |
+| | `sourceSheet` | string | 跨表时带源表名 |
+| move-region | `by` | string | `cells` / `rows` / `cols` |
+| | `movedCells` | number | source 里有内容的格数 |
+| | `overwrittenTotal` + `overwritten` | number + string[] | `by=cells` 且 `overwrite: true` 确有覆盖：被覆盖格总数 + 最多 20 个 `E2=old1` |
+| | `mergesMoved` | number | `by=cells`：source 里完整在内的合并数，>0 才报 |
+| | `hiddenRows` | number | source / 落点里有筛选隐藏行时 >0 才报的提示数 |
+| | `sourceSheet` | string | 跨表时带源表名 |
+| shift-range | `op` | string | `insert` / `delete` |
+| | `direction` | string | `down` / `right` / `up` / `left` |
+| | `shiftedCells` | number | 带里被挪动 / 上移的有内容格数 |
+| | `discardedTotal` + `discarded` | number + string[] | `delete`：被挤出去丢掉的格数 + 最多 20 个 `B2=b1` |
+| | `rowsAdded` / `colsAdded` | number | `insert` 且表真的长高 / 长宽时，>0 才报 |
+| | `mergesMoved` | number | `insert`：跟着走的合并数，>0 才报 |
+| | `refErrors` | number | `delete`：变成 `#REF!` 的公式格数，>0 才报 |
+| autofill-range | `applyType` | string | `series` / `copy` / `formats` / `values` |
+| | `filledCells` | number | target 减去 source 的部分里，填完有内容（`formats` 是有样式）的格数 |
+| | `overwrittenCells` | number | target 减去 source 的部分里原有内容的格数（`formats` 不报） |
+| | `mergesSet` | number | source 里的合并按规律整块复制到 target 时，>0 才报 |
+
+### D.3 格子列表的写法
+
+- 数组元素统一 `格子=值`，如 `E2=old1`、`B2=b1`、`A1=x`；空值不列。
+- 回执 / 报错里的列表截断到 20 条，总数放 `*Total`；确认卡附注最多列 5 条（§2.1.5、§2.1.7、§3.2）。
+- 格子数都是执行前扫描出的实际数，不是区域行列相乘；`clear` 的 `clearedCells`、`copy` 的 `cells`、`move` 的 `movedCells`、`autofill` 的 `filledCells` 都按这个口径。
+
+### D.4 `changed: false` 的 `note` 键
+
+| 场景 | `note` 键 |
+|---|---|
+| copy-range 同位置（不是 `values` 换值）、move-region 同位置 | `bo.samePositionNote` |
+| copy-range `values` 原地但源里没有公式 | `bo.noFormulasNote` |
+| clear-range 区域里没有对应 `what` 可清的东西 | `bo.nothingToClear` |
+| shift-range `delete` 没有会被挤出去或挪动的格子 | `bo.nothingToShiftNote` |
+| autofill-range `target == source`、move-region `by=rows/cols` 同位置 | `changed: false`（文案按 §2.4 / §2.6；不进撤销栈、不置脏） |
