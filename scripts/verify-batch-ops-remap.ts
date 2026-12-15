@@ -4,7 +4,9 @@
 //
 // 判据（与实现无关，直接由「行置换」推出来）：
 //   ① 分组的每一行按行置换映射之后仍然连续（有唯一正确答案）时，remapGroupForLineMove 必须原样返回这段区间；
-//   ② 这种情形下「正向再反向」（撤销发的就是反向的 move mutation）要回到原区间。
+//   ② 这种情形下「正向再反向」（撤销发的就是反向的 move mutation）要回到原区间；
+//   ③ 分组被带走一部分（映射后不连续、没有唯一正确答案）时，留下的那段不短于其它段
+//      （§7.7 的 N9：按「最靠上的一段」选，会在往上挪时只剩被带走的小段）。
 // 任何一条不满足 → exit 1。
 //
 // 行置换的口径和引擎一致：把 [s, s+n) 挪到插入位置 t（「移到它前面」），落点 f = t <= s ? t : t - n；
@@ -34,20 +36,40 @@ function mappedRows(start: number, count: number, s: number, n: number, t: numbe
   return out.sort((a, b) => a - b);
 }
 
-/** 参照实现：只用来给「映射后不连续」的情形做对照（那类情形没有唯一正确答案）。 */
+/** 升序映射结果里的各段连续区间。 */
+function runsOf(mapped: number[]): RC[] {
+  const out: RC[] = [];
+  let i = 0;
+  while (i < mapped.length) {
+    let j = i;
+    while (j + 1 < mapped.length && mapped[j + 1] === mapped[j] + 1) j++;
+    out.push({ start: mapped[i], count: j - i + 1 });
+    i = j + 1;
+  }
+  return out;
+}
+
+/**
+ * 参照实现：只用来给「映射后不连续」的情形做对照（那类情形没有唯一正确答案）。
+ * 分组有一部分被带走时留最长的一段（并列取含分组原首行映射位置的那段，再并列取最靠上的）——
+ * 2026-12-16 协调者裁定的口径；在此之前参照实现写的是「留最靠上的一段」，就是 N9 的来源。
+ */
 export function remapRef(start: number, count: number, s: number, n: number, t: number): RC {
   const f = t <= s ? t : t - n;
   const mapped = mappedRows(start, count, s, n, t);
-  const contiguous = mapped.every((x, i) => i === 0 || x === mapped[i - 1] + 1);
-  if (contiguous) return { start: mapped[0], count };
+  if (mapped.every((x, i) => i === 0 || x === mapped[i - 1] + 1)) return { start: mapped[0], count };
   // 被挪带的原位置不在分组里 → 落点插进了分组内部：按插行语义把组撑大 n
   const bandWasInGroup = start < s + n && start + count > s;
   if (!bandWasInGroup) return { start: Math.min(mapped[0], f), count: count + n };
-  // 分组有一部分被带走：保留含首行的那段连续区间
-  const set = new Set(mapped);
-  let k = 1;
-  while (set.has(mapped[0] + k)) k++;
-  return { start: mapped[0], count: k };
+  const runs = runsOf(mapped);
+  const maxLen = Math.max(...runs.map(r => r.count));
+  let cands = runs.filter(r => r.count === maxLen);
+  if (cands.length > 1) {
+    const topPos = permOf(s, n, t)(start);
+    const withTop = cands.filter(r => topPos >= r.start && topPos < r.start + r.count);
+    if (withTop.length) cands = withTop;
+  }
+  return cands[0];
 }
 
 interface CatStat { total: number; wrong: number; sample: string }
@@ -67,6 +89,7 @@ let withKindMismatch = 0;
 // 「组被带走一部分」的留存统计（见循环里的说明）
 let straddleCases = 0, straddleGc = 0, straddleImpl = 0, straddleLongest = 0, straddleUnchanged = 0;
 let implBelowUnchanged = 0, unchangedBelowLongest = 0, longestAboveImpl = 0, longestBelowImpl = 0, longestBelowUnchanged = 0;
+let keptShorter = 0; // 判据 ③：留下的那段比别的段短
 
 for (let g0 = 0; g0 < ROWS; g0++) {
   for (let gc = 1; gc <= MAX_GC && g0 + gc <= ROWS; gc++) {
@@ -110,7 +133,7 @@ for (let g0 = 0; g0 < ROWS; g0++) {
             if (pure(got)) implPure++;
             if (pure(remapRef(g0, gc, s, n, t))) refPure++;
             // 「组被带走一部分」的形态没有唯一正确答案，但留下的那段有多长是可以比的：
-            // 对照「留最长的一段」和「区间不变」（= 没有重映射时的效果）。只出数字，不进 PASS / FAIL。
+            // 判据 ③ 管下限（不短于最长的一段）；另出「区间不变」（= 没有重映射时的效果）的数字做对照。
             const bandWasInGroup = g0 < s + n && g0 + gc > s;
             if (bandWasInGroup) {
               straddleCases++; straddleGc += gc;
@@ -124,7 +147,7 @@ for (let g0 = 0; g0 < ROWS; g0++) {
               if (keptImpl < keptUnchanged) implBelowUnchanged++;
               if (keptUnchanged < longest) unchangedBelowLongest++;
               if (longest < keptUnchanged) longestBelowUnchanged++;
-              if (longest > keptImpl) longestAboveImpl++;
+              if (longest > keptImpl) { longestAboveImpl++; keptShorter++; }
               if (longest < keptImpl) longestBelowImpl++;
             }
           }
@@ -142,11 +165,12 @@ console.log(`  对合（正向再反向回到原区间）：${invCases} 种，�
 console.log(`  映射后不连续（没有唯一正确答案）${nonExact} 种：现实现的记录只含本组行 / 刚落下的被挪带 ${implPure} 种（${pct(implPure, nonExact)}%），参照实现 ${refPure} 种`);
 if (straddleCases) {
   console.log(`  其中「组被带走一部分」${straddleCases} 种，平均留住的本组行：现实现 ${pct(straddleImpl, straddleGc)}% / 留最长的一段 ${pct(straddleLongest, straddleGc)}% / 区间不变（不重映射）${pct(straddleUnchanged, straddleGc)}%`);
+  console.log(`    留下的那段比最长的一段短的（判据 ③）${keptShorter} 种`);
   console.log(`    现实现留得比「区间不变」还少的 ${implBelowUnchanged} 种；「区间不变」比「留最长的一段」少的 ${unchangedBelowLongest} 种、多的 ${longestBelowUnchanged} 种；最长的一段比现实现多留的 ${longestAboveImpl} 种、少留的 ${longestBelowImpl} 种`);
 }
 if (withKindMismatch) console.log(`  row / col 两个方向结果不一致：${withKindMismatch} 种`);
-if (exactWrong > 0 || invFail > 0 || withKindMismatch > 0) {
-  console.log("结果: FAIL（映射连续的情形必须全部正确，且正向再反向要回到原区间）");
+if (exactWrong > 0 || invFail > 0 || withKindMismatch > 0 || keptShorter > 0) {
+  console.log("结果: FAIL（映射连续的情形必须全部正确，正向再反向要回到原区间，分组被带走一部分时留下的那段不能短于其它段）");
   process.exit(1);
 }
 console.log("结果: PASS");
