@@ -3353,3 +3353,90 @@ class TestAutofillRange:
         assert out["after"]["grid"] == out["before"]["grid"]
         assert out["after"]["st"] == out["before"]["st"]
         assert out["after"]["fout"] == [1, 3]
+
+
+# ===========================================================================
+# TestGroupsFollowMove（Y1，docs/verify-20261215-batch-ops.md）—
+# move-region by=rows/cols 之后大纲分组跟着数据走（折叠/展开都对得上行）
+# ===========================================================================
+
+VIS_ROWS12 = r'''
+const visRows = () => { const rd = sh._worksheet.getRowManager().getRowData() || {}; return [...Array(12)].map((_, i) => (rd[i] && rd[i].hd ? 0 : 1)).join(''); };
+'''
+VIS_COLS6 = r'''
+const visCols = () => { const cd = sh._worksheet.getColumnManager().getColumnData() || {}; return [...Array(6)].map((_, i) => (cd[i] && cd[i].hd ? 0 : 1)).join(''); };
+'''
+
+
+class TestGroupsFollowMove:
+    def test_rows_collapsed_then_move_then_expand(self, page):
+        """报告 Y1 复现：分组 [4,8) 折叠后把第 2 行移到第 10 行前，展开必须一行都不藏死。"""
+        body = VIS_ROWS12 + r'''
+        sh.getRange("A1:A12").setValues(Array.from({ length: 12 }, (_, i) => [i + 1]));
+        await sleep(150);
+        const grp = await run("group", { action: "create", kind: "row", start: 4, count: 4 });  // 第 5-8 行（0 基 [4,8)）
+        const t1 = await run("group", { action: "toggle", id: grp.ok.id });                     // 折叠
+        await sleep(250);
+        const before = { grp: grp.ok, vis: visRows() };
+        const m = await run("move-region", { by: "rows", source: "2:2", target: "10:10" });
+        await sleep(300);
+        const after = { m: m.ok, vals: fml(sh, 0, 0, 12, 1).map(r => r[0]), vis: visRows() };
+        const t2 = await run("group", { action: "toggle", id: grp.ok.id });                     // 展开
+        await sleep(300);
+        const expanded = { vis: visRows() };
+        const t3 = await run("group", { action: "toggle", id: grp.ok.id });                     // 再折叠
+        await sleep(300);
+        const recollapsed = { vis: visRows() };
+        return { before, after, expanded, recollapsed };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["h"]])
+        assert out["before"]["grp"]["start"] == 4 and out["before"]["grp"]["count"] == 4
+        assert out["before"]["vis"] == "111100001111"  # 折叠藏 0 基 4-7（数据 5 6 7 8）
+        # 第 2 行移到第 10 行前：数据 3..9 上移一格，2 落到 0 基 8；隐藏标记跟着行走 → 0 基 3-6
+        assert out["after"]["vals"] == ["1", "3", "4", "5", "6", "7", "8", "9", "2", "10", "11", "12"]
+        assert out["after"]["vis"] == "111000011111"
+        assert out["after"]["m"]["by"] == "rows" and out["after"]["m"]["undoable"] is True
+        # 修前缺陷：展开后 111011111111（0 基 3 藏死）；修后展开必须全部可见
+        assert out["expanded"]["vis"] == "111111111111"
+        # 再折叠藏回分组的真实行（0 基 3-6 = 数据 5 6 7 8）
+        assert out["recollapsed"]["vis"] == "111000011111"
+
+    def test_rows_move_then_collapse_hides_right_rows(self, page):
+        """报告 Y2 复现：先移行再折叠，藏的必须正好是搬走的数据（5 6 7 8）。"""
+        body = VIS_ROWS12 + r'''
+        sh.getRange("A1:A12").setValues(Array.from({ length: 12 }, (_, i) => [i + 1]));
+        await sleep(150);
+        const grp = await run("group", { action: "create", kind: "row", start: 4, count: 4 });
+        const m = await run("move-region", { by: "rows", source: "2:2", target: "10:10" });
+        await sleep(300);
+        const afterMove = { vis: visRows() };
+        const t1 = await run("group", { action: "toggle", id: grp.ok.id });                     // 折叠
+        await sleep(300);
+        const collapsed = { vis: visRows(), vals: fml(sh, 0, 0, 12, 1).map(r => r[0]) };
+        return { afterMove, collapsed };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["h"]])
+        # 组没折叠过、没有隐藏标记，移行后全部可见；重映射要到第一次折叠才看得见
+        assert out["afterMove"]["vis"] == "111111111111"
+        assert out["collapsed"]["vis"] == "111000011111"
+        assert [out["collapsed"]["vals"][i] for i in (3, 4, 5, 6)] == ["5", "6", "7", "8"]
+
+    def test_cols_move_then_collapse_hides_right_cols(self, page):
+        """报告 Y3 复现：列分组 C-E，把 A 列移到 F 列前，折叠必须藏 B-D（c d e）。"""
+        body = VIS_COLS6 + r'''
+        sh.getRange("A1:F1").setValues([["a", "b", "c", "d", "e", "f"]]);
+        await sleep(150);
+        const grp = await run("group", { action: "create", kind: "col", start: 2, count: 3 });  // C-E 列（0 基 [2,5)）
+        const m = await run("move-region", { by: "cols", source: "A:A", target: "F:F" });
+        await sleep(300);
+        const afterMove = { row1: fml(sh, 0, 0, 1, 6)[0], vis: visCols() };
+        const t1 = await run("group", { action: "toggle", id: grp.ok.id });                     // 折叠
+        await sleep(300);
+        const collapsed = { vis: visCols() };
+        return { afterMove, collapsed };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["h"]])
+        # A 列移到 F 前：b c d e 上移一格，a 落到 0 基 4
+        assert out["afterMove"]["row1"] == ['"b"', '"c"', '"d"', '"e"', '"a"', '"f"']
+        assert out["afterMove"]["vis"] == "111111"   # 没折叠过就没有隐藏标记
+        assert out["collapsed"]["vis"] == "100011"   # 修前是 110001（藏 d e a）

@@ -105,6 +105,39 @@ export function moveFinalStart(s: number, n: number, t: number): number {
 }
 
 /**
+ * Y1（验证报告 docs/verify-20261215-batch-ops.md）：整行/整列移动（引擎 mutation
+ * `sheet.mutation.move-rows` / `move-columns`，AI、手动拖动、撤销/重做都走它）之后，
+ * 大纲分组区间跟着数据重映射。引擎口径：把 [s, s+n) 挪到插入位置 t（「移到它前面」），
+ * 落点 f = moveFinalStart(s, n, t)；夹在源和落点之间的行/列整体 ± n。
+ *
+ * 返回该分组的新区间（0 基、start/count）。整组落在被挪带里时跟着数据走到落点（不会被裁没）；
+ * 跨着被挪带边界的分组无法用单区间表达（一部分跟着挪走、一部分留在原地），
+ * 按 shiftGroupsForMutation 里 remove 分支的同一口径裁剪（保留头部）——此时余量恒 > 0；
+ * 返回 null 仅作防御（当前不可达），调用方按「整组丢弃」处理。
+ */
+export function remapGroupForLineMove(
+  kind: "row" | "col", start: number, count: number, s: number, n: number, t: number,
+): { start: number; count: number } | null {
+  if (kind !== "row" && kind !== "col") return { start, count };
+  if (![s, n, t].every(Number.isFinite) || n <= 0) return { start, count };
+  if (t === s || t === s + n) return { start, count }; // 同位（runMove 已拦，这里兜底）
+  if (t > s && t < s + n) return { start, count };     // 落点在被挪带内部：引擎不会发这种参数
+  const g1 = start, g2 = start + count;
+  const f = moveFinalStart(s, n, t);
+  if (g1 >= s && g2 <= s + n) return { start: g1 + (f - s), count }; // 整组在被挪带里：跟着数据走
+  if (g2 <= s || g1 >= s + n) {
+    // 整组在被挪带外：夹在源和落点之间的整体 ± n，其余不动
+    if (t <= s) return g1 >= t && g2 <= s ? { start: g1 + n, count } : { start, count };
+    return g1 >= s + n && g2 <= t ? { start: g1 - n, count } : { start, count };
+  }
+  // 跨着被挪带：裁掉重叠部分（保留头部），裁完为 0 就不要了
+  const removed = Math.min(g2, s + n) - Math.max(g1, s);
+  const newCount = count - removed;
+  if (newCount <= 0) return null;
+  return { start: Math.min(g1, s), count: newCount };
+}
+
+/**
  * 邻移的受影响的带。
  *  - insert down：range 下方（同列）会被推下去的带；insert right：range 右方（同行）的带
  *  - delete up：range 同列从 range 首行到已用区域末行的带；delete left：同理按列

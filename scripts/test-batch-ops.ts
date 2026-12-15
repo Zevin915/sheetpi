@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import {
   splitSheetA1, rectOf, a1Of, cellsOf, classifyMerges, fillDirection,
-  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, collisionCellsFrom, type Rect,
+  moveFinalStart, shiftBand, hasContent, cellList, copyTargetRect, sameRect, collisionCellsFrom,
+  remapGroupForLineMove, type Rect,
 } from "../src/features/batchOps";
 import { TASKS, TASKS_EN, BATCH_OP_IDS, taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
 import { zhCN } from "../src/i18n/zh-CN";
@@ -78,6 +79,35 @@ function testPureFunctions() {
   assert(moveFinalStart(2, 2, 5) === 3, "moveFinalStart：往下移，t > s → t - n");
   assert(moveFinalStart(2, 2, 3) === 1, "moveFinalStart：紧邻下方 t - n");
   assert(moveFinalStart(0, 3, 4) === 1, "moveFinalStart：从顶部往下移");
+
+  // remapGroupForLineMove（Y1：整行/整列移动后分组跟随）
+  const rg = (kind: "row" | "col", start: number, count: number, s: number, n: number, t: number) =>
+    remapGroupForLineMove(kind, start, count, s, n, t);
+  // 报告 Y1 复现：分组 [4,8) 折叠，第 2 行（0 基 1）移到第 10 行前（t=9）→ 组跟到 [3,7)
+  assert(eq(rg("row", 4, 4, 1, 1, 9), { start: 3, count: 4 }), "remapGroup：Y1 复现——移行后分组 [4,8)→[3,7)");
+  // 报告 Y3 复现：列分组 [2,5)，A 列移到 F 列前（t=5）→ 组跟到 [1,4)
+  assert(eq(rg("col", 2, 3, 0, 1, 5), { start: 1, count: 3 }), "remapGroup：Y3 复现——移列后分组 [2,5)→[1,4)");
+  // 整组在被挪带里：跟着数据走到落点
+  assert(eq(rg("row", 2, 2, 1, 4, 10), { start: 7, count: 2 }), "remapGroup：整组在被挪带里跟着走");
+  // 往上移：夹在落点和源之间的组整体 + n（组整段都在带 [t, s) 里）
+  assert(eq(rg("row", 3, 2, 6, 2, 2), { start: 5, count: 2 }), "remapGroup：上移时带内组整体 +n");
+  // 往上移：落点之前 / 被挪带之后的组不动
+  assert(eq(rg("row", 0, 1, 6, 2, 2), { start: 0, count: 1 }), "remapGroup：上移时落点前的组不动");
+  assert(eq(rg("row", 9, 2, 6, 2, 2), { start: 9, count: 2 }), "remapGroup：上移时被挪带后的组不动");
+  // 往下移：夹在被挪带和落点之间的组整体 - n；落点之后的组不动
+  assert(eq(rg("row", 4, 4, 1, 1, 9), { start: 3, count: 4 }), "remapGroup：下移时带内组整体 -n");
+  assert(eq(rg("row", 11, 2, 1, 1, 9), { start: 11, count: 2 }), "remapGroup：下移时落点后的组不动");
+  // 撤销（反向 move）：[3,7) 随反向移动回到 [4,8)
+  assert(eq(rg("row", 3, 4, 8, 1, 1), { start: 4, count: 4 }), "remapGroup：撤销反向移动把组移回原位");
+  // 跨边界：按 remove 分支口径裁剪（保留头部）；整组在被挪带里时跟着走、不会被裁没
+  assert(eq(rg("row", 3, 4, 4, 2, 8), { start: 3, count: 2 }), "remapGroup：跨边界组裁剪保留头部");
+  assert(eq(rg("row", 4, 2, 4, 2, 0), { start: 0, count: 2 }), "remapGroup：整组正好是被挪带时跟着落点走");
+  // 同位 / 落点在被挪带内部：原样返回
+  assert(eq(rg("row", 4, 4, 1, 1, 1), { start: 4, count: 4 }), "remapGroup：t = s 同位不动");
+  assert(eq(rg("row", 4, 4, 1, 1, 2), { start: 4, count: 4 }), "remapGroup：t = s+n 同位不动");
+  assert(eq(rg("row", 4, 4, 1, 4, 3), { start: 4, count: 4 }), "remapGroup：落点在被挪带内部原样返回");
+  // 无效参数兜底
+  assert(eq(rg("row", 4, 4, 1, 0, 5), { start: 4, count: 4 }), "remapGroup：n=0 原样返回");
 
   // shiftBand
   const used: Rect = { r1: 0, c1: 0, r2: 9, c2: 5 };

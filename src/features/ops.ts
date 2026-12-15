@@ -9,6 +9,7 @@ import { shiftFormula } from "../formula";
 import { t, tf } from "../i18n";
 import { colLetter, validateSheetName, parseA1Range, parseDateCell, DUP_KEY_SEP, type Doc } from "../appHelpers";
 import { readRangeBlocks } from "../cellRead";
+import { remapGroupForLineMove } from "./batchOps";
 import { analyzeDateColumn } from "../dateExtract";
 import type { UiPrefs } from "../uiPrefs";
 import type { AiPrefs } from "../aiPrefs";
@@ -548,11 +549,42 @@ export function shiftGroupsForMutationWith(ctx: OpsCtx, commandInfo: any) {
   const { activeKeyRef, groupRangeLabel, groupsRef, setGroupVersion } = ctx;
 
     const id = String(commandInfo?.id ?? "");
+    const params = commandInfo?.params ?? {};
+    const sid = String(params.subUnitId ?? "");
+    const key = activeKeyRef.current;
+    const list = groupsRef.current[key];
+    // Y1（验证报告 docs/verify-20261215-batch-ops.md）：整行/整列移动之后分组跟着数据走。
+    // AI 的 move-region by=rows/cols、手动拖动行/列、撤销/重做，引擎都发同一对 mutation
+    // （sheet.mutation.move-rows / move-columns，参数 sourceRange / targetRange，target 是「移到它前面」的插入位置），
+    // 在监听器里统一重映射，三条路一次覆盖。
+    if (/mutation\.move-(rows|columns)$/.test(id)) {
+      const kind: "row" | "col" = /rows$/.test(id) ? "row" : "col";
+      const src = params.sourceRange, tgt = params.targetRange;
+      const s = Number(kind === "row" ? src?.startRow : src?.startColumn);
+      const e = Number(kind === "row" ? src?.endRow : src?.endColumn);
+      const t = Number(kind === "row" ? tgt?.startRow : tgt?.startColumn);
+      if (!list?.length || !Number.isFinite(s) || !Number.isFinite(e) || e < s || !Number.isFinite(t)) return;
+      const n = e - s + 1;
+      let changed = false;
+      const next: Group[] = [];
+      for (const g of list) {
+        if (g.kind !== kind || (g.sheetId && sid && g.sheetId !== sid)) { next.push(g); continue; }
+        const ng = remapGroupForLineMove(kind, g.start, g.count, s, n, t);
+        if (ng === null) { changed = true; continue; } // 整组被裁没了
+        if (ng.start !== g.start || ng.count !== g.count) {
+          changed = true;
+          next.push({ ...g, start: ng.start, count: ng.count, label: groupRangeLabel(g, ng.start, ng.count) });
+        } else next.push(g);
+      }
+      if (!changed) return;
+      groupsRef.current[key] = next;
+      setGroupVersion((v) => v + 1);
+      return;
+    }
     const kind: "row" | "col" | null =
       /mutation\.(insert-row|remove-rows)$/.test(id) ? "row" :
       /mutation\.(insert-col|remove-col)$/.test(id) ? "col" : null;
     if (!kind) return;
-    const params = commandInfo?.params ?? {};
     const range = params.range;
     if (!range) return;
     const start = Number(kind === "row" ? range.startRow : range.startColumn);
@@ -560,9 +592,6 @@ export function shiftGroupsForMutationWith(ctx: OpsCtx, commandInfo: any) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return;
     const count = end - start + 1;
     const deleting = /remove/.test(id);
-    const sid = String(params.subUnitId ?? "");
-    const key = activeKeyRef.current;
-    const list = groupsRef.current[key];
     if (!list?.length) return;
     let changed = false;
     const next: Group[] = [];
