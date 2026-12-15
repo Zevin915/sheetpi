@@ -1761,7 +1761,7 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 - `move-region` 默认 write；`by=cells` 落点（减去和 source 重叠的部分）有内容时默认拒绝并列出会被覆盖的格子（`bo.moveCollision`），模型带 `overwrite: true` 重来才执行，此时 `taskRisk` 升 danger，确认卡附注 `sb.moveOverwriteNote`（仅确有覆盖时，最多列 5 个格子）。
 - `shift-range` 的 insert 是 write；delete 是 danger，确认卡附注 `sb.shiftDiscardNote`（仅 delete 且确有丢弃）。
 - `copy-range` / `autofill-range` 都是 write，不弹确认；`copy-range` 覆盖目标的情况在回执里披露 `overwrittenCells`。
-- 全部五条执行过（`changed !== false`）都返回 `undoable: true`（一条引擎命令 = 一步撤销）；算到 `changed: false` 时不发命令、不进撤销栈、不置脏，回执 `{ sheet, range, …, changed: false, note }`（`bo.samePositionNote` / `bo.noFormulasNote` / `bo.nothingToClear` / `bo.nothingToShiftNote`）。注意「不弹确认卡」只对 write 指令成立：danger 指令的确认卡按 `taskRisk` 只看参数、不看内容，空区域上的 `clear-range`、无可丢内容的 `shift-range delete` 在自主档下照常弹卡（卡上仍写「执行后可撤销」），点执行后才得到 `changed: false`（2026-12-15 独立验证 Y4a 实测，原「不弹确认卡」的说法按实际行为订正）。
+- 全部五条执行过（`changed !== false`）都返回 `undoable: true`（一条引擎命令 = 一步撤销）；算到 `changed: false` 时不发命令、不进撤销栈、不置脏，回执 `{ sheet, range, …, changed: false, note }`（`bo.samePositionNote` / `bo.noFormulasNote` / `bo.nothingToClear` / `bo.nothingToShiftNote` / `bo.nothingToCopy` / `bo.nothingToMove` / `bo.nothingToFill`，后三个是 2026-12-15 验证 Y3 后补的：源和目标都是空时 copy / move / autofill 不再假成功）。注意「不弹确认卡」只对 write 指令成立：danger 指令的确认卡按 `taskRisk` 只看参数、不看内容，空区域上的 `clear-range`、无可丢内容的 `shift-range delete` 在自主档下照常弹卡（卡上仍写「执行后可撤销」），点执行后才得到 `changed: false`（2026-12-15 独立验证 Y4a 实测，原「不弹确认卡」的说法按实际行为订正）。
 - `merge` 确认卡附注仍走 `mergeDiscardNote`；`AgentSidebar` 统一走 `taskConfirmNote(task, params)`。
 
 ### 44.3 回执字段

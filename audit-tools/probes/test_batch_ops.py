@@ -3513,3 +3513,60 @@ class TestShiftRefErrors:
         assert "refErrors" not in out["r"]["ok"]  # 原有断链只是挪位，不算新断
         # B2 被删（=REF!*1 随格子删除消失），B3:B5 上移、tail 上移——都是挪位不是新断
         assert out["colB"] == ["=#REF!*1", "=#REF!*3", "=#REF!*4", "=#REF!*5", '"tail"', "∅"]
+
+
+# ===========================================================================
+# TestNoopEmptyRegions（Y3，docs/verify-20261215-batch-ops.md）—
+# 空区域上的 copy / move(cells) / autofill 不再假成功：changed:false、不置脏、不进撤销栈
+# ===========================================================================
+
+
+class TestNoopEmptyRegions:
+    @staticmethod
+    def _noop_body(task, params_js):
+        return r'''
+        const st0 = S.undoProbe().status;
+        const d0 = S.docs().slice(-1)[0]?.dirty;
+        const r = await run("TASK", PARAMS);
+        await sleep(250);
+        const st1 = S.undoProbe().status;
+        const d1 = S.docs().slice(-1)[0]?.dirty;
+        // 再做一步真实改动，验证撤销退掉的是它而不是空操作
+        sh.getRange("T1").setValues([[1]]);
+        await sleep(150);
+        const st2 = S.undoProbe().status;
+        api.undo(); await sleep(300);
+        return { d0, r: r.ok ?? r.err, d1, st0, st1, t1: gm(sh, "T1"), st3: S.undoProbe().status };
+        '''.replace("TASK", task).replace("PARAMS", params_js)
+
+    def _assert_noop(self, out, note):
+        r = out["r"]
+        assert r.get("changed") is False, r
+        assert r.get("note") == note, r
+        assert "undoable" not in r, r  # 没有可撤销的一步
+        assert out["d0"] is False and out["d1"] is False  # 干净文档没有被置脏（U3）
+        assert out["st0"] == out["st1"] == {"undos": 0, "redos": 0}  # 撤销栈没有空条目（B1/B2/B3）
+        # 空操作之后做真实改动再撤销，T1 退掉——撤销按钮那条链路是通的（F4）；撤销条目退到 redo 栈
+        assert out["t1"] == "∅"
+        assert out["st3"] == {"undos": 0, "redos": 1}
+
+    def test_copy_empty_to_empty(self, page):
+        """报告 B1/U3 复现：copy-range 空源→空目标，changed:false、不置脏、无撤销条目。"""
+        out = page(self._noop_body("copy-range", '{ sheet: "明细", source: "AA10", target: "AB20" }'),
+                   rows=30, cols=40, cells=[["h"]])
+        self._assert_noop(out, "source 和 target 都没有内容、样式或合并，贴了也是空对空，没有改动。")
+        assert out["r"]["what"] == "all" and out["r"]["source"] == "AA10" and out["r"]["range"] == "AB20"
+
+    def test_move_empty_to_empty(self, page):
+        """报告 B2 复现：move-region 空源→空落点，changed:false。"""
+        out = page(self._noop_body("move-region", '{ sheet: "明细", source: "AA10", target: "AB20" }'),
+                   rows=30, cols=40, cells=[["h"]])
+        self._assert_noop(out, "source 和 target 都没有内容或样式，挪了也是空对空，没有改动。")
+        assert out["r"]["by"] == "cells"
+
+    def test_autofill_empty_source(self, page):
+        """报告 B3 复现：autofill-range 空源，changed:false。"""
+        out = page(self._noop_body("autofill-range", '{ sheet: "明细", source: "AA10:AA11", target: "AA10:AA20" }'),
+                   rows=30, cols=40, cells=[["h"]])
+        self._assert_noop(out, "source 和要填充的位置都没有内容或样式，填了也是空对空，没有改动。")
+        assert out["r"]["applyType"] == "series"

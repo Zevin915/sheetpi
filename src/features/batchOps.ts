@@ -684,6 +684,17 @@ async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown
 
   const tgtScan = scanCells(tgtArea.sheet, dstRect);
 
+  // Y3（验证报告）：源和目标都没有内容/样式/合并时，贴了也是空对空——按「什么都不会改就不执行」：
+  // 回 changed:false、不进撤销栈、不置脏（colWidths 看不到列宽，不在判断内，照常执行）
+  if (copyWhat !== "colWidths" && srcScan.either === 0 && srcInsideMerges === 0
+    && tgtScan.either === 0
+    && classifyMerges(mergeRects(tgtArea.sheet), dstRect).inside.length === 0) {
+    return {
+      sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, what: copyWhat,
+      changed: false, note: tf("bo.nothingToCopy", {}),
+    };
+  }
+
   const clip = clipboard(api);
   const wb = api.getActiveWorkbook();
   const unitId = String(wb.getId());
@@ -842,6 +853,13 @@ async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown
     }
     const overwrite = collision.length > 0 && args?.overwrite === true;
     const srcScan = scanCells(srcArea.sheet, srcRect);
+    // Y3：源没有内容/样式/合并、落点上也没有东西时，挪了也是空对空——不算改动（不进撤销栈、不置脏）
+    if (srcScan.either === 0 && sCls.inside.length === 0 && collision.length === 0) {
+      return {
+        sheet: tgtArea.sheetName, source: sourceDisplay, range: rangeDisplay, by: "cells",
+        changed: false, note: tf("bo.nothingToMove", {}),
+      };
+    }
     const hiddenCount = countHiddenRows([
       { sheet: srcArea.sheet, rect: srcRect },
       { sheet: tgtArea.sheet, rect: dstRect },
@@ -1166,7 +1184,16 @@ async function runAutofill(args: any, env: BatchEnv): Promise<Record<string, unk
     }));
   }
 
-  const overwritten = apply === "formats" ? 0 : scanCells(sheet, outside).content;
+  const srcScan = scanCells(sheet, srcRect);
+  const outBefore = scanCells(sheet, outside);
+  // Y3：源没有内容/样式/合并、延伸区里也没有东西时，填了也是空对空——不算改动（不进撤销栈、不置脏）
+  if (srcScan.either === 0 && sCls.inside.length === 0 && outBefore.either === 0) {
+    return {
+      sheet: sheetName, source: sourceDisplay, range: targetDisplay, applyType: apply,
+      changed: false, note: tf("bo.nothingToFill", {}),
+    };
+  }
+  const overwritten = apply === "formats" ? 0 : outBefore.content;
 
   const wb = api.getActiveWorkbook();
   const unitId = String(wb.getId());
