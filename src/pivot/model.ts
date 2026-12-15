@@ -1,0 +1,377 @@
+// 透视表创建（B-b / PB-0）：对象模型与纯辅助函数。
+// 规划：docs/plan-20261215-pivot.md §5.2.1。v1 只支持工作表内连续区域源、紧凑布局、
+// 新工作表宿主；模型里留 layout 字段，表格 / 大纲布局留作后续选项。
+// 本文件只依赖类型，不引浏览器接口，Node 测试与浏览器都能直接使用。
+
+import type { Agg } from "../summary";
+import type { Lang } from "../i18n";
+
+/** 聚合方式：复用 src/summary.ts 导出的 Agg（不改 summary.ts） */
+export type PivotAgg = Agg;
+
+/** 布局：v1 只写紧凑布局（Excel 新版新建透视表的默认样式） */
+export type PivotLayout = "compact";
+
+export interface PivotSourceRef {
+  /** 源区域所在工作表名（必须与工作簿内表名逐字一致） */
+  sheet: string;
+  /** 源区域 A1 引用，含表头行，例如 "A1:D121" */
+  ref: string;
+}
+
+export interface PivotHostRef {
+  /** 宿主工作表名 */
+  sheet: string;
+  /** 透视表左上角单元格，例如 "A3" */
+  cell: string;
+}
+
+export interface PivotValueSpec {
+  /** 源字段名（源区域首行表头） */
+  field: string;
+  agg: PivotAgg;
+  /** 值字段标题，例如「求和项:销售额」/ "Sum of 销售额" */
+  caption: string;
+}
+
+export interface PivotSpec {
+  /** 工作簿内唯一的透视表名，写进 pivotTableDefinition@name */
+  name: string;
+  source: PivotSourceRef;
+  host: PivotHostRef;
+  filters: string[];
+  rows: string[];
+  cols: string[];
+  values: PivotValueSpec[];
+  layout: PivotLayout;
+  rowSubtotals: boolean;
+  rowGrandTotals: boolean;
+  colGrandTotals: boolean;
+}
+
+/** 可写入 pivotCacheDefinition 的单元格值：文本 / 数值 / 布尔 / 空白 / 错误值 */
+export interface PivotErrorCell {
+  /** Excel 错误码，例如 "#DIV/0!" */
+  readonly error: string;
+}
+
+export function pivotError(error: string): PivotErrorCell {
+  return { error };
+}
+
+export function isPivotErrorCell(v: unknown): v is PivotErrorCell {
+  return typeof v === "object" && v !== null && typeof (v as { error?: unknown }).error === "string";
+}
+
+/**
+ * 源区域单元格原始值。日期列由调用方转成显示文本后再传入（规划 §5.1：
+ * 「日期列按显示文本当标签处理」）。空串按空白处理（与 excelize addSharedItems 一致）。
+ */
+export type PivotCellValue = string | number | boolean | null | undefined | PivotErrorCell;
+
+/** 源区域网格：第 0 行是表头，后续是数据行；行列数与 spec.source.ref 对应 */
+export type PivotGrid = PivotCellValue[][];
+
+// ---------- 共享项（sharedItems）模型 ----------
+
+export type PivotSharedItemKind = "s" | "n" | "b" | "e" | "m";
+
+export interface PivotSharedItem {
+  kind: PivotSharedItemKind;
+  /** m（空白）没有 value；其余为规范化后的字符串值 */
+  value?: string;
+}
+
+export interface PivotSharedItems {
+  /** 对应源字段名（顺序与源表头列序一致） */
+  field: string;
+  /** 去重后的共享项，按首次出现顺序排列 */
+  items: PivotSharedItem[];
+  /** 以下标志省略 undefined，写出时统一用 0/1 布尔风格 */
+  containsSemiMixedTypes?: boolean;
+  containsString?: boolean;
+  containsBlank?: boolean;
+  containsMixedTypes?: boolean;
+  containsNumber?: boolean;
+  containsInteger?: boolean;
+  count: number;
+  /** true：按源列扫描（行/列/筛选字段）；false：excelize 同款的空白占位（<m/>） */
+  scanned: boolean;
+}
+
+// ---------- 写出结果模型 ----------
+
+export interface PivotLocationOffsets {
+  firstHeaderRow: number;
+  firstDataRow: number;
+  firstDataCol: number;
+}
+
+export interface PivotLocation extends PivotLocationOffsets {
+  /** 透视表占用的 A1 区域，例如 "A3:K21" */
+  ref: string;
+}
+
+export interface PivotBuiltParts {
+  cacheDefinitionXml: string;
+  /** 仅 saveData=1 时存在；默认 SaveData=0 不写 records 部件 */
+  cacheRecordsXml?: string;
+  pivotTableXml: string;
+  sharedItems: PivotSharedItems[];
+  fields: string[];
+  location: PivotLocation;
+  headerRows: number;
+}
+
+// ---------- A1 引用工具 ----------
+
+export interface A1Cell {
+  /** 1 起的列号 */
+  col: number;
+  /** 1 起的行号 */
+  row: number;
+}
+
+export interface A1Range {
+  start: A1Cell;
+  end: A1Cell;
+  /** 去掉 $ 的规范引用，例如 "A1:D121" */
+  ref: string;
+}
+
+const MAX_COL = 16384;
+const MAX_ROW = 1048576;
+
+function colToNumber(letters: string): number {
+  let n = 0;
+  for (const ch of letters.toUpperCase()) {
+    n = n * 26 + (ch.charCodeAt(0) - 64);
+  }
+  return n;
+}
+
+/** 1 起的列号 → 列字母（1→A，27→AA） */
+export function columnName(col: number): string {
+  if (!Number.isInteger(col) || col < 1 || col > MAX_COL) {
+    throw new Error(`列号越界：${col}`);
+  }
+  let s = "";
+  let n = col;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+/** (col, row) → A1 引用 */
+export function cellRef(col: number, row: number): string {
+  if (!Number.isInteger(row) || row < 1 || row > MAX_ROW) {
+    throw new Error(`行号越界：${row}`);
+  }
+  return `${columnName(col)}${row}`;
+}
+
+/** 解析单个 A1 单元格引用（允许 $ 绝对标记） */
+export function parseCellRef(ref: string): A1Cell {
+  if (typeof ref !== "string") throw new Error("A1 引用必须是字符串");
+  const m = ref.trim().match(/^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$/);
+  if (!m) throw new Error(`不是合法的 A1 单元格引用：${ref}`);
+  const col = colToNumber(m[1]);
+  const row = parseInt(m[2], 10);
+  if (col < 1 || col > MAX_COL) throw new Error(`列号越界：${ref}`);
+  if (row < 1 || row > MAX_ROW) throw new Error(`行号越界：${ref}`);
+  return { col, row };
+}
+
+/** 解析 A1 区域引用（单格或 "A1:D121"，允许 $ 绝对标记） */
+export function parseRangeRef(ref: string): A1Range {
+  if (typeof ref !== "string" || !ref.trim()) throw new Error("A1 区域引用不能为空");
+  const parts = ref.trim().split(":");
+  if (parts.length > 2) throw new Error(`不是合法的 A1 区域引用：${ref}`);
+  const start = parseCellRef(parts[0]);
+  const end = parts.length === 2 ? parseCellRef(parts[1]) : start;
+  if (end.row < start.row || end.col < start.col) {
+    throw new Error(`A1 区域起止顺序不对：${ref}`);
+  }
+  return { start, end, ref: formatRangeRef(start, end) };
+}
+
+export function formatRangeRef(start: A1Cell, end: A1Cell): string {
+  const a = cellRef(start.col, start.row);
+  const b = cellRef(end.col, end.row);
+  return a === b ? a : `${a}:${b}`;
+}
+
+/** 给定起点和行列跨度（含 1）生成区域 ref */
+export function rangeRefFromSize(start: A1Cell, width: number, height: number): string {
+  if (!Number.isInteger(width) || width < 1) throw new Error(`区域列数不合法：${width}`);
+  if (!Number.isInteger(height) || height < 1) throw new Error(`区域行数不合法：${height}`);
+  const end = { col: start.col + width - 1, row: start.row + height - 1 };
+  if (end.col > MAX_COL) throw new Error(`区域超出最大列：${width}`);
+  if (end.row > MAX_ROW) throw new Error(`区域超出最大行：${height}`);
+  return formatRangeRef(start, end);
+}
+
+// ---------- 模型校验与布局描述 ----------
+
+export const PIVOT_AGGS: readonly PivotAgg[] = ["sum", "count", "avg", "max", "min"];
+
+const DEFAULT_CAPTION_PREFIX: Record<Lang, Record<PivotAgg, string>> = {
+  "zh-CN": {
+    sum: "求和项:",
+    count: "计数项:",
+    avg: "平均值项:",
+    max: "最大值项:",
+    min: "最小值项:",
+  },
+  "en-US": {
+    sum: "Sum of ",
+    count: "Count of ",
+    avg: "Average of ",
+    max: "Max of ",
+    min: "Min of ",
+  },
+};
+
+/**
+ * 按界面语言生成默认值字段标题（规划 §3.2 / §5.2.2）。
+ * PB-3/PB-4 新建透视表时必须用它填充 PivotValueSpec.caption，
+ * 保证 dataField 始终带非空 name（WPS 在 refreshOnLoad 下会清空无名值字段标题）。
+ */
+export function defaultValueCaption(field: string, agg: PivotAgg, locale: Lang = "zh-CN"): string {
+  if (typeof field !== "string" || !field.trim()) throw new Error("值字段字段名不能为空");
+  const prefixes = DEFAULT_CAPTION_PREFIX[locale];
+  if (!prefixes) throw new Error(`不支持的值字段标题语言：${String(locale)}`);
+  const prefix = prefixes[agg];
+  if (!prefix) throw new Error(`不支持的聚合方式：${String(agg)}`);
+  return `${prefix}${field}`;
+}
+
+type PivotZone = "filters" | "rows" | "cols";
+
+function cellHeaderText(v: PivotCellValue): string {
+  if (v === null || v === undefined || v === "") return "";
+  if (isPivotErrorCell(v)) return v.error;
+  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  return String(v);
+}
+
+/** 从网格首行读字段名；空表头或重名直接报错 */
+export function pivotFieldNames(grid: PivotGrid): string[] {
+  if (!Array.isArray(grid) || grid.length === 0) throw new Error("源网格为空（至少要有表头行）");
+  const header = grid[0];
+  if (!Array.isArray(header) || header.length === 0) throw new Error("源网格首行没有表头");
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < header.length; i++) {
+    const name = cellHeaderText(header[i]);
+    if (name.trim() === "") throw new Error(`第 ${i + 1} 列表头为空`);
+    if (seen.has(name)) throw new Error(`表头字段名重复：${name}`);
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+/**
+ * 紧凑布局的表头行数（location.firstDataRow）：
+ * - 始终有 1 行行标签 / 列标签表头（F1、F2 样本 firstDataRow=1）；
+ * - 有列字段时多 1 行列项（POI 样本行+列+1 值 firstDataRow=2）；
+ * - 多个值字段时再多 1 行值字段标题（V 的 F3 夹具 firstDataRow=3）。
+ */
+export function pivotHeaderRowCount(spec: Pick<PivotSpec, "cols" | "values">): number {
+  return 1 + (spec.cols.length > 0 ? 1 : 0) + (spec.values.length > 1 ? 1 : 0);
+}
+
+export function pivotLocationOffsets(spec: Pick<PivotSpec, "cols" | "values">): PivotLocationOffsets {
+  return { firstHeaderRow: 1, firstDataRow: pivotHeaderRowCount(spec), firstDataCol: 1 };
+}
+
+export interface ValidatedPivot {
+  fields: string[];
+  /** 源字段名 → 列下标（0 起，对应源区域首行） */
+  fieldIndex: Map<string, number>;
+  sourceRange: A1Range;
+  hostCell: A1Cell;
+  headerRows: number;
+}
+
+/**
+ * 校验创建描述与源网格是否自洽。抛出中文 Error，返回规范化后的字段顺序与引用。
+ * 网格约定：grid[0] 为表头，grid.length / grid[0].length 必须与 source.ref 一致。
+ */
+export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPivot {
+  if (!spec || typeof spec !== "object") throw new Error("透视表描述不能为空");
+  if (spec.layout !== "compact") throw new Error(`v1 只支持紧凑布局（layout="compact"），收到：${String(spec.layout)}`);
+  if (typeof spec.name !== "string" || !spec.name.trim()) throw new Error("透视表名称不能为空");
+  if (spec.name.length > 255) throw new Error("透视表名称超过 255 个字符");
+
+  if (!spec.source || typeof spec.source.sheet !== "string" || spec.source.sheet === "") {
+    throw new Error("源工作表名不能为空");
+  }
+  if (!spec.host || typeof spec.host.sheet !== "string" || spec.host.sheet === "") {
+    throw new Error("宿主工作表名不能为空");
+  }
+  const sourceRange = parseRangeRef(spec.source.ref);
+  const hostCell = parseCellRef(spec.host.cell);
+
+  const fields = pivotFieldNames(grid);
+  const fieldIndex = new Map<string, number>();
+  fields.forEach((name, i) => fieldIndex.set(name, i));
+
+  const rangeWidth = sourceRange.end.col - sourceRange.start.col + 1;
+  const rangeHeight = sourceRange.end.row - sourceRange.start.row + 1;
+  if (grid.length !== rangeHeight) {
+    throw new Error(`源网格行数（${grid.length}，含表头）与源区域 ${sourceRange.ref} 的 ${rangeHeight} 行不一致`);
+  }
+  if (fields.length !== rangeWidth) {
+    throw new Error(`源网格列数（${fields.length}）与源区域 ${sourceRange.ref} 的 ${rangeWidth} 列不一致`);
+  }
+  if (grid.length < 2) throw new Error("源区域至少要有表头行和一行数据");
+  for (let r = 1; r < grid.length; r++) {
+    const row = grid[r];
+    if (!Array.isArray(row)) throw new Error(`源网格第 ${r + 1} 行不是数组`);
+    if (row.length > fields.length) {
+      throw new Error(`源网格第 ${r + 1} 行有 ${row.length} 列，超过表头的 ${fields.length} 列`);
+    }
+  }
+
+  const zones: PivotZone[] = ["filters", "rows", "cols"];
+  const zoneOf = new Map<string, PivotZone>();
+  const checkZone = (zone: PivotZone, list: unknown): void => {
+    if (!Array.isArray(list)) throw new Error(`${zone} 必须是字段名数组`);
+    const seen = new Set<string>();
+    for (const item of list) {
+      if (typeof item !== "string") throw new Error(`${zone} 里的字段名必须是字符串`);
+      if (!fieldIndex.has(item)) throw new Error(`${zone} 引用了不存在的字段：${item}`);
+      if (seen.has(item)) throw new Error(`${zone} 里的字段重复：${item}`);
+      seen.add(item);
+      const prev = zoneOf.get(item);
+      if (prev && prev !== zone) throw new Error(`字段 ${item} 同时出现在 ${prev} 和 ${zone}`);
+      zoneOf.set(item, zone);
+    }
+  };
+  for (const zone of zones) checkZone(zone, spec[zone]);
+
+  if (!Array.isArray(spec.values) || spec.values.length < 1) {
+    throw new Error("值字段至少要有 1 个");
+  }
+  if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
+  for (const v of spec.values) {
+    if (!v || typeof v.field !== "string" || !fieldIndex.has(v.field)) {
+      throw new Error(`值字段引用了不存在的字段：${v?.field}`);
+    }
+    if (!PIVOT_AGGS.includes(v.agg)) throw new Error(`不支持的聚合方式：${String(v.agg)}`);
+    if (typeof v.caption !== "string" || !v.caption.trim()) {
+      throw new Error(`值字段 ${v.field} 的标题不能为空`);
+    }
+  }
+
+  for (const key of ["rowSubtotals", "rowGrandTotals", "colGrandTotals"] as const) {
+    if (typeof spec[key] !== "boolean") throw new Error(`${key} 必须是布尔值`);
+  }
+
+  return { fields, fieldIndex, sourceRange, hostCell, headerRows: pivotHeaderRowCount(spec) };
+}

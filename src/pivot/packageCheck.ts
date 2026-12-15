@@ -230,7 +230,8 @@ export async function checkPivotPackage(zip: JSZip): Promise<string[]> {
     const rp = relsPathFor(sp);
     const { rels } = await readRels(zip, rp, sp);
     const ptRelIds = new Set(rels.filter((r) => /\/pivotTable$/.test(r.type)).map((r) => r.id));
-    const block = sx.match(/<pivotTableParts\b[\s\S]*?(<\/pivotTableParts>|\/>)/)?.[0] ?? "";
+    const block =
+      sx.match(/<pivotTableParts\b[^>]*\/>|<pivotTableParts\b[^>]*>[\s\S]*?<\/pivotTableParts>/)?.[0] ?? "";
     const elIds = new Set<string>();
     for (const m of block.matchAll(/<pivotTablePart\b[^>]*\/?>/g)) {
       const rid = attr(m[0], "r:id") ?? attr(m[0], "rId") ?? "";
