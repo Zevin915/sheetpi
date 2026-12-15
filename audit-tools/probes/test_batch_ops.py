@@ -1,0 +1,1926 @@
+"""批量区域操作 API：无头剪贴板 spike + Univer 引擎行为钉死 + 任务层测试。
+
+B0（本阶段只含 TestClipboardSpike + TestEngineFacts）：
+  - 需要 dev server 已运行（SHEETPI_URL，默认 harness.py 的 5188；本分支开发用 5189）。
+  - 断言值都是在本机真实 Chrome + SheetPi dev 构建上跑探针确认过的引擎实际行为。
+  - 与规划文档不一致之处按协调者裁定「钉实际行为」，并在测试注释里标明；B6 汇总入报告。
+
+测试数据全部为自造示例（甲/乙/丙、item/amount/note、12345 等），不含任何真实业务数据。
+"""
+import itertools
+import json
+
+import pytest
+
+from harness import launch_chrome, dispose, js
+
+
+# ---------------------------------------------------------------------------
+# 快照构造（与规划附录 A 一致：cellData 嵌套 {行: {列: cell}}；公式保留前导 '='）
+# ---------------------------------------------------------------------------
+
+def _rect(a1):
+    refs = a1.split(":")
+    if len(refs) == 1:
+        refs = refs * 2
+
+    def cell(ref):
+        letters = "".join(ch for ch in ref if ch.isalpha()).upper()
+        row = int("".join(ch for ch in ref if ch.isdigit())) - 1
+        col = 0
+        for ch in letters:
+            col = col * 26 + ord(ch) - 64
+        return row, col - 1
+
+    (r1, c1), (r2, c2) = cell(refs[0]), cell(refs[1])
+    return {
+        "startRow": min(r1, r2),
+        "startColumn": min(c1, c2),
+        "endRow": max(r1, r2),
+        "endColumn": max(c1, c2),
+    }
+
+
+def _cell(v):
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, bool):
+        return {"v": v, "t": 1}
+    if isinstance(v, (int, float)):
+        return {"v": v, "t": 2}
+    if isinstance(v, str) and v.startswith("="):
+        # 快照里的公式文本保留前导 '='（Univer 的 f 字段惯例）
+        return {"f": v, "v": None}
+    return {"v": v, "t": 1}
+
+
+def _cell_data(cells):
+    out = {}
+    for r, row in enumerate(cells or ()):
+        for c, v in enumerate(row or ()):
+            if v is None:
+                continue
+            out.setdefault(str(r), {})[str(c)] = _cell(v)
+    return out
+
+
+def _sheet(sid, name, rows, cols, cells, merges=()):
+    return {
+        "id": sid,
+        "name": name,
+        "rowCount": rows,
+        "columnCount": cols,
+        "cellData": _cell_data(cells),
+        "mergeData": [_rect(m) for m in merges],
+    }
+
+
+_SNAP_SEQ = itertools.count(1)
+
+
+def _snap(sheets, styles=None, name="批量操作"):
+    smap = {s["id"]: s for s in sheets}
+    return {
+        "id": "batch%d" % next(_SNAP_SEQ),
+        "name": name,
+        "sheetOrder": list(smap),
+        "sheets": smap,
+        "styles": styles or {},
+    }
+
+
+def _col(rows):
+    """把单列二维数组压成列表，便于断言。"""
+    return [r[0] for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# 页面内辅助函数（PRELUDE 已有 S/sleep/api/C/mk/load/lastDoc，这里不重复声明）
+# ---------------------------------------------------------------------------
+
+HELPERS = r'''
+const R = (r1, c1, r2, c2) => ({ startRow: r1, endRow: r2, startColumn: c1, endColumn: c2 });
+const a1 = (s) => { try { return String(s.getSelection()?.getActiveRange?.()?.getA1Notation?.()); } catch (e) { return 'n/a'; } };
+const activeName = () => api.getActiveWorkbook().getActiveSheet().getSheetName();
+const merges = (s) => { try { return (s.getMergeData ? s.getMergeData() : []).map(m => { let r = null; try { r = m.getRange ? m.getRange() : (m.range || m); } catch (e) {} return r && typeof r === 'object' ? `${r.startRow},${r.startColumn}:${r.endRow},${r.endColumn}` : String(m); }); } catch (e) { return "ERR:" + e.message; } };
+const g = (s, ref) => { try { const c = s.getRange(ref).getCellDatas()[0][0]; return c ? { v: c.v ?? null, f: c.f ?? null, t: c.t ?? null, s: c.s ?? null } : null; } catch (e) { return 'ERR:' + e.message; } };
+const gm = (s, ref) => { const c = g(s, ref); return c ? (c.f ? '=' + String(c.f).replace(/^=/, '') : JSON.stringify(c.v)) : '∅'; };
+const fml = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? (x.f ? '=' + String(x.f).replace(/^=/, '') : JSON.stringify(x.v ?? null)) : '∅'));
+const dump = (s, r, c, h, w) => s.getRange(r, c, h, w).getCellDatas().map(row => row.map(x => x ? { v: x.v ?? null, f: x.f ?? null, t: x.t ?? null, s: x.s ?? null } : null));
+const bold = (s, ref) => { try { return !!s.getRange(ref).getCellStyle()?.bold; } catch (e) { return 'ERR:' + e.message; } };
+const mkFilter = async (sh, rangeA1, col, keep) => { const f = sh.getRange(rangeA1).createFilter(); await sleep(100); f.setColumnFilterCriteria(col, { colId: col, filters: { filters: keep, blank: false } }); await sleep(150); return sh.getFilter().getFilteredOutRows(); };
+const tabColor = (name) => { const e = [...document.querySelectorAll('span.univer-truncate')].find(x => String(x.textContent || '').trim() === name); return e ? getComputedStyle(e).color : null; };
+const clipSvc = async () => { const m = await import('/node_modules/.vite/deps/@univerjs_preset-sheets-core.js'); return api._injector.get(m.ISheetClipboardService); };
+const PT = { all: 'default-paste', values: 'special-paste-value', formulas: 'special-paste-formula', formats: 'special-paste-format', colWidths: 'special-paste-col-width' };
+const doPaste = async (clip, from, src, what, to, dst) => {
+  const cc = clip.generateCopyContent(from.unitId, from.subUnitId, src, { copyType: 'COPY' });
+  clip.copyContentCache().set(cc.copyId, { unitId: to.unitId, subUnitId: from.subUnitId, range: cc.discreteRange, matrix: cc.matrixFragment, copyType: 'COPY', skipCellCopy: false });
+  try { return await clip.pasteByCopyId(cc.copyId, PT[what], { unitId: to.unitId, subUnitId: to.subUnitId, range: dst }); }
+  finally { clip.setShowMenu(false); clip.copyContentCache().del(cc.copyId); }
+};
+const moveRange = (fromSub, toSub, fromRange, toRange) => api.executeCommand("sheet.command.move-range", {
+  unitId, subUnitId: fromSub, fromUnitId: unitId, fromSubUnitId: fromSub, toUnitId: unitId, toSubUnitId: toSub, fromRange, toRange,
+});
+'''
+
+
+@pytest.fixture(scope="module")
+def chrome():
+    proc, sess = launch_chrome("batch_ops")
+    try:
+        if not sess.open_app():
+            pytest.fail("SheetPi 未就绪：请确认 dev server 在 SHEETPI_URL 上运行（并已 warm up）")
+        yield sess
+    finally:
+        dispose(sess)
+
+
+@pytest.fixture
+def page(chrome):
+    """载入一份自造快照并返回 page(body, ...) -> JSON。"""
+
+    def go(body, *, cells=None, name="批量操作", sheet_name="明细", rows=60, cols=24,
+           extra_sheets=(), params=None, merges=(), styles=None):
+        sheets = [_sheet("s1", sheet_name, rows, cols, cells if cells is not None else [], merges=merges)]
+        next_id = 2
+        for ex in extra_sheets:
+            sid = ex.get("id", "s%d" % next_id)
+            next_id += 1
+            sheets.append(_sheet(
+                sid, ex["name"], ex.get("rows", 60), ex.get("cols", 24),
+                ex.get("cells", []), ex.get("merges", ()),
+            ))
+        snap = _snap(sheets, styles=styles, name=name)
+        setup = (
+            "const SNAP = %s;\n" % json.dumps(snap, ensure_ascii=False)
+            + "await S.loadSnapshot(SNAP, SNAP.name + '.xlsx', null);\n"
+            + "await sleep(700);\n"
+            + "const sh = api.getActiveWorkbook().getActiveSheet();\n"
+            + "const wb = api.getActiveWorkbook();\n"
+            + "const unitId = wb.getId();\n"
+            + "const sid = sh.getSheetId();\n"
+        )
+        if params is not None:
+            setup += "const P = %s;\n" % json.dumps(params, ensure_ascii=False)
+        return chrome.ev(js(HELPERS + setup + body))
+
+    return go
+
+
+CLIP_STUB = r'''
+let writeTextCalls = 0;
+try { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { writeTextCalls++; } }, configurable: true }); } catch (e) {}
+'''
+
+
+# ===========================================================================
+# TestClipboardSpike（12 条）— 钉死无头剪贴板通道（copyContentCache + pasteByCopyId）
+# ===========================================================================
+
+class TestClipboardSpike:
+    def test_s1_no_selection_no_system_clipboard(self, page):
+        body = CLIP_STUB + r'''
+        const clip = await clipSvc();
+        const sel0 = a1(sh);
+        const cc = clip.generateCopyContent(unitId, sid, R(0,0,1,1), { copyType: 'COPY' });
+        const selAfterGen = a1(sh);
+        const st0 = S.undoProbe();
+        const okPaste = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,1,1), 'all', { unitId, subUnitId: sid }, R(0,2,1,3));
+        await sleep(150);
+        const selAfterPaste = a1(sh);
+        const st1 = S.undoProbe();
+        const valsAfter = fml(sh,0,2,2,2);
+        api.undo(); await sleep(150);
+        const valsUndo = fml(sh,0,2,2,2);
+        const st2 = S.undoProbe();
+        return { sel0, selAfterGen, st0: st0.status, okPaste, selAfterPaste, st1: st1.status, undoIds: st1.topUndo?.undoIds, valsAfter, valsUndo, st2: st2.status, wc: writeTextCalls };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "old1", "old2"],
+            ["a1", "b1", None, None],
+        ])
+        assert out["sel0"] == "A1"
+        assert out["selAfterGen"] == "A1"
+        assert out["st0"] == {"undos": 0, "redos": 0}
+        assert out["okPaste"] is True
+        assert out["selAfterPaste"] == "C1:D2"
+        assert out["st1"]["undos"] == 1
+        assert "sheet.mutation.set-range-values" in out["undoIds"]
+        assert out["valsAfter"] == [['"h1"', '"h2"'], ['"a1"', '"b1"']]
+        assert out["valsUndo"] == [['"old1"', '"old2"'], ["∅", "∅"]]
+        assert out["st2"] == {"undos": 0, "redos": 1}
+        assert out["wc"] == 0  # 全程不走系统剪贴板
+
+    @pytest.mark.parametrize("what", ["all", "formulas", "values", "formats", "colWidths"])
+    def test_s2_paste_types(self, page, what):
+        body = CLIP_STUB + r'''
+        const clip = await clipSvc();
+        sh.getRange("A1").setFontWeight("bold");
+        sh.getRange("B2").setFontWeight("bold");
+        sh.setColumnWidth(0, 200);
+        sh.setColumnWidth(3, 150);
+        await sleep(350);
+        const ok = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,1,1), P.what, { unitId, subUnitId: sid }, R(0,3,1,4));
+        await sleep(250);
+        return {
+          ok, wc: writeTextCalls,
+          f: [gm(sh,"D1"), gm(sh,"D2"), gm(sh,"E1"), gm(sh,"E2")],
+          bold: [bold(sh,"D1"), bold(sh,"D2"), bold(sh,"E1"), bold(sh,"E2")],
+          merges: merges(sh),
+          widths: [sh.getColumnWidth(0), sh.getColumnWidth(1), sh.getColumnWidth(3), sh.getColumnWidth(4)],
+          sel: a1(sh),
+        };
+        '''
+        out = page(body, rows=30, cols=12, params={"what": what}, cells=[
+            ["hdr", None, None, "old1", "old2"],
+            [2, "=A2*10", None, "old3", "old4"],
+        ], merges=("A1:B1",))
+        assert out["wc"] == 0
+        assert out["ok"] is True
+        assert out["sel"] == "D1:E2"
+        if what == "all":
+            assert out["f"] == ['"hdr"', "2", "∅", "=D2*10"]
+            assert out["bold"] == [True, False, False, True]
+            assert sorted(out["merges"]) == ["0,0:0,1", "0,3:0,4"]
+            assert out["widths"] == [200, 88, 150, 88]
+        elif what == "values":
+            assert out["f"] == ['"hdr"', "2", "∅", "20"]
+            assert out["bold"] == [False, False, False, False]
+            assert out["merges"] == ["0,0:0,1"]
+            assert out["widths"] == [200, 88, 150, 88]
+        elif what == "formulas":
+            assert out["f"] == ['"hdr"', "2", "∅", "=D2*10"]
+            assert out["bold"] == [False, False, False, False]
+            assert out["merges"] == ["0,0:0,1"]
+            assert out["widths"] == [200, 88, 150, 88]
+        elif what == "formats":
+            assert out["f"] == ['"old1"', '"old3"', '"old2"', '"old4"']
+            assert out["bold"] == [True, False, False, True]
+            assert sorted(out["merges"]) == ["0,0:0,1", "0,3:0,4"]
+            assert out["widths"] == [200, 88, 150, 88]
+        else:  # colWidths
+            assert out["f"] == ['"old1"', '"old3"', '"old2"', '"old4"']
+            assert out["bold"] == [False, False, False, False]
+            assert out["merges"] == ["0,0:0,1"]
+            assert out["widths"] == [200, 88, 200, 88]
+            assert out["widths"][3] == out["widths"][1]
+
+    def test_s3_values_use_cached_value(self, page):
+        body = r'''
+        const clip = await clipSvc();
+        const okReady = await doPaste(clip, { unitId, subUnitId: "s2" }, R(1,0,1,0), "values", { unitId, subUnitId: sid }, R(0,2,0,2));
+        await sleep(150);
+        const ready = { c1: g(sh, "C1"), active: activeName() };
+        sh.getRange("A8").setFormula("=1+2");
+        const immOk = await doPaste(clip, { unitId, subUnitId: sid }, R(7,0,7,0), "values", { unitId, subUnitId: sid }, R(7,2,7,2));
+        const immVal = g(sh, "C8");
+        await sleep(200);
+        const afterWait = { a8: g(sh, "A8"), c8: g(sh, "C8") };
+        const secondOk = await doPaste(clip, { unitId, subUnitId: sid }, R(7,0,7,0), "values", { unitId, subUnitId: sid }, R(7,2,7,2));
+        await sleep(150);
+        const c8b = g(sh, "C8");
+        return { okReady, ready, immOk, immVal, afterWait, secondOk, c8b };
+        '''
+        out = page(body, rows=30, cols=12, cells=[["h"]], extra_sheets=[
+            {"name": "汇总", "cells": [[None], ["=1+2"]]},
+        ])
+        assert out["okReady"] is True
+        assert out["ready"]["c1"]["v"] == 3
+        assert out["ready"]["c1"]["f"] is None
+        assert out["ready"]["active"] == "明细"
+        assert out["immOk"] is True
+        assert out["immVal"] is None  # 刚写入公式未结算，values 粘贴拿不到缓存值
+        assert out["afterWait"]["a8"]["v"] == 3
+        assert out["afterWait"]["a8"]["f"] == "=1+2"
+        assert out["afterWait"]["c8"] is None
+        assert out["secondOk"] is True
+        assert out["c8b"]["v"] == 3
+        assert out["c8b"]["f"] is None
+
+    def test_s4_single_undo_and_noop(self, page):
+        # (a) 同位置粘贴：引擎实际仍压入撤销栈（规划 K5 原以为 no-op；协调者裁定钉实际）
+        body_a = r'''
+        const clip = await clipSvc();
+        const cc = clip.generateCopyContent(unitId, sid, R(0,0,1,1), { copyType: 'COPY' });
+        clip.copyContentCache().set(cc.copyId, { unitId, subUnitId: sid, range: cc.discreteRange, matrix: cc.matrixFragment, copyType: 'COPY', skipCellCopy: false });
+        const st0 = S.undoProbe();
+        let res = null;
+        try { res = await clip.pasteByCopyId(cc.copyId, PT.all, { unitId, subUnitId: sid, range: R(0,0,1,1) }); }
+        finally { clip.setShowMenu(false); clip.copyContentCache().del(cc.copyId); }
+        await sleep(150);
+        const st1 = S.undoProbe();
+        const d1 = fml(sh,0,0,2,2);
+        api.undo(); await sleep(150);
+        const d2 = fml(sh,0,0,2,2);
+        const st2 = S.undoProbe();
+        return { res, st0: st0.status, st1: st1.status, undoIds: st1.topUndo?.undoIds, d1, d2, st2: st2.status };
+        '''
+        a = page(body_a, rows=30, cols=10, cells=[["h1", "h2"], ["a1", "b1"]])
+        assert a["res"] is True
+        assert a["st0"] == {"undos": 0, "redos": 0}
+        assert a["st1"]["undos"] == 1
+        assert "sheet.mutation.set-range-values" in a["undoIds"]
+        assert a["d1"] == [['"h1"', '"h2"'], ['"a1"', '"b1"']]
+        assert a["d2"] == a["d1"]
+        assert a["st2"] == {"undos": 0, "redos": 1}
+
+        # (b) 同位置 values 粘贴：公式被缓存值替换，撤销恢复公式（协调者裁定钉实际）
+        body_b = r'''
+        const clip = await clipSvc();
+        const cc = clip.generateCopyContent(unitId, sid, R(0,0,1,1), { copyType: 'COPY' });
+        clip.copyContentCache().set(cc.copyId, { unitId, subUnitId: sid, range: cc.discreteRange, matrix: cc.matrixFragment, copyType: 'COPY', skipCellCopy: false });
+        let res = null;
+        try { res = await clip.pasteByCopyId(cc.copyId, PT.values, { unitId, subUnitId: sid, range: R(0,0,1,1) }); }
+        finally { clip.setShowMenu(false); clip.copyContentCache().del(cc.copyId); }
+        await sleep(150);
+        const st1 = S.undoProbe();
+        const d1 = fml(sh,0,0,2,2);
+        api.undo(); await sleep(150);
+        const d2 = fml(sh,0,0,2,2);
+        const st2 = S.undoProbe();
+        return { res, st1: st1.status, d1, d2, st2: st2.status };
+        '''
+        b = page(body_b, rows=30, cols=10, cells=[["h1", "=1+2"], ["a1", 5]])
+        assert b["res"] is True
+        assert b["st1"]["undos"] == 1
+        assert b["d1"] == [['"h1"', "3"], ['"a1"', "5"]]
+        assert b["d2"] == [['"h1"', "=1+2"], ['"a1"', "5"]]
+        assert b["st2"] == {"undos": 0, "redos": 1}
+
+        # (c) 正常异位置粘贴：一次撤销回到原值
+        body_c = r'''
+        const clip = await clipSvc();
+        const st0 = S.undoProbe();
+        const ok = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,1,1), 'all', { unitId, subUnitId: sid }, R(0,2,1,3));
+        await sleep(150);
+        const st1 = S.undoProbe();
+        const d1 = fml(sh,0,2,2,2);
+        api.undo(); await sleep(150);
+        const d2 = fml(sh,0,2,2,2);
+        const st2 = S.undoProbe();
+        return { ok, st0: st0.status, st1: st1.status, d1, d2, st2: st2.status };
+        '''
+        c = page(body_c, rows=30, cols=10, cells=[
+            ["h1", "h2", "old1", "old2"],
+            ["a1", "b1", None, None],
+        ])
+        assert c["ok"] is True
+        assert c["st0"] == {"undos": 0, "redos": 0}
+        assert c["st1"]["undos"] == 1
+        assert c["d1"] == [['"h1"', '"h2"'], ['"a1"', '"b1"']]
+        assert c["d2"] == [['"old1"', '"old2"'], ["∅", "∅"]]
+        assert c["st2"] == {"undos": 0, "redos": 1}
+
+    def test_s5_cross_sheet_undo(self, page):
+        body = r'''
+        const active0 = activeName();
+        const clip = await clipSvc();
+        const ok = await doPaste(clip, { unitId, subUnitId: "s2" }, R(0,0,1,1), 'all', { unitId, subUnitId: "s3" }, R(2,1,3,2));
+        await sleep(200);
+        const active1 = activeName();
+        const oldSh = wb.getSheetByName("旧表");
+        const srcSh = wb.getSheetByName("汇总");
+        const vals = fml(oldSh,2,1,2,2);
+        const srcVals = fml(srcSh,0,0,2,2);
+        const st1 = S.undoProbe();
+        api.undo(); await sleep(200);
+        const active2 = activeName();
+        const s3vals = fml(oldSh,2,1,2,2);
+        const st2 = S.undoProbe();
+        return { active0, ok, active1, vals, srcVals, st1: st1.status, active2, s3vals, st2: st2.status };
+        '''
+        out = page(body, rows=30, cols=12, cells=[["main"]], extra_sheets=[
+            {"name": "汇总", "cells": [["src1", "src2"], ["s3", "s4"]]},
+            {"name": "旧表", "cells": [["old"]]},
+        ])
+        assert out["active0"] == "明细"
+        assert out["ok"] is True
+        assert out["active1"] == "旧表"
+        assert out["vals"] == [['"src1"', '"src2"'], ['"s3"', '"s4"']]
+        assert out["srcVals"] == [['"src1"', '"src2"'], ['"s3"', '"s4"']]
+        assert out["st1"]["undos"] == 1
+        assert out["active2"] == "旧表"
+        assert out["s3vals"] == [["∅", "∅"], ["∅", "∅"]]
+        assert out["st2"] == {"undos": 0, "redos": 1}
+
+    def test_s6_refused_leaves_data(self, page):
+        body = r'''
+        const clip = await clipSvc();
+        const st0 = S.undoProbe();
+        const beforeMerges = merges(sh);
+        const okHalf = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,0), 'values', { unitId, subUnitId: sid }, R(0,5,0,5));
+        await sleep(150);
+        const afterMerges = merges(sh);
+        const row0 = fml(sh,0,0,1,10);
+        const cells = [g(sh,"F1"), g(sh,"G1"), g(sh,"H1")];
+        const st1 = S.undoProbe();
+        return { st0: st0.status, beforeMerges, okHalf, afterMerges, row0, cells, st1: st1.status, topUndo: st1.topUndo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["keep", None, None, None, None, "x1", "x2", "x3"],
+            ["a2"],
+        ], merges=("F1:H1", "A2:A3"))
+        assert out["st0"] == {"undos": 0, "redos": 0}
+        assert out["beforeMerges"] == ["0,5:0,7", "1,0:2,0"]
+        assert out["okHalf"] is False  # 半覆盖合并格：拒绝
+        assert out["afterMerges"] == ["0,5:0,7", "1,0:2,0"]
+        assert out["row0"] == [['"keep"', "∅", "∅", "∅", "∅", '"x1"', '"x2"', '"x3"', "∅", "∅"]]
+        assert [c["v"] for c in out["cells"]] == ["x1", "x2", "x3"]
+        assert out["st1"] == {"undos": 0, "redos": 0}
+        assert out["topUndo"] is None
+
+    def test_s7_filter_hidden_rows_skipped(self, page):
+        body = r'''
+        const clip = await clipSvc();
+        const fout = await mkFilter(sh, "A1:C4", 0, ["h1", "keep", "keep2"]);
+        const cc = clip.generateCopyContent(unitId, sid, R(0,0,3,2), { copyType: 'COPY' });
+        const plain = String(cc.plain || "");
+        const ccHiddenOnly = clip.generateCopyContent(unitId, sid, R(2,0,2,2), { copyType: 'COPY' });
+        const hiddenPlain = String(ccHiddenOnly.plain || "");
+        sh.hideRows(1, 1); // 手动隐藏 keep 这一行
+        await sleep(80);
+        const ccManual = clip.generateCopyContent(unitId, sid, R(0,0,3,2), { copyType: 'COPY' });
+        const manualPlain = String(ccManual.plain || "");
+        const ccRowHidden = clip.generateCopyContent(unitId, sid, R(1,0,1,2), { copyType: 'COPY' });
+        return {
+          fout,
+          range: cc.discreteRange,
+          plain,
+          hiddenRange: ccHiddenOnly.discreteRange,
+          hiddenPlain,
+          manualRange: ccManual.discreteRange,
+          manualPlain,
+          rowHiddenPlain: String(ccRowHidden.plain || ""),
+        };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3"],
+            ["keep", "k1", "x1"],
+            ["hide", "h2", "x2"],
+            ["keep2", "k2", "x3"],
+        ])
+        assert out["fout"] == [2]
+        assert out["range"] == {"rows": [0, 1, 3], "cols": [0, 1, 2]}
+        assert out["plain"] == "h1\th2\th3\nkeep\tk1\tx1\nkeep2\tk2\tx3"
+        assert out["hiddenRange"] == {"rows": [], "cols": [0, 1, 2]}
+        assert out["hiddenPlain"] == ""
+        # 手动隐藏的行仍会被复制（只有筛选隐藏的行被跳过）
+        assert out["manualRange"] == {"rows": [0, 1, 3], "cols": [0, 1, 2]}
+        assert out["manualPlain"] == "h1\th2\th3\nkeep\tk1\tx1\nkeep2\tk2\tx3"
+        assert out["rowHiddenPlain"] == "keep\tk1\tx1"
+
+    def test_s8_side_effects_cleaned(self, page):
+        body = CLIP_STUB + r'''
+        const clip = await clipSvc();
+        const menu0 = !!clip.getPasteMenuVisible();
+        const cc2 = clip.generateCopyContent(unitId, sid, R(0,0,1,1), { copyType: 'COPY' });
+        clip.copyContentCache().set(cc2.copyId, { unitId, subUnitId: sid, range: cc2.discreteRange, matrix: cc2.matrixFragment, copyType: 'COPY', skipCellCopy: false });
+        const lastId = clip.copyContentCache().getLastCopyId();
+        const cachedBefore = !!clip.copyContentCache().get(cc2.copyId);
+        const okPaste2 = await clip.pasteByCopyId(cc2.copyId, PT.all, { unitId, subUnitId: sid, range: R(0,4,1,5) });
+        await sleep(150);
+        const selAfterPaste = a1(sh);
+        const menu1 = !!clip.getPasteMenuVisible();
+        const cachedAfterPaste = !!clip.copyContentCache().get(cc2.copyId);
+        clip.setShowMenu(false);
+        const menu2 = !!clip.getPasteMenuVisible();
+        clip.copyContentCache().del(cc2.copyId);
+        const cachedAfterDel = !!clip.copyContentCache().get(cc2.copyId);
+        return { menu0, lastId, sameId: lastId === cc2.copyId, cachedBefore, okPaste2, selAfterPaste, menu1, cachedAfterPaste, menu2, cachedAfterDel, wc: writeTextCalls };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "old1", "old2"],
+            ["a1", "b1", None, None],
+        ])
+        assert out["menu0"] is False
+        assert out["sameId"] is True
+        assert out["cachedBefore"] is True
+        assert out["okPaste2"] is True
+        assert out["selAfterPaste"] == "E1:F2"
+        assert out["menu1"] is True
+        assert out["cachedAfterPaste"] is True
+        assert out["menu2"] is False
+        assert out["cachedAfterDel"] is False
+        assert out["wc"] == 0
+
+
+# ===========================================================================
+# TestEngineFacts（21 条）— 钉死 Univer 引擎实际行为（规划 §1.2 / 附录 A.3）
+#
+# 协调者裁定（2026-12-15）：以下与规划预期不一致处一律「钉实际行为」并在注释标明，
+# 任务层设计不变；B6 报告统一列「与规划出入」：
+#   ① 同位置粘贴仍进撤销栈（含公式被缓存值替换、可撤销恢复）
+#   ② 单数字种子 SERIES 照抄（5,5,5,5），不是按步长 1
+#   ③ autofill 目标在源内清源尾、斜向/双向矩形等怪行为照实钉
+#   ④ 合并格移动出负行 → getMergeData 抛 Range is out of bounds（记录引擎事实）
+#   ⑤ withActiveSheet 必须无条件 activate（快照 mergeData 未注册到 RefRangeService）
+#   ⑥ 快照 cellData 用嵌套结构、公式保留前导 '='
+# ===========================================================================
+
+class TestEngineFacts:
+    def test_paste_target_shape(self, page):
+        # 任务层先用形状校验拦住；这里只钉引擎自己的铺排行为（目标大于源时平铺重复）
+        body = r'''
+        const clip = await clipSvc();
+        const ok1 = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,1), "all", { unitId, subUnitId: sid }, R(0,3,0,3));
+        await sleep(120);
+        const a = fml(sh,0,3,1,2);
+        const ok2 = await doPaste(clip, { unitId, subUnitId: sid }, R(2,0,3,1), "all", { unitId, subUnitId: sid }, R(4,5,4,5));
+        await sleep(120);
+        const b = fml(sh,4,5,2,2);
+        const ok3 = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,1), "all", { unitId, subUnitId: sid }, R(0,7,0,12));
+        await sleep(120);
+        const c = fml(sh,0,7,1,6);
+        return { ok1, a, ok2, b, ok3, c };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["p", "q"],
+            [],
+            ["a", "b"],
+            ["c", "d"],
+        ])
+        assert out["ok1"] is True
+        assert out["a"] == [['"p"', '"q"']]
+        assert out["ok2"] is True
+        assert out["b"] == [['"a"', '"b"'], ['"c"', '"d"']]
+        assert out["ok3"] is True
+        assert out["c"] == [['"p"', '"q"', '"p"', '"q"', '"p"', '"q"']]
+
+    def test_paste_empty_and_values(self, page):
+        body = r'''
+        const clip = await clipSvc();
+        const beforeDisp = sh.getRange(1,0,2,1).getDisplayValues();
+        const okEmpty = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,1), "all", { unitId, subUnitId: sid }, R(0,2,0,3));
+        await sleep(120);
+        const afterEmpty = {
+          cells: dump(sh,0,2,1,2)[0],
+          disp: sh.getRange(0,2,1,2).getDisplayValues()[0],
+        };
+        const okValues = await doPaste(clip, { unitId, subUnitId: sid }, R(1,0,2,0), "values", { unitId, subUnitId: sid }, R(1,5,2,5));
+        await sleep(150);
+        const elsewhere = {
+          dump: dump(sh,1,5,2,1),
+          disp: sh.getRange(1,5,2,1).getDisplayValues(),
+        };
+        const okInPlace = await doPaste(clip, { unitId, subUnitId: sid }, R(1,0,2,0), "values", { unitId, subUnitId: sid }, R(1,0,2,0));
+        await sleep(150);
+        const inplace = {
+          dump: dump(sh,1,0,2,1),
+          disp: sh.getRange(1,0,2,1).getDisplayValues(),
+        };
+        return { beforeDisp, okEmpty, afterEmpty, okValues, elsewhere, okInPlace, inplace };
+        '''
+        styles = {
+            "d": {"n": {"pattern": "yyyy-mm-dd"}},
+            "p": {"n": {"pattern": "0.0%"}},
+        }
+        out = page(body, rows=30, cols=12, styles=styles, cells=[
+            ["x", None, "old", "old"],
+            [{"v": 46023, "t": 2, "s": "d"}],
+            [{"v": 0.256, "t": 2, "s": "p"}],
+        ])
+        assert out["beforeDisp"] == [["2026-01-01"], ["25.6%"]]
+        assert out["okEmpty"] is True
+        assert out["afterEmpty"]["cells"] == [
+            {"v": "x", "f": None, "t": 1, "s": None},
+            None,
+        ]
+        assert out["afterEmpty"]["disp"] == ["x", ""]
+        assert out["okValues"] is True
+        assert out["elsewhere"]["dump"] == [
+            [{"v": 46023, "f": None, "t": 2, "s": None}],
+            [{"v": 0.256, "f": None, "t": 2, "s": None}],
+        ]
+        assert out["elsewhere"]["disp"] == [["46023"], ["0.256"]]
+        assert out["okInPlace"] is True
+        assert out["inplace"]["dump"] == [
+            [{"v": 46023, "f": None, "t": 2, "s": "d"}],
+            [{"v": 0.256, "f": None, "t": 2, "s": "p"}],
+        ]
+        assert out["inplace"]["disp"] == [["2026-01-01"], ["25.6%"]]
+
+    def test_paste_merges_and_refusal(self, page):
+        # (a) 源裁切合并格：合并只带走源命中的部分，目标生成 1x2 合并（不是整块合并搬过去）
+        body_a = r'''
+        const clip = await clipSvc();
+        const m0 = merges(sh);
+        const st0 = S.undoProbe();
+        const ok = await doPaste(clip, { unitId, subUnitId: sid }, R(1,0,1,0), "all", { unitId, subUnitId: sid }, R(1,6,1,6));
+        await sleep(150);
+        const after = { ok, merges: merges(sh), row1: fml(sh,1,5,1,3), st: S.undoProbe().status };
+        api.undo(); await sleep(150);
+        const undo = { merges: merges(sh) };
+        return { m0, st0: st0.status, after, undo };
+        '''
+        a = page(body_a, rows=20, cols=12, cells=[
+            [],
+            ["src1", None, "c", None, None, None, "keep"],
+        ], merges=("A2:B2",))
+        assert a["m0"] == ["1,0:1,1"]
+        assert a["st0"] == {"undos": 0, "redos": 0}
+        assert a["after"]["ok"] is True
+        assert a["after"]["merges"] == ["1,0:1,1", "1,6:1,7"]
+        assert a["after"]["row1"] == [["∅", '"src1"', "∅"]]
+        assert a["undo"]["merges"] == ["1,0:1,1"]
+
+        # (b) all 粘贴整块覆盖目标合并格：目标合并被拆掉，撤销恢复合并与左上值
+        body_b = r'''
+        const clip = await clipSvc();
+        const m0 = merges(sh);
+        const ok = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,1), "all", { unitId, subUnitId: sid }, R(0,6,0,7));
+        await sleep(150);
+        const after = { ok, merges: merges(sh), row0: fml(sh,0,5,1,3), cells: [g(sh,"G1"), g(sh,"H1")] };
+        api.undo(); await sleep(150);
+        const undo = { merges: merges(sh), row0: fml(sh,0,5,1,3) };
+        return { m0, after, undo };
+        '''
+        b = page(body_b, rows=20, cols=12, cells=[
+            ["s1", "s2", None, None, None, None, "tm", None],
+        ], merges=("G1:H1",))
+        assert b["m0"] == ["0,6:0,7"]
+        assert b["after"]["ok"] is True
+        assert b["after"]["merges"] == []
+        assert b["after"]["row0"] == [["∅", '"s1"', '"s2"']]
+        assert [c["v"] for c in b["after"]["cells"]] == ["s1", "s2"]
+        assert b["undo"]["merges"] == ["0,6:0,7"]
+        assert b["undo"]["row0"] == [["∅", '"tm"', "∅"]]
+
+        # (c) values 粘贴整块覆盖形状匹配的合并格：合并保留
+        body_c = r'''
+        const clip = await clipSvc();
+        const m0 = merges(sh);
+        const ok = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,1), "values", { unitId, subUnitId: sid }, R(0,6,0,7));
+        await sleep(150);
+        const after = { ok, merges: merges(sh), row0: fml(sh,0,0,1,9), g1: g(sh,"G1"), h1: g(sh,"H1") };
+        api.undo(); await sleep(150);
+        const undo = { merges: merges(sh), row0: fml(sh,0,0,1,9) };
+        return { m0, after, undo };
+        '''
+        c = page(body_c, rows=20, cols=12, cells=[
+            ["n1", "n2", None, None, None, None, "tm", None],
+            ["a2", "b2"],
+        ], merges=("G1:H1",))
+        assert c["m0"] == ["0,6:0,7"]
+        assert c["after"]["ok"] is True
+        assert c["after"]["merges"] == ["0,6:0,7"]
+        assert c["after"]["row0"] == [['"n1"', '"n2"', "∅", "∅", "∅", "∅", '"n1"', '"n2"', "∅"]]
+        assert c["after"]["g1"]["v"] == "n1"
+        assert c["after"]["h1"]["v"] == "n2"
+        assert c["undo"]["merges"] == ["0,6:0,7"]
+        assert c["undo"]["row0"] == [['"n1"', '"n2"', "∅", "∅", "∅", "∅", '"tm"', "∅", "∅"]]
+
+        # (d) formats 把源合并格搬到目标（样式也随行）
+        body_d = r'''
+        const clip = await clipSvc();
+        sh.getRange("C2").setFontWeight("bold");
+        await sleep(80);
+        const ok = await doPaste(clip, { unitId, subUnitId: sid }, R(1,2,1,3), "formats", { unitId, subUnitId: sid }, R(2,6,2,7));
+        await sleep(150);
+        return { ok, merges: merges(sh), g3Bold: bold(sh,"G3"), h3Bold: bold(sh,"H3") };
+        '''
+        d = page(body_d, rows=20, cols=12, cells=[
+            [],
+            [None, None, "n1"],
+        ], merges=("C2:D2",))
+        assert d["ok"] is True
+        assert d["merges"] == ["1,2:1,3", "2,6:2,7"]
+        assert d["g3Bold"] is True
+        assert d["h3Bold"] is False
+
+        # (e) 半覆盖合并格：拒绝，且不产生撤销记录
+        body_e = r'''
+        const clip = await clipSvc();
+        const st0 = S.undoProbe();
+        const beforeMerges = merges(sh);
+        const okHalf = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,0,0), "values", { unitId, subUnitId: sid }, R(0,5,0,5));
+        await sleep(150);
+        const st1 = S.undoProbe();
+        return { st0: st0.status, beforeMerges, okHalf, merges: merges(sh), row0: fml(sh,0,0,1,10), st1: st1.status, topUndo: st1.topUndo };
+        '''
+        e = page(body_e, rows=30, cols=12, cells=[
+            ["keep", None, None, None, None, "x1", "x2", "x3"],
+            ["a2"],
+        ], merges=("F1:H1", "A2:A3"))
+        assert e["okHalf"] is False
+        assert e["merges"] == e["beforeMerges"] == ["0,5:0,7", "1,0:2,0"]
+        assert e["row0"] == [['"keep"', "∅", "∅", "∅", "∅", '"x1"', '"x2"', '"x3"', "∅", "∅"]]
+        assert e["st1"] == {"undos": 0, "redos": 0}
+        assert e["topUndo"] is None
+
+    def test_paste_skips_filter_hidden_rows(self, page):
+        body = r'''
+        const clip = await clipSvc();
+        const fout = await mkFilter(sh, "A1:C5", 0, ["h1", "keep", "keep2"]);
+        const cc = clip.generateCopyContent(unitId, sid, R(0,0,4,2), { copyType: 'COPY' });
+        const lines = String(cc.plain || "").split("\n");
+        const autoRange = cc.discreteRange;
+        sh.hideRows(1, 1); // 手动隐藏 keep 行
+        await sleep(80);
+        const ccManual = clip.generateCopyContent(unitId, sid, R(0,0,4,2), { copyType: 'COPY' });
+        const manualLines = String(ccManual.plain || "").split("\n");
+        return { fout, autoRange, lines, manualRange: ccManual.discreteRange, manualLines };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3"],
+            ["keep", "k1", "x"],
+            ["hide", "k2", "y"],
+            ["keep2", "k4", "w"],
+            ["hide2", "k5", "z"],
+        ])
+        assert out["fout"] == [2, 4]
+        assert out["autoRange"] == {"rows": [0, 1, 3], "cols": [0, 1, 2]}
+        assert out["lines"] == ["h1\th2\th3", "keep\tk1\tx", "keep2\tk4\tw"]
+        # 手动隐藏的行仍会被复制（只有筛选隐藏的被跳过）
+        assert out["manualRange"] == {"rows": [0, 1, 3], "cols": [0, 1, 2]}
+        assert out["manualLines"] == ["h1\th2\th3", "keep\tk1\tx", "keep2\tk4\tw"]
+
+    def test_move_range_overwrites_and_adjusts_formulas(self, page):
+        body = r'''
+        const m0 = merges(sh);
+        const r1 = await moveRange(sid, sid, R(1,0,1,1), R(1,3,1,4));
+        await sleep(200);
+        const after1 = { r1, row1: fml(sh,1,0,1,5), active: activeName(), sel: a1(sh) };
+        api.undo(); await sleep(150);
+        const undo1 = { row1: fml(sh,1,0,1,5) };
+        const r2 = await moveRange(sid, sid, R(2,0,3,0), R(2,4,3,5));
+        await sleep(200);
+        const after2 = { r2, merges: merges(sh), colA: fml(sh,2,0,2,1), block: fml(sh,2,4,2,3) };
+        api.undo(); await sleep(150);
+        const undo2 = { merges: merges(sh), colA: fml(sh,2,0,2,1) };
+        const r3 = await moveRange(sid, sid, R(1,0,1,1), R(2,1,2,2));
+        await sleep(150);
+        const after3 = { r3, row1: fml(sh,1,0,1,5), merges: merges(sh) };
+        const sh2 = wb.getSheetByName("汇总");
+        sh2.activate(); await sleep(100);
+        const actBefore = activeName();
+        const r4 = await moveRange(sid, sid, R(1,1,1,1), R(1,8,1,8));
+        const actSync = activeName();
+        await sleep(200);
+        const actLate = activeName();
+        const m3 = { i2: g(sh,"I2"), b2: g(sh,"B2"), sumI2: g(sh2,"I2") };
+        api.undo(); await sleep(200);
+        const m3undo = { active: activeName(), i2: g(sh,"I2"), b2: g(sh,"B2") };
+        return { m0, after1, undo1, after2, undo2, after3, actBefore, r4, actSync, actLate, m3, m3undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3", "h4", "h5"],
+            [10, 20, "=A2+B2", "oldD", "oldE"],
+            ["mA"],
+            ["mB"],
+        ], merges=("A3:B3",), extra_sheets=[
+            {"name": "汇总", "cells": [["=明细!A2+1", "=明细!C2+1"]]},
+        ])
+        assert out["m0"] == ["2,0:2,1"]
+        assert out["after1"]["r1"] is True
+        assert out["after1"]["row1"] == [["∅", "∅", "=D2+E2", "10", "20"]]
+        assert out["after1"]["active"] == "明细"
+        assert out["after1"]["sel"] == "D2:E2"
+        assert out["undo1"]["row1"] == [["10", "20", "=A2+B2", '"oldD"', '"oldE"']]
+        # 源裁切合并格：合并跟随到目标
+        assert out["after2"]["r2"] is True
+        assert out["after2"]["merges"] == ["2,4:2,5"]
+        assert out["after2"]["colA"] == [["∅"], ["∅"]]
+        assert out["after2"]["block"] == [['"mA"', "∅", "∅"], ['"mB"', "∅", "∅"]]
+        assert out["undo2"]["merges"] == ["2,0:2,1"]
+        assert out["undo2"]["colA"] == [['"mA"'], ['"mB"']]
+        # 目标与合并格部分重叠：拒绝，状态不变
+        assert out["after3"]["r3"] is False
+        assert out["after3"]["row1"] == [["10", "20", "=A2+B2", '"oldD"', '"oldE"']]
+        assert out["after3"]["merges"] == ["2,0:2,1"]
+        # M3：非当前表 move-range 会同步激活目标表；撤销后留在该表
+        assert out["actBefore"] == "汇总"
+        assert out["r4"] is True
+        assert out["actSync"] == "明细"
+        assert out["actLate"] == "明细"
+        assert out["m3"]["i2"]["v"] == 20  # 本夹具 B2=20；probe_b0e2 夹具 B2=10
+        assert out["m3"]["b2"] is None
+        assert out["m3"]["sumI2"] is None
+        assert out["m3undo"]["active"] == "明细"
+        assert out["m3undo"]["i2"] is None
+        assert out["m3undo"]["b2"]["v"] == 20
+
+    def test_move_range_cross_sheet(self, page):
+        body = r'''
+        const sumSh = wb.getSheetByName("汇总");
+        const before = {
+          active: activeName(),
+          sum: fml(sumSh,0,0,1,2),
+          det: fml(sh,1,0,1,3),
+        };
+        const r = await moveRange(sid, "s2", R(1,0,1,1), R(1,3,1,4));
+        await sleep(250);
+        const after = {
+          r, active: activeName(),
+          sum: fml(sumSh,0,0,2,5),
+          det: fml(sh,1,0,1,5),
+        };
+        api.undo(); await sleep(200);
+        const undo = {
+          active: activeName(),
+          sum: fml(sumSh,0,0,1,2),
+          det: fml(sh,1,0,1,3),
+        };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3"],
+            [10, 20, "=A2+B2"],
+            ["x"],
+        ], extra_sheets=[
+            {"name": "汇总", "cells": [["=明细!A2+1", "=明细!C2+1"]]},
+        ])
+        assert out["before"]["active"] == "明细"
+        assert out["before"]["sum"] == [["=明细!A2+1", "=明细!C2+1"]]
+        assert out["before"]["det"] == [["10", "20", "=A2+B2"]]
+        assert out["after"]["r"] is True
+        assert out["after"]["active"] == "汇总"
+        assert out["after"]["sum"] == [
+            ["=D2+1", "=明细!C2+1", "∅", "∅", "∅"],
+            ["∅", "∅", "∅", "10", "20"],
+        ]
+        assert out["after"]["det"] == [["∅", "∅", "=汇总!D2+汇总!E2", "∅", "∅"]]
+        assert out["undo"]["active"] == "明细"
+        assert out["undo"]["sum"] == [["=明细!A2+1", "=明细!C2+1"]]
+        assert out["undo"]["det"] == [["10", "20", "=A2+B2"]]
+
+    def test_move_range_hidden_rows(self, page):
+        body = r'''
+        const fout = await mkFilter(sh, "A1:C6", 0, ["h1", "a", "d", "e"]);
+        sh.setRowHeight(1, 80);
+        sh.setRowHeight(4, 50);
+        await sleep(100);
+        const heightsBefore = [1,2,3,4,5].map(i => sh.getRowHeight(i));
+        const r = await moveRange(sid, sid, R(1,0,3,2), R(5,0,7,2));
+        await sleep(200);
+        const after = {
+          r,
+          colA: fml(sh,0,0,9,1),
+          colB: fml(sh,0,1,9,1),
+          heights: [1,2,3,4,5,6,7].map(i => sh.getRowHeight(i)),
+          filtered: sh.getFilter().getFilteredOutRows(),
+          active: activeName(),
+        };
+        api.undo(); await sleep(150);
+        const undo = { colA: fml(sh,0,0,6,1), heights: [1,2,3,4,5].map(i => sh.getRowHeight(i)) };
+        return { fout, heightsBefore, after, undo };
+        '''
+        out = page(body, rows=30, cols=8, cells=[
+            ["h1", "h2", "h3"],
+            ["a", "p", "x"],
+            ["b", "q", "y"],
+            ["c", "r", "z"],
+            ["d", "s", "w"],
+            ["e", "t", "v"],
+        ])
+        assert out["fout"] == [2, 3]
+        assert out["heightsBefore"] == [80, 0, 0, 50, 24]
+        assert out["after"]["r"] is True
+        assert _col(out["after"]["colA"]) == ['"h1"', "∅", "∅", "∅", '"d"', '"a"', '"b"', '"c"', "∅"]
+        assert _col(out["after"]["colB"]) == ['"h2"', "∅", "∅", "∅", '"s"', '"p"', '"q"', '"r"', "∅"]
+        assert out["after"]["heights"] == [80, 0, 0, 50, 24, 24, 24]
+        assert out["after"]["filtered"] == [2, 3]
+        assert out["after"]["active"] == "明细"
+        assert _col(out["undo"]["colA"]) == ['"h1"', '"a"', '"b"', '"c"', '"d"', '"e"']
+        assert out["undo"]["heights"] == [80, 0, 0, 50, 24]
+
+    def test_move_rows_cols_and_overlap(self, page):
+        # (a) move-rows：rangeType=1 必填；行高跟行、列宽不动、公式调整；选中不变
+        body_a = r'''
+        sh.setRowHeight(2, 80);
+        sh.setColumnWidth(1, 150);
+        await sleep(100);
+        const sel0 = a1(sh);
+        const range = { startRow: 2, endRow: 3, startColumn: 0, endColumn: 7, rangeType: 1 };
+        const res = await api.executeCommand("sheet.command.move-rows", { unitId, subUnitId: sid, range, fromRange: range, toRange: { startRow: 5, endRow: 5, startColumn: 0, endColumn: 7, rangeType: 1 } });
+        await sleep(200);
+        const after = {
+          res, sel0, sel1: a1(sh), active: activeName(),
+          colA: fml(sh,0,0,7,1), b1: gm(sh,"B1"), c1: gm(sh,"C1"), d1: gm(sh,"D1"),
+          h2: sh.getRowHeight(2), h3: sh.getRowHeight(3), h4: sh.getRowHeight(4), h5: sh.getRowHeight(5),
+          wB: sh.getColumnWidth(1),
+          stStatus: S.undoProbe().status, undoIds: S.undoProbe().topUndo?.undoIds,
+        };
+        api.undo(); await sleep(150);
+        const undo = {
+          colA: fml(sh,0,0,7,1), b1: gm(sh,"B1"), c1: gm(sh,"C1"), d1: gm(sh,"D1"),
+          h2: sh.getRowHeight(2), h3: sh.getRowHeight(3), h4: sh.getRowHeight(4), h5: sh.getRowHeight(5),
+          wB: sh.getColumnWidth(1),
+        };
+        const resBad = await api.executeCommand("sheet.command.move-rows", { unitId, subUnitId: sid, fromRange: { startRow: 2, endRow: 3, startColumn: 0, endColumn: 7 }, toRange: { startRow: 5, endRow: 5, startColumn: 0, endColumn: 7 } });
+        const resBad2 = await api.executeCommand("sheet.command.move-rows", { unitId, subUnitId: sid, range: { startRow: 2, endRow: 3, startColumn: 0, endColumn: 7 }, fromRange: { startRow: 2, endRow: 3, startColumn: 0, endColumn: 7 }, toRange: { startRow: 5, endRow: 5, startColumn: 0, endColumn: 7 } });
+        await sleep(100);
+        return { after, undo, resBad, resBad2, colA_afterBad: fml(sh,0,0,7,1) };
+        '''
+        a = page(body_a, rows=30, cols=8, cells=[
+            ["r1", "=A3*10", "=A5*10", "=A1*10", "e1"],
+            ["r2", "b2"],
+            ["r3", "b3"],
+            ["r4", "b4"],
+            ["r5", "b5"],
+            ["r6", "b6"],
+        ])
+        assert a["after"]["res"] is True
+        assert a["after"]["sel0"] == "A1"
+        assert a["after"]["sel1"] == "A1"
+        assert a["after"]["active"] == "明细"
+        assert _col(a["after"]["colA"]) == ['"r1"', '"r2"', '"r5"', '"r3"', '"r4"', '"r6"', "∅"]
+        assert a["after"]["b1"] == "=A4*10"
+        assert a["after"]["c1"] == "=A3*10"
+        assert a["after"]["d1"] == "=A1*10"
+        assert [a["after"]["h2"], a["after"]["h3"], a["after"]["h4"], a["after"]["h5"]] == [24, 80, 24, 24]
+        assert a["after"]["wB"] == 150
+        assert "sheet.mutation.move-rows" in a["after"]["undoIds"]
+        assert _col(a["undo"]["colA"]) == ['"r1"', '"r2"', '"r3"', '"r4"', '"r5"', '"r6"', "∅"]
+        assert a["undo"]["b1"] == "=A3*10"
+        assert a["undo"]["c1"] == "=A5*10"
+        assert a["undo"]["d1"] == "=A1*10"
+        assert [a["undo"]["h2"], a["undo"]["h3"], a["undo"]["h4"], a["undo"]["h5"]] == [80, 24, 24, 24]
+        assert a["undo"]["wB"] == 150
+        assert a["resBad"] is False
+        assert a["resBad2"] is False
+        assert _col(a["colA_afterBad"]) == ['"r1"', '"r2"', '"r3"', '"r4"', '"r5"', '"r6"', "∅"]
+
+        # (b) move-cols：rangeType=2 必填；列宽跟列、公式文本不变（钉实际）、选中不变
+        body_b = r'''
+        sh.setColumnWidth(2, 200);
+        await sleep(100);
+        const rc = { startRow: 0, endRow: 1, startColumn: 2, endColumn: 3, rangeType: 2 };
+        const res = await api.executeCommand("sheet.command.move-cols", { unitId, subUnitId: sid, range: rc, fromRange: rc, toRange: { startRow: 0, endRow: 1, startColumn: 0, endColumn: 0, rangeType: 2 } });
+        await sleep(200);
+        const after = {
+          res, row1: fml(sh,0,0,1,5), row2: fml(sh,1,0,1,5),
+          widths: [0,1,2,3,4].map(i => sh.getColumnWidth(i)),
+          active: activeName(), sel: a1(sh),
+        };
+        api.undo(); await sleep(150);
+        const undo = {
+          row1: fml(sh,0,0,1,5), row2: fml(sh,1,0,1,5),
+          widths: [0,1,2,3,4].map(i => sh.getColumnWidth(i)),
+        };
+        const resBad = await api.executeCommand("sheet.command.move-cols", { unitId, subUnitId: sid, fromRange: { startRow: 0, endRow: 1, startColumn: 2, endColumn: 3 }, toRange: { startRow: 0, endRow: 1, startColumn: 0, endColumn: 0 } });
+        return { after, undo, resBad };
+        '''
+        b = page(body_b, rows=30, cols=8, cells=[
+            ["a", "b", "c", "d", "e"],
+            ["=C1", "=B1", "=A1", "=D1", "=E1"],
+        ])
+        assert b["after"]["res"] is True
+        assert b["after"]["row1"] == [['"c"', '"d"', '"a"', '"b"', '"e"']]
+        assert b["after"]["row2"] == [["=C1", "=B1", "=A1", "=D1", "=E1"]]
+        assert b["after"]["widths"] == [200, 88, 88, 88, 88]
+        assert b["after"]["active"] == "明细"
+        assert b["after"]["sel"] == "A1"
+        assert b["undo"]["row1"] == [['"a"', '"b"', '"c"', '"d"', '"e"']]
+        assert b["undo"]["widths"] == [88, 88, 200, 88, 88]
+        assert b["resBad"] is False
+
+        # (c) move-range 重叠与单格：源移到自身下方重叠区；单格覆盖目标并保留撤销位置
+        body_c1 = r'''
+        const r1 = await moveRange(sid, sid, R(1,2,2,3), R(2,2,3,3));
+        await sleep(200);
+        const after1 = { r1, sel: a1(sh), block: fml(sh,1,2,3,2), row2: fml(sh,1,0,1,5) };
+        api.undo(); await sleep(150);
+        const undo1 = { block: fml(sh,1,2,3,2), row2: fml(sh,1,0,1,5) };
+        const r2 = await moveRange(sid, sid, R(1,0,1,1), R(1,3,1,4));
+        await sleep(200);
+        const after2 = { r2, row2: fml(sh,1,0,1,5), sel: a1(sh) };
+        return { after1, undo1, after2 };
+        '''
+        c1 = page(body_c1, rows=20, cols=8, cells=[
+            ["h1", "h2", "h3", "h4", "h5"],
+            ["a2", "b2", "c2", "d2", "e2"],
+            ["a3", "b3", "c3", "d3", "e3"],
+            ["a4", "b4", "c4", "d4", "e4"],
+        ])
+        assert c1["after1"]["r1"] is True
+        assert c1["after1"]["sel"] == "C3:D4"
+        assert c1["after1"]["block"] == [["∅", "∅"], ['"c2"', '"d2"'], ['"c3"', '"d3"']]
+        assert c1["after1"]["row2"] == [['"a2"', '"b2"', "∅", "∅", '"e2"']]
+        assert c1["undo1"]["block"] == [['"c2"', '"d2"'], ['"c3"', '"d3"'], ['"c4"', '"d4"']]
+        assert c1["undo1"]["row2"] == [['"a2"', '"b2"', '"c2"', '"d2"', '"e2"']]
+        assert c1["after2"]["r2"] is True
+        assert c1["after2"]["row2"] == [["∅", "∅", '"c2"', '"a2"', '"b2"']]
+        assert c1["after2"]["sel"] == "D2:E2"
+
+        body_c2 = r'''
+        sh.getRange("C2").setValues([[77]]);
+        sh.getRange("C3").setValues([[88]]);
+        await sleep(100);
+        const r2 = await moveRange(sid, sid, R(1,2,1,2), R(2,2,2,2));
+        await sleep(150);
+        const single = { r2, c2: g(sh,"C2"), c3: g(sh,"C3"), sel: a1(sh) };
+        api.undo(); await sleep(150);
+        const singleUndo = { c2: g(sh,"C2"), c3: g(sh,"C3"), sel: a1(sh) };
+        const r3 = await moveRange(sid, sid, R(1,2,1,2), R(2,3,2,3));
+        await sleep(150);
+        const single2 = { r3, c2: g(sh,"C2"), d3: g(sh,"D3"), sel: a1(sh) };
+        return { single, singleUndo, single2 };
+        '''
+        c2 = page(body_c2, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3", "h4", "h5", "h6"],
+            ["a2", 10, 20, "oldD", "oldE"],
+        ])
+        assert c2["single"]["r2"] is True
+        assert c2["single"]["c2"] is None
+        assert c2["single"]["c3"]["v"] == 77
+        assert c2["single"]["sel"] == "C3"
+        assert c2["singleUndo"]["c2"]["v"] == 77
+        assert c2["singleUndo"]["c3"]["v"] == 88
+        assert c2["singleUndo"]["sel"] == "C2"
+        assert c2["single2"]["r3"] is True
+        assert c2["single2"]["c2"] is None
+        assert c2["single2"]["d3"]["v"] == 77
+        assert c2["single2"]["sel"] == "D3"
+
+    def test_shift_only_active_sheet(self, page):
+        body = r'''
+        const sh2 = wb.getSheetByName("汇总");
+        const active0 = activeName();
+        const rWrong = await api.executeCommand("sheet.command.insert-range-move-down", { unitId, subUnitId: "s2", range: R(1,1,1,1) });
+        await sleep(150);
+        const afterWrong = { rWrong, active: activeName(), mainB: fml(sh,0,1,6,1), sumB: fml(sh2,0,1,5,1) };
+        api.undo(); await sleep(150);
+        const afterUndoWrong = { mainB: fml(sh,0,1,5,1), sumB: fml(sh2,0,1,5,1) };
+        sh2.activate();
+        const rAct = await api.executeCommand("sheet.command.delete-range-move-up", { unitId, subUnitId: sid, range: R(3,1,3,1) });
+        sh.activate();
+        const actNow = activeName();
+        await sleep(150);
+        const afterAct = { rAct, activeNow: actNow, activeLater: activeName(), sumB: fml(sh2,0,1,5,1), mainB: fml(sh,0,1,6,1) };
+        api.undo(); await sleep(150);
+        const undoAct = { active: activeName(), sumB: fml(sh2,0,1,5,1), mainB: fml(sh,0,1,5,1) };
+        const rRight = await api.executeCommand("sheet.command.insert-range-move-right", { unitId, subUnitId: "s2", range: R(1,0,1,0) });
+        await sleep(150);
+        const afterRight = { rRight, active: activeName(), mainRow: fml(sh,1,0,1,4), sum: fml(sh2,0,0,4,2) };
+        api.undo(); await sleep(150);
+        const undoRight = { mainRow: fml(sh,1,0,1,4), sum: fml(sh2,0,0,4,2) };
+        const rLeft = await api.executeCommand("sheet.command.delete-range-move-left", { unitId, subUnitId: "s2", range: R(1,0,1,0) });
+        await sleep(150);
+        const afterLeft = { rLeft, active: activeName(), mainRow: fml(sh,1,0,1,4), sum: fml(sh2,0,0,4,2) };
+        api.undo(); await sleep(150);
+        return { active0, afterWrong, afterUndoWrong, afterAct, undoAct, afterRight, undoRight, afterLeft, undoRightBack: { mainRow: fml(sh,1,0,1,4) } };
+        '''
+        out = page(body, rows=20, cols=6, cells=[
+            ["h1", "h2"],
+            ["a1", "b1"],
+            ["a2", "b2"],
+            ["a3", "b3"],
+            ["a4", "b4"],
+        ], extra_sheets=[
+            {"name": "汇总", "cells": [["s1", "s2"], [None, None], [None, None], ["x1", "x4"]]},
+        ])
+        assert out["active0"] == "明细"
+        # subUnitId 参数被忽略：永远只作用于当前活动表
+        assert out["afterWrong"]["rWrong"] is True
+        assert out["afterWrong"]["active"] == "明细"
+        assert _col(out["afterWrong"]["mainB"]) == ['"h2"', "∅", '"b1"', '"b2"', '"b3"', '"b4"']
+        assert _col(out["afterWrong"]["sumB"]) == ['"s2"', "∅", "∅", '"x4"', "∅"]
+        assert _col(out["afterUndoWrong"]["mainB"]) == ['"h2"', '"b1"', '"b2"', '"b3"', '"b4"']
+        assert _col(out["afterUndoWrong"]["sumB"]) == ['"s2"', "∅", "∅", '"x4"', "∅"]
+        # 同步切表再切回：命令和撤销仍落在当时的活动表
+        assert out["afterAct"]["activeNow"] == "明细"
+        assert out["afterAct"]["activeLater"] == "明细"
+        assert _col(out["afterAct"]["sumB"]) == ['"s2"', "∅", "∅", "∅", "∅"]
+        assert _col(out["afterAct"]["mainB"]) == ['"h2"', '"b1"', '"b2"', '"b3"', '"b4"', "∅"]
+        assert out["undoAct"]["active"] == "明细"
+        assert _col(out["undoAct"]["sumB"]) == ['"s2"', "∅", "∅", '"x4"', "∅"]
+        assert _col(out["undoAct"]["mainB"]) == ['"h2"', '"b1"', '"b2"', '"b3"', '"b4"']
+        # 左右插入/删除同样只作用于当前活动表
+        assert out["afterRight"]["rRight"] is True
+        assert out["afterRight"]["active"] == "明细"
+        assert out["afterRight"]["mainRow"] == [["∅", '"a1"', '"b1"', "∅"]]
+        assert out["afterRight"]["sum"] == [['"s1"', '"s2"'], ["∅", "∅"], ["∅", "∅"], ['"x1"', '"x4"']]
+        assert out["undoRight"]["mainRow"] == [['"a1"', '"b1"', "∅", "∅"]]
+        assert out["undoRight"]["sum"] == [['"s1"', '"s2"'], ["∅", "∅"], ["∅", "∅"], ['"x1"', '"x4"']]
+        assert out["afterLeft"]["rLeft"] is True
+        assert out["afterLeft"]["active"] == "明细"
+        assert out["afterLeft"]["mainRow"] == [['"b1"', "∅", "∅", "∅"]]
+        assert out["afterLeft"]["sum"] == [['"s1"', '"s2"'], ["∅", "∅"], ["∅", "∅"], ['"x1"', '"x4"']]
+        assert out["undoRightBack"]["mainRow"] == [['"a1"', '"b1"', "∅", "∅"]]
+
+    def test_shift_insert_grows_and_merges(self, page):
+        # (a) 插入跨表底/右边：表长大，撤销还原
+        body_a = r'''
+        const rBefore = sh.getMaxRows();
+        const cBefore = sh.getMaxColumns();
+        const r = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,2,1) });
+        await sleep(150);
+        const after = { r, rows: sh.getMaxRows(), colB: fml(sh,0,1,14,1) };
+        api.undo(); await sleep(150);
+        const undo = { rows: sh.getMaxRows(), colB: fml(sh,0,1,10,1) };
+        const rr = await api.executeCommand("sheet.command.insert-range-move-right", { range: R(1,1,2,1) });
+        await sleep(150);
+        const afterRight = { rr, rows: sh.getMaxRows(), cols: sh.getMaxColumns(), row2: fml(sh,1,0,1,7) };
+        return { rBefore, cBefore, after, undo, afterRight };
+        '''
+        cells_full = [[f"r{ri+1}c{ci+1}" for ci in range(6)] for ri in range(10)]
+        a = page(body_a, rows=12, cols=6, cells=cells_full)
+        assert a["rBefore"] == 12
+        assert a["cBefore"] == 6
+        assert a["after"]["r"] is True
+        assert a["after"]["rows"] == 14
+        assert _col(a["after"]["colB"]) == [
+            '"r1c2"', "∅", "∅", '"r2c2"', '"r3c2"', '"r4c2"', '"r5c2"',
+            '"r6c2"', '"r7c2"', '"r8c2"', '"r9c2"', '"r10c2"', "∅", "∅",
+        ]
+        assert a["undo"]["rows"] == 12
+        assert _col(a["undo"]["colB"]) == [f'"r{i}c2"' for i in range(1, 11)]
+        assert a["afterRight"]["rr"] is True
+        assert a["afterRight"]["rows"] == 12
+        assert a["afterRight"]["cols"] == 7
+        assert a["afterRight"]["row2"] == [[
+            '"r2c1"', "∅", '"r2c2"', '"r2c3"', '"r2c4"', '"r2c5"', '"r2c6"',
+        ]]
+
+        # (b) 5200 行性能：插入底部附近操作在 2s 内完成
+        body_b = r'''
+        const t0 = performance.now();
+        const r = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,0,2,0) });
+        const dt = performance.now() - t0;
+        await sleep(100);
+        return { r, dt: Math.round(dt), rows: sh.getMaxRows(), b5200: g(sh,"B5200"), b5201: g(sh,"B5201"), b5202: g(sh,"B5202") };
+        '''
+        cells_big = [[f"r{ri+1}c{ci+1}" for ci in range(4)] for ri in range(5200)]
+        b = page(body_b, rows=5200, cols=4, cells=cells_big)
+        assert b["r"] is True
+        assert b["dt"] < 2000
+        assert b["rows"] == 5202
+        assert b["b5200"]["v"] == "r5200c2"
+        assert b["b5201"] is None
+        assert b["b5202"] is None
+
+        # (c) API 合并格：包含 → 跟随下移；切到 → 被拆
+        body_c = r'''
+        sh.getRange("B3:C4").merge();
+        await sleep(150);
+        const m0 = merges(sh);
+        const r1 = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,1,2) });
+        await sleep(200);
+        const afterContained = { r1, merges: merges(sh), colB: fml(sh,0,1,7,1), cellB4: g(sh,"B4") };
+        api.undo(); await sleep(200);
+        const undoContained = { merges: merges(sh), colB: fml(sh,0,1,5,1) };
+        const r2 = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,1,1) });
+        await sleep(200);
+        const afterCut = { r2, merges: merges(sh), colB: fml(sh,0,1,7,1) };
+        return { m0, afterContained, undoContained, afterCut };
+        '''
+        c = page(body_c, rows=20, cols=8, cells=[
+            ["h1", "h2", "h3"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ])
+        assert c["m0"] == ["2,1:3,2"]
+        assert c["afterContained"]["r1"] is True
+        assert c["afterContained"]["merges"] == ["3,1:4,2"]
+        assert _col(c["afterContained"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', "∅", '"b4"', "∅"]
+        assert c["afterContained"]["cellB4"]["v"] == "b2"
+        assert c["undoContained"]["merges"] == ["2,1:3,2"]
+        assert _col(c["undoContained"]["colB"]) == ['"h2"', '"b1"', '"b2"', "∅", '"b4"']
+        assert c["afterCut"]["r2"] is True
+        assert c["afterCut"]["merges"] == []
+        assert _col(c["afterCut"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', "∅", '"b4"', "∅"]
+
+        # (d) 快照 mergeData 未注册到 RefRangeService：未 activate 过时插入不会带走合并；
+        #     activate（即使本来就在活动表）后才生效 —— 所以 withActiveSheet 必须无条件 activate()
+        body_d = r'''
+        const m0 = merges(sh);
+        const r1 = await api.executeCommand("sheet.command.insert-range-move-down", { unitId, subUnitId: sid, range: R(1,1,1,2) });
+        await sleep(150);
+        const raw = { r1, merges: merges(sh), colB: fml(sh,0,1,6,1) };
+        api.undo(); await sleep(150);
+        const rawUndoMerges = merges(sh);
+        sh.activate(); await sleep(50);
+        const r2 = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,1,2) });
+        await sleep(150);
+        const activated = { r2, merges: merges(sh), colB: fml(sh,0,1,6,1) };
+        api.undo(); await sleep(150);
+        const activatedUndo = { merges: merges(sh), colB: fml(sh,0,1,5,1) };
+        return { m0, raw, rawUndoMerges, activated, activatedUndo };
+        '''
+        d = page(body_d, rows=30, cols=8, cells=[
+            ["h1", "h2", "h3"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            [None, None, None],
+            ["a4", "b4", "c4"],
+        ], merges=("B3:C4",))
+        assert d["m0"] == ["2,1:3,2"]
+        assert d["raw"]["r1"] is True
+        assert d["raw"]["merges"] == ["2,1:3,2"]  # 未注册：合并没跟着下移
+        assert _col(d["raw"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', "∅", '"b4"']
+        assert d["rawUndoMerges"] == ["2,1:3,2"]
+        assert d["activated"]["r2"] is True
+        assert d["activated"]["merges"] == ["3,1:4,2"]
+        assert _col(d["activated"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', "∅", '"b4"']
+        assert d["activatedUndo"]["merges"] == ["2,1:3,2"]
+        assert _col(d["activatedUndo"]["colB"]) == ['"h2"', '"b1"', '"b2"', "∅", '"b4"']
+
+
+    def test_shift_delete_breaks_references_and_undo_restores(self, page):
+        # (a) 插入/删除引用调整 + 撤销恢复：写公式后立刻插/清/删，操作不吞公式
+        body_a = r'''
+        sh.getRange("E5:F6").merge();
+        await sleep(120);
+        sh.getRange("F2").setFormula("=B2*10");
+        const rIns = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,1,1) });
+        await sleep(150);
+        const afterIns = { rIns, merges: merges(sh), f2: gm(sh,"F2"), d2: gm(sh,"D2"), d3: gm(sh,"D3") };
+        sh.getRange("G2").setFormula("=B2*10");
+        const rClr = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(1,6,1,6)] });
+        await sleep(150);
+        const afterClr = { rClr, g2: g(sh,"G2") };
+        const rDel = await api.executeCommand("sheet.command.delete-range-move-up", { range: R(1,1,2,1) });
+        await sleep(200);
+        const afterDel = { rDel, colB: fml(sh,0,1,5,1), d2: gm(sh,"D2"), d3: gm(sh,"D3"), f2: gm(sh,"F2"), merges: merges(sh) };
+        api.undo(); await sleep(200);
+        const undoDel = { colB: fml(sh,0,1,6,1), d2: gm(sh,"D2"), f2: gm(sh,"F2"), merges: merges(sh) };
+        return { afterIns, afterClr, afterDel, undoDel };
+        '''
+        a = page(body_a, rows=20, cols=8, cells=[
+            ["h1", "h2", "h3", "h4"],
+            ["a1", "b1", "c1", "=B2*10"],
+            ["a2", "b2", "c2", "=B3*10"],
+            ["a3", "b3", "c3", "d3"],
+            ["a4", "b4", "c4", "d4"],
+        ])
+        assert a["afterIns"]["rIns"] is True
+        assert a["afterIns"]["merges"] == ["4,4:5,5"]
+        assert a["afterIns"]["f2"] == "=B3*10"
+        assert a["afterIns"]["d2"] == "=B3*10"
+        assert a["afterIns"]["d3"] == "=B4*10"
+        assert a["afterClr"]["rClr"] is True
+        assert a["afterClr"]["g2"] is None
+        assert a["afterDel"]["rDel"] is True
+        assert _col(a["afterDel"]["colB"]) == ['"h2"', '"b2"', '"b3"', '"b4"', "∅"]
+        assert a["afterDel"]["d2"] == "=#REF!*10"
+        assert a["afterDel"]["d3"] == "=B2*10"
+        assert a["afterDel"]["f2"] == "=#REF!*10"
+        assert a["afterDel"]["merges"] == ["4,4:5,5"]
+        assert _col(a["undoDel"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', '"b3"', '"b4"']
+        assert a["undoDel"]["d2"] == "=B3*10"
+        assert a["undoDel"]["f2"] == "=B3*10"
+        assert a["undoDel"]["merges"] == ["4,4:5,5"]
+
+        # (b) 5000 行插入性能
+        body_b = r'''
+        const t0 = performance.now();
+        const r = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(100,0,100,3) });
+        const dt = performance.now() - t0;
+        await sleep(100);
+        const p1 = { rows: sh.getMaxRows(), top: g(sh,"A1"), r101: g(sh,"A101") };
+        api.undo(); await sleep(150);
+        const rowsUndo = sh.getMaxRows();
+        const r101undo = g(sh,"A101"), r102undo = g(sh,"A102");
+        return { r, dt: Math.round(dt), p1, rowsUndo, r101undo, r102undo };
+        '''
+        cells_big = [[f"r{ri+1}c{ci+1}" for ci in range(4)] for ri in range(5000)]
+        b = page(body_b, rows=5000, cols=4, cells=cells_big)
+        assert b["r"] is True
+        assert b["dt"] < 2000
+        assert b["p1"]["rows"] == 5001
+        assert b["p1"]["top"]["v"] == "r1c1"
+        assert b["p1"]["r101"] is None
+        assert b["rowsUndo"] == 5000
+        assert b["r101undo"]["v"] == "r101c1"
+        assert b["r102undo"]["v"] == "r102c1"
+
+    def test_shift_delete_discards_the_range_itself(self, page):
+        # 撤销删除含合并格后，合并区内的非左上单元格数据是空的（引擎实际行为，钉住）
+        body = r'''
+        sh.getRange("B3:C4").merge();
+        await sleep(150);
+        const m0 = merges(sh);
+        const r3 = await api.executeCommand("sheet.command.delete-range-move-up", { range: R(1,1,2,1) });
+        await sleep(200);
+        const afterDelCut = { r3, merges: merges(sh), colB: fml(sh,0,1,5,1) };
+        api.undo(); await sleep(200);
+        const undoDelCut = { merges: merges(sh) };
+        const r4 = await api.executeCommand("sheet.command.delete-range-move-up", { range: R(1,1,2,2) });
+        await sleep(200);
+        const afterDelContained = { r4, merges: merges(sh), data: fml(sh,0,0,4,3) };
+        api.undo(); await sleep(200);
+        const undoDelContained = { merges: merges(sh), data: fml(sh,0,0,4,3) };
+        // 合并格整体被移出负行：getMergeData 抛 Range is out of bounds（记录引擎事实；
+        // 任务层对合并格一律拒绝，不会走到这里）
+        const r5 = await api.executeCommand("sheet.command.delete-range-move-up", { range: R(1,1,3,2) });
+        await sleep(200);
+        let mergeErr = null;
+        try { sh.getMergeData(); } catch (e) { mergeErr = String(e.message || e); }
+        api.undo(); await sleep(200);
+        const afterNegativeUndo = { merges: merges(sh) };
+        return { m0, afterDelCut, undoDelCut, afterDelContained, undoDelContained, r5, mergeErr, afterNegativeUndo };
+        '''
+        out = page(body, rows=20, cols=8, cells=[
+            ["h1", "h2", "h3"],
+            ["a1", "b1", "c1"],
+            ["a2", "b2", "c2"],
+            ["a3", "b3", "c3"],
+            ["a4", "b4", "c4"],
+        ])
+        assert out["m0"] == ["2,1:3,2"]
+        assert out["afterDelCut"]["r3"] is True
+        assert out["afterDelCut"]["merges"] == []
+        assert _col(out["afterDelCut"]["colB"]) == ['"h2"', "∅", '"b4"', "∅", "∅"]
+        assert out["undoDelCut"]["merges"] == ["2,1:3,2"]
+        assert out["afterDelContained"]["r4"] is True
+        # 规划预期 B1:C3，实际 B1:C2（合并大小保留 2x2 平移后裁剪？钉实际：0,1:1,2）
+        assert out["afterDelContained"]["merges"] == ["0,1:1,2"]
+        assert out["afterDelContained"]["data"] == [
+            ['"h1"', '"h2"', '"h3"'],
+            ['"a1"', "∅", "∅"],
+            ['"a2"', '"b4"', '"c4"'],
+            ['"a3"', "∅", "∅"],
+        ]
+        assert out["undoDelContained"]["merges"] == ["2,1:3,2"]
+        assert out["undoDelContained"]["data"] == [
+            ['"h1"', '"h2"', '"h3"'],
+            ['"a1"', '"b1"', '"c1"'],
+            ['"a2"', '"b2"', "∅"],
+            ['"a3"', "∅", "∅"],
+        ]
+        assert out["r5"] is True
+        assert out["mergeErr"] is not None
+        assert out["mergeErr"].startswith("Range is out of bounds")
+        assert '"startRow":-1' in out["mergeErr"]
+        assert '"endRow":0' in out["mergeErr"]
+        assert out["afterNegativeUndo"]["merges"] == ["2,1:3,2"]
+
+    def test_shift_delete_at_the_sheet_bottom_vacates_rows(self, page):
+        body = r'''
+        const r = await api.executeCommand("sheet.command.delete-range-move-up", { range: R(3,1,4,1) });
+        await sleep(150);
+        const after = {
+          r, rows: sh.getMaxRows(),
+          colA: fml(sh,0,0,5,1), colB: fml(sh,0,1,5,1), colC: fml(sh,0,2,5,1), colD: fml(sh,0,3,5,1),
+        };
+        api.undo(); await sleep(150);
+        const undo = { rows: sh.getMaxRows(), colB: fml(sh,0,1,5,1) };
+        return { after, undo };
+        '''
+        cells = [[f"r{ri+1}c{ci+1}" for ci in range(4)] for ri in range(5)]
+        out = page(body, rows=5, cols=5, cells=cells)
+        assert out["after"]["r"] is True
+        assert out["after"]["rows"] == 5
+        assert _col(out["after"]["colA"]) == [f'"r{i}c1"' for i in range(1, 6)]
+        assert _col(out["after"]["colB"]) == ['"r1c2"', '"r2c2"', '"r3c2"', "∅", "∅"]
+        assert _col(out["after"]["colC"]) == [f'"r{i}c3"' for i in range(1, 6)]
+        assert _col(out["after"]["colD"]) == [f'"r{i}c4"' for i in range(1, 6)]
+        assert out["undo"]["rows"] == 5
+        assert _col(out["undo"]["colB"]) == [f'"r{i}c2"' for i in range(1, 6)]
+
+    def test_commands_right_after_formula_write_keep_the_formulas(self, page):
+        body = r'''
+        sh.getRange("F2").setFormula("=B2*10");
+        const rIns = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,1,1) });
+        await sleep(200);
+        const afterIns = { rIns, f2: gm(sh,"F2"), d2: gm(sh,"D2"), d3: gm(sh,"D3"), colB: fml(sh,0,1,6,1) };
+        sh.getRange("G2").setFormula("=B2*10");
+        const rClr = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(1,6,1,6)] });
+        await sleep(150);
+        const afterClr = { rClr, g2: g(sh,"G2") };
+        const rDel = await api.executeCommand("sheet.command.delete-range-move-up", { range: R(1,1,2,1) });
+        await sleep(200);
+        const afterDel = { rDel, colB: fml(sh,0,1,5,1), d2: gm(sh,"D2"), d3: gm(sh,"D3"), f2: gm(sh,"F2") };
+        api.undo(); await sleep(200);
+        const undoDel = { colB: fml(sh,0,1,6,1), d2: gm(sh,"D2"), f2: gm(sh,"F2") };
+        return { afterIns, afterClr, afterDel, undoDel };
+        '''
+        out = page(body, rows=20, cols=8, cells=[
+            ["h1", "h2", "h3", "h4"],
+            ["a1", "b1", "c1", "=B2*10"],
+            ["a2", "b2", "c2", "=B3*10"],
+            ["a3", "b3", "c3", "d3"],
+            ["a4", "b4", "c4", "d4"],
+        ])
+        assert out["afterIns"]["rIns"] is True
+        assert out["afterIns"]["f2"] == "=B3*10"
+        assert out["afterIns"]["d2"] == "=B3*10"
+        assert out["afterIns"]["d3"] == "=B4*10"
+        assert _col(out["afterIns"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', '"b3"', '"b4"']
+        assert out["afterClr"]["rClr"] is True
+        assert out["afterClr"]["g2"] is None
+        assert out["afterDel"]["rDel"] is True
+        assert _col(out["afterDel"]["colB"]) == ['"h2"', '"b2"', '"b3"', '"b4"', "∅"]
+        assert out["afterDel"]["d2"] == "=#REF!*10"
+        assert out["afterDel"]["d3"] == "=B2*10"
+        assert out["afterDel"]["f2"] == "=#REF!*10"
+        assert _col(out["undoDel"]["colB"]) == ['"h2"', "∅", '"b1"', '"b2"', '"b3"', '"b4"']
+        assert out["undoDel"]["d2"] == "=B3*10"
+        assert out["undoDel"]["f2"] == "=B3*10"
+
+    def test_clear_commands_by_sheet_id(self, page):
+        # (a) 非活动表按 subUnitId 清除；-content 保留样式与合并、-format 清样式+拆触边合并、-all 全清；
+        #     -content 跳过筛选隐藏行，不清手动隐藏行（手动隐藏在 (b) 单独验证）
+        body_a = r'''
+        const old = wb.getSheetByName("旧表");
+        old.getRange("A1").setFontWeight("bold");
+        old.getRange("A2").setBackgroundColor("#ff0000");
+        await sleep(150);
+        const active0 = activeName();
+        const om0 = merges(old);
+        const rContent = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: "s2", ranges: [R(0,0,0,0)] });
+        await sleep(120);
+        const afterContent = { rContent, active: activeName(), a1: g(old,"A1"), boldA1: bold(old,"A1"), merges: merges(old), a2: g(old,"A2"), y1: g(old,"B2") };
+        const rFormat = await api.executeCommand("sheet.command.clear-selection-format", { unitId, subUnitId: "s2", ranges: [R(0,0,1,0)] });
+        await sleep(120);
+        const afterFormat = { rFormat, merges: merges(old), a1: g(old,"A1"), a2: g(old,"A2"), boldA1: bold(old,"A1"), active: activeName() };
+        const rAll = await api.executeCommand("sheet.command.clear-selection-all", { unitId, subUnitId: "s2", ranges: [R(1,0,2,2)] });
+        await sleep(120);
+        const afterAll = { rAll, merges: merges(old), a2: g(old,"A2"), b2: g(old,"B2"), a3: g(old,"A3"), active: activeName() };
+        sh.getRange("A1").setFontWeight("bold");
+        await sleep(100);
+        const cMain = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(0,6,0,6)] });
+        await sleep(120);
+        const mainContent = { cMain, g1: g(sh,"G1"), h1: g(sh,"H1"), merges: merges(sh) };
+        const fMain = await api.executeCommand("sheet.command.clear-selection-format", { unitId, subUnitId: sid, ranges: [R(0,7,0,7)] });
+        await sleep(120);
+        const mainFormat = { fMain, merges: merges(sh) };
+        const fout = await mkFilter(sh, "A1:E5", 0, ["k1", "a1", "a3", "a4"]);
+        const cHid = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(1,0,3,2)] });
+        await sleep(150);
+        const afterHid = { fout, cHid, colA: fml(sh,0,0,5,1) };
+        return { active0, om0, afterContent, afterFormat, afterAll, mainContent, mainFormat, afterHid };
+        '''
+        a = page(body_a, rows=30, cols=10, cells=[
+            ["k1", "k2", "k3", "k4", "k5", "", "m1"],
+            ["a1", "b1", "c1", "d1", "e1"],
+            ["a2", "b2", "c2", "d2", "e2"],
+            ["a3", "b3", "c3", "d3", "e3"],
+            ["a4", "b4", "c4", "d4", "e4", "v"],
+        ], merges=("G1:H1",), extra_sheets=[
+            {"name": "旧表", "cells": [["x1", "x2", "x3"], ["y1", "y2", "y3"], ["z1", "z2", "z3"]], "merges": ("A3:B3",)},
+        ])
+        assert a["active0"] == "明细"
+        assert a["om0"] == ["2,0:2,1"]
+        assert a["afterContent"]["rContent"] is True
+        assert a["afterContent"]["active"] == "明细"
+        assert a["afterContent"]["a1"]["v"] is None
+        assert a["afterContent"]["a1"]["s"] is not None  # 样式保留
+        assert a["afterContent"]["boldA1"] is True
+        assert a["afterContent"]["merges"] == ["2,0:2,1"]
+        assert a["afterContent"]["a2"]["v"] == "y1"
+        assert a["afterContent"]["y1"]["v"] == "y2"
+        assert a["afterFormat"]["rFormat"] is True
+        assert a["afterFormat"]["merges"] == ["2,0:2,1"]
+        assert a["afterFormat"]["a1"] is None
+        assert a["afterFormat"]["a2"]["v"] == "y1"
+        assert a["afterFormat"]["a2"]["s"] is None
+        assert a["afterFormat"]["boldA1"] is False
+        assert a["afterFormat"]["active"] == "明细"
+        assert a["afterAll"]["rAll"] is True
+        assert a["afterAll"]["merges"] == []
+        assert a["afterAll"]["a2"] is None
+        assert a["afterAll"]["b2"] is None
+        assert a["afterAll"]["a3"] is None
+        assert a["afterAll"]["active"] == "明细"
+        assert a["mainContent"]["cMain"] is True
+        assert a["mainContent"]["g1"] is None
+        assert a["mainContent"]["h1"] is None
+        assert a["mainContent"]["merges"] == ["0,6:0,7"]  # 值清掉、合并保留
+        assert a["mainFormat"]["fMain"] is True
+        assert a["mainFormat"]["merges"] == []  # -format 触及合并半边即拆合并
+        assert a["afterHid"]["fout"] == [2]
+        assert a["afterHid"]["cHid"] is True
+        assert _col(a["afterHid"]["colA"]) == ['"k1"', "∅", '"a2"', "∅", '"a4"']
+
+        # (b) 手动隐藏行：-content 会清它；筛选隐藏行保留
+        body_b = r'''
+        const fout = await mkFilter(sh, "A1:B5", 0, ["h1", "r2", "r4", "r5"]);
+        sh.hideRows(3, 1);
+        await sleep(120);
+        const r = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(1,0,4,1)] });
+        await sleep(150);
+        return { fout, r, colA: fml(sh,0,0,5,1), colB: fml(sh,0,1,5,1), filtered: sh.getFilter().getFilteredOutRows() };
+        '''
+        b = page(body_b, rows=20, cols=6, cells=[
+            ["h1", "k1"],
+            ["r2", "a"],
+            ["r3", "b"],
+            ["r4", "c"],
+            ["r5", "d"],
+        ])
+        assert b["fout"] == [2]
+        assert b["r"] is True
+        assert _col(b["colA"]) == ['"h1"', "∅", '"r3"', "∅", "∅"]
+        assert _col(b["colB"]) == ['"k1"', "∅", '"b"', "∅", "∅"]
+        assert b["filtered"] == [2]
+
+        # (c) 5200 行性能
+        body_c = r'''
+        const t0 = performance.now();
+        const r1 = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(0,0,5199,0)] });
+        const dtCol = performance.now() - t0;
+        await sleep(100);
+        const t1 = performance.now();
+        const r2 = await api.executeCommand("sheet.command.clear-selection-all", { unitId, subUnitId: sid, ranges: [R(0,0,1999,9)] });
+        const dtBlock = performance.now() - t1;
+        return { r1, dtCol: Math.round(dtCol), r2, dtBlock: Math.round(dtBlock), a1: g(sh,"A1"), b1: g(sh,"B1") };
+        '''
+        cells_big = [[f"c{ci+1}" for ci in range(4)] for _ in range(5200)]
+        c = page(body_c, rows=5200, cols=4, cells=cells_big)
+        assert c["r1"] is True
+        assert c["dtCol"] < 2000
+        assert c["r2"] is True
+        assert c["dtBlock"] < 2000
+        assert c["a1"] is None
+        assert c["b1"] is None
+
+        # (d) -format 保值的独立钉死
+        body_d = r'''
+        sh.getRange("A1").setFontWeight("bold");
+        await sleep(100);
+        const r = await api.executeCommand("sheet.command.clear-selection-format", { unitId, subUnitId: sid, ranges: [R(0,0,0,1)] });
+        await sleep(120);
+        return { r, a1: g(sh,"A1"), b1: g(sh,"B1"), a1bold: bold(sh,"A1") };
+        '''
+        d = page(body_d, rows=20, cols=8, cells=[["keep", "v2"]])
+        assert d["r"] is True
+        assert d["a1"] == {"v": "keep", "f": None, "t": 1, "s": None}
+        assert d["b1"] == {"v": "v2", "f": None, "t": 1, "s": None}
+        assert d["a1bold"] is False
+
+    def test_clear_by_sheet_id_makes_cross_sheet_formulas_recalculate(self, page):
+        body = r'''
+        const sumSh = wb.getSheetByName("汇总");
+        const before = { g: g(sumSh,"A1"), d: sumSh.getRange("A1").getDisplayValues() };
+        const r = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: "s1", ranges: [R(0,0,0,0)] });
+        await sleep(250);
+        const after = { r, g: g(sumSh,"A1"), d: sumSh.getRange("A1").getDisplayValues(), active: activeName() };
+        return { before, after };
+        '''
+        out = page(body, rows=30, cols=8, cells=[["7"]], extra_sheets=[
+            {"name": "汇总", "cells": [["=明细!A1*2"]]},
+        ])
+        assert out["before"]["g"]["v"] == 14
+        assert out["before"]["g"]["f"] == "=明细!A1*2"
+        assert out["before"]["d"] == [["14"]]
+        assert out["after"]["r"] is True
+        assert out["after"]["g"]["v"] == 0
+        assert out["after"]["g"]["f"] == "=明细!A1*2"
+        assert out["after"]["d"] == [["0"]]
+        assert out["after"]["active"] == "明细"
+
+    def test_autofill_apply_types(self, page):
+        # (a) applyType 默认 SERIES / COPY / ONLY_FORMAT / NO_FORMAT；跨表自动作用于指定表；单数字种子
+        body_a = r'''
+        const sh2 = wb.getSheetByName("汇总");
+        const out = {};
+        const cmd = async (sourceRange, targetRange, applyType, sub = sid) => {
+          const p = { unitId, subUnitId: sub, sourceRange, targetRange };
+          if (applyType !== undefined) p.applyType = applyType;
+          try { return await api.executeCommand("sheet.command.auto-fill", p); } catch (e) { return "ERR:" + String(e.name) + ":" + String(e.message); }
+        };
+        sh.getRange("A2").setValues([[1]]); sh.getRange("A3").setValues([[2]]);
+        sh.getRange("A2:A3").setFontWeight("bold");
+        await sleep(120);
+        out.seriesDefault = await cmd(R(1,0,2,0), R(1,0,5,0));
+        await sleep(150);
+        out.seriesVals = fml(sh,1,0,5,1);
+        out.seriesBold = [bold(sh,"A2"), bold(sh,"A5")];
+        api.undo(); await sleep(120);
+        out.copy = await cmd(R(1,0,2,0), R(1,0,5,0), "COPY");
+        await sleep(150);
+        out.copyVals = fml(sh,1,0,5,1); out.copyBold = [bold(sh,"A4"), bold(sh,"A5")];
+        api.undo(); await sleep(120);
+        out.onlyFmt = await cmd(R(1,0,2,0), R(1,0,5,0), "ONLY_FORMAT");
+        await sleep(150);
+        out.onlyFmtVals = fml(sh,1,0,5,1); out.onlyFmtBold = [bold(sh,"A2"), bold(sh,"A4"), bold(sh,"A5")];
+        api.undo(); await sleep(120);
+        out.noFmt = await cmd(R(1,0,2,0), R(1,0,5,0), "NO_FORMAT");
+        await sleep(150);
+        out.noFmtVals = fml(sh,1,0,5,1); out.noFmtBold = [bold(sh,"A2"), bold(sh,"A3"), bold(sh,"A4"), bold(sh,"A5")];
+        api.undo(); await sleep(120);
+        out.passive = await cmd(R(0,0,0,1), R(0,0,3,1), undefined, "s2");
+        await sleep(150);
+        out.passiveSum = fml(sh2,0,0,4,2);
+        out.active = activeName();
+        sh.getRange("C2").setValues([[5]]);
+        await sleep(100);
+        out.single = await cmd(R(1,2,1,2), R(1,2,4,2), undefined);
+        await sleep(150);
+        out.singleVals = fml(sh,1,2,4,1);
+        return out;
+        '''
+        a = page(body_a, rows=30, cols=12, cells=[["h1", "h2"]], extra_sheets=[
+            {"name": "汇总", "cells": [["p1", "p2"]]},
+        ])
+        assert a["seriesDefault"] is True
+        assert a["seriesVals"] == [["1"], ["2"], ["3"], ["4"], ["5"]]
+        assert a["seriesBold"] == [True, True]
+        assert a["copy"] is True
+        assert a["copyVals"] == [["1"], ["2"], ["1"], ["2"], ["1"]]
+        assert a["copyBold"] == [True, True]
+        assert a["onlyFmt"] is True
+        assert a["onlyFmtVals"] == [["1"], ["2"], ["null"], ["null"], ["null"]]
+        assert a["onlyFmtBold"] == [True, True, True]
+        assert a["noFmt"] is True
+        assert a["noFmtVals"] == [["1"], ["2"], ["3"], ["4"], ["5"]]
+        assert a["noFmtBold"] == [True, True, False, False]
+        assert a["passive"] is True
+        assert a["passiveSum"] == [['"p1"', '"p2"'], ['"p2"', '"p3"'], ['"p3"', '"p4"'], ['"p4"', '"p5"']]
+        assert a["active"] == "明细"
+        # 规划（§2.6/附录）原以为单数字种子按步长 1 递增；引擎实际 SERIES 照抄单值（5,5,5,5）
+        # ——协调者裁定钉实际；B6 核对目录文案
+        assert a["single"] is True
+        assert a["singleVals"] == [["5"], ["5"], ["5"], ["5"]]
+
+        # (b) SERIES 识别：数字等差、字母数字后缀、中文序列、日期、纯文本照抄
+        body_b = r'''
+        const cmd = async (sourceRange, targetRange, applyType) => {
+          const p = { unitId, subUnitId: sid, sourceRange, targetRange };
+          if (applyType !== undefined) p.applyType = applyType;
+          try { return await api.executeCommand("sheet.command.auto-fill", p); } catch (e) { return "ERR:" + String(e.name) + ":" + String(e.message); }
+        };
+        const out = {};
+        out.nums = await cmd(R(0,0,1,0), R(0,0,3,0));
+        out.a1 = await cmd(R(0,2,1,2), R(0,2,3,2));
+        out.week = await cmd(R(0,4,1,4), R(0,4,3,4));
+        out.item = await cmd(R(0,6,0,6), R(0,6,2,6));
+        out.date = await cmd(R(0,8,1,8), R(0,8,3,8));
+        out.text = await cmd(R(0,10,0,10), R(0,10,2,10));
+        await sleep(200);
+        return {
+          out,
+          nums: fml(sh,0,0,4,1),
+          a1: fml(sh,0,2,4,1),
+          week: fml(sh,0,4,4,1),
+          item: fml(sh,0,6,3,1),
+          date: fml(sh,0,8,4,1),
+          text: fml(sh,0,10,3,1),
+          active: activeName(),
+        };
+        '''
+        b = page(body_b, rows=30, cols=12, cells=[
+            [10, None, "A1", None, "周一", None, "第1项", None, "2026-01-01", None, "apple", None],
+            [20, None, "A2", None, "周二", None, None, None, "2026-01-02", None, None, None],
+        ])
+        assert all(b["out"][k] is True for k in ["nums", "a1", "week", "item", "date", "text"])
+        assert b["nums"] == [["10"], ["20"], ["30"], ["40"]]
+        assert b["a1"] == [['"A1"'], ['"A2"'], ['"A3"'], ['"A4"']]
+        assert b["week"] == [['"周一"'], ['"周二"'], ['"周三"'], ['"周四"']]
+        assert b["item"] == [['"第1项"'], ['"第2项"'], ['"第3项"']]
+        assert b["date"] == [['"2026-01-01"'], ['"2026-01-02"'], ['"2026-01-03"'], ['"2026-01-04"']]
+        assert b["text"] == [['"apple"'], ['"apple"'], ['"apple"']]
+        assert b["active"] == "明细"
+
+        # (c) 公式外推：向下按相对引用平移；向上越界生成 #REF!
+        body_c = r'''
+        const cmd = async (sourceRange, targetRange) => { try { return await api.executeCommand("sheet.command.auto-fill", { unitId, subUnitId: sid, sourceRange, targetRange }); } catch (e) { return "ERR:" + String(e.name) + ":" + String(e.message); } };
+        const rDn = await cmd(R(1,1,2,1), R(1,1,4,1));
+        await sleep(200);
+        const down = { rDn, cells: [g(sh,"B2"), g(sh,"B3"), g(sh,"B4"), g(sh,"B5")] };
+        sh.getRange("B3").setFormula("=A1*10");
+        await sleep(100);
+        const rUp = await cmd(R(2,1,2,1), R(1,1,2,1));
+        await sleep(200);
+        const up = { rUp, cells: [g(sh,"B2"), g(sh,"B3")] };
+        return { down, up };
+        '''
+        c = page(body_c, rows=30, cols=12, cells=[
+            ["h1", "h2"],
+            ["x", "=A2*10"],
+            ["y", "=A3*10"],
+        ])
+        assert c["down"]["rDn"] is True
+        assert [x["f"] for x in c["down"]["cells"]] == ["=A2*10", "=A3*10", "=A4*10", "=A5*10"]
+        assert c["up"]["rUp"] is True
+        assert c["up"]["cells"][0]["f"] == "=#REF!*10"
+        assert c["up"]["cells"][1]["f"] == "=A1*10"
+
+    def test_autofill_shape_and_merges(self, page):
+        # (a) 形状：同范围拒绝；目标含源/双向重叠照实钉（引擎会清源尾/写怪值）；斜向矩形抛 TypeError
+        body_a = r'''
+        const cmd = async (sourceRange, targetRange) => { try { return await api.executeCommand("sheet.command.auto-fill", { unitId, subUnitId: sid, sourceRange, targetRange }); } catch (e) { return "ERR:" + String(e.name) + ":" + String(e.message); } };
+        const out = {};
+        out.same = await cmd(R(1,0,2,0), R(1,0,2,0));
+        await sleep(100); out.afterSame = fml(sh,1,0,5,1);
+        out.inside = await cmd(R(1,0,4,0), R(2,0,3,0));
+        await sleep(100); out.afterInside = fml(sh,1,0,5,1);
+        out.both = await cmd(R(1,0,2,0), R(0,0,3,0));
+        await sleep(100); out.afterBoth = fml(sh,0,0,5,1);
+        out.diagRect = await cmd(R(1,1,2,1), R(1,1,3,2));
+        out.diagCol = await cmd(R(1,1,2,1), R(1,2,3,2));
+        out.diagColDown = await cmd(R(1,1,2,1), R(2,2,4,2));
+        await sleep(100); out.afterDiag = fml(sh,0,1,5,2);
+        out.gap = await cmd(R(1,1,2,1), R(4,1,5,1));
+        await sleep(150); out.afterGap = fml(sh,0,1,6,1);
+        return out;
+        '''
+        a = page(body_a, rows=30, cols=12, cells=[
+            ["h1", "h2", "h3"],
+            [1, "p1"],
+            [2, "p2"],
+            [3, "p3"],
+            [4, "p4"],
+            [5, "p5"],
+        ])
+        assert a["same"] is False
+        assert a["afterSame"] == [["1"], ["2"], ["3"], ["4"], ["5"]]
+        # 目标在源内：规划原以为无变化；引擎实际返回 true 且把源尾（行 4）清空 —— 钉实际
+        assert a["inside"] is True
+        assert a["afterInside"] == [["1"], ["2"], ["3"], ["∅"], ["5"]]
+        # 双向交叉：引擎写出从 0 开始的怪序列 —— 钉实际
+        assert a["both"] is True
+        assert a["afterBoth"] == [["0"], ["1"], ["2"], ["3"], ["∅"]]
+        assert a["diagRect"].startswith("ERR:TypeError:")
+        assert "reading 'date'" in a["diagRect"]
+        assert a["diagCol"] is True
+        assert a["diagColDown"] is True
+        assert a["afterDiag"] == [
+            ['"h2"', '"h3"'],
+            ['"p1"', "∅"],
+            ['"p2"', "∅"],
+            ['"p3"', '"p3"'],
+            ['"p4"', '"p4"'],
+        ]
+        assert a["gap"] is True
+        assert _col(a["afterGap"]) == ['"h2"', '"p1"', '"p2"', '"p3"', '"p4"', '"p5"']
+
+        # (b) 合并格：COPY 按块复制合并；目标区里的合并会被拆；撤销还原
+        body_b = r'''
+        const cmd = async (sourceRange, targetRange, applyType) => { try { return await api.executeCommand("sheet.command.auto-fill", { unitId, subUnitId: sid, sourceRange, targetRange, applyType }); } catch (e) { return "ERR:" + String(e.name) + ":" + String(e.message); } };
+        const m = await cmd(R(1,0,2,0), R(1,0,6,0), "COPY");
+        await sleep(200);
+        const after = { m, merges: merges(sh), colA: fml(sh,0,0,8,1) };
+        api.undo(); await sleep(150);
+        const undo = { merges: merges(sh), colA: fml(sh,0,0,8,1) };
+        const mt = await cmd(R(1,1,2,1), R(1,1,6,1), "COPY");
+        await sleep(200);
+        const targetMerge = { mt, merges: merges(sh), colB: fml(sh,0,1,8,1) };
+        return { after, undo, targetMerge };
+        '''
+        b = page(body_b, rows=30, cols=12, cells=[
+            ["h1", "h2"],
+            ["m1", "b1"],
+            [None, "b2"],
+            [],
+            [],
+            [],
+            [],
+        ], merges=("A2:A3", "B5:B6"))
+        assert b["after"]["m"] is True
+        assert sorted(b["after"]["merges"]) == ["1,0:2,0", "3,0:4,0", "4,1:5,1", "5,0:6,0"]
+        assert _col(b["after"]["colA"]) == ['"h1"', '"m1"', "∅", '"m1"', "∅", '"m1"', "∅", "∅"]
+        assert sorted(b["undo"]["merges"]) == ["1,0:2,0", "4,1:5,1"]
+        assert _col(b["undo"]["colA"]) == ['"h1"', '"m1"', "∅", "∅", "∅", "∅", "∅", "∅"]
+        assert b["targetMerge"]["mt"] is True
+        assert b["targetMerge"]["merges"] == ["1,0:2,0"]
+        assert _col(b["targetMerge"]["colB"]) == ['"h2"', '"b1"', '"b2"', '"b1"', '"b2"', '"b1"', '"b2"', "∅"]
+
+    def test_autofill_hidden_rows_and_undo(self, page):
+        # (a) 筛选隐藏行被跳过，手动隐藏行照填；撤销恢复
+        body_a = r'''
+        const fout = await mkFilter(sh, "A1:B6", 0, ["h1", "keep", "keep2", "tail"]);
+        sh.hideRows(5, 1);
+        await sleep(100);
+        const r = await api.executeCommand("sheet.command.auto-fill", { unitId, subUnitId: sid, sourceRange: R(1,1,2,1), targetRange: R(1,1,5,1), applyType: "COPY" });
+        await sleep(200);
+        const after = { r, colB: fml(sh,0,1,7,1), fout: sh.getFilter().getFilteredOutRows() };
+        api.undo(); await sleep(150);
+        return { fout, after, undo: fml(sh,0,1,7,1) };
+        '''
+        a = page(body_a, rows=30, cols=8, cells=[
+            ["h1", "h2"],
+            ["keep", "p"],
+            ["hide", "q"],
+            ["keep2", "r"],
+            ["hide2", "s"],
+            ["tail", "t"],
+        ])
+        assert a["fout"] == [2, 4]
+        assert a["after"]["r"] is True
+        assert _col(a["after"]["colB"]) == ['"h2"', '"p"', '"q"', '"p"', '"s"', '"p"', "∅"]
+        assert a["after"]["fout"] == [2, 4]
+        assert _col(a["undo"]) == ['"h2"', '"p"', '"q"', '"r"', '"s"', '"t"', "∅"]
+
+        # (b) 5000 行 SERIES 填充性能 + 撤销栈
+        body_b = r'''
+        const t0 = performance.now();
+        const r = await api.executeCommand("sheet.command.auto-fill", { unitId, subUnitId: sid, sourceRange: R(1,0,2,0), targetRange: R(1,0,4999,0), applyType: "SERIES" });
+        const dt = performance.now() - t0;
+        await sleep(100);
+        const tail = fml(sh,4997,0,3,1);
+        const p0 = S.undoProbe().status;
+        api.undo(); await sleep(200);
+        const p1 = S.undoProbe().status;
+        const a5000 = g(sh,"A5000");
+        return { r, dt: Math.round(dt), tail, p0, p1, a5000 };
+        '''
+        b = page(body_b, rows=5010, cols=8, cells=[["h"], [1], [2]])
+        assert b["r"] is True
+        assert b["dt"] < 2000
+        assert b["tail"] == [["4997"], ["4998"], ["4999"]]
+        assert b["p0"] == {"undos": 1, "redos": 0}
+        assert b["p1"] == {"undos": 0, "redos": 1}
+        assert b["a5000"] is None
+
+    def test_noop_commands_still_enter_the_undo_stack(self, page):
+        body = r'''
+        const p0 = S.undoProbe();
+        const r = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(5,5,5,5) });
+        await sleep(100);
+        const p1 = S.undoProbe();
+        api.undo(); await sleep(100);
+        const p2 = S.undoProbe();
+        return { p0: p0.status, r, p1: p1.status, p2: p2.status };
+        '''
+        out = page(body, rows=10, cols=8, cells=[["h1", "h2"]])
+        assert out["p0"] == {"undos": 0, "redos": 0}
+        assert out["r"] is True
+        assert out["p1"] == {"undos": 1, "redos": 0}
+        assert out["p2"] == {"undos": 0, "redos": 1}
+
+    def test_general_sheet_and_selection_behaviors(self, page):
+        body = r'''
+        const clip = await clipSvc();
+        const sh2 = wb.getSheetByName("汇总");
+        const out = {};
+        // G1 隐藏列
+        sh.hideColumns(1, 1);
+        await sleep(80);
+        const cc = clip.generateCopyContent(unitId, sid, R(0,0,3,2), { copyType: "COPY" });
+        const cHidCol = await api.executeCommand("sheet.command.clear-selection-content", { unitId, subUnitId: sid, ranges: [R(1,1,1,1)] });
+        await sleep(100);
+        out.g1 = { discreteRange: cc.discreteRange, plainLines: String(cc.plain || "").split("\n").length, cHidCol, b2: g(sh, "B2") };
+        api.undo(); await sleep(100);
+        // G2 非活动表上的各种操作是否改活动表
+        const act0 = activeName();
+        sh2.getRange("A1").setValues([["changed"]]);
+        const act1 = activeName();
+        sh2.getRange("A1").setBackgroundColor("#ff0000");
+        const act2 = activeName();
+        sh2.setColumnWidth(0, 150);
+        const act3 = activeName();
+        sh2.getRange("B1:C1").merge();
+        const act4 = activeName();
+        out.g2 = { act0, act1, act2, act3, act4 };
+        // G7 插入后同步切回：活动表/标签颜色/meta 稳定；撤销留在原表
+        sh.activate(); await sleep(100);
+        const a0 = activeName();
+        const tabs0 = { main: tabColor("明细"), sum: tabColor("汇总") };
+        const meta0 = S.meta(true)?.activeSheetName;
+        const rShift = await api.executeCommand("sheet.command.insert-range-move-down", { range: R(1,1,1,1) });
+        wb.getSheetByName("明细").activate();
+        const actA = activeName(), metaA = S.meta(true)?.activeSheetName;
+        const tabsA = { main: tabColor("明细"), sum: tabColor("汇总") };
+        await sleep(400);
+        const actLate = activeName(), metaLate = S.meta(true)?.activeSheetName;
+        const tabsLate = { main: tabColor("明细"), sum: tabColor("汇总") };
+        api.undo(); await sleep(200);
+        const afterUndoG7 = { active: activeName(), meta: S.meta(true)?.activeSheetName, colB: fml(sh,0,1,4,1) };
+        out.g7 = { a0, tabs0, meta0, rShift, actA, metaA, tabsA, actLate, metaLate, tabsLate, afterUndoG7 };
+        // G8 跨表粘贴：活动表切到目标表；切回原表选中格仍在；撤销后留在目标表
+        sh.activate(); await sleep(100);
+        sh.getRange("F6").activate(); await sleep(100);
+        const selBefore = a1(sh);
+        const okPaste = await doPaste(clip, { unitId, subUnitId: sid }, R(0,0,1,1), "all", { unitId, subUnitId: "s2" }, R(0,3,1,4));
+        await sleep(150);
+        const afterPaste = { okPaste, active: activeName(), sum: fml(sh2,0,3,2,2) };
+        sh.activate(); await sleep(100);
+        const selBeforeUndo = a1(sh);
+        api.undo(); await sleep(150);
+        const afterUndo = { active: activeName(), sum: fml(sh2,0,3,2,2), meta: S.meta(true)?.activeSheetName };
+        sh.activate(); await sleep(100);
+        const selAfterSwitchBack = a1(sh);
+        out.g8 = { selBefore, afterPaste, selBeforeUndo, afterUndo, selAfterSwitchBack };
+        return out;
+        '''
+        out = page(body, rows=30, cols=8, cells=[
+            ["h1", "h2", "h3"],
+            ["a", "b", "c"],
+            ["d", "e", "f"],
+            ["g", "h", "i"],
+        ], extra_sheets=[
+            {"name": "汇总", "cells": [[None]]},
+        ])
+        assert out["g1"]["discreteRange"] == {"rows": [0, 1, 2, 3], "cols": [0, 1, 2]}
+        assert out["g1"]["plainLines"] == 4
+        assert out["g1"]["cHidCol"] is True
+        assert out["g1"]["b2"] is None
+        assert out["g2"] == {"act0": "明细", "act1": "明细", "act2": "明细", "act3": "明细", "act4": "汇总"}
+        g7 = out["g7"]
+        assert g7["a0"] == "明细"
+        assert g7["tabs0"]["main"] != g7["tabs0"]["sum"]
+        assert g7["tabsA"] == g7["tabs0"]
+        assert g7["tabsLate"] == g7["tabs0"]
+        assert g7["meta0"] == "明细"
+        assert g7["rShift"] is True
+        assert g7["actA"] == "明细"
+        assert g7["metaA"] == "明细"
+        assert g7["actLate"] == "明细"
+        assert g7["metaLate"] == "明细"
+        assert g7["afterUndoG7"]["active"] == "明细"
+        assert g7["afterUndoG7"]["meta"] == "明细"
+        assert _col(g7["afterUndoG7"]["colB"]) == ['"h2"', '"b"', '"e"', '"h"']
+        g8 = out["g8"]
+        assert g8["selBefore"] == "F6"
+        assert g8["afterPaste"]["okPaste"] is True
+        assert g8["afterPaste"]["active"] == "汇总"
+        assert g8["afterPaste"]["sum"] == [['"h1"', '"h2"'], ['"a"', '"b"']]
+        assert g8["selBeforeUndo"] == "F6"
+        assert g8["afterUndo"]["active"] == "汇总"
+        assert g8["afterUndo"]["sum"] == [["∅", "∅"], ["∅", "∅"]]
+        assert g8["afterUndo"]["meta"] == "汇总"
+        assert g8["selAfterSwitchBack"] == "F6"

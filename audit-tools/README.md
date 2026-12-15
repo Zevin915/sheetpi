@@ -16,7 +16,7 @@
 | 需要 | 说明 |
 |---|---|
 | dev server | `pnpm dev`（默认 5188）。浏览器类工具都依赖 dev 构建才有的 `window.__SHEETPI__` 调试钩子 |
-| Python 依赖 | 项目的 `.venv`（需要 `websocket-client`） |
+| Python 依赖 | 项目的 `.venv`（依赖在 `audit-tools/probes/requirements.txt`：`websocket-client`、`pytest`） |
 | Node 侧 | `pnpm tsx`（项目自带） |
 | Chrome | 默认路径 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`，可用 `SHEETPI_CHROME` 改 |
 | xmllint | macOS 自带（架构校验用） |
@@ -62,6 +62,17 @@ PROBE_WS_TIMEOUT=90 .venv/bin/python3 audit-tools/probes/probe_big_table_tasks.p
 
 生成物一律写到 `audit-tools/.work/`（已在 `audit-tools/.gitignore` 里忽略）。
 
+## pytest 回归
+
+批量区域操作（clear-range / copy-range / move-region / shift-range / autofill-range）的引擎事实与任务层用例固化在 `probes/test_batch_ops.py`，对着 dev server + headless Chrome 跑：
+
+```bash
+.venv/bin/python3 -m pytest audit-tools/probes/test_batch_ops.py -q
+# dev server 不在 5188 时带 SHEETPI_URL，例如 SHEETPI_URL=http://127.0.0.1:5189/
+```
+
+先按上面的快速开始装依赖（`pip install -r audit-tools/probes/requirements.txt`）并确保 dev server 在跑。用例只用自造数据，每个用例自己装载一份快照。
+
 ## 目录
 
 ```
@@ -69,6 +80,8 @@ audit-tools/
 ├── README.md
 ├── probes/                    浏览器探针（静音 headless Chrome + CDP）
 │   ├── harness.py             通用骨架：启动（等调试端口就绪）、就绪判断、执行探针、保存结果、清理
+│   ├── requirements.txt       Python 依赖（websocket-client、pytest）
+│   ├── test_batch_ops.py      pytest 回归：批量区域操作的引擎事实与任务层用例
 │   ├── probe_round1..8.py     审计过程中按时间顺序写的 8 轮探针（编号见下表）
 │   ├── shots.py               UI 走查截图（主界面/侧栏/设置/弹窗/最小宽度/深色主题…）
 │   ├── compare_refs.py        dev 与生产构建对照（@/#// 引用补全）
