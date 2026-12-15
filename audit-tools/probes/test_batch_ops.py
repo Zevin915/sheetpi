@@ -3618,3 +3618,29 @@ class TestClearUnstyledMerge:
         assert out["r"]["clearedCells"] == 4
         assert out["merges"] == []
         assert out["grid"] == [[False, False, False], [False, False, False]]
+
+
+# ===========================================================================
+# TestEnumGuard（J1，docs/verify-20261215-batch-ops.md 建议项）—
+# 枚举校验不再放行原型链上的名字（"constructor" / "toString"）
+# ===========================================================================
+
+
+class TestEnumGuard:
+    def test_copy_what_rejects_prototype_names(self, page):
+        """报告 X2 复现：what="constructor" 修前被放行（实际什么都没贴），修后干净拒绝。"""
+        body = r'''
+        const r = await run("copy-range", { sheet: "明细", source: "A1", target: "C1", what: "constructor" });
+        return { r: r.ok ?? r.err };
+        '''
+        out = page(body, rows=10, cols=8, cells=[["h1", None, None]])
+        assert out["r"] == "what 只能是 all / values / formulas / formats / colWidths。"
+
+    def test_autofill_applytype_rejects_prototype_names(self, page):
+        """applyType="toString" 修前被放行，修后干净拒绝。"""
+        body = r'''
+        const r = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B5", applyType: "toString" });
+        return { r: r.ok ?? r.err };
+        '''
+        out = page(body, rows=10, cols=8, cells=[[None], [None, 1], [None, 2]])
+        assert out["r"] == "applyType 只能是 series / copy / formats / values。"

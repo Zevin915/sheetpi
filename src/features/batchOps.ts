@@ -471,6 +471,10 @@ const PASTE_TYPE = {
 
 export type CopyWhat = keyof typeof PASTE_TYPE;
 
+// J1（验证报告）：枚举校验不能用 `in`——原型链上的 "constructor" / "toString" 会被放行；
+// tsconfig 的 lib 还没有 Object.hasOwn，用 Set 挡
+const PASTE_WHAT_KEYS: ReadonlySet<string> = new Set(Object.keys(PASTE_TYPE));
+
 const toIrange = (r: Rect) => ({ startRow: r.r1, endRow: r.r2, startColumn: r.c1, endColumn: r.c2 });
 
 /** 复制的源列被引擎的离散范围挖掉（通常是筛选隐藏行）时内部抛这个，不包成 engineThrew。 */
@@ -604,7 +608,8 @@ async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown
   const api = env.api;
   const whatRaw = args?.what;
   const what = whatRaw === undefined || whatRaw === null ? "all" : String(whatRaw);
-  if (!(what in PASTE_TYPE)) throw new Error(tf("bo.badWhat", {}));
+  // J1（验证报告）：不能用 `in`——原型链上的 "constructor" / "toString" 会被放行
+  if (!PASTE_WHAT_KEYS.has(what)) throw new Error(tf("bo.badWhat", {}));
   const copyWhat = what as CopyWhat;
 
   const sourceSheetParam = (args?.sourceSheet !== undefined && args?.sourceSheet !== null && String(args.sourceSheet).trim() !== "")
@@ -1145,6 +1150,8 @@ const ENGINE_APPLY_TYPE = {
 
 type AutofillApply = keyof typeof ENGINE_APPLY_TYPE;
 
+const AUTOFILL_APPLY_KEYS: ReadonlySet<string> = new Set(Object.keys(ENGINE_APPLY_TYPE));
+
 function autofillOutsideRect(src: Rect, tgt: Rect, dir: "down" | "up" | "right" | "left"): Rect {
   if (dir === "down") return { r1: src.r2 + 1, c1: src.c1, r2: tgt.r2, c2: src.c2 };
   if (dir === "up") return { r1: tgt.r1, c1: src.c1, r2: src.r1 - 1, c2: src.c2 };
@@ -1156,7 +1163,8 @@ async function runAutofill(args: any, env: BatchEnv): Promise<Record<string, unk
   const api = env.api;
   const applyRaw = args?.applyType;
   const applyType = applyRaw === undefined || applyRaw === null ? "series" : String(applyRaw);
-  if (!(applyType in ENGINE_APPLY_TYPE)) throw new Error(tf("bo.badApplyType", {}));
+  // J1（验证报告）：不能用 `in`——原型链上的 "toString" 会被放行
+  if (!AUTOFILL_APPLY_KEYS.has(applyType)) throw new Error(tf("bo.badApplyType", {}));
   const apply = applyType as AutofillApply;
 
   const srcArea = resolveArea(api, args?.sheet, args?.source, "source");
