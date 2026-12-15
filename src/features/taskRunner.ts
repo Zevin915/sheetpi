@@ -81,6 +81,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "freeze": return runAgentTool("view_op", { action: "freeze", sheet: p.sheet, rows: p.rows, cols: p.cols, mode: p.mode });
       case "sort": return runAgentTool("data_op", { action: "sort", sheet: p.sheet, range: p.range, direction: p.direction, hasHeader: p.hasHeader });
       case "text2num": return runAgentTool("data_op", { action: "text2num", sheet: p.sheet, range: p.range });
+      case "num2text": return runAgentTool("data_op", { action: "num2text", sheet: p.sheet, range: p.range });
       case "format-style": return runAgentTool("format_op", { action: "style", sheet: p.sheet, range: p.range, style: p.style ?? {} });
       case "merge": return runAgentTool("format_op", { action: "merge", sheet: p.sheet, range: p.range });
       case "resize": return runAgentTool("view_op", { action: "resize", sheet: p.sheet, target: p.target, range: p.range, index: p.index, size: p.size, auto: p.auto });

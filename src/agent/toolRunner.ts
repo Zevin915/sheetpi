@@ -12,6 +12,7 @@ import {
 } from "../appHelpers";
 import { measureText, runLayoutCheck } from "../features/layoutCheck";
 import { textToNumbers } from "../text2num";
+import { numbersToTextWith } from "../numToText";
 import { sortSelection } from "../sort";
 import { shiftFormula } from "../formula";
 import { FORMULA_NAMES } from "../formulaList";
@@ -39,6 +40,7 @@ export type AgentToolCtx = {
   cmdFxRef: RefObject<{
     beautifyHeader: () => void;
     textToNumbers: typeof textToNumbers;
+    numbersToText: () => ReturnType<typeof numbersToTextWith>;
     sortSelection: typeof sortSelection;
     buildSummary: typeof buildSummary;
     doSave: (silent?: boolean) => Promise<void>;
@@ -712,6 +714,30 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         ...(scope ?? {}),
         undoable: changed > 0,
         message: changed > 0 ? tf("tr.convertedN", { n: changed }) : ti("tr.nothingToConvert"),
+      };
+    }
+    if (action === "num2text") {
+      // 「字符转文字」（QA 字符转文字 2026-12-15）：把数字格批量转成文本存储（Excel 绿三角语义）。
+      // 此前没有专门通道，模型只能 read 后用 write-range 回写字符串，字符串过引擎自动识别又被
+      // 转回数字（≥17 位有效数字的浮点长尾串例外留成文本）——「部分格转不成功、成败无规律」的
+      // 根因。专门通道直接写 FORCE_STRING，不过自动识别；公式格 / 日期格式格跳过并在回执说明。
+      // 选区解析与 text2num 相同
+      let scope: { sheet: string; range: string } | null = null;
+      if (args.sheet || args.range) {
+        const t2 = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
+        const r2 = t2.sheet.getRange(t2.bounds.r1, t2.bounds.c1, t2.bounds.r2 - t2.bounds.r1 + 1, t2.bounds.c2 - t2.bounds.c1 + 1);
+        t2.sheet.setActiveRange?.(r2);
+        scope = { sheet: t2.sheet.getSheetName?.() ?? "", range: targetA1(t2) };
+      }
+      const res = runUndoGrouped(() => cmdFxRef.current.numbersToText());
+      if (res.changed > 0) { mark(); invalidateMeta(); }
+      return {
+        converted: res.changed,
+        ...(res.skippedFormulas ? { skippedFormulas: res.skippedFormulas } : {}),
+        ...(res.skippedDates ? { skippedDates: res.skippedDates } : {}),
+        ...(scope ?? {}),
+        undoable: res.changed > 0,
+        message: res.changed > 0 ? tf("tr.numToTextDone", { n: res.changed }) : ti("tr.numToTextNothing"),
       };
     }
     if (action.startsWith("filter-")) {

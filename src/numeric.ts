@@ -45,3 +45,15 @@ export function isIdLikeNumberText(raw: unknown): boolean {
   if (digits.length >= 11) return true;
   return digits.length >= 2 && digits.startsWith("0");
 }
+
+/** 日期 / 年月 / 日期时间格式（yyyy-mm-dd、yyyy"年"m"月"、m/d/yyyy hh:mm 这类）。
+ *  这种列的原始值是一串四万多的序列号，当数值系列画出来没有意义，所以默认不自动选进数值系列，
+ *  而是当成分类（横轴是日期、纵轴是金额，是最常见的图）；手动指定它时照常取值。
+ *  （原在 charts.ts；2026-12-15 字符转文字也要用它跳过日期格——charts 拖着 Univer UI 包，
+ *  Node 里跑不起来，纯判定统一放本模块，charts 原地转出。） */
+export function isDateNumberFormat(pattern: string | undefined): boolean {
+  if (!pattern) return false;
+  // 去掉 [$-804]、[Red]、[>=100] 这类修饰 / 条件段和引号里的文字；[h]、[m]、[s] 是累计时长，要留着
+  const plain = String(pattern).split(";")[0].replace(/\[(?![hms]\])[^\]]*\]/gi, "").replace(/"[^"]*"/g, "");
+  return /[yd]/i.test(plain) || (/m/i.test(plain) && !/h/i.test(plain));
+}

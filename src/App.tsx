@@ -20,6 +20,7 @@ import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith
 import { agentContextInfoWith, applyCanvasTextToneWith, applyFormulaTextWith, applyPainterWith, beautifyHeaderWith, buildTocWith, clearColorScaleWith, colorScaleWith, describeSelectionWith, extractDateColumnWith, markDuplicatesWith, refreshFmtWith, savePagesNowWith, sheetMgrWith, shiftGroupsForMutationWith, updateUiPrefsWith, type OpsCtx } from "./features/ops";
 import { buildCmdCtx } from "./features/cmdCtx";
 import { textToNumbers } from "./text2num";
+import { numbersToTextWith } from "./numToText";
 import { sortSelection } from "./sort";
 import { scanMergeDiscards } from "./mergeDiscard";
 import type { DateExtractResult } from "./features/ops";
@@ -2066,7 +2067,7 @@ export default function App() {
     // 那个包在真实的应用窗口里跑同一批测试脚本。产品代码不得依赖它（正式包里没有；scripts/test-voice.ts 有源码断言）
     if (import.meta.env.DEV || import.meta.env.VITE_SHEETPI_TEST_HOOKS === "1") {
       (window as any).__SHEETPI__ = {
-        api, getSnapshot, textToNumbers: () => runUndoGrouped(() => textToNumbers()), saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
+        api, getSnapshot, textToNumbers: () => runUndoGrouped(() => textToNumbers()), numbersToText: () => runUndoGrouped(() => cmdFxRef.current.numbersToText()), saveBackup, getBackup, clearBackup, listRecents, forceRepaint: () => forceUniverRepaint(getAPI() as any), vp: () => viewportScrollDebug(getAPI() as any),
         setScroll: (x: number, y: number) => setViewportScroll(getAPI() as any, x, y),
         loadSnapshot: (snap: any, name: string, ref: FileRef | null) => addDoc(snap, name, ref),
         docs: () => docsRef.current.map((d) => ({ key: d.key, name: d.name, dirty: d.dirty, loaded: !!d.snapshot, evicted: !!d.evicted })),
@@ -2972,8 +2973,13 @@ export default function App() {
   const cmdCtxRef = useRef<CommandCtx | null>(null);
   const cmdDeps = { activeRange, dirtyRef, setDirty, setStatus, showToast };
   cmdCtxRef.current = buildCmdCtx(cmdDeps);
-  const cmdFxRef = useRef({ beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave, onSaveAs });
-  cmdFxRef.current = { beautifyHeader, textToNumbers, sortSelection, buildSummary, doSave, onSaveAs };
+  /** 字符转文字：把活动表的当前选区数字格批量转成文本存储（text2num 的反向；QA 字符转文字 2026-12-15） */
+  const numbersToText = () => {
+    const wb = getAPI()?.getActiveWorkbook?.();
+    return numbersToTextWith(wb?.getActiveSheet());
+  };
+  const cmdFxRef = useRef({ beautifyHeader, textToNumbers, numbersToText, sortSelection, buildSummary, doSave, onSaveAs });
+  cmdFxRef.current = { beautifyHeader, textToNumbers, numbersToText, sortSelection, buildSummary, doSave, onSaveAs };
   const cmdCtx = () => cmdCtxRef.current as CommandCtx;
 
   useEffect(() => {
@@ -3150,6 +3156,15 @@ export default function App() {
         const { changed } = runUndoGrouped(() => cmdFxRef.current.textToNumbers());
         if (changed > 0) { ctx().markDirty(); metaCtx(); }
         return { ok: changed > 0, message: changed > 0 ? trf("app.toast.convertedTexts", { n: changed }) : tr("app.toast.nothingToConvert") };
+      },
+    });
+
+    registerCommand({
+      id: "data.num2text", title: "字符转文字", category: "data", risk: "write",
+      run: () => {
+        const res = runUndoGrouped(() => cmdFxRef.current.numbersToText());
+        if (res.changed > 0) { ctx().markDirty(); metaCtx(); }
+        return { ok: res.changed > 0, message: res.changed > 0 ? trf("app.toast.convertedNums", { n: res.changed }) : tr("app.toast.nothingToConvertNums") };
       },
     });
 

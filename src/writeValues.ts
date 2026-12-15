@@ -28,13 +28,17 @@ export interface WriteConversion {
  * 逐格转换，按从上到下的顺序判定，命中即止（fixplan 2.3 的表）：
  *  1. null / undefined → null（清空）
  *  2. 空串 "" → 原样（引擎只清值不清格式，与现状一致）
- *  3. 数字、布尔 → 原样写
- *  4. `'` + 纯数字串 → 去掉引号按文本写（Excel 的文本前缀语义，QA 59；只处理这一种是因为
+ *  3. `'` + 纯数字串 → 去掉引号按文本写（Excel 的文本前缀语义，QA 59；只处理这一种是因为
  *     "'2024-01-01" 去掉引号后剩余部分会被引擎认成日期）
+ *  4. 以 = 开头的字符串 → 文本（QA 06 默认值变更；要算公式用 formula-write），记入 formulaLike
  *  5. asText: true 时的字符串 → 文本（本次调用所有字符串都按文本写）
- *  6. 以 = 开头的字符串 → 文本（QA 06 默认值变更；要算公式用 formula-write），记入 formulaLike
- *  7. 编号型字符串 → 文本，记入 kept
- *  8. 其他字符串（日期、百分比、金额……）→ 原样交给引擎，保持现有自动识别
+ *  6. 编号型字符串 → 文本，记入 kept
+ *  7. 其他字符串（日期、百分比、金额……）→ 原样交给引擎，保持现有自动识别
+ *  8. asText: true 时的有限数字 → 文本（QA 字符转文字 2026-12-15）：文档语义是「整段原始数据
+ *     按文本写入、不做任何类型识别」，数字原样放行会让 asText 的转换悄悄丢一半——模型把
+ *     read-range 读到的数字原样回传时，这些格一个都不会转。布尔不转（不是「字符」，TRUE/FALSE
+ *     转文本会让统计公式直接断）；NaN / Infinity 保持数字原样（String 化会写出非法面值）。
+ *  9. 数字、布尔 → 原样写
  */
 export function convertWriteValues(values: any[][], opts: { asText?: boolean } = {}): WriteConversion {
   const cells: any[][] = [];
@@ -46,7 +50,6 @@ export function convertWriteValues(values: any[][], opts: { asText?: boolean } =
     for (let c = 0; c < row.length; c++) {
       const v = row[c];
       if (v === null || v === undefined) { out.push(null); continue; }
-      if (typeof v === "number" || typeof v === "boolean") { out.push(v); continue; }
       if (typeof v === "string") {
         const t = v.trim();
         if (/^'\d+$/.test(t)) { out.push({ v: t.slice(1), t: FORCE_STRING }); continue; }
@@ -56,7 +59,8 @@ export function convertWriteValues(values: any[][], opts: { asText?: boolean } =
         out.push(v);
         continue;
       }
-      // 对象等其他类型：原样交给引擎（QA 06 在任务层收严为直接报错，见 toolRunner 的 write 分支）
+      if (opts.asText && typeof v === "number" && Number.isFinite(v)) { out.push({ v: String(v), t: FORCE_STRING }); continue; }
+      // 数字 / 布尔 / 其他：原样交给引擎
       out.push(v);
     }
     cells.push(out);
