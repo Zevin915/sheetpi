@@ -4,6 +4,7 @@
 // 本文件只依赖类型，不引浏览器接口，Node 测试与浏览器都能直接使用。
 
 import type { Agg } from "../summary";
+import type { Lang } from "../i18n";
 
 /** 聚合方式：复用 src/summary.ts 导出的 Agg（不改 summary.ts） */
 export type PivotAgg = Agg;
@@ -216,6 +217,37 @@ export function rangeRefFromSize(start: A1Cell, width: number, height: number): 
 // ---------- 模型校验与布局描述 ----------
 
 export const PIVOT_AGGS: readonly PivotAgg[] = ["sum", "count", "avg", "max", "min"];
+
+const DEFAULT_CAPTION_PREFIX: Record<Lang, Record<PivotAgg, string>> = {
+  "zh-CN": {
+    sum: "求和项:",
+    count: "计数项:",
+    avg: "平均值项:",
+    max: "最大值项:",
+    min: "最小值项:",
+  },
+  "en-US": {
+    sum: "Sum of ",
+    count: "Count of ",
+    avg: "Average of ",
+    max: "Max of ",
+    min: "Min of ",
+  },
+};
+
+/**
+ * 按界面语言生成默认值字段标题（规划 §3.2 / §5.2.2）。
+ * PB-3/PB-4 新建透视表时必须用它填充 PivotValueSpec.caption，
+ * 保证 dataField 始终带非空 name（WPS 在 refreshOnLoad 下会清空无名值字段标题）。
+ */
+export function defaultValueCaption(field: string, agg: PivotAgg, locale: Lang = "zh-CN"): string {
+  if (typeof field !== "string" || !field.trim()) throw new Error("值字段字段名不能为空");
+  const prefixes = DEFAULT_CAPTION_PREFIX[locale];
+  if (!prefixes) throw new Error(`不支持的值字段标题语言：${String(locale)}`);
+  const prefix = prefixes[agg];
+  if (!prefix) throw new Error(`不支持的聚合方式：${String(agg)}`);
+  return `${prefix}${field}`;
+}
 
 type PivotZone = "filters" | "rows" | "cols";
 

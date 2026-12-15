@@ -21,6 +21,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 
 import { basename, dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { defaultValueCaption } from "../src/pivot/model";
 
 // ---------- 固定种子数据（订单明细 A1:D121） ----------
 const SEED = 20261215;
@@ -28,6 +29,8 @@ const REGIONS = ["华东", "华北", "华南"];
 const PRODUCTS = ["产品A", "产品B", "产品C", "产品D"];
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 const FIELD_NAMES = ["区域", "产品", "季度", "销售额"];
+const SUM_CAPTION = defaultValueCaption(FIELD_NAMES[3], "sum");
+const COUNT_CAPTION = defaultValueCaption(FIELD_NAMES[3], "count");
 const DATA_SHEET = "订单明细";
 
 function mulberry32(seed: number): () => number {
@@ -85,7 +88,7 @@ export interface PivotXmlSpec {
   rowFields?: number[];
   colFields?: number[];
   pageFields?: number[];
-  dataFields?: { fld: number; subtotal: "sum" | "count" }[];
+  dataFields?: { name: string; fld: number; subtotal: "sum" | "count" }[];
   excelReal?: boolean;                           // F3：布局属性照 Excel 样本（2026-12-15 拍板紧凑布局）
   sharedItemCount?: number[];                    // excelReal 时各字段的共享项数（items 全列表用）
   location?: { firstHeaderRow: number; firstDataRow: number; firstDataCol: number };
@@ -149,8 +152,8 @@ export function pivotTableXml(spec: PivotXmlSpec): string {
   if (spec.dataFields?.length) {
     parts.push(`<dataFields count="${spec.dataFields.length}">${spec.dataFields.map((d) =>
       real
-        ? `<dataField fld="${d.fld}" subtotal="${d.subtotal}" baseField="0" baseItem="0"/>`
-        : `<dataField fld="${d.fld}" subtotal="${d.subtotal}"/>`,
+        ? `<dataField name="${esc(d.name)}" fld="${d.fld}" subtotal="${d.subtotal}" baseField="0" baseItem="0"/>`
+        : `<dataField name="${esc(d.name)}" fld="${d.fld}" subtotal="${d.subtotal}"/>`,
     ).join("")}</dataFields>`);
   }
   parts.push(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>`);
@@ -397,7 +400,7 @@ function singlePlans(rows: OrderRow[], opts: { rowField: "region" | "product"; p
     fields,
     rowFields: [rowIdx],
     pageFields: opts.page ? [2] : undefined,
-    dataFields: [{ fld: 3, subtotal: "sum" }],
+    dataFields: [{ name: SUM_CAPTION, fld: 3, subtotal: "sum" }],
   };
   const plan: PivotPlan = { hostSheetName: "透视表", ptXml: pivotTableXml(spec), cdXml: cacheDefinitionXml(fields, "A1:D121", DATA_SHEET), staticCells: render.cells, dim: render.dim };
   return { plan, spec, rows };
@@ -434,7 +437,7 @@ async function main() {
       name: "PivotTable1", cacheId: 1, ref: render.ref, fields: FIELD_NAMES, excelReal: true,
       sharedItemCount: [3, 4, 4, 0], // 区域 3 项、产品 4 项、季度 4 项
       location: { firstHeaderRow: 1, firstDataRow: 3, firstDataCol: 1 }, // 表头 3 行（角格行 + 季度行 + 求和/计数行）
-      rowFields: [0, 1], colFields: [2], dataFields: [{ fld: 3, subtotal: "sum" }, { fld: 3, subtotal: "count" }],
+      rowFields: [0, 1], colFields: [2], dataFields: [{ name: SUM_CAPTION, fld: 3, subtotal: "sum" }, { name: COUNT_CAPTION, fld: 3, subtotal: "count" }],
     };
     const plan: PivotPlan = { hostSheetName: "透视表", ptXml: pivotTableXml(spec), cdXml: cacheDefinitionXml(FIELD_NAMES, "A1:D121", DATA_SHEET), staticCells: render.cells, dim: render.dim };
     files.push({ file: "F3.xlsx", buf: buildFixture("F3", [plan], [{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]) });
@@ -442,7 +445,7 @@ async function main() {
   { // F4 两张透视表各用一张源表，两个缓存
     const mk = (hostName: string, cacheId: number, name: string, src: OrderRow[], srcSheet: string) => {
       const render = renderSingle(src, "region", false, false);
-      const spec: PivotXmlSpec = { name, cacheId, ref: render.ref, fields: FIELD_NAMES, rowFields: [0], dataFields: [{ fld: 3, subtotal: "sum" }] };
+      const spec: PivotXmlSpec = { name, cacheId, ref: render.ref, fields: FIELD_NAMES, rowFields: [0], dataFields: [{ name: SUM_CAPTION, fld: 3, subtotal: "sum" }] };
       return {
         plan: { hostSheetName: hostName, ptXml: pivotTableXml(spec), cdXml: cacheDefinitionXml(FIELD_NAMES, "A1:D121", srcSheet), staticCells: render.cells, dim: render.dim },
         spec,
@@ -469,7 +472,7 @@ async function main() {
       name: "PivotTable1", cacheId: 1, ref: render.ref, fields: FIELD_NAMES, excelReal: true,
       sharedItemCount: [3, 4, 4, 0],
       location: { firstHeaderRow: 1, firstDataRow: 3, firstDataCol: 1 },
-      rowFields: [0, 1], colFields: [2], dataFields: [{ fld: 3, subtotal: "sum" }, { fld: 3, subtotal: "count" }],
+      rowFields: [0, 1], colFields: [2], dataFields: [{ name: SUM_CAPTION, fld: 3, subtotal: "sum" }, { name: COUNT_CAPTION, fld: 3, subtotal: "count" }],
     };
     const plan: PivotPlan = { hostSheetName: "透视表", ptXml: pivotTableXml(spec), cdXml: cacheDefinitionXml(FIELD_NAMES, "A1:D121", DATA_SHEET), staticCells: render.cells, dim: render.dim };
     files.push({ file: "F3s.xlsx", buf: buildFixture("F3s", [plan], [{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]) });

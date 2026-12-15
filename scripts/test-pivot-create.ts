@@ -8,6 +8,7 @@ import { checkPivotPackage } from "../src/pivot/packageCheck";
 import {
   cellRef,
   columnName,
+  defaultValueCaption,
   formatRangeRef,
   parseCellRef,
   parseRangeRef,
@@ -144,11 +145,32 @@ function testModel(): void {
     "零值字段报错",
   );
   assertThrows(
+    () => validatePivotSpec(baseSpec({ values: [{ field: "金额", agg: "sum", caption: "   " }] }), sampleGrid),
+    /标题不能为空/,
+    "值字段标题为空报错",
+  );
+  assertThrows(
     () => validatePivotSpec(baseSpec({ source: { sheet: "明细", ref: "A1:D4" } }), [...sampleGrid, ["北区", "甲", "Q1", 1]]),
     /数据行|行数/,
     "源网格行数与引用不一致报错",
   );
   assert(pivotError("#DIV/0!").error === "#DIV/0!", "pivotError 构造错误值");
+}
+
+function testDefaultCaptions(): void {
+  const cases: ["sum" | "count" | "avg" | "max" | "min", string, string][] = [
+    ["sum", "求和项:销售额", "Sum of 销售额"],
+    ["count", "计数项:销售额", "Count of 销售额"],
+    ["avg", "平均值项:销售额", "Average of 销售额"],
+    ["max", "最大值项:销售额", "Max of 销售额"],
+    ["min", "最小值项:销售额", "Min of 销售额"],
+  ];
+  for (const [agg, zh, en] of cases) {
+    assert(defaultValueCaption("销售额", agg, "zh-CN") === zh, `defaultValueCaption zh-CN ${agg}`);
+    assert(defaultValueCaption("销售额", agg, "en-US") === en, `defaultValueCaption en-US ${agg}`);
+  }
+  assert(defaultValueCaption("销售额", "sum") === "求和项:销售额", "defaultValueCaption 默认 locale=zh-CN");
+  assertThrows(() => defaultValueCaption("  ", "sum", "zh-CN"), /不能为空/, "defaultValueCaption 空字段名报错");
 }
 
 // ---------- PB-1 测试辅助：最小工作簿 / 读取部件 ----------
@@ -336,6 +358,11 @@ async function attachLayout(spec: PivotSpec, label: string): Promise<{ zip: JSZi
   const zip = makeMinimalXlsx(["明细", "透视"]);
   const res = await attachPivotPackage(zip, spec, layoutGrid);
   await checkPackage(zip, label);
+  const dataFieldTags = res.parts.pivotTableXml.match(/<dataField\b[^>]*\/>/g) ?? [];
+  assert(
+    dataFieldTags.length === spec.values.length && dataFieldTags.every((tag) => /\bname="[^"]+"/.test(tag)),
+    `${label}: 每个 dataField 都有非空 name`,
+  );
   return { zip, res };
 }
 
@@ -507,7 +534,7 @@ async function testLayoutToggles(): Promise<void> {
 
 const F3_PIVOT_TABLE_XML =
   `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
-  `<pivotTableDefinition xmlns="${NS_MAIN}" name="PivotTable1" cacheId="1" dataCaption="值" showError="0" updatedVersion="8" minRefreshableVersion="3" showDrill="1" useAutoFormatting="1" pageOverThenDown="0" rowGrandTotals="1" colGrandTotals="1" mergeItem="0" createdVersion="3" indent="0" outline="1" outlineData="1"><location ref="A3:K21" firstHeaderRow="1" firstDataRow="3" firstDataCol="1"/><pivotFields count="4"><pivotField axis="axisRow" showAll="0"><items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField axis="axisCol" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="2"><field x="0"/><field x="1"/></rowFields><rowItems count="1"><i><x/></i></rowItems><colFields count="2"><field x="2"/><field x="-2"/></colFields><colItems count="1"><i/></colItems><dataFields count="2"><dataField fld="3" subtotal="sum" baseField="0" baseItem="0"/><dataField fld="3" subtotal="count" baseField="0" baseItem="0"/></dataFields><pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/></pivotTableDefinition>`;
+  `<pivotTableDefinition xmlns="${NS_MAIN}" name="PivotTable1" cacheId="1" dataCaption="值" showError="0" updatedVersion="8" minRefreshableVersion="3" showDrill="1" useAutoFormatting="1" pageOverThenDown="0" rowGrandTotals="1" colGrandTotals="1" mergeItem="0" createdVersion="3" indent="0" outline="1" outlineData="1"><location ref="A3:K21" firstHeaderRow="1" firstDataRow="3" firstDataCol="1"/><pivotFields count="4"><pivotField axis="axisRow" showAll="0"><items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField axis="axisCol" showAll="0"><items count="5"><item x="0"/><item x="1"/><item x="2"/><item x="3"/><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="2"><field x="0"/><field x="1"/></rowFields><rowItems count="1"><i><x/></i></rowItems><colFields count="2"><field x="2"/><field x="-2"/></colFields><colItems count="1"><i/></colItems><dataFields count="2"><dataField name="求和项:销售额" fld="3" subtotal="sum" baseField="0" baseItem="0"/><dataField name="计数项:销售额" fld="3" subtotal="count" baseField="0" baseItem="0"/></dataFields><pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/></pivotTableDefinition>`;
 
 function makeF3Grid(): PivotGrid {
   const regions = ["华东", "华北", "华南"];
@@ -557,13 +584,17 @@ async function testF3Snapshot(): Promise<void> {
     "F3: 销售额（非轴）走空白占位",
   );
 
-  // pivotTable XML：除 dataField 的显式 name（WPS 建议，F3 夹具未写）外与黄金参照逐字节一致
-  const normalized = res.parts.pivotTableXml.replace(/(<dataField\b[^>]*?)\s+name="[^"]*"/g, "$1");
-  assert(normalized === F3_PIVOT_TABLE_XML, "F3: pivotTable 快照对齐（去掉 dataField name 后逐字节一致）");
+  // pivotTable XML：F3 夹具与写出器都带 dataField name，逐字节一致
+  assert(res.parts.pivotTableXml === F3_PIVOT_TABLE_XML, "F3: pivotTable 快照对齐（含 dataField name，逐字节一致）");
+  const f3DataFields = res.parts.pivotTableXml.match(/<dataField\b[^>]*\/>/g) ?? [];
+  assert(
+    f3DataFields.length === 2 && f3DataFields.every((tag) => /\bname="[^"]+"/.test(tag)),
+    "F3: 每个 dataField 都有非空 name",
+  );
   assert(
     res.parts.pivotTableXml.includes(`<dataField name="求和项:销售额" fld="3" subtotal="sum" baseField="0" baseItem="0"/>`) &&
       res.parts.pivotTableXml.includes(`<dataField name="计数项:销售额" fld="3" subtotal="count" baseField="0" baseItem="0"/>`),
-    "F3: dataField 显式 name（规避 WPS 的「汇总 / 2汇总」）",
+    "F3: dataField 显式 name（规避 WPS 值字段标题空白 /「汇总 / 2汇总」）",
   );
   assert(
     !res.parts.pivotTableXml.includes(`compact=`),
@@ -1017,6 +1048,7 @@ async function testPureFunctionsAndErrors(): Promise<void> {
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
+  testDefaultCaptions();
   await testSharedItemsMatrix();
   await testLayoutCombos();
   await testLayoutToggles();
