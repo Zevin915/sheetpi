@@ -438,7 +438,24 @@ export function registerSheetPiPivotData(api: any): boolean {
     const injector = api?._injector ?? (typeof api?.__getInjector === "function" ? api.__getInjector() : null);
     const service = injector?.get?.(IFunctionService);
     if (!service || typeof service.registerExecutors !== "function") return false;
-    service.registerExecutors(new SheetPiGetpivotdata());
+    const ours = new SheetPiGetpivotdata();
+    service.registerExecutors(ours);
+    // 上游 FormulaController 在首个工作簿实例化时才构造，并整表重注册（含英文标签版
+    // GETPIVOTDATA），时序上会盖掉上面的覆盖——PB-7 实测：中文「总计」裸查询返回 #REF!，
+    // 显式字段对查询因路径与语言无关仍可用，掩盖了这一点。修法：包一层 registerExecutors，
+    // 此后任何人（含上游整表注册）再注册 GETPIVOTDATA，都立刻替换回 SheetPi 版（幂等）。
+    const serviceAny = service as any;
+    if (!serviceAny.__sheetPiPivotGuard) {
+      const orig = service.registerExecutors.bind(service);
+      const guard = (...functions: any[]) => {
+        orig(...functions);
+        if (functions.some((func) => func?.name === "GETPIVOTDATA" && !(func instanceof SheetPiGetpivotdata))) {
+          orig(ours);
+        }
+      };
+      service.registerExecutors = guard as typeof service.registerExecutors;
+      serviceAny.__sheetPiPivotGuard = true;
+    }
     // 若已有公式算过一遍，清掉该函数的 AST 缓存键，让下一次计算走新执行器
     try {
       service.deleteFormulaAstCacheKey?.("GETPIVOTDATA");
