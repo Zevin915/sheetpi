@@ -1,0 +1,726 @@
+// 透视表创建（B-b / PB-3）：会话内透视表记录 + 保存时写出（attachCreatedPivots）
+//                  + 创建 / 应用内刷新 API（PB-4 UI、PB-5 AI 调用）。
+//
+// 分层：
+//  - 纯函数部分（不依赖 DOM / Univer，Node 测试可直接 import）：
+//      会话记录表、从快照抽取源网格 / 表头校验、attachCreatedPivots、保存输出信息。
+//  - 浏览器 API（动态 import ../univer、../appHelpers，Node 不执行）：
+//      createPivotTable、refreshPivot、readPivotSourceGrid。
+//
+// 说明：PB-2 正在并行扩展 src/pivot/parse.ts；本文件不修改也不复制其解析逻辑。
+// 导入透视表的结构化解析字段需求见 docs/pivot-b-report.md（PB-3 节「给 PB-2 的接口需求」）。
+import JSZip from "jszip";
+import { getLang, tIn, type Lang } from "../i18n";
+import {
+  isPivotErrorCell,
+  parseCellRef,
+  parseRangeRef,
+  pivotError,
+  rangeRefFromSize,
+  type PivotCellValue,
+  type PivotGrid,
+  type PivotSpec,
+} from "./model";
+import type { PivotComputeResult } from "./compute";
+import {
+  pivotHeaderSignature,
+  renderPivotFromGrid,
+  type PivotHeaderCellSnapshot,
+  type PivotRenderResult,
+  type PivotRenderStyle,
+  type PivotRenderValue,
+} from "./render";
+import { attachPivotPackage } from "./xml";
+import { checkPivotPackage } from "./packageCheck";
+import type { PivotRaw } from "./preserve";
+
+/* =====================================================================
+ * 1. 会话记录（按工作簿 unit id）
+ * ===================================================================== */
+
+export interface PivotSessionDef {
+  /** 创建时的透视表描述（host.sheet 已是实际新表名） */
+  spec: PivotSpec;
+  /** 表头区指纹（相对宿主左上角，0 基）：保存时撤销联动校验用 */
+  header: PivotHeaderCellSnapshot[];
+  headerRows: number;
+  /** 上次渲染的总行数 / 总列数（刷新时清旧区域用） */
+  rows: number;
+  cols: number;
+  /** 宿主表 id（会话内改名跟随用） */
+  hostSheetId?: string;
+}
+
+const defsByUnit = new Map<string, PivotSessionDef[]>();
+
+function cloneJson<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+export function registerPivotDef(unitId: string, def: PivotSessionDef): void {
+  if (!unitId) return;
+  const list = [...(defsByUnit.get(unitId) ?? [])];
+  const copy = cloneJson(def);
+  const i = list.findIndex((d) => d?.spec?.name === copy.spec.name);
+  if (i >= 0) list[i] = copy;
+  else list.push(copy);
+  defsByUnit.set(unitId, list);
+}
+
+export function getPivotDefs(unitId: string): PivotSessionDef[] {
+  return (defsByUnit.get(unitId) ?? []).map(cloneJson);
+}
+
+/** 供 getSnapshot 注入快照的 __pivotDefs（可 JSON 序列化） */
+export function getPivotDefsForSnapshot(unitId: string): PivotSessionDef[] {
+  return getPivotDefs(unitId);
+}
+
+/**
+ * 清掉会话记录。names 给定时只清这些透视表名（保存开始时快照里带的那批），
+ * 否则清空该工作簿全部会话记录。
+ */
+export function clearPivotDefs(unitId: string, names?: string[]): void {
+  if (!unitId) return;
+  if (!names) {
+    defsByUnit.delete(unitId);
+    return;
+  }
+  const drop = new Set(names);
+  const rest = (defsByUnit.get(unitId) ?? []).filter((d) => !drop.has(d?.spec?.name ?? ""));
+  if (rest.length) defsByUnit.set(unitId, rest);
+  else defsByUnit.delete(unitId);
+}
+
+/** 测试辅助：清空整个注册表 */
+export function resetPivotDefsForTests(): void {
+  defsByUnit.clear();
+  saveOutputs.clear();
+}
+
+/* =====================================================================
+ * 2. 保存输出回执（convert.ts → App.tsx，保存成功后收尾）
+ * ===================================================================== */
+
+export interface PivotSaveOutputInfo {
+  unitId: string;
+  /** 从最终输出文件重新提取的 __pivotRaw（没有任何透视表时为 null） */
+  raw: PivotRaw | null;
+  /** 最终输出文件里检测到的透视表数量 / 宿主表 */
+  count: number;
+  sheets: string[];
+  extras?: string[];
+}
+
+const saveOutputs = new Map<string, PivotSaveOutputInfo>();
+
+export function setPivotSaveOutput(info: PivotSaveOutputInfo): void {
+  saveOutputs.set(info.unitId, info);
+}
+
+export function consumePivotSaveOutput(unitId: string): PivotSaveOutputInfo | null {
+  const v = saveOutputs.get(unitId) ?? null;
+  saveOutputs.delete(unitId);
+  return v;
+}
+
+/* =====================================================================
+ * 3. 快照侧纯函数（源网格抽取 / 表头校验 / 保存时写出）
+ * ===================================================================== */
+
+interface SnapshotSheetLike {
+  id?: string;
+  name?: string;
+  cellData?: Record<string, Record<string, any>>;
+}
+
+function snapshotSheets(snapshot: any): SnapshotSheetLike[] {
+  const arr = Array.isArray(snapshot?.sheets) ? snapshot.sheets : Object.values(snapshot?.sheets ?? {});
+  return (arr as any[]).filter((s) => s && typeof s === "object");
+}
+
+function findSnapshotSheet(snapshot: any, name: string, id?: string): SnapshotSheetLike | null {
+  const sheets = snapshotSheets(snapshot);
+  if (id) {
+    const byId = sheets.find((s) => String(s.id ?? "") === id);
+    if (byId) return byId;
+  }
+  return sheets.find((s) => String(s.name ?? "") === name) ?? null;
+}
+
+function sheetCellData(sheet: SnapshotSheetLike, r: number, c: number): any {
+  const rows = sheet.cellData as any;
+  if (!rows) return undefined;
+  const row = rows[String(r)] ?? rows[r];
+  if (!row) return undefined;
+  return row[String(c)] ?? row[c];
+}
+
+function snapshotCellValue(cell: any): PivotCellValue {
+  if (!cell || typeof cell !== "object") return null;
+  let v = cell.v;
+  if (v === null || v === undefined || v === "") return null;
+  if (cell.e === 1) return pivotError(String(v));
+  if (typeof v === "object") {
+    if (isPivotErrorCell(v)) return v;
+    if ("v" in v) v = (v as any).v;
+    else return String(v);
+  }
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;
+  return String(v);
+}
+
+/** 从快照的源表 cellData 按 spec.source.ref 抽源网格（首行表头）；源表不存在或引用非法返回 null。 */
+export function pivotGridFromSnapshot(snapshot: any, source: { sheet: string; ref: string }): PivotGrid | null {
+  if (!source || typeof source.sheet !== "string" || typeof source.ref !== "string") return null;
+  const sheet = findSnapshotSheet(snapshot, source.sheet);
+  if (!sheet) return null;
+  let range;
+  try {
+    range = parseRangeRef(source.ref);
+  } catch {
+    return null;
+  }
+  const height = range.end.row - range.start.row + 1;
+  const width = range.end.col - range.start.col + 1;
+  const grid: PivotGrid = [];
+  for (let r = 0; r < height; r++) {
+    const row: PivotCellValue[] = [];
+    for (let c = 0; c < width; c++) {
+      const cell = sheetCellData(sheet, range.start.row - 1 + r, range.start.col - 1 + c);
+      row.push(snapshotCellValue(cell));
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+
+function normalizeHeaderValue(v: unknown): PivotRenderValue {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return v;
+  if (typeof v === "object") {
+    const inner = (v as any).v;
+    if (inner !== undefined) return normalizeHeaderValue(inner);
+    return String(v);
+  }
+  return String(v);
+}
+
+function headerValuesEqual(a: PivotCellValue, b: PivotRenderValue): boolean {
+  const av = normalizeHeaderValue(a);
+  const bv = normalizeHeaderValue(b);
+  if (av === bv) return true;
+  if (typeof av === "number" && typeof bv === "number") return av === bv;
+  return false;
+}
+
+/**
+ * 撤销联动校验：宿主表还在，且左上角到表头最后一行的每个格子仍与创建/刷新时的渲染一致。
+ * 不一致（例如用户撤销了静态值写入）返回 false，调用方应静默丢弃该定义。
+ */
+export function hostMatchesPivotHeader(snapshot: any, def: PivotSessionDef): boolean {
+  const spec = def?.spec;
+  if (!spec) return false;
+  const sheet = findSnapshotSheet(snapshot, spec.host?.sheet ?? "", def.hostSheetId);
+  if (!sheet) return false;
+  let anchor;
+  try {
+    anchor = parseCellRef(spec.host.cell);
+  } catch {
+    return false;
+  }
+  const header = Array.isArray(def.header) ? def.header : [];
+  if (!header.length) return false;
+  for (const hc of header) {
+    const r = anchor.row - 1 + Number(hc.r);
+    const c = anchor.col - 1 + Number(hc.c);
+    const actual = snapshotCellValue(sheetCellData(sheet, r, c));
+    if (!headerValuesEqual(actual, hc.v)) return false;
+  }
+  return true;
+}
+
+export interface AttachCreatedPivotsOptions {
+  /** 调试/测试回调：某条定义被丢弃时的原因（静默丢弃 = 不抛错，可选观察） */
+  onDrop?: (def: PivotSessionDef, reason: string) => void;
+}
+
+/**
+ * 保存末尾：把 snapshot.__pivotDefs 里本次会话创建的透视表逐张写进工作簿 zip。
+ * 顺序：先校验（宿主表存在 + 表头一致）→ 从快照源表抽网格 → attachPivotPackage（PB-1 写出 + 六处接线）
+ *       → 整包 checkPivotPackage 自检；自检不过则丢弃全部新建透视表，返回原 buffer（保留静态值）。
+ */
+export async function attachCreatedPivots(
+  snapshot: any,
+  buffer: ArrayBuffer,
+  options: AttachCreatedPivotsOptions = {},
+): Promise<ArrayBuffer> {
+  const rawDefs = Array.isArray(snapshot?.__pivotDefs) ? (snapshot.__pivotDefs as PivotSessionDef[]) : [];
+  if (!rawDefs.length) return buffer;
+  const onDrop = options.onDrop;
+  let zip: JSZip | null = null;
+  let attached = 0;
+  for (const def of rawDefs) {
+    const spec = def?.spec;
+    if (!spec || !Array.isArray(spec.values) || !Array.isArray(spec.rows) || !Array.isArray(spec.cols)) {
+      onDrop?.(def, "invalid-def");
+      continue;
+    }
+    if (!hostMatchesPivotHeader(snapshot, def)) {
+      onDrop?.(def, "host-header-mismatch");
+      continue;
+    }
+    const hostSheet = findSnapshotSheet(snapshot, spec.host?.sheet ?? "", def.hostSheetId);
+    if (!hostSheet?.name) {
+      onDrop?.(def, "host-sheet-missing");
+      continue;
+    }
+    const sourceSheet = findSnapshotSheet(snapshot, spec.source?.sheet ?? "");
+    if (!sourceSheet) {
+      onDrop?.(def, "source-sheet-missing");
+      continue;
+    }
+    const grid = pivotGridFromSnapshot(snapshot, spec.source);
+    if (!grid) {
+      onDrop?.(def, "source-grid-unavailable");
+      continue;
+    }
+    const specForAttach: PivotSpec = { ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } };
+    try {
+      // 按实际组合数（而非 sharedItems 笛卡尔积估算）给出与静态区一致的 location ref
+      const { render } = renderPivotFromGrid(specForAttach, grid);
+      const locRef = rangeRefFromSize(parseCellRef(specForAttach.host.cell), render.cols, render.rows);
+      zip ??= await JSZip.loadAsync(buffer);
+      await attachPivotPackage(zip, specForAttach, grid, { locationRef: locRef });
+      attached++;
+    } catch (e: any) {
+      onDrop?.(def, `attach-failed:${e?.message ?? String(e)}`);
+    }
+  }
+  if (!zip || !attached) return buffer;
+  const errors = await checkPivotPackage(zip);
+  if (errors.length) {
+    onDrop?.(rawDefs[0], `self-check-failed:${errors.join("; ")}`);
+    return buffer;
+  }
+  return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+}
+
+/* =====================================================================
+ * 4. 渲染结果 → Univer 工作表（创建 / 刷新共用）
+ * ===================================================================== */
+
+/** 渲染样式 → Univer 单元格样式（pd.l 承担缩进） */
+export function pivotStyleToUniver(style?: PivotRenderStyle): Record<string, any> | undefined {
+  if (!style) return undefined;
+  const s: Record<string, any> = {};
+  if (style.bold) s.bl = 1;
+  if (style.bg) s.bg = { rgb: style.bg };
+  if (style.indent && style.indent > 0) s.pd = { l: style.indent };
+  if (style.numFmt) s.n = { pattern: style.numFmt };
+  return Object.keys(s).length ? s : undefined;
+}
+
+function cellValueTypeFlag(v: PivotRenderValue): number | undefined {
+  if (typeof v === "string") return 1; // CellValueType.STRING：不解析公式 / 文本数字
+  if (typeof v === "number") return 2; // NUMBER
+  if (typeof v === "boolean") return 3; // BOOLEAN
+  return undefined;
+}
+
+/**
+ * 把渲染结果写进工作表（Univer 值写入接口，单次 setValues 写入值 + 完整样式，保证文本标签不被当公式/数字解析）。
+ * 调用方负责开始撤销分组（beginSheetpiUndoGroup）；清旧区域、写新区域、列宽都在同一批命令里。
+ */
+export function writePivotRenderToSheet(
+  target: any,
+  row0: number,
+  col0: number,
+  render: PivotRenderResult,
+  options: { clearRows?: number; clearCols?: number } = {},
+): void {
+  if (options.clearRows && options.clearCols) {
+    const clearMatrix = Array.from({ length: options.clearRows }, () => Array<any>(options.clearCols).fill(null));
+    target.getRange(row0, col0, options.clearRows, options.clearCols).setValues(clearMatrix);
+  }
+  const matrix: any[][] = Array.from({ length: render.rows }, () => Array<any>(render.cols).fill(null));
+  for (const cell of render.cells) {
+    const s = pivotStyleToUniver(cell.style);
+    if (cell.v === null && !s) {
+      matrix[cell.r][cell.c] = null;
+      continue;
+    }
+    const data: Record<string, any> = { v: cell.v };
+    const t = cellValueTypeFlag(cell.v);
+    if (t !== undefined) data.t = t;
+    if (s) data.s = s;
+    matrix[cell.r][cell.c] = data;
+  }
+  target.getRange(row0, col0, render.rows, render.cols).setValues(matrix);
+  for (let c = 0; c < render.cols; c++) {
+    try {
+      target.setColumnWidth?.(col0 + c, render.colWidths[c]);
+    } catch { /* 列宽失败不影响值 */ }
+  }
+}
+
+function tfIn(lang: Lang, key: Parameters<typeof tIn>[1], args: Record<string, string | number>): string {
+  return tIn(lang, key).replace(/\{(\w+)\}/g, (m, name: string) => (name in args ? String(args[name]) : m));
+}
+
+function cloneSpec(spec: PivotSpec): PivotSpec {
+  return cloneJson(spec);
+}
+
+function uniquePivotSheetName(wb: any, base: string, lang: Lang, useDefaultN: boolean): string {
+  const exists = (n: string) => !!wb?.getSheetByName?.(n);
+  const trimmed = base.slice(0, 31);
+  if (!exists(trimmed)) return trimmed;
+  for (let n = 1; n < 10000; n++) {
+    const name = useDefaultN ? tfIn(lang, "pivot.sheetNameN", { n }) : `${trimmed.slice(0, 28)}_${n}`;
+    if (!exists(name)) return name;
+  }
+  throw new Error(tIn(lang, "pivot.err.sheetCreateFailed"));
+}
+
+/**
+ * 从当前工作表按 source 区域读源网格（首行表头）。日期样式的数字会转成显示文本（按标签用）。
+ * 读不到工作表 / 区域非法时抛带文案的错误。
+ */
+export function readPivotSourceGrid(workbook: any, source: { sheet: string; ref: string }, lang: Lang = getLang()): PivotGrid {
+  const sheet = workbook?.getSheetByName?.(source.sheet);
+  if (!sheet) throw new Error(tfIn(lang, "pivot.err.sourceSheetMissing", { sheet: source.sheet }));
+  let range;
+  try {
+    range = parseRangeRef(source.ref);
+  } catch {
+    throw new Error(tfIn(lang, "pivot.err.sourceRangeInvalid", { ref: source.ref }));
+  }
+  const height = range.end.row - range.start.row + 1;
+  const width = range.end.col - range.start.col + 1;
+  const fr = sheet.getRange(range.start.row - 1, range.start.col - 1, height, width);
+  let values: any[][] = [];
+  try {
+    values = fr.getValues?.() ?? [];
+  } catch {
+    values = [];
+  }
+  let display: string[][] | null = null;
+  try {
+    const d = fr.getDisplayValues?.();
+    if (Array.isArray(d)) display = d;
+  } catch { /* 取不到显示文本时只用原始值 */ }
+  const dateLike = /^\s*\d{1,4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2})?/;
+  const cellOf = (v: any, disp: string | undefined): PivotCellValue => {
+    if (v === null || v === undefined || v === "") return null;
+    if (typeof v === "object") {
+      if (isPivotErrorCell(v)) return v;
+      if ("error" in v && typeof (v as any).error === "string") return pivotError((v as any).error);
+      if ("v" in v) return cellOf((v as any).v, disp);
+      return String(v);
+    }
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) return null;
+      if (disp && disp !== String(v) && dateLike.test(disp)) return disp;
+      return v;
+    }
+    if (typeof v === "string" || typeof v === "boolean") return v;
+    return String(v);
+  };
+  const grid: PivotGrid = [];
+  for (let r = 0; r < height; r++) {
+    const row: PivotCellValue[] = [];
+    for (let c = 0; c < width; c++) {
+      row.push(cellOf(values?.[r]?.[c], display?.[r]?.[c]));
+    }
+    grid.push(row);
+  }
+  return grid;
+}
+
+/* =====================================================================
+ * 5. 创建 API（PB-4 UI / PB-5 调用）
+ * ===================================================================== */
+
+export interface CreatePivotOptions {
+  lang?: Lang;
+  /** 新工作表基础名；默认按语言取「数据透视表」/「Pivot Table」 */
+  sheetBaseName?: string;
+  /** 默认 true：创建后切到新表 */
+  activate?: boolean;
+  /** 默认 true：登记到会话记录（保存时写出真透视表） */
+  register?: boolean;
+  /** 指定工作簿（默认当前活动工作簿；测试/多文档用） */
+  workbook?: any;
+}
+
+export interface CreatePivotResult {
+  sheetName: string;
+  sheetId: string;
+  /** 实际写入的 spec（host.sheet 已替换成新表名，host.cell 缺省 A1） */
+  spec: PivotSpec;
+  computed: PivotComputeResult;
+  render: PivotRenderResult;
+  def: PivotSessionDef;
+  unitId: string;
+}
+
+/**
+ * 创建透视表：给定 PivotSpec 与源数据网格，在活动工作簿新建工作表（数据透视表 / 数据透视表_N），
+ * 写入静态结果（值与样式同一撤销批次），并登记会话记录。
+ * 说明：
+ *  - spec.host.sheet 会被忽略并替换为新表名；spec.host.cell 保留（缺省 A1）；
+ *  - rawGrid 首行表头，行列必须与 spec.source.ref 一致；日期列请由调用方转成显示文本；
+ *  - 本 API 不负责标记文档 dirty / toast，由调用方（PB-4 / PB-5）在返回后处理。
+ */
+export async function createPivotTable(
+  specInput: PivotSpec,
+  rawGrid: PivotGrid,
+  options: CreatePivotOptions = {},
+): Promise<CreatePivotResult> {
+  if (!specInput || typeof specInput !== "object") throw new Error("透视表描述不能为空");
+  const lang = options.lang ?? getLang();
+  const { getAPI } = await import("../univer");
+  const { beginSheetpiUndoGroup } = await import("../appHelpers");
+  const wb = options.workbook ?? (getAPI() as any).getActiveWorkbook?.();
+  if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
+  const useDefaultN = !options.sheetBaseName;
+  const baseName = options.sheetBaseName ?? tIn(lang, "pivot.sheetName");
+  const sheetName = uniquePivotSheetName(wb, baseName, lang, useDefaultN);
+  const hostCell = typeof specInput.host?.cell === "string" && specInput.host.cell.trim() ? specInput.host.cell.trim() : "A1";
+  if (typeof wb.getSheetByName === "function" && typeof specInput.source?.sheet === "string" && specInput.source.sheet) {
+    if (!wb.getSheetByName(specInput.source.sheet)) {
+      throw new Error(tfIn(lang, "pivot.err.sourceSheetMissing", { sheet: specInput.source.sheet }));
+    }
+  }
+  const unitId = String(wb.getId?.() ?? "");
+  // 本次会话已有同名透视表时自动加后缀，避免会话记录互相覆盖（返回的 spec.name 是实际名称）
+  let pivotName = typeof specInput.name === "string" ? specInput.name : "";
+  if (unitId && pivotName) {
+    const used = new Set(getPivotDefs(unitId).map((d) => d.spec?.name ?? ""));
+    if (used.has(pivotName)) {
+      const base = pivotName;
+      for (let i = 2; ; i++) {
+        const cand = `${base}_${i}`;
+        if (!used.has(cand)) {
+          pivotName = cand;
+          break;
+        }
+      }
+    }
+  }
+  const spec: PivotSpec = {
+    ...specInput,
+    name: pivotName,
+    filters: Array.isArray(specInput.filters) ? [...specInput.filters] : [],
+    rows: Array.isArray(specInput.rows) ? [...specInput.rows] : [],
+    cols: Array.isArray(specInput.cols) ? [...specInput.cols] : [],
+    values: Array.isArray(specInput.values) ? specInput.values.map((v) => ({ ...v })) : [],
+    host: { sheet: sheetName, cell: hostCell },
+  };
+  // 先在内存里算完并校验（失败不建表）
+  const { computed, render } = renderPivotFromGrid(spec, rawGrid, { lang });
+  const anchor = parseCellRef(spec.host.cell);
+  const token = beginSheetpiUndoGroup();
+  let target: any;
+  try {
+    target = wb.insertSheet?.(sheetName);
+    if (!target) throw new Error(tIn(lang, "pivot.err.sheetCreateFailed"));
+    writePivotRenderToSheet(target, anchor.row - 1, anchor.col - 1, render);
+    if (options.activate !== false) {
+      try {
+        wb.setActiveSheet?.(target);
+      } catch { /* ignore */ }
+    }
+  } finally {
+    try {
+      token.dispose();
+    } catch { /* ignore */ }
+  }
+  const sheetId = String(target.getSheetId?.() ?? "");
+  const def: PivotSessionDef = {
+    spec: cloneSpec(spec),
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    ...(sheetId ? { hostSheetId: sheetId } : {}),
+  };
+  if (options.register !== false && unitId) registerPivotDef(unitId, def);
+  return { sheetName, sheetId, spec, computed, render, def, unitId };
+}
+
+/* =====================================================================
+ * 6. 应用内刷新（pivot-refresh 核心）
+ * ===================================================================== */
+
+/** 纯函数：按新源网格重算并生成新的渲染结果与会话定义（PB-5 可单测）。 */
+export function computeRefreshedPivot(
+  def: PivotSessionDef,
+  grid: PivotGrid,
+  options: { lang?: Lang } = {},
+): { spec: PivotSpec; computed: PivotComputeResult; render: PivotRenderResult; def: PivotSessionDef } {
+  const spec = cloneSpec(def.spec);
+  const { computed, render } = renderPivotFromGrid(spec, grid, options);
+  const updated: PivotSessionDef = {
+    ...cloneJson(def),
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+  };
+  return { spec, computed, render, def: updated };
+}
+
+export type RefreshUnsupportedCode =
+  | "unsupported-imported"
+  | "not-found"
+  | "source-missing"
+  | "host-missing"
+  | "error";
+
+export interface RefreshUnsupportedInfo {
+  name?: string;
+  code: RefreshUnsupportedCode;
+  reason: string;
+}
+
+export interface RefreshedPivotInfo {
+  name: string;
+  sheet: string;
+  rows: number;
+  cols: number;
+}
+
+export interface RefreshPivotResult {
+  ok: boolean;
+  refreshed: RefreshedPivotInfo[];
+  unsupported: RefreshUnsupportedInfo[];
+  reason?: string;
+}
+
+export interface RefreshPivotOptions {
+  /** 透视表名；省略时刷新当前工作簿全部「本次会话创建」的透视表 */
+  name?: string;
+  lang?: Lang;
+  unitId?: string;
+  workbook?: any;
+  /** 已知的导入透视表名（PB-5 从 snapshot.__pivotRaw / 只读列表传入）：指定 name 时返回明确的不支持原因 */
+  importedNames?: string[];
+  /** 或直接传 snapshot.__pivotRaw.tables（{ name }[]） */
+  importedTables?: { name?: string }[];
+  /** 读源网格的覆写（测试用）；默认从工作簿源表读 */
+  readGrid?: (spec: PivotSpec) => PivotGrid;
+}
+
+/**
+ * 应用内刷新：
+ *  - 会话内创建的透视表：按 pivotStore 的 PivotSpec 从当前源数据重算，重写静态区（同一撤销批次；
+ *    旧区域比新区域大时先清旧区域），更新会话定义的表头指纹；
+ *  - 导入的透视表：当前 parse.ts 没有行/列/值结构与聚合方式，明确返回不支持原因
+ *    （unsupported-imported；PB-2 合并后可按 docs/pivot-b-report.md 的接口需求衔接）。
+ */
+export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<RefreshPivotResult> {
+  const lang = options.lang ?? getLang();
+  const { getAPI } = await import("../univer");
+  const { beginSheetpiUndoGroup } = await import("../appHelpers");
+  const wb = options.workbook ?? (getAPI() as any).getActiveWorkbook?.();
+  if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
+  const unitId = options.unitId ?? String(wb.getId?.() ?? "");
+  const defs = getPivotDefs(unitId);
+  const importedNames = new Set<string>();
+  for (const n of options.importedNames ?? []) if (n) importedNames.add(String(n));
+  for (const t of options.importedTables ?? []) if (t?.name) importedNames.add(String(t.name));
+
+  const unsupported: RefreshUnsupportedInfo[] = [];
+  const refreshed: RefreshedPivotInfo[] = [];
+  const targets = options.name
+    ? defs.filter((d) => d.spec?.name === options.name)
+    : defs;
+
+  if (options.name && !targets.length) {
+    if (importedNames.has(options.name)) {
+      const reason = tIn(lang, "pivot.refresh.unsupportedImported");
+      return { ok: false, refreshed: [], unsupported: [{ name: options.name, code: "unsupported-imported", reason }], reason };
+    }
+    const reason = tfIn(lang, "pivot.refresh.notFound", { name: options.name });
+    return { ok: false, refreshed: [], unsupported: [{ name: options.name, code: "not-found", reason }], reason };
+  }
+  if (!options.name && !targets.length && !importedNames.size) {
+    const reason = tIn(lang, "pivot.refresh.noneCreated");
+    return { ok: false, refreshed: [], unsupported: [], reason };
+  }
+
+  const token = beginSheetpiUndoGroup();
+  try {
+    for (const def of targets) {
+      const name = def.spec?.name ?? "";
+      let hostSheet: any = null;
+      try {
+        hostSheet = wb.getSheetByName?.(def.spec.host.sheet) ?? null;
+        if (!hostSheet && def.hostSheetId) hostSheet = wb.getSheetBySheetId?.(def.hostSheetId) ?? null;
+      } catch { /* ignore */ }
+      if (!hostSheet) {
+        unsupported.push({
+          name,
+          code: "host-missing",
+          reason: tfIn(lang, "pivot.refresh.hostSheetMissing", { sheet: def.spec.host.sheet }),
+        });
+        continue;
+      }
+      let grid: PivotGrid;
+      try {
+        grid = options.readGrid ? options.readGrid(def.spec) : readPivotSourceGrid(wb, def.spec.source, lang);
+      } catch (e: any) {
+        unsupported.push({
+          name,
+          code: "source-missing",
+          reason: e?.message ?? tfIn(lang, "pivot.refresh.sourceSheetMissing", { sheet: def.spec.source.sheet }),
+        });
+        continue;
+      }
+      try {
+        const next = computeRefreshedPivot(def, grid, { lang });
+        const nextSpec = next.spec;
+        const hostName = String(hostSheet.getSheetName?.() ?? nextSpec.host.sheet);
+        nextSpec.host.sheet = hostName;
+        next.def.spec.host.sheet = hostName;
+        const anchor = parseCellRef(nextSpec.host.cell);
+        writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, next.render, {
+          ...(def.rows && def.cols ? { clearRows: def.rows, clearCols: def.cols } : {}),
+        });
+        next.def.hostSheetId = String(hostSheet.getSheetId?.() ?? def.hostSheetId ?? "");
+        if (unitId) registerPivotDef(unitId, next.def);
+        refreshed.push({ name, sheet: hostName, rows: next.render.rows, cols: next.render.cols });
+      } catch (e: any) {
+        unsupported.push({ name, code: "error", reason: e?.message ?? String(e) });
+      }
+    }
+  } finally {
+    try {
+      token.dispose();
+    } catch { /* ignore */ }
+  }
+
+  if (!options.name) {
+    for (const n of importedNames) {
+      unsupported.push({
+        name: n,
+        code: "unsupported-imported",
+        reason: tIn(lang, "pivot.refresh.unsupportedImported"),
+      });
+    }
+  }
+  const ok = refreshed.length > 0 && unsupported.length === 0;
+  return {
+    ok,
+    refreshed,
+    unsupported,
+    ...(ok ? {} : { reason: unsupported[0]?.reason ?? tIn(lang, "pivot.refresh.noneCreated") }),
+  };
+}
+
+/** 别名：PB-5 的 pivot-refresh 任务执行器可直接调用 refreshPivot；保留此别名便于阅读 */
+export const refreshPivotTable = refreshPivot;

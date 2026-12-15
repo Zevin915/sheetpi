@@ -88,6 +88,7 @@ pnpm build                        # 生产构建（dist/，base 为相对路径�
 pnpm tsx scripts/test-convert.ts   # xlsx 转换回环
 pnpm tsx scripts/make-pivot-fixtures.ts && pnpm tsx scripts/test-pivot-package.ts # 透视夹具生成 + 整包接线校验器（校验器对黄金参照/POI 样本不误报，现状链路 F4 复现多缓存缺陷）
 pnpm tsx scripts/test-pivot.ts   # 透视 A 保真场景矩阵（T1-T12 + P5-P10；T13 在 src-tauri 的 cargo 单测）
+pnpm tsx scripts/test-pivot-create.ts # 透视 B 创建：PB-0/PB-1 模型与 XML 写出器 + PB-3 聚合/渲染/缩进/撤销联动/刷新
 pnpm tsx scripts/make-pivot-a-check.ts # 透视 A 目验包：生成 A-T3/T5/T6/T8/T10 五份产物到 public/test-assets/pivot/a/
 pnpm tsx scripts/test-regressions.ts # CSV/公式/日期/主题色/大纲/筛选/外链/批注/校验/保护/定义名/条件格式/图片/图表/网格线/透视检测
 pnpm tsx scripts/test-regress-markdown.tsx     # AI 回复的 Markdown 渲染（含流式输出时的半截内容）
