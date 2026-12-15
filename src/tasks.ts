@@ -23,7 +23,7 @@ export const TASKS: TaskDef[] = [
   { id: "switch-sheet", label: "切换工作表", description: "切换到指定工作表并激活。", params: "name 必填", examples: ["切到汇总表"], risk: "read" },
   { id: "new-workbook", label: "新建工作簿", description: "新建一个空白工作簿标签（与点“＋”相同）。", params: "无", examples: ["新建一个工作簿"], risk: "write" },
   { id: "switch-workbook", label: "切换工作簿", description: "切换到已打开的工作簿标签。", params: "name 必填", examples: ["切到 test.xlsx"], risk: "read" },
-  { id: "read-range", label: "读取区域", description: "读取一小块区域里的值和公式（只读），用来核对写入结果或看某几个格子。values 是原始值：数字就是数字，不带千分位/百分比/日期这些显示格式；格式化后的显示串在 display（只在和原始值不同时返回）；公式在 formulas（区域内没有公式时不返回）。被筛选或手动隐藏的行不会被剔除，行号列在 hiddenRows（相对区域首行的 0 基行号）；要只拿可见行传 visibleOnly: true（会带 rowNumbers，是各行在工作表里的 1 基行号）。一次最多 5000 格；大表的统计用 describe / sql-query，不要用它整表读。", params: "range 必填（A1 写法，如 E1:E5、A1:C13）sheet? visibleOnly?", examples: ["看下 E1:E5 里是什么", "核对刚写入的 A1:C3"], risk: "read" },
+  { id: "read-range", label: "读取区域", description: "读取一小块区域里的值和公式（只读），用来核对写入结果或看某几个格子。values 是原始值：数字就是数字，不带千分位/百分比/日期这些显示格式；格式化后的显示串在 display（只在和原始值不同时返回）；公式在 formulas（区域内没有公式时不返回）。被筛选或手动隐藏的行不会被剔除，行号列在 hiddenRows（相对区域首行的 0 基行号）；要只拿可见行传 visibleOnly: true（会带 rowNumbers，是各行在工作表里的 1 基行号）。一次最多 20000 格；大表的统计用 describe / sql-query，不要用它整表读。返回超过单次预算时按行截断：truncated 为 true，totalRows 是请求区域总行数，shownRows 是本次返回行数，把 nextRange 作为 range 再读一次可拿余下行，循环直到 truncated 不再出现。", params: "range 必填（A1 写法，如 E1:E5、A1:C13）sheet? visibleOnly?", examples: ["看下 E1:E5 里是什么", "核对刚写入的 A1:C3"], risk: "read" },
   { id: "formula-evaluate", label: "公式验证", description: "在空白格临时计算公式并返回结果（用完清除），用于核对统计。", params: "formula 必填（以 = 开头）sheet?", examples: ["核对金额合计 =SUM(E2:E100)"], risk: "read" },
   { id: "screenshot", label: "截图检查", description: "截取表格视口或指定图表，返回图片供检查样式/颜色/遮挡。只能截到当前表、当前屏幕范围内的内容：截不到 ≠ 不存在。zoom 由你判断：给比例（0.4–2.5，放大看细节、缩小看整体布局）或 fit（刚好装下已用区域；大表上字会很小）。只影响这一次截图，截完恢复用户原来的缩放和滚动。", params: "target=viewport|chart id?（只截这张图，id 取自 chart-list）zoom?（比例或 fit）", examples: ["看下表头颜色", "缩小一点看整体布局"], risk: "read" },
   { id: "layout-check", label: "版面自检", description: "只读检查文字放不放得下：列出被裁的行（行高不够）和被截的列（没开自动换行、右边有内容挡住），并给出修法。写入长文本、设过行高列宽之后、交付前调一次。", params: "sheet? range?（省略=已用区域；支持 17:17、B:B、A1:C40）", examples: ["检查有没有文字被裁", "交付前自检"], risk: "read" },
@@ -115,7 +115,7 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "read-range": {
     label: "Read range",
-    description: "Read the values and formulas in a small range (read-only) to verify a write or inspect a few cells. values holds raw values: numbers are plain numbers, without display formats like thousands separators, percents or dates; the formatted display strings are in display (returned only where they differ from the raw value); formulas live in formulas (omitted when the range has none). Rows hidden by a filter or hidden manually are NOT removed — their indexes are listed in hiddenRows (0-based, relative to the first row of the range); pass visibleOnly: true to get only visible rows (with rowNumbers, the 1-based worksheet row of each returned row). At most 5,000 cells per call; for statistics on large sheets use describe / sql-query instead of reading the whole sheet.",
+    description: "Read the values and formulas in a small range (read-only) to verify a write or inspect a few cells. values holds raw values: numbers are plain numbers, without display formats like thousands separators, percents or dates; the formatted display strings are in display (returned only where they differ from the raw value); formulas live in formulas (omitted when the range has none). Rows hidden by a filter or hidden manually are NOT removed — their indexes are listed in hiddenRows (0-based, relative to the first row of the range); pass visibleOnly: true to get only visible rows (with rowNumbers, the 1-based worksheet row of each returned row). At most 20,000 cells per call; for statistics on large sheets use describe / sql-query instead of reading the whole sheet. When the response exceeds the per-call size budget it is truncated by rows: truncated is true, totalRows is the row count of the requested range, shownRows is what came back this time — pass nextRange as range to fetch the remaining rows, and repeat until truncated no longer appears.",
     params: "range required (A1 style, e.g. E1:E5, A1:C13) sheet? visibleOnly?",
     examples: ["What's in E1:E5?", "Check what I just wrote to A1:C3"],
   },
@@ -546,22 +546,36 @@ export function rectWithinSelection(sel: CellRect | null | undefined, req: CellR
 
 const TOOL_RESULT_MAX = 8000;
 const TOOL_RESULT_BUDGET = 7000;
+/** read_range 的 display / formulas 与 values 按行对齐：裁 values 时同步裁齐（QA 2026-12-15） */
+const ROW_ALIGNED_KEYS = ["display", "formulas"];
 
 /**
  * 工具结果写回模型历史前截断：始终返回合法 JSON，避免模型把半截 JSON 当完整数据。
  * 对象里有可裁的数组时按项裁剪并标注 truncated/total/shown，否则退化为 preview。
+ * values（read_range 的返回键）也在可裁之列——它超限过 preview 兜底，助手只能拿到半截 JSON、
+ * 没有行级续读信息；行级裁剪后至少完整可解析。read_range 自身已按预算截断（cellRead 的
+ * READ_RESULT_BUDGET），这里是对返回通道的兜底。
  */
 export function truncateToolResult(content: string): string {
   if (content.length <= TOOL_RESULT_MAX) return content;
   let parsed: any = null;
   try { parsed = JSON.parse(content); } catch { parsed = null; }
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const key = ["rows", "columns", "items", "data", "charts"].find((k) => Array.isArray(parsed[k]));
+    const key = ["rows", "columns", "items", "data", "charts", "values"].find((k) => Array.isArray(parsed[k]));
     if (key) {
       const arr: any[] = parsed[key];
       const rest = { ...parsed };
       delete rest[key];
-      const pack = (k: number) => JSON.stringify({ ...rest, [key]: arr.slice(0, k), truncated: true, total: arr.length, shown: k });
+      // 与主数组按行对齐的伴随数组（display/formulas）一起裁到同一行数
+      const aligned: [string, any[]][] = ROW_ALIGNED_KEYS.filter((k) => Array.isArray(rest[k]))
+        .map((k) => [k, rest[k] as any[]]);
+      for (const [k] of aligned) delete rest[k];
+      const pack = (n: number) => JSON.stringify({
+        ...rest,
+        ...Object.fromEntries(aligned.map(([k, a]) => [k, a.slice(0, n)])),
+        [key]: arr.slice(0, n),
+        truncated: true, total: arr.length, shown: n,
+      });
       let lo = 0, hi = arr.length, best = 0;
       while (lo <= hi) {
         const mid = (lo + hi) >> 1;

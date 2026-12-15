@@ -103,3 +103,45 @@ export function filterHiddenRows(sh: any): Set<number> {
   } catch { /* ignore */ }
   return out;
 }
+
+/* ---------- read_range 大区域返回（QA 2026-12-15） ----------
+ * 为什么在这里：助手通道的工具结果写回模型历史前有一道 8000 字符截断（tasks.ts 的
+ * truncateToolResult），超限的内容会被兜底成「半截 JSON 预览」——4000+ 行的表读回来
+ * 助手既拿不到数据也不知道从哪继续。所以 read_range 自己按预算返回：结果永远是完整
+ * 可解析的 JSON，截断时带 totalRows/shownRows/nextStartRow/nextRange，助手按 nextRange
+ * 循环续读。预算压在 8000 之下（侧栏还会追加 _hint 提示），留足余量。
+ * packResultWithinBudget / sliceRows 是纯函数，Node 可单测（scripts/test-regress-readrange.ts）。
+ */
+
+/** read_range 单次返回的字符预算（JSON.stringify 后长度） */
+export const READ_RESULT_BUDGET = 6000;
+
+/**
+ * 按 JSON 序列化预算找最大完整行数。build(n) 返回「前 n 行」的完整结果对象；
+ * 全量不超预算就原样返回；超了就二分找最大 n（结果永远 ≥1 行，助手不能空手而归）。
+ */
+export function packResultWithinBudget<T>(
+  build: (n: number) => T,
+  total: number,
+  budget: number = READ_RESULT_BUDGET,
+): { result: T; shown: number; truncated: boolean } {
+  const buildJson = (n: number) => JSON.stringify(build(n));
+  if (buildJson(total).length <= budget) return { result: build(total), shown: total, truncated: false };
+  let lo = 1, hi = Math.max(1, total), best = 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (buildJson(mid).length <= budget) { best = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return { result: build(best), shown: best, truncated: true };
+}
+
+/** 按行号列表取行（read_range 的 values/display/formulas/rowNumbers 同步裁齐共用） */
+export function sliceRows<T>(m: T[][], rows: number[]): T[][] {
+  const out: T[][] = [];
+  for (const r of rows) {
+    const row = m[r];
+    if (row === undefined) continue;
+    out.push(row);
+  }
+  return out;
+}
