@@ -1,10 +1,27 @@
-// 透视表 B-b（PB-0 / PB-1）：创建对象模型 + XML 写出器测试
+// 透视表 B-b（PB-0 / PB-1 / PB-2）：创建对象模型 + XML 写出器 + 结构解析测试
 // 用法：pnpm exec tsx scripts/test-pivot-create.ts
+// 前置（仅 PB-2 的磁盘夹具用例需要）：
+//   pnpm exec tsx scripts/make-pivot-fixtures.ts && pnpm exec tsx scripts/make-pivot-a-check.ts
 // 数据全部为脚本自造的通用假数据，无真实业务数据。
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { xlsxToSnapshot } from "../src/convert";
 import { checkPivotPackage } from "../src/pivot/packageCheck";
+import {
+  buildPivotList,
+  parseCacheDefinitionDetail,
+  parsePivotsFromRaw,
+  parsePivotsFromSnapshot,
+  parsePivotTableDetail,
+  pivotListFromRaw,
+  pivotListFromSnapshot,
+  type ParsedPivot,
+  type PivotRawLike,
+} from "../src/pivot/parse";
 import {
   cellRef,
   columnName,
@@ -1045,6 +1062,443 @@ async function testPureFunctionsAndErrors(): Promise<void> {
   );
 }
 
+// ---------- PB-2：解析器扩展（夹具结构解析 / 重算支持判定 / pivot-list 数据来源） ----------
+
+type ParseExpectedValue = {
+  field: string;
+  agg: "sum" | "count" | "avg" | "max" | "min" | null;
+  rawSubtotal: string;
+  caption: string;
+};
+
+interface ParseExpectation {
+  name: string;
+  hostSheet: string;
+  hostCell: string;
+  sourceSheet: string;
+  sourceRef: string;
+  filters: string[];
+  cols: string[];
+  rows: string[];
+  values: ParseExpectedValue[];
+  layout: { compact: boolean; compactData: boolean; outline: boolean; outlineData: boolean; indent: number };
+  rowGrandTotals: boolean;
+  colGrandTotals: boolean;
+  rowSubtotals: boolean;
+  colSubtotals: boolean;
+  rowFieldFlags: { name: string; compact: boolean; outline: boolean; subtotals: boolean }[];
+  colFieldFlags: { name: string; compact: boolean; outline: boolean; subtotals: boolean }[];
+  locationRef: string;
+  locationOffsets: { firstHeaderRow: number; firstDataRow: number; firstDataCol: number };
+  recalcSupported: boolean;
+}
+
+const REVENUE_SUM: ParseExpectedValue = {
+  field: "销售额", agg: "sum", rawSubtotal: "sum", caption: "求和项:销售额",
+};
+const REVENUE_COUNT: ParseExpectedValue = {
+  field: "销售额", agg: "count", rawSubtotal: "count", caption: "计数项:销售额",
+};
+const DEFAULT_LAYOUT = { compact: true, compactData: true, outline: false, outlineData: false, indent: 1 };
+const F3_LAYOUT = { compact: true, compactData: true, outline: true, outlineData: true, indent: 0 };
+const DEFAULT_LOC_OFFSETS = { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 };
+const F3_LOC_OFFSETS = { firstHeaderRow: 1, firstDataRow: 3, firstDataCol: 1 };
+
+const F1_EXPECTED: ParseExpectation = {
+  name: "PivotTable1",
+  hostSheet: "透视表",
+  hostCell: "A3",
+  sourceSheet: "订单明细",
+  sourceRef: "A1:D121",
+  filters: [],
+  cols: [],
+  rows: ["区域"],
+  values: [REVENUE_SUM],
+  layout: DEFAULT_LAYOUT,
+  rowGrandTotals: true,
+  colGrandTotals: true,
+  rowSubtotals: false,
+  colSubtotals: false,
+  rowFieldFlags: [{ name: "区域", compact: false, outline: false, subtotals: false }],
+  colFieldFlags: [],
+  locationRef: "A3:B7",
+  locationOffsets: DEFAULT_LOC_OFFSETS,
+  recalcSupported: true,
+};
+
+function expectedF1(over: Partial<ParseExpectation> = {}): ParseExpectation {
+  return { ...F1_EXPECTED, ...over };
+}
+function expectedF2(): ParseExpectation {
+  return expectedF1({
+    filters: ["季度"],
+    rows: ["产品"],
+    rowFieldFlags: [{ name: "产品", compact: false, outline: false, subtotals: false }],
+    locationRef: "A3:B8",
+  });
+}
+function expectedF3(): ParseExpectation {
+  return expectedF1({
+    cols: ["季度"],
+    rows: ["区域", "产品"],
+    values: [REVENUE_SUM, REVENUE_COUNT],
+    layout: F3_LAYOUT,
+    rowSubtotals: true,
+    colSubtotals: true,
+    rowFieldFlags: [
+      { name: "区域", compact: true, outline: true, subtotals: true },
+      { name: "产品", compact: true, outline: true, subtotals: true },
+    ],
+    colFieldFlags: [{ name: "季度", compact: true, outline: true, subtotals: true }],
+    locationRef: "A3:K21",
+    locationOffsets: F3_LOC_OFFSETS,
+  });
+}
+function expectedF4a(): ParseExpectation {
+  return expectedF1({ hostSheet: "透视表1", sourceSheet: "订单明细1" });
+}
+function expectedF4b(over: Partial<ParseExpectation> = {}): ParseExpectation {
+  return expectedF1({ name: "PivotTable2", hostSheet: "透视表2", sourceSheet: "订单明细2", ...over });
+}
+
+function compareParsedPivot(actual: ParsedPivot, exp: ParseExpectation, label: string): void {
+  assert(actual.name === exp.name, `${label}：名称 ${exp.name}`);
+  assert(actual.host.sheet === exp.hostSheet && actual.hostSheet === exp.hostSheet, `${label}：宿主表 ${exp.hostSheet}`);
+  assert(actual.host.cell === exp.hostCell, `${label}：宿主左上角 ${exp.hostCell}`);
+  assert(
+    actual.source.sheet === exp.sourceSheet && actual.source.ref === exp.sourceRef,
+    `${label}：源区域 ${exp.sourceSheet}!${exp.sourceRef}`,
+  );
+  assert(JSON.stringify(actual.filters) === JSON.stringify(exp.filters), `${label}：筛选字段 [${exp.filters.join(",")}]`);
+  assert(JSON.stringify(actual.cols) === JSON.stringify(exp.cols), `${label}：列字段 [${exp.cols.join(",")}]`);
+  assert(JSON.stringify(actual.rows) === JSON.stringify(exp.rows), `${label}：行字段 [${exp.rows.join(",")}]`);
+  const gotValues = actual.values.map((v) => ({
+    field: v.field, agg: v.agg, rawSubtotal: v.rawSubtotal, caption: v.caption,
+  }));
+  assert(JSON.stringify(gotValues) === JSON.stringify(exp.values), `${label}：值字段（顺序/聚合/标题）`);
+  assert(JSON.stringify(actual.layoutFlags) === JSON.stringify(exp.layout), `${label}：布局标志`);
+  assert(
+    actual.rowGrandTotals === exp.rowGrandTotals && actual.colGrandTotals === exp.colGrandTotals,
+    `${label}：行列总计开关`,
+  );
+  assert(
+    actual.rowSubtotals === exp.rowSubtotals && actual.colSubtotals === exp.colSubtotals,
+    `${label}：分类汇总开关`,
+  );
+  const gotRowFlags = actual.rowFields.map((f) => ({
+    name: f.name, compact: f.compact, outline: f.outline, subtotals: f.subtotals,
+  }));
+  assert(JSON.stringify(gotRowFlags) === JSON.stringify(exp.rowFieldFlags), `${label}：行字段布局/小计标志`);
+  const gotColFlags = actual.colFields.map((f) => ({
+    name: f.name, compact: f.compact, outline: f.outline, subtotals: f.subtotals,
+  }));
+  assert(JSON.stringify(gotColFlags) === JSON.stringify(exp.colFieldFlags), `${label}：列字段布局/小计标志`);
+  assert(actual.locationRef === exp.locationRef, `${label}：location ref ${exp.locationRef}`);
+  assert(
+    JSON.stringify(actual.locationOffsets) === JSON.stringify(exp.locationOffsets),
+    `${label}：location 偏移`,
+  );
+  assert(
+    JSON.stringify(actual.sourceFields) === JSON.stringify(["区域", "产品", "季度", "销售额"]),
+    `${label}：源字段顺序`,
+  );
+  assert(actual.recalc.supported === exp.recalcSupported, `${label}：应用内重算支持=${exp.recalcSupported}`);
+  assert(
+    exp.recalcSupported ? actual.recalc.reasons.length === 0 : actual.recalc.reasons.length > 0,
+    `${label}：重算原因列表`,
+  );
+}
+
+async function testPivotParserFixtures(): Promise<void> {
+  console.log("== PB-2: 夹具解析（F1/F1s/F2/F2s/F3/F3s/F4 + current + a） ==");
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = join(repoRoot, "public", "test-assets", "pivot");
+  if (!existsSync(dir)) {
+    assert(false, "夹具目录 public/test-assets/pivot 存在（先跑 make-pivot-fixtures.ts 与 make-pivot-a-check.ts）");
+    return;
+  }
+  const cases: { file: string; expected: ParseExpectation[] }[] = [
+    { file: "F1.xlsx", expected: [expectedF1()] },
+    { file: "F1s.xlsx", expected: [expectedF1()] },
+    { file: "F2.xlsx", expected: [expectedF2()] },
+    { file: "F2s.xlsx", expected: [expectedF2()] },
+    { file: "F3.xlsx", expected: [expectedF3()] },
+    { file: "F3s.xlsx", expected: [expectedF3()] },
+    { file: "F4.xlsx", expected: [expectedF4a(), expectedF4b()] },
+    { file: "current/F1-current.xlsx", expected: [expectedF1()] },
+    { file: "current/F3-current.xlsx", expected: [expectedF3()] },
+    { file: "current/F4-current.xlsx", expected: [expectedF4a(), expectedF4b()] },
+    { file: "a/A-T3-edited.xlsx", expected: [expectedF1()] },
+    { file: "a/A-T5-src-renamed.xlsx", expected: [expectedF1({ sourceSheet: "数据改名" })] },
+    { file: "a/A-T6-host-renamed.xlsx", expected: [expectedF1({ hostSheet: "报表改名" })] },
+    { file: "a/A-T8-drop-host.xlsx", expected: [expectedF4b({ locationRef: "A3:B6" })] },
+    { file: "a/A-T10-relocated.xlsx", expected: [expectedF1({ sourceSheet: "备份数据" })] },
+  ];
+  for (const { file, expected } of cases) {
+    const p = join(dir, file);
+    if (!existsSync(p)) {
+      assert(false, `夹具存在 ${file}（先跑 make-pivot-fixtures.ts 与 make-pivot-a-check.ts）`);
+      continue;
+    }
+    const buf = readFileSync(p);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    const snap: any = await xlsxToSnapshot(ab);
+    const pivots = parsePivotsFromSnapshot(snap);
+    assert(pivots.length === expected.length, `${file}：解析出 ${expected.length} 张透视表（实际 ${pivots.length}）`);
+    expected.forEach((exp, i) => {
+      if (pivots[i]) compareParsedPivot(pivots[i], exp, `${file}#${i + 1}`);
+    });
+    const fromRaw = parsePivotsFromRaw(snap?.__pivotRaw ?? null);
+    assert(JSON.stringify(fromRaw) === JSON.stringify(pivots), `${file}：raw 入口与 snapshot 入口结果一致`);
+    const items = pivotListFromSnapshot(snap);
+    assert(JSON.stringify(pivotListFromRaw(snap?.__pivotRaw ?? null)) === JSON.stringify(items), `${file}：pivot-list raw 入口一致`);
+    assert(JSON.stringify(buildPivotList(pivots)) === JSON.stringify(items), `${file}：pivot-list 与解析结果一致`);
+    assert(JSON.stringify(JSON.parse(JSON.stringify(items))) === JSON.stringify(items), `${file}：pivot-list 结果可 JSON 往返`);
+    expected.forEach((exp, i) => {
+      const item = items[i];
+      if (!item) return;
+      assert(
+        item.name === exp.name &&
+          item.hostSheet === exp.hostSheet &&
+          item.hostCell === exp.hostCell &&
+          item.sourceSheet === exp.sourceSheet &&
+          item.sourceRef === exp.sourceRef &&
+          JSON.stringify(item.filters) === JSON.stringify(exp.filters) &&
+          JSON.stringify(item.cols) === JSON.stringify(exp.cols) &&
+          JSON.stringify(item.rows) === JSON.stringify(exp.rows) &&
+          JSON.stringify(item.values.map((v) => ({
+            field: v.field, agg: v.agg, rawSubtotal: v.rawSubtotal, caption: v.caption,
+          }))) === JSON.stringify(exp.values) &&
+          item.recalc.supported === exp.recalcSupported,
+        `${file}#${i + 1}：pivot-list 字段（名称/宿主/源区域/四区/值标题/重算）`,
+      );
+    });
+  }
+}
+
+const PARSE_CACHE_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="2"><cacheField name="类别" numFmtId="0"><sharedItems containsString="1" count="0"/></cacheField><cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
+
+const PARSE_TABLE_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" cacheId="1" dataCaption="值" rowGrandTotals="1" colGrandTotals="1"><location ref="A3:B6" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="2"><pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="0"/></rowFields><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="求和项:金额" fld="1" subtotal="sum"/></dataFields></pivotTableDefinition>`;
+
+const PARSE_TABLE_PATH = "xl/pivotTables/pivotTable1.xml";
+const PARSE_CACHE_PATH = "xl/pivotCache/pivotCacheDefinition1.xml";
+
+function b64utf8(s: string): string {
+  return Buffer.from(s, "utf8").toString("base64");
+}
+
+function makeMinimalPivotRaw(opts: { tableXml?: string; cacheXml?: string; includeMeta?: boolean } = {}): PivotRawLike {
+  const tableXml = opts.tableXml ?? PARSE_TABLE_XML;
+  const cacheXml = opts.cacheXml ?? PARSE_CACHE_XML;
+  const parts: Record<string, string> = {
+    [PARSE_TABLE_PATH]: b64utf8(tableXml),
+    "xl/pivotTables/_rels/pivotTable1.xml.rels": b64utf8(
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${RT_PIVOT_CACHE_DEF}" Target="../pivotCache/pivotCacheDefinition1.xml"/></Relationships>`,
+    ),
+    [PARSE_CACHE_PATH]: b64utf8(cacheXml),
+  };
+  const raw: PivotRawLike = {
+    parts,
+    relations: [{ sheet: "透视", type: RT_PIVOT_TABLE, target: "../pivotTables/pivotTable1.xml" }],
+    sheetIds: { "透视": "sheet2" },
+  };
+  if (opts.includeMeta !== false) {
+    raw.caches = [{ cacheId: "1", path: PARSE_CACHE_PATH }];
+    raw.tables = [{
+      name: "PivotTable1",
+      path: PARSE_TABLE_PATH,
+      cacheId: "1",
+      hostSheet: "透视",
+      hostSheetId: "sheet2",
+    }];
+  }
+  return raw;
+}
+
+const PARSE_CATEGORY_FIELD = `<cacheField name="类别" numFmtId="0"><sharedItems containsString="1" count="0"/></cacheField>`;
+const PARSE_AMOUNT_FIELD = `<cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField>`;
+
+function testPivotParserRecalcSupport(): void {
+  console.log("== PB-2: 应用内重算支持判定（构造最小 XML/部件） ==");
+
+  const baseDetail = parsePivotTableDetail(PARSE_TABLE_XML);
+  assert(
+    baseDetail.name === "PivotTable1" &&
+      baseDetail.pivotFields.length === 2 &&
+      baseDetail.rowFieldIndexes[0] === 0 &&
+      baseDetail.dataFields[0]?.fld === "1" &&
+      baseDetail.rowGrandTotals && baseDetail.colGrandTotals,
+    "pivotTable XML 直接解析：字段 / 行字段 / 值字段 / 总计",
+  );
+
+  const base = parsePivotsFromRaw(makeMinimalPivotRaw());
+  assert(base.length === 1, "最小透视表：解析出 1 张");
+  const p0 = base[0];
+  assert(p0 && p0.name === "PivotTable1" && p0.hostSheet === "透视" && p0.host.cell === "A3", "最小透视表：名称 / 宿主");
+  assert(p0 && p0.source.sheet === "明细" && p0.source.ref === "A1:C4", "最小透视表：源区域");
+  assert(
+    p0 && p0.filters.length === 0 && p0.cols.length === 0 && JSON.stringify(p0.rows) === JSON.stringify(["类别"]),
+    "最小透视表：四区字段与顺序",
+  );
+  assert(
+    p0 && p0.values.length === 1 && p0.values[0].field === "金额" && p0.values[0].agg === "sum" &&
+      p0.values[0].caption === "求和项:金额" && p0.values[0].showDataAs === "normal",
+    "最小透视表：值字段聚合 / 标题 / showDataAs",
+  );
+  assert(
+    p0 && p0.layoutFlags.compact && p0.layoutFlags.compactData && !p0.layoutFlags.outline &&
+      !p0.layoutFlags.outlineData && p0.layoutFlags.indent === 1,
+    "最小透视表：布局标志默认值",
+  );
+  assert(
+    p0 && p0.rowGrandTotals && p0.colGrandTotals && p0.rowSubtotals && !p0.colSubtotals,
+    "最小透视表：总计 / 分类汇总默认开关",
+  );
+  assert(p0 && p0.recalc.supported && p0.recalc.reasons.length === 0, "最小透视表：支持应用内重算");
+
+  const derived = parsePivotsFromRaw(makeMinimalPivotRaw({ includeMeta: false }));
+  assert(
+    derived.length === 1 && derived[0].name === "PivotTable1" && derived[0].host.sheet === "透视" &&
+      derived[0].source.sheet === "明细" && derived[0].recalc.supported,
+    "最小透视表：缺 caches/tables 元数据时可按关系反推",
+  );
+
+  // 总计 / 分类汇总开关关闭
+  const offTable = PARSE_TABLE_XML
+    .replace('rowGrandTotals="1" colGrandTotals="1"', 'rowGrandTotals="0" colGrandTotals="0"')
+    .replace('<pivotField axis="axisRow" showAll="0">', '<pivotField axis="axisRow" showAll="0" defaultSubtotal="0" subtotalTop="0">');
+  const off = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: offTable }))[0];
+  assert(off && !off.rowGrandTotals && !off.colGrandTotals, "总计开关关闭被解析");
+  assert(off && !off.rowSubtotals && off.rowSubtotalTop, "字段 defaultSubtotal=0 → 行分类汇总关闭");
+  const topOffTable = PARSE_TABLE_XML.replace(
+    '<pivotField axis="axisRow" showAll="0">',
+    '<pivotField axis="axisRow" showAll="0" subtotalTop="0">',
+  );
+  const topOff = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: topOffTable }))[0];
+  assert(topOff && topOff.rowSubtotals && !topOff.rowSubtotalTop, "字段 subtotalTop=0 → 行小计在底部");
+
+  // 日期分组
+  const dateCache = PARSE_CACHE_XML.replace(
+    PARSE_CATEGORY_FIELD,
+    `<cacheField name="日期" numFmtId="0"><sharedItems containsString="1" count="0"/><fieldGroup base="0"><rangePr groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-12-31T00:00:00"/><groupItems count="1"><s v="Jan"/></groupItems></fieldGroup></cacheField>`,
+  );
+  const dateDetail = parseCacheDefinitionDetail(dateCache);
+  assert(
+    dateDetail.fields[0]?.name === "日期" && dateDetail.fields[0]?.grouped === true &&
+      dateDetail.fields[0]?.groupKind === "date" && dateDetail.fields[0]?.groupBy === "months",
+    "cache 解析：日期分组标记（fieldGroup / rangePr@groupBy）",
+  );
+  const datePivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCache }))[0];
+  assert(datePivot && datePivot.rows[0] === "日期", "日期分组：字段名取缓存字段");
+  assert(datePivot && !datePivot.recalc.supported, "日期分组：不支持应用内重算");
+  const dateReason = datePivot?.recalc.reasons.find((r) => r.kind === "groupedField");
+  assert(
+    !!dateReason && dateReason.field === "日期" && dateReason.groupKind === "date" && dateReason.detail === "months",
+    "日期分组：原因带字段 / 分组类型 / token",
+  );
+
+  // 数值分组
+  const numCache = PARSE_CACHE_XML.replace(
+    PARSE_CATEGORY_FIELD,
+    `<cacheField name="数量" numFmtId="0"><sharedItems containsNumber="1" count="0"/><fieldGroup base="0"><rangePr startNum="0" endNum="100" groupInterval="10"/><groupItems count="10"><n v="0"/></groupItems></fieldGroup></cacheField>`,
+  );
+  const numPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: numCache }))[0];
+  assert(numPivot && numPivot.rows[0] === "数量", "数值分组：字段名取缓存字段");
+  assert(numPivot && !numPivot.recalc.supported, "数值分组：不支持应用内重算");
+  const numReason = numPivot?.recalc.reasons.find((r) => r.kind === "groupedField");
+  assert(
+    !!numReason && numReason.field === "数量" && numReason.groupKind === "numeric" && numReason.detail === "numeric",
+    "数值分组：原因带字段 / numeric 类型",
+  );
+
+  // 值显示方式 showDataAs
+  const pctTable = PARSE_TABLE_XML.replace(
+    'name="求和项:金额" fld="1" subtotal="sum"',
+    'name="求和项:金额" fld="1" subtotal="sum" showDataAs="percentOfTotal"',
+  );
+  const pctPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: pctTable }))[0];
+  assert(pctPivot && pctPivot.values[0].showDataAs === "percentOfTotal", "showDataAs 原值被解析");
+  assert(pctPivot && !pctPivot.recalc.supported, "showDataAs 非 normal：不支持应用内重算");
+  const pctReason = pctPivot?.recalc.reasons.find((r) => r.kind === "showDataAs");
+  assert(
+    !!pctReason && pctReason.field === "求和项:金额" && pctReason.detail === "percentOfTotal",
+    "showDataAs：原因带标题 / 值",
+  );
+  const explicitNormalTable = PARSE_TABLE_XML.replace(
+    'name="求和项:金额" fld="1" subtotal="sum"',
+    'name="求和项:金额" fld="1" subtotal="sum" showDataAs="normal"',
+  );
+  const explicitNormal = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: explicitNormalTable }))[0];
+  assert(explicitNormal?.recalc.supported === true, "showDataAs=normal 仍支持应用内重算");
+
+  // 计算字段
+  const calcCache = PARSE_CACHE_XML.replace(
+    PARSE_AMOUNT_FIELD,
+    `<cacheField name="金额" numFmtId="0" formula="类别*2"><sharedItems containsNumber="1" count="0"/></cacheField>`,
+  );
+  const calcDetail = parseCacheDefinitionDetail(calcCache);
+  assert(
+    calcDetail.fields[1]?.name === "金额" && calcDetail.fields[1]?.formula === "类别*2",
+    "cache 解析：计算字段 formula",
+  );
+  const calcPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: calcCache }))[0];
+  assert(calcPivot && !calcPivot.recalc.supported, "计算字段：不支持应用内重算");
+  const calcReason = calcPivot?.recalc.reasons.find((r) => r.kind === "calculatedField");
+  assert(
+    !!calcReason && calcReason.field === "金额" && calcReason.detail === "类别*2",
+    "计算字段：原因带字段 / 公式",
+  );
+
+  // 不支持的聚合方式（product 等 PivotAgg 以外的 subtotal）
+  const productTable = PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="product"');
+  const productPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: productTable }))[0];
+  assert(
+    productPivot && productPivot.values[0].agg === null && productPivot.values[0].rawSubtotal === "product",
+    "不支持的聚合：agg=null 并保留原 subtotal",
+  );
+  assert(productPivot && !productPivot.recalc.supported, "不支持的聚合：不支持应用内重算");
+  const aggReason = productPivot?.recalc.reasons.find((r) => r.kind === "unsupportedAggregation");
+  assert(
+    !!aggReason && aggReason.field === "求和项:金额" && aggReason.detail === "product",
+    "不支持的聚合：原因带标题 / subtotal",
+  );
+
+  // 外部数据源（无 worksheetSource）
+  const extCache = PARSE_CACHE_XML.replace(
+    '<cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource>',
+    '<cacheSource type="external"/>',
+  );
+  const extPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: extCache }))[0];
+  assert(
+    extPivot && !extPivot.hasWorksheetSource && extPivot.source.sheet === "" && extPivot.source.ref === "",
+    "外部数据源：无 worksheetSource 时源区域为空",
+  );
+  assert(
+    extPivot && !extPivot.recalc.supported && extPivot.recalc.reasons.some((r) => r.kind === "externalSource"),
+    "外部数据源：不支持应用内重算",
+  );
+
+  // 多种限制同时存在：原因全部列出
+  const combo = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCache, tableXml: pctTable }))[0];
+  assert(
+    combo && !combo.recalc.supported && combo.recalc.reasons.length === 2 &&
+      combo.recalc.reasons.some((r) => r.kind === "groupedField") &&
+      combo.recalc.reasons.some((r) => r.kind === "showDataAs"),
+    "多重限制：原因全部列出（分组 + showDataAs）",
+  );
+
+  // pivot-list 数据来源也带出重算限制
+  const listItems = pivotListFromRaw(makeMinimalPivotRaw({ cacheXml: calcCache }));
+  assert(
+    listItems.length === 1 && listItems[0].name === "PivotTable1" && listItems[0].hostSheet === "透视" &&
+      listItems[0].sourceSheet === "明细" && listItems[0].sourceRef === "A1:C4" &&
+      !listItems[0].recalc.supported && listItems[0].recalc.reasons[0]?.kind === "calculatedField",
+    "pivot-list：带出源区域与重算限制原因",
+  );
+}
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -1058,6 +1512,8 @@ async function main(): Promise<void> {
   await testPoiCoexistence();
   await testExcelJsIntegration();
   await testPureFunctionsAndErrors();
+  await testPivotParserFixtures();
+  testPivotParserRecalcSupport();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);
