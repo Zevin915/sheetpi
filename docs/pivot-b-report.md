@@ -1,0 +1,293 @@
+# 透视表 B-b 交付报告
+
+> 日期：2026-12-15 ｜ 执行：Orca worker（`task_427a9e46c406`，dispatch `ctx_3516a23f1cfe`）
+> 分支：`hz915/pivot-pb3`（基于 main `b8dd6e6`；未 push、未 bump 版本、未碰「进度记录」）
+> 规划依据：`docs/plan-20261215-pivot.md` §5.1 / §5.2.1–5.2.3 / §5.3 / §5.4 / §5.5 / §6（PB-3 行）；V 结论：`docs/pivot-v-validation.md`（C3 / C7 / C10）；A 报告：`docs/pivot-a-report.md`。
+> 测试与探针数据全部为脚本自造的通用假数据（东区/西区、甲/乙、Q1/Q2、100/200 等），无任何真实业务数据。
+>
+> 本文件先落 PB-3 一节；后续 PB-4/PB-5/PB-6/PB-7/PB-8 可续写各自小节。
+
+## PB-3：聚合引擎 + 紧凑布局静态渲染 + 缩进映射 + pivotStore/接线 + 撤销联动 + 应用内刷新
+
+### 1. 提交索引
+
+| 提交 | 内容 |
+|---|---|
+| `eac18e4` | 代码：新增 `src/pivot/compute.ts`、`render.ts`、`pivotStore.ts`；`src/convert.ts` 缩进映射与 `attachCreatedPivots` 调用点/输出回执；`src/App.tsx` `getSnapshot` 注入 `__pivotDefs`、保存成功后采纳输出 `__pivotRaw` 并清会话记录、会话恢复重新登记；i18n `pivot` 新块；`scripts/test-pivot-create.ts` 扩充 PB-3 用例（360/0） |
+| 本文所属提交 | 文档：本报告 + `docs/DEVELOPMENT.md` 测试入口补一行（`test-pivot-create.ts`） |
+
+### 2. 改动 / 新增文件清单
+
+| 文件 | 性质 | 内容 |
+|---|---|---|
+| `src/pivot/compute.ts` | 新增 | `computePivot` 聚合引擎；`pivotValueFieldCapabilities` / `assertPivotValueCapabilities` 能力校验；`pivotValuesEqual`；另导出简写别名 `compute = computePivot`；纯函数、无 DOM/Univer 依赖 |
+| `src/pivot/render.ts` | 新增 | `renderPivot` 紧凑布局静态渲染；`renderPivotFromGrid`；别名 `render = renderPivot`；`pivotHeaderSignature` / `renderCellAt`；`PIVOT_INDENT_PX = 12`、`PIVOT_RENDER_COLORS`；纯函数，PB-4 预览直接复用 |
+| `src/pivot/pivotStore.ts` | 新增 | 会话记录（按工作簿 unit id）；`attachCreatedPivots`（表头一致性校验 + 源网格抽取 + PB-1 写出 + 整包自检）；保存输出回执；`createPivotTable` / `refreshPivot` / `readPivotSourceGrid`；`writePivotRenderToSheet`；`computeRefreshedPivot` |
+| `src/convert.ts` | 改 | 对齐映射加 `pd.l` ↔ exceljs `alignment.indent`（1 级 = 12px，双向互逆）；`snapshotToXlsx` 末尾在 `reattachPivotParts` 之后调用 `attachCreatedPivots`，并在快照带 `__pivotDefs` 时把最终输出重新提取的透视元数据写入回执 |
+| `src/App.tsx` | 改 | `getSnapshot` 注入 `__pivotDefs` / `__pivotUnitId`；`doSave` / `onSaveAs` 三处成功分支（写回、另存为 saved、下载）调用 `applyCreatedPivotSaveResult`：清除对应会话记录、以输出回执 `__pivotRaw` 更新文档透视状态；`applyDoc` 对会话恢复快照里的 `__pivotDefs` 重新登记 |
+| `src/i18n/zh-CN.ts`、`en-US.ts` | 改 | 新增 `pivot` 文案块（插在 summary 与 theme 之间）：`rowLabels` / `columnLabels` / `grandTotal` / `blankLabel` / `sheetName` / `sheetNameN` / `err.*` / `refresh.*` |
+| `scripts/test-pivot-create.ts` | 改 | 原有 PB-0/PB-1 用例保持 213 项；新增 PB-3 用例 147 项，共 360 通过 / 0 失败 |
+| `docs/DEVELOPMENT.md` | 改 | 测试清单补 `test-pivot-create.ts` 一行 |
+| `docs/pivot-b-report.md` | 新增 | 本报告 |
+
+未触碰：`src/pivot/parse.ts`（PB-2 并行）、`src/pivot/model.ts`、`src/summary.ts`、`src/pivot/xml.ts`、`src/pivot/wiring.ts`（均按现有导出复用）；未新增依赖；未改 Rust。
+
+### 3. 开工探针：GETPIVOTDATA 对紧凑布局的识别（Univer 1.4.0）
+
+**环境与方法**：`pnpm exec vite --port 5211`（开发页），headless Chrome + CDP（`/usr/bin/python3` + websocket-client，脚本放在临时目录）。用 `__SHEETPI__.loadSnapshot` 摆了一张按最终紧凑布局样式渲染的两行字段表（锚点在 A1；表无列字段）：
+
+| 单元格 | 内容 | 样式 |
+|---|---|---|
+| A1 / B1 | `行标签` / `求和项:销售额` | 粗体 + 底色 |
+| A2 / B2 | `华东` / 300 | 粗体（外层标签行=小计行） |
+| A3 / B3 | `产品 A` / 90 | A3 样式 `pd: { l: 12 }`（内层缩进） |
+| A4 / B4 | `产品 B` / 210 | `pd: { l: 12 }` |
+| A5 / B5 | `华北` / 150 | 粗体 |
+| A6 / B6 | `产品 A` / 150 | `pd: { l: 12 }` |
+| A7 / B7 | `总计` / 450 | 粗体 |
+
+`getCellStyleData()` 实读 A1 = `{bl:1,bg:{rgb:"#D9E1F2"}}`、A3/A4 = `{pd:{l:12}}`。
+
+三条 `=GETPIVOTDATA(...)` 实跑结果（`getValue()` / `getCellData()`）：
+
+| 查询 | 期望 | 实际 |
+|---|---|---|
+| `=GETPIVOTDATA("求和项:销售额", A1, "产品", "产品 A")`（只给内层项） | 90 | **90**（v=90, t=2） |
+| `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东", "产品", "产品 A")`（外层+内层） | 90 | **90** |
+| `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东")`（只给外层项） | 300 | **300** |
+
+**结论**：装机 Univer 1.4.0 的缩进祖先推断（`pd.l`）在中文表头文案 + 中文值标题（第一参数逐字等于 `dataField@name` 的 `求和项:销售额`）下，三条要求路径全部认得，静态样式不需要为扫描逻辑调整。**探针通过**。
+
+**顺带观察（PB-6 范围，不阻塞 PB-3）**：
+- `=GETPIVOTDATA("销售额", A1, "区域", "华东")`（用源字段名而不是值标题）返回 `#REF!`：上游只识别英文聚合前缀（`sum of ` 等），中文前缀「求和项:」不在表里。
+- `=GETPIVOTDATA("求和项:销售额", A1)`（不带字段条件、取总计）返回 `#REF!`：上游找 `Grand Total` / ` TOTAL` 等英文标签，不认「总计」。
+- 本探针按任务要求测的是两行字段（无列字段）紧凑表；带列字段的查询组合留 PB-6/PB-7 的用例与三端/应用内验证。
+
+### 4. `src/pivot/compute.ts` 聚合引擎
+
+规则（与 `src/summary.ts` 同口径）：
+
+- **计数**数非空单元格（`null` / `undefined` / `""` 以外都算，含文本、布尔、错误值、纯空格串）；**求和 / 平均 / 最大 / 最小**只统计有限数值单元格，文本与空白忽略。
+- 无数值单元格时：求和 = `0`（与 summary 的 `SUMPRODUCT` 同口径）；平均 / 最大 / 最小 = `null`（表里写空白，对应 summary 的 `""`）。
+- **能力校验**：列里至少有一个有限数值单元格才视为数值列；非数值列只允许 `count`。`pivotValueFieldCapabilities(spec, grid, options)` 返回每个值字段的 `{numericField, numericCells, nonEmptyCells, allowed, allowedAggs, reason?}`（与 `spec.values` 对齐），`assertPivotValueCapabilities` 抛带语言文案的错误；`computePivot` 内部也会校验，非数值列做非计数聚合直接抛错（PB-4/PB-5 应先调能力校验给 UI/AI 提示）。
+- **标签与排序**：行/列标签按字段值升序（数值按大小、文本按当前语言 `localeCompare(..., {numeric:true, sensitivity:"base"})`，布尔 false<true，空白排最后）；分组键带类型前缀（数字 1 与文本 "1" 是两个组）。
+- **行展开**：外层行字段每组先出小计行（`kind:"subtotal"`，小计值就落在该分组标签行），再出子项；叶子行 `kind:"leaf"`；`level` 为缩进层级（外层 0，逐级 +1），`path` 为标签路径，`label` 为该行显示标签。`rowGrandTotals` 为末尾总计行 `grandTotal`（始终计算；是否输出由 render 决定）。`rowSubtotals=false` 时只输出叶子行。
+- **列展开顺序**：列组合升序 → 每个列组合内按 `spec.values` 顺序展开值字段 → 末尾列总计列（`spec.colGrandTotals` 为真时，按 `spec.values` 顺序，每值字段一列）。`columns` 数组与每行 `values[]` 一一对齐；`rowTotals` 始终按值字段顺序提供。无列字段时 `columns` = 值字段顺序，不出现额外总计列。
+- `filters`（页字段）：v1 compute 不按页字段筛选（PivotSpec 只有字段名、没有选中项），见已知限制。
+
+**导出接口**：
+
+```ts
+computePivot(spec: PivotSpec, rawGrid: PivotGrid, options?: PivotComputeOptions): PivotComputeResult
+pivotValueFieldCapabilities(spec: PivotSpec, rawGrid: PivotGrid, options?: PivotComputeOptions): PivotValueCapability[]
+assertPivotValueCapabilities(spec: PivotSpec, rawGrid: PivotGrid, options?: PivotComputeOptions): void
+pivotValuesEqual(a: PivotComputedValue, b: PivotComputedValue, eps?: number): boolean
+```
+
+`PivotComputeResult`：`{ fields, dataRows, rowFields, colFields, columns, rows, grandTotal, capabilities, labels }`。
+`PivotComputedColumn`：`{ colLabels: string[], value: PivotValueSpec, valueIndex, isTotal, groupIndex }`。
+`PivotComputedRow`：`{ kind: "leaf"|"subtotal"|"grandTotal", path: string[], label, level, values: PivotComputedValue[], rowTotals: PivotComputedValue[] }`。
+
+### 5. `src/pivot/render.ts` 紧凑布局静态渲染
+
+**与 PB-1 对齐的尺寸约定**：`headerRows = pivotHeaderRowCount(spec)`（1 + 有列字段 + 多值字段）；行数 = `headerRows + 数据行（小计+叶）+ (rowGrandTotals ? 1 : 0)`；列数 = `1 + columns.length`（首列行标签）。
+
+**表头**：
+
+- 有列字段：两行表头 —— 第一行左格=值标题（`spec.values[0].caption`）、右格=「列标签」；第二行左格=「行标签」、右边=列项（多列字段用 `" / "` 连接，写在每组首列）+「总计」（`colGrandTotals` 时写在总计列组首列）；多个值字段时再多一行，在每个值列写对应值字段标题（与 F3 夹具 3 行表头一致）。
+- 无列字段：单值一行（左「行标签」、右边值标题）；多值时两行（第一行值标题+「列标签」、第二行「行标签」+值标题们），与 PB-1 `pivotHeaderRowCount` 对齐。
+- 表头区每格（含空白格）加粗 + 底色 `PIVOT_RENDER_COLORS.headerBg = "#D9E1F2"`。
+
+**行与样式**：
+
+- 行标签并成一列：外层小计行只写外层标签一次（`bold:true`，不缩进）；内层标签每级缩进 `PIVOT_INDENT_PX = 12` px（`style.indent`；写进 Univer 是 `style.pd.l`），不用前导空格；空白格保留位置但值为 `null`。
+- 每组小计值落在分组标签那一行（子项之前）；末尾总计行 `grandTotal` 加粗；小计行与总计行所有数据格加粗。
+- 列宽：`colWidths[]` 按单元格文本宽度估算（中文按 2、其他按 1，单位 px），首列把 `style.indent` 计入，按缩进后最长标签留够（下限 88px，数据列下限 72px，上限 320px）。
+- 数值格式 v1 不继承源列格式：`style.numFmt` 不设置（默认 General）；`style` 结构为 `{ bold?, bg?, indent?, numFmt? }`。
+
+**导出接口**：
+
+```ts
+export const PIVOT_INDENT_PX = 12;
+export const PIVOT_RENDER_COLORS: { headerBg: "#D9E1F2" };
+renderPivot(spec: PivotSpec, computed: PivotComputeResult): PivotRenderResult
+renderPivotFromGrid(spec: PivotSpec, rawGrid: PivotGrid, options?: { lang?: Lang }): { computed, render }
+pivotHeaderSignature(render: PivotRenderResult): PivotHeaderCellSnapshot[] // 表头区指纹（撤销校验用）
+renderCellAt(render: PivotRenderResult, r: number, c: number): PivotRenderCell | undefined
+```
+
+`PivotRenderResult`：
+
+- `cells: { r, c, v, role, style?: { bold?, bg?, indent? } }[]`（相对透视表左上角，0 起，行优先，包含空白格；`role` 为 `header | subtotalLabel | leafLabel | grandTotalLabel | subtotalValue | leafValue | grandTotalValue`）。
+- `rows` / `cols` / `headerRows` / `colWidths[]`。
+- `header: { topLeft, valueTitle, rowLabels, columnLabels, valueCaptions[], grandTotal, grid[][] }`（表头三格/矩阵，PB-4 预览与 PB-6 可直接读）。
+- `dimensions: { headerRows, dataRows, totalRows, totalCols }`（`dataRows` 含小计行、不含总计行，与 `estimatePivotLayout` 同口径）；`dims` 为其简称并附 `rows`/`cols`。
+- `body: { kind, level, label, values[] }[]`（含总计行）；`anchor: { cell, row, col }`。
+
+**PB-4 预览用法**：调用 `renderPivotFromGrid(spec, grid)`（或先 `computePivot` 再 `renderPivot`），直接按 `cells` 画前 8 行 × 6 列，`style.indent` 作为 `padding-left` px，表头底色用 `PIVOT_RENDER_COLORS.headerBg`，与最终写入工作表的 `render` 完全同源；写入 API 见 §7。
+
+### 6. 缩进映射（`src/convert.ts`）
+
+- 常量：`PIVOT_INDENT_PX = 12`（来自 `render.ts`）：**1 级 Excel `alignment.indent` = 12px Univer `pd.l`**。
+- 导入（`buildStyle`）：`alignment.indent > 0` → `st.pd = { l: Math.round(indent) * 12 }`；`indent = 0` 不产生 `pd`。
+- 导出（`applyExcelStyle`）：`st.pd.l > 0` → `alignment.indent = Math.max(1, Math.round(pd.l / 12))`（`st.padding.l` 也兼容读取）。
+- 往返单测（`test-pivot-create.ts` 的 `testIndentRoundTrip`）：`pd.l=12/24` 导出为 exceljs `alignment.indent=1/2`（`styles.xml` 实写 `indent="1"/"indent="2"`），经 `xlsxToSnapshot` 导入回来仍为 `pd.l=12/24` 且保留粗体；外部 `alignment.indent=3` 导入为 `pd.l=36`，再导出仍为 `3`。
+- 影响面回归：`test-convert.ts` 通过（退出码 0）、`test-regressions.ts` 121 ok / 0 FAIL。
+
+### 7. `src/pivot/pivotStore.ts` + 接线
+
+**会话记录**（纯函数，按工作簿 unit id）：
+
+- `registerPivotDef(unitId, def)` / `getPivotDefs(unitId)` / `getPivotDefsForSnapshot(unitId)` / `clearPivotDefs(unitId, names?)` / `resetPivotDefsForTests()`。
+- `PivotSessionDef = { spec, header: {r,c,v}[], headerRows, rows, cols, hostSheetId? }`：`header` 是创建/刷新时的表头区指纹；`rows/cols` 用于刷新时清旧区域。
+- `getSnapshot`（App.tsx）注入 `snap.__pivotDefs`（可序列化副本）与 `snap.__pivotUnitId`（仅当该工作簿有会话定义时）。
+- `applyDoc` 对会话恢复快照里的 `__pivotDefs` 重新登记（刷新页面后第一次保存不丢定义）。
+
+**保存时写出（`attachCreatedPivots`）**：
+
+1. 对每条 `__pivotDefs` 先做**撤销联动校验** `hostMatchesPivotHeader(snapshot, def)`：宿主表还在（按表名，找不到再按 `hostSheetId` 跟随会话内改名），且从左上角到表头最后一行的每个格子的值都与创建/刷新时的 `header` 一致；不一致（静态写入被撤销/被改/宿主表被删）**静默丢弃**该定义（不抛错；可传 `onDrop(def, reason)` 观察原因，测试用）。
+2. 从快照源表 cellData 按 `spec.source.ref` 抽源网格 `pivotGridFromSnapshot`（源表不存在/引用非法则丢弃）。
+3. 调用 PB-1 `attachPivotPackage(zip, spec, grid, { locationRef })`：新缓存 + 新 pivotTable（紧凑布局）+ 六处接线；**`locationRef` 用实际渲染尺寸**（`render.cols × render.rows`，相对 host.cell）覆盖 PB-1 的笛卡尔积估算（见 §10 说明）。
+4. 全部挂完后跑 `checkPivotPackage(zip)` 自检；不过则丢弃全部新建透视表、返回原 buffer（静态值保留）。
+
+**保存后收尾（App.tsx + 输出回执）**：
+
+- `snapshotToXlsx` 在 `attachCreatedPivots` 之后，若快照带 `__pivotDefs`，从**最终输出 buffer**重新 `detectPivotTables` + `extractPivotParts`，写入 `setPivotSaveOutput({ unitId, raw, count, sheets, extras? })`。
+- 保存成功后 `applyCreatedPivotSaveResult`（`doSave` 写回 / `saveAsNew` saved / `downloaded` 三个成功分支）：`consumePivotSaveOutput(unitId)` → `clearPivotDefs(unitId, names)` 清掉本批会话记录 → 以输出 `raw` / `count` / `sheets` 更新文档的 `pivotRaw` / `pivotCount` / `pivotSheets` 与快照 `__pivots` / `__pivotRaw`（并移除 `__pivotDefs` / `__pivotUnitId`）。输出里没有任何透视时清空文档透视状态。之后再次保存走 A 的「导入透视表保真」路径；重开也是 A 的导入路径。
+
+**创建 API（PB-4 / PB-5 调用）**：
+
+```ts
+createPivotTable(specInput: PivotSpec, rawGrid: PivotGrid, options?: CreatePivotOptions): Promise<CreatePivotResult>
+interface CreatePivotOptions {
+  lang?: Lang;
+  sheetBaseName?: string;   // 默认「数据透视表」/「Pivot Table」
+  activate?: boolean;       // 默认 true
+  register?: boolean;       // 默认 true（登记会话记录，保存时写真透视表）
+  workbook?: any;           // 默认当前活动工作簿
+}
+interface CreatePivotResult {
+  sheetName: string; sheetId: string;
+  spec: PivotSpec;          // 实际使用：host.sheet=新表名，host.cell 缺省 A1，name 冲突时会加 _2/_3 后缀
+  computed: PivotComputeResult; render: PivotRenderResult;
+  def: PivotSessionDef; unitId: string;
+}
+```
+
+- 新工作表名：`数据透视表`，已存在则 `数据透视表_1`、`数据透视表_2`…（自定义 `sheetBaseName` 用 `_1` 后缀）；`spec.host.sheet` 被忽略并替换成新表名，`spec.host.cell` 保留（缺省 A1）。
+- 写入：`writePivotRenderToSheet` 把整张渲染结果以 `setValues` 的 `ICellData` 矩阵一次写入（字符串用 `t=1`，因此 `=1+1`、`00123` 这类标签保持文本、不会被当公式/数字解析；每格带完整 Univer 样式 `{bl,bg,pd}`），再设列宽。整个「建表 + 写值/样式 + 列宽」包在一个 `beginSheetpiUndoGroup()` 撤销批次里（浏览器实测撤销 1 步即回到建表前）。
+- 本 API 不标记文档 dirty、不弹 toast；PB-4/PB-5 调用成功后自行标记 dirty / 刷新 UI。
+- 校验在创建前完成：源表在工作簿中存在、`validatePivotSpec`、值字段能力；失败不建表。
+
+**应用内刷新 API（PB-5 `pivot-refresh` 核心）**：
+
+```ts
+refreshPivot(options?: RefreshPivotOptions): Promise<RefreshPivotResult>
+interface RefreshPivotOptions {
+  name?: string;                        // 省略时刷新当前工作簿全部会话创建的透视表
+  lang?: Lang; unitId?: string; workbook?: any;
+  importedNames?: string[];             // 已知导入透视表名（PB-5 从 __pivotRaw / 只读列表传入）
+  importedTables?: { name?: string }[]; // 或直接传 snapshot.__pivotRaw.tables
+  readGrid?: (spec: PivotSpec) => PivotGrid; // 测试覆写
+}
+interface RefreshPivotResult {
+  ok: boolean;
+  refreshed: { name: string; sheet: string; rows: number; cols: number }[];
+  unsupported: { name?: string; code: "unsupported-imported"|"not-found"|"source-missing"|"host-missing"|"error"; reason: string }[];
+  reason?: string;
+}
+export const refreshPivotTable = refreshPivot; // 别名
+```
+
+- 会话内创建的透视表：按会话 `PivotSpec` 用 `readPivotSourceGrid` 从当前源表读数据 → `computeRefreshedPivot`（纯函数，可单测）重算 → 同一撤销批次里先清旧区域再重写静态区/样式/列宽 → 更新会话定义的表头指纹与尺寸。缺失源表/宿主表返回对应 `code`+`reason`。
+- 导入的透视表：当前 `parse.ts` 没有行/列/值字段与聚合方式解析，指定 `name` 且命中 `importedNames/importedTables` 时返回 `code:"unsupported-imported"` 与明确原因（「不支持应用内重算：导入透视表的结构解析尚未提供行/列/值字段与聚合方式」）；未指定 name 时在刷新会话表之外把已知导入表列进 `unsupported`。PB-2 合并后按 §8 接口衔接即可接进来。
+- 其他导出：`readPivotSourceGrid(workbook, source, lang?)`（按 source 区域读源网格，日期样式的数字会转成显示文本按标签用）；`computeRefreshedPivot(def, grid, {lang?})`；`writePivotRenderToSheet(target, row0, col0, render, {clearRows?, clearCols?})`；`pivotStyleToUniver(style)`（`style.indent` → `pd.l`）。
+
+**PB-4 接入要点**：选区读源网格（建议原始值 + 日期列用显示文本）→ 组装 `PivotSpec`（`name` 建议按工作簿现有透视表数顺延，如 `PivotTable1/2…`；`host.cell` 可传 `"A3"` 或空）→ 调 `createPivotTable(spec, rawGrid, { lang })` → 成功后标记 dirty / 激活新表；预览用 `renderPivotFromGrid(spec, rawGrid)`，按 `cells/colWidths/header` 画。弹窗本身不在 PB-3 范围。
+
+**PB-5 接入要点**：`pivot-create` 用 `readPivotSourceGrid` 或工具层读到的网格 + `createPivotTable`；`pivot-refresh` 调 `refreshPivot({ name, importedNames/importedTables })` 并把 `reason`/`unsupported` 原样返回；`pivot-list` 的会话创建部分读 `getPivotDefs(unitId)`，导入部分读 PB-2 的解析结果。
+
+**PB-6 接入要点**：表头文案/值标题从 `PivotRenderResult.header`（`topLeft` / `valueTitle` / `rowLabels` / `columnLabels` / `grandTotal` / `valueCaptions`）和 `computed.labels` 取；当前静态布局左上角=值标题（有列字段/多值）或行标签（单值无列字段），值列标题是 `dataField@name`（如「求和项:销售额」）；中文聚合前缀与「总计」标签仍是 PB-6 要补的。
+
+### 8. 给 PB-2 的解析接口需求（导入透视表应用内刷新）
+
+PB-3 未改 `src/pivot/parse.ts`。现有导出只能拿到 `pivotTableDefinition` 的 `{name, cacheId, locationRef}` 和缓存定义的 `{sourceSheet, sourceRef, fieldNames}`，无法判断行/列/页/值字段、聚合方式、布局与总计开关，因此导入表刷新返回 `unsupported-imported`。PB-2 合并后，`pivotStore.refreshPivot` 希望 `parse.ts` 提供类似：
+
+```ts
+export interface ParsedPivotTableStructure {
+  name: string;
+  cacheId: string;
+  locationRef?: string;
+  hostSheet?: string;                 // 由宿主表 rels 调用方已知，可回填
+  layout: "compact" | "outline" | "tabular" | "unknown";
+  rowFields: { field: string; subtotal?: boolean }[];
+  colFields: { field: string }[];
+  pageFields: { field: string; selectedItem?: string }[];
+  dataFields: { field: string; agg: "sum"|"count"|"avg"|"max"|"min"|"unknown"; caption?: string; showDataAs?: string }[];
+  rowGrandTotals: boolean;
+  colGrandTotals: boolean;
+  /** 不支持应用内重算的原因（分组字段、值显示方式、计算字段/项、外部源等）；空数组=可算 */
+  unsupportedReasons: string[];
+  /** 对应缓存（共享项）信息，可按 cacheId 关联 */
+  cache?: { sheet?: string; ref?: string; fields: string[]; sharedItems?: Record<string, { kind: "s"|"n"|"b"|"e"|"m"; value?: string }[]> };
+}
+export function parsePivotTableStructure(pivotTableXml: string): ParsedPivotTableStructure;
+```
+
+接入方式（合并后 1 个函数即可）：`refreshPivot` 对 `unsupported` 分支调用 PB-2 结构解析 → 若 `unsupportedReasons` 为空，组装 `PivotSpec`（`rows/cols/filters/values` 用 field+caption+agg，`layout:"compact"`、三个总计开关取解析值、`source` 取 cache 的 sheet/ref、`host` 取当前宿主表 + locationRef 左上角；caption 缺省时用 `defaultValueCaption(field, agg, lang)`）→ 读源网格 → `renderPivotFromGrid` 重写静态区（复用 `writePivotRenderToSheet`，锚点用原 location 左上角；清旧区域按 locationRef 跨度）。另外若解析器能提供 `pivotTable@name → hostSheet` 与 `locationRef`，可顺便支持导入表的名称/定位展示。
+
+### 9. 测试结果
+
+**Node 套件（最终复跑）**：
+
+| 套件 | 结果 |
+|---|---|
+| `pnpm exec tsc --noEmit` | 干净 |
+| `scripts/test-pivot-create.ts` | **360 通过 / 0 失败**（原 213 + PB-3 147） |
+| `scripts/test-pivot.ts` | 61 通过 / 0 失败 |
+| `scripts/test-pivot-package.ts`（先生成夹具） | 57 通过 / 0 失败 |
+| `scripts/test-convert.ts` | 跑完无失败（退出码 0） |
+| `scripts/test-regressions.ts` | 121 ok / 0 FAIL |
+| `scripts/test-confirm-undo.ts` | 61 passed / 0 failed |
+| `scripts/test-i18n.ts` | 22 通过 / 0 失败 |
+| `scripts/test-i18n-live.ts` | 7 通过 / 0 失败 |
+| `scripts/test-ai-prompt-guard.ts` | 8 通过 / 0 失败 |
+| `scripts/test-regress-assistant.ts` | 236 ok / 0 FAIL |
+| `scripts/test-regress-files-summary.ts` | 112 ok / 0 FAIL |
+| `scripts/test-chart-wizards.ts` | 155 ok / 0 FAIL |
+| `scripts/test-feature-toggles.ts` | 38 通过 / 0 失败 |
+
+`test-pivot-create.ts` 新增的 PB-3 用例覆盖：计数/求和/平均/最大/最小对空白与文本的规则；非数值列能力校验（仅计数、求和抛错）；与 summary.ts 同口径对拍（行字段+列字段+求和/计数，逐叶格/小计/总计/行总计）；小计与总计位置；多值+列字段列展开顺序；多行字段小计/关小计；紧凑布局渲染（表头三格、内层缩进一级、外层标签只写一次、小计落分组行、总计行、无列字段单行表头、多值三行表头、总计开关、列宽含缩进）；完整组合下渲染尺寸与 `estimatePivotLayout` 一致；`pd.l` ↔ `alignment.indent` 双向往返；创建→`snapshotToXlsx` 输出含全部透视部件且再解析仍是透视表（`checkPivotPackage` 通过、`__pivotRaw` 可提取、location 按实际尺寸 A3:D10）；撤销联动（表头被撤销/被改/宿主表被删→静默丢弃；只改数据区→保留）；会话记录与刷新核心（新增/覆盖/清理/快照抽网格/重算后静态值、小计、总计、表头指纹更新）。
+
+**浏览器探针（dev server 5211 + headless Chrome CDP，Univer 1.4.0）**：
+
+- **GETPIVOTDATA 探针**：见 §3，三条全中。
+- **创建/刷新 API 探针**（`createPivotTable` / `refreshPivot` / `getSnapshot` / `snapshotToXlsx`）：新表名「数据透视表」；A3 起静态值 8 行 × 4 列正确（东区 150/200/350、甲 100/200/300、乙 50/0/50、西区 70/80/150、甲 70/80/150、总计 220/280/500）；表头样式 `{bl:1,bg:{rgb:"#D9E1F2"}}`、内层标签 `{pd:{l:12}}`、总计行 `{bl:1}`、列宽 107；`undoProbe()` 创建后 `undos:1`（撤销分组内 11 个 mutation 合并一步）；`getSnapshot()` 带 `__pivotDefs:1` 且 `__pivotUnitId === wb.getId()`；改源数据后 `refreshPivot({name})` 返回 `ok:true`，静态值更新（东区 Q1 150→1050、总计 1120/280/1400）；`snapshotToXlsx` 输出 `detectPivotTables: count 1, sheets:["数据透视表"]`、`extractPivotParts` tables location `A3:D10`、回执 `{count:1, hasRaw:true}`；第二次创建得「数据透视表_1」。
+- **文本安全 + 撤销联动探针**：源标签 `=1+1`、`00123` 写入后 `{v:"=1+1",t:1,hasF:false}`、`{v:"00123",t:1}`（保持文本，不解析公式/数字）；创建后保存输出 detect count=1；调用 Univer 撤销后宿主表消失，再 `getSnapshot`+`snapshotToXlsx` 输出 detect count=0（定义因宿主/表头校验被静默丢弃）。
+- **App 保存流程探针**：创建后编辑源表一格 → 点保存 → 浏览器下载确认 → 抓取 blob：25909 字节，`detectPivotTables` count=1、raw table `PivotTable1` @ `数据透视表` location `A3:D10`；保存成功后 `getPivotDefs(unitId)` 长度 0（会话记录已清）、`getSnapshot().__pivotDefs` 为 0；**第二次保存**仍输出含 pivot 的 xlsx（count=1，location A3:D10），证明已采纳输出 `__pivotRaw` 并走 A 保真路径。
+
+**e2e**：`SHEETPI_URL=http://localhost:5211/ /usr/bin/python3 scripts/e2e.py` 本轮跑到 **295 ok / 10 FAIL** 后在尾段因 headless Chrome 连接被重置（`ConnectionResetError`，e2e.py:2444）中止；10 条 FAIL 与既有尾段抖动清单一致（底部求和 pill / 万元 / 亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行）。透视相关段全部通过：提示条、15.7c、15.7c2 8 项（另存下载 43685 字节、pivotTable 部件、`refreshOnLoad="1"`、`<pivotCaches>`、Content_Types/rels、编辑值）。另：首次 e2e 在 15.7e 首次触发 sql.js 依赖预构建导致 Vite 整页 reload 而中止（131 ok / 0 FAIL），重启 dev server 预构建后复跑得到上述结果。
+
+### 10. 已知限制与遗留
+
+1. **缺失组合（非笛卡尔积）**：`render/compute` 只输出数据里实际出现的行/列组合；PB-1 的 `estimatePivotLayout` 用 sharedItems 唯一值数相乘估算（笛卡尔积）。完整组合下两者已对齐并有单测；有缺失组合时 `attachCreatedPivots` 用 `locationRef` 覆盖成实际渲染尺寸（如 A3:D10），避免 XML 与静态区不一致。PB-1 自身估算未改。
+2. **`rowSubtotals=false` 的静态布局**：v1 只输出叶子行（尺寸与 PB-1 估算/`firstDataRow` 口径一致），不额外输出外层分组标题行；v1 默认 `rowSubtotals=true`（Excel 紧凑默认），若后续要支持无小计但仍显示外层标签，需要先和 PB-1 的 location 行数约定对齐。
+3. **页字段（`spec.filters`）**：compute/render v1 不按页字段筛选，也不在静态区画页字段行；XML 仍按 PB-1 写 `pageFields`。Excel 打开刷新时若出现页字段占位行，静态区可能被覆盖/下移；v1 不提供页字段选择（写在已知限制，PB-4 可先不暴露筛选区或后续包补）。
+4. **多列字段**：静态表头把列字段组合用 `" / "` 连在一行（PB-1 的 `pivotHeaderRowCount` 未为多列字段增加行数）；单列字段与 F3 一致。
+5. **空组数值**：求和 = 0、平均/最大/最小 = 空白（null），与 summary.ts 口径一致；Excel 对某些「无数据」的子项×列组合可能显示空白而非 0，静态值与刷新后的显示可能有这一差异（数值语义一致）。
+6. **数值格式**：v1 不继承源列格式，默认 General（不写 `numFmt`）；表头底/粗体/缩进是固定样式，不做主题化。
+7. **导入透视表应用内刷新**：当前返回 `unsupported-imported`，待 PB-2 结构解析合并后按 §8 接口衔接；未改 `parse.ts`。
+8. **日期列**：`PivotGrid` 约定由调用方把日期列转成显示文本；`readPivotSourceGrid` 对「数字但显示文本像日期」的格做了启发式转换；`attachCreatedPivots` 从快照抽源网格时使用快照原始值（日期列在 XML 共享项里可能是序列号，Excel `refreshOnLoad=1` 刷新后会按显示文本重排）。
+9. **创建 API 的职责边界**：不标记 dirty / 不弹 toast / 不做 PivotModal；`spec.name` 仅在本次会话记录内自动去重（`_2` 后缀），与导入透视表同名时需调用方（PB-4/PB-5）保证工作簿内唯一；重命名源表后若未同步 `spec.source.sheet`，保存会因源表缺失丢弃定义；宿主表改名在会话内按 `hostSheetId` 跟随。
+10. **撤销联动**：撤销静态写入不会立刻删会话记录（同图表口径，定义不进撤销栈）；保存时由表头指纹校验静默丢弃，保存成功后再清会话记录。
+11. **App 会话恢复**：`applyDoc` 会从恢复快照的 `__pivotDefs` 重新登记会话定义；该路径按代码逻辑实现、未做 IndexedDB 恢复的浏览器端到端实测。
+12. **e2e**：尾段 10 条既有 FAIL 与 headless renderer 连接重置为环境既有现象，未在本包修；透视段全绿。
+13. **i18n 新增键**：规划 §5.3 只点名表头文案「行标签」「列标签」，实际实现另加了 `pivot.grandTotal/blankLabel/sheetName/sheetNameN/err.*/refresh.*`（zh/en 同增，tsc 与 i18n 测试通过）；中文前缀/汇总标签识别仍归 PB-6。
+
+### 11. 与规划的偏差 / 补充说明
+
+1. **`attachCreatedPivots` 精确 `locationRef`**：PB-1 `estimatePivotLayout` 基于 sharedItems 计数（笛卡尔积），PB-3 对有缺失组合的数据用渲染尺寸覆盖 `locationRef`；完整组合下结果相同（单测断言一致）。
+2. **表头行数**：严格采用 PB-1 `pivotHeaderRowCount`（1 + 有列 + 多值），无列字段多值为两行表头（值标题|列标签，行标签|值标题们），与多值+列字段的三行表头区分；单值无列字段仍是一行「行标签|值标题」。
+3. **缩进单位**：取 12px/级（`PIVOT_INDENT_PX`），满足 `pd.l` ↔ `alignment.indent` 往返与每级一档；后续如需更大/可视调档只改常量即可同步双向映射与渲染。
+4. **创建 API 命名/返回**：`createPivotTable` 忽略传入的 `host.sheet`（固定新表）、`host.cell` 缺省 A1；返回实际 `spec`（含自动去重后的 name）。
+5. **保存流程**：`snapshotToXlsx` 只负责在最终输出 buffer 上重新提取元数据并写入模块级回执；清会话记录与采纳 `__pivotRaw` 放在 App 保存成功分支（写回/另存/下载）执行，避免保存失败提前清空。
