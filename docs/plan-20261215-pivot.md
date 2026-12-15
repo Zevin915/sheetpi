@@ -7,6 +7,8 @@
 > **行号基准**：main `2e0181d`（0.1.9）。估算口径：执行者全是 AI worker，全文只用小时级 / 天级，按 10 小时 ≈ 1 天折算。
 > 第一轮的估算用的是旧口径，本文不沿用它的数字，只沿用它的现状盘点。
 >
+> **决策记录（2026-12-15）**：主人拍板新建透视表的默认布局用紧凑布局（Excel 新版默认样式），接受 PB-3、PB-4 各多 2-3 小时。本文的布局建议、V 的 F3 夹具和 B-b 的估算已按此更新；表格布局留作后续选项。
+>
 > **核验标记**：✔ 实跑过 ｜ ◐ 读码或读包得出、没有实跑 ｜ ✘ 核验不成立。
 > 本文只做规划：没有改产品代码，没有开过 WPS / Excel，也没有跑 e2e（要开发服务器，尾段还有既有抖动）。
 
@@ -18,9 +20,9 @@
 |---|---|---|---|---|
 | V 验证 | 证明「手写最小集 + refreshOnLoad + 不写 records」在 Excel / WPS 上成立，把 WPS 的行为测成结论 | PV-1、PV-2 | 6-8 小时（半天级） | G-V（§3.5） |
 | A 保真 | 编辑后保存、导出、大文件模式保存都把透视部件搬回去；悬空引用有防御 | PA-1 ~ PA-4 | 20-30 小时；PA-3 与 PA-2 并行时关键路径 17-25 小时（1-2 天级） | G-A（§4.5） |
-| B-b 创建 | 选区 → 四区配置 → 写出真透视表；副产品：只读视图、GETPIVOTDATA 中文标签 | PB-0 ~ PB-8 | 49-74 小时：主体 40-60 小时（4-6 天级）+ 副产品 9-14 小时（约 1 天级）；两个 worker 并行时关键路径约 30-45 小时 | G-B（§5.5） |
+| B-b 创建 | 选区 → 四区配置 → 写出真透视表（紧凑布局）；副产品：只读视图、GETPIVOTDATA 中文标签 | PB-0 ~ PB-8 | 53-80 小时：主体 44-66 小时（4-7 天级）+ 副产品 9-14 小时（约 1 天级）；两个 worker 并行时，功能做齐（到 PB-5）约 34-51 小时，连同 PB-7、PB-8 收尾约 44-66 小时 | G-B（§5.5） |
 
-三阶段合计 75-112 小时。若 V 发现 WPS 必须有 records 部件才肯刷新，B-b 追加 1-2 天级（§3.6）。
+三阶段合计 79-118 小时。若 V 发现 WPS 必须有 records 部件才肯刷新，B-b 追加 1-2 天级（§3.6）。
 
 六个关键判断：
 
@@ -28,7 +30,7 @@
 2. **GETPIVOTDATA 不用移植。** 装机的 Univer 1.4.0 已经带了完整实现并自动注册（◐ `@univerjs/engine-formula@1.4.0` 的 `lib/plugin-BO47k05w.js:31977`、`:34036`、`:44035-44043`），缺的只是中文标签（「求和项:」「总计」「汇总」）。B 阶段这项从「移植 517 行」改成「中文标签层 + 用例」，3-5 小时。
 3. **V 的唯一不确定点是 WPS 对 `refreshOnLoad` 的态度，而本机没有 Excel。** worker 能自测的只有 WPS macOS 和 LibreOffice；Excel 双平台和 WPS Windows 必须主人目验，每轮 30-45 分钟。规划把这拆成「worker 做得完的部分」和「必须交接的部分」，不让 V 卡在等目验上。
 4. **保真的防御做「跟随」而不是「剔除」。** 源表改名、宿主表改名都能靠「导入时记下的表 id」跟随；源表被删时按「字段名指纹」在全簿重新定位；实在定不了才剔除，并在手动保存时弹确认。保存末尾加一道整包自检，自检不过宁可整包剔除，也不产出会让 Excel 弹「修复」的文件。
-5. **B-b 写表格布局的透视表，放在新工作表。** 表格布局（每个行字段一列）在应用内的静态渲染最简单，也最容易被 GETPIVOTDATA 的扫描逻辑认出来；放新工作表则零覆盖风险。紧凑布局留作后续选项。
+5. **B-b 写紧凑布局的透视表，放在新工作表。** 默认布局是 Excel 新版的默认样式紧凑布局，主人 2026-12-15 拍板。紧凑布局的静态渲染比表格布局多三件事：行字段并成一列并用左内边距缩进，表头多一格「列标签」，缩进要补导出和导入。PB-3、PB-4 因此各多 2-3 小时。装机的 Univer 对紧凑布局有现成的 GETPIVOTDATA 祖先推断（✔ `plugin-BO47k05w.js:32093-32143`），这一块不用额外做。放新工作表仍是零覆盖风险，表格布局留作后续选项。
 6. **分支从 main 新开，和在途分支只有同文件不同 hunk 的重叠。** 唯一要排队的是 B-b 的 AI 任务接线（PB-5）：它和批量操作 API 改同一批文件，排在批量操作 API 落地之后。
 
 ---
@@ -83,14 +85,16 @@
 
 | 夹具 | 内容 | 回答什么 |
 |---|---|---|
-| F1 | 行 = 区域，值 = 求和(销售额)，紧凑布局 | 最小集基线 |
-| F2 | 行 = 产品，页 = 季度，值 = 求和(销售额)，紧凑布局 | 页字段占位（结果区要下推两行） |
-| F3 | 行 = 区域 + 产品，列 = 季度，值 = 求和(销售额) + 计数(销售额)，**表格布局**（`compact="0" outline="0"`），带行列总计 | 二维、多值、表格布局是否被认可（B-b 默认写这种） |
+| F1 | 行 = 区域，值 = 求和(销售额)，布局属性照 excelize 的默认写法 | 最小集基线（excelize 蓝图原样） |
+| F2 | 行 = 产品，页 = 季度，值 = 求和(销售额)，布局属性照 excelize 的默认写法 | 页字段占位（结果区要下推两行） |
+| F3 | 行 = 区域 + 产品，列 = 季度，值 = 求和(销售额) + 计数(销售额)，**紧凑布局**（布局属性照 Excel 样本：根 `indent="0" outline="1" outlineData="1"`，行字段不写 `compact` / `outline`），带行列总计 | 二维、多值、两个行字段的紧凑布局是否被认可（B-b 默认写这种）；缩进和小计怎么呈现 |
 | F4 | 两张透视表各用一张源表，两个缓存 | 复现 §1 第 3 条的多缓存缺陷 |
-| F5 | WPS macOS 里手工建一张透视表另存，再用脚本改两个源数据格子并打上 `refreshOnLoad="1"` | A 的产物形状在真实存盘文件上成立吗 |
+| F5 | WPS macOS 里手工建一张透视表（两个行字段，默认布局）另存，再用脚本改两个源数据格子并打上 `refreshOnLoad="1"` | A 的产物形状在真实存盘文件上成立吗；真实文件里紧凑布局的标签缩进和小计长什么样 |
 | F1s / F2s / F3s | F1-F3 的哨兵版（结果区静态值全写 999999） | 判读「是否自动刷新」（§1 第 8 条） |
 
-可选：apache/poi 仓库的 `test-data/spreadsheet/ExcelPivotTableSample.xlsx`（Apache-2.0；GitHub API 实查该目录 836 个文件里名字含 pivot 的只有它一个，没有下载核对）作为「Excel 亲手写的」样本，只用来对照结构。
+F3 为什么照 Excel 样本写：Excel 新建透视表的默认就是紧凑布局，excelize 的默认写法却和它不一样。规划时下载核对了 apache/poi 的 `ExcelPivotTableSample.xlsx`（✔ `docProps/app.xml` 标 Microsoft Excel 16.0300）：根属性是 `indent="0" outline="1" outlineData="1"`，没有写 `compact` / `compactData`（规范默认都是开；◐ 经检索工具转述 ECMA TC45 草案的 `sml-pivotTable.xsd`，没有打开原文核对），行字段是 `<pivotField axis="axisRow" showAll="0">`，不带 `compact` / `outline`。excelize 的默认写法在四个布局属性里只写 `compactData="1"`，再给每个行、列字段各写上 `compact="0" outline="0"`（◐ `pivotTable.go:744-754`、`:1050-1051`，master `66d5f70f56`），渲染出来是哪一种布局没有验证过。B-b 要写的是 Excel 那一种，所以 F3 验它；F1、F2 保持 excelize 蓝图原样，继续回答「最小集成不成立」。表格布局的变体等真要支持时再加。
+
+参照：同一个 POI 样本（Apache-2.0；GitHub API 实查该目录 836 个文件里名字含 pivot 的只有它一个）是「Excel 亲手写的」样本，规划时已下载核对过布局属性和表头单元格。V-0 重新下载一份，除了结构，再对照宿主表的表头单元格；它只有一个行字段，内层标签的缩进怎么存要看 F5 和 C6 的另存回传。
 
 ### 3.3 改动文件清单
 
@@ -116,8 +120,8 @@
 
 | 步 | 内容 | 估算 |
 |---|---|---|
-| V-0 | 取参照：浅克隆 excelize（走 ghfast），对照 `pivotTable.go:668-813`、`xmlPivotCache.go`、`templates.go:202-203` 列一张「最小集元素清单」；openpyxl 3.1.5 的 pivot 模块本机已有（`/Users/hz/Library/Python/3.9/lib/python/site-packages/openpyxl/pivot/`）；在 WPS macOS 里手工建一张透视表另存，留作 F5 的底本和结构对照 | 1 小时 |
-| V-1 | 写夹具生成器，出 8 个文件；同一脚本再把 F1、F3、F4 过一遍现状链路（`xlsxToSnapshot` → `snapshotToXlsx`，不改任何代码）另存一份，给 C0 用 | 2 小时 |
+| V-0 | 取参照：浅克隆 excelize（走 ghfast），对照 `pivotTable.go:668-813`、`xmlPivotCache.go`、`templates.go:202-203` 列一张「最小集元素清单」；openpyxl 3.1.5 的 pivot 模块本机已有（`/Users/hz/Library/Python/3.9/lib/python/site-packages/openpyxl/pivot/`）；下载 POI 样本，对照紧凑布局的属性和宿主表的表头单元格；在 WPS macOS 里手工建一张两个行字段的透视表另存，留作 F5 的底本和结构对照 | 1 小时 |
+| V-1 | 写夹具生成器，出 8 个文件（F3 的静态区和 `location` 偏移按紧凑布局摆，样式见 §5.2.3）；同一脚本再把 F1、F3、F4 过一遍现状链路（`xlsxToSnapshot` → `snapshotToXlsx`，不改任何代码）另存一份，给 C0 用 | 2 小时 |
 | V-2 | 写校验器和它的测试；对夹具、F5 底本跑一遍 | 1.5 小时 |
 | V-3 | 三端开验（§3.5 的矩阵） | worker 1.5-2 小时；主人 30-45 分钟 |
 | V-4 | 结论回填 `docs/pivot-v-validation.md` | 1 小时 |
@@ -136,8 +140,8 @@
 | C3 | 哨兵版打开后哨兵消失（自动刷新生效） | F1s、F2s、F3s、F5 |
 | C4 | 手动刷新可用：改两个源数据格子，刷新后值跟着变 | F1、F3、F5 |
 | C5 | 能拖字段：把一个字段从行拖到列或筛选，布局变化，再刷新正常 | F1、F3 |
-| C6 | 另存为新文件不报错；另存文件回传，worker 解包，和最小集逐元素对照 | F3 |
-| C7 | 表格布局显示和 XML 声明一致 | F3 |
+| C6 | 另存为新文件不报错；另存文件回传，worker 解包，和最小集逐元素对照，重点看布局属性和内层标签的缩进怎么存 | F3 |
+| C7 | 紧凑布局和 Excel 新建的一样：行字段并成一列，内层标签缩进；外层字段的小计落在哪一行；表头三格（值标题、列标签、行标签）的文案 | F3、F5 |
 | C8 | 页字段占了两行，结果区没有被压住 | F2 |
 | C9 | 两张透视表都正常（各端）；再用 SheetPi 未编辑另存 F4 后重开，确认多缓存缺陷是否复现 | F4 |
 | C10 | 值字段的标题各端显示成什么（`Sum of 销售额` 还是「求和项:销售额」），切换聚合后标题会不会自动变 | F3 |
@@ -147,6 +151,7 @@
 - 必须满足：Excel 至少一个平台上 C1、C2、C4、C5 全过。不满足说明最小集蓝图有问题，B-b 暂停，回协调者。
 - 必须有结论：WPS 的 C3（自动刷新 / 不自动但可手动 / 手动也失败）。结论只影响文案和静态值双写的精度，不影响是否开工。
 - C0 是给现状留的基线。它不通过，说明今天的「未编辑保真」在那一端本来就有问题，要单独排查和上报，不混进 A 的验收。
+- 进 PB-3 之前必须有结论：C7。紧凑布局是 B-b 的默认布局，PB-3 的静态样式照 C7 的观察来写；结论没回来之前先按 Excel 的默认样式做。
 - 目验没回来之前，B-b 只允许启动 PB-0、PB-1（纯函数，不接进产品链路）。
 
 ### 3.6 风险与回退
@@ -157,7 +162,7 @@
 | WPS 不自动刷新 | C3 哨兵还在，C4 通过 | 可接受。A / B 的文案写「WPS 中请手动刷新一次」；B 的静态值双写必须算准 |
 | WPS 打不开或弹修复 | C1 不通过 | B-b 暂停。备选是补写 `pivotCacheRecords`（B-b 追加 1-2 天级），回协调者决策 |
 | Excel 弹修复 | C1 不通过 | 先用校验器查接线，再对照 excelize 输出找差异；1 小时内定位不到就停下问 |
-| 表格布局的最小集不被认可 | C7 不通过 | 改回紧凑布局（`compact="1" compactData="1"`），B 的静态渲染加缩进分支（PB-3 多 2-3 小时） |
+| 紧凑布局的属性不被认可，或者显示成了别的布局 | C7 不通过 | 对照 Excel 样本逐属性比对根上的 `indent` / `outline` / `outlineData`，以及行字段上有没有多写属性；1 小时内定位不到就停下问 |
 | Excel 目验迟迟不回来 | 「待目验」超过一轮 | 不阻塞 V 结束和 A 开工；只阻塞 B-b 的 PB-2 以后的包 |
 | 下载的第三方文件 | — | POI 样本、excelize 克隆放独立空目录，脚本放在别处；读它们的 Python 用 `-I` 跑 |
 
@@ -321,7 +326,7 @@ UI 接线由 e2e 的新段覆盖（T3 的另存流程和提示条文案）。
 
 ---
 
-## 5. 阶段 B-b：创建（主体 4-6 天级 + 副产品约 1 天级）
+## 5. 阶段 B-b：创建（主体 4-7 天级 + 副产品约 1 天级）
 
 ### 5.1 目标与范围
 
@@ -332,13 +337,13 @@ v1 支持：
 - 源：工作表内的单个连续区域，首行是表头。
 - 字段类型：文本、数值、空白。日期列按显示文本当标签处理。
 - 聚合：求和、计数、平均值、最大、最小（与 `src/summary.ts` 的 `Agg` 对齐）。
-- 布局：表格布局，行字段各占一列，外层字段带小计，带行总计和列总计。
+- 布局：紧凑布局，Excel 新版新建透视表的默认样式（2026-12-15 主人拍板）。行字段并成一列「行标签」，内层标签缩进；外层字段带小计，带行总计和列总计。
 - 值字段 1-3 个，可以同时有列字段。
 - 位置：固定放新工作表（「数据透视表」「数据透视表_N」）。
 
 v1 不做（逐条写进文档的「已知限制」）：
 
-- 紧凑布局和大纲布局（模型里留 `layout` 字段）。
+- 大纲布局和表格布局（模型里留 `layout` 字段，需要时再加）。
 - 数值分组、日期分组、百分比 / 差异等「值显示方式」、计算字段、计算项、标签筛选和值筛选、自定义排序。
 - 外部数据源、数据模型、以「表格」对象为源。
 - 放到现有工作表的指定位置。
@@ -358,7 +363,7 @@ interface PivotSpec {
   host: { sheet: string; cell: string };   // 宿主表和左上角
   filters: string[]; rows: string[]; cols: string[];
   values: { field: string; agg: PivotAgg; caption: string }[];
-  layout: "tabular";
+  layout: "compact";                      // 2026-12-15 定：v1 只写紧凑布局，表格 / 大纲留作后续选项
   rowSubtotals: boolean; rowGrandTotals: boolean; colGrandTotals: boolean;
 }
 ```
@@ -370,7 +375,7 @@ interface PivotSpec {
 | excelize | TS | 要点 |
 |---|---|---|
 | `addPivotCache`（`pivotTable.go:668-721`） | `buildCacheDefinition(spec, grid)` | `saveData="0"`、`refreshOnLoad="1"`、版本号 3 / 8 / 3（`templates.go:202-203`）；`sharedItems` 按列扫描，五类分支照抄 `addStringItem` / `addNumberItem` / `addBooleanItem` / `addErrorItem` / `addMissingItem`，类型标志填错会触发 Excel 修复 |
-| `addPivotTable`（:725-813） | `buildPivotTableDefinition(spec, sharedItems)` | `location`、`pivotFields`（axis、dataField、items）、`rowFields` / `rowItems` / `colFields` / `colItems`（最小占位）、`pageFields`、`dataFields`、`pivotTableStyleInfo`；表格布局写 `compact="0" outline="0"` |
+| `addPivotTable`（:725-813） | `buildPivotTableDefinition(spec, sharedItems)` | `location`、`pivotFields`（axis、dataField、items）、`rowFields` / `rowItems` / `colFields` / `colItems`（最小占位）、`pageFields`、`dataFields`、`pivotTableStyleInfo`；布局属性照 Excel 样本写（见 §3.2 的说明）：根 `indent="0" outline="1" outlineData="1"`（excelize 写的 `compactData="1"` 留着不冲突）；行字段上去掉 excelize 默认加的 `compact="0" outline="0"`，其余照旧；`location` 的三个偏移按表头行数算，样本是 `firstHeaderRow="1" firstDataRow="2" firstDataCol="1"` |
 | 接线（:294-317） | `src/pivot/wiring.ts` | A-2 抽出来的六处接线（第二轮 §2.1 的五处，加上 worksheet 里的 `<pivotTableParts>`），编号取「现有最大编号 + 1」。`<pivotCaches>` 要排在 `calcPr` 之后、`extLst` 之前：exceljs 的输出末尾没有 `extLst`，现状直接追加在 `</workbook>` 之前是对的，抽公共模块时写成按元素定位，不依赖这个巧合 |
 
 属性全集和默认值对照 openpyxl 的 `pivot/table.py`、`cache.py`。本机没有 Go 工具链，做不了「和 excelize 的输出逐字节对比」，改为对照源码列元素清单，再靠 V 的三端开验兜底。
@@ -381,29 +386,36 @@ interface PivotSpec {
 
 #### 5.2.3 聚合引擎与静态渲染（`src/pivot/compute.ts`、`render.ts`、`pivotStore.ts`）
 
-- `compute(spec, rawGrid)`：按行字段组合、列字段组合分组聚合，输出标签矩阵和数值矩阵。规则：计数数的是非空单元格；求和、平均、最大、最小只看数值单元格；值字段不是数值列时只允许计数（UI 和 AI 两侧都拦）。标签升序排列。外层行字段每组后跟一行小计（「华东 汇总」），末尾一行「总计」。
-- 静态渲染的样式（表格布局、一个行字段、一个列字段、一个值字段）：
+- `compute(spec, rawGrid)`：按行字段组合、列字段组合分组聚合，输出标签矩阵和数值矩阵。规则：计数数的是非空单元格；求和、平均、最大、最小只看数值单元格；值字段不是数值列时只允许计数（UI 和 AI 两侧都拦）。标签升序排列。外层行字段每组带小计，末尾一行「总计」；小计落在哪一行见下面的静态渲染。
+- 静态渲染的样式（紧凑布局；两个行字段、一个列字段、一个值字段）。照 Excel 新建透视表的默认样子画；外层字段的小计在上方、落在分组标签那一行（◐ 规范原文，经检索工具转述），以 V 的 C7 观察为准：
 
   ```
-  区域        产品    Q1     Q2     Q3     Q4     总计
-  华东        A      1,200  1,100  …      …      …
-  华东        B      …
-  华东 汇总           …      …      …      …      …
-  华北        …
-  总计               …      …      …      …      …
+  求和项:销售额 列标签
+  行标签          Q1       Q2       Q3       Q4       总计
+  华东            1,200    1,100    …        …        …        ← 外层标签，小计值落在这一行
+     产品 A       600      500      …        …        …        ← 内层标签缩进一级
+     产品 B       600      600      …        …        …
+  华北            …        …        …        …        …
+     产品 A       …        …        …        …        …
+  总计            …        …        …        …        …
   ```
 
-  写入走 Univer 的值写入接口，进同一个撤销批次，表头加粗加底色，总计行加粗。数值格式 v1 不继承源列格式。
+  - 表头。有列字段时是两行：第一行左格是值标题，右格是「列标签」；第二行左格是「行标签」，右边是列项和「总计」。没有列字段时只有一行：左格「行标签」，右边是值标题（✔ Excel 样本的两张透视表各是一种）。
+  - 外层标签只在该组的第一行写一次，下面的行留空；内层标签每级缩进一次。
+  - 缩进用单元格样式的左内边距（Univer 的 `pd.l`）表达，每级一档，不要用前导空格。装机的 Univer 渲染时认的就是它（✔ engine-render `lib/index.js:7667`），GETPIVOTDATA 判断紧凑布局的层级也只看它（✔ `plugin-BO47k05w.js:32093-32122`）。第一列的列宽要按缩进之后最长的标签留够，否则内层标签会被右边的数值格截断。
+
+  写入走 Univer 的值写入接口，进同一个撤销批次，表头加粗加底色，外层标签行和总计行加粗。数值格式 v1 不继承源列格式。
+- **缩进要补导出和导入。** `src/convert.ts` 的对齐映射现在只走水平、垂直、换行三项（✔ `:1157`、`:1595-1601`，全文没有 `indent`），缩进两个方向都会丢。不补的话，WPS 若不自动刷新，看到的静态区就是一列顶格的标签，层级看不出来。PB-3 给 `pd.l` 和 exceljs 的 `alignment.indent` 加一对映射；导入那一半会改变所有带缩进的 Excel 单元格在 SheetPi 里的显示，要跑 `test-convert` 和 `test-regressions` 确认没有回归。V 的 C3 若显示 WPS 会自动刷新，导出这一半可以降级成不做。
 - `pivotStore`：按工作簿的 unit id 记住「本次会话创建的透视表」。`getSnapshot` 把它注入 `__pivotDefs`；`snapshotToXlsx` 在回注原文件部件之后调用 `attachCreatedPivots`，逐个写出并接线。按 unit id 记录的好处是不用给 `AgentToolCtx` 加字段（那个类型正在被在途分支修改，见 §8.2）。
 - 保存成功后，以从输出文件里重新提取的 `__pivotRaw` 为准，清掉该文档的会话记录。之后再打开，它就是一张普通的「导入的透视表」，走 A 的规则。
 - **撤销联动。** 静态值可以撤销，透视定义不进撤销栈（和图表一样的口径）。为了不写出「静态值已被撤销、Excel 一刷新又长出来」的透视，`attachCreatedPivots` 先检查宿主表还在、左上角到表头那一行还和渲染结果一致，不一致就静默丢弃这条定义。
 - 应用内刷新：`pivot-refresh` 按当前源数据重算并重写静态区。v1 不自动重算，源数据改了以后点刷新，或者交给 Excel / WPS 打开时自动刷新。
 
-PB-3 开工先做 1 小时探针：在开发页里按上面的样式摆一张表，跑 `=GETPIVOTDATA(...)`，确认 Univer 的扫描逻辑认得这个布局；不认得就调静态样式，而不是去改 GETPIVOTDATA 的匹配逻辑。
+PB-3 开工先做 1 小时探针：在开发页里按上面的样式摆一张两个行字段的表，跑三条 `=GETPIVOTDATA(...)`——只给内层项、外层加内层、只给外层项——确认 Univer 的扫描逻辑都认得。上游对紧凑布局有现成的祖先推断：先按缩进，缩进之前先遇到空标签就退到按出现顺序（✔ `plugin-BO47k05w.js:32093-32143`；「三条都过」是读代码的推断，没有实跑）。探针不过就调静态样式，不去改上游的匹配逻辑。
 
 #### 5.2.4 四区 UI（`src/modals/PivotModal.tsx`、`src/features/pivotWizard.ts`）
 
-照 `SummaryModal` 的模式：字段云加 FieldMenu，四个投放区（筛选、列、行、值），值字段的芯片带聚合下拉，确认前给一个前 8 行 × 6 列的实时预览（引擎是纯函数，算起来很便宜）。接线照 `chartWizard.ts:909` 的 `onOpenSummaryWith`：选区没有表头时沿用它的表头识别；大文件模式下转「汇总表」。工具栏按钮放在「Σ 汇总」旁边，同样受 `has("summary")` 控制。Esc 关闭。
+照 `SummaryModal` 的模式：字段云加 FieldMenu，四个投放区（筛选、列、行、值），值字段的芯片带聚合下拉，确认前给一个前 8 行 × 6 列的实时预览（引擎是纯函数，算起来很便宜），预览按紧凑布局画，表头、缩进、留空都和写进工作表的一致。接线照 `chartWizard.ts:909` 的 `onOpenSummaryWith`：选区没有表头时沿用它的表头识别；大文件模式下转「汇总表」。工具栏按钮放在「Σ 汇总」旁边，同样受 `has("summary")` 控制。Esc 关闭。
 
 不新增功能开关：「54 个开关」写进了 README、文档、官网和探针，加一个要同步四处。
 
@@ -411,7 +423,7 @@ PB-3 开工先做 1 小时探针：在开发页里按上面的样式摆一张表
 
 | 任务 | 风险 | 参数 | 说明 |
 |---|---|---|---|
-| `pivot-create` | write | `range? sheet? rows[] cols[] filters? values[{field, agg}] name?` | 字段用列名；总是在新工作表创建 |
+| `pivot-create` | write | `range? sheet? rows[] cols[] filters? values[{field, agg}] name?` | 字段用列名；总是在新工作表创建；布局固定紧凑，不提供参数 |
 | `pivot-list` | read | 无 | 列出当前工作簿的透视表：名称、宿主表、源区域、四个区的字段 |
 | `pivot-refresh` | write | `name?` | 重算静态区；不支持应用内重算的透视表在返回里说明原因 |
 
@@ -423,7 +435,7 @@ PB-3 开工先做 1 小时探针：在开发页里按上面的样式摆一张表
 
 #### 5.2.7 GETPIVOTDATA 中文标签层（PB-6，副产品）
 
-现状：函数已注册，但只认英文标签（`"Grand Total"`、`" TOTAL"`、`"sum of "` 等十种前缀）。做法：从 `@univerjs/preset-sheets-core` 引入 `Getpivotdata`，写一个子类，把扫描和匹配部分换成 SheetPi 自己的实现，标签表同时认中文和英文：
+现状：函数已注册，但只认英文标签（`"Grand Total"`、`" TOTAL"`、`"sum of "` 等十种前缀）。做法：从 `@univerjs/preset-sheets-core` 引入 `Getpivotdata`，写一个子类，把扫描和匹配部分换成 SheetPi 自己的实现：匹配路径照抄上游的三条（表格列、缩进祖先、顺序兜底），标签表同时认中文和英文：
 
 | 位置 | 中文 | 英文 |
 |---|---|---|
@@ -443,7 +455,7 @@ PB-3 开工先做 1 小时探针：在开发页里按上面的样式摆一张表
 | `src/pivot/parse.ts` | PB-2 | 扩展 |
 | `src/modals/PivotInfoModal.tsx` | PB-2 | 新增。只读视图 |
 | `src/pivot/compute.ts`、`render.ts`、`pivotStore.ts` | PB-3 | 新增 |
-| `src/convert.ts` | PB-3 | `snapshotToXlsx` 末尾（:1376 之后）加 `attachCreatedPivots` |
+| `src/convert.ts` | PB-3 | `snapshotToXlsx` 末尾（:1376 之后）加 `attachCreatedPivots`；对齐映射里加 `pd.l` 和 `alignment.indent` 的导入、导出 |
 | `src/modals/PivotModal.tsx`、`src/features/pivotWizard.ts` | PB-4 | 新增 |
 | `src/App.tsx` | PB-2、PB-4 | 状态与上下文（:3581、:3863-3896 一带）、工具栏按钮（:4053-4057）、弹窗渲染（:4453 一带）、提示条的「查看」（:3998-4001） |
 | `src/App.css` | PB-4 | 筛选区等少量样式，只追加 |
@@ -451,7 +463,7 @@ PB-3 开工先做 1 小时探针：在开发页里按上面的样式摆一张表
 | `src/features/taskRunner.ts` | PB-5 | :73 之后插入三个 case |
 | `src/agent/toolRunner.ts` | PB-5 | :18 附近加一行 import；:828 之后加 `pivot_op` 块；不改 `AgentToolCtx` |
 | `src/pivot/getpivotdata.ts` | PB-6 | 新增 |
-| `src/i18n/zh-CN.ts`、`en-US.ts` | PB-2、PB-4、PB-5、PB-8 | 新键全部放新块 `pivot: {}`（插在 `summary` 块之后、`tr` 之前，zh :2240 之前，en :2245 之前）；zh / en 同时加 |
+| `src/i18n/zh-CN.ts`、`en-US.ts` | PB-2、PB-3、PB-4、PB-5、PB-8 | 新键全部放新块 `pivot: {}`（插在 `summary` 块之后、`tr` 之前，zh :2240 之前，en :2245 之前）；zh / en 同时加。PB-3 用到的是表头文案「行标签」「列标签」（en：`Row Labels` / `Column Labels`） |
 | `src/help.ts` | PB-8 | 新增「数据透视表」条目；守卫基线刷新，独立提交 |
 | `scripts/test-pivot-create.ts`、`scripts/test-pivot-getpivotdata.ts` | PB-1、PB-3、PB-6 | 新增 |
 | `scripts/e2e.py` | PB-7 | 新增一段 |
@@ -468,14 +480,14 @@ PB-0 → PB-1 → PB-3 是主线；PB-2 → PB-4 是第二条线，只依赖 PB-
 | PB-0 | 模型与测试骨架 | 2 小时 |
 | PB-1 | XML 写出器 + 单测 | 10-16 小时（1-2 天级） |
 | PB-2 | 解析器扩展 + 只读视图 + `pivot-list` 的数据来源 | 6-9 小时 |
-| PB-3 | 聚合引擎、静态渲染、会话记录、撤销联动、应用内刷新 | 8-12 小时（约 1 天级） |
-| PB-4 | 四区 UI 与 App 接线 | 6-9 小时 |
+| PB-3 | 聚合引擎、紧凑布局的静态渲染、缩进的导入导出、会话记录、撤销联动、应用内刷新 | 10-15 小时（1-1.5 天级）；布局定为紧凑后多 2-3 小时 |
+| PB-4 | 四区 UI 与 App 接线，预览按紧凑布局画 | 8-12 小时；布局定为紧凑后多 2-3 小时 |
 | PB-5 | AI 任务三处接线与目录文案 | 4-6 小时 |
 | PB-6 | GETPIVOTDATA 中文标签层 | 3-5 小时 |
 | PB-7 | 端到端实测与问题回流 | 8-12 小时（1 天级） |
 | PB-8 | 文档、帮助条目、官网素材 | 2-3 小时 |
 
-主体（PB-0、1、3、4、5、7、8）40-60 小时，落在批准的 4-7 天级包络里；副产品（PB-2、PB-6）9-14 小时。
+主体（PB-0、1、3、4、5、7、8）44-66 小时，落在批准的 4-7 天级包络里；副产品（PB-2、PB-6）9-14 小时。紧凑布局的代价（PB-3、PB-4 各多 2-3 小时）已经算在里面。
 
 ### 5.5 测试与验收门禁
 
@@ -483,10 +495,11 @@ PB-1 单测（纯 Node，对生成的 zip 跑 V 的 `checkPivotPackage`）：
 
 - 字段类型矩阵：纯文本、纯数值、整数和小数、带空白、文本和数值混在一列、布尔、错误值，每种都要 `checkPivotPackage` 通过，并逐属性对照 excelize 的五类分支。
 - 布局组合：只有行 / 行 + 列 / 行 + 页 / 行 + 列 + 页 / 一个值 / 三个值 / 多个行字段，共 7 组。
+- 布局属性：根上是 `indent="0" outline="1" outlineData="1"`，行字段上没有 `compact` / `outline`；`location` 的三个偏移和表头行数对得上（有列字段、没有列字段各一例）。
 - 编号：文件里已有两个缓存、三张透视表时，新写的编号不冲突，`cacheId` 唯一。
 - 与 A 共存：在一张带导入透视表的文件上再创建一张，两张都过自检。
 
-PB-3 单测：聚合结果与 `src/summary.ts` 的同口径结果对拍（同样的行字段、值字段、求和）；计数和求和对空白与文本的处理；小计与总计；多值加列字段的列展开顺序。
+PB-3 单测：聚合结果与 `src/summary.ts` 的同口径结果对拍（同样的行字段、值字段、求和）；计数和求和对空白与文本的处理；小计与总计；多值加列字段的列展开顺序；紧凑布局的渲染（表头三格、内层标签缩进一级、外层标签只写一次、小计和总计的位置）；`pd.l` 导出成 `alignment.indent` 再导入回来不变。
 
 PB-6 用例：中英文标签各至少 5 条（值标题、小计、总计、显式字段名）。
 
@@ -495,8 +508,8 @@ e2e 新段：加载夹具 → `__SHEETPI__.runTask("pivot-create", …)` → 新
 **门禁 G-B**：
 
 - 上面的单测和 e2e 新段全绿，§8.4 全量门禁不退步。
-- 三端（Excel Mac、Excel Windows、WPS）打开 SheetPi 创建的产物：识别为透视表、自动刷新后值与 SheetPi 里看到的一致、能拖字段、页字段生效、另存再开正常。Excel 和 WPS Windows 靠主人目验。
-- `=GETPIVOTDATA("求和项:销售额", A3, "区域", "华东")` 在中文界面下返回正确值；英文界面同样。
+- 三端（Excel Mac、Excel Windows、WPS）打开 SheetPi 创建的产物：识别为透视表、是紧凑布局（和 Excel 新建的一样）、自动刷新后值与 SheetPi 里看到的一致、能拖字段、页字段生效、另存再开正常。Excel 和 WPS Windows 靠主人目验。
+- `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东")` 和带内层项的 `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东", "产品", "A")` 在中文界面下返回正确值；英文界面同样。锚点用透视表的左上角：有列字段时它是值标题，没有列字段时同一行右边是值标题，两种上游的扫描都够得着（◐ 读 `plugin-BO47k05w.js:32004-32027` 得出，没有实跑）。
 
 ### 5.6 风险与回退
 
@@ -504,7 +517,9 @@ e2e 新段：加载夹具 → `__SHEETPI__.runTask("pivot-create", …)` → 新
 |---|---|---|
 | Excel 弹「修复」 | 五类分支逐属性对照；`sharedItems` 类型标志单独成表测试；每个夹具三端开验 | PB-1 是纯函数模块，回退它的提交不影响 A |
 | WPS 行为和 Excel 不一致 | V 的结论先行；静态值双写保证「打开即可看」 | 同上 |
-| 应用内静态区和 Excel 刷新后的排布不一致 | 表格布局 + 小计 + 总计尽量贴近；文案明示「以 Excel 刷新后的排布为准」 | — |
+| 应用内静态区和 Excel 刷新后的排布不一致 | 表头、缩进、小计的位置照 V 的 C7 观察实现，尽量贴近；文案明示「以 Excel 刷新后的排布为准」 | — |
+| 布局属性写成了别的布局 | PB-1 照 Excel 样本写，不照 excelize 给行字段加的 `compact="0" outline="0"`；V 的 F3 只验 Excel 样本这一种写法；PB-7 三端开验时看「字段窗格里是不是紧凑布局」 | PB-1 是纯函数，改属性重发，不动别的模块 |
+| WPS 不自动刷新时，静态区的层级看不出来 | PB-3 补缩进的导出和导入；WPS 侧的 C3 结论决定导出这一半做不做 | 缩进映射是 `convert.ts` 里的两处小改，可单独回退 |
 | 撤销之后透视表被静默丢弃 | 定义丢弃时给一条提示 | — |
 | 大数据量卡顿 | v1 限制源区域不超过 20 万格，超出提示改用汇总表 | — |
 | AI 把透视表建到不该建的地方 | 固定放新工作表；`pivot-create` 与 `summary` 同级的风险确认 | 摘掉工具栏按钮和任务目录三条即下线，引擎模块留着 |
@@ -526,10 +541,10 @@ e2e 新段：加载夹具 → `__SHEETPI__.runTask("pivot-create", …)` → 新
 | PA-3 | 大文件模式接线 | `src-tauri/src/sparse.rs`、`src/native.ts`、`App.tsx` 一行 | T13 绿；无透视文件输出逐字节不变 | `cargo test`、`test-pivot.ts` | 3-5 小时 | PV-1；可与 PA-2 并行 |
 | PA-4 | 回归、实测、文档 | 新增 `docs/pivot-preserve.md` | 全量门禁不退步；WPS macOS 实测记录在案；Excel 目验包和清单交付 | §8.4 全量 | 4-6 小时 | PA-2、PA-3 |
 | PB-0 | 模型与测试骨架 | 新增 `src/pivot/model.ts` | 类型定稿，两个并行包都能引用 | `tsc` | 2 小时 | G-V |
-| PB-1 | XML 写出器 | 新增 `src/pivot/xml.ts`、`scripts/test-pivot-create.ts` | §5.5 的 PB-1 四组单测全绿 | `test-pivot-create.ts`、`test-pivot-package.ts` | 10-16 小时 | PB-0 |
+| PB-1 | XML 写出器 | 新增 `src/pivot/xml.ts`、`scripts/test-pivot-create.ts` | §5.5 的 PB-1 五组单测全绿 | `test-pivot-create.ts`、`test-pivot-package.ts` | 10-16 小时 | PB-0 |
 | PB-2 | 解析器与只读视图（副产品） | `src/pivot/parse.ts`、新增 `src/modals/PivotInfoModal.tsx`、i18n | 对 V 的全部夹具和 F5 底本解析出的结构与实际一致；「查看」能列出每张透视表 | `test-pivot-create.ts` 的解析用例、`tsc` | 6-9 小时 | PB-0、PV-1 |
-| PB-3 | 聚合引擎、静态渲染、应用内刷新 | 新增 `src/pivot/compute.ts`、`render.ts`、`pivotStore.ts`；`src/convert.ts` 一处 | 与 `summary.ts` 同口径对拍一致；撤销联动用例通过；保存后重新打开仍是一张透视表 | `test-pivot-create.ts` | 8-12 小时 | PB-1；刷新功能依赖 PB-2 |
-| PB-4 | 四区 UI | 新增 `src/modals/PivotModal.tsx`、`src/features/pivotWizard.ts`；`App.tsx`、`App.css`、i18n | 从选区到新工作表的完整流程可走通；预览与最终结果一致；Esc 可关 | e2e 新段、`test-chart-wizards.ts` | 6-9 小时 | PB-0、PB-3 |
+| PB-3 | 聚合引擎、紧凑布局的静态渲染、缩进的导入导出、应用内刷新 | 新增 `src/pivot/compute.ts`、`render.ts`、`pivotStore.ts`；`src/convert.ts` 的 `attachCreatedPivots` 调用点和缩进映射 | 与 `summary.ts` 同口径对拍一致；紧凑布局渲染用例（表头三格、内层标签缩进、外层标签只写一次）通过；撤销联动用例通过；保存后重新打开仍是一张透视表 | `test-pivot-create.ts` | 10-15 小时（布局定为紧凑后多 2-3 小时） | PB-1、C7 的结论；刷新功能依赖 PB-2 |
+| PB-4 | 四区 UI，预览按紧凑布局画 | 新增 `src/modals/PivotModal.tsx`、`src/features/pivotWizard.ts`；`App.tsx`、`App.css`、i18n | 从选区到新工作表的完整流程可走通；预览与最终结果一致（表头、缩进、留空都对得上）；Esc 可关 | e2e 新段、`test-chart-wizards.ts` | 8-12 小时（布局定为紧凑后多 2-3 小时） | PB-0、PB-3 |
 | PB-5 | AI 任务接线 | `src/tasks.ts`、`src/features/taskRunner.ts`、`src/agent/toolRunner.ts`、i18n | 三个任务在目录里出现，中英文都有；执行结果与 UI 路径一致 | `test-regress-assistant.ts`、提示词守卫、`test-i18n.ts`、`tsc` | 4-6 小时 | PB-3、PB-4；批量操作 API 落地后 |
 | PB-6 | GETPIVOTDATA 中文标签层（副产品） | 新增 `src/pivot/getpivotdata.ts`、`scripts/test-pivot-getpivotdata.ts` | 中英文标签用例全绿；既有英文用例不回归 | `test-pivot-getpivotdata.ts`、e2e | 3-5 小时 | PB-3 |
 | PB-7 | 端到端实测 | `scripts/e2e.py` | e2e 新段通过；三端开验矩阵填满；发现的问题回流到对应包并复验 | 全量门禁 | 8-12 小时 | PB-1 ~ PB-6 |
@@ -558,7 +573,7 @@ G-V ──► PB-0 ──► PB-1 ──► PB-3 ──► PB-6
 |---|---|---|
 | PV-1 → A 的全部包 | 硬依赖 | A 的测试都吃 V 的夹具和校验器 |
 | PV-1 → PB-0、PB-1 | 硬依赖 | 同上 |
-| PV-2 → PA-4、PB-7 | 软依赖 | WPS 的结论决定文案；Excel 目验不回来时这两包先标「待目验」 |
+| PV-2 → PA-4、PB-3、PB-7 | 软依赖 | WPS 的结论决定文案；C7 的观察决定 PB-3 静态样式里缩进和小计的位置；Excel 目验不回来时 PB-3 先按 Excel 的默认样式做，PA-4、PB-7 先标「待目验」 |
 | G-V → PB-2 以后 | 硬依赖 | 最小集不被认可时，后面的包没有意义 |
 | A → B-b | 硬依赖 | B-b 的写出复用 A 抽出来的接线模块和整包自检；A 的保真规则决定「保存后重新打开」的行为 |
 | PA-1 → PA-2 | 硬依赖 | 同一组文件的前后两半 |
@@ -656,7 +671,7 @@ main `2e0181d` 上的基线（✔ 本文规划时实跑）：`test-regressions` 
 
 1. **Excel 目验通道。** 本机没有 Excel。V、A、B-b 各需要一轮 Excel 双平台（加 WPS Windows）目验，谁来哪台机器做、什么时候做。这决定 G-V、G-A、G-B 什么时候能真正关闭。
 2. **批量操作 API 的落地时间。** 决定 PB-5 排在它前还是后（建议后）。
-3. **新建透视表的默认布局。** 本文建议表格布局；如果偏好 Excel 默认的紧凑布局，V 的 F3 照样有效，PB-3、PB-4 各多 2-3 小时。
+3. **新建透视表的默认布局（已定）。** 2026-12-15 主人拍板：紧凑布局（Excel 新版默认样式），接受 PB-3、PB-4 各多 2-3 小时。本文已按此更新，这一条不再待定。
 4. **发版切分。** A 是否单独先发（建议是）；B-b 的版本号。
 
 ---
@@ -667,8 +682,11 @@ main `2e0181d` 上的基线（✔ 本文规划时实跑）：`test-regressions` 
 - 向导底座：`src/summary.ts:10`、`:40`、`:130`；`src/modals/SummaryModal.tsx`；`src/features/chartWizard.ts:909`、`:1113`；`src/appHelpers.ts:281`。
 - AI 接线：`src/tasks.ts:20-88`、`:91-452`、`:496`、`:520`；`src/features/taskRunner.ts:73`；`src/agent/toolRunner.ts:18`、`:791-828`；`src/agent.ts:19`、`:54`；`src/formulaList.ts:2`；`src/customFormulas.ts:236-241`。
 - `<pivotTableParts>` 的合规性：`src/convert.ts:490-496`；openpyxl 3.1.5 的 `writer/excel.py:239-247`（它只通过 `ws._rels` 关联，模型里没有这个元素）；GitHub 代码检索（2026-12-15）——`dotnet/Open-XML-SDK` 的 `data/parts/WorksheetPart.json`、`EvotecIT/OfficeIMO` 的 `ExcelSheet.EnsureOrder.cs`（元素顺序表里 `pivotTableParts` 排在 `tableParts` 之后）、`ClosedXML/ClosedXML` 的 `XLWorkbook_Save.cs` 与 `XLWorkbook_Load.cs`。
-- GETPIVOTDATA：`node_modules/.pnpm/@univerjs+engine-formula@1.4.0_react@19.3.1_rxjs@7.8.2/node_modules/@univerjs/engine-formula/lib/plugin-BO47k05w.js` 的 :31919-31939（标签常量）、:31977（类）、:34036（登记）、:43630、:44035-44043（注册）。
+- GETPIVOTDATA：`node_modules/.pnpm/@univerjs+engine-formula@1.4.0_react@19.3.1_rxjs@7.8.2/node_modules/@univerjs/engine-formula/lib/plugin-BO47k05w.js` 的 :31919-31939（标签常量）、:31977（类）、:32004-32027（从锚点找值标题所在列）、:32093-32143（表格列、缩进祖先、顺序兜底三条匹配路径）、:34036（登记）、:43630、:44035-44043（注册）。
+- 紧凑布局：apache/poi `test-data/spreadsheet/ExcelPivotTableSample.xlsx`（规划时下载核对；`docProps/app.xml` 标 Microsoft Excel 16.0300，德语界面）。`pivotTable1.xml`（一个行字段、一个列字段、一个值）根属性 `indent="0" outline="1" outlineData="1"`，没有 `compact` / `compactData`，行字段是 `<pivotField axis="axisRow" showAll="0">`，`location ref="A3:D7" firstHeaderRow="1" firstDataRow="2" firstDataCol="1"`；宿主表 A3 是值标题、B3 是「列标签」对应的德语文案、A4 是「行标签」、B4 起是列项和总计。`pivotTable2.xml`（有页字段、没有列字段）的宿主表 A3 是「行标签」、B3 是值标题。四个布局属性的规范默认值（`compact`、`compactData` 为 true，`outline`、`outlineData` 为 false）出自 ECMA TC45 草案 `tc45-2006-338.pdf` 里的 `sml-pivotTable.xsd` 和 Part 4 属性表；「小计在上方时落在分组标签那一行」出自 ISO/IEC 29500-1 的原文。后两条是经检索工具转述的（◐），没有打开原文核对。出处：<https://support.office.com/f1/article/a9600265-95bf-4900-868e-641133c05a80>（微软支持：布局形式与默认值）、<https://support.office.com/f1/article/173f5b30-b546-4293-87d2-aee638f74e7d>（微软支持：小计的位置）、<https://raw.githubusercontent.com/python-openxml/python-docx/master/ref/ISO-IEC-29500-1.pdf>、<https://web.archive.org/web/20120512155516/http://ecma-international.org/news/TC45_current_work/tc45-2006-338.pdf>。
+- excelize master `66d5f70f56`（2026-12-15）的 `pivotTable.go:744-754`（根属性，默认只写 `compactData="1"`）、`:792-793` 和 `:1020-1026`（经典布局）、`:1050-1051` 与 `:1094`、`:1096`（行、列字段各带 `compact` / `outline`）、`:1225-1234`（字段选项原样取用，没有默认值）。
+- Univer 的左内边距：engine-render `lib/index.js:7667`（`pd.l` 渲染成左内边距）；`@univerjs/core` 的 `types/interfaces/i-style-data.d.ts:194-199`（`IPaddingData`）。
 - 守卫与断言：`scripts/test-ai-prompt-guard.ts:58-105`；`audit-tools/.work/i18n/baseline_help_index.txt` 第 5、9 行；`scripts/test-confirm-undo.ts:81`；`scripts/e2e.py:679-692`；`scripts/test-regressions.ts:366-403`。
 - 在途分支：`git diff --stat e289da0 5f83193`、`git diff --stat e289da0 27dc9cb`，以及各自在 `src/tasks.ts`、`src/i18n/*`、`src/agent/toolRunner.ts`、`src/App.tsx` 上的 hunk 位置。
-- 参照资料：excelize `pivotTable.go`（`addPivotCache` :668-721、`addPivotTable` :725-813、接线 :294-317）、`templates.go:202-203`（行号来自第二轮，V-0 克隆后复核）；openpyxl 3.1.5 `openpyxl/pivot/{cache.py 965, table.py 1261, fields.py 326, record.py 111}`（本机实查）；apache/poi `test-data/spreadsheet/ExcelPivotTableSample.xlsx`（GitHub API 实查，未下载）。
+- 参照资料：excelize `pivotTable.go`（`addPivotCache` :668-721、`addPivotTable` :725-813、接线 :294-317）、`templates.go:202-203`（行号来自第二轮，V-0 克隆后复核）；openpyxl 3.1.5 `openpyxl/pivot/{cache.py 965, table.py 1261, fields.py 326, record.py 111}`（本机实查）；apache/poi `test-data/spreadsheet/ExcelPivotTableSample.xlsx`（GitHub API 实查；修订布局决策时已下载核对，见上面「紧凑布局」一条）。
 - 环境：macOS，`/Applications` 下只有 `LibreOffice.app` 和 `wpsoffice.app` 12.1.26046；没有 Go 工具链；`/usr/bin/python3` 3.9.6 带 openpyxl 3.1.5。
