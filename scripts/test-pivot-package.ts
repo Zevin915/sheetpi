@@ -4,7 +4,8 @@
 // 覆盖 docs/plan-20261215-pivot.md §6 PV-1 的 done 判据：
 //   - 校验器对手写夹具、现状链路另存的 F1/F3 通过
 //   - 对黄金参照（excelize 实跑）与 POI 样本不误报
-//   - 现状链路另存的 F4 报「第二个缓存的 rId 解析不到」（§1 第 3 条多缓存缺陷复现）
+//   - 现状链路另存的 F4 双缓存都接回（透视 A PA-1 修复多缓存缺陷；V 阶段此条断言缺陷复现，已翻转）
+//   - 双缓存断线的负例改由手构包保持覆盖
 //   - xlsxToSnapshot 识别每个夹具的透视数
 //   - 人为坏接线的负例逐条被校验器抓住
 import JSZip from "jszip";
@@ -77,10 +78,19 @@ async function main() {
     assert(errs.length === 0, `校验器通过 现状链路 F3${errs.length ? "：" + errs.join("；") : ""}`);
   }
   if (existsSync(cur("F4-current.xlsx"))) {
-    const errs = await checkPivotPackage(await loadZip(cur("F4-current.xlsx")));
-    const hasStaleSecondCache = errs.some((e) => /cacheId="2"/.test(e) && /解析不到|没有对应项/.test(e));
-    assert(hasStaleSecondCache, `现状链路 F4 复现多缓存缺陷（第二个缓存 rId 解析不到）——实际：${errs.join("；") || "校验器没报（缺陷未复现）"}`);
-    assert(errs.length >= 1 && errs.every((e) => /cacheId="2"|rId9|第二个/.test(e)), `现状链路 F4 的报错只涉第二个缓存，不误伤第一个：${errs.join("；")}`);
+    // 透视 A PA-1 修复多缓存缺陷（规划 §1 第 3 条）：双缓存文件的两张透视表都接回，rId 全部重映射。
+    // V 阶段这条断言的是缺陷复现（第二缓存 rId 解析不到）；修复落地后翻转为「校验器通过、两张表都在」。
+    const zip = await loadZip(cur("F4-current.xlsx"));
+    const errs = await checkPivotPackage(zip);
+    assert(errs.length === 0, `多缓存修复后：现状链路 F4 校验器通过${errs.length ? "：" + errs.join("；") : ""}`);
+    const wb = await zip.file("xl/workbook.xml")!.async("string");
+    const entries = [...wb.matchAll(/<pivotCache\b[^>]*>/g)];
+    assert(entries.length === 2, `多缓存修复后：<pivotCaches> 两个条目都在（实际 ${entries.length}）`);
+    const rels = await zip.file("xl/_rels/workbook.xml.rels")!.async("string");
+    for (const tag of entries) {
+      const rid = tag[0].match(/r:id="([^"]+)"/)?.[1];
+      assert(!!rid && rels.includes(`Id="${rid}"`), `多缓存修复后：缓存条目 ${rid} 在 workbook rels 可解析`);
+    }
   }
 
   // ---- 4. F5（WPS 手工底本，PV-2 产出后生效）----
@@ -129,6 +139,21 @@ async function main() {
     });
     const errs = await checkPivotPackage(z);
     assert(errs.some((e) => /r:id="rId4"/.test(e) && /解析不到/.test(e)), `负例：缓存 rId 悬空被抓`);
+  }
+  {
+    // 多缓存缺陷类（原由 F4-current 复现，PA-1 修复后改用手构负例保持覆盖）：
+    // 两个缓存条目，第二个的 r:id 在 workbook rels 里解析不到、cacheId 在 <pivotCaches> 无对应项
+    const z = await mkZip(async (zz) => {
+      zz.file("xl/workbook.xml", `<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="透视" sheetId="1" r:id="rId1"/></sheets><pivotCaches><pivotCache cacheId="5" r:id="rId4"/><pivotCache cacheId="2" r:id="rId9"/></pivotCaches></workbook>`);
+      zz.file("xl/pivotTables/pivotTable2.xml", `<pivotTableDefinition name="P2" cacheId="2"/>`);
+      zz.file("xl/pivotTables/_rels/pivotTable2.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="../pivotCache/pivotCacheDefinition1.xml"/></Relationships>`);
+      zz.file("xl/worksheets/sheet1.xml", `<worksheet><pivotTableParts count="2"><pivotTablePart r:id="rId1"/><pivotTablePart r:id="rId2"/></pivotTableParts></worksheet>`);
+      zz.file("xl/worksheets/_rels/sheet1.xml.rels", `<?xml version="1.0"?><Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable2.xml"/></Relationships>`);
+      zz.file("[Content_Types].xml", `<?xml version="1.0"?><Types><Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/><Override PartName="/xl/pivotTables/pivotTable2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/><Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/></Types>`);
+    });
+    const errs = await checkPivotPackage(z);
+    assert(errs.some((e) => /cacheId="2"/.test(e) && /解析不到|没有对应项/.test(e)), `负例：双缓存第二个条目断线被抓（${errs.filter((e) => /cacheId="2"/.test(e))[0] ?? "没抓到"}）`);
+    assert(!errs.some((e) => /cacheId="5"/.test(e) && /解析不到/.test(e)), "负例：第一个缓存不受牵连");
   }
   {
     const z = await mkZip(async (zz) => { // cacheId 对不上

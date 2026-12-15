@@ -29,6 +29,7 @@ const PRODUCTS = ["产品A", "产品B", "产品C", "产品D"];
 const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
 const FIELD_NAMES = ["区域", "产品", "季度", "销售额"];
 const DATA_SHEET = "订单明细";
+export { FIELD_NAMES, DATA_SHEET };
 
 function mulberry32(seed: number): () => number {
   let s = seed | 0;
@@ -303,6 +304,8 @@ interface PivotPlan {
   dim: string;
 }
 
+export type { PivotPlan };
+
 const nextRid = (xml: string): string => {
   let max = 0;
   for (const m of xml.matchAll(/\brId(\d+)\b/g)) max = Math.max(max, parseInt(m[1], 10));
@@ -379,14 +382,15 @@ async function injectPivots(zip: JSZip, plans: PivotPlan[]): Promise<void> {
   zip.file("xl/_rels/workbook.xml.rels", wbRels);
 }
 
-async function buildFixture(name: string, plans: PivotPlan[], sheets: { name: string; rows: OrderRow[] }[]): Promise<ArrayBuffer> {
+export async function buildFixture(name: string, plans: PivotPlan[], sheets: { name: string; rows: OrderRow[] }[]): Promise<ArrayBuffer> {
   const zip = await buildWorkbook(sheets);
   await injectPivots(zip, plans);
+  void name;
   return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
 }
 
 // ---------- 夹具配置 ----------
-function singlePlans(rows: OrderRow[], opts: { rowField: "region" | "product"; page?: boolean; sentinel?: boolean; cacheId: number; name: string }): { plan: PivotPlan; spec: PivotXmlSpec; rows: OrderRow[] } {
+export function singlePlans(rows: OrderRow[], opts: { rowField: "region" | "product"; page?: boolean; sentinel?: boolean; cacheId: number; name: string }): { plan: PivotPlan; spec: PivotXmlSpec; rows: OrderRow[] } {
   const render = renderSingle(rows, opts.rowField, !!opts.page, !!opts.sentinel);
   const rowIdx = opts.rowField === "region" ? 0 : 1;
   const fields = FIELD_NAMES;
@@ -515,4 +519,10 @@ async function main() {
   console.log(`\n共 ${manifest.length} 个文件 -> ${outDir}`);
 }
 
-main().catch((e) => { console.error(e); process.exit(1); });
+// 直接执行时才跑 main；被测试脚本 import 时不产生副作用（PA-1 起 test-pivot.ts 复用夹具构造）
+const isDirectRun = (() => {
+  try {
+    return !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch { return false; }
+})();
+if (isDirectRun) main().catch((e) => { console.error(e); process.exit(1); });

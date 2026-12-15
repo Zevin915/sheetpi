@@ -5,6 +5,7 @@ import { shiftFormula } from "./formula";
 import { parseAutoFilterXml } from "./features/sheetFilter";
 import { parseXlsxCharts, parseChartSheets, reattachChartSheets, reattachCharts } from "./charts";
 import { t, tf } from "./i18n";
+import { parseCacheDefinition, parsePivotCaches, parsePivotTableDefinition, resolveTarget } from "./pivot/parse";
 
 import type { Worksheet } from "exceljs";
 
@@ -391,9 +392,14 @@ export interface PivotRaw {
   contentTypes: string[];
   workbookPivotCaches?: string;
   cacheRel?: { type: string; target: string };
+  /** 以下为 PA-1 扩展（规划 §4.2.3）；完整定义见 src/pivot/preserve.ts */
+  cacheRels?: { id?: string; type: string; target: string }[];
+  sheetIds?: Record<string, string>;
+  caches?: import("./pivot/preserve").PivotCacheMeta[];
+  tables?: import("./pivot/preserve").PivotTableMeta[];
 }
 
-/** 提取 pivot OOXML 原始部件；仅在未编辑时回填，保证只读保真。 */
+/** 提取 pivot OOXML 原始部件 + 元数据（PA-1）。未编辑时逐字节回填；编辑后按保真计划回注。 */
 export async function extractPivotParts(buffer: ArrayBuffer): Promise<PivotRaw | null> {
   try {
     const zip = await JSZip.loadAsync(buffer);
@@ -410,11 +416,43 @@ export async function extractPivotParts(buffer: ArrayBuffer): Promise<PivotRaw |
     const sheetPath = parseSheetPaths(wbXml, relsXml);
     const relations: PivotRaw["relations"] = [];
     const workbookPivotCaches = wbXml.match(/<pivotCaches\b[\s\S]*?<\/pivotCaches>/)?.[0] ?? "";
-    const cacheRelTag = relsXml.match(/<Relationship\b[^>]*Type="[^"]*\/pivotCacheDefinition"[^>]*\/?>/)?.[0] ?? "";
-    const cacheRel = cacheRelTag ? {
-      type: cacheRelTag.match(/\bType="([^"]+)"/)?.[1] ?? "",
-      target: cacheRelTag.match(/\bTarget="([^"]+)"/)?.[1] ?? "",
-    } : undefined;
+    // PA-1：workbook rels 里全部 pivotCacheDefinition 关系（旧版只取第一个，双缓存文件会接错）
+    const cacheRels: NonNullable<PivotRaw["cacheRels"]> = [];
+    let cacheRel: PivotRaw["cacheRel"];
+    for (const m of relsXml.matchAll(/<Relationship\b[^>]*\/?>/g)) {
+      const tag = m[0];
+      if (!/Type="[^"]*\/pivotCacheDefinition"/i.test(tag)) continue;
+      const rel = {
+        type: tag.match(/\bType="([^"]+)"/)?.[1] ?? "",
+        target: tag.match(/\bTarget="([^"]+)"/)?.[1] ?? "",
+      };
+      const id = tag.match(/\bId="([^"]+)"/)?.[1];
+      cacheRels.push(id ? { id, ...rel } : rel);
+      if (!cacheRel) cacheRel = rel;
+    }
+    // PA-1 元数据：表名 → 表 id（worksheetToData 按同一顺序赋 id sheet{idx+1}）、缓存/透视表定义解析
+    const sheetIds: Record<string, string> = {};
+    let idx = 0;
+    for (const name of sheetPath.keys()) sheetIds[name] = `sheet${++idx}`;
+    const decode = (p: string): string => {
+      const b64 = parts[p];
+      if (!b64) return "";
+      if (typeof Buffer !== "undefined") return Buffer.from(b64, "base64").toString("utf8");
+      return decodeURIComponent(escape(atob(b64)));
+    };
+    const cacheEntries = parsePivotCaches(wbXml);
+    const caches: NonNullable<PivotRaw["caches"]> = [];
+    for (let i = 0; i < cacheRels.length; i++) {
+      const rel = cacheRels[i];
+      const t = rel.target.replace(/^\//, "");
+      const path = t.startsWith("xl/") ? t : `xl/${t}`;
+      const key = Object.keys(parts).find((k) => k.toLowerCase() === path.toLowerCase());
+      if (!key) continue;
+      const cacheId = (cacheRels[i].id ? cacheEntries.find((e) => e.rid === cacheRels[i].id)?.cacheId : undefined)
+        ?? cacheEntries[i]?.cacheId ?? String(i + 1);
+      caches.push({ cacheId, path: key, def: parseCacheDefinition(decode(key)) });
+    }
+    const tables: NonNullable<PivotRaw["tables"]> = [];
     for (const [sheet, path] of sheetPath) {
       const relsPath = path.replace(/\/([^/]+)$/, "/_rels/$1.rels");
       const rx = await zip.file(relsPath)?.async("string");
@@ -427,9 +465,22 @@ export async function extractPivotParts(buffer: ArrayBuffer): Promise<PivotRaw |
         if (type && target) relations.push({ sheet, type, target });
       }
     }
+    for (const rel of relations) {
+      const path = resolveTarget(`xl/worksheets/sheet.xml`, rel.target); // target 相对宿主 sheet 所在目录解析
+      const key = Object.keys(parts).find((k) => k.toLowerCase() === path.toLowerCase());
+      const def = key ? parsePivotTableDefinition(decode(key)) : {};
+      tables.push({
+        name: def.name ?? "",
+        path: key ?? path,
+        cacheId: def.cacheId ?? "",
+        locationRef: def.locationRef,
+        hostSheet: rel.sheet,
+        hostSheetId: sheetIds[rel.sheet],
+      });
+    }
     const ct = await zip.file("[Content_Types].xml")?.async("string") ?? "";
     const contentTypes = [...ct.matchAll(/<Override\b[^>]*PartName="\/xl\/(?:pivotTables|pivotCache)\/[^"]*"[^>]*\/>/g)].map((m) => m[0]);
-    return { parts, relations, contentTypes, workbookPivotCaches: workbookPivotCaches || undefined, cacheRel };
+    return { parts, relations, contentTypes, workbookPivotCaches: workbookPivotCaches || undefined, cacheRel, cacheRels, sheetIds, caches, tables };
   } catch {
     return null;
   }
@@ -458,14 +509,32 @@ async function reattachPivotParts(snapshot: any, buffer: ArrayBuffer): Promise<A
   let relsXml = await zip.file("xl/_rels/workbook.xml.rels")?.async("string");
   if (!wbXml || !relsXml) return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
   if (raw.workbookPivotCaches && !wbXml.includes("<pivotCaches")) {
-    const cacheId = `rIdPivotCache1`;
-    if (raw.cacheRel) {
-      relsXml = relsXml.replace("</Relationships>", `<Relationship Id="${cacheId}" Type="${raw.cacheRel.type}" Target="${raw.cacheRel.target}"/></Relationships>`);
-      zip.file("xl/_rels/workbook.xml.rels", relsXml);
+    // 多缓存修复（PA-1，规划 §1 第 3 条 / §4.2.3 第 6 步）：<pivotCaches> 里每个条目的 r:id 逐个重映射，
+    // 不再只换第一个 —— 双缓存文件的第二张透视表从此接得回
+    const entries = parsePivotCaches(raw.workbookPivotCaches);
+    const rels: { rid: string; type: string; target: string }[] = [];
+    let n = 0;
+    for (const e of entries) {
+      // 原始 target：优先按关系 id 对上 cacheRels；旧格式 raw（只有 cacheRel）只兜底第一条
+      const orig = (e.rid ? raw.cacheRels?.find((r) => r.id === e.rid) : undefined)
+        ?? (rels.length === 0 ? raw.cacheRel : undefined);
+      const type = orig?.type ?? "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition";
+      const target = orig?.target ?? "";
+      if (!target) continue;
+      const newId = `rIdPivotCache${++n}`;
+      rels.push({ rid: newId, type, target });
+      relsXml = relsXml.replace("</Relationships>", `<Relationship Id="${newId}" Type="${type}" Target="${target}"/></Relationships>`);
     }
-    const block = raw.workbookPivotCaches.replace(/r:id="[^"]+"/, `r:id="${cacheId}"`);
-    wbXml = wbXml.replace("</workbook>", `${block}</workbook>`);
-    zip.file("xl/workbook.xml", wbXml);
+    if (rels.length) {
+      zip.file("xl/_rels/workbook.xml.rels", relsXml);
+      let k = 0;
+      const block = raw.workbookPivotCaches.replace(/(<pivotCache\b[^>]*?)r:id="[^"]+"/g, (tag) => {
+        const fresh = rels[k++];
+        return fresh ? tag.replace(/r:id="[^"]+"/, `r:id="${fresh.rid}"`) : tag;
+      });
+      wbXml = wbXml.replace("</workbook>", `${block}</workbook>`);
+      zip.file("xl/workbook.xml", wbXml);
+    }
   }
   const sheetPath = parseSheetPaths(wbXml, relsXml);
   const bySheet = new Map<string, PivotRaw["relations"]>();
