@@ -319,22 +319,24 @@ function cellShow(cell: any): string {
   return "";
 }
 
-interface CellScan { content: number; styled: number; either: number; contentCells: string[]; formulas: number; formulaNoValue: number }
+interface CellScan { content: number; styled: number; either: number; styledOrCovered: number; eitherOrCovered: number; contentCells: string[]; formulas: number; formulaNoValue: number }
 
-function scanCells(sheet: any, rect: Rect): CellScan {
+/** extraCover：额外算「受影响」的格子集合（键 "行:列" 0 基）——clear formats/all 时把完整在内的合并格算进去（Y4b）。 */
+function scanCells(sheet: any, rect: Rect, extraCover?: Set<string>): CellScan {
   const h = Math.max(0, rect.r2 - rect.r1 + 1);
   const w = Math.max(0, rect.c2 - rect.c1 + 1);
   let matrix: any[][] = [];
   if (h > 0 && w > 0) {
     try { matrix = sheet.getRange(rect.r1, rect.c1, h, w).getCellDatas?.() ?? []; } catch { matrix = []; }
   }
-  let content = 0, styled = 0, either = 0, formulas = 0, formulaNoValue = 0;
+  let content = 0, styled = 0, either = 0, styledOrCovered = 0, eitherOrCovered = 0, formulas = 0, formulaNoValue = 0;
   const contentCells: string[] = [];
   for (let i = 0; i < h; i++) {
     for (let j = 0; j < w; j++) {
       const cell = matrix?.[i]?.[j] ?? null;
       const hc = hasContent(cell);
       const hs = !!cell && cell.s !== undefined && cell.s !== null && cell.s !== "";
+      const cov = extraCover ? extraCover.has(`${rect.r1 + i}:${rect.c1 + j}`) : false;
       if (cell && cell.f !== null && cell.f !== undefined && String(cell.f).trim() !== "") {
         formulas++;
         if (cell.v === null || cell.v === undefined) formulaNoValue++;
@@ -345,9 +347,11 @@ function scanCells(sheet: any, rect: Rect): CellScan {
       }
       if (hs) styled++;
       if (hc || hs) either++;
+      if (hs || cov) styledOrCovered++;
+      if (hc || hs || cov) eitherOrCovered++;
     }
   }
-  return { content, styled, either, contentCells, formulas, formulaNoValue };
+  return { content, styled, either, styledOrCovered, eitherOrCovered, contentCells, formulas, formulaNoValue };
 }
 
 function mergeRects(sheet: any): Rect[] {
@@ -409,8 +413,17 @@ async function runClear(args: any, env: BatchEnv): Promise<Record<string, unknow
     }));
   }
 
-  const scan = scanCells(sheet, rect);
-  const clearedCells = what === "content" ? scan.content : what === "formats" ? scan.styled : scan.either;
+  // Y4(b)（验证报告）：formats/all 遇到「只有无样式合并」的区域也要照常执行——
+  // 清格式会拆掉这些合并，clearedCells 把完整在内的合并格算进去，确认卡说的才是实际会发生的
+  const mergeCover: Set<string> | undefined = what === "content" ? undefined : (() => {
+    const s = new Set<string>();
+    for (const m of cls.inside) {
+      for (let i = m.r1; i <= m.r2; i++) for (let j = m.c1; j <= m.c2; j++) s.add(`${i}:${j}`);
+    }
+    return s.size ? s : undefined;
+  })();
+  const scan = scanCells(sheet, rect, mergeCover);
+  const clearedCells = what === "content" ? scan.content : what === "formats" ? scan.styledOrCovered : scan.eitherOrCovered;
   if (clearedCells === 0) {
     return { sheet: sheetName, range: rangeA1, what, changed: false, note: tf("bo.nothingToClear", {}) };
   }
@@ -1309,7 +1322,8 @@ export function batchOpConfirmNote(task: string, params: any, api?: any): string
       parts.push(tf("sb.clearNote", { n: scan.content, cells: joinCellTexts(scan.contentCells, 5) }));
     }
     if ((what === "formats" || what === "all") && cls.inside.length > 0) {
-      parts.push(tf("sb.clearMergeNote", { n: cls.inside.length, cells: joinCellTexts(cls.inside.map(a1Of), 5) }));
+      // 没有首句时用不带「并」的独立文案（J4）；Y4(b) 后「只有无样式合并」会真的执行，这句是常见路径
+      parts.push(tf(parts.length ? "sb.clearMergeNote" : "sb.clearMergeOnlyNote", { n: cls.inside.length, cells: joinCellTexts(cls.inside.map(a1Of), 5) }));
     }
     if (!parts.length) return undefined;
     return parts.join(getLang() === "en-US" ? " " : "");

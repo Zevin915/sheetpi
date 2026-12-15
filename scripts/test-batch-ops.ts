@@ -243,7 +243,7 @@ function testI18n() {
   const enBo = flatKeys((enUS as any).bo);
   assert(zhBo.length > 0 && eq(zhBo, enBo), `i18n：bo.* 中英键集合一致（zh ${zhBo.length} / en ${enBo.length}）`);
   const zhSb = (zhCN as any).sb, enSb = (enUS as any).sb;
-  for (const k of ["clearNote", "clearMergeNote"]) {
+  for (const k of ["clearNote", "clearMergeNote", "clearMergeOnlyNote"]) {
     assert(typeof zhSb[k] === "string" && typeof enSb[k] === "string", `i18n：sb.${k} 中英都有`);
     assert(eq(placeholders(zhSb[k]), placeholders(enSb[k])), `i18n：sb.${k} 占位符一致`);
   }

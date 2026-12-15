@@ -1984,6 +1984,7 @@ export const enUS: MessageTree = {
     mergeDiscardNote: "Merging keeps only the top-left cell and discards {n} non-empty cell(s): {cells} (undoable)",
     clearNote: "Will clear {n} non-empty cell(s): {cells} (undoable)",
     clearMergeNote: "and remove {n} merged cell(s): {cells}",
+    clearMergeOnlyNote: "Will remove {n} merged cell(s): {cells} (undoable)",
     moveOverwriteNote: "Will overwrite {n} non-empty cell(s) at the destination: {cells} (undoable)",
     shiftDiscardNote: "{n} non-empty cell(s) pushed out will be discarded: {cells} (undoable)",
     toolResultFailed: "Failed to package the tool result: {msg}",

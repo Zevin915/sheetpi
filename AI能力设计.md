@@ -1757,7 +1757,7 @@ QA 清单 13 号：`chart-update` 的 anchor / width / height 从未生效，回
 
 ### 44.2 风险与确认口径
 
-- `clear-range` 恒为 danger：清除内容一定丢数据；`formats`/`all` 还会拆分区域内的合并单元格。确认卡附注用 `sb.clearNote`（有内容时）与 `sb.clearMergeNote`（有合并时）。
+- `clear-range` 恒为 danger：清除内容一定丢数据；`formats`/`all` 还会拆分区域内的合并单元格，`clearedCells` 把完整在内的合并格也算进去——「只有无样式合并」的区域照常执行（2026-12-15 验证 Y4b 订正：原来会回 `changed: false`，卡上说的拆合并实际没发生）。确认卡附注用 `sb.clearNote`（有内容时）与 `sb.clearMergeNote`（有内容且有合并时；只有合并时用 `sb.clearMergeOnlyNote`，不带「并」字）。
 - `move-region` 默认 write；`by=cells` 落点（减去和 source 重叠的部分）有内容时默认拒绝并列出会被覆盖的格子（`bo.moveCollision`），模型带 `overwrite: true` 重来才执行，此时 `taskRisk` 升 danger，确认卡附注 `sb.moveOverwriteNote`（仅确有覆盖时，最多列 5 个格子）。
 - `shift-range` 的 insert 是 write；delete 是 danger，确认卡附注 `sb.shiftDiscardNote`（仅 delete 且确有丢弃）。
 - `copy-range` / `autofill-range` 都是 write，不弹确认；`copy-range` 覆盖目标的情况在回执里披露 `overwrittenCells`。

@@ -3570,3 +3570,51 @@ class TestNoopEmptyRegions:
                    rows=30, cols=40, cells=[["h"]])
         self._assert_noop(out, "source 和要填充的位置都没有内容或样式，填了也是空对空，没有改动。")
         assert out["r"]["applyType"] == "series"
+
+
+# ===========================================================================
+# TestClearUnstyledMerge（Y4b，docs/verify-20261215-batch-ops.md）—
+# formats/all 清「只有无样式合并」的区域：照常执行拆掉合并，不再是 changed:false
+# ===========================================================================
+
+
+class TestClearUnstyledMerge:
+    def test_formats_on_unstyled_merge_executes(self, page):
+        """报告 X6/Y4b 复现：B5:C5 是无样式合并，clear what=formats 必须真的拆掉它。"""
+        body = r'''
+        const before = { merges: merges(sh), st0: S.undoProbe().status };
+        const r = await run("clear-range", { range: "B5:C5", what: "formats" });
+        await sleep(300);
+        const after = { r: r.ok ?? r.err, merges: merges(sh), st: S.undoProbe().status };
+        api.undo(); await sleep(300);
+        const undo = { merges: merges(sh) };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=12, cols=8, cells=[["h"]], merges=["B5:C5"])
+        # 修前回 changed:false「没有可清除的内容」，合并还在；修后照常执行
+        assert out["after"]["r"]["undoable"] is True and out["after"]["r"].get("changed") is None
+        assert out["after"]["r"]["what"] == "formats"
+        assert out["after"]["r"]["clearedCells"] == 2   # 合并的两个格都算被清
+        assert out["after"]["r"]["mergesRemoved"] == 1
+        assert out["after"]["merges"] == []             # 合并被拆掉
+        assert out["undo"]["merges"] == ["4,1:4,2"]     # 撤销还原
+
+    def test_all_on_styled_and_merge_combo_counts_union(self, page):
+        """all 的 clearedCells = 有内容 ∪ 有样式 ∪ 合并格（去重）：样式格不因合并覆盖双计。"""
+        body = r'''
+        const r = await run("clear-range", { range: "B2:D3", what: "all" });
+        await sleep(300);
+        return { r: r.ok ?? r.err, merges: merges(sh), grid: contentGrid(sh, 1, 1, 2, 3) };
+        '''
+        # B2 有内容、C2 有样式（百分比数字格式），D2 是无样式合并的锚（D2:D3 在 B2:D3 内），B3/C3 空
+        styles = {"p": {"n": {"pattern": "0.0%"}}}
+        out = page(body, rows=12, cols=8, styles=styles, cells=[
+            ["h"],
+            [None, "keep", {"v": 0.5, "t": 2, "s": "p"}, None],
+            [None, None, None, None],
+        ], merges=["D2:D3"])
+        assert out["r"]["what"] == "all" and out["r"]["undoable"] is True
+        # B2(内容) + C2(样式) + D2/D3(合并 2 格) = 4；无重复计数
+        assert out["r"]["clearedCells"] == 4
+        assert out["merges"] == []
+        assert out["grid"] == [[False, False, False], [False, False, False]]

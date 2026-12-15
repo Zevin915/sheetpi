@@ -1979,6 +1979,7 @@ export const zhCN = {
     mergeDiscardNote: "合并后只保留左上角，将丢弃 {n} 个非空单元格：{cells}（可撤销）",
     clearNote: "将清除 {n} 个有内容的单元格：{cells}（可撤销）",
     clearMergeNote: "并拆开 {n} 个合并单元格：{cells}",
+    clearMergeOnlyNote: "将拆开 {n} 个合并单元格：{cells}（可撤销）",
     moveOverwriteNote: "将覆盖目标位置上 {n} 个有内容的单元格：{cells}（可撤销）",
     shiftDiscardNote: "被挤出去的 {n} 个有内容的单元格会丢掉：{cells}（可撤销）",
     toolResultFailed: "工具结果整理失败：{msg}",
