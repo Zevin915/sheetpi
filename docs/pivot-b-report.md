@@ -347,3 +347,53 @@ export function parsePivotTableStructure(pivotTableXml: string): ParsedPivotTabl
 - i18n：`pivot.*` 单块合并后 zh/en 键对称（`test-i18n` 22 项过），PB-4 直接 `t("pivot.view")` / `t("pivot.info.*")` / `t("pivot.err.*")` 取词。
 - 提示条：PB-4 做 PivotModal 时「查看」按钮（`.pivot-view-btn`）与 `openPivotInfo` 已在 App.tsx 就位，可直接复用或替换目标弹窗。
 - `refreshPivot` 对导入透视仍返回 `unsupported-imported`（文案指向 PB-2 解析器接口）；按解析结果重算导入透视属后续包工作，本合并不动（保 PB-2 导入保真优先）。
+## PB-6：GETPIVOTDATA 中文标签层
+
+> 日期：2026-12-15 ｜ 执行：Orca worker（`task_51fd726335db`，dispatch `ctx_957555d397e8`）
+> 分支：`hz915/pivot-pb6`（基于 hz915/pivot-pb3 tip `0d8b4c0`；未 push、未 bump、未碰 main）
+> 规划依据：`docs/plan-20261215-pivot.md` §5.2.7 / §6 PB-6 行。测试数据仍为自造通用假数据。
+
+### 1. 探针结论：能否覆盖已注册的同名 GETPIVOTDATA 执行器 —— **能**
+
+- **机制**：`FunctionService.registerExecutors` 就是 `map.set(func.name, func)`（plugin-BO47k05w.js:6147-6151），后注册同名执行器直接覆盖先注册的；公式求值时按 token 现取 `getExecutor(functionName)`（:10808 等），不在 AST 里绑死实例。因此在 `registerSheetPiFormulas`（任何 GETPIVOTDATA 公式计算之前）拿 `IFunctionService` 重新注册同名实例即可生效。
+- **实现前提的核验（与规划的一处出入）**：上游的 `Getpivotdata` 类**没有**从 `@univerjs/engine-formula` / `@univerjs/preset-sheets-core` 导出（运行时 `import *` 实测两个包的导出键里都没有它；规划 §5.2.7 说「经 export * 已可用」不成立）。解法：继承公开导出的 `BaseFunction`（`name="GETPIVOTDATA"`、`minParams=2`、`maxParams=254`、`needsReferenceObject=true`），按上游行为自己实现 `calculate` —— 这正是本包要做的「扫描与匹配换成 SheetPi 自己的实现」。
+- **浏览器探针（dev server + headless Chrome，Univer 1.4.0）**：应用启动即完成覆盖（`customFormulas.registerSheetPiFormulas` → `registerSheetPiPivotData(api)`，返回 true，重复调用幂等）；中文公式 `=GETPIVOTDATA("销售额", A1, "区域","华东")`（覆盖前 `#REF!`）返回 300，`=GETPIVOTDATA("求和项:销售额", A1)` 返回总计 450 —— 证明同名覆盖生效且双语标签生效。Node 侧另用假 IFunctionService 单测覆盖注册/兜底/失败路径（见 §4）。
+
+### 2. 实现要点（`src/pivot/getpivotdata.ts`，451 行）
+
+- **匹配路径照抄上游三条**（plugin-BO47k05w.js:32093-32143）+ 辅助路径全部保留：表格列 `findTabularPivotRow`、缩进祖先 `hasPivotIndentation`/`findIndentedPivotRow`（`pd.l`，与 PB-3 静态布局配套）、顺序兜底 `findSequentialPivotRow`；列字段列匹配 `findPivotColumnItemMatch`、无行字段 `findRowlessPivotRow`、总计行 `findGrandTotalRow`、无效项过滤 `isInvalidPivotItem`。纯函数 `visiblePivotGet(reader, anchorRange, dataField, fieldPairs)` 导出供 Node 单测。
+- **双语标签表**：
+  - 值字段标题：`求和项:`/`计数项:`/`平均值项:`/`最大值项:`/`最小值项:`（半角/全角冒号都认）↔ 上游英文前缀表 `Sum of / Count of / Average of / Max of / Min of / Product of / Count numbers of / Stddev of / Stddevp of / Var of`；`pivotAggregateSourceName("求和项:销售额") → "销售额"`，源字段名与显式值标题两种写法都能命中 `dataField`。
+  - 小计行：`<标签> 汇总`（空格可有可无）↔ `<label> Total`；小计标签同样计入「无效检索项」（照上游 ` TOTAL` 后缀语义）。
+  - 总计：`总计` ↔ `Grand Total`。
+  - 日期分组字段：`年` ↔ `YEAR`（顺序兜底里的「非年项命中后清年项」语义照抄）。
+- **运行时 reader**：照上游 `PivotCellReader`——文本读运行时值优先、缩进读 cellData 存量样式（`style.pd.l`，PB-3 写入的 `pd.l=12` 即被识别）；`value()` 走 `anchor.getCellValueObject`。
+- **扫描上限**：维持上游 200 行 × 50 列（`PIVOT_SCAN_ROW_LIMIT` / `PIVOT_SCAN_COLUMN_LIMIT` 导出），v1 接受。
+- **接线**：`src/customFormulas.ts` 的 `registerSheetPiFormulas` 末尾调用 `registerSheetPiPivotData(api)`（`_injector` / `__getInjector()` 两条 DI 路径，`deleteFormulaAstCacheKey("GETPIVOTDATA")` 兜底清缓存；失败仅 console.warn，不影响 PIVOT/WHERE）。未改上游包、未改 `src/pivot/{model,xml,compute,render,pivotStore}.ts`、未改 parse.ts/model.ts。
+
+### 3. 浏览器冒烟（dev server 5227 + headless Chrome）
+
+| 工作表（锚点） | 公式 | 期望 | 实测 |
+|---|---|---|---|
+| 透视A（无列字段，锚点 A1=行标签、同行右格=值标题） | `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东")` | 300 | **300** |
+| 透视A | `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东", "产品", "产品 A")`（带内层项） | 90 | **90** |
+| 透视A | `=GETPIVOTDATA("求和项:销售额", A1, "产品", "产品 A")` | 90 | **90** |
+| 透视A | `=GETPIVOTDATA("求和项:销售额", A1)`（总计） | 450 | **450** |
+| 透视B（有列字段，锚点 A1=值标题） | `=GETPIVOTDATA("求和项:销售额", A1, "区域", "华东", "季度", "Q1")` | 150 | **150** |
+| 透视EN | `=GETPIVOTDATA("Sales", A1, "Region", "East")`（英文不回归） | 300 | **300** |
+| 透视EN | `=GETPIVOTDATA("Sum of Sales", A1)` | 450 | **450** |
+
+已知怪癖（上游继承，非本包引入）：带列字段布局里只给行字段、不给列项的查询（如透视B `("求和项:销售额", A1, "区域","华东")`）会解析到行标签列返回标签文本——上游对 `resolvedColumn` 的默认就是 `dataColumn`（锚点列）。带列字段时请像上表那样带上列项查询；PB-7 的 G-B 用例如遇到可按此调整或与协调者确认是否要在后续包里加「列字段缺省 → 总计列」的扩展。
+
+### 4. 测试
+
+- 新增 `scripts/test-pivot-getpivotdata.ts`（352 行）：**49 通过 / 0 失败**（`pnpm exec tsx scripts/test-pivot-getpivotdata.ts`）。中文标签用例 12 条（值标题/源字段名、显式「求和项:销售额」、缩进祖先内外层、总计、表格布局小计无空格+带空格、无效小计项、列字段路径、无行字段、年字段命中+清年项）；英文标签用例 11 条（同形状全覆盖，上游行为不回归）；另有值字段标题前缀表 16 条（zh 五前缀×半/全角、en 五前缀、非聚合标题 null）、扫描上限 2 条、IFunctionService 覆盖注册 7 条（`_injector`/`__getInjector`/无服务 false）。
+- 回归：`test-regressions.ts` 121 ok / 0 FAIL；`test-regress-assistant.ts` 236 ok / 0 FAIL（任务点名的两项）；顺带 `test-pivot-create.ts` 360/0、`test-convert.ts` 通过（退出码 0）、`test-ai-prompt-guard.ts` 8/0、`test-i18n.ts` 22/0；`pnpm exec tsc --noEmit` 干净。
+
+### 5. 已知限制与遗留
+
+1. **扫描上限 200 行 × 50 列**：上游写死，v1 接受（超大透视表的 GETPIVOTDATA 可能 `#REF!`）。
+2. **带列字段 + 仅行条件查询返回标签文本**：上游 `resolvedColumn` 默认锚点列的怪癖（§3），双语一致；未在本包「顺手修」，如需「列字段缺省→总计列」语义请开新包确认 Excel 真实语义后实现。
+3. **`Getpivotdata` 类不可导入**：规划假设不成立（§1），已按 `BaseFunction` 子类实现；若未来 Univer 导出该类，可无缝换基类。
+4. **公式描述**：未给 GETPIVOTDATA 重新注册 `registerDescriptions`（沿用上游英文描述）；如需中文函数说明可在后续包补。
+5. **PB-7**：e2e 新段与三端/应用内 G-B 验证未做（本包边界）；带列字段锚点的查询写法见 §3 的怪癖说明。
