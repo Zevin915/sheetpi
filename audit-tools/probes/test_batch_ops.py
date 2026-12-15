@@ -3147,3 +3147,209 @@ class TestShiftRange:
         }}
         assert out["after"] == out["before"]
         assert out["st1"] == out["st0"]
+
+
+# ===========================================================================
+# TestAutofillRange（6 条：四方向 / applyType / 坏目标 / 合并 / 覆盖披露 / 隐藏行）
+# ===========================================================================
+
+class TestAutofillRange:
+    def test_four_directions(self, page):
+        body = r'''
+        const out = {};
+        out.down = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B6" });
+        await sleep(200);
+        out.downVals = fml(sh,1,1,5,1);
+        out.right = await run("autofill-range", { sheet: "明细", source: "B8:C8", target: "B8:F8" });
+        await sleep(200);
+        out.rightVals = fml(sh,7,1,1,5);
+        out.up = await run("autofill-range", { sheet: "明细", source: "B12:B13", target: "B10:B13" });
+        await sleep(200);
+        out.upVals = fml(sh,9,1,4,1);
+        out.left = await run("autofill-range", { sheet: "明细", source: "E15:F15", target: "B15:F15" });
+        await sleep(200);
+        out.leftVals = fml(sh,14,1,1,5);
+        out.active = activeName();
+        return out;
+        '''
+        cells = [[None] * 12 for _ in range(16)]
+        cells[1][1] = 1; cells[2][1] = 2
+        cells[7][1] = 1; cells[7][2] = 2
+        cells[11][1] = 1; cells[12][1] = 2
+        cells[14][4] = 1; cells[14][5] = 2
+        out = page(body, rows=30, cols=12, cells=cells)
+        assert out["down"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B6", "applyType": "series",
+            "filledCells": 3, "undoable": True,
+        }}
+        assert out["downVals"] == [["1"], ["2"], ["3"], ["4"], ["5"]]
+        assert out["right"] == {"ok": {
+            "sheet": "明细", "source": "B8:C8", "range": "B8:F8", "applyType": "series",
+            "filledCells": 3, "undoable": True,
+        }}
+        assert out["rightVals"] == [["1", "2", "3", "4", "5"]]
+        assert out["up"] == {"ok": {
+            "sheet": "明细", "source": "B12:B13", "range": "B10:B13", "applyType": "series",
+            "filledCells": 2, "undoable": True,
+        }}
+        assert out["upVals"] == [["-1"], ["0"], ["1"], ["2"]]
+        assert out["left"] == {"ok": {
+            "sheet": "明细", "source": "E15:F15", "range": "B15:F15", "applyType": "series",
+            "filledCells": 3, "undoable": True,
+        }}
+        assert out["leftVals"] == [["-2", "-1", "0", "1", "2"]]
+        assert out["active"] == "明细"
+
+    def test_apply_types(self, page):
+        body = r'''
+        const snapState = () => ({ cells: fml(sh,0,0,6,4), bold: boldGrid(sh,0,0,6,4) });
+        const initial = snapState();
+        const out = {};
+        out.copy = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B6", applyType: "copy" });
+        await sleep(200);
+        out.copyVals = fml(sh,1,1,5,1);
+        api.undo(); await sleep(200);
+        out.afterCopyUndo = snapState();
+        out.formats = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B6", applyType: "formats" });
+        await sleep(200);
+        out.formatsVals = fml(sh,1,1,5,1);
+        out.formatsBold = [bold(sh,"B2"), bold(sh,"B4"), bold(sh,"B5"), bold(sh,"B6")];
+        api.undo(); await sleep(200);
+        out.afterFormatsUndo = snapState();
+        out.values = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B6", applyType: "values" });
+        await sleep(200);
+        out.valuesVals = fml(sh,1,1,5,1);
+        out.valuesBold = [bold(sh,"B2"), bold(sh,"B4"), bold(sh,"B5"), bold(sh,"B6")];
+        api.undo(); await sleep(200);
+        out.final = snapState();
+        return { initial, out };
+        '''
+        out = page(body, rows=30, cols=12, cells=[
+            [None, None, None, None],
+            [None, {"v": 1, "t": 2, "s": "h"}, None, None],
+            [None, {"v": 2, "t": 2, "s": "h"}, None, None],
+        ], styles={"h": {"bl": 1}})
+        o = out["out"]
+        assert o["copy"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B6", "applyType": "copy",
+            "filledCells": 3, "undoable": True,
+        }}
+        assert o["copyVals"] == [["1"], ["2"], ["1"], ["2"], ["1"]]
+        assert o["afterCopyUndo"] == out["initial"]
+        assert o["formats"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B6", "applyType": "formats",
+            "filledCells": 3, "undoable": True,
+        }}
+        assert o["formatsVals"] == [["1"], ["2"], ["null"], ["null"], ["null"]]
+        assert o["formatsBold"] == [True, True, True, True]
+        assert o["afterFormatsUndo"] == out["initial"]
+        assert o["values"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B6", "applyType": "values",
+            "filledCells": 3, "undoable": True,
+        }}
+        assert o["valuesVals"] == [["1"], ["2"], ["3"], ["4"], ["5"]]
+        assert o["valuesBold"] == [True, False, False, False]
+        assert o["final"] == out["initial"]
+
+    def test_bad_targets_are_refused(self, page):
+        body = r'''
+        const before = fml(sh,0,0,6,6);
+        const st0 = S.undoProbe().status;
+        const disjoint = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "D5:D6" });
+        const diag = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:C4" });
+        const inside = await run("autofill-range", { sheet: "明细", source: "B2:B5", target: "B3:B4" });
+        const typo = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B5", applyType: "seriesX" });
+        const same = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B3" });
+        await sleep(150);
+        const after = { grid: fml(sh,0,0,6,6), st: S.undoProbe().status, active: activeName() };
+        return { before, st0, disjoint, diag, inside, typo, same, after };
+        '''
+        cells = [[None] * 6 for _ in range(6)]
+        cells[1][1] = 1; cells[2][1] = 2; cells[3][1] = 3; cells[4][1] = 4
+        out = page(body, rows=30, cols=12, cells=cells)
+        assert out["disjoint"] == {"err": "target 必须包含 source，并且只朝一个方向延伸（向下 / 向上 / 向右 / 向左）。现在是 source=B2:B3、target=D5:D6。"}
+        assert out["diag"] == {"err": "target 必须包含 source，并且只朝一个方向延伸（向下 / 向上 / 向右 / 向左）。现在是 source=B2:B3、target=B2:C4。"}
+        assert out["inside"] == {"err": "target 必须包含 source，并且只朝一个方向延伸（向下 / 向上 / 向右 / 向左）。现在是 source=B2:B5、target=B3:B4。"}
+        assert out["typo"] == {"err": "applyType 只能是 series / copy / formats / values。"}
+        assert out["same"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B3", "applyType": "series",
+            "changed": False, "note": "source 和 target 是同一个位置，没有改动。",
+        }}
+        assert out["after"]["grid"] == out["before"]
+        assert out["after"]["st"] == out["st0"]
+        assert out["after"]["active"] == "明细"
+
+    def test_merged_cells(self, page):
+        body = r'''
+        sh.getRange("B2:B3").merge();
+        sh.getRange("E4:E5").merge();
+        await sleep(200);
+        const before = { grid: fml(sh,0,0,8,6), merges: merges(sh), st: S.undoProbe().status };
+        const refTarget = await run("autofill-range", { sheet: "明细", source: "E2:E3", target: "E2:E5" });
+        await sleep(100);
+        const afterRefuse = { grid: fml(sh,0,0,8,6), merges: merges(sh), st: S.undoProbe().status };
+        const ok = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B7" });
+        await sleep(200);
+        const after = { ok, merges: merges(sh), colB: fml(sh,0,1,8,1) };
+        api.undo(); await sleep(200);
+        const undo = { merges: merges(sh), colB: fml(sh,0,1,5,1) };
+        return { before, refTarget, afterRefuse, after, undo };
+        '''
+        cells = [[None] * 6 for _ in range(8)]
+        cells[1][1] = "m1"
+        cells[1][4] = "e1"
+        cells[2][4] = "e2"
+        out = page(body, rows=30, cols=12, cells=cells)
+        assert out["refTarget"] == {"err": "要填充的范围 E2:E5 里有合并单元格：E4:E5，填充会把它们盖掉。请先 task(unmerge)，或者缩小 target。"}
+        assert out["afterRefuse"]["grid"] == out["before"]["grid"]
+        assert out["afterRefuse"]["merges"] == out["before"]["merges"]
+        assert out["afterRefuse"]["st"] == out["before"]["st"]
+        assert out["after"]["ok"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B7", "applyType": "series",
+            "filledCells": 2, "mergesSet": 2, "undoable": True,
+        }}
+        assert set(out["after"]["merges"]) == {"1,1:2,1", "3,1:4,1", "5,1:6,1", "3,4:4,4"}
+        assert out["after"]["colB"][:7] == [["∅"], ['"m1"'], ["∅"], ['"m2"'], ["∅"], ['"m3"'], ["∅"]]
+        assert set(out["undo"]["merges"]) == {"1,1:2,1", "3,4:4,4"}
+        assert out["undo"]["colB"] == [[row[1]] for row in out["before"]["grid"][:5]]
+
+    def test_reports_overwritten_cells(self, page):
+        body = r'''
+        const before = fml(sh,0,1,5,1);
+        const res = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B5" });
+        await sleep(200);
+        const after = { res, colB: fml(sh,0,1,5,1) };
+        api.undo(); await sleep(200);
+        const undo = { colB: fml(sh,0,1,5,1) };
+        return { before, after, undo };
+        '''
+        out = page(body, rows=30, cols=12, cells=[[None], [None, 1], [None, 2], [None], [None, 99]])
+        assert out["before"] == [["∅"], ["1"], ["2"], ["∅"], ["99"]]
+        assert out["after"]["res"] == {"ok": {
+            "sheet": "明细", "source": "B2:B3", "range": "B2:B5", "applyType": "series",
+            "filledCells": 2, "overwrittenCells": 1, "undoable": True,
+        }}
+        assert out["after"]["colB"] == [["∅"], ["1"], ["2"], ["3"], ["4"]]
+        assert out["undo"]["colB"] == out["before"]
+
+    def test_filter_hidden_rows_are_refused(self, page):
+        body = r'''
+        const fout = await mkFilter(sh, "A1:B5", 0, ["h", "r3", "r5"]);
+        const before = { grid: fml(sh,0,0,5,2), st: S.undoProbe().status };
+        const res = await run("autofill-range", { sheet: "明细", source: "B2:B3", target: "B2:B5" });
+        await sleep(100);
+        const after = { grid: fml(sh,0,0,5,2), st: S.undoProbe().status, fout: sh.getFilter().getFilteredOutRows() };
+        return { fout, before, res, after };
+        '''
+        out = page(body, rows=30, cols=12, cells=_pad_rows([
+            ["h", "x"],
+            ["r2", 1],
+            ["r3", 2],
+            ["r4", 3],
+            ["r5", 4],
+        ], cols=6))
+        assert out["fout"] == [1, 3]
+        assert out["res"] == {"err": "区域 B2:B5 里有 2 行被筛选隐藏了（第 2、4 行），引擎会跳过它们。请先 task(filter-off) 取消筛选，或者把范围缩小到可见行。"}
+        assert out["after"]["grid"] == out["before"]["grid"]
+        assert out["after"]["st"] == out["before"]["st"]
+        assert out["after"]["fout"] == [1, 3]

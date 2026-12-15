@@ -3307,6 +3307,73 @@ try:
         ['"丙"', '8000', '"n3"', "∅", "∅"],
     ], f"move overwrite 执行后落点结果: {r.get('finalGrid')}")
 
+    # 15.7d43 autofill 不弹卡；目录里有 5 条新指令
+    r = evalexpr("""(async () => {
+      const S = window.__SHEETPI__;
+      const wb = S.api.getActiveWorkbook();
+      const t = wb.create('填充验收', 40, 8);
+      t.getRange(1, 1, 2, 1).setValues([[1], [2]]);
+      wb.setActiveSheet(t);
+      await new Promise(r => setTimeout(r, 300));
+      let sysText = '';
+      const rounds = [];
+      S.agentMock = async (opts) => {
+        const msgs = opts.messages || [];
+        if (!sysText) sysText = msgs.filter(m => m.role === 'system').map(m => String(m.content || '')).join('\\n');
+        let lastUser = -1;
+        for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break; }
+        const tools = msgs.slice(lastUser + 1).filter(m => m.role === 'tool');
+        rounds.push(tools.map(m => String(m.content || '')));
+        if (tools.length === 0) {
+          return { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{
+            id: 'call_1', type: 'function',
+            function: { name: 'task', arguments: JSON.stringify({ task: 'autofill-range', params: { sheet: '填充验收', source: 'B2:B3', target: 'B2:B6' } }) }
+          }] } }] };
+        }
+        return { choices: [{ message: { role: 'assistant', content: '已按规律填好。' } }] };
+      };
+      if (!document.querySelector('.agent-sidebar')) {
+        document.querySelector('button[aria-label="打开智能侧边栏"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      }
+      const mb = document.querySelector('.agent-status-mode');
+      for (let i = 0; i < 3 && mb && mb.textContent !== '自主'; i++) { mb.click(); await new Promise(r => setTimeout(r, 100)); }
+      const ta = document.querySelector('.agent-inputbox textarea');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, '按 B2:B3 的规律填到 B6'); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 120));
+      document.querySelector('.agent-composer .agent-btn.primary')?.click();
+      let confirmSeen = false;
+      for (let i = 0; i < 200 && rounds.length < 2; i++) {
+        if (document.querySelector('.agent-confirm')) confirmSeen = true;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const finalTools = rounds.length ? rounds[rounds.length - 1] : [];
+      const vals = t.getRange(1, 1, 5, 1).getCellDatas().map(row => row.map(x => x ? JSON.stringify(x.v ?? null) : '∅'));
+      const catCounts = {};
+      for (const id of ['clear-range', 'copy-range', 'move-region', 'shift-range', 'autofill-range']) {
+        catCounts[id] = (sysText.split('- ' + id + '（').length - 1) + (sysText.split('- ' + id + ' (').length - 1);
+      }
+      const catHas = !!sysText && sysText.includes('autofill-range');
+      delete S.agentMock;
+      document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      try { wb.deleteSheet(t); } catch (e) {}
+      return { finalTools, vals, confirmSeen, catCounts, catHas, modeText: mb ? mb.textContent : '', cleared: !S.agentMock };
+    })()""")
+    try:
+        d43_tools = [json.loads(x) for x in (r.get("finalTools") or [])]
+    except Exception:
+        d43_tools = []
+    check(r.get("catHas") and all(int(v) == 1 for v in (r.get("catCounts") or {}).values()) and len(r.get("catCounts") or {}) == 5,
+          f"autofill：目录文本含 5 条新指令各 1 次: {r.get('catCounts')}")
+    t43 = {k: v for k, v in (d43_tools[0] if d43_tools else {}).items() if k != "_hint"}
+    check(t43 == {"sheet": "填充验收", "source": "B2:B3", "range": "B2:B6", "applyType": "series", "filledCells": 3, "undoable": True},
+          f"autofill：回执: {d43_tools[:1]}")
+    check(r.get("vals") == [["1"], ["2"], ["3"], ["4"], ["5"]], f"autofill：B2:B6 = 1 2 3 4 5: {r.get('vals')}")
+    check(r.get("confirmSeen") is False, f"autofill：全程 0 张卡: {r.get('confirmSeen')}")
+
     # 7. 截图供人工/子代理检查网格
     shot = send("Page.captureScreenshot", {"format": "png"})
     import base64

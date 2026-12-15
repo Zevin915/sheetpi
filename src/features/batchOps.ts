@@ -1023,6 +1023,107 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
   };
 }
 
+// --------------------------------------------------------------------------
+// autofill-range
+// --------------------------------------------------------------------------
+
+const ENGINE_APPLY_TYPE = {
+  series: "SERIES",
+  copy: "COPY",
+  formats: "ONLY_FORMAT",
+  values: "NO_FORMAT",
+} as const;
+
+type AutofillApply = keyof typeof ENGINE_APPLY_TYPE;
+
+function autofillOutsideRect(src: Rect, tgt: Rect, dir: "down" | "up" | "right" | "left"): Rect {
+  if (dir === "down") return { r1: src.r2 + 1, c1: src.c1, r2: tgt.r2, c2: src.c2 };
+  if (dir === "up") return { r1: tgt.r1, c1: src.c1, r2: src.r1 - 1, c2: src.c2 };
+  if (dir === "right") return { r1: src.r1, c1: src.c2 + 1, r2: src.r2, c2: tgt.c2 };
+  return { r1: src.r1, c1: tgt.c1, r2: src.r2, c2: src.c1 - 1 };
+}
+
+async function runAutofill(args: any, env: BatchEnv): Promise<Record<string, unknown>> {
+  const api = env.api;
+  const applyRaw = args?.applyType;
+  const applyType = applyRaw === undefined || applyRaw === null ? "series" : String(applyRaw);
+  if (!(applyType in ENGINE_APPLY_TYPE)) throw new Error(tf("bo.badApplyType", {}));
+  const apply = applyType as AutofillApply;
+
+  const srcArea = resolveArea(api, args?.sheet, args?.source, "source");
+  const tgtArea = resolveArea(api, args?.sheet, args?.target, "target");
+  const { sheet, sheetName } = srcArea;
+  const srcRect = srcArea.rect;
+  const tgtRect = tgtArea.rect;
+  const sourceDisplay = srcArea.wholeForm ?? srcArea.rangeA1;
+  const targetDisplay = tgtArea.wholeForm ?? tgtArea.rangeA1;
+
+  if (sameRect(srcRect, tgtRect)) {
+    return {
+      sheet: sheetName, source: sourceDisplay, range: targetDisplay, applyType: apply,
+      changed: false, note: tf("bo.samePositionNote", {}),
+    };
+  }
+  const direction = fillDirection(srcRect, tgtRect);
+  if (!direction) {
+    throw new Error(tf("bo.badFillTarget", { s: sourceDisplay, t: targetDisplay }));
+  }
+  const outside = autofillOutsideRect(srcRect, tgtRect, direction);
+  const intersects = (m: Rect, r: Rect) => !(m.r2 < r.r1 || m.r1 > r.r2 || m.c2 < r.c1 || m.c1 > r.c2);
+
+  const merges = mergeRects(sheet);
+  const sCls = classifyMerges(merges, srcRect);
+  if (sCls.straddle.length) {
+    throw new Error(tf("bo.mergeStraddle", { r: sourceDisplay, cells: joinCellTexts(sCls.straddle.map(a1Of), 20) }));
+  }
+  const outsideMergesBefore = merges.filter((m) => intersects(m, outside));
+  if (outsideMergesBefore.length) {
+    throw new Error(tf("bo.mergeInFill", { r: targetDisplay, cells: joinCellTexts(outsideMergesBefore.map(a1Of), 20) }));
+  }
+
+  const hidden = hiddenRowsIn(sheet, [tgtRect]);
+  if (hidden.length) {
+    throw new Error(tf("bo.hiddenRows", {
+      r: targetDisplay, n: hidden.length, rows: hidden.map((i) => i + 1).join(listSep()),
+    }));
+  }
+
+  const overwritten = apply === "formats" ? 0 : scanCells(sheet, outside).content;
+
+  const wb = api.getActiveWorkbook();
+  const unitId = String(wb.getId());
+  const prevActive = wb.getActiveSheet?.();
+  let res: any;
+  try {
+    res = await api.executeCommand("sheet.command.auto-fill", {
+      unitId,
+      subUnitId: String(sheet.getSheetId()),
+      sourceRange: toIrange(srcRect),
+      targetRange: toIrange(tgtRect),
+      applyType: ENGINE_APPLY_TYPE[apply],
+    });
+  } catch (e: any) {
+    throw new Error(tf("bo.engineThrew", { msg: String(e?.message ?? e) }));
+  } finally {
+    restoreActiveSheet(wb, prevActive);
+  }
+  if (res === false) throw new Error(tf("bo.engineRefused", {}));
+
+  const outScan = scanCells(sheet, outside);
+  const filledCells = apply === "formats" ? outScan.styled : outScan.content;
+  const mergesSet = mergeRects(sheet).filter((m) => intersects(m, outside)).length;
+  return {
+    sheet: sheetName,
+    source: sourceDisplay,
+    range: targetDisplay,
+    applyType: apply,
+    filledCells,
+    ...(overwritten > 0 ? { overwrittenCells: overwritten } : {}),
+    ...(mergesSet > 0 ? { mergesSet } : {}),
+    undoable: true,
+  };
+}
+
 export async function runBatchOp(
   action: string,
   args: any,
@@ -1032,6 +1133,7 @@ export async function runBatchOp(
   if (action === "copy") return runCopy(args, env);
   if (action === "move") return runMove(args, env);
   if (action === "shift") return runShift(args, env);
+  if (action === "autofill") return runAutofill(args, env);
   throw new Error(tf("tr.unsupportedRangeOp", { action: String(action) }));
 }
 

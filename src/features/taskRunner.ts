@@ -301,6 +301,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });
       case "move-region": return runAgentTool("range_batch_op", { action: "move", ...p });
       case "shift-range": return runAgentTool("range_batch_op", { action: "shift", ...p });
+      case "autofill-range": return runAgentTool("range_batch_op", { action: "autofill", ...p });
       default: throw new Error(`未知任务「${taskId}」；可用任务见任务目录。`);
     }
 }

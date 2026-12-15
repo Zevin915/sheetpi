@@ -73,6 +73,7 @@ ${tools}
 - 写入类型：手机号、卡号、000123 这类编号和前导零会自动保留为文本（回执 textKept 列出）；以 = 开头的字符串一律按文本写入、不解析成公式（回执 formulaLike 会提示），要算公式用 task(formula-write)；日期写成 "2026-01-01" 会自动识别为日期；要参与计算的金额传数字类型（JSON 里不带引号）；整段原始数据不做类型识别时传 asText: true。
 - 要看某几个格子里是什么，用 task(read-range)（只读），不要拿 task(formula-evaluate) 拼公式去读单元格。values 是原始值（数字就是数字）；被隐藏的行用 hiddenRows 标注，要只读可见行传 visibleOnly: true。
 - 公式列换成纯数值列（算好以后不想留公式）：task(formula-write) 把整列公式写好 → task(copy-range, source 和 target 写同一个区域, what=values) 原地换成数值 → 需要时再 task(rows-cols, action=delete-cols) 删掉原列。不要删掉公式还引用着的那一列，否则公式会变成 #REF!。
+- 挪位置、插空格、按规律补：挪一块格子或整行整列用 task(move-region)；只在某一列（行）里插几个空格或删几个格子、让旁边补位用 task(shift-range)；按编号 / 日期 / 等差数列补齐用 task(autofill-range)。落点或 range 上有别人的内容时先看回执，不要自己猜。
 
 提示：Univer 不支持动态数组溢出；TEXTJOIN/FILTER/UNIQUE 等可能返回 #SPILL! 或 #VALUE!。统计/汇总请用 task(describe/summary)，不要用公式造表。
 

@@ -179,6 +179,18 @@ function testRegistration() {
   assert(BATCH_OP_IDS.has("shift-range"), "登记：BATCH_OP_IDS 含 shift-range");
   assert(zhCat.includes("shift-range（插入/删除单元格·write；op=delete 时 danger）"), "登记：中文目录 shift-range 风险标注");
   assert(enCat.includes("shift-range (Insert / delete cells · write; danger when op=delete)"), "登记：英文目录 shift-range 风险标注");
+
+  const autoZh = TASKS.filter((t) => t.id === "autofill-range");
+  assert(autoZh.length === 1 && !!TASKS_EN["autofill-range"], "登记：TASKS / TASKS_EN 里 autofill-range 各恰好 1 条");
+  assert(autoZh[0]?.risk === "write" && taskRisk("autofill-range") === "write", "登记：autofill-range risk = write");
+  assert(taskUndoable("autofill-range") === true, "登记：taskUndoable(autofill-range) = true");
+  assert(BATCH_OP_IDS.has("autofill-range"), "登记：BATCH_OP_IDS 含 autofill-range");
+  assert(zhCat.includes("autofill-range（智能填充·write）") && enCat.includes("autofill-range (AutoFill · write)"), "登记：目录含 autofill-range 风险标注");
+  // 五条批量指令都在 TASKS / TASKS_EN / BATCH_OP_IDS 里各恰好一份
+  const allBatchIds = ["clear-range", "copy-range", "move-region", "shift-range", "autofill-range"];
+  assert(allBatchIds.every((id) => TASKS.filter((t) => t.id === id).length === 1), "登记：五条批量指令在 TASKS 各恰好 1 条");
+  assert(allBatchIds.every((id) => !!TASKS_EN[id]), "登记：五条批量指令在 TASKS_EN 都有");
+  assert(eq([...BATCH_OP_IDS].sort(), [...allBatchIds].sort()), "登记：BATCH_OP_IDS 和目录里的 5 条对得上");
 }
 
 function flatKeys(obj: any, prefix = ""): string[] {
@@ -223,6 +235,7 @@ function testWiring() {
   assert(taskRunner.includes('case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });'), "接线：taskRunner 有 copy-range case");
   assert(taskRunner.includes('case "move-region": return runAgentTool("range_batch_op", { action: "move", ...p });'), "接线：taskRunner 有 move-region case");
   assert(taskRunner.includes('case "shift-range": return runAgentTool("range_batch_op", { action: "shift", ...p });'), "接线：taskRunner 有 shift-range case");
+  assert(taskRunner.includes('case "autofill-range": return runAgentTool("range_batch_op", { action: "autofill", ...p });'), "接线：taskRunner 有 autofill-range case");
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes('taskConfirmNote(String(args?.task ?? ""), args?.params)'), "接线：AgentSidebar 确认卡附注走 taskConfirmNote");
   assert(sidebar.includes("function taskConfirmNote(task: string, params: any)"), "接线：AgentSidebar 定义了 taskConfirmNote");
