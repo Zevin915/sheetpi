@@ -2593,3 +2593,82 @@ body.voice-open .nav-ball.big { display: none; }
 .agent-web-more { color: var(--text-3); font-size: 10.5px; }
 :root[data-theme="dark"] .agent-msg.web { background: rgba(91, 140, 255, .10); border-color: rgba(91, 140, 255, .28); }
 :root[data-theme="dark"] .agent-web-query { color: #c7d2fe; background: rgba(91, 140, 255, .18); }
+
+/* ================= 数据透视表创建弹窗（PB-4，只追加不改既有） ================= */
+.pivot-modal { width: min(760px, calc(100vw - 48px)); text-align: left; }
+.pivot-source-line { font-size: 11.5px; color: var(--text-3); margin: -6px 0 8px; }
+.pivot-zones {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.pivot-zone {
+  background: var(--surface);
+  padding: 7px 9px;
+  min-height: 40px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.pivot-zone.pv-span2 { grid-column: 1 / -1; }
+.pivot-zone-label { flex: none; font-size: 11px; color: var(--text-3); padding-top: 4px; }
+.pivot-zone-note { flex: none; margin-left: auto; font-size: 10.5px; color: var(--text-3); opacity: .8; padding-top: 5px; }
+.pivot-agg-select {
+  font-size: 10.5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: inherit;
+  padding: 0 1px;
+  max-width: 84px;
+}
+.pivot-warning {
+  border: 1px solid #e0b878;
+  background: #fff8e6;
+  color: #8a4b00;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+:root[data-theme="dark"] .pivot-warning {
+  border-color: rgba(224, 184, 120, .45);
+  background: rgba(224, 184, 120, .12);
+  color: #e8c07a;
+}
+.pivot-preview-title { font-size: 12px; color: var(--text-3); margin-bottom: 6px; }
+.pivot-live-preview {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 260px;
+  margin-bottom: 6px;
+  background: var(--surface);
+}
+.pivot-live-preview table { border-collapse: collapse; font-size: 12px; width: max-content; min-width: 100%; }
+.pivot-live-preview td {
+  border: 1px solid var(--border);
+  padding: 3px 8px;
+  white-space: nowrap;
+  text-align: left;
+  min-width: 52px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 24px;
+}
+.pivot-preview-empty {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+  padding: 16px;
+  text-align: center;
+  margin-bottom: 6px;
+}
+.pivot-preview-foot { display: flex; justify-content: flex-end; font-size: 11px; color: var(--text-3); margin-bottom: 8px; min-height: 14px; }
