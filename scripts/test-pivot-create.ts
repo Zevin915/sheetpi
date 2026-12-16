@@ -4427,6 +4427,71 @@ async function testPv2Y2DateLabelBridge(): Promise<void> {
 }
 
 
+// ---------- Y3（验收 2026-12-17 补修）：改档后撤销再保存——整区指纹拦住「只动数据区」的改档 ----------
+// 分组增删、差异档换基准项等改档不改表头：撤销后表头指纹照样对得上，写出器会照着已撤销的
+// spec 写定义，产物「静态区是分组态、定义却是无分组」。respeced def 一律带整区指纹后，
+// 静态区与定义不一致（撤销态）时 attach 必须丢弃定义，产物回到纯静态值。
+
+async function testPv2Y3RespecAreaFingerprint(): Promise<void> {
+  console.log("== Y3: 改档 def 的整区指纹（撤销后保存不写出与静态区不一致的定义） ==");
+  const grid: PivotGrid = [
+    ["区域", "销售额"],
+    ["东区", 250], ["西区", 1300], ["东区", 2700], ["西区", 4100], ["东区", 5600],
+  ];
+  const groupedSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B6" },
+    host: { sheet: "透视", cell: "A1" },
+    rows: ["销售额"],
+    cols: [],
+    values: [{ field: "销售额", agg: "count", caption: "计数项:销售额" }],
+    grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 6000, interval: 1000 }],
+  });
+  const leafSpec = { ...groupedSpec, grouping: undefined } as PivotSpec;
+  const groupedRendered = renderPivotFromGrid(groupedSpec, grid, { lang: "zh-CN" });
+  const leafRendered = renderPivotFromGrid(leafSpec, grid, { lang: "zh-CN" });
+  assert(groupedRendered.render.rows !== leafRendered.render.rows, "Y3 前置：分组态与叶行态行数不同");
+  const hostCellsOf = (rendered: ReturnType<typeof renderPivotFromGrid>): Record<string, Record<string, { v: unknown }>> => {
+    const cells: Record<string, Record<string, { v: unknown }>> = {};
+    for (const cell of rendered.render.cells) {
+      (cells[String(cell.r)] ??= {})[String(cell.c)] = { v: cell.v };
+    }
+    return cells;
+  };
+  const mkSnapshot = (cells: Record<string, Record<string, { v: unknown }>>) => ({
+    sheets: [
+      { id: "s1", name: "明细", cellData: Object.fromEntries(grid.map((row, r) => [String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }]))])) },
+      { id: "s2", name: "透视", cellData: cells },
+    ],
+  });
+  // 撤销态：def = 第二次改档后（清除分组、respeced，整区指纹 = 叶行态），静态区 = 撤销回的分组态
+  const undoneDef: PivotSessionDef = {
+    spec: leafSpec,
+    header: pivotHeaderSignature(leafRendered.render),
+    headerRows: leafRendered.render.headerRows,
+    rows: leafRendered.render.rows,
+    cols: leafRendered.render.cols,
+    respeced: true,
+    area: pivotAreaSignature(leafRendered.render),
+  };
+  const badZip = makeMinimalXlsx(["明细", "透视"]);
+  const badBuffer = (await badZip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const badOut = await attachCreatedPivots({ ...mkSnapshot(hostCellsOf(groupedRendered)), __pivotDefs: [undoneDef] }, badBuffer, {});
+  const badZipOut = await JSZip.loadAsync(badOut);
+  const badTables = badZipOut.file(/xl\/pivotTables\/pivotTable\d+\.xml/) ?? [];
+  assert(badTables.length === 0, `Y3：撤销态保存不写出定义（静态区分组、定义无分组）——实际 ${badTables.length} 个部件`);
+  // 正向对照：静态区与 def 一致（未撤销）时定义必在
+  const goodZip = makeMinimalXlsx(["明细", "透视"]);
+  const goodBuffer = (await goodZip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const goodOut = await attachCreatedPivots({ ...mkSnapshot(hostCellsOf(leafRendered)), __pivotDefs: [undoneDef] }, goodBuffer, {});
+  const goodZipOut = await JSZip.loadAsync(goodOut);
+  const goodTables = goodZipOut.file(/xl\/pivotTables\/pivotTable\d+\.xml/) ?? [];
+  assert(goodTables.length === 1, `Y3 正向：静态区与 def 一致时定义必在——实际 ${goodTables.length} 个部件`);
+  const goodErrors = await checkPivotPackage(goodZipOut);
+  assert(goodErrors.length === 0, `Y3 正向：整包校验零错误${goodErrors.length ? `（${goodErrors.join("；")}）` : ""}`);
+  resetPivotDefsForTests();
+}
+
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -4461,6 +4526,7 @@ async function main(): Promise<void> {
   await testImportedRespecStripAttach();
   await testPivotGrouping();
   await testPv2Y2DateLabelBridge();
+  await testPv2Y3RespecAreaFingerprint();
 
   console.log("== PV2-5: 页字段筛选生效 ==");
   testPv25ComputeFilter();

@@ -72,6 +72,10 @@ export interface PivotSessionDef {
   /** 锚点已为页字段行抬升过（PV2-5）：带页字段的会话表锚点从缺省 A1 下移两行（A3）时置真；
    *  面板改档「加上页字段」只对未抬升过的锚点迁移，避免删了再加反复下移漂移。 */
   anchorLifted?: boolean;
+  /** 经字段面板改档过（Y3，验收 2026-12-17）：一律带整区指纹——分组增删、差异档换基准项等改档
+   *  表头不变，撤销后表头指纹照样对得上，只有整区比对能识别「静态区被撤销」；与 PV2-4 对导入
+   *  改档表（origin="imported"）的处理同口径，attach 与摘旧预检同查。 */
+  respeced?: boolean;
 }
 
 const defsByUnit = new Map<string, PivotSessionDef[]>();
@@ -936,8 +940,9 @@ export function computeRefreshedPivot(
   const lang = options.lang ?? getLang();
   const spec = sanitizeStalePageSelections(cloneSpec(def.spec), grid, lang);
   const { computed, render } = renderPivotFromGrid(spec, grid, options);
-  // PV2-5：带生效中的页字段选中项时也留整区指纹（改选只动数据区，撤销后表头指纹抓不到）
-  const keepArea = def.origin === "imported" || pivotFilterSelectionActive(spec);
+  // PV2-5：带生效中的页字段选中项时也留整区指纹（改选只动数据区，撤销后表头指纹抓不到）。
+  // Y3：经面板改档过的 def（respeced）一律保留整区指纹——改档可能只动数据区而表头不变。
+  const keepArea = def.origin === "imported" || def.respeced === true || pivotFilterSelectionActive(spec);
   const updated: PivotSessionDef = {
     ...cloneJson(def),
     spec,
@@ -945,7 +950,8 @@ export function computeRefreshedPivot(
     headerRows: render.headerRows,
     rows: render.rows,
     cols: render.cols,
-    ...(keepArea ? { area: pivotAreaSignature(render) } : {}),
+    // 选中项被清洗掉时（Y2/M6）不能残留旧整区指纹：静态区已是「全部」形态，旧指纹必然对不上
+    ...(keepArea ? { area: pivotAreaSignature(render) } : { area: undefined }),
   };
   return { spec, computed, render, def: updated };
 }
@@ -1437,6 +1443,9 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
     }
     // 重算重绘：换 spec 重算（computeRefreshedPivot 顺带产出新表头指纹与尺寸）
     const next = computeRefreshedPivot({ ...def, spec: nextSpec, ...(needsLift ? { anchorLifted: true } : {}) }, grid, { lang });
+    // Y3：经面板改档的 def 一律带整区指纹（分组增删、差异档换基准项等改档表头不变，
+    // 撤销后只有整区比对能识别「静态区被撤销」；与 PV2-4 对导入改档表的处理同口径）
+    next.def.respeced = true;
     const hostName = String(hostSheet.getSheetName?.() ?? next.spec.host.sheet);
     next.spec.host.sheet = hostName;
     next.def.spec.host.sheet = hostName;
