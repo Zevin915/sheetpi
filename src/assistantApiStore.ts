@@ -198,6 +198,17 @@ export function pendingConfirmView(p: ApiSnapshotInput["pendingConfirm"]) {
   return out;
 }
 
+/**
+ * 换了「记账口径」就要让外部代理作废游标（Y3）：同一本会话，面板开着走内存账本
+ * （流式占位条目也领号）、面板关着走持久层（按位置编号），两套 seq 对不上——
+ * 切换时不带 reset 的话，代理拿旧游标增量拉取会静默漏掉/重背景消息。
+ * 会话 id 变化同样算切换。last 为 null（本轮是第一次应答）不算切换。
+ */
+export function pathResetMark(last: { conversationId: string; live: boolean } | null, conversationId: string, live: boolean): boolean {
+  if (!last) return false;
+  return last.live !== live || last.conversationId !== conversationId;
+}
+
 /* ---------------------------------------------------------------- 按文档 id 找会话 */
 
 export interface ConvLike {

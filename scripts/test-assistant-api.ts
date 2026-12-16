@@ -11,6 +11,7 @@ import {
   emptyTrack,
   fnv1a,
   mergeTranscript,
+  pathResetMark,
   pendingConfirmView,
   pickConversationForDoc,
   type ApiSnapshotInput,
@@ -133,6 +134,18 @@ function testEntryMapping() {
   assert(e7.length === 2 && e7[1].role === "status" && e7[1].text.includes("502"), "失败轮的 status 条目进流水（role=status 带错误文案）");
 }
 
+/* ---------- 游标口径切换（Y3）：live ↔ 持久层 / 换会话都要给 reset ---------- */
+
+function testPathResetMark() {
+  assert(pathResetMark(null, "c1", true) === false, "第一次应答不算口径切换");
+  assert(pathResetMark({ conversationId: "c1", live: true }, "c1", true) === false, "同会话同口径：不 reset");
+  assert(pathResetMark({ conversationId: "c1", live: true }, "c1", false) === true, "面板关掉转持久层（live→stored）：要 reset");
+  assert(pathResetMark({ conversationId: "c1", live: false }, "c1", true) === true, "面板打开转实况（stored→live）：要 reset");
+  assert(pathResetMark({ conversationId: "c1", live: true }, "c2", true) === true, "换会话：要 reset");
+  // G2 场景：重启后第一次是 stored 读（known:false 不记口径），再发消息转 live —— 第一条 live 应答要 reset
+  assert(pathResetMark({ conversationId: "c1", live: false }, "c1", true) === true, "重启后 stored→live 也要 reset（G2）");
+}
+
 /* ---------- 确认卡可见性 ---------- */
 
 function testConfirmVisibility() {
@@ -204,7 +217,12 @@ function testWiring() {
   // Y7：失败轮对 API 可见——快照带 error、应答带 lastError，流水里 status 条目留痕
   assert(sidebar.includes("error: error || \"\""), "快照带当前错误态（send 开始清空、失败置上）");
   assert(sidebar.includes('kind: "status", text: tf("agent.roundFailed"'), "失败轮在流水里加 status 条目（面板与 API 都看得到）");
-  assert(bridge.includes("lastError: live.error || null"), "messages 应答带 lastError 字段");
+  assert(bridge.includes("lastError: live!.error || null"), "messages 应答带 lastError 字段");
+  // Y3：口径切换（live ↔ 持久层 / 换会话）给确定性 reset 信号
+  assert(bridge.includes("const switched = pathResetMark(lastServed, live!.conversationId, true);"), "live 应答前先算口径切换");
+  assert(bridge.includes("pathResetMark(lastServed, storedConvId, false)"), "持久层应答同样算口径切换");
+  assert(bridge.includes("let lastServed: { conversationId: string; live: boolean } | null = null;"), "桥记住上一次的记账口径");
+  assert(bridge.includes("const usableLive = !!live && !!live.conversationId"), "会话未恢复完（空 convId）不当作 live 口径");
   assert(bridge.includes('if (!isTauri) return () => {}'), "浏览器 dev 页无桥（no-op）");
   assert(sidebar.includes("apiBus.answerAsk = (text: string)"), "侧栏把 answerAsk 挂到桥上（免选项也能答）");
   assert(sidebar.includes("answerAsk(v || { skipped: true })"), "空文本按「跳过」语义（与面板 Enter 路径一致）");
@@ -240,6 +258,7 @@ function testI18nParity() {
 function main() {
   testTrackSequencing();
   testEntryMapping();
+  testPathResetMark();
   testConfirmVisibility();
   testPickConversationForDoc();
   testWiring();

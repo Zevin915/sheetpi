@@ -20,6 +20,7 @@ import {
   buildEntries,
   emptyTrack,
   mergeTranscript,
+  pathResetMark,
   pendingConfirmView,
   pickConversationForDoc,
   type ApiEntry,
@@ -91,6 +92,8 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
   let track: ApiTrack = emptyTrack();
   // POST 刚收下、还没在面板里看到对应 user 消息时，先记在这（见 buildEntries 的 attach）
   let lastApi: { messageId: string; text: string } | null = null;
+  // Y3：上一次 messages 应答的「记账口径」（会话 × live/持久层）——切换时要给 reset 信号
+  let lastServed: { conversationId: string; live: boolean } | null = null;
 
   const respond = (id: string, status: number, body: any) => {
     void invoke("sheetpi_assistant_api_respond", { id, status, body: JSON.stringify(body) }).catch(() => { /* 回帖通道没了：等桥超时兜底 */ });
@@ -170,38 +173,49 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
         const doc = opts.getActiveDoc();
         const docId = typeof payload.docId === "string" && payload.docId ? payload.docId : doc?.id ?? "";
         const live = opts.getBus()?.snapshot?.() ?? null;
-        if (live && (!docId || docId === doc?.id)) {
-          const { track: next, reset } = mergeTranscript(track, live);
+        // 面板刚挂载、会话还没恢复完时 conversationId 是空串：这时的面板数据不可用作口径，
+        // 落到持久层读（Y3——否则空 convId 会把口径标记搅乱）
+        const usableLive = !!live && !!live.conversationId && (!docId || docId === doc?.id);
+        if (usableLive) {
+          const { track: next, reset } = mergeTranscript(track, live!);
           track = next;
-          const entries = buildEntries(track, live, lastApi);
+          const entries = buildEntries(track, live!, lastApi);
           if (entries.some((e) => e.messageId)) lastApi = null;
           const cursor = entries.length ? entries[entries.length - 1].seq : track.nextSeq - 1;
+          const switched = pathResetMark(lastServed, live!.conversationId, true);
+          lastServed = { conversationId: live!.conversationId, live: true };
           return responder.ok(200, {
             ok: true,
             live: true,
             known: true,
-            reset: reset || undefined,
+            reset: reset || switched || undefined,
             docId,
             docName: doc?.name ?? "",
-            conversationId: live.conversationId,
-            busy: live.busy,
+            conversationId: live!.conversationId,
+            busy: live!.busy,
             // Y7：最近一轮的失败原因（成功轮为空串 → null）；配合流水里的 status 条目一起看
-            lastError: live.error || null,
-            pendingConfirm: pendingConfirmView(live.pendingConfirm),
-            pendingAsk: live.pendingAsk,
+            lastError: live!.error || null,
+            pendingConfirm: pendingConfirmView(live!.pendingConfirm),
+            pendingAsk: live!.pendingAsk,
             cursor,
             messages: entries.filter((e) => e.seq > since),
           });
         }
-        // 面板没开（或指名要别的文档）：读持久层，只读、不开面板
+        // 面板没开（或指名要别的文档）：读持久层，只读、不开面板。
+        // 持久层是按位置编号的另一套口径：与上次应答口径不同就给 reset（Y3）
         const stored = await readFromStore(docId || null, since);
+        const storedConvId = stored.conversationId;
+        const switchedStored = storedConvId ? pathResetMark(lastServed, storedConvId, false) : false;
+        if (storedConvId) lastServed = { conversationId: storedConvId, live: false };
         return responder.ok(200, {
           ok: true,
           live: false,
           ...stored,
+          reset: switchedStored || undefined,
           docId,
           docName: "",
           busy: false,
+          lastError: null,
           pendingConfirm: null,
           pendingAsk: null,
         });
