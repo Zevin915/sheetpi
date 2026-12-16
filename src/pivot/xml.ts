@@ -16,6 +16,7 @@ import {
   isPivotErrorCell,
   parseCellRef,
   parseRangeRef,
+  pivotLabelMatchesItem,
   pivotSharedItemText,
   rangeRefFromSize,
   pivotHeaderRowCount,
@@ -507,8 +508,10 @@ function pivotTableDefinitionXml(
   const blankLabel = options.blankLabel ?? "(空白)";
   const isBlankText = (s: string): boolean => s === blankLabel || s === "(空白)" || s === "(Blank)";
   const selOf = (field: string): string | string[] | null | undefined => spec.filterSelections?.[field];
+  // Y2（验收 2026-12-17）：面板侧的选中/基准标签是浏览器读源的显示文本（日期列如 2026-01-05），
+  // 保存链路的共享项文本来自快照原始值（同一个格是序列数 46027）——按日期桥对认，别再各说各话。
   const labelMatchesSel = (label: string, sel: string | string[]): boolean =>
-    Array.isArray(sel) ? sel.includes(label) : sel === label;
+    Array.isArray(sel) ? sel.some((s) => pivotLabelMatchesItem(label, s)) : pivotLabelMatchesItem(label, sel);
   /** 选中标签 → 共享项下标（恒等项表下 @item == 共享项下标，探针 A4 已钉）；找不到返回 -1 */
   const sharedIndexOfLabel = (field: string, want: string): number => {
     const items = sharedItems[idx(field)]?.items ?? [];
@@ -518,7 +521,7 @@ function pivotTableDefinitionXml(
         if (isBlankText(want)) return i;
         continue;
       }
-      if (pivotSharedItemText(it, blankLabel) === want) return i;
+      if (pivotLabelMatchesItem(pivotSharedItemText(it, blankLabel), want)) return i;
     }
     return -1;
   };
@@ -624,7 +627,13 @@ function pivotTableDefinitionXml(
         const bfIdx = idx(bf);
         baseFieldAttr = String(bfIdx);
         const items = sharedItems[bfIdx]?.items ?? [];
-        const at = items.findIndex((it) => it.value === v.baseItem);
+        const want = String(v.baseItem ?? "");
+        // Y2：基准项同样走日期桥——基准字段是日期列时，面板给的基准项是显示文本、共享项是序列数
+        const at = items.findIndex((it) => {
+          if (it.kind === "m") return false;
+          const txt = String(pivotSharedItemText(it, blankLabel) ?? "");
+          return txt === want || pivotLabelMatchesItem(txt, want);
+        });
         if (at < 0) {
           throw new Error(`值字段「${v.caption}」差异档的基准项「${v.baseItem ?? ""}」在字段「${bf}」的共享项里找不到`);
         }

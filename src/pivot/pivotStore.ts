@@ -20,12 +20,13 @@ import {
   rangeRefFromSize,
   cellRef,
   type PivotCellValue,
+  type PivotFilterSelection,
   type PivotGrid,
   type PivotSpec,
 } from "./model";
 import { parseA1Span, parsePivotsFromRaw, type ParsedPivot, type PivotRawLike, type PivotTableStyleInfo } from "./parse";
 import { convertImportedPivot, importedSpecIssueTexts, type ImportedSpecIssue } from "./importedSpec";
-import type { PivotComputeResult } from "./compute";
+import { pivotAxisLabels, type PivotComputeResult } from "./compute";
 import {
   pivotAreaSignature,
   pivotHeaderSignature,
@@ -889,13 +890,51 @@ export async function createPivotTable(
  * 6. 应用内刷新（pivot-refresh 核心）
  * ===================================================================== */
 
+/**
+ * Y2/M6（验收 2026-12-17）：重算前清洗页字段选中项——选中标签在源里已不存在（被改名 / 删除）时
+ * 重置为「全部」。留着死标签的话，界面一直显示旧标签（下拉空、数据区只剩总计 0），
+ * 保存时写出器在共享项里找不到它抛错 → 整个定义被丢弃（Y2 第三条腿）。
+ * 多选保留仍存在的项，全部失效才整键移除；selections 有效时原 spec 原样返回（引用不变）。
+ */
+function sanitizeStalePageSelections(spec: PivotSpec, grid: PivotGrid, lang: Lang): PivotSpec {
+  const sels = spec.filterSelections;
+  if (!sels) return spec;
+  const header = grid[0] ?? [];
+  const next: Record<string, PivotFilterSelection> = {};
+  let changed = false;
+  for (const f of spec.filters) {
+    const sel = sels[f];
+    if (sel === undefined || sel === null) continue;
+    const colIdx = header.indexOf(f);
+    const labels = colIdx >= 0 ? pivotAxisLabels(grid, colIdx, { lang }) : [];
+    if (Array.isArray(sel)) {
+      const kept = sel.filter((s) => labels.includes(s));
+      if (kept.length === sel.length) {
+        next[f] = sel;
+        continue;
+      }
+      changed = true;
+      if (kept.length) next[f] = kept;
+    } else if (labels.includes(sel)) {
+      next[f] = sel;
+    } else {
+      changed = true;
+    }
+  }
+  if (!changed) return spec;
+  const rest = { ...spec };
+  delete rest.filterSelections;
+  return Object.keys(next).length ? { ...rest, filterSelections: next } : rest;
+}
+
 /** 纯函数：按新源网格重算并生成新的渲染结果与会话定义（PB-5 可单测）。 */
 export function computeRefreshedPivot(
   def: PivotSessionDef,
   grid: PivotGrid,
   options: { lang?: Lang } = {},
 ): { spec: PivotSpec; computed: PivotComputeResult; render: PivotRenderResult; def: PivotSessionDef } {
-  const spec = cloneSpec(def.spec);
+  const lang = options.lang ?? getLang();
+  const spec = sanitizeStalePageSelections(cloneSpec(def.spec), grid, lang);
   const { computed, render } = renderPivotFromGrid(spec, grid, options);
   // PV2-5：带生效中的页字段选中项时也留整区指纹（改选只动数据区，撤销后表头指纹抓不到）
   const keepArea = def.origin === "imported" || pivotFilterSelectionActive(spec);

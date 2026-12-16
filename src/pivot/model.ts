@@ -211,6 +211,51 @@ export function pivotFilterSelectionActive(spec: Pick<PivotSpec, "filters" | "fi
   });
 }
 
+// ---------- Y2（验收 2026-12-17）：日期标签 ↔ Excel 序列数的对认桥 ----------
+// 面板 / 草稿侧的选中与基准标签来自浏览器读源的显示文本（如 2026-01-05），保存链路的
+// 共享项来自快照原始值——同一个日期格在两边分别是文本与序列数（46027）。写出器按
+// 标签在共享项里找下标，找不到现在会抛错丢定义；两端要按「日」粒度互认。
+
+/** 显示文本日期 → ISO（YYYY-MM-DD）；认 YYYY-M-D 与 YYYY-M（日补 1），分隔符 - / . 年月日。不认识返回 null */
+export function dateLabelToIso(label: string): string | null {
+  const m = /^\s*(\d{4})\s*[-/.年]\s*(\d{1,2})(?:\s*[-/.月]\s*(\d{1,2}))?\s*日?\s*$/.exec(label);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = m[3] ? Number(m[3]) : 1;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const utc = Date.UTC(y, mo - 1, d);
+  if (Number.isNaN(utc)) return null;
+  const dt = new Date(utc);
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+/** Excel 1900 日期系统的序列数 → ISO（YYYY-MM-DD，截到日）；越界 / 非有限返回 null */
+export function excelSerialToIso(serial: number): string | null {
+  if (!Number.isFinite(serial)) return null;
+  const ms = Math.round(serial * 86400000);
+  const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(ms / 86400000) * 86400000);
+  const y = date.getUTCFullYear();
+  if (y < 1900 || y > 9999) return null;
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${y}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+/** 选中 / 基准项标签与共享项文本的对认：先精确相等，再日期桥（显示文本 ↔ 序列数 / 异格式日期文本） */
+export function pivotLabelMatchesItem(label: string, want: string): boolean {
+  if (label === want) return true;
+  const a = dateLabelToIso(label);
+  const b = dateLabelToIso(want);
+  if (a && b) return a === b;
+  const num = Number(label);
+  if (Number.isFinite(num)) {
+    const iso = excelSerialToIso(num);
+    return iso !== null && iso === want.trim();
+  }
+  return false;
+}
+
 // ---------- 写出结果模型 ----------
 
 export interface PivotLocationOffsets {

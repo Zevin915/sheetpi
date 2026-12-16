@@ -4308,6 +4308,125 @@ async function testPivotGrouping(): Promise<void> {
 }
 
 
+// ---------- Y2（验收 2026-12-17 补修）：日期列做页字段 / 差异档基准，保存后定义必在 ----------
+// 面板侧标签是显示文本（2026-01-05），保存链路的共享项来自快照序列数（46027）——
+// 写出器此前找不到选中项抛错 → attach-failed 静默丢定义。回归钉住「定义必在 + 下标指对」。
+
+async function testPv2Y2DateLabelBridge(): Promise<void> {
+  console.log("== Y2: 日期标签 ↔ 序列数桥（页字段 @item / 差异档 baseItem / 失效选中清洗） ==");
+  const serialOf = (y: number, m: number, d: number): number =>
+    Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  assert(serialOf(2026, 1, 5) === 46027, "Y2 前置：2026-01-05 的序列数 = 46027");
+
+  // A) 页字段选中日期：快照序列数网格 + 显示文本选中 → 部件写出且 @item 指对序列数共享项
+  const pageGrid: PivotGrid = [
+    ["区域", "销售额", "日期"],
+    ["东区", 120, serialOf(2026, 1, 5)],
+    ["东区", 130, serialOf(2026, 1, 5)],
+    ["西区", 230, serialOf(2026, 1, 20)],
+    ["东区", 165, serialOf(2026, 2, 4)],
+    ["西区", 205, serialOf(2026, 2, 4)],
+  ];
+  const pageSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:C6" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["日期"],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 日期: "2026-01-05" },
+  });
+  const { render: pageRender } = renderPivotFromGrid(pageSpec, pageGrid, { lang: "zh-CN" });
+  const pageAnchor = { row: 2, col: 0 };
+  const pageHostCells: Record<string, Record<string, { v: unknown }>> = {};
+  for (const cell of pageRender.cells) {
+    const rowKey = String(pageAnchor.row + cell.r);
+    (pageHostCells[rowKey] ??= {})[String(pageAnchor.col + cell.c)] = { v: cell.v };
+  }
+  const pageSnapshot = {
+    sheets: [
+      { id: "s1", name: "明细", cellData: Object.fromEntries(pageGrid.map((row, r) => [String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }]))])) },
+      { id: "s2", name: "透视", cellData: pageHostCells },
+    ],
+  };
+  const pageDef: PivotSessionDef = {
+    spec: pageSpec,
+    header: pivotHeaderSignature(pageRender),
+    headerRows: pageRender.headerRows,
+    rows: pageRender.rows,
+    cols: pageRender.cols,
+  };
+  const pageZip = makeMinimalXlsx(["明细", "透视"]);
+  const pageBuffer = (await pageZip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const pageOut = await attachCreatedPivots({ ...pageSnapshot, __pivotDefs: [pageDef] }, pageBuffer, {});
+  const pageOutZip = await JSZip.loadAsync(pageOut);
+  const pageErrors = await checkPivotPackage(pageOutZip);
+  assert(pageErrors.length === 0, `Y2 页字段：日期选中保存整包校验零错误${pageErrors.length ? `（${pageErrors.join("；")}）` : ""}`);
+  const pagePt = await pageOutZip.file("xl/pivotTables/pivotTable1.xml")!.async("string");
+  assert(pagePt.includes(`<pageField fld="2" item="0"/>`), `Y2 页字段：@item 指到 46027 共享项（${(pagePt.match(/<pageField[^>]*\/>/) ?? [""])[0]}）`);
+  const pageCd = await pageOutZip.file("xl/pivotCache/pivotCacheDefinition1.xml")!.async("string");
+  assert(pageCd.includes(`containsNumber="1"`), "Y2 页字段：日期共享项为序列数（数值列）");
+  resetPivotDefsForTests();
+
+  // B) 差异档基准字段=日期：baseItem 显示文本 → 共享项（序列数）下标
+  const diffGrid: PivotGrid = [
+    ["日期", "销售额"],
+    [serialOf(2026, 1, 5), 120],
+    [serialOf(2026, 1, 20), 230],
+    [serialOf(2026, 2, 4), 165],
+  ];
+  const diffSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["日期"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+  });
+  const diffZip = makeMinimalXlsx(["明细", "透视"]);
+  const diffRes = await attachPivotPackage(diffZip, diffSpec, diffGrid);
+  const diffPt = diffRes.parts.pivotTableXml;
+  assert(
+    diffPt.includes(`showDataAs="difference" baseField="0" baseItem="0"`),
+    `Y2 差异档：baseItem 指到日期首共享项（${(diffPt.match(/<dataField[^>]*\/>/) ?? [""])[0]}）`,
+  );
+  assert((await checkPivotPackage(diffZip)).length === 0, "Y2 差异档：整包校验零错误");
+
+  // C) 页字段选中项在源里消失：computeRefreshedPivot 清洗成「全部」，有效 / 部分有效选中不受影响
+  const qGrid: PivotGrid = [
+    ["区域", "季度", "销售额"],
+    ["东区", "Q1", 100], ["东区", "Q1", 120], ["东区", "Q9", 90], ["西区", "Q3", 80],
+  ];
+  const staleSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:C5" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["季度"],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 季度: "Q2" },
+  });
+  const staleDef: PivotSessionDef = {
+    spec: staleSpec,
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+  };
+  const staleNext = computeRefreshedPivot(staleDef, qGrid, { lang: "zh-CN" });
+  assert(staleNext.spec.filterSelections?.["季度"] === undefined, `Y2 清洗：失效选中重置为全部（${JSON.stringify(staleNext.spec.filterSelections)}）`);
+  const validSel = baseSpec({ ...staleSpec, filterSelections: { 季度: "Q1" } }) as PivotSpec;
+  const validNext = computeRefreshedPivot({ ...staleDef, spec: validSel }, qGrid, { lang: "zh-CN" });
+  assert(validNext.spec.filterSelections?.["季度"] === "Q1", "Y2 清洗：有效选中原样保留");
+  const multiSel = baseSpec({ ...staleSpec, filterSelections: { 季度: ["Q1", "Q2"] } }) as PivotSpec;
+  const multiNext = computeRefreshedPivot({ ...staleDef, spec: multiSel }, qGrid, { lang: "zh-CN" });
+  assert(
+    JSON.stringify(multiNext.spec.filterSelections?.["季度"]) === JSON.stringify(["Q1"]),
+    `Y2 清洗：多选保留仍存在的项（${JSON.stringify(multiNext.spec.filterSelections?.["季度"])}）`,
+  );
+}
+
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -4341,6 +4460,7 @@ async function main(): Promise<void> {
   console.log("== PV2-4: 导入表改档摘旧接新 ==");
   await testImportedRespecStripAttach();
   await testPivotGrouping();
+  await testPv2Y2DateLabelBridge();
 
   console.log("== PV2-5: 页字段筛选生效 ==");
   testPv25ComputeFilter();
