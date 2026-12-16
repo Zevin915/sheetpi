@@ -2343,6 +2343,7 @@ export const enUS: MessageTree = {
       apply: "Apply",
       busy: "The previous apply is still running; please wait a moment",
       dropDef: "Pivot table \"{name}\" definition was not written (its static area was undone or modified)",
+      dropDefReason: "Pivot table \"{name}\" definition was not written: {reason}",
       dropRespec: "Field changes to pivot table \"{name}\" were dropped (static area undone or source changed); the original pivot table is kept",
       dropRespecKeep: "Field changes to pivot table \"{name}\" could not be written; the original pivot table is kept",
       editFields: "Fields",

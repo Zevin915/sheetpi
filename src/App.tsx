@@ -709,6 +709,11 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(""), 2500);
   }, []);
 
+  /** Y5（验收 2026-12-17）：保存收尾 toast 组装——丢弃原因并进保存那条（showToast 单槽，
+   *  分两条弹会被同批次的「已下载 / 已保存」顶掉，前一条从未渲染）。base 为空时只弹原因。 */
+  const composeSaveToast = (base: string, notes: string[]): string =>
+    notes.length ? (base ? `${base}；${notes.join("；")}` : notes.join("；")) : base;
+
   const forgetAgentKey = useCallback(() => {
     void clearApiKey();
     setAgentKey("");
@@ -2198,20 +2203,25 @@ export default function App() {
     return () => clearInterval(iv);
   }, [activeKeyRef, docsRef]);
   /** 本次保存包含会话内创建的透视表：保存成功后用输出文件重新提取的透视元数据收尾，并清掉对应的会话定义。
-   *  PV2-4（蓝本 §3.2 R17）：保存时被丢弃的定义（撤销联动 / 源变化）经回执透出，不再静默。 */
+   *  PV2-4（蓝本 §3.2 R17）：保存时被丢弃的定义（撤销联动 / 源变化）经回执透出，不再静默。
+   *  Y5（验收 2026-12-17）：丢弃原因不再在这里直接 toast——showToast 单槽，同一次保存的收尾
+   *  toast（已下载 / 已保存）在同一同步块里紧跟而来会把它顶掉；改为随回执带出，由调用方并进
+   *  收尾那条（或在中止路径单独弹）。attach-failed / self-check-failed 带引擎原因文本。 */
   const applyCreatedPivotSaveResult = (key: string, snapForSave: any, extra: Partial<Doc>) => {
     const defs: any[] = Array.isArray(snapForSave?.__pivotDefs) ? snapForSave.__pivotDefs : [];
-    if (!defs.length) return { applied: false, count: 0, sheets: [] as string[], pivotsInfo: null as any };
+    if (!defs.length) return { applied: false, count: 0, sheets: [] as string[], pivotsInfo: null as any, dropMessages: [] as string[] };
     const unitId = String(snapForSave.__pivotUnitId ?? snapForSave.id ?? "");
     const out = consumePivotSaveOutput(unitId);
     const names = defs.map((d) => d?.spec?.name).filter((n: any): n is string => typeof n === "string" && n.length > 0);
     if (unitId) clearPivotDefs(unitId, names.length ? names : undefined);
-    if (key === activeKeyRef.current && out?.droppedDefs?.length) {
-      for (const d of out.droppedDefs.slice(0, 3)) {
-        showToast(d.origin === "imported"
-          ? trf("pivot.pv2.dropRespec", { name: d.name })
+    const dropMessages: string[] = [];
+    for (const d of (out?.droppedDefs ?? []).slice(0, 3)) {
+      const detail = d.reason.includes(":") ? d.reason.slice(d.reason.indexOf(":") + 1).trim() : "";
+      dropMessages.push(d.origin === "imported"
+        ? trf("pivot.pv2.dropRespec", { name: d.name })
+        : detail
+          ? trf("pivot.pv2.dropDefReason", { name: d.name, reason: detail })
           : trf("pivot.pv2.dropDef", { name: d.name }));
-      }
     }
     const { __pivotDefs: _pd, __pivotUnitId: _pu, __pivotRaw: _pr, __pivotEdited: _pe, ...snapBase } = snapForSave;
     if (out && out.raw && out.count > 0) {
@@ -2223,11 +2233,11 @@ export default function App() {
         pivotSheets: out.sheets,
         pivotRaw: out.raw,
       });
-      return { applied: true, count: out.count, sheets: out.sheets as string[], pivotsInfo };
+      return { applied: true, count: out.count, sheets: out.sheets as string[], pivotsInfo, dropMessages };
     }
     // 输出里没有透视表（例如定义因撤销联动被静默丢弃 / 无可用源表）：清掉文档透视状态
     patchDoc(key, { ...extra, snapshot: snapBase, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
-    return { applied: true, count: 0, sheets: [] as string[], pivotsInfo: null as any };
+    return { applied: true, count: 0, sheets: [] as string[], pivotsInfo: null as any, dropMessages };
   };
   const addDoc = async (snap: any, fileName: string, ref: FileRef | null) => {
     logEvent({ type: "file.open", actor: "user", action: tr("app.tip.openWorkbook"), doc: fileName, detail: ref?.path ? "path" : ref ? "handle" : "memory" });
@@ -2311,22 +2321,24 @@ export default function App() {
       // 预检不过的 def（如改档后撤销了静态区）：不摘旧表、从注册表移除、透出原因——文件保留原表。
       const saveUnitId = String((getAPI() as any)?.getActiveWorkbook?.()?.getId?.() ?? snap.__pivotUnitId ?? snap.id ?? "");
       const droppedImported = dropReplacedImportedTables(snap, doc.pivotRaw, getPivotDefs(saveUnitId));
+      // Y5：摘旧预检不过的原因不再立即 toast（会被后面的收尾 toast 顶掉）——攒起来并进收尾
+      // 那条；确认框取消 / 静默中止的路径在 abort 处单独弹。
+      const dropNotes: string[] = [];
       if (droppedImported.failed.length && saveUnitId) {
         clearPivotDefs(saveUnitId, droppedImported.failed.map((f) => f.name));
         // 保存快照里也摘掉（getSnapshot 注入的 __pivotDefs 是注册表的深克隆）：attach 不再重试、回执不重复报
         const failedNames = new Set(droppedImported.failed.map((f) => f.name));
         if (Array.isArray(snap.__pivotDefs)) snap.__pivotDefs = snap.__pivotDefs.filter((d: any) => !failedNames.has(d?.spec?.name ?? ""));
-        if (key === activeKeyRef.current) {
-          for (const f of droppedImported.failed.slice(0, 3)) {
-            showToast(f.reason === "host-header-mismatch" || f.reason === "area-mismatch" || f.reason === "invalid-def" || f.reason.startsWith("render-failed:")
-              ? trf("pivot.pv2.dropRespec", { name: f.name })
-              : trf("pivot.pv2.dropRespecKeep", { name: f.name }));
-          }
+        for (const f of droppedImported.failed.slice(0, 3)) {
+          dropNotes.push(f.reason === "host-header-mismatch" || f.reason === "area-mismatch" || f.reason === "invalid-def" || f.reason.startsWith("render-failed:")
+            ? trf("pivot.pv2.dropRespec", { name: f.name })
+            : trf("pivot.pv2.dropRespecKeep", { name: f.name }));
         }
       }
       const decision = decidePivotPreservation(doc, snap, edited, droppedImported.raw);
       const preservePivot = decision.preserve;
       if (!(await confirmPivotLoss(doc, silent, preservePivot, decision.dropReasons))) {
+        if (dropNotes.length && key === activeKeyRef.current) showToast(dropNotes.join("；"));
         if (!silent) setStatus("k:app.status.unsaved");
         return;
       }
@@ -2369,7 +2381,12 @@ export default function App() {
             clearBackup().catch(() => {});
             setStatus(trf("app.status.savedAt", { time: new Date().toLocaleTimeString(getLang(), { hour12: false }) }));
             const keptAny = pv.kept || (created.applied && created.count > 0);
-            if (!silent && !pv.selfCheckFailed) showToast(keptAny ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
+            // Y5：丢弃原因并进收尾 toast（单槽，分开弹会被顶掉）；没有原因时静默自动保存不弹
+            if (!pv.selfCheckFailed) {
+              const notes = [...dropNotes, ...(created.dropMessages ?? [])];
+              if (notes.length) showToast(composeSaveToast(keptAny ? tr("app.toast.savedPivotKept") : tr("app.status.saved"), notes));
+              else if (!silent) showToast(keptAny ? tr("app.toast.savedPivotKept") : tr("app.status.saved"));
+            }
           }
         }
       } else {
@@ -2395,6 +2412,9 @@ export default function App() {
               dirtyRef.current = false; setDirty(false);
               setStatus("k:app.toast.savedAs");
               clearBackup().catch(() => {});
+              // Y5：另存分支本没有收尾 toast——丢弃原因单独弹（此前在这里弹了也不会被顶，保持可见）
+              const notes = [...dropNotes, ...(created.dropMessages ?? [])];
+              if (notes.length && key === activeKeyRef.current) showToast(notes.join("；"));
             }
           }
           await addRecent(r.name, r.ref);
@@ -2402,13 +2422,18 @@ export default function App() {
         } else if (r?.kind === "downloaded") {
           const report = consumePivotSaveReport();
           const created = applyCreatedPivotSaveResult(key, snapForSave, {});
+          const notes = [...dropNotes, ...(created.dropMessages ?? [])];
           if (report?.selfCheckFailed?.length) {
             patchDoc(key, { snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
             if (key === activeKeyRef.current) setPivotNotice(null);
             showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
           } else if (created.applied && created.count > 0) {
             if (key === activeKeyRef.current && created.pivotsInfo) setPivotNotice({ name: doc.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
-            if (!silent) showToast(tr("app.toast.savedPivotKept"));
+            // Y5：丢弃原因并进「已下载」那条（单槽，分开弹会被顶掉）
+            if (notes.length) showToast(composeSaveToast(tr("app.toast.savedPivotKept"), notes));
+            else if (!silent) showToast(tr("app.toast.savedPivotKept"));
+          } else if (notes.length) {
+            showToast(composeSaveToast(trf("app.toast.downloadedOne", { name: r.name }), notes));
           } else if (!silent) showToast(trf("app.toast.downloadedOne", { name: r.name }));
         }
       }
@@ -3356,19 +3381,24 @@ export default function App() {
       // PV2-4 摘旧接新（同 doSave 主路径）：预检 + 摘旧，计划按摘旧后的集合算
       const saveUnitId = String((getAPI() as any)?.getActiveWorkbook?.()?.getId?.() ?? snap.__pivotUnitId ?? snap.id ?? "");
       const droppedImported = dropReplacedImportedTables(snap, doc.pivotRaw, getPivotDefs(saveUnitId));
+      // Y5：摘旧预检不过的原因攒起来并进收尾 toast（另存没有收尾 toast，就在收尾处单独弹）
+      const dropNotes: string[] = [];
       if (droppedImported.failed.length && saveUnitId) {
         clearPivotDefs(saveUnitId, droppedImported.failed.map((f) => f.name));
         const failedNames = new Set(droppedImported.failed.map((f) => f.name));
         if (Array.isArray(snap.__pivotDefs)) snap.__pivotDefs = snap.__pivotDefs.filter((d: any) => !failedNames.has(d?.spec?.name ?? ""));
         for (const f of droppedImported.failed.slice(0, 3)) {
-          showToast(f.reason === "host-header-mismatch" || f.reason === "area-mismatch" || f.reason === "invalid-def" || f.reason.startsWith("render-failed:")
+          dropNotes.push(f.reason === "host-header-mismatch" || f.reason === "area-mismatch" || f.reason === "invalid-def" || f.reason.startsWith("render-failed:")
             ? trf("pivot.pv2.dropRespec", { name: f.name })
             : trf("pivot.pv2.dropRespecKeep", { name: f.name }));
         }
       }
       const decision = decidePivotPreservation(doc, snap, edited, droppedImported.raw);
       const preservePivot = decision.preserve;
-      if (!(await confirmPivotLoss(doc, false, preservePivot, decision.dropReasons))) return;
+      if (!(await confirmPivotLoss(doc, false, preservePivot, decision.dropReasons))) {
+        if (dropNotes.length) showToast(dropNotes.join("；"));
+        return;
+      }
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
       const snapForSave = preservePivot
         ? { ...snapWithoutPivot, __pivotRaw: droppedImported.replaced.length ? droppedImported.raw : doc.pivotRaw, __pivotEdited: edited }
@@ -3395,23 +3425,28 @@ export default function App() {
             dirtyRef.current = false; setDirty(false); setStatus("k:app.toast.savedAs");
             clearBackup().catch(() => {});
             const keptAny = pv.kept || (created.applied && created.count > 0);
-            if (keptAny && !pv.selfCheckFailed) showToast(tr("app.toast.savedPivotKept"));
+            // Y5：丢弃原因并进收尾 toast（另存分支没有常态收尾 toast，有原因就单独弹）
+            const notes = [...dropNotes, ...(created.dropMessages ?? [])];
+            if (keptAny && !pv.selfCheckFailed && !notes.length) showToast(tr("app.toast.savedPivotKept"));
+            else if (notes.length) showToast(composeSaveToast(keptAny && !pv.selfCheckFailed ? tr("app.toast.savedPivotKept") : "", notes));
           }
         }
         await addRecent(r.name, r.ref); refreshRecents();
       } else if (r?.kind === "downloaded") {
         const report = consumePivotSaveReport();
         const created = applyCreatedPivotSaveResult(key, snapForSave, {});
+        const notes = [...dropNotes, ...(created.dropMessages ?? [])];
         if (report?.selfCheckFailed?.length) {
           patchDoc(key, { snapshot: snapWithoutPivot, pivotCount: 0, pivotSheets: [], pivotRaw: undefined });
           if (key === activeKeyRef.current) setPivotNotice(null);
           showToast(trf("app.toast.pivotSelfCheckFailed", { reasons: report.selfCheckFailed.slice(0, 3).join("；") }));
         } else if (created.applied && created.count > 0) {
           if (key === activeKeyRef.current && created.pivotsInfo) setPivotNotice({ name: doc.name, count: created.count, sheets: created.sheets, extras: created.pivotsInfo.extras ?? [] });
-          showToast(tr("app.toast.savedPivotKept"));
+          if (notes.length) showToast(composeSaveToast(tr("app.toast.savedPivotKept"), notes));
+          else showToast(tr("app.toast.savedPivotKept"));
         } else {
           setStatus("k:app.toast.downloaded");
-          showToast(trf("app.toast.downloadedOneFind", { name: r.name }));
+          showToast(composeSaveToast(trf("app.toast.downloadedOneFind", { name: r.name }), notes));
         }
       }
     } catch (e: any) {

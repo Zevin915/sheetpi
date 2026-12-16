@@ -2338,6 +2338,7 @@ export const zhCN = {
       apply: "应用",
       busy: "上一次应用还在进行，请稍候",
       dropDef: "透视表「{name}」的定义未写入（静态区被撤销或改动）",
+      dropDefReason: "透视表「{name}」的定义未写入：{reason}",
       dropRespec: "透视表「{name}」的改档已失效（静态区被撤销或源数据变化），文件保留原透视表",
       dropRespecKeep: "透视表「{name}」的改档未能写入，文件保留原透视表",
       editFields: "字段面板",
