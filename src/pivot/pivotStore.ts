@@ -21,10 +21,11 @@ import {
   type PivotGrid,
   type PivotSpec,
 } from "./model";
-import { parseA1Span, parsePivotsFromRaw, type ParsedPivot, type PivotRawLike } from "./parse";
+import { parseA1Span, parsePivotsFromRaw, type ParsedPivot, type PivotRawLike, type PivotTableStyleInfo } from "./parse";
 import { convertImportedPivot, importedSpecIssueTexts, type ImportedSpecIssue } from "./importedSpec";
 import type { PivotComputeResult } from "./compute";
 import {
+  pivotAreaSignature,
   pivotHeaderSignature,
   renderPivotFromGrid,
   type PivotHeaderCellSnapshot,
@@ -51,6 +52,17 @@ export interface PivotSessionDef {
   cols: number;
   /** 宿主表 id（会话内改名跟随用） */
   hostSheetId?: string;
+  /** PV2-4（蓝本 §2.2）：登记来源。缺省 = 本会话创建；"imported" = 导入表改档后「过户」成会话表 */
+  origin?: "created" | "imported";
+  /** 被替换的原部件路径（xl/pivotTables/pivotTableN.xml）：保存时摘旧接新按它把旧部件从 raw 里摘掉 */
+  partPath?: string;
+  /** 原部件的 <pivotTableStyleInfo>（带回写，已裁决策 §11-5） */
+  styleTag?: PivotTableStyleInfo;
+  /** 原部件的 pivotTableDefinition@dataCaption（带回写，同 §11-5 原则） */
+  dataCaption?: string;
+  /** 整区指纹（PV2-4，仅导入改档 def）：改档可能只动四区而表头区与原表相同（如 F3 去一个行字段），
+   *  撤销后表头指纹无法识别，保存预检按整区比对判「静态区被撤销」 */
+  area?: PivotHeaderCellSnapshot[];
 }
 
 const defsByUnit = new Map<string, PivotSessionDef[]>();
@@ -113,6 +125,8 @@ export interface PivotSaveOutputInfo {
   count: number;
   sheets: string[];
   extras?: string[];
+  /** PV2-4（蓝本 §3.2 R17）：保存时被丢弃的定义（含原因）——App 侧透出「定义未写入」提示，不再静默 */
+  droppedDefs?: { name: string; reason: string; origin?: "created" | "imported" }[];
 }
 
 const saveOutputs = new Map<string, PivotSaveOutputInfo>();
@@ -218,11 +232,8 @@ function headerValuesEqual(a: PivotCellValue, b: PivotRenderValue): boolean {
   return false;
 }
 
-/**
- * 撤销联动校验：宿主表还在，且左上角到表头最后一行的每个格子仍与创建/刷新时的渲染一致。
- * 不一致（例如用户撤销了静态值写入）返回 false，调用方应静默丢弃该定义。
- */
-export function hostMatchesPivotHeader(snapshot: any, def: PivotSessionDef): boolean {
+/** 指纹比对公共体：host 表还在，且给定相对坐标的每个格子仍与签名一致（header 或 PV2-4 的整区 area）。 */
+function pivotCellsMatchSnapshot(snapshot: any, def: PivotSessionDef, cells: PivotHeaderCellSnapshot[]): boolean {
   const spec = def?.spec;
   if (!spec) return false;
   const sheet = findSnapshotSheet(snapshot, spec.host?.sheet ?? "", def.hostSheetId);
@@ -233,15 +244,23 @@ export function hostMatchesPivotHeader(snapshot: any, def: PivotSessionDef): boo
   } catch {
     return false;
   }
-  const header = Array.isArray(def.header) ? def.header : [];
-  if (!header.length) return false;
-  for (const hc of header) {
+  if (!cells.length) return false;
+  for (const hc of cells) {
     const r = anchor.row - 1 + Number(hc.r);
     const c = anchor.col - 1 + Number(hc.c);
     const actual = snapshotCellValue(sheetCellData(sheet, r, c));
     if (!headerValuesEqual(actual, hc.v)) return false;
   }
   return true;
+}
+
+/**
+ * 撤销联动校验：宿主表还在，且左上角到表头最后一行的每个格子仍与创建/刷新时的渲染一致。
+ * 不一致（例如用户撤销了静态值写入）返回 false，调用方应静默丢弃该定义。
+ */
+export function hostMatchesPivotHeader(snapshot: any, def: PivotSessionDef): boolean {
+  const header = Array.isArray(def?.header) ? def.header : [];
+  return pivotCellsMatchSnapshot(snapshot, def, header);
 }
 
 export interface AttachCreatedPivotsOptions {
@@ -295,7 +314,13 @@ export async function attachCreatedPivots(
       const { render } = renderPivotFromGrid(specForAttach, grid);
       const locRef = rangeRefFromSize(parseCellRef(specForAttach.host.cell), render.cols, render.rows);
       zip ??= await JSZip.loadAsync(buffer);
-      await attachPivotPackage(zip, specForAttach, grid, { locationRef: locRef });
+      // PV2-4 带回写（蓝本 §2.3 已裁决策 §11-5）：导入表改档的 def 带上原部件的样式与 dataCaption，
+      // 写出器原样透传——用户在 Excel 里换的样式、改的「值」标题不被重排冲掉；会话表走缺省。
+      await attachPivotPackage(zip, specForAttach, grid, {
+        locationRef: locRef,
+        ...(def.dataCaption ? { dataCaption: def.dataCaption } : {}),
+        ...(def.styleTag ? { styleInfo: def.styleTag } : {}),
+      });
       attached++;
     } catch (e: any) {
       onDrop?.(def, `attach-failed:${e?.message ?? String(e)}`);
@@ -308,6 +333,119 @@ export async function attachCreatedPivots(
     return buffer;
   }
   return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+}
+
+/* ---------- PV2-4：摘旧接新（蓝本 §2.2 / §3.4） ---------- */
+
+export interface ReplacedImportedTable {
+  name: string;
+  partPath: string;
+}
+
+export interface DropReplacedImportedResult {
+  /** 摘过旧表的新 raw（不可变；没有改档表时原引用原样返回） */
+  raw: PivotRaw | null;
+  /** 被摘掉的旧表（保存时由 attachCreatedPivots 按新 spec 接新部件） */
+  replaced: ReplacedImportedTable[];
+  /** 预检不过的 def（不摘旧表；调用方从注册表移除并透出原因，文件里保留原表） */
+  failed: { name: string; reason: string; origin?: "created" | "imported" }[];
+}
+
+/**
+ * 摘旧接新第一步（PV2-4，蓝本 §2.2「两条写回路径」/ §3.4 锚点表）：
+ * 把导入表改档的 def（origin="imported" 且带 partPath）指向的旧部件从 raw 里摘掉。
+ *  - 不可变：返回新对象，入参 raw / 它的 parts 不被修改——保存失败或走回退分支时内存 raw 保持原样；
+ *  - 只摘表部件（本体 + rels + sheet rels 关系 + Override + tables 元数据），缓存不动：
+ *    没人引用的缓存由 A 的回注按既有级联剔除，共享缓存的其余表原封不动（终审 R3 的场景 2）；
+ *  - 预检（表在 / 表头指纹 / 源在 / 网格抽得出 / 能渲染，与 attachCreatedPivots 同一条校验链）
+ *    不过的 def：不摘旧表、进 failed——文件里保留原表，改档记录作废（终审 §2.2 兜底行）。
+ */
+export function dropReplacedImportedTables(
+  snapshot: any,
+  raw: PivotRaw | null | undefined,
+  defs: PivotSessionDef[],
+): DropReplacedImportedResult {
+  const failed: DropReplacedImportedResult["failed"] = [];
+  const replaced: ReplacedImportedTable[] = [];
+  if (!raw?.parts || !Object.keys(raw.parts).length) return { raw: raw ?? null, replaced, failed };
+  const importedDefs = defs.filter((d) => d?.origin === "imported" && d.partPath);
+  if (!importedDefs.length) return { raw, replaced, failed };
+  for (const def of importedDefs) {
+    const spec = def.spec;
+    const name = spec?.name ?? def.partPath ?? "";
+    if (!spec || !Array.isArray(spec.values) || !Array.isArray(spec.rows) || !Array.isArray(spec.cols)) {
+      failed.push({ name, reason: "invalid-def", origin: def.origin });
+      continue;
+    }
+    const hostSheet = findSnapshotSheet(snapshot, spec.host?.sheet ?? "", def.hostSheetId);
+    if (!hostSheet?.name) {
+      failed.push({ name, reason: "host-sheet-missing", origin: def.origin });
+      continue;
+    }
+    if (!hostMatchesPivotHeader(snapshot, def)) {
+      failed.push({ name, reason: "host-header-mismatch", origin: def.origin });
+      continue;
+    }
+    // PV2-4：改档可能只动四区而表头区与原表相同（如 F3 去一个行字段）——撤销后表头指纹一致，
+    // 必须按整区指纹补一道，才能判「静态区被撤销」并保留原表
+    if (Array.isArray(def.area) && def.area.length && !pivotCellsMatchSnapshot(snapshot, def, def.area)) {
+      failed.push({ name, reason: "area-mismatch", origin: def.origin });
+      continue;
+    }
+    if (!findSnapshotSheet(snapshot, spec.source?.sheet ?? "")) {
+      failed.push({ name, reason: "source-sheet-missing", origin: def.origin });
+      continue;
+    }
+    const grid = pivotGridFromSnapshot(snapshot, spec.source);
+    if (!grid) {
+      failed.push({ name, reason: "source-grid-unavailable", origin: def.origin });
+      continue;
+    }
+    try {
+      renderPivotFromGrid({ ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } }, grid);
+    } catch (e: any) {
+      failed.push({ name, reason: `render-failed:${e?.message ?? String(e)}`, origin: def.origin });
+      continue;
+    }
+    replaced.push({ name, partPath: String(def.partPath) });
+  }
+  if (!replaced.length) return { raw, replaced, failed };
+
+  const dropPaths = new Set(replaced.map((r) => r.partPath.replace(/^\//, "").toLowerCase()));
+  /** 关系 target 归一到包内绝对路径（小写）：绝对（/xl/… 或 xl/…）、裸名、相对（../pivotTables/…，宿主表 rels 基目录 xl/worksheets） */
+  const relTargetPath = (target: string): string => {
+    const t = target.replace(/^\//, "");
+    if (/^xl\//i.test(t)) return t.toLowerCase();
+    const base = t.includes("/") ? "xl/worksheets" : "xl/pivotTables";
+    const out: string[] = [];
+    for (const seg of `${base}/${t}`.split("/")) {
+      if (seg === "..") out.pop();
+      else if (seg !== "." && seg !== "") out.push(seg);
+    }
+    return out.join("/").toLowerCase();
+  };
+  // parts：表部件本体 + 它的 rels（同 patchPivotRaw 的路径归一）
+  const parts: Record<string, string> = {};
+  for (const [p, b64] of Object.entries(raw.parts)) {
+    const lp = p.replace(/^\//, "").toLowerCase();
+    const base = lp.replace(/^xl\/pivottables\/_rels\//, "xl/pivottables/").replace(/\.rels$/, "");
+    if (dropPaths.has(base)) continue;
+    parts[p] = b64;
+  }
+  // relations：sheet rels 里的 pivotTable 关系（target 形态见 relTargetPath）
+  const relations = raw.relations.filter((r) => !dropPaths.has(relTargetPath(r.target)));
+  // contentTypes：Override 标签按 PartName 摘
+  const contentTypes = raw.contentTypes.filter((tag) => {
+    const part = (tag.match(/PartName="([^"]+)"/)?.[1] ?? "").replace(/^\//, "").toLowerCase();
+    return !dropPaths.has(part);
+  });
+  // tables 元数据（缓存相关字段一律不动：共享缓存安全 + 未引用级联由 A 侧完成）
+  const tables = raw.tables?.filter((t) => !dropPaths.has(t.path.replace(/^\//, "").toLowerCase()));
+  return {
+    raw: { ...raw, parts, relations, contentTypes, ...(tables !== undefined ? { tables } : {}) },
+    replaced,
+    failed,
+  };
 }
 
 /* =====================================================================
@@ -578,6 +716,7 @@ export function computeRefreshedPivot(
     headerRows: render.headerRows,
     rows: render.rows,
     cols: render.cols,
+    ...(def.origin === "imported" ? { area: pivotAreaSignature(render) } : {}),
   };
   return { spec, computed, render, def: updated };
 }
@@ -915,6 +1054,21 @@ export type ApplyRespecCode =
   | "busy"
   | "error";
 
+/** 导入表第一次改档的登记信息（PV2-4，蓝本 §2.2：改档那一刻这张表就「过户」成会话表） */
+export interface ImportedOriginInfo {
+  /** 原部件路径（xl/pivotTables/pivotTableN.xml）：保存时摘旧接新按它摘掉旧部件 */
+  partPath: string;
+  /** 原部件的 <pivotTableStyleInfo>（带回写，已裁决策 §11-5） */
+  styleTag?: PivotTableStyleInfo;
+  /** 原部件的 dataCaption（带回写，同 §11-5 原则） */
+  dataCaption?: string;
+  /** 宿主表 id（导入时记录；改名跟随用） */
+  hostSheetId?: string;
+  /** 原部件 location ref 的跨度（行/列）：清旧区的下限（应用内刷新写过的更大尺寸自动取大） */
+  spanRows?: number;
+  spanCols?: number;
+}
+
 export interface ApplyPivotRespecOptions {
   /** 要改档的透视表名（必须是本会话登记的会话表） */
   name: string;
@@ -925,6 +1079,8 @@ export interface ApplyPivotRespecOptions {
   lang?: Lang;
   /** 读源网格的覆写（测试用）；默认从工作簿源表读 */
   readGrid?: (spec: PivotSpec) => PivotGrid;
+  /** PV2-4：导入表第一次改档时带（def 还不存在，按它创建 origin="imported" 的会话 def） */
+  importedOrigin?: ImportedOriginInfo;
 }
 
 export interface ApplyPivotRespecResult {
@@ -943,11 +1099,13 @@ export interface ApplyPivotRespecResult {
 const respecBusy = new Set<string>();
 
 /**
- * 字段面板「应用」通道（会话表改档；导入表的摘旧接新写回走 PV2-4）：
+ * 字段面板「应用」通道（会话表改档；导入表第一次改档带 importedOrigin，蓝本 §2.2 过户口径）：
  *  - 重读源网格 → compute/render 重算（复用 computeRefreshedPivot：换 spec、沿用 host）；
- *  - 一个撤销批次：清旧区（按原 def 的 rows/cols）→ 写新区 → 列宽；
- *  - 更新会话 def（新 spec、新表头指纹、新尺寸）并重新登记；
- *  - 不碰 XML / __pivotRaw：真透视表定义在保存时由 attachCreatedPivots 按新 spec 写出（蓝本 §3.1）。
+ *  - 一个撤销批次：清旧区（按原 def 的 rows/cols；导入表取 location 跨度与上次刷新尺寸的较大者）
+ *    → 写新区 → 列宽；
+ *  - 更新/登记会话 def（会话表换 spec；导入表按 importedOrigin 创建 origin="imported" 的 def）；
+ *  - 不碰 XML / __pivotRaw：真透视表定义在保存时由 attachCreatedPivots 按新 spec 写出（蓝本 §3.1），
+ *    被替换的旧部件由 dropReplacedImportedTables 在保存快照准备时摘掉（§2.2 摘旧接新）。
  */
 export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promise<ApplyPivotRespecResult> {
   const lang = options.lang ?? getLang();
@@ -957,7 +1115,24 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
   const wb = options.workbook ?? (getAPI() as any).getActiveWorkbook?.();
   if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
   const unitId = options.unitId ?? String(wb.getId?.() ?? "");
-  const def = getPivotDefs(unitId).find((d) => d.spec?.name === name);
+  // PV2-4：导入表第一次改档——def 还不存在，按 importedOrigin 合成基座 def（清旧区跨度=location 与上次刷新取大）
+  const importedOrigin = options.importedOrigin;
+  let def: PivotSessionDef | undefined = getPivotDefs(unitId).find((d) => d.spec?.name === name);
+  if (!def && importedOrigin) {
+    const last = importedOrigin.partPath ? lastImportedRefreshSize(unitId, importedOrigin.partPath) : undefined;
+    def = {
+      spec: options.nextSpec,
+      header: [],
+      headerRows: 1,
+      rows: Math.max(importedOrigin.spanRows ?? 0, last?.rows ?? 0),
+      cols: Math.max(importedOrigin.spanCols ?? 0, last?.cols ?? 0),
+      ...(importedOrigin.hostSheetId ? { hostSheetId: importedOrigin.hostSheetId } : {}),
+      origin: "imported",
+      partPath: importedOrigin.partPath,
+      ...(importedOrigin.styleTag ? { styleTag: importedOrigin.styleTag } : {}),
+      ...(importedOrigin.dataCaption ? { dataCaption: importedOrigin.dataCaption } : {}),
+    };
+  }
   if (!def) {
     return { ok: false, name, code: "not-found", reason: tfIn(lang, "pivot.refresh.notFound", { name }) };
   }

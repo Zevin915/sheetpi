@@ -92,8 +92,9 @@ import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/S
 import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
-import { parsePivotsFromRaw, pivotListFromRaw, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, refreshPivot, registerPivotDef } from "./pivot/pivotStore";
+import { parsePivotsFromRaw, pivotListFromRaw, parseA1Span, type ParsedPivot } from "./pivot/parse";
+import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, refreshPivot, registerPivotDef } from "./pivot/pivotStore";
+import { convertImportedPivot, importedSpecIssueTexts } from "./pivot/importedSpec";
 import { parseCellRef, pivotFieldNames } from "./pivot/model";
 
 export default function App() {
@@ -487,7 +488,7 @@ export default function App() {
   /* 透视 v2 PV2-3：字段面板（会话表改档，草稿 + 应用）与选中工具条。
    * panel 携带打开那一刻的快照（def / 源网格 / 字段表），面板内部持草稿。 */
   const [pivotPanel, setPivotPanel] = useState<PivotFieldPanelData | null>(null);
-  const [pivotBar, setPivotBar] = useState<{ name: string } | null>(null);
+  const [pivotBar, setPivotBar] = useState<{ name: string; origin: "created" | "imported"; convertible: boolean } | null>(null);
 
   const summaryColEstimate = useMemo(() => {
     if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
@@ -1838,7 +1839,9 @@ export default function App() {
       showToast(e?.message ?? String(e));
     }
   };
-  /** 选中工具条「字段面板」（透视 v2 PV2-3）：会话创建的透视表打开改档面板。
+  /** 选中工具条「字段面板」（透视 v2 PV2-3 / PV2-4）：会话创建的透视表直接打开；导入透视表
+   *  先过蓝本 §2.1 判定表（importedSpec 12 条 + 源表按 sheetIds 解析 + 源表头对账）再放行同一面板，
+   *  任一条不满足给逐条原因不开面板（蓝本 §5.1-B「只在可转换时给编辑入口」）。
    *  打开时按源表头反解四区回填（cfgFromSpec 在面板内做）；源表头变了（字段名对不上）
    *  判不可改档并提示（蓝本 §5.2，与 §2.1 第 12 条同口径）。 */
   const openPivotFieldPanel = (defName: string) => {
@@ -1848,8 +1851,72 @@ export default function App() {
     try {
       const wb = (getAPI() as any)?.getActiveWorkbook?.();
       const unitId = String(wb?.getId?.() ?? "");
-      const def = getPivotDefs(unitId).find((d) => d.spec?.name === defName);
-      if (!def) return;
+      const lang = getLang();
+      const defs = getPivotDefs(unitId);
+      const def = defs.find((d) => d.spec?.name === defName);
+      if (!def) {
+        // PV2-4：导入表（还没过户成会话 def）——判定表 + 源解析 + 表头对账，全过才开同一面板
+        const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
+        const parsed: ParsedPivot | undefined = raw
+          ? parsePivotsFromRaw(raw).find((p) => p.name === defName && !defs.some((d) => d.spec?.name === p.name))
+          : undefined;
+        if (!parsed) return;
+        const headText = (v: any): string => {
+          if (v === null || v === undefined || v === "") return "";
+          if (typeof v === "object") return String((v as any).error ?? (v as any).v ?? "");
+          return String(v);
+        };
+        // 判定表 1-11（只读部件文本，便宜且原因最具体）
+        const converted = convertImportedPivot(parsed, { lang });
+        if (!converted.ok) {
+          showToast(`${defName}：${importedSpecIssueTexts(converted.issues, lang)}`);
+          return;
+        }
+        // 源表：workbook 当前表名（sheetIds 跟随改名，refreshPivot 导入分支同口径）
+        const srcId = (raw as any)?.sheetIds?.[parsed.source.sheet];
+        let srcSheet: any = null;
+        try { if (srcId) srcSheet = wb.getSheetBySheetId?.(String(srcId)) ?? null; } catch { /* ignore */ }
+        if (!srcSheet) srcSheet = wb.getSheetByName?.(parsed.source.sheet) ?? null;
+        if (!srcSheet) {
+          showToast(trf("pivot.refresh.pv2.reason.sourceSheetMissing", { sheet: parsed.source.sheet }));
+          return;
+        }
+        const srcName = String(srcSheet.getSheetName?.() ?? parsed.source.sheet);
+        const grid = readPivotSourceGrid(wb, { sheet: srcName, ref: parsed.source.ref }, lang);
+        // 判定表第 12 条余项：源表头与缓存字段名对账
+        const full = convertImportedPivot(parsed, { sourceHeader: (grid[0] ?? []).map(headText), lang });
+        if (!full.ok) {
+          showToast(`${defName}：${importedSpecIssueTexts(full.issues, lang)}`);
+          return;
+        }
+        const spec = full.spec;
+        spec.source.sheet = srcName;
+        // 宿主表：id 跟随改名（def.hostSheetId 记当前 id，摘旧接新/工具条都靠它）
+        const hostId = parsed.hostSheetId ?? (raw as any)?.sheetIds?.[parsed.hostSheet];
+        let hostSheet: any = null;
+        try { if (hostId) hostSheet = wb.getSheetBySheetId?.(String(hostId)) ?? null; } catch { /* ignore */ }
+        if (!hostSheet) hostSheet = wb.getSheetByName?.(parsed.hostSheet) ?? null;
+        const hostName = String(hostSheet?.getSheetName?.() ?? parsed.hostSheet);
+        spec.host.sheet = hostName;
+        const span = parsed.locationRef ? parseA1Span(parsed.locationRef) : null;
+        setPivotPanel({
+          name: spec.name,
+          baseSpec: spec,
+          fields: pivotFieldNames(grid),
+          fieldTypes: pivotFieldNumFlags(grid),
+          grid,
+          sourceLine: `${srcName}!${parsed.source.ref}`,
+          unitId,
+          importedOrigin: {
+            partPath: String(parsed.partPath ?? ""),
+            ...(parsed.styleInfo ? { styleTag: parsed.styleInfo } : {}),
+            ...(parsed.dataCaption ? { dataCaption: parsed.dataCaption } : {}),
+            ...(hostSheet?.getSheetId ? { hostSheetId: String(hostSheet.getSheetId()) } : {}),
+            ...(span ? { spanRows: span.row2 - span.row1 + 1, spanCols: span.col2 - span.col1 + 1 } : {}),
+          },
+        });
+        return;
+      }
       const grid = readPivotSourceGrid(wb, def.spec.source);
       const fields = pivotFieldNames(grid);
       const used = [...def.spec.filters, ...def.spec.rows, ...def.spec.cols, ...def.spec.values.map((v) => v.field)];
@@ -1875,12 +1942,16 @@ export default function App() {
   const markPivotPanelDirty = useCallback(() => {
     dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
   }, [dirtyRef, setDirty, setStatus]);
-  /** 选中工具条「刷新」：只刷当前选中的这张会话表（单张语义，与提示条的「全部刷新」区分） */
+  /** 选中工具条「刷新」：只刷当前选中的这张（单张语义，与提示条的「全部刷新」区分）。
+   *  PV2-4：目标可能是导入表——带上 raw 让 refreshPivot 的导入分支跑转换判定。 */
   const onPivotBarRefresh = async (defName: string) => {
     try {
       const wb = (getAPI() as any)?.getActiveWorkbook?.();
       const unitId = String(wb?.getId?.() ?? "");
-      const res = await refreshPivot({ unitId, name: defName });
+      const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+      const raw = doc?.pivotRaw ?? doc?.snapshot?.__pivotRaw ?? null;
+      const importedNames = raw ? pivotListFromRaw(raw).map((p) => p.name).filter(Boolean) : [];
+      const res = await refreshPivot({ unitId, name: defName, importedNames, importedRaw: raw });
       if (res.refreshed.length) markPivotPanelDirty();
       const parts: string[] = [];
       if (res.refreshed.length) parts.push(trf("pivot.toast.refreshed", { n: res.refreshed.length }));
@@ -1890,11 +1961,13 @@ export default function App() {
       showToast(e?.message ?? String(e));
     }
   };
-  /** 选中工具条注册表（透视 v2 PV2-3，蓝本 §5.1-B）：会话 defs 与当前选区做 O(表数) 跨度相交判断。
-   *  800ms 轮询（App 没有选区变化订阅，蓝本 R7 的最省接法；并入状态栏求和的节拍口径）；
-   *  导入透视表的工具条入口（信息 / 可转换判定）归 PV2-4。 */
+  /** 选中工具条注册表（透视 v2 PV2-3 / PV2-4，蓝本 §5.1-B）：透视注册表 =
+   *  会话 defs（含导入改档过户的）+ parsePivotsFromRaw(raw) 里 partPath 未被 def 替换的导入表，
+   *  与当前选区做 O(表数) 跨度相交判断。800ms 轮询（App 没有选区变化订阅，蓝本 R7 的最省接法，
+   *  并入状态栏求和的节拍口径）；导入表的 raw 解析按 raw 对象身份缓存，不每拍重跑。 */
   const hasSummaryRef = useRef(has("summary"));
   hasSummaryRef.current = has("summary");
+  const importedBarCacheRef = useRef<{ raw: any; entries: { name: string; sheetName: string; sheetId: string; r1: number; c1: number; r2: number; c2: number; convertible: boolean }[] }>({ raw: null, entries: [] });
   useEffect(() => {
     const tick = () => {
       try {
@@ -1902,38 +1975,73 @@ export default function App() {
         const wb = (getAPI() as any)?.getActiveWorkbook?.();
         const sheet = wb?.getActiveSheet?.();
         let hit: string | null = null;
+        let hitOrigin: "created" | "imported" = "created";
+        let hitConvertible = false;
         if (hasSummaryRef.current && doc && !doc.sparse && wb && sheet) {
           const unitId = String(wb.getId?.() ?? "");
           const defs = unitId ? getPivotDefs(unitId) : [];
-          if (defs.length) {
-            const sheetName = String(sheet.getSheetName?.() ?? "");
-            const sheetId = String(sheet.getSheetId?.() ?? "");
-            const rr = sheet.getSelection?.()?.getActiveRange?.()?.getRange?.() ?? null;
-            if (rr) {
-              const selR1 = Number(rr.startRow), selR2 = Number(rr.endRow);
-              const selC1 = Number(rr.startColumn), selC2 = Number(rr.endColumn);
-              for (const def of defs) {
-                const spec = def?.spec;
-                if (!spec?.host?.cell || !(def.rows && def.cols)) continue;
-                if (sheetName !== spec.host.sheet && (!def.hostSheetId || sheetId !== def.hostSheetId)) continue;
-                try {
-                  const anchor = parseCellRef(spec.host.cell);
-                  const r1 = anchor.row - 1, c1 = anchor.col - 1;
-                  const r2 = r1 + def.rows - 1, c2 = c1 + def.cols - 1;
-                  if (selR1 <= r2 && selR2 >= r1 && selC1 <= c2 && selC2 >= c1) { hit = spec.name; break; }
-                } catch { /* 非法锚点跳过 */ }
+          const sheetName = String(sheet.getSheetName?.() ?? "");
+          const sheetId = String(sheet.getSheetId?.() ?? "");
+          const rr = sheet.getSelection?.()?.getActiveRange?.()?.getRange?.() ?? null;
+          if (rr) {
+            const selR1 = Number(rr.startRow), selR2 = Number(rr.endRow);
+            const selC1 = Number(rr.startColumn), selC2 = Number(rr.endColumn);
+            const hitTest = (r1: number, c1: number, r2: number, c2: number) => selR1 <= r2 && selR2 >= r1 && selC1 <= c2 && selC2 >= c1;
+            // 会话 defs（含导入改档的——过户后按 spec 走会话形态）
+            for (const def of defs) {
+              const spec = def?.spec;
+              if (!spec?.host?.cell || !(def.rows && def.cols)) continue;
+              if (sheetName !== spec.host.sheet && (!def.hostSheetId || sheetId !== def.hostSheetId)) continue;
+              try {
+                const anchor = parseCellRef(spec.host.cell);
+                const r1 = anchor.row - 1, c1 = anchor.col - 1;
+                const r2 = r1 + def.rows - 1, c2 = c1 + def.cols - 1;
+                if (hitTest(r1, c1, r2, c2)) { hit = spec.name; hitOrigin = "created"; break; }
+              } catch { /* 非法锚点跳过 */ }
+            }
+            // 导入表（PV2-4，蓝本 §5.1-B）：partPath 未被 def 替换的才进注册表（过户的不重复出现）
+            if (!hit) {
+              const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
+              const cache = importedBarCacheRef.current;
+              if (cache.raw !== raw) {
+                const sessionNames = new Set(defs.map((d) => d.spec?.name ?? ""));
+                const entries: typeof cache.entries = [];
+                for (const p of raw ? parsePivotsFromRaw(raw) : []) {
+                  if (!p.name || sessionNames.has(p.name)) continue;
+                  const span = p.locationRef ? parseA1Span(p.locationRef) : null;
+                  if (!span) continue;
+                  const hid = p.hostSheetId ?? (raw as any)?.sheetIds?.[p.hostSheet];
+                  entries.push({
+                    name: p.name,
+                    sheetName: p.hostSheet,
+                    sheetId: String(hid ?? ""),
+                    r1: span.row1 - 1, c1: span.col1 - 1,
+                    r2: span.row2 - 1, c2: span.col2 - 1,
+                    convertible: convertImportedPivot(p, { lang: getLang() }).ok,
+                  });
+                }
+                importedBarCacheRef.current = { raw, entries };
+              }
+              for (const e of importedBarCacheRef.current.entries) {
+                if (sheetName !== e.sheetName && (!e.sheetId || sheetId !== e.sheetId)) continue;
+                if (hitTest(e.r1, e.c1, e.r2, e.c2)) { hit = e.name; hitOrigin = "imported"; hitConvertible = e.convertible; break; }
               }
             }
           }
         }
-        setPivotBar((prev) => ((prev?.name ?? null) === hit ? prev : (hit ? { name: hit } : null)));
+        setPivotBar((prev) => {
+          const same = prev && hit && prev.name === hit && prev.origin === hitOrigin && prev.convertible === hitConvertible;
+          if (same) return prev;
+          return hit ? { name: hit, origin: hitOrigin, convertible: hitConvertible } : null;
+        });
       } catch { /* 引擎未就绪：本轮不更新 */ }
     };
     tick();
     const iv = setInterval(tick, 800);
     return () => clearInterval(iv);
   }, [activeKeyRef, docsRef]);
-  /** 本次保存包含会话内创建的透视表：保存成功后用输出文件重新提取的透视元数据收尾，并清掉对应的会话定义 */
+  /** 本次保存包含会话内创建的透视表：保存成功后用输出文件重新提取的透视元数据收尾，并清掉对应的会话定义。
+   *  PV2-4（蓝本 §3.2 R17）：保存时被丢弃的定义（撤销联动 / 源变化）经回执透出，不再静默。 */
   const applyCreatedPivotSaveResult = (key: string, snapForSave: any, extra: Partial<Doc>) => {
     const defs: any[] = Array.isArray(snapForSave?.__pivotDefs) ? snapForSave.__pivotDefs : [];
     if (!defs.length) return { applied: false, count: 0, sheets: [] as string[], pivotsInfo: null as any };
@@ -1941,6 +2049,13 @@ export default function App() {
     const out = consumePivotSaveOutput(unitId);
     const names = defs.map((d) => d?.spec?.name).filter((n: any): n is string => typeof n === "string" && n.length > 0);
     if (unitId) clearPivotDefs(unitId, names.length ? names : undefined);
+    if (key === activeKeyRef.current && out?.droppedDefs?.length) {
+      for (const d of out.droppedDefs.slice(0, 3)) {
+        showToast(d.origin === "imported"
+          ? trf("pivot.pv2.dropRespec", { name: d.name })
+          : trf("pivot.pv2.dropDef", { name: d.name }));
+      }
+    }
     const { __pivotDefs: _pd, __pivotUnitId: _pu, __pivotRaw: _pr, __pivotEdited: _pe, ...snapBase } = snapForSave;
     if (out && out.raw && out.count > 0) {
       const pivotsInfo: any = { count: out.count, sheets: out.sheets, ...(out.extras?.length ? { extras: out.extras } : {}) };
@@ -2034,7 +2149,25 @@ export default function App() {
         return;
       }
       const edited = !!doc.dirty;
-      const decision = decidePivotPreservation(doc, snap, edited);
+      // PV2-4 摘旧接新（蓝本 §3.4）：导入表改档的 def 先做预检并把旧部件从 raw 里摘掉（不可变新对象）；
+      // 预检过的计划在摘旧后的集合上算，确认框不会把被替换的旧表算进剔除清单。
+      // 预检不过的 def（如改档后撤销了静态区）：不摘旧表、从注册表移除、透出原因——文件保留原表。
+      const saveUnitId = String((getAPI() as any)?.getActiveWorkbook?.()?.getId?.() ?? snap.__pivotUnitId ?? snap.id ?? "");
+      const droppedImported = dropReplacedImportedTables(snap, doc.pivotRaw, getPivotDefs(saveUnitId));
+      if (droppedImported.failed.length && saveUnitId) {
+        clearPivotDefs(saveUnitId, droppedImported.failed.map((f) => f.name));
+        // 保存快照里也摘掉（getSnapshot 注入的 __pivotDefs 是注册表的深克隆）：attach 不再重试、回执不重复报
+        const failedNames = new Set(droppedImported.failed.map((f) => f.name));
+        if (Array.isArray(snap.__pivotDefs)) snap.__pivotDefs = snap.__pivotDefs.filter((d: any) => !failedNames.has(d?.spec?.name ?? ""));
+        if (key === activeKeyRef.current) {
+          for (const f of droppedImported.failed.slice(0, 3)) {
+            showToast(f.reason === "host-header-mismatch" || f.reason === "area-mismatch" || f.reason === "invalid-def" || f.reason.startsWith("render-failed:")
+              ? trf("pivot.pv2.dropRespec", { name: f.name })
+              : trf("pivot.pv2.dropRespecKeep", { name: f.name }));
+          }
+        }
+      }
+      const decision = decidePivotPreservation(doc, snap, edited, droppedImported.raw);
       const preservePivot = decision.preserve;
       if (!(await confirmPivotLoss(doc, silent, preservePivot, decision.dropReasons))) {
         if (!silent) setStatus("k:app.status.unsaved");
@@ -2042,7 +2175,7 @@ export default function App() {
       }
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
       const snapForSave = preservePivot
-        ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw, __pivotEdited: edited }
+        ? { ...snapWithoutPivot, __pivotRaw: droppedImported.replaced.length ? droppedImported.raw : doc.pivotRaw, __pivotEdited: edited }
         : snapWithoutPivot;
       const ref = doc.ref;
       // CSV 只能承载一张表；多表时静默自动保存会每 15s 报错，直接跳过
@@ -3063,12 +3196,25 @@ export default function App() {
       const snap = await getSnapshot();
       if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return; }
       const edited = !!doc.dirty;
-      const decision = decidePivotPreservation(doc, snap, edited);
+      // PV2-4 摘旧接新（同 doSave 主路径）：预检 + 摘旧，计划按摘旧后的集合算
+      const saveUnitId = String((getAPI() as any)?.getActiveWorkbook?.()?.getId?.() ?? snap.__pivotUnitId ?? snap.id ?? "");
+      const droppedImported = dropReplacedImportedTables(snap, doc.pivotRaw, getPivotDefs(saveUnitId));
+      if (droppedImported.failed.length && saveUnitId) {
+        clearPivotDefs(saveUnitId, droppedImported.failed.map((f) => f.name));
+        const failedNames = new Set(droppedImported.failed.map((f) => f.name));
+        if (Array.isArray(snap.__pivotDefs)) snap.__pivotDefs = snap.__pivotDefs.filter((d: any) => !failedNames.has(d?.spec?.name ?? ""));
+        for (const f of droppedImported.failed.slice(0, 3)) {
+          showToast(f.reason === "host-header-mismatch" || f.reason === "area-mismatch" || f.reason === "invalid-def" || f.reason.startsWith("render-failed:")
+            ? trf("pivot.pv2.dropRespec", { name: f.name })
+            : trf("pivot.pv2.dropRespecKeep", { name: f.name }));
+        }
+      }
+      const decision = decidePivotPreservation(doc, snap, edited, droppedImported.raw);
       const preservePivot = decision.preserve;
       if (!(await confirmPivotLoss(doc, false, preservePivot, decision.dropReasons))) return;
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
       const snapForSave = preservePivot
-        ? { ...snapWithoutPivot, __pivotRaw: doc.pivotRaw, __pivotEdited: edited }
+        ? { ...snapWithoutPivot, __pivotRaw: droppedImported.replaced.length ? droppedImported.raw : doc.pivotRaw, __pivotEdited: edited }
         : snapWithoutPivot;
       const r = await saveAsNew(snapForSave, doc.name);
       if (r?.kind === "saved") {
@@ -4356,15 +4502,20 @@ export default function App() {
         </div>
       )}
 
-      {/* 透视选中工具条（PV2-3，蓝本 §5.1-B）：选区落进某张会话透视表的 location 时浮现。
-          画布上方悬浮，非模态；「信息」入口随导入表一起归 PV2-4（会话表还没进 raw，无结构可看） */}
+      {/* 透视选中工具条（PV2-3/PV2-4，蓝本 §5.1-B 完整三按钮形态）：选区落进某张透视表的
+          location 时浮现。画布上方悬浮，非模态。会话表（含导入改档过户的）：刷新｜字段面板｜信息；
+          导入表只在「可转换」时给编辑入口，不可转换的给 信息（只读视图 + 逐条原因） */}
       {pivotBar && !activeDocIsSparse() && has("summary") && !pivotPanel && (
         <div className="pivot-sel-bar" role="toolbar" aria-label={tr("pivot.pv2.toolbar")} data-pivot={pivotBar.name}>
           <span className="pivot-sel-bar-name">{pivotBar.name}</span>
           <button className="pivot-sel-bar-btn" title={tr("pivot.refreshTip")} aria-label={tr("pivot.refreshTip")}
             onClick={() => void onPivotBarRefresh(pivotBar.name)}>{tr("pivot.refreshBtn")}</button>
-          <button className="pivot-sel-bar-btn pivot-panel-entry" title={tr("pivot.pv2.panelTitle")}
-            onClick={() => openPivotFieldPanel(pivotBar.name)}>{tr("pivot.pv2.editFields")}</button>
+          {(pivotBar.origin === "created" || pivotBar.convertible) && (
+            <button className="pivot-sel-bar-btn pivot-panel-entry" title={tr("pivot.pv2.panelTitle")}
+              onClick={() => openPivotFieldPanel(pivotBar.name)}>{tr("pivot.pv2.editFields")}</button>
+          )}
+          <button className="pivot-sel-bar-btn pivot-info-entry" title={tr("pivot.view")} aria-label={tr("pivot.view")}
+            onClick={() => openPivotInfo()}>{tr("pivot.view")}</button>
         </div>
       )}
 

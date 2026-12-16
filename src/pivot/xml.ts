@@ -32,6 +32,7 @@ import {
   type PivotSpec,
   type ValidatedPivot,
 } from "./model";
+import type { PivotTableStyleInfo } from "./parse";
 
 const NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -63,6 +64,8 @@ export interface PivotWriteOptions {
   refreshOnLoad?: boolean;
   /** pivotTableDefinition@dataCaption，默认「值」（V 的 F3 夹具同款） */
   dataCaption?: string;
+  /** <pivotTableStyleInfo> 原样带回写（PV2-4，蓝本 §2.3 已裁决策）；缺省写 PivotStyleLight16 */
+  styleInfo?: PivotTableStyleInfo;
   /** 覆盖自动估算的 location@ref */
   locationRef?: string;
   /** 纯函数写出时使用的 cacheId，默认 1；attachPivotPackage 会按工作簿现状自动分配 */
@@ -521,9 +524,13 @@ function pivotTableDefinitionXml(
   const locationXml =
     `<location ref="${escAttr(location.ref)}" firstHeaderRow="${location.firstHeaderRow}" ` +
     `firstDataRow="${location.firstDataRow}" firstDataCol="${location.firstDataCol}"/>`;
-  const styleXml =
-    `<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" ` +
-    `showRowStripes="0" showColStripes="0" showLastColumn="1"/>`;
+  const styleXml = options.styleInfo
+    ? `<pivotTableStyleInfo${options.styleInfo.name ? ` name="${escAttr(options.styleInfo.name)}"` : ""} ` +
+      `showRowHeaders="${bool01(options.styleInfo.showRowHeaders)}" showColHeaders="${bool01(options.styleInfo.showColHeaders)}" ` +
+      `showRowStripes="${bool01(options.styleInfo.showRowStripes)}" showColStripes="${bool01(options.styleInfo.showColStripes)}" ` +
+      `showLastColumn="${bool01(options.styleInfo.showLastColumn)}"/>`
+    : `<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" ` +
+      `showRowStripes="0" showColStripes="0" showLastColumn="1"/>`;
 
   return (
     `${XML_HEADER}<pivotTableDefinition ${rootAttrs.join(" ")}>${locationXml}` +

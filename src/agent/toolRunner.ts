@@ -969,7 +969,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         values: (d.spec?.values ?? []).map((v) => ({ field: v.field, agg: v.agg, caption: v.caption })),
         recalc: { supported: true, reasons: [] },
       }));
-      const parsedImportedP = rawP ? parsePivotsFromRaw(rawP) : [];
+      // PV2-4（蓝本 §7.4）：导入表改档后「过户」成会话表——已在会话 defs 里的名字不再按导入表列出，
+      // 避免同一张表出现两行（会话行是改档后的新结构，导入行还是改档前的旧结构）。
+      const sessionNamesP = new Set(sessionP.map((s) => s.name).filter(Boolean));
+      const parsedImportedP = rawP ? parsePivotsFromRaw(rawP).filter((p) => !sessionNamesP.has(p.name)) : [];
       const importedP = buildPivotList(parsedImportedP).map((item, i) => {
         const judge = judgeImportedRefreshable(parsedImportedP[i]);
         return {

@@ -11,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useT, getLang } from "../i18n";
 import type { PivotGrid, PivotSpec } from "../pivot/model";
 import { applyCfgToSpec, cfgFromSpec, type PivotCfg } from "../features/pivotWizard";
-import { applyPivotRespec } from "../pivot/pivotStore";
+import { applyPivotRespec, type ImportedOriginInfo } from "../pivot/pivotStore";
 import { PivotFieldMenu, PivotZoneEditor, usePivotDraftState } from "./PivotZoneEditor";
 
 /** 面板打开时由 App 准备好的数据（全部是打开那一刻的快照拷贝） */
@@ -28,6 +28,8 @@ export interface PivotFieldPanelData {
   /** 源区域展示串（"订单明细!A1:D121"） */
   sourceLine: string;
   unitId: string;
+  /** PV2-4：导入表第一次改档的登记信息（会话表没有这一项） */
+  importedOrigin?: ImportedOriginInfo;
 }
 
 export interface PivotFieldPanelProps {
@@ -82,7 +84,7 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
     try {
       // 用草稿的当前值（不是去抖后的）组装 spec；store 里会再过一次校验与重算
       const nextSpec = applyCfgToSpec(data.baseSpec, cfg, data.fields, lang);
-      const r = await applyPivotRespec({ unitId: data.unitId, name: data.name, nextSpec, lang });
+      const r = await applyPivotRespec({ unitId: data.unitId, name: data.name, nextSpec, lang, ...(data.importedOrigin ? { importedOrigin: data.importedOrigin } : {}) });
       if (r.ok) {
         onDirty();
         showToast(tf("pivot.pv2.applied", { name: r.sheet ?? data.name, rows: r.rows ?? 0, cols: r.cols ?? 0 }));

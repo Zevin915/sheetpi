@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { checkPivotPackage } from "../src/pivot/packageCheck";
 import {
   buildPivotList,
+  parseA1Span,
   parseCacheDefinitionDetail,
   parsePivotsFromRaw,
   parsePivotsFromSnapshot,
@@ -57,6 +58,7 @@ import {
 import {
   PIVOT_INDENT_PX,
   PIVOT_RENDER_COLORS,
+  pivotAreaSignature,
   pivotHeaderSignature,
   renderCellAt,
   renderPivot,
@@ -68,6 +70,7 @@ import {
   clearPivotDefs,
   computeRefreshedPivot,
   consumePivotSaveOutput,
+  dropReplacedImportedTables,
   getPivotDefs,
   hostMatchesPivotHeader,
   pivotGridFromSnapshot,
@@ -2655,6 +2658,321 @@ async function testImportedSpecFixtures(): Promise<void> {
   }
 }
 
+/* =====================================================================
+ * PV2-4：导入表改档摘旧接新（蓝本 §2.2 / §3.4 / §7.4）
+ * ===================================================================== */
+
+const b64decode = (b64: string): string => Buffer.from(b64, "base64").toString("utf8");
+const b64encodeUtf8 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
+
+/** 把一张导入表的改档（rows 换成 newRows）走完整的应用侧动作：转 spec → 渲染 → 画布写入 → 造 def。
+ *  与 applyPivotRespec 的浏览器路径同构（清旧区 = location 跨度、写新区、def 带新指纹/尺寸），只是不依赖 Univer。 */
+function respecImportedInSnapshot(
+  snap: any,
+  tableName: string,
+  newRows: string[],
+  opts: { patchPart?: (xml: string) => string } = {},
+): { def: PivotSessionDef; parsed: ParsedPivot } | null {
+  const raw = snap.__pivotRaw;
+  let parsed = parsePivotsFromRaw(raw).find((x) => x.name === tableName);
+  if (!parsed) return null;
+  if (opts.patchPart && parsed.partPath && raw.parts[parsed.partPath]) {
+    const parts = { ...raw.parts, [parsed.partPath]: b64encodeUtf8(opts.patchPart(b64decode(raw.parts[parsed.partPath]))) };
+    snap.__pivotRaw = { ...raw, parts };
+    parsed = parsePivotsFromRaw(snap.__pivotRaw).find((x) => x.name === tableName)!;
+  }
+  const converted = convertImportedPivot(parsed, { lang: "zh-CN" });
+  if (!converted.ok) return null;
+  const baseSpec = converted.spec;
+  const nextSpec: PivotSpec = { ...baseSpec, rows: [...newRows] };
+  const grid = pivotGridFromSnapshot(snap, baseSpec.source)!;
+  const { render } = renderPivotFromGrid(nextSpec, grid, { lang: "zh-CN" });
+  // 画布写入（applyPivotRespec 同构）：清旧区 = 原部件 location 跨度，再写新渲染
+  const anchor = parseCellRef(parsed.host.cell);
+  const span = parsed.locationRef ? parseA1Span(parsed.locationRef) : null;
+  const sheet = (Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets)).find(
+    (s: any) => s.id === parsed!.hostSheetId || s.name === parsed!.hostSheet,
+  ) as any;
+  if (span && sheet) {
+    for (let r = span.row1 - 1; r <= span.row2 - 1; r++) {
+      const row = sheet.cellData[String(r)];
+      if (!row) continue;
+      for (let c = span.col1 - 1; c <= span.col2 - 1; c++) delete row[String(c)];
+    }
+  }
+  if (sheet) {
+    const hostRow0 = anchor.row - 1, hostCol0 = anchor.col - 1;
+    for (const cell of render.cells) {
+      const style = renderStyleToSnap(cell.style);
+      if (cell.v === null && !style) continue;
+      const row = (sheet.cellData[String(hostRow0 + cell.r)] ??= {});
+      const cc: any = {};
+      if (cell.v !== null && cell.v !== undefined) cc.v = cell.v;
+      if (style) cc.s = style;
+      if (Object.keys(cc).length) row[String(hostCol0 + cell.c)] = cc;
+    }
+  }
+  const def: PivotSessionDef = {
+    spec: nextSpec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    ...(parsed.hostSheetId ? { hostSheetId: String(parsed.hostSheetId) } : {}),
+    origin: "imported",
+    partPath: String(parsed.partPath ?? ""),
+    ...(parsed.styleInfo ? { styleTag: parsed.styleInfo } : {}),
+    ...(parsed.dataCaption ? { dataCaption: parsed.dataCaption } : {}),
+    area: pivotAreaSignature(render),
+  };
+  return { def, parsed };
+}
+
+async function testImportedRespecStripAttach(): Promise<void> {
+  console.log("== PV2-4: 导入表改档摘旧接新（dropReplacedImportedTables / 保存输出对账 / 共享缓存 / 失效透出） ==");
+  resetPivotDefsForTests();
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = join(repoRoot, "public", "test-assets", "pivot");
+  if (!existsSync(dir)) {
+    assert(false, "夹具目录存在（先跑 make-pivot-fixtures.ts / make-pivot-a-check.ts）");
+    return;
+  }
+  const loadSnap = async (file: string): Promise<any> => {
+    const buf = await readFile(join(dir, file));
+    return await xlsxToSnapshot(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
+  };
+
+  // ---- 1. dropReplacedImportedTables：无改档记录时输出与输入逐字段相同（同一引用），输入不被修改 ----
+  const snap0 = await loadSnap("F3.xlsx");
+  const raw0 = snap0.__pivotRaw;
+  const raw0Snapshot = JSON.stringify(raw0);
+  const resNone = dropReplacedImportedTables(snap0, raw0, []);
+  assert(resNone.raw === raw0 && resNone.replaced.length === 0 && resNone.failed.length === 0, "摘旧：无改档记录 → 原引用原样返回");
+  const sessionOnlyDef: PivotSessionDef = { spec: { name: "T", source: { sheet: "s", ref: "A1:B2" }, host: { sheet: "h", cell: "A1" }, filters: [], rows: [], cols: [], values: [{ field: "x", agg: "sum", caption: "x" }] } as PivotSpec, header: [], headerRows: 1, rows: 1, cols: 1 };
+  const resSession = dropReplacedImportedTables(snap0, raw0, [sessionOnlyDef]);
+  assert(resSession.raw === raw0 && resSession.replaced.length === 0, "摘旧：只有会话 def（origin 缺省）→ 原引用原样返回");
+  assert(JSON.stringify(raw0) === raw0Snapshot, "摘旧：入参 raw 未被修改（逐字段相同）");
+
+  // ---- 2. 预检 + 摘旧：改档 def 预检过 → 表部件/rels/关系/Override/tables 元数据摘掉，缓存不动 ----
+  const snap1 = await loadSnap("F3.xlsx");
+  const built1 = respecImportedInSnapshot(snap1, "PivotTable1", ["产品"]);
+  assert(!!built1, "改档构造：F3 转换 + 渲染 + 静态区写入成功");
+  if (!built1) return;
+  const def1 = built1.def;
+  snap1.__pivotDefs = [def1];
+  snap1.__pivotUnitId = "wb-pv24";
+  snap1.__pivotEdited = true;
+  const raw1Before = JSON.stringify(snap1.__pivotRaw);
+  const dropped = dropReplacedImportedTables(snap1, snap1.__pivotRaw, [def1]);
+  assert(dropped.failed.length === 0 && dropped.replaced.length === 1, "摘旧：预检通过，replaced=1");
+  assert(dropped.replaced[0]?.name === "PivotTable1" && dropped.replaced[0]?.partPath === "xl/pivotTables/pivotTable1.xml", "摘旧：replaced 带表名与部件路径");
+  const rawDropped: any = dropped.raw;
+  assert(rawDropped !== snap1.__pivotRaw, "摘旧：返回新对象（不可变）");
+  assert(!Object.keys(rawDropped.parts).some((p) => /pivottable/i.test(p)), "摘旧：parts 无表部件与 rels");
+  assert(rawDropped.relations.length === 0, "摘旧：relations 已摘");
+  assert(!rawDropped.contentTypes.some((t: string) => /pivotTable1/i.test(t)), "摘旧：contentTypes Override 已摘");
+  assert((rawDropped.tables ?? []).length === 0, "摘旧：tables 元数据已摘");
+  assert(JSON.stringify(rawDropped.caches) === JSON.stringify(snap1.__pivotRaw.caches) && rawDropped.workbookPivotCaches === snap1.__pivotRaw.workbookPivotCaches, "摘旧：缓存元数据不动（级联归 A 侧）");
+  assert(JSON.stringify(snap1.__pivotRaw) === raw1Before, "摘旧：入参 raw 未被修改");
+
+  // ---- 3. 预检不过：宿主表头指纹不符（撤销了静态区）→ 不摘旧表、failed 带原因 ----
+  const snap2 = await loadSnap("F3.xlsx");
+  const built2 = respecImportedInSnapshot(snap2, "PivotTable1", ["产品"]);
+  if (built2) {
+    // 撤销：宿主表静态区清空（表头没了）
+    const sheet2 = (Array.isArray(snap2.sheets) ? snap2.sheets : Object.values(snap2.sheets)).find((s: any) => s.id === "sheet2") as any;
+    sheet2.cellData = {};
+    const droppedFail = dropReplacedImportedTables(snap2, snap2.__pivotRaw, [built2.def]);
+    assert(droppedFail.replaced.length === 0 && droppedFail.failed.length === 1, "预检：撤销后不摘旧表");
+    assert(droppedFail.failed[0]?.reason === "host-header-mismatch" && droppedFail.failed[0]?.origin === "imported", "预检：原因 host-header-mismatch + origin=imported");
+    assert(droppedFail.raw === snap2.__pivotRaw, "预检：raw 原样（文件保留原表）");
+  }
+
+  // ---- 3b. 整区指纹补盲区：改档只动四区、表头区与原表相同（F3 去行字段即此形状）——
+  //      撤销回原布局后表头指纹一致，按整区比对判 area-mismatch，不摘旧表 ----
+  const snap2b = await loadSnap("F3.xlsx");
+  const built2b = respecImportedInSnapshot(snap2b, "PivotTable1", ["产品"]);
+  if (built2b) {
+    // 撤销 = 画布回到原表布局：把新布局的一个数据区格子改回原表的样子（改一个格即可让整区不符，表头仍一致）
+    const sheet2b = (Array.isArray(snap2b.sheets) ? snap2b.sheets : Object.values(snap2b.sheets)).find((s: any) => s.id === "sheet2") as any;
+    sheet2b.cellData["5"]["0"].v = "华东";
+    assert(hostMatchesPivotHeader(snap2b, built2b.def) === true, "整区盲区：撤销后表头指纹仍一致（复现盲区）");
+    const droppedArea = dropReplacedImportedTables(snap2b, snap2b.__pivotRaw, [built2b.def]);
+    assert(droppedArea.replaced.length === 0 && droppedArea.failed.length === 1 && droppedArea.failed[0]?.reason === "area-mismatch", `整区盲区：整区比对抓到撤销（${JSON.stringify(droppedArea.failed)}）`);
+    assert(droppedArea.raw === snap2b.__pivotRaw, "整区盲区：raw 原样");
+  }
+
+  // ---- 4. 摘旧接新保存链：输出部件按新 spec、带回写、整包自检过、回执无丢弃 ----
+  const out = await snapshotToXlsx({ ...snap1, __pivotRaw: dropped.raw });
+  const zip = await JSZip.loadAsync(out);
+  await checkPackage(zip, "摘旧接新：保存成品");
+  const ptPaths = Object.keys(zip.files).filter((p) => /^xl\/pivotTables\/pivotTable\d+\.xml$/i.test(p));
+  assert(ptPaths.length === 1 && ptPaths[0].toLowerCase() === "xl/pivottables/pivottable1.xml", `摘旧接新：旧部件摘除后新部件仍为 pivotTable1.xml（${ptPaths}）`);
+  const ptXml = (await readPart(zip, ptPaths[0])) ?? "";
+  assert(ptXml.includes('name="PivotTable1"') && ptXml.includes('dataCaption="值"'), "摘旧接新：新部件 name + dataCaption 带回写");
+  assert(ptXml.includes('<rowFields count="1"><field x="1"/></rowFields>'), `摘旧接新：rowFields=[产品]（${(ptXml.match(/<rowFields[^>]*>[\s\S]*?<\/rowFields>/) || [""])[0]}）`);
+  assert(ptXml.includes('<field x="2"/><field x="-2"/>'), "摘旧接新：colFields=[季度,-2]（值占位末位）");
+  assert(/PivotStyleLight16[^>]*showRowStripes="0"/.test(ptXml), "摘旧接新：pivotTableStyleInfo 带回写（F3 原样式）");
+  const locRef = (ptXml.match(/location ref="([^"]*)"/) ?? [])[1] ?? "";
+  assert(locRef === "A3:K10", `摘旧接新：location 按新渲染尺寸（${locRef}，产品单行 8 行 × 11 列）`);
+  const cdXml = (await readPart(zip, "xl/pivotCache/pivotCacheDefinition1.xml")) ?? "";
+  assert(cdXml.includes('saveData="0" refreshOnLoad="1"') && cdXml.includes('<worksheetSource ref="A1:D121" sheet="订单明细"/>'), "摘旧接新：新缓存 saveData=0 + refreshOnLoad=1 + worksheetSource");
+  const errors = await checkPivotPackage(zip);
+  assert(errors.length === 0, `摘旧接新：checkPivotPackage 零错误（${errors}）`);
+  const detected = await detectPivotTables(out);
+  assert(detected.count === 1 && detected.sheets.includes("透视表"), "摘旧接新：输出识别 1 张透视表");
+  const info = consumePivotSaveOutput("wb-pv24");
+  assert(!!info && info.count === 1 && !info.droppedDefs?.length, "摘旧接新：回执 count=1 且无 droppedDefs");
+  assert(info?.raw?.tables?.[0]?.name === "PivotTable1", "摘旧接新：回执 raw 提取到新部件");
+  // 静态区与 XML 同一布局：回读宿主表，新布局行标签 = 产品（旧「区域」列消失）
+  const reparsed: any = await xlsxToSnapshot(out);
+  const hostBack = (Array.isArray(reparsed.sheets) ? reparsed.sheets : Object.values(reparsed.sheets)).find((s: any) => s.name === "透视表") as any;
+  const gv = (r: number, c: number) => hostBack?.cellData?.[String(r)]?.[String(c)]?.v;
+  assert(gv(2, 0) === "求和项:销售额" && gv(3, 0) === "行标签", `摘旧接新：静态区表头（${gv(2, 0)} | ${gv(3, 0)}）`);
+  assert(gv(5, 0) === "产品A" && gv(4, 0) !== "东区", `摘旧接新：新布局行标签是产品（A6=${gv(5, 0)}，旧「东区」已不在）`);
+  assert(gv(10, 0) === undefined && gv(20, 0) === undefined, `摘旧接新：新区域（8 行）之外无残迹（A11=${gv(10, 0)} A21=${gv(20, 0)}）`);
+
+  // ---- 5. 带回写差异：改档 def 带原部件的自定义 dataCaption / 样式 → 输出原样（写出器缺省值不同） ----
+  const snap3 = await loadSnap("F3.xlsx");
+  const built3 = respecImportedInSnapshot(snap3, "PivotTable1", ["产品"], {
+    patchPart: (xml) =>
+      xml
+        .replace('dataCaption="值"', 'dataCaption="Values"')
+        .replace('<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0"',
+          '<pivotTableStyleInfo name="PivotStyleMedium9" showRowHeaders="1" showColHeaders="1" showRowStripes="1"'),
+  });
+  if (built3) {
+    assert(built3.def.dataCaption === "Values" && built3.def.styleTag?.name === "PivotStyleMedium9", "带回写：def 带上原部件的自定义 dataCaption / styleTag");
+    snap3.__pivotDefs = [built3.def];
+    snap3.__pivotUnitId = "wb-pv24b";
+    snap3.__pivotEdited = true;
+    const dropped3 = dropReplacedImportedTables(snap3, snap3.__pivotRaw, [built3.def]);
+    const out3 = await snapshotToXlsx({ ...snap3, __pivotRaw: dropped3.raw });
+    const zip3 = await JSZip.loadAsync(out3);
+    const pt3 = (await readPart(zip3, "xl/pivotTables/pivotTable1.xml")) ?? "";
+    assert(pt3.includes('dataCaption="Values"'), `带回写：dataCaption 原样（${(pt3.match(/dataCaption="[^"]*"/) ?? [""])[0]}）`);
+    assert(/PivotStyleMedium9[^>]*showRowStripes="1"/.test(pt3), "带回写：样式原样（Medium9 + 条纹）");
+    assert((await checkPivotPackage(zip3)).length === 0, "带回写：整包自检过");
+    consumePivotSaveOutput("wb-pv24b");
+  }
+
+  // ---- 6. 共享缓存：两张表共用一个缓存，只摘改档那张，另一张部件逐字节不变 ----
+  const sharedRaw: any = {
+    parts: {
+      "xl/pivotTables/pivotTable1.xml": b64encodeUtf8('<pivotTableDefinition xmlns="x" name="T1" cacheId="1"><location ref="A3:B6"/></pivotTableDefinition>'),
+      "xl/pivotTables/_rels/pivotTable1.xml.rels": b64encodeUtf8("<Relationships/>"),
+      "xl/pivotTables/pivotTable2.xml": b64encodeUtf8('<pivotTableDefinition xmlns="x" name="T2" cacheId="1"><location ref="A3:B6"/></pivotTableDefinition>'),
+      "xl/pivotTables/_rels/pivotTable2.xml.rels": b64encodeUtf8("<Relationships/>"),
+      "xl/pivotCache/pivotCacheDefinition1.xml": b64encodeUtf8('<pivotCacheDefinition xmlns="x" cacheId="1" saveData="0"/>'),
+    },
+    relations: [
+      { sheet: "透视表1", type: "pivotTable", target: "pivotTable1.xml" },
+      { sheet: "透视表2", type: "pivotTable", target: "pivotTable2.xml" },
+    ],
+    contentTypes: [
+      '<Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="ct"/>',
+      '<Override PartName="/xl/pivotTables/pivotTable2.xml" ContentType="ct"/>',
+      '<Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" ContentType="ct"/>',
+    ],
+    workbookPivotCaches: '<pivotCaches><pivotCache cacheId="1" r:id="rId1"/></pivotCaches>',
+    cacheRels: [{ id: "rId1", type: "cacheDef", target: "pivotCache/pivotCacheDefinition1.xml" }],
+    sheetIds: { "透视表1": "sheet1", "透视表2": "sheet2" },
+    caches: [{ cacheId: "1", path: "xl/pivotCache/pivotCacheDefinition1.xml", def: { saveData: "0", fieldNames: ["a"] } as any }],
+    tables: [
+      { name: "T1", path: "xl/pivotTables/pivotTable1.xml", cacheId: "1", locationRef: "A3:B6", hostSheet: "透视表1", hostSheetId: "sheet1" },
+      { name: "T2", path: "xl/pivotTables/pivotTable2.xml", cacheId: "1", locationRef: "A3:B6", hostSheet: "透视表2", hostSheetId: "sheet2" },
+    ],
+  };
+  // 最小但完整的改档 def：源网格 + 静态区都真实存在，让预检链（表在/指纹/源在/网格/可渲染）全过
+  const specShared: PivotSpec = {
+    name: "T1", source: { sheet: "数据", ref: "A1:B3" }, host: { sheet: "透视表1", cell: "A3" },
+    filters: [], rows: [], cols: [], values: [{ field: "x", agg: "sum", caption: "求和项:x" }],
+    layout: "compact", rowSubtotals: false, rowGrandTotals: true, colGrandTotals: true,
+  };
+  const gridShared: PivotGrid = [["a", "x"], [1, 2], [3, 4]];
+  const { render: renderShared } = renderPivotFromGrid(specShared, gridShared, { lang: "zh-CN" });
+  const sharedSnap = makeTestSnapshot(
+    [
+      { id: "sheet0", name: "数据", cells: gridToSnapCells(gridShared) },
+      {
+        id: "sheet1", name: "透视表1",
+        cells: renderShared.cells.filter((c) => c.v !== null).map((c) => ({ r: 2 + c.r, c: c.c, v: c.v })),
+      },
+      { id: "sheet2", name: "透视表2", cells: [{ r: 2, c: 0, v: "行标签" }] },
+    ],
+    {},
+  );
+  const sharedDef: PivotSessionDef = {
+    spec: specShared,
+    header: pivotHeaderSignature(renderShared),
+    headerRows: renderShared.headerRows,
+    rows: renderShared.rows,
+    cols: renderShared.cols,
+    hostSheetId: "sheet1",
+    origin: "imported",
+    partPath: "xl/pivotTables/pivotTable1.xml",
+  };
+  const resShared = dropReplacedImportedTables(sharedSnap, sharedRaw, [sharedDef]);
+  assert(resShared.failed.length === 0 && resShared.replaced.length === 1 && resShared.replaced[0]?.name === "T1", `共享缓存：只摘改档的 T1（failed=${JSON.stringify(resShared.failed)}）`);
+  const sharedDropped: any = resShared.raw;
+  assert(sharedDropped !== sharedRaw, "共享缓存：返回新对象");
+  assert(sharedDropped.parts["xl/pivotTables/pivotTable2.xml"] === sharedRaw.parts["xl/pivotTables/pivotTable2.xml"], "共享缓存：另一张表部件逐字节不变");
+  assert(sharedDropped.parts["xl/pivotTables/_rels/pivotTable2.xml.rels"] === sharedRaw.parts["xl/pivotTables/_rels/pivotTable2.xml.rels"], "共享缓存：另一张表的 rels 逐字节不变");
+  assert(sharedDropped.parts["xl/pivotCache/pivotCacheDefinition1.xml"] === sharedRaw.parts["xl/pivotCache/pivotCacheDefinition1.xml"], "共享缓存：共用缓存逐字节不变");
+  assert(sharedDropped.tables?.length === 1 && sharedDropped.tables[0].name === "T2", "共享缓存：tables 元数据只剩 T2");
+  assert(sharedDropped.contentTypes.length === 2 && sharedDropped.relations.length === 1, "共享缓存：接线只摘 T1 的两条");
+  assert(sharedDropped.relations[0]?.target === "pivotTable2.xml", "共享缓存：留下的关系指向 T2");
+
+  // ---- 7. 保存时定义被丢弃的透出（R17）：撤销 → 回执 droppedDefs（会话表与导入表两路） ----
+  // 会话表路径（origin 缺省）：静态区被撤销 → snapshotToXlsx 回执 droppedDefs
+  resetPivotDefsForTests();
+  const specS = renderTestSpec();
+  const { render: renderS } = renderPivotFromGrid(specS, renderGrid, zhOpts);
+  const snapUndoS = createdPivotSnapshot(specS, renderGrid, renderS, (s) => { s.sheets["sheet2"].cellData = {}; });
+  await snapshotToXlsx(snapUndoS);
+  const infoUndoS = consumePivotSaveOutput("wb-created");
+  assert(!!infoUndoS?.droppedDefs?.length && infoUndoS.droppedDefs[0]?.name === specS.name && infoUndoS.droppedDefs[0]?.reason === "host-header-mismatch", `透出：会话表撤销 → 回执 droppedDefs（${JSON.stringify(infoUndoS?.droppedDefs)}）`);
+  // 导入表路径（origin=imported）：改档后撤销 → 回执 droppedDefs 带 origin
+  const snapUndoI = await loadSnap("F3.xlsx");
+  const builtUndo = respecImportedInSnapshot(snapUndoI, "PivotTable1", ["产品"]);
+  if (builtUndo) {
+    const sheetU = (Array.isArray(snapUndoI.sheets) ? snapUndoI.sheets : Object.values(snapUndoI.sheets)).find((s: any) => s.id === "sheet2") as any;
+    sheetU.cellData = {};
+    snapUndoI.__pivotDefs = [builtUndo.def];
+    snapUndoI.__pivotUnitId = "wb-pv24undo";
+    snapUndoI.__pivotEdited = true;
+    const outUndoI = await snapshotToXlsx(snapUndoI);
+    const infoUndoI = consumePivotSaveOutput("wb-pv24undo");
+    assert(!!infoUndoI?.droppedDefs?.length && infoUndoI.droppedDefs[0]?.origin === "imported" && infoUndoI.droppedDefs[0]?.reason === "host-header-mismatch", `透出：导入表改档撤销 → 回执 droppedDefs.origin=imported（${JSON.stringify(infoUndoI?.droppedDefs)}）`);
+    const zipUndoI = await JSZip.loadAsync(outUndoI);
+    const ptUndo = (await readPart(zipUndoI, "xl/pivotTables/pivotTable1.xml")) ?? "";
+    assert(ptUndo.includes("<rowFields count=\"2\">"), "透出：撤销后输出保留原部件（rowFields 仍是两字段）");
+    assert((await checkPivotPackage(zipUndoI)).length === 0, "透出：保留原表路径整包自检过");
+    void outUndoI;
+  }
+
+  // ---- 8. F4 共享源对拍：只改档表 1，表 2 部件逐字节不变、缓存 2 原样 ----
+  const snapF4 = await loadSnap("F4.xlsx");
+  const rawF4: any = snapF4.__pivotRaw;
+  const builtF4 = respecImportedInSnapshot(snapF4, "PivotTable1", ["产品"]);
+  if (builtF4) {
+    snapF4.__pivotDefs = [builtF4.def];
+    snapF4.__pivotUnitId = "wb-pv24f4";
+    snapF4.__pivotEdited = true;
+    const droppedF4 = dropReplacedImportedTables(snapF4, rawF4, [builtF4.def]);
+    assert(droppedF4.replaced.length === 1, "F4：表 1 改档预检过");
+    const outF4 = await snapshotToXlsx({ ...snapF4, __pivotRaw: droppedF4.raw });
+    const zipF4 = await JSZip.loadAsync(outF4);
+    const pt2Out = (await readPart(zipF4, "xl/pivotTables/pivotTable2.xml")) ?? "";
+    assert(pt2Out === b64decode(rawF4.parts["xl/pivotTables/pivotTable2.xml"]), "F4：表 2 部件逐字节不变");
+    const cd2Out = (await readPart(zipF4, "xl/pivotCache/pivotCacheDefinition2.xml")) ?? "";
+    assert(!!cd2Out && cd2Out.includes('refreshOnLoad="1"') && cd2Out.includes('saveData="0"'), "F4：缓存 2 原样回注（只打 refreshOnLoad/saveData 补丁）");
+    assert((await checkPivotPackage(zipF4)).length === 0, "F4：整包自检过");
+    const detF4 = await detectPivotTables(outF4);
+    assert(detF4.count === 2, `F4：输出识别 2 张（改档表 1 新部件 + 原表 2）`);
+    consumePivotSaveOutput("wb-pv24f4");
+  }
+}
 
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
@@ -2685,6 +3003,9 @@ async function main(): Promise<void> {
   console.log("== PV2-2: 导入表转换判定与夹具实测 ==");
   testImportedSpecConverter();
   await testImportedSpecFixtures();
+
+  console.log("== PV2-4: 导入表改档摘旧接新 ==");
+  await testImportedRespecStripAttach();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

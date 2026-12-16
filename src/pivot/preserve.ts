@@ -306,8 +306,13 @@ export interface PreservationDecision {
 /** doc 形状的窄接口（App 的 Doc 的子集），便于 Node 测试。 */
 export interface DocLike { pivotRaw?: any; pivotCount?: number; snapshot?: any; }
 
-export function decidePivotPreservation(doc: DocLike, snapshot: any, edited: boolean): PreservationDecision {
-  const raw = doc.pivotRaw as PivotRaw | undefined;
+/**
+ * 保存前的透视保留决策（规划 §4.2.1：决策下沉，App.tsx 只做分发）。
+ * rawOverride（PV2-4，蓝本 §3.4）：导入表改档时传 dropReplacedImportedTables 摘过旧表的新 raw——
+ * 计划在「摘旧后」的集合上算，确认框就不会把被替换的旧表算进剔除清单；缺省仍用 doc.pivotRaw。
+ */
+export function decidePivotPreservation(doc: DocLike, snapshot: any, edited: boolean, rawOverride?: PivotRaw | null): PreservationDecision {
+  const raw = (rawOverride !== undefined ? rawOverride : doc.pivotRaw) as PivotRaw | undefined;
   const count = Number(doc.pivotCount ?? doc.snapshot?.__pivots?.count ?? 0);
   if (!count) return { preserve: false, edited, needsConfirm: false, dropReasons: [], keptCount: 0, keptSheets: [], plan: null };
   if (!raw) {

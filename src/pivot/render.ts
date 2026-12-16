@@ -319,6 +319,19 @@ export function pivotHeaderSignature(render: PivotRenderResult): PivotHeaderCell
   return out;
 }
 
+/** 提取整区指纹（PV2-4：导入表改档 def 用——改档只动四区时表头区可能与原表相同，
+ *  撤销后表头指纹无法识别，需要整区比对才能判「静态区被撤销」；左到右、上到下） */
+export function pivotAreaSignature(render: PivotRenderResult): PivotHeaderCellSnapshot[] {
+  const out: PivotHeaderCellSnapshot[] = [];
+  for (let r = 0; r < render.rows; r++) {
+    for (let c = 0; c < render.cols; c++) {
+      const cell = render.cells.find((x) => x.r === r && x.c === c);
+      out.push({ r, c, v: cell ? cell.v : null });
+    }
+  }
+  return out;
+}
+
 /** 渲染结果查找单元格（测试 / 预览辅助） */
 export function renderCellAt(render: PivotRenderResult, r: number, c: number): PivotRenderCell | undefined {
   return render.cells.find((x) => x.r === r && x.c === c);

@@ -1513,7 +1513,11 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
   const withCharts = await reattachChartSheets(snapshot, charts);
   const withPivots = await reattachPivotParts(snapshot, withCharts);
   const hadCreatedDefs = Array.isArray(snapshot.__pivotDefs) && snapshot.__pivotDefs.length > 0;
-  const finalBuf = await attachCreatedPivots(snapshot, withPivots);
+  // PV2-4（蓝本 §3.2 R17）：定义被丢弃不再静默——onDrop 收进回执，App 侧透出「定义未写入」提示
+  const pivotDrops: { name: string; reason: string; origin?: "created" | "imported" }[] = [];
+  const finalBuf = await attachCreatedPivots(snapshot, withPivots, {
+    onDrop: (def, reason) => pivotDrops.push({ name: def?.spec?.name ?? "", reason, ...(def?.origin ? { origin: def.origin } : {}) }),
+  });
   if (hadCreatedDefs) {
     // 保存成功后 App 以这份「从输出文件里重新提取的透视元数据」为准，并清掉会话记录
     try {
@@ -1526,6 +1530,7 @@ export async function snapshotToXlsx(snapshot: any): Promise<ArrayBuffer> {
         count: pivots.count,
         sheets: pivots.sheets,
         ...(pivots.extras?.length ? { extras: pivots.extras } : {}),
+        ...(pivotDrops.length ? { droppedDefs: pivotDrops } : {}),
       });
     } catch { /* 回执失败不影响保存 */ }
   }

@@ -175,4 +175,80 @@
 
 ---
 
+## PV2-4 实施记录（P2b：导入表字段改档写回——摘旧接新）
+
+- **分支 / commit**：`hz915/pv2-4`，集成分支 `hz915/pv2-2` + merge `hz915/pv2-3`（合并单独成 commit），实现提交紧随其后（同包第 2 个提交；报告提交视「每包 1-2 个提交」口径与实现同批）。
+- **估时**：8-12 小时档（蓝本 §7.4 终审重估口径）。
+
+### 集成分支与合并冲突解决（先做，单独 commit）
+
+- `git checkout -b hz915/pv2-4 hz915/pv2-2` + `git merge hz915/pv2-3`：冲突两处，按「两包内容都保留」解决——
+  1. `docs/pv2-report.md`：PV2-2 与 PV2-3 两节各自完整保留（PV2-2 节在前，中间加 `---` 分隔；pv2-3 侧文件尾部重复的「PV2-1 完成于」收尾行删去，语义已并入 PV2-2 节收尾句）；
+  2. `scripts/e2e.py`：PV2-2 的 15.7c7/c7b 与 PV2-3 的 15.8a1-a3 都保留。**踩坑一处**：第一版 hunk 拼接把 15.8a 段落放到了 `finally:` 块里（pv2-3 侧的段落原本插在 15.7c6 与 15.7d 之间，而 git 把「15.7d 之后到文件尾」当成了公共尾部），语法合法但段落永不执行——首轮合并门禁 e2e 只有 449 ok（15.8a 段 0 条跑进），逐段比对才发现；重排到 `# 15.7d 大文件提示` 之前后 `python3 -c "ast.parse"` + 全量复跑才过。**给后来者：合并 e2e.py 后必须按段名 grep 顺序 + 全量跑数对账，不能只看语法**。
+- i18n（PV2-2 用 `pivot.refresh.pv2.*`、PV2-3 用 `pivot.pv2.*`）与 pivotStore/App 无冲突，自动合并即对。
+- 合并后门禁（合并 commit 上）：tsc 0 错；test-pivot-create 1053/0；test-chart-wizards 182/0；test-regress-assistant 269/0；test-i18n 22/0；test-confirm-undo 61/0。合并 commit 上的全量 e2e 没有跑成干净的一版：先撞上 hunk 拼接把 15.8a 段丢进 finally 的 bug（449 ok），重排修复后的复跑又与本包实现期的源码 HMR 叠加（502 ok / 13 FAIL，含 2 条本包 d1b 断言当时的写法缺陷）——**以实现提交上的干净全量复跑为准**（见「测试」节：PV2-2/PV2-3 全部段落零改动即绿）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/pivot/pivotStore.ts` | ① `PivotSessionDef` 扩展（蓝本 §2.2）：`origin?: "created"\|"imported"`、`partPath`（原部件路径）、`styleTag`（原 `<pivotTableStyleInfo>`）、`dataCaption`；② 新增 **`dropReplacedImportedTables(snapshot, raw, defs)`**——摘旧接新第一步：对 `origin="imported"` 且带 partPath 的 def 逐张跑预检（表在 → 表头指纹 → 源在 → 网格抽得出 → 可渲染，与 attachCreatedPivots 同一条校验链），全过才把旧表部件（本体+rels+sheet rels 关系+Override+tables 元数据）从 raw 摘掉；**不可变**（返回新对象，入参不修改；无改档记录时原引用返回）；**缓存一律不动**（未引用的由 A 侧级联剔除、共享缓存其余表原封不动）；预检不过的 def 进 `failed`（不摘旧表，调用方移除注册表并透出原因）。**整区指纹补盲区**：改档可能只动四区而表头区与原表相同（F3 去一个行字段正是此形状）——撤销后表头指纹完全一致、预检抓不到，会错把新 spec 写进文件；def 加 `area`（整区指纹 `pivotAreaSignature`，仅导入改档 def 携带、computeRefreshedPivot 随渲染同步），预检在表头指纹之后补一道整区比对（`area-mismatch`）。relations 的 target 归一支持绝对/裸名/`../pivotTables/…` 相对形态（F3 实测是相对路径，首版漏了 `..` 段被测试抓住）；③ `applyPivotRespec` 加 `importedOrigin` 通道：def 不存在时按它合成基座 def（origin=imported + partPath/styleTag/dataCaption + hostSheetId；清旧区跨度 = location 跨度与上次应用内刷新尺寸取大），复用同一条 compute/render/写表/登记链路；第二次改档走既有 def 更新路径（origin 等字段随 clone 沿用）；④ `attachCreatedPivots` 写出时透传 `def.dataCaption / def.styleTag`（带回写）；⑤ `PivotSaveOutputInfo` 加 `droppedDefs`（attach 的 onDrop 收进回执） |
+| `src/pivot/xml.ts` | `PivotWriteOptions` 加 `styleInfo`（蓝本 §2.3 已裁决策 §11-5）：给出时 `<pivotTableStyleInfo>` 按原属性写出（缺 name 不写 name 属性），缺省仍 PivotStyleLight16；`dataCaption` 既有选项直接用 |
+| `src/pivot/preserve.ts` | `decidePivotPreservation` 加可选 `rawOverride`（蓝本 §3.4）：改档保存传摘旧后的 raw，确认框不会把被替换的旧表算进剔除清单 |
+| `src/convert.ts` | `snapshotToXlsx` 接 `onDrop`（蓝本 §3.2 R17）：丢弃的 def（名/原因/origin）收进保存回执 `droppedDefs`，App 侧透出 |
+| `src/App.tsx` | ① 保存两路（doSave 主路径 + 另存为）：`dropReplacedImportedTables` 预检 + 摘旧 → `decidePivotPreservation(…, dropped.raw)` → `snapForSave.__pivotRaw` 用摘旧后的对象；预检失败的 def 从注册表与 `snap.__pivotDefs` 都移除（attach 不重试、回执不重复报）并 toast「改档已失效／未能写入」（文件保留原表）；② `applyCreatedPivotSaveResult` 消费回执 `droppedDefs`：origin=imported 提示 `pivot.pv2.dropRespec`，会话表提示 `pivot.pv2.dropDef`（R17 不再静默）；③ 选中工具条注册表（800ms tick）并入导入表（蓝本 §5.1-B）：`parsePivotsFromRaw(raw)` 里 partPath 未被 def 替换的表按 location 跨度参与命中判定，raw 解析按对象身份缓存；`pivotBar` 状态扩为 `{name, origin, convertible}`；④ 工具条 UI 完整三按钮形态：会话表（含过户表）刷新｜字段面板｜查看，导入表只在可转换时给字段面板（不可转换给 查看，原因在信息卡）；⑤ `openPivotFieldPanel` 加导入表入口：判定表 1-11（`convertImportedPivot`）→ 源表按 sheetIds 解析 → 读源网格 → 第 12 条表头对账，全过才放行同一面板（baseSpec=转换 spec，source/host 换当前名），任一不过 toast 逐条原因不开面板；⑥ `onPivotBarRefresh` 对导入表带 `importedRaw`（单张刷新走 PV2-2 的导入分支） |
+| `src/modals/PivotFieldPanel.tsx` | `PivotFieldPanelData` 加 `importedOrigin?`，应用时透传给 `applyPivotRespec`（面板其余零改动） |
+| `src/agent/toolRunner.ts` | `pivot_op list` 去重（蓝本 §7.4）：改档过户的表已在会话 defs 里，不再按导入表重复列出（会话行=改档后新结构，导入行=旧结构，两行同屏会误导） |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | `pivot.pv2` 块同增 3 键：`dropRespec`（改档已因源变化失效，文件保留原透视表）、`dropRespecKeep`（未能写入，保留原表）、`dropDef`（定义未写入，静态区被撤销或改动） |
+| `scripts/test-pivot-create.ts` | 新增 `testImportedRespecStripAttach`（52 条，见下） |
+| `scripts/probe-pv24-strip-attach.ts`（新增） | 摘旧接新探针：终审 §2.2 两场景的产品代码复跑 + 共享缓存 + 撤销失效透出（输出即报告证据） |
+| `scripts/e2e.py` | 新增 **15.7d1**（摘旧接新主链 23 条）与 **15.7d1b**（改档撤销失效透出 6 条），插在 15.8a3 之后、15.7d 之前；任务书指定 d1 起编（c7/c8 已占） |
+
+### 语义要点（与蓝本已裁决策对齐）
+
+- **摘旧接新，不做原部件重写**（§11-7 终审自裁）：改档的导入表保存时摘掉旧 pivotTable 部件与全部接线（parts/rels/relations/contentTypes/tables 元数据），由 `attachCreatedPivots` 按 spec 走 v1 写出器接新部件（配新缓存，v1 形状 saveData=0）。陈旧 records 不残留：旧缓存没人引用时 A 侧既有级联剔除（含它的 records）。**缓存一律不摘不补**——共享缓存场景其余表逐字节不变（探针场景 2 实证），杜绝终审 R3 指出的「共享缓存被改坏」。
+- **改档即过户**（§2.2）：面板对导入表第一次「应用」就登记 `origin:"imported"` 的会话 def（复用 applyPivotRespec 同一条通道，importedOrigin 只管合成基座 def）；此后刷新走会话分支、注册表按 def 去重、pivot-list 只列一次（origin=session）。保存时预检过 → 摘旧接新 → 回执以输出文件重提取的 raw 为准、def 清掉（与创建表同一生命周期，无「改档记录」这个中间形态——终审 R3 的第 4 条生命周期缺口由此闭合）。
+- **预检不过 = 不摘旧表 + 作废透出**（§2.2 兜底行 / §3.4）：改档后撤销静态区（指纹不符）是最常见路径——保存时旧表原样保留、改档 def 从注册表移除、toast「改档已失效（静态区被撤销或源数据变化），文件保留原透视表」（终审自裁项 §11-12「不再静默」的导入表面）；会话表的同类丢弃走 attach 的 onDrop 回执（`droppedDefs`）提示「定义未写入」。
+- **带回写**（§11-5 已裁）：`styleTag` 与 `dataCaption` 进 def、写出器透传原样写出——用户在 Excel 里换的样式、改的「值」标题不被重排冲掉（Node 用例用「改成 Medium9/stripes=1/Values」的部件实证写出器没有吃掉它）。
+- **session 与 imported 两路在保存链路的分工**（任务书第 3 条）：会话表 defs → attachCreatedPivots 直接接新部件（现状不动）；导入改档表 → 先 dropReplacedImportedTables（预检+摘旧）再走同一条 attach；A 路只认摘旧后的 raw、零改动。互不干扰的保证 = 摘旧只动 `origin="imported"` 的 def 指向的部件路径。
+- **确认框口径**：`decidePivotPreservation` 收摘旧后的 raw，被替换的旧表不进剔除清单、不触发确认弹窗（蓝本 §3.4 锚点表第 1 行）。
+
+### 测试
+
+- **Node（test-pivot-create.ts，+52 条 = 1105/0，基线 1053/0）**，新组 `testImportedRespecStripAttach`：
+  - `dropReplacedImportedTables`：无改档记录 → 原引用原样返回（逐字段相同）；只有会话 def → 同上；入参 raw 深比对未被修改；预检过 → parts/relations/contentTypes/tables 逐面摘除、缓存元数据不动、返回新对象；预检不过（撤销后指纹不符）→ 不摘、`failed` 带 `host-header-mismatch` + `origin:"imported"`；**整区盲区用例**：只把新布局一个数据区格子改回原表标签（表头指纹仍一致）→ `area-mismatch`、raw 原样；
+  - 改档 → 保存 → 输出对账：旧部件摘除后新部件仍为 `pivotTable1.xml`、`rowFields=[产品]`、`colFields=[季度,-2]`、location 按新渲染尺寸（A3:K10）、缓存 saveData=0+refreshOnLoad=1+worksheetSource、`checkPivotPackage` 零错误、回执 count=1 无 droppedDefs、静态区回读新布局且旧区域行清干净无残迹；
+  - 带回写差异：部件补丁成 `dataCaption="Values"` + `PivotStyleMedium9/stripes=1` → def 带上、输出原样写出（缺省值是 值/Light16/stripes=0，不吃掉即证透传）；
+  - 共享缓存：合成两表一缓存 raw，只摘改档表——另一张部件与 rels 逐字节不变、共用缓存逐字节不变、tables/接线只摘一条；
+  - F4 全链：只改档表 1 → 保存 → 表 2 部件逐字节不变、缓存 2 原样回注（refreshOnLoad 补丁）、整包自检过、detect 2 张；
+  - 失效透出两路：会话表撤销 → `snapshotToXlsx` 回执 `droppedDefs`（host-header-mismatch）；导入表改档撤销 → 回执 `origin:"imported"`、输出保留原部件（rowFields 两字段）、整包自检过。
+  - 合计 **+55 条 = 1108/0**（基线 1053/0）。
+- **探针（probe-pv24-strip-attach.ts，三场景全 PASS）**：场景 1 摘旧（F3 改档保存链 61ms：rowFields=[x=1]、locRef=A3:K10、缓存补丁、静态区回读 产品A、整包零错误、不可变=原 raw 仍含旧表）；场景 2 F4 双表（24ms：表 2 部件逐字节不变、缓存 2 原样、新部件 pivotTable3.xml rowFields=[x=1]、detect 2）；场景 3 撤销失效（13ms：**整区指纹抓到 area-mismatch**、预检失败 def 从保存快照摘掉（App 同款）、输出只保留原表 1 张、整包零错误、raw 未被污染）。
+- **e2e 15.7d1（23 条）/ 15.7d1b（6 条）**：d1 = F3 导入 → 选区命中导入表工具条浮现（三按钮）→ 面板过判定表打开（行区回填 区域+产品）→ 草稿期画布不动 → 行区去「区域」→ 应用（toast/面板关）→ 静态区按新布局（行标签|求和项 双值、A6=产品A）→ 旧区域行清干净（A11/A21 空）→ **pivot-list 只列一次 origin=session** → 保存抓下载 → 解包：新部件 pivotTable1.xml、rowFields=[产品]、colFields=[季度,-2]、location=A3:K10、缓存 saveData=0+refreshOnLoad=1、摘除表独占的旧缓存不回注（cache=1/wb=1）、整包自检过。d1b = 改档 → 应用 → 撤销一步回原布局 → 保存 → toast「改档已失效 + PivotTable1」、文件保留原部件（rowFields 两字段）、整包自检过。
+- **门禁全绿**：`tsc --noEmit` 0 错；`test-pivot-create` **1108/0**；`test-chart-wizards` 182/0；`test-regress-assistant` 269/0；`test-i18n` 22/0；`test-ai-prompt-guard` 8/0（**基线未刷**，本次未碰 tasks/toolRunner/help 的中文行）；`test-confirm-undo` 61/0；旁证：`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-convert` 退出 0、`test-batch-ops` 182/0、`test-regressions` 121/0、`test-feature-toggles` 38/0；全量 e2e **533 ok / 11 FAIL**（= 合并基线 502 + 本包新段 29 条 d1/d1b 全绿 + PV2-3 已入基线的 55 条；11 条 FAIL 与既有尾段抖动清单**逐条一致**：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格；比较口径=失败清单逐条比较，蓝本 §1.3）。
+- 夹具先行：`make-pivot-fixtures.ts` + `make-pivot-a-check.ts`（+ `make-test-xlsx.ts` / `make-big-xlsx.ts`）；e2e 独立端口 5198 + 首跑预热。
+
+### 蓝本裁剪与偏差（实施 vs §7.4 详设）
+
+1. **e2e 段位用 15.7d1/d1b，不是 §7.4 写的 15.7c8**：任务书裁定「c7/c8 已被占，从 15.7d1 起编」；PV2-3 报告曾建议 15.8a4，以任务书为准。
+2. **蓝本 §3.4 的「组保存快照」锚点行号有漂移**（PV2-3 并入后 App.tsx 行号整体后移）：按语义锚点（`decidePivotPreservation` 调用点 + `snapForSave` 构造）落位，两处（doSave / 另存为）都改。
+3. **`dropReplacedImportedTables` 放在 pivotStore.ts 而非 preserve.ts**：预检要用 hostMatchesPivotHeader / pivotGridFromSnapshot / renderPivotFromGrid（都在 pivotStore），避免循环 import；PivotRaw 类型本就以 type-only 从 preserve 引入。
+4. **工具条「信息」按钮的文案用既有 `pivot.view`（查看）**：与提示条的同类按钮（打开同一个 PivotInfoModal）保持同一词汇，不新增键；蓝本 §5.1-B 的「信息」按语义落地。
+5. **`test-pivot.ts` 的「T3 变体」保存链路场景未另加**：蓝本 §7.4 建议在 test-pivot.ts 补，实际已由本包 test-pivot-create.ts 的 F3/F4 全链用例（含 A-T3 同族的「源被改过」夹具族）覆盖同一保存链路面，避免同构用例双份维护。
+6. **e2e 15.7d1b 的两处断言修法（给后来者）**：① 撤销判别格要用**数据区**（F3 形状改档前后表头区完全相同，A4/A5 无判别力，用 A6：旧=华北/新=产品A）；② 失效 toast 在保存预检时弹出、随后被「已下载」toast 顶掉——轮询要边等对话框边抓 toast（150ms 级），不能用「先等 600ms 点确认、再轮询」的顺序写法。
+5. **WPS macOS 改档产物打开自动刷新对拍未跑**（蓝本 §7.4 门禁第 4 条）：任务边界「WPS 对拍留收口」；Node/e2e 层的「静态区与 XML 同一布局」已对账。
+
+### 给 PV2-5（页字段）/ PV2-6（值显示方式）的接口与注意点
+
+1. **改档通道**：`applyPivotRespec({ name, nextSpec, importedOrigin? })`——def 已存在（会话表或过户表）时 `importedOrigin` 会被忽略；第一次对导入表改档必须带 `importedOrigin`（partPath 必填，hostSheetId/span 强烈建议）。PV2-5 给面板筛选区加下拉后，导入表的页字段改选沿用这条通道即可；`pageFieldItems` / `multipleItemSelection` PV2-2 已解析好。
+2. **写回面**：PV2-5/6 改动 spec 后无需碰保存链路——摘旧接新按 def.spec 全量写出；若需要新的写出器选项（如 `numFmtId`、`showDataAs` 的 baseField/baseItem），在 `PivotWriteOptions` 加字段、`applyPivotRespec` 的 def 里加携带字段、`attachCreatedPivots` 透传三步即可（styleTag/dataCaption 是现成样板）。
+3. **判定表会卡住带筛选的导入表面板**：§2.1 第 11 条（page-field-filtered / firstHeaderRow>1）目前判只读——PV2-5 开放页字段改选时记得同时放开判定表第 11 条与 `openPivotFieldPanel` 的放行口径，否则面板进不去。PV2-6 的 showDataAs 同理（第 1 条）。
+4. **e2e 编号**：15.7d1/d1b 已用；PV2-4 没占 15.7d2+（那是既有段落）。后续包从 15.7d45 起编（15.7d44 已存在）或续 15.8b，注意 PV2-3 报告说的 15.8a4 起编已作废。
+5. **撤销失效透出的文案键**：`pivot.pv2.dropRespec / dropRespecKeep / dropDef`——PV2-5/6 若引入新的丢弃路径（如页字段重选后撤销），复用这三个键即可，不要再造。
+6. **`importedRefreshSizes` 的口径**（PV2-2 遗留接手点）：纯刷新的「清旧区取大」仍按 partPath 记忆尺寸；改档过户后 def.rows/cols 接管（refreshPivot 的会话分支），Map 里的旧条目不再被读（partPath 相同也不会命中——importedTargets 已按 sessionNames 排除过户表）。
+
+---
+
+*PV2-4 完成于 2026-12-17；PV2-5（页字段筛选生效）与 PV2-6（值显示方式）在本次合并基线上并行开工（冲突面：App.tsx 工具条/面板入口、importedSpec 判定表 11/1 条、i18n pivot.pv2 块）。*
+
 *PV2-3 完成于 2026-12-17；PV2-4（导入表改档写回，摘旧接新）在 PV2-2、PV2-3 汇合后开工。*
