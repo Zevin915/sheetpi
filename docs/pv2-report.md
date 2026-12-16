@@ -249,6 +249,90 @@
 
 ---
 
+## PV2-7 实施记录（P4b：计算字段受限求值器）
+
+- **分支 / commit**：`hz915/pv2-7`，基于 `hz915/pv2-4`（`280d497`；不基于 pv2-6，冲突面按协调者安排合并）；代码提交一个、本报告提交紧随其后（同包 1-2 个提交口径）。
+- **估时**：12-18 小时档（蓝本 §7.7 / 终审 R12 重估口径）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/pivot/calcField.ts`（新增） | 受限求值器（纯函数，只做类型 import，Node/浏览器共用）：tokenizer → AST → 求值，**不做 eval / new Function**。导出 `parseCalcFormula`（语法+白名单校验，超出抛带 i18n 文案的 Error）、`collectCalcRefs`、`isCalcFormulaSupported`（parse 判定第 1 条放宽用）、`checkCalcFields`（定义级校验：名称非空/不重名、公式白名单、引用可解、无循环——validatePivotSpec 与面板即时校验同一份口径）、`findCalcRefCycle`、`evaluateCalcColumns`（逐行求值成虚拟列，拓扑序支持前向/链式引用，循环抛错）、`cellToCalcValue`（Excel 数据口径）。fuzz 500 条任意输入只抛 Error 不崩 |
+| `src/pivot/model.ts` | ① `PivotCalcFieldSpec { name, formula }` + `PivotSpec.calcFields?`（R12：虚拟列不进源网格，「网格列数 = 源区域列数」硬不变量零改动）；② `validatePivotSpec`：calcFields 过 `checkCalcFields`（文案 zh-CN，与该函数既有错误文案同族）、四区引用计算字段抛「只能放在值区」、值字段引用可为计算字段名 |
+| `src/pivot/compute.ts` | 聚合前逐行求值（蓝本 §4「逐行求值再聚合」）：`calcColumnsOf` 调 `evaluateCalcColumns` 产出虚拟列（算一次，能力校验与聚合共用）；值字段解析成「源列下标 \| 虚拟列」双通道，累加循环按通道取格；`Acc` 增 `err`——**计算字段**虚拟列的错误值（#DIV/0! 等）在 sum/avg/max/min 传错误、count 照常计数；**源列**错误值维持既有口径（计数、不进数值聚合）零变化。`buildCapabilities` 按虚拟列统计（`pivotValueFieldCapabilities` 同步） |
+| `src/pivot/xml.ts` | ① 缓存写出：追加 `cacheField@formula + databaseField="0"`（无 sharedItems，schema 允许），`cacheFields count` = 源 + 计算；② `resolveFieldIndexMap` 字段空间 = sharedItems + calcFields（追加尾部）——pivotFields count、dataField@fld、pivotFields 的 `dataField="1"` 形状全部按组合下标自动落位；③ records 仍只含源字段（saveData=1 路径零改动） |
+| `src/pivot/parse.ts` | ① **A 轻量解析的 `fieldNames` 指纹排除带 formula 的 cacheField**（PV2-7：计算字段不是源列；否则带计算字段的文件重载后指纹对不上、保存时表会被判剔除）；② 详细解析已有 formula 字段（PB-2 既有）；③ `ParsedPivot.calcFields`（index/name/formula，下标在 cacheFields 空间）；④ **判定第 1 条放宽**：recalc 只对白名单外公式的 cacheField 报 `calculatedField`（`isCalcFormulaSupported`）；pivotField@formula（非标准位置）维持只读口径 |
+| `src/pivot/importedSpec.ts` | ① 白名单内计算字段进 `spec.calcFields`，值字段引用其字段名；② 结构性拒绝仍给原因（rule 1）：计算字段在行/列/页轴上（「只能作为值字段使用」）、公式引用不可解/循环（`checkCalcFields` 补查——只对 parse 未报的白名单内公式查，避免重复原因）；③ **判定第 12 条表头对账只对源字段**（排除计算字段下标）；④ `judgeImportedRefreshable`（pivot-list 口径）自动一致，零改动 |
+| `src/features/pivotWizard.ts` | `PivotCfg.calcFields?`（草稿源）+ `pivotCombinedFields`（源 + 计算字段组合表，值条目下标在它上面）；`buildPivotSpec` / `applyCfgToSpec` / `cfgFromSpec` 三条映射带 calcFields——**applyCfgToSpec 的空数组必须覆盖 base**（`...base` 会把删光的计算字段带回来，用 delete 处理）；cfg 不带 calcFields（undefined，创建弹窗路径）沿用 base，创建路径零变化 |
+| `src/modals/PivotZoneEditor.tsx` | 字段云追加计算字段芯片（`data-calc-field` + `fx` 徽标 + 公式 title + 虚线边框；点选值区，R10 不做拖放）；`PivotFieldMenu` 增 `calcCount`——计算字段芯片菜单**不出现角色区**（行/列/筛选），聚合区按 caps/数值列放行（引擎仍是最终拦截）；DOM 结构与既有选择器零改动（无计算字段时逐字节一致） |
+| `src/modals/PivotFieldPanel.tsx` | 「计算字段」管理块（`pivot.pv2.calcTitle`）：清单（名称 + 公式 + 编辑/删除）+ 内联编辑器（名称/公式输入 + **即时校验** = `checkCalcFields` 与 validatePivotSpec 同口径 + 支持范围提示明示）；删除连带删值条目并平移后续计算字段下标；保存时剥前导 `=`（XML 口径）；编辑器开着删除直接收起（下标漂移） |
+| `src/App.tsx` | `openPivotFieldPanel` 会话分支的字段缺失检查放行 `spec.calcFields` 名（计算字段不在源表头里）；其余零改动（改档/保存/撤销链路全复用——calcFields 是 spec 数据，`attachCreatedPivots` 按新 spec 全量写出，PV2-6 的「三步透传」样板用不上） |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | `pivot.pv2` 块同增 15 键（`calcTitle/calcAdd/calcEmpty/calcName/calcFormula/calcNamePlaceholder/calcFormulaPlaceholder/calcHint/calcSave/calcEdit/calcDelete/calcNameBlank/calcNameDup` + `calcErr.syntax/function/arity/unknownField/empty/cycle/truncated/trailing`）；`pivot.info.reason.calculatedField` 措辞改「暂不支持应用内重算（{detail}）」（放宽后它只对白名单外/轴上出现；i18n 不在守卫覆盖面） |
+| `src/App.css` | 只追加：`.pivot-calc-*` 管理块样式 + `.field-chip-btn.calc` 虚线芯片 |
+| `scripts/make-pivot-fixtures.ts` | F5TablePlan 增 `calcFields`：pivotTable/cacheDefinition 两生成器追加计算字段部件（cacheField@formula、pivotField dataField 形状、count 含计算字段）；新增 **F5-calc**（提成=销售额*0.1，白名单内 → 可转换正例，静态区按应用渲染生成）与 **F5-calc-bad**（SUM(销售额)/2，白名单外 → 只读，静态区按 Excel SUM 语义手排并减半） |
+| `scripts/test-pivot-create.ts` | 新增四组：`testCalcFieldEvaluator`（求值矩阵 30+ 条：四则/括号/优先级/左结合/一元负号/科学计数/除零 #DIV/0!/错误传播/IF 短路/ROUND 远离零含浮点缓冲/ABS/比较符、**拒绝矩阵 15 条**、fuzz 500 条、checkCalcFields/cycle）、`testCalcFieldValidateAndCompute`（validate 五拒绝 + compute 虚拟列聚合 15 条：线性/非线性单价逐行求值 ≠ 对聚合值求值、错误传聚合、count 计错误格、能力校验、链式拓扑序+列组合）、`testCalcFieldXmlWriteBack`（纯函数三部件断言 + 整包自检 + A 指纹排除 + 详细解析读回 + zip→快照→解析→转换→重算往返 + 白名单外文件只读）、`testCalcFieldImportedSpec`（轴上拒绝/白名单内进 spec/引用不可解）；`testImportedSpecFixtures` 增 F5-calc 两行 + calcFields 抽查列；**既有 PV2-2 用例按放宽语义翻正 2 处**（白名单内公式不再判只读、pivot-list 口径同步） |
+| `scripts/test-chart-wizards.ts` | `testPivotApplyCfgToSpec` 追加 11 条：cfg.calcFields→spec、值条目下标 4→计算字段名、cfgFromSpec 回填、**删光后空数组覆盖 base**、cfg 无 calcFields 沿用 base、buildPivotSpec 两态、cfg↔spec 往返不丢 |
+| `scripts/e2e.py` | 新段 **15.7d46**（会话链 25 条：面板计算字段块/即时校验明示不支持/fx 芯片/菜单只给值区角色/值区芯片/预览/草稿画布不动/应用后静态区逐格 61·45·106/撤销回单值布局/重做/保存解包 formula+databaseField="0"+fld=4+count=5+整包自检）与 **15.7d46b**（导入链 13 条：F5-calc 判可刷新→改源→提示条刷新提成列按新源重算→面板回填计算字段草稿；F5-calc-bad recalc=false+calculatedField、刷新 toast 明示 SUM、静态区原样） |
+
+### 求值器语法表（§7.7「受限求值器」的完整口径）
+
+| 构造 | 支持？ | 说明 |
+|---|---|---|
+| `+ - * /` 与括号、一元 `+/-` | ✅ | 左结合；优先级 `* /` > `+ -` > 比较 |
+| 数值字面量 | ✅ | `123` / `1.5` / `.5` / `1.5e2` |
+| 字段引用 | ✅ | 源字段名或其他计算字段名（中文名可用；不带引号/方括号；名字可含空格但引号/`!`/`:` 是非法记号） |
+| 比较符 `> >= < <= = <>` | ✅ | 为 IF 条件而设；结果 TRUE=1/FALSE=0 |
+| `IF(cond, a, b)` | ✅ | b 可省（省略按 0）；**只求值被选分支**（未选分支的除零不影响结果，Excel 语义） |
+| `ROUND(x, digits)` | ✅ | 四舍五入远离零（ROUND(-2.5,0)=-3）；digits 向零取整、可为负；浮点用 1+EPSILON 相对缓冲 |
+| `ABS(x)` | ✅ | |
+| 聚合函数（SUM/COUNT/…） | ❌ | 明示「{fn} 不在支持范围（仅支持 IF / ROUND / ABS；不支持聚合函数与文本函数）」 |
+| 文本函数（LEFT/…） | ❌ | 同上明示 |
+| 跨表/区域引用（`!`、`:`）、幂 `^`、百分号、带引号引用 | ❌ | 语法有误并带记号 |
+| 参数个数错 | ❌ | 「IF 需要 3 个参数（当前 4 个）」 |
+| 前导 `=` | ✅ 接受 | Excel UI 风格；存储/XML 不带（面板保存时剥掉） |
+
+**数据口径**（`cellToCalcValue`，Excel 计算字段文档语义）：空白→0、文本（含数字文本）→0、布尔→1/0、源格错误值→原样传递、非有限数→`#NUM!`；除以 0→`#DIV/0!`；中间结果溢出→`#NUM!`。**聚合口径**：计算字段的 sum/avg/max/min 遇错误值传错误字符串（如 `#DIV/0!` 写进静态区）、count 照常计数；源列错误值维持既有口径（只计数不进数值聚合）——既有套件不退步的关键。
+
+### 虚拟列方案（终审 R12 的落点）
+
+`spec.calcFields` 描述公式 → `computePivot` 在读源后、聚合前调 `evaluateCalcColumns` 把每个计算字段**逐行求值成虚拟列**（`dataRows.length` 长度；引用其他计算字段按拓扑序，前向引用允许、循环拒绝）→ 值字段按「源列下标 | 虚拟列」双通道进既有累加器，聚合本身零改动。虚拟列**不进源网格**：`validatePivotSpec` 的「网格列数 = 源区域列数」与写出器的 records 生成都不用动；开口只在两处——spec 校验（值字段引用可为计算字段名）与写出器（追加 cacheField、字段空间扩展）。非线性公式（如单价=销售额/数量）因此与 Excel 一致地「逐行求值再聚合」（Node 用例钉住 100/10+300/10=40 ≠ 400/20=20）。
+
+### 写回要点（两条链路 + formula 语法对照证据）
+
+- **会话表**：spec.calcFields → `attachCreatedPivots` → 现有写出器自动追加 `cacheField@formula + databaseField="0"`；**导入表改档**：摘旧接新按新 spec 走同一写出器——两条链路零新接线（calcFields 是 spec 数据，`styleTag/dataCaption` 透传样板用不上）。纯刷新（导入分支）走 compute 虚拟列重算静态区，XML 原样。
+- **formula 语法对照**（本机可行的解包验证，真实 Excel 三端对拍留收口）：① openpyxl 3.1.5 的 `CT_CacheField` schema 模型钉属性集（`formula: String`、`databaseField: Bool 默认 True`——计算字段必须显式写 0、`sharedItems` optional → 选择不写，少一个对拍面）；② F5-calc 夹具解包对照（`<cacheField name="提成" numFmtId="0" formula="销售额*0.1" databaseField="0"/>`、`pivotFields count=5`、`<pivotField dataField="1" showAll="0"/>`、`<dataField fld="4">`）；③ openpyxl `load_workbook` + `ws._pivots[0].cache.cacheFields[4]` 对象模型往返（formula/databaseField/sharedItems=None 全部按 schema 解析成功）；④ 应用自身写出 → `xlsxToSnapshot` → 解析 → 转换 → 重算的闭环（e2e 15.7d46 解包 + Node 往返用例）。
+- **packageCheck 七条不变量零改动**（cacheFields 追加不碰接线；e2e 与 Node 双侧断言 `checkErrors == []`）。
+- **A 指纹修复（顺带的既有洞）**：`parseCacheDefinition.fieldNames` 排除计算字段——否则本包写出的文件重载后，保存链路的指纹校验会把带计算字段的表判剔除。Excel 自建计算字段的文件同理受益。
+- **撤销/失效透出**：零新文案——改档丢弃复用 `pivot.pv2.dropRespec/dropRespecKeep/dropDef` 三键（PV2-4 既有），calcFields 随 spec 整体走。
+
+### 测试
+
+- **Node（test-pivot-create.ts，+149 条 = 1257/0，基线 1108/0）**；既有 PV2-2 两处断言按放宽语义翻正（白名单内公式可重算 + pivot-list 口径），语义不放松（白名单外仍逐条钉住）。
+- **Node 旁证**：`test-chart-wizards` **193/0**（基线 182+11）；`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-convert` 退出 0、`test-regress-assistant` 269/0、`test-i18n` 22/0（pv2 键 zh/en 对称）、`test-ai-prompt-guard` 8/0（**基线未刷**，本次未碰 tasks/toolRunner/help 的中文行）、`test-confirm-undo` 61/0、`test-batch-ops` 182/0、`test-regressions` 121/0、`test-feature-toggles` 38/0、`test-assistant-api` 94/0；`tsc --noEmit` 0 错。
+- **e2e（15.7d46 共 25 条 / 15.7d46b 共 13 条，全绿）**；**全量 571 ok / 11 FAIL**（本分支基线 533 + 本包 38 条全绿；11 条 FAIL 与既有尾段抖动清单**逐条一致**：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格；连续两跑核对一致）。
+- 夹具先行：`make-pivot-fixtures.ts` + `make-pivot-a-check.ts`（+ `make-test-xlsx.ts` / `make-big-xlsx.ts`）；e2e 独立端口 5198 + 首跑预热（/usr/bin/python3 跑 CDP）。
+
+### 蓝本裁剪与偏差（实施 vs §7.7 / R12 详设）
+
+1. **白名单函数取 IF / ROUND / ABS 三个**：蓝本写「IF、ROUND、ABS 等不超过 10 个白名单函数」——取点名的前三个，任务书的拒绝面（聚合/文本函数/跨表引用）全部保持「明确拒绝不静默」。再扩函数是增量小改（CALC_FUNCTIONS 表加一行 + arity）。
+2. **比较运算符（> >= < <= = <>）纳入语法**：IF 的条件要能用（`IF(销售额>100, 销售额, 0)` 是计算字段的主用途）；蓝本未点名，按「四则+白名单函数」的自然补全处理，比较结果按 1/0。
+3. **cacheField 不写 sharedItems 占位**：蓝本 §4 标注「它的 sharedItems 给占位是否被 Excel 接受要先对拍 ◐」——本机没有真实 Excel，选择 schema 允许的最小形态（不写），少一个待对拍面；若三端对拍发现 Excel 刷新要求占位，在 `cacheDefinitionXml` 的 calcFields 映射里补一个空 `<sharedItems/>` 即可（增量小改）。
+4. **开工探针（WPS/Excel 真做计算字段存盘解包）未做**：任务边界内用 openpyxl schema 模型 + 自写夹具解包 + 对象模型往返三层对照替代（证据见「写回要点」）；Excel 刷新后的逐格一致、`#DIV/0!`/空白格显示细节、count 遇错误的口径留三端收口。
+5. **e2e 段位 15.7d46/46b**：按 PV2-6 报告接手点（15.7d45/45b 已占），插在 15.7d1b 之后、15.7d 之前，透视段聚在一起。
+6. **创建弹窗不给计算字段**：蓝本 §7.7 的入口是「面板字段云 + 计算字段」；创建向导（buildPivotSpec）保持零变化，`PivotCfg.calcFields` 通道已备，后续要开是 UI 小改。
+
+### 给 PV2-9（收口）的三端对拍点与接手点
+
+1. **WPS/Excel 对拍清单**：① 用 WPS/Excel 真建计算字段存盘解包，钉 formula 的原始语法（前导 =、空格字段名/特殊字符字段名的编码、Excel 是否写 sharedItems 占位）；② 打开本包产物（e2e 抓的下载件或 F5-calc 夹具）自动刷新后与 app 静态区逐格对拍（Node/e2e 层已对账「静态区 = XML 同一 spec 的渲染」）；③ `#DIV/0!` 格在 Excel 的显示与再聚合行为、count 对错误格的计数口径；④ 中文公式（`销售额*0.1`）在 Excel 公式编辑器里的回显。
+2. **冲突面**（与 PV2-5/PV2-6 并行合并时）：本包碰了 `compute.ts` 的累加循环与 Acc（PV2-6 在同一文件加显示值后处理——合并序「过滤在聚合前、虚拟列在聚合前、显示值在聚合后」）、`PivotZoneEditor`（值芯片与字段云——本包只追加 calc 芯片分支与 calcCount prop）、`importedSpec.ts` 判定 1/12 条（PV2-6 是第 1 条的 showDataAs 分支、PV2-5 是第 11 条——不同代码块）、i18n `pivot.pv2` 块（本包键全带 `calc` 前缀，后合者 rebase 即可）。
+3. **e2e 编号**：15.7d46/46b 已用；下一段从 **15.7d47** 起编。
+4. **后续候选**（不在本包）：白名单函数扩到 10 个（IFERROR/MOD/INT 等，CALC_FUNCTIONS 表增量）；计算字段数字格式（dataField@numFmtId，PV2-6 的 numFmtId 落点先例直接复用）；`getPivotData` 对计算字段标题的查询（现走静态格，语义与 Excel 一致性留收口）。
+
+---
+
+*PV2-7 完成于 2026-12-17；PV2-5（页字段）与 PV2-6（值显示方式）与本包并行，合并顺序听协调者安排（冲突面见上节接手点 2）。*
+
 *PV2-4 完成于 2026-12-17；PV2-5（页字段筛选生效）与 PV2-6（值显示方式）在本次合并基线上并行开工（冲突面：App.tsx 工具条/面板入口、importedSpec 判定表 11/1 条、i18n pivot.pv2 块）。*
 
 *PV2-3 完成于 2026-12-17；PV2-4（导入表改档写回，摘旧接新）在 PV2-2、PV2-3 汇合后开工。*
