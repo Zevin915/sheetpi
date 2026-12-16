@@ -2672,3 +2672,79 @@ body.voice-open .nav-ball.big { display: none; }
   margin-bottom: 6px;
 }
 .pivot-preview-foot { display: flex; justify-content: flex-end; font-size: 11px; color: var(--text-3); margin-bottom: 8px; min-height: 14px; }
+
+/* 透视表 v2（PV2-3）：选中工具条 + 字段面板（非模态浮层，画布保持可交互） */
+.pivot-sel-bar {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  font-size: 12px;
+  color: var(--text-1);
+}
+.pivot-sel-bar-name {
+  color: var(--text-2);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pivot-sel-bar-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 6px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.pivot-sel-bar-btn:hover { background: var(--surface-2); }
+.pivot-field-panel {
+  position: fixed;
+  top: 120px;
+  right: 16px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  z-index: 70;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+.pivot-panel-head { display: flex; align-items: center; gap: 8px; }
+.pivot-panel-title { font-weight: 600; font-size: 13.5px; }
+.pivot-panel-name {
+  color: var(--text-3);
+  font-size: 12px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pivot-panel-close {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  color: var(--text-2);
+}
+.pivot-panel-hint { font-size: 11.5px; color: var(--text-3); margin: 4px 0 6px; line-height: 1.5; }
+.pivot-panel-source { font-size: 11.5px; color: var(--text-2); margin-bottom: 6px; }
+.pivot-panel-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }

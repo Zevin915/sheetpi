@@ -2334,6 +2334,16 @@ export const zhCN = {
       previewTrunc: "仅显示前 8 行 × 6 列",
       title: "数据透视表",
     },
+    pv2: {
+      applied: "已更新透视表「{name}」（{rows} 行 × {cols} 列）",
+      apply: "应用",
+      busy: "上一次应用还在进行，请稍候",
+      editFields: "字段面板",
+      fieldGone: "源表头找不到字段「{field}」，无法编辑这张透视表的字段",
+      panelHint: "草稿调整不会立即生效；点「应用」重排静态区（一个撤销步骤），关闭则丢弃改动。",
+      panelTitle: "透视表字段",
+      toolbar: "透视表分析",
+    },
     list: {
       empty: "当前工作簿没有透视表（本次会话里也没有创建过）。",
     },

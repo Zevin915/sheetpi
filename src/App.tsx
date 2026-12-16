@@ -15,7 +15,7 @@ import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
 import { setPromptHost, type AppPromptRequest } from "./appPrompt";
 import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
-import { onBuildPivotWith, onOpenPivotWith, EMPTY_PIVOT_CFG, type PivotCfg, type PivotSourceState, type PivotWizardCtx } from "./features/pivotWizard";
+import { onBuildPivotWith, onOpenPivotWith, pivotFieldNumFlags, EMPTY_PIVOT_CFG, type PivotCfg, type PivotSourceState, type PivotWizardCtx } from "./features/pivotWizard";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
 import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
 import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith, jumpToHitLightWith, jumpToHitWith, makeSearchSheetWith, nextHitIndexWith, readLiveCellWith, replaceAllHitsWith, replaceOneWith, runSearchWith, searchLinkJumpWith, snapshotCellOfWith, snapshotCellWriteWith, writeLiveReplacementWith, nextSearchWith, type SearchFeatureCtx } from "./features/searchFeature";
@@ -81,6 +81,7 @@ import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
 import { SummaryModal, type SummaryModalCtx } from "./modals/SummaryModal";
 import { PivotInfoModal } from "./modals/PivotInfoModal";
 import { PivotModal, type PivotModalCtx } from "./modals/PivotModal";
+import { PivotFieldPanel, type PivotFieldPanelData } from "./modals/PivotFieldPanel";
 import { SearchModal, type SearchModalCtx } from "./modals/SearchModal";
 import { PagesPanel, type PagesPanelCtx } from "./modals/PagesPanel";
 import { HelpCenter, type HelpCenterCtx } from "./modals/HelpCenter";
@@ -92,7 +93,8 @@ import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 import { parsePivotsFromRaw, pivotListFromRaw, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, getPivotDefs, getPivotDefsForSnapshot, refreshPivot, registerPivotDef } from "./pivot/pivotStore";
+import { clearPivotDefs, consumePivotSaveOutput, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, refreshPivot, registerPivotDef } from "./pivot/pivotStore";
+import { parseCellRef, pivotFieldNames } from "./pivot/model";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -482,7 +484,10 @@ export default function App() {
   const [pivotFieldsState, setPivotFieldsState] = useState<string[] | null>(null);
   const [pivotFieldTypes, setPivotFieldTypes] = useState<boolean[]>([]);
   const [pivotSource, setPivotSource] = useState<PivotSourceState | null>(null);
-  const [pivotFieldMenu, setPivotFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
+  /* 透视 v2 PV2-3：字段面板（会话表改档，草稿 + 应用）与选中工具条。
+   * panel 携带打开那一刻的快照（def / 源网格 / 字段表），面板内部持草稿。 */
+  const [pivotPanel, setPivotPanel] = useState<PivotFieldPanelData | null>(null);
+  const [pivotBar, setPivotBar] = useState<{ name: string } | null>(null);
 
   const summaryColEstimate = useMemo(() => {
     if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
@@ -625,18 +630,19 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [searchActive]);
 
-  /* 模态统一 Esc 关闭（Popover 已有自己的 Esc） */
+  /* 模态统一 Esc 关闭（Popover 已有自己的 Esc）；透视字段面板是非模态浮层，也接一档（蓝本 §5.2） */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (showSettings) { e.preventDefault(); setShowSettings(false); }
       else if (showSummary) { e.preventDefault(); setShowSummary(false); }
       else if (showPivot) { e.preventDefault(); setShowPivot(false); }
+      else if (pivotPanel) { e.preventDefault(); setPivotPanel(null); }
       else if (showSearch) { e.preventDefault(); setShowSearch(false); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showSettings, showSummary, showPivot, showSearch]);
+  }, [showSettings, showSummary, showPivot, pivotPanel, showSearch]);
 
   /* 查找选项持久化（sheetpi.search.opts.v1，刷新后保持）；选项变了旧结果不再可靠，清空 */
   useEffect(() => {
@@ -1832,6 +1838,101 @@ export default function App() {
       showToast(e?.message ?? String(e));
     }
   };
+  /** 选中工具条「字段面板」（透视 v2 PV2-3）：会话创建的透视表打开改档面板。
+   *  打开时按源表头反解四区回填（cfgFromSpec 在面板内做）；源表头变了（字段名对不上）
+   *  判不可改档并提示（蓝本 §5.2，与 §2.1 第 12 条同口径）。 */
+  const openPivotFieldPanel = (defName: string) => {
+    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    if (!doc) return;
+    if (doc.sparse) { showToast(tr("pivot.toast.refreshSparse")); return; }
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const def = getPivotDefs(unitId).find((d) => d.spec?.name === defName);
+      if (!def) return;
+      const grid = readPivotSourceGrid(wb, def.spec.source);
+      const fields = pivotFieldNames(grid);
+      const used = [...def.spec.filters, ...def.spec.rows, ...def.spec.cols, ...def.spec.values.map((v) => v.field)];
+      const gone = used.find((n) => !fields.includes(n));
+      if (gone !== undefined) {
+        showToast(trf("pivot.pv2.fieldGone", { field: gone }));
+        return;
+      }
+      setPivotPanel({
+        name: def.spec.name,
+        baseSpec: def.spec,
+        fields,
+        fieldTypes: pivotFieldNumFlags(grid),
+        grid,
+        sourceLine: `${def.spec.source.sheet}!${def.spec.source.ref}`,
+        unitId,
+      });
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
+  const closePivotPanel = useCallback(() => setPivotPanel(null), []);
+  const markPivotPanelDirty = useCallback(() => {
+    dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+  }, [dirtyRef, setDirty, setStatus]);
+  /** 选中工具条「刷新」：只刷当前选中的这张会话表（单张语义，与提示条的「全部刷新」区分） */
+  const onPivotBarRefresh = async (defName: string) => {
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const res = await refreshPivot({ unitId, name: defName });
+      if (res.refreshed.length) markPivotPanelDirty();
+      const parts: string[] = [];
+      if (res.refreshed.length) parts.push(trf("pivot.toast.refreshed", { n: res.refreshed.length }));
+      for (const u of res.unsupported.slice(0, 3)) parts.push(u.name ? `${u.name}：${u.reason}` : u.reason);
+      showToast(parts.length ? parts.join("\n") : (res.reason ?? tr("pivot.refresh.noneCreated")));
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
+  /** 选中工具条注册表（透视 v2 PV2-3，蓝本 §5.1-B）：会话 defs 与当前选区做 O(表数) 跨度相交判断。
+   *  800ms 轮询（App 没有选区变化订阅，蓝本 R7 的最省接法；并入状态栏求和的节拍口径）；
+   *  导入透视表的工具条入口（信息 / 可转换判定）归 PV2-4。 */
+  const hasSummaryRef = useRef(has("summary"));
+  hasSummaryRef.current = has("summary");
+  useEffect(() => {
+    const tick = () => {
+      try {
+        const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+        const wb = (getAPI() as any)?.getActiveWorkbook?.();
+        const sheet = wb?.getActiveSheet?.();
+        let hit: string | null = null;
+        if (hasSummaryRef.current && doc && !doc.sparse && wb && sheet) {
+          const unitId = String(wb.getId?.() ?? "");
+          const defs = unitId ? getPivotDefs(unitId) : [];
+          if (defs.length) {
+            const sheetName = String(sheet.getSheetName?.() ?? "");
+            const sheetId = String(sheet.getSheetId?.() ?? "");
+            const rr = sheet.getSelection?.()?.getActiveRange?.()?.getRange?.() ?? null;
+            if (rr) {
+              const selR1 = Number(rr.startRow), selR2 = Number(rr.endRow);
+              const selC1 = Number(rr.startColumn), selC2 = Number(rr.endColumn);
+              for (const def of defs) {
+                const spec = def?.spec;
+                if (!spec?.host?.cell || !(def.rows && def.cols)) continue;
+                if (sheetName !== spec.host.sheet && (!def.hostSheetId || sheetId !== def.hostSheetId)) continue;
+                try {
+                  const anchor = parseCellRef(spec.host.cell);
+                  const r1 = anchor.row - 1, c1 = anchor.col - 1;
+                  const r2 = r1 + def.rows - 1, c2 = c1 + def.cols - 1;
+                  if (selR1 <= r2 && selR2 >= r1 && selC1 <= c2 && selC2 >= c1) { hit = spec.name; break; }
+                } catch { /* 非法锚点跳过 */ }
+              }
+            }
+          }
+        }
+        setPivotBar((prev) => ((prev?.name ?? null) === hit ? prev : (hit ? { name: hit } : null)));
+      } catch { /* 引擎未就绪：本轮不更新 */ }
+    };
+    tick();
+    const iv = setInterval(tick, 800);
+    return () => clearInterval(iv);
+  }, [activeKeyRef, docsRef]);
   /** 本次保存包含会话内创建的透视表：保存成功后用输出文件重新提取的透视元数据收尾，并清掉对应的会话定义 */
   const applyCreatedPivotSaveResult = (key: string, snapForSave: any, extra: Partial<Doc>) => {
     const defs: any[] = Array.isArray(snapForSave?.__pivotDefs) ? snapForSave.__pivotDefs : [];
@@ -4116,12 +4217,12 @@ export default function App() {
   const pivotWizardCtx: PivotWizardCtx = {
     activeDocIsSparse, activeKeyRef, dirtyRef, docsRef, ensureSummarySelection,
     nextPivotName, onOpenSummary, pivotCfg, pivotFieldTypes,
-    pivotFieldsState, pivotSource, setDirty, setPivotCfg, setPivotFieldMenu,
+    pivotFieldsState, pivotSource, setDirty, setPivotCfg,
     setPivotFieldTypes, setPivotFieldsState, setPivotSource, setShowPivot, setStatus, showToast,
   };
   const pivotModalCtx: PivotModalCtx = {
     pivotCfg, pivotFieldTypes, pivotFieldsState: pivotFieldsState ?? [], pivotSource,
-    fieldMenu: pivotFieldMenu, setFieldMenu: setPivotFieldMenu, setPivotCfg, setShowPivot, onBuildPivot,
+    setPivotCfg, setShowPivot, onBuildPivot,
   };
   const searchModalCtx: SearchModalCtx = { jumpToHit, makeSearchSheet, nextSearch, replaceAllHits, replaceOne, runSearch, searchFormula, searchOpts, searchPos, searchQ, searchReplace, searchResults, searchScope, setSearchFormula, setSearchOpts, setSearchPos, setSearchQ, setSearchReplace, setSearchResults, setSearchScope, setShowSearch };
   const pagesPanelCtx: PagesPanelCtx = { activeKey, activePageId, markPagesEdited, openPage, pagesRef, pagesVersion, savePagesNow, setActivePageId, setPagesVersion, setShowPages };
@@ -4252,6 +4353,18 @@ export default function App() {
               borderRadius: 6, background: "transparent", color: "inherit", cursor: "pointer", whiteSpace: "nowrap",
             }}
           >{tr("pivot.view")}</button>
+        </div>
+      )}
+
+      {/* 透视选中工具条（PV2-3，蓝本 §5.1-B）：选区落进某张会话透视表的 location 时浮现。
+          画布上方悬浮，非模态；「信息」入口随导入表一起归 PV2-4（会话表还没进 raw，无结构可看） */}
+      {pivotBar && !activeDocIsSparse() && has("summary") && !pivotPanel && (
+        <div className="pivot-sel-bar" role="toolbar" aria-label={tr("pivot.pv2.toolbar")} data-pivot={pivotBar.name}>
+          <span className="pivot-sel-bar-name">{pivotBar.name}</span>
+          <button className="pivot-sel-bar-btn" title={tr("pivot.refreshTip")} aria-label={tr("pivot.refreshTip")}
+            onClick={() => void onPivotBarRefresh(pivotBar.name)}>{tr("pivot.refreshBtn")}</button>
+          <button className="pivot-sel-bar-btn pivot-panel-entry" title={tr("pivot.pv2.panelTitle")}
+            onClick={() => openPivotFieldPanel(pivotBar.name)}>{tr("pivot.pv2.editFields")}</button>
         </div>
       )}
 
@@ -4712,6 +4825,14 @@ export default function App() {
       {showSummary && summaryFieldsState && <SummaryModal ctx={summaryModalCtx} />}
 
       {showPivot && pivotFieldsState && pivotSource && <PivotModal ctx={pivotModalCtx} />}
+      {pivotPanel && (
+        <PivotFieldPanel
+          data={pivotPanel}
+          onClose={closePivotPanel}
+          onDirty={markPivotPanelDirty}
+          showToast={showToast}
+        />
+      )}
 
       {pivotInfo && (
         <PivotInfoModal ctx={{ pivots: pivotInfo.pivots, docName: pivotInfo.name, onClose: closePivotInfo }} />

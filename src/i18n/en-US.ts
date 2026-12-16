@@ -2339,6 +2339,16 @@ export const enUS: MessageTree = {
       previewTrunc: "showing first 8 rows × 6 columns",
       title: "Pivot Table",
     },
+    pv2: {
+      applied: "Pivot table \"{name}\" updated ({rows} rows × {cols} columns)",
+      apply: "Apply",
+      busy: "The previous apply is still running; please wait a moment",
+      editFields: "Fields",
+      fieldGone: "Field \"{field}\" is missing from the source header; this pivot table's fields cannot be edited",
+      panelHint: "Draft changes apply only when you click Apply (one undo step); closing discards them.",
+      panelTitle: "PivotTable Fields",
+      toolbar: "PivotTable Analyze",
+    },
     list: {
       empty: "No pivot tables in this workbook (none were created in this session either).",
     },
