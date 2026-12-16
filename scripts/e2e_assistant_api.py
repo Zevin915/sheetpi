@@ -76,6 +76,8 @@ INJECT_SCRIPT = r"""
       }
       // B1：面板关着发的这条走纯回复路径（不触发写操作），用于验证重开面板后的会话连续性
       if (/面板关后再来一条/.test(text)) return { choices: [{ message: { role: "assistant", content: "好的。" } }] };
+      // Y2：切换指令本身只回一句话；真正的换文档由本脚本在 DOM 里看到这条指令后执行
+      if (/请切换到第二个文档/.test(text)) return { choices: [{ message: { role: "assistant", content: "好的，正在切换。" } }] };
       // Y1：免选项澄清卡——模型问一个 options:[] 的问题，外部代理用自由文本回答
       if (/问问我/.test(text)) {
         return { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] } }) } }] }] };
@@ -115,7 +117,29 @@ INJECT_SCRIPT = r"""
     if (closeBtn) closeBtn.click();
     const closed = await until(() => !document.querySelector(".agent-inputbox") ? "ok" : null, 10000);
     report({ type: "result", phase: "panel-closed", value: closed || "still-open" });
-    report({ type: "done" });
+    // 阶段 5（Y2）：等外部代理发「切换」指令（出现在面板 DOM），然后开第二个文档——
+    // 会话要跟着文档走：doc2 是新会话，doc1 的会话原地不动
+    await until(() => {
+      const t = [...document.querySelectorAll(".agent-msg")].map((n) => n.textContent || "").join("\n");
+      return t.includes("请切换到第二个文档") ? "ok" : null;
+    }, 300000);
+    try {
+      const buf2 = await fetch("/test-assets/test.xlsx").then((r) => r.arrayBuffer());
+      const snap2 = await S.xlsxToSnapshot(buf2);
+      await S.loadSnapshot(snap2, "api-e2e-2.xlsx", null);
+    } catch (e) { report({ type: "result", phase: "doc-switched", value: String(e && e.message || e).slice(0, 120) }); return; }
+    await sleep(1800);   // 会话切换 + 落盘防抖
+    report({ type: "result", phase: "doc-switched", value: "ok" });
+    // 阶段 6（Y2）：doc2 上的写流程走完 → doc2 自己的 A1 == 123（不是 doc1 那本的延续）
+    const phase6 = await until(() => {
+      try {
+        const wb = S.api.getActiveWorkbook();
+        if (!wb || wb.getName() !== "api-e2e-2.xlsx") return null;
+        return wb.getActiveSheet().getRange("A1").getValue() === 123 ? "ok" : null;
+      } catch (e) { return null; }
+    }, 240000);
+    report({ type: "result", phase: "doc2-write", value: phase6 || "timeout" });
+    report({ type: "done2" });
   })();
 })();
 """
@@ -443,6 +467,38 @@ def main():
             return b if (old_kept and user_new and reply) else None
 
         check(poll(reopened_ok, 60) is not None, "关面板后的第一条消息完整落账：旧消息未丢、新消息带 messageId、回复到位")
+
+        # 8f) Y2：切到第二个文档——会话跟着文档走（新文档新会话 + reset 信号），doc1 原地不动
+        st, sent8 = http("POST", "/v1/message", {"text": "请切换到第二个文档"}, token=cfg["token"])
+        check(st == 200, "切换指令 POST 200")
+        switched = wait_test_line("result", "doc-switched", 120)
+        check(switched is not None and switched.get("value") == "ok", f"注入脚本已打开第二个文档（{switched and switched.get('value')}）")
+
+        def doc2_fresh():
+            b = get_msgs()
+            if not b or not b.get("reset"):
+                return None
+            if b.get("conversationId") == conv1:
+                return None
+            return b
+
+        b2 = poll(doc2_fresh, 30)
+        check(b2 is not None, "切到 doc2：新会话 + reset 信号（旧游标作废，外部代理可判读）")
+        st, sent9 = http("POST", "/v1/message", {"text": "在 A1 写入 123"}, token=cfg["token"])
+        check(st == 200 and sent9.get("docId") != doc_id, "doc2 上 POST 写入 200，docId 已是新文档")
+        pend4 = poll(lambda: (get_msgs() or {}).get("pendingConfirm"), 30)
+        check(pend4 is not None, "doc2 写入确认卡可见")
+        st, _ = http("POST", "/v1/message", {"text": "确认"}, token=cfg["token"])
+        check(st == 200, "doc2 确认收下")
+        phase6 = wait_test_line("result", "doc2-write", 90)
+        check(phase6 is not None and phase6.get("value") == "ok", f"app 内断言：doc2 自己的 A1 == 123（{phase6 and phase6.get('value')}）")
+        # doc1 的会话还在自己名下（按 docId 读持久层：隔离性）
+        st1, b1docs = http("GET", f"/v1/messages?docId={doc_id}&since=0", token=cfg["token"])
+        doc1_kept = st1 == 200 and b1docs.get("live") is False and b1docs.get("known") is True \
+            and any(m.get("messageId") == sent.get("messageId") for m in b1docs.get("messages") or [])
+        check(doc1_kept, "按 docId 读 doc1：它自己的会话原样都在（不串 doc2、live:false 已知）")
+        st, body9 = http("POST", "/v1/message", {"text": "hi", "docId": doc_id}, token=cfg["token"])
+        check(st == 409 and body9.get("error") == "doc_not_active", "doc1 现在不是活动文档 → 409 doc_not_active（真实 docId）")
 
         # 9) 参数校验负例（不碰模型）
         st, body = http("POST", "/v1/message", {}, token=cfg["token"])

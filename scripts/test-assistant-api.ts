@@ -195,9 +195,12 @@ function testWiring() {
   assert(/apiBus\.send = \(text: string\) => sendRef\.current\(text\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（与面板同一条发送链路）");
   assert(sidebar.includes("bus.send = null; bus.answerAsk = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息/答卡）");
   assert(/ready: connected \|\| !!\(window as any\).__SHEETPI__\?\.agentMock/.test(sidebar), "快照的 ready 口径与 send() 的放行条件一致");
-  assert(sidebar.includes("docId: activeDocId() || undefined"), "保存会话带 docId（撞名修复的落点）");
-  assert(sidebar.includes("list.find((c) => !c.archived && c.docId === docId)"), "恢复优先按文档 id 归位");
-  assert(sidebar.includes("if (!recent) recent = list.find((c) => !c.archived);"), "没有归属会话时退回旧行为（最近未归档）");
+  // Y2：会话真实按文档 id 归属——切换换会话、忙时顺延、归属跟着会话走
+  assert(sidebar.includes("docId: convDocRef.current || activeDocId() || undefined"), "保存会话带 docId（撞名修复的落点）");
+  assert(sidebar.includes("const convDocRef = useRef(\"\")"), "会话绑定当前文档（convDocRef）");
+  assert(sidebar.includes("recent = pickConversationForDoc(list as any, docId) as StoredConversation | undefined"), "恢复复用 pickConversationForDoc 纯函数（与 API 同一套判定）");
+  assert(sidebar.includes("convDocRef.current = c.docId || activeDocId() || convDocRef.current"), "手动挑历史会话时重新绑定归属");
+  assert(sidebar.includes("settled: historyReady && !convSwitching"), "settled 包含「会话切换进行中」（桥在此窗口排队）");
 
   const app = src("../src/App.tsx");
   assert(app.includes("installAssistantApi({"), "App 安装桥");
