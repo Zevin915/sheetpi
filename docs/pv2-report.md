@@ -23,6 +23,7 @@
 
 - **全部刷新**（§11-10）：按钮不区分单张；会话表逐张走 `refreshPivot` 既有链路（读源网格 → compute/render → `writePivotRenderToSheet` 清旧区+写新区 → 更新表头指纹），全程在既有 `beginSheetpiUndoGroup` 里 = **一个撤销批次、静态值可撤销**；`pivotStore.ts` 未改一行。
 - **导入表**（PV2-2 地盘）：保持原样；`refreshPivot` 对它们返回 `unsupported-imported` + 既有文案，toast 如实列出（表名：原因）。未动 `tasks.ts` / `toolRunner.ts` / `parse.ts`（R23 的 AI 口径同步归 PV2-2）。
+- **保存链路的日期列换 ISO**（e2e 抓的第二个 bug）：面板/刷新走浏览器类型化读源，但保存时网格从**快照**抽（`pivotGridFromSnapshot`）——日期格是序列数；带日期分组的 def 在 attach 前按分组列把序列数转 ISO（`typedSnapshotGrid`），面板预览与保存写出的分桶才一致。
 - **撤销口径**：定义不进撤销栈（与创建同一条）；撤销刷新后保存时按表头指纹校验丢弃定义——Node 用例把这个契约两面都钉住了（重绘后指纹一致可保存 / 撤销回旧静态区后 `host-header-mismatch` 丢弃）。
 - **B1 settled**：按蓝本 §3.2 不移植。刷新是画布侧单撤销批次写入，助手 API 桥的消息排队（waitForSettled）与此正交，无冲突。
 - **sparse**：sparse 文档不渲染按钮；handler 里双保险给 `pivot.toast.refreshSparse` 提示（蓝本 §5.3 全程不参与）。
@@ -250,5 +251,82 @@
 ---
 
 *PV2-4 完成于 2026-12-17；PV2-5（页字段筛选生效）与 PV2-6（值显示方式）在本次合并基线上并行开工（冲突面：App.tsx 工具条/面板入口、importedSpec 判定表 11/1 条、i18n pivot.pv2 块）。*
+
+---
+
+## PV2-8 实施记录（P4c：数值分组 + 日期分组——8a 探针闸门 PASS 后整包落地）
+
+- **分支 / commit**：`hz915/pv2-8`，基于 pv2-4（`280d497`）；8a 探针单独 commit `5990492`，实现提交紧随其后，本报告再随（同包 3 个提交——8a 闸门按任务书要求独立成 commit）。
+- **闸门结论：8a PASS，整包未降级**。两个探针脚本入库（`scripts/probe-pv28-group-xml.ts` + `probe-pv28-openpyxl.py`），产物 xlsx 在 `temp/pv28a/`（gitignored，可用脚本复跑生成）。
+
+### 8a 探针证据（先做，单独 commit）
+
+| 验证 | 结果 |
+|---|---|
+| 手写最小分组 XML 注入夹具（数值等距 / 日期按月 / 日期按季三场景；ExcelJS 建簿 + 既有 `attachPivotPackage` 落基表 + 字符串补丁注入） | `checkPivotPackage` 三场景零错误 |
+| 我们的解析器读回（判定表只读的依据） | 追加字段 `grouped=true`、`groupKind=numeric/date`、`groupBy/interval` 正确；基字段不误判 grouped |
+| 「另一套实现读取」语义不丢（任务书关键问题） | openpyxl 3.1.5 按同字段布局生成基准 → `<fieldGroup>`（含 rangePr / groupItems 全部子元素与属性集）逐元素一致；openpyxl 读入我们的注入产物 → 重存 → fieldGroup 元素树与注入时一致（往返无损） |
+
+**形状定稿（写回器照此实现）**：每个分组字段**追加**一个 cacheField（名 = 原名+"2"，如 销售额2），`<fieldGroup par=自身下标 base=源字段下标>` 内含 `<rangePr autoStart="1" autoEnd="1" …/>` + `<groupItems count=桶数>`；数值 `groupBy="range" startNum/endNum/groupInterval`、groupItems 用 `<s>` 文本桶（`<0` / `>end` 边界桶只在数据真的越界时出现，桶标签 `lo-hi`，末桶上沿并入 end）；日期 `groupBy="months|quarters|years|days" startDate/endDate + groupInterval="1"`（startDate=首桶首日、endDate=数据最大日）、groupItems 用 `<d v=桶首日T00:00:00>`。整体 saveData=0 + refreshOnLoad=1——Excel 打开时按 rangePr 从源重建缓存，这是兼容路径的根基。追加字段 sharedItems 属性串照 openpyxl 基准（`count="0" containsInteger/containsNumber containsSemiMixedTypes="0" containsString="0"`）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/pivot/grouping.ts`（新增） | 分桶唯一口径（compute / xml / UI 三方共用）：`numericBinIndexOf/numericBinLabels`（floor 语义：边界值 50 归 "50-100" 桶、`v==end` 并入末桶闭区间；非整除上限末桶标签 `10000-10500`）、`dateBucketKey/dateBucketStartIso/buildDateBuckets`（年 `2026` / 季 `2026-Q1` / 月 `2026-01` / 日 `2026-01-05`，桶键字典序=时间序；桶首日到末桶之间连续不跳档，空档月保留）、`resolveGrouping(spec, grid)`（产出写出口径：buckets / appendedName / rangePrAttrs / appendedSharedItems / groupItemsXml）、`defaultNumericGroupParams`（UI 默认值：min/max + 步长吸附 1/2/5×10^k） |
+| `src/pivot/model.ts` | `PivotGroupSpec`（field/kind/start/end/interval/by）+ `PivotSpec.grouping?`；`validatePivotSpec` 补分组校验（字段在行/列轴、不重复、不与筛选区重叠、参数自洽） |
+| `src/pivot/compute.ts` | 分组轴格：桶格 kind="n" + num=桶序（compareAxis 按桶序排——**有序标签不走标签升序**，R13）、label=桶标签、key=`g\u0000桶键`；空白照旧独立项；数值列非数值文本自成 s 项排桶后；日期列非 ISO 值抛带行列号的错；**空桶合成 combo**（数据没有的桶也出空行/空列，值走 finishAcc 空累加器语义：count 0 / sum 0 / avg null——Excel 日期分组同款） |
+| `src/pivot/xml.ts` | 写出器：cacheDefinition 追加分组 cacheField（形状见上）；pivotTable 侧 `axisIdx` 重映射（rowFields/colFields 指追加下标 = 源字段数+序数）、基字段 pivotField 退轴（只留 dataField）、追加轴字段 `<pivotField axis=axisRow|axisCol + items(桶数+default)>`；`estimatePivotLayout` 分组字段按桶数；`assertNoGroupingRecords`（分组 + saveData=1 明确拒绝） |
+| `src/pivot/pivotStore.ts` | **类型化源网格通道**（R13 的 8c 前置）：`readPivotSourceGridTyped` → `{ grid, dateCols }`——日期列判定 = 数值格带日期格式（剔 `[…]`/引号/`\x` 后含 ymd）≥80% **或** 非空格是 ISO 日期文本 ≥80%（Univer 的 `getValues` 对日期格返回格式化字符串，两条路径都要认）；日期列数值格 `excelSerialToIsoDate`（1899-12-30 纪元）转 ISO；`applyPivotRespec` / `refreshPivot` 会话分支对带日期分组的 spec 自动切这条通道，其余零变化；**`typedSnapshotGrid`**——保存链路与摘旧接新预检的网格来自快照原始值（Univer 日期格是序列数），带日期分组的 spec 在这两处把日期列序列数换 ISO，否则分组 compute 抛「不是日期值」、部件根本写不出（e2e 15.8c2 抓到：保存产物 11KB 裸文件无任何透视部件） |
+| `src/features/pivotWizard.ts` | `PivotCfg.grouping?`（字段下标 + 参数）；`applyCfgToSpec` cfg.grouping → spec.grouping（字段名化；只保留仍在行/列轴的条目；**清空时显式置 undefined 抹掉 base.grouping**——e2e 抓到的透传 bug，回归断言钉住）；`cfgFromSpec` 反解回填 |
+| `src/modals/PivotZoneEditor.tsx` | 字段菜单加「分组」区（`allowGrouping` prop，**只有字段面板开放**；创建弹窗不带——创建时分组不在本包范围）：数值列出 起点/步长/上限 表单（默认值 defaultNumericGroupParams，React 受控输入）；日期列出 按年/按季/按月（dateFields prop 由 App 判定）；已分组显示摘要 + 清除分组 |
+| `src/modals/PivotFieldPanel.tsx` | 面板数据加 `typedGrid?`（草稿带日期分组时预览走类型化网格，与应用通道一致）+ `dateFields?`；菜单传 `allowGrouping` + `key=字段下标`（换字段重挂、表单参数重置） |
+| `src/App.tsx` | `openPivotFieldPanel` 两分支（会话 def / 导入可转换）都加读一份类型化网格（`dateFields` 从 `dateCols` 来；类型化读失败退普通网格）；import 增加 |
+| `src/App.css` | `.pivot-group-form` / `.pivot-group-summary` 两块样式 |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | `pivot.pv2` 块同增 16 键（group / groupNumeric / groupClear / groupStart / groupStep / groupEnd / groupOk / groupByYear|Quarter|Month / groupByLabel.{days,months,quarters,years} / groupSummaryNumeric / groupSummaryDate） |
+| `scripts/test-pivot-create.ts` | 新组 `testPivotGrouping`（+63 条 = **1171/0**，基线 1108/0）：分桶纯函数边界（首项/尾项/越界/非整除上限）、compute 桶序与空组（空桶计 0）、日期跨月/空档月/季/年桶、写回逐属性断言（fieldGroup par/base、rangePr 全属性、groupItems `<s>`/`<d>` 逐桶、pivotFields count、基字段退轴、rowFields/colFields 重映射、items=桶数+default、location 按桶数、整包自检）、列轴分组、保存链路全链两例（数值 def 直写 + **快照序列数 + 日期分组**——干净工作簿直走 attachCreatedPivots、快照带宿主静态区过表头指纹，预挂会让断言假绿）→ 输出解析器读回、判定表联动文案（数值分组/日期分组 zh/en）、saveData=1 拒绝 |
+| `scripts/test-chart-wizards.ts` | `testPivotApplyCfgToSpec` 补 5 条（=**187/0**）：cfg↔spec 分组往返、退轴丢分组、日期档位、**清除后 spec.grouping 抹掉** |
+| `scripts/e2e.py` | 新段 **15.8c1**（数值分组，33 条）+ **15.8c2**（日期分组，23 条），插在 15.7d1b 之后、15.7d 大文件提示之前 |
+
+### 语义要点（与蓝本已裁决策对齐）
+
+- **compute 有序标签**（R13）：桶序即显示序，不走标签升序（"2000-3000" 排在 "10000-11000" 前面）；实现 = 桶格 kind:"n" + num=桶序，复用 compareAxis 既有数值分支，排序零新代码。
+- **空桶保留**（蓝本「空组」）：compute 在数据循环后给分组层合成缺失桶的 combo（行/列都补），值取空累加器语义；写回 groupItems 与静态区桶集合同源（同一 resolveGrouping），永不对不上。
+- **归箱规则**（蓝本「越界与空白对拍后定」——无 Excel 真机，按可复核口径先定）：数值 floor 归桶（边界值 50 归 "50-100"）、`v==end` 并入末桶；`<start` / `>end` 边界桶只在数据真越界时出现；空白格维持「空白」独立项排最后；数值列里的文本自成一项。Excel 刷新时按 rangePr 重建，静态区标签以我们口径为准（刷新后被 Excel 重写属预期行为）。
+- **类型化源网格**（R13「不能从显示文本反解日期」）：日期列判定不猜显示文本格式——只认「数字格式含 ymd 的数值格」与「ISO 日期文本」；非 ISO 格式（如 `yyyy/m/d`）的列不给日期分组入口（不支持清单口径，帮助文案归 PV2-9 收口）。序列数 → ISO 用 1900 系统纪元换算，不经过显示文本。
+- **判定表联动**（任务第 4 条）：带分组的导入表维持只读——判定表第 1 条 `groupedField` 原样生效（F5-group-numeric / F5-group-date 的 只读断言零改动即绿），原因文案区分 数值分组/日期分组（zh/en 断言补进 Node 组）；本包的分组只发生在「会话创建的表」与「无分组导入表改档时顺带加分组」（同一 attach 写出路径）。
+- **清除分组的透传 bug**（e2e 15.8c1 抓到）：`applyCfgToSpec` 原实现 `...(grouping.length ? { grouping } : {})` 不覆盖 base——清空分组后 `...base` 把旧 grouping 带回 spec，清除永远不生效且重开面板又显示「已分组」。修法 = `grouping: grouping.length ? grouping : undefined` 显式覆盖，Node 回归断言钉住。
+- **保存链路的日期列换 ISO**（e2e 抓的第二个 bug）：面板/刷新走浏览器类型化读源，但保存时网格从**快照**抽（`pivotGridFromSnapshot`）——日期格是序列数；带日期分组的 def 在 attach 前按分组列把序列数转 ISO（`typedSnapshotGrid`），面板预览与保存写出的分桶才一致。
+- **撤销口径**：分组改档走 `applyPivotRespec` 同一条通道 = 一次应用一步撤销（e2e 实证：撤销回叶行、重做回桶）；定义随 def 保存时按表头指纹校验，撤销后保存丢弃定义（既有口径不变）。
+- **保存后再编辑要在保存前做完**：保存成功后会话 def 清空（既有口径，表已进文件）——e2e 里清除/重应用分组都排在保存之前（测试顺序约束，给后来者）。
+
+### 测试
+
+- **Node**：`test-pivot-create` **1171/0**（基线 1108 + 63）；`test-chart-wizards` **187/0**（基线 182 + 5）；旁证全套零回归：`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-regress-assistant` 269/0、`test-i18n` 22/0（pv2 新键 zh/en 对称）、`test-ai-prompt-guard` 8/0（**基线未刷**，未碰 tasks/toolRunner/help 的中文行）、`test-confirm-undo` 61/0。
+- **e2e**：15.8c1 数值分组（33 条）——建表（行=销售额·计数）→ 面板菜单「数值分组…」注入 0/50/200 → 草稿预览按桶 → 应用 → 静态区逐桶对拍（0-50·1 / 50-100·5 / 100-150·3 / 150-200·2 / 总计 11；50/100/150 归 higher 桶）→ 撤销回 11 叶行 → 重做 → **清除分组**（菜单摘要 → 清除 → 应用回叶行）→ 重新应用 → 保存抓下载 → 解包逐属性（cacheFields count=5、fieldGroup par=4 base=3、rangePr `groupBy="range" startNum="0" endNum="200" groupInterval="50"`、groupItems `<s>` 逐桶、pivotFields count=5、基字段退轴、rowFields x=4、items=5、location A1:B6、checkPivotPackage []）。15.8c2 日期分组（23 条）——日期列（序列数 + yyyy-mm-dd 格式）建表 → 菜单三档（按年/按季/按月）→ 按月 → 应用 → 静态区月桶（2026-01..04 = 300/300/900/600、总计 2100）→ 撤销/重做 → 保存 → 解包（fieldGroup par=2 base=0、rangePr `groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-04-18T00:00:00" groupInterval="1"`、groupItems `<d>` 逐桶首日、rowFields x=2、location A1:B6、整包过）。
+- **e2e 全量：585 ok / 11 FAIL**（本分支基线 533 + 新段 15.8c1 33 条 + 15.8c2 23 条全绿；11 条 FAIL 与既有尾段抖动清单**逐条一致**：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格；比较口径=失败清单逐条比较，蓝本 §1.3）。
+- 夹具先行：`make-pivot-fixtures.ts` + `make-pivot-a-check.ts`（+ `make-test-xlsx.ts` / `make-big-xlsx.ts`）；e2e 用独立端口（本包 5268，5198 被并行 worktree 占用）+ `/usr/bin/python3`（websocket-client 只在系统 python）+ 首跑预热（vite 冷启动断 CDP，第二跑为准）。
+
+### 蓝本裁剪与偏差（实施 vs §7.8 详设）
+
+1. **8a 闸门按任务书执行**（手写最小分组 XML 注入夹具 + checkPivotPackage + openpyxl 对拍），未做 WPS/Excel 真机开验——任务边界「三端对拍留收口」，Excel 目验归统一安排（§11-4）。闸门判据「能对上 openpyxl 的写法」已满足。
+2. **日期分组单档位**：UI 年/季/月三键（写出器另支持 days 供后续），不做「年+月」多层与层级 cacheField 链——Excel 多层形状（多个追加字段 + par 链）留后续；单档形状已过 openpyxl 逐元素对拍。
+3. **追加 cacheField 形状 vs F5 夹具形状**：F5-group-numeric/date（PV2-2 只读夹具）把 fieldGroup 放在源字段自己的 cacheField 里（最小形状，够判定表用）；本包写回按 Excel/openpyxl 真实惯例追加字段。两形状并存不冲突——判定表第 1 条对两种都报 groupedField（parseCacheDefinitionDetail 认 fieldGroup/rangePr/groupItems 任一在哪个 cacheField 上）。
+4. **分组 + saveData=1 拒绝写出**（records 要为追加字段写占位条目，形状未产出）；缺省 saveData=0 + refreshOnLoad=1 是唯一产出路径，也是兼容性最好的路径。
+5. **日期列判定依赖 ISO 显示文本或日期数字格式**：Univer `getValues` 对日期格返回格式化字符串（e2e 实证），非 ISO 显示格式的列不给日期分组入口——覆盖不了 `yyyy/m/d` 等格式的日期列，帮助文案与不支持清单归 PV2-9。
+6. **e2e 段位 15.8c1/c2**（任务书指定 c1 起编；15.8b* 被 PV2-5 占用）。
+7. **8a 的 Excel/WPS 刷新实开**（蓝本 §7.8 门禁第 1 条「WPS macOS 打开不弹修复」）未跑——同第 1 条，归收口/目验。
+
+### 给 PV2-9 的三端对拍点（分组对拍是本包验收重点）
+
+1. **打开不弹修复**：app 保存的分组文件（WPS macOS + Excel 各一次）应无修复提示；`refreshOnLoad=1` 刷新后桶标签与聚合值逐格一致。数值对拍注意 floor 归桶（边界值归 higher 桶）与边界桶的显隐（数据不越界就没有 `<0` / `>end` 项）；日期对拍注意桶首日 `<d>` 与 Excel 的月/季标签格式化（Excel 显示「1月」「Q1」等，值域一致即可）。
+2. **对拍锚点可复跑**：`scripts/probe-pv28-group-xml.ts` + `scripts/probe-pv28-openpyxl.py`（openpyxl 基准逐元素比对 + 往返无损），产物 `temp/pv28a/*.xlsx`；e2e 15.8c1/c2 的解包断言即结构清单。
+3. **结构清单**（改档/对拍时的 check list）：cacheFields count = 源字段数 + 分组字段数；追加 cacheField 名 = 原名+"2"、fieldGroup par=自身下标、base=源字段下标；groupItems count = 桶数（数值 `<s>` / 日期 `<d>`）；pivotFields count 同 cacheFields；追加 pivotField 带 axis + items(桶数+`t="default"` 收尾)；基字段 pivotField 退轴（dataField 保留）；rowFields/colFields 指追加下标；location ref = 1 + 桶数 + (总计 1) 行。
+4. **别被 F5 夹具的形状带偏**：只读判定认「fieldGroup/rangePr/groupItems 在任一 cacheField 上」；真实写回是追加字段形状（Excel 惯例）。导入带分组的表维持只读（判定表第 1 条，文案区分数值/日期分组）。
+5. **已知边界**（帮助文案素材）：非 ISO 显示格式的日期列不支持日期分组入口；分组 + saveData=1 不产出；分组表导入后只读（刷新走 Excel/WPS）。
+
+---
+
+*PV2-8 完成于 2026-12-17；PV2-7（计算字段）与本包并行域不相交（spec/写出器/面板互不冲突，i18n pivot.pv2 块注意后合者 rebase）；PV2-9 收口按 §7.9。*
 
 *PV2-3 完成于 2026-12-17；PV2-4（导入表改档写回，摘旧接新）在 PV2-2、PV2-3 汇合后开工。*
