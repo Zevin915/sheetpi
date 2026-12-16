@@ -1265,6 +1265,11 @@ export interface ImportedOriginInfo {
   /** 原部件 location ref 的跨度（行/列）：清旧区的下限（应用内刷新写过的更大尺寸自动取大） */
   spanRows?: number;
   spanCols?: number;
+  /** 原表（改档前）的等价 spec（Y1，验收 2026-12-17：convertImportedPivot 产物，host 已跟改名）。
+   *  合成基座 def 的「旧」属性（页字段有无 / 锚点）从这里取——不能拿新 spec 冒充旧表：
+   *  首次改档就加页字段时，旧 spec 无 filters 才能触发锚点迁移，拿 nextSpec 会误判「旧表已带页字段」，
+   *  不迁移却按带页字段清顶两行 → 清区从第 -2 行起，报 Range is out of bounds。 */
+  baseSpec?: PivotSpec;
 }
 
 export interface ApplyPivotRespecOptions {
@@ -1314,12 +1319,14 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
   if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
   const unitId = options.unitId ?? String(wb.getId?.() ?? "");
   // PV2-4：导入表第一次改档——def 还不存在，按 importedOrigin 合成基座 def（清旧区跨度=location 与上次刷新取大）
+  // Y1：spec 用原表的等价 spec（baseSpec），不拿 nextSpec 冒充旧表——锚点迁移的「旧表带不带页字段」
+  // 与「旧锚点」都必须读被改档那张表的真值，否则首次改档加页字段会按假旧值清出负行号区间。
   const importedOrigin = options.importedOrigin;
   let def: PivotSessionDef | undefined = getPivotDefs(unitId).find((d) => d.spec?.name === name);
   if (!def && importedOrigin) {
     const last = importedOrigin.partPath ? lastImportedRefreshSize(unitId, importedOrigin.partPath) : undefined;
     def = {
-      spec: options.nextSpec,
+      spec: importedOrigin.baseSpec ? cloneSpec(importedOrigin.baseSpec) : options.nextSpec,
       header: [],
       headerRows: 1,
       rows: Math.max(importedOrigin.spanRows ?? 0, last?.rows ?? 0),

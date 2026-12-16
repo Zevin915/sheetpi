@@ -1923,6 +1923,8 @@ export default function App() {
         unitId,
         importedOrigin: {
           partPath: String(parsed.partPath ?? ""),
+          // Y1：原表（改档前）的等价 spec 一并登记——applyPivotRespec 合成基座 def 的「旧」属性取自它
+          baseSpec: spec,
           ...(parsed.styleInfo ? { styleTag: parsed.styleInfo } : {}),
           ...(parsed.dataCaption ? { dataCaption: parsed.dataCaption } : {}),
           ...(hostSheet?.getSheetId ? { hostSheetId: String(hostSheet.getSheetId()) } : {}),
