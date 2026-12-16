@@ -23,6 +23,23 @@ assert(classifyVoiceConfirm("再想想，不好说") === "cancel", "取消：再
 assert(classifyVoiceConfirm("今天中午吃什么") === "unclear", "无法判断：无关句子 → unclear");
 assert(classifyVoiceConfirm("") === "unclear", "无法判断：空 → unclear");
 
+// ---- 5.1b：英文确认词（Y5，2026-12-16 补）：英文界面用嘴确认 / 外部代理发「OK」过卡 ----
+assert(classifyVoiceConfirm("OK") === "confirm", "英文确认：OK → confirm");
+assert(classifyVoiceConfirm("okay!") === "confirm", "英文确认：okay! → confirm");
+assert(classifyVoiceConfirm("yes") === "confirm", "英文确认：yes → confirm");
+assert(classifyVoiceConfirm("Yes, please") === "confirm", "英文确认：Yes, please（归一化后整句）→ confirm");
+assert(classifyVoiceConfirm("confirm") === "confirm", "英文确认：confirm → confirm");
+assert(classifyVoiceConfirm("approve") === "confirm", "英文确认：approve → confirm");
+assert(classifyVoiceConfirm("go ahead") === "confirm", "英文确认：go ahead → confirm");
+assert(classifyVoiceConfirm("y") === "confirm", "英文确认：单字母 y → confirm");
+assert(classifyVoiceConfirm("no") === "cancel", "英文取消：no → cancel");
+assert(classifyVoiceConfirm("nope") === "cancel", "英文取消：nope → cancel");
+assert(classifyVoiceConfirm("cancel it") === "cancel", "英文取消：cancel it（子串兜住）→ cancel");
+assert(classifyVoiceConfirm("stop") === "cancel", "英文取消：stop → cancel");
+assert(classifyVoiceConfirm("not sure") === "cancel", "英文取消：not sure → cancel");
+assert(classifyVoiceConfirm("maybe") === "unclear", "英文无法判断：maybe → unclear");
+assert(classifyVoiceConfirm("please write it") === "unclear", "英文无法判断：普通请求句 → unclear（确认词要整句）");
+
 // ---- 语音选择判定（matchVoiceOption，2026-11-30 用户实测“一直等待我选择”）----
 // 真人不会一字不差念整句选项：序号前后带口语（选 / 我要 / 就 / 吧），或者说选项里的关键片段。
 // 之前只认“2”“第二个”“第2个”这种裸序号，其他说法被静默吞掉（busy 期间 send 直接 return），界面一直停在“等待确认”。

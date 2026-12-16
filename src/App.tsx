@@ -10,6 +10,7 @@ import {
   sheetToCsv, exportCsvFile, autoSumTargets, sessionSnapshotTooLarge,
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
+import { installAssistantApi, type AgentApiBus } from "./assistantApi";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
 import { setPromptHost, type AppPromptRequest } from "./appPrompt";
@@ -323,6 +324,28 @@ export default function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [showAgent, setShowAgent] = useState(false);
   const [showMeta, setShowMeta] = useState(false);
+
+  /* 助手本地 API（桌面端）：127.0.0.1 的回环 HTTP 服务在 Rust 侧（src-tauri/src/assistant_api.rs），
+   * 请求经事件转到这里，由桥驱动面板发消息/读快照。apiBus 由 AgentSidebar 挂载期间填（见其 props）。
+   * 浏览器 dev 页没有这个服务，installAssistantApi 内部 no-op。 */
+  const agentApiBusRef = useRef<AgentApiBus>({ send: null, answerAsk: null, snapshot: null });
+  useEffect(() => {
+    return installAssistantApi({
+      getBus: () => agentApiBusRef.current,
+      ensureAgentPanel: () => { setShowVoice(false); setShowAgent(true); },
+      getActiveDoc: () => {
+        try {
+          const wb = (getAPI() as any).getActiveWorkbook?.();
+          const id = String(wb?.getId?.() ?? "");
+          if (!id) return null;
+          const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+          return { id, name: String(doc?.name ?? wb?.getName?.() ?? "") };
+        } catch { return null; }
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const agentUndoRef = useRef<(() => void) | null>(null);
   const [agentKey, setAgentKey] = useState("");
   const [aiPrefs, setAiPrefs] = useState<AiPrefs>(() => loadAiPrefs());
@@ -4772,6 +4795,7 @@ export default function App() {
           allowWholeSheet={aiPrefs.allowWholeSheet}
           webSearch={aiPrefs.webSearch}
           onWebSearchChange={(on) => updateAiPrefs({ webSearch: on })}
+          apiBus={agentApiBusRef.current}
           runTool={runAgentTool}
           runTask={runTask}
           locateTool={(name: string, args: any) => {

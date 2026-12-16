@@ -38,6 +38,11 @@ regex = "1.13.2"
 # 本地 OpenAI 兼容服务的 HTTP 客户端（sheetpi_local_chat）：本地服务拒 CORS，由原生层代发
 ureq = "3"
 
+# 助手本地 API（assistant_api.rs）：只听 127.0.0.1 的极简 HTTP 服务，把内置助手的对话管线露给外部代理。
+# tiny_http 是同步单依赖的微型服务端（不带异步运行时）；getrandom 生成 token（锁里已有 0.2，不新增版本）
+tiny_http = "0.12"
+getrandom = "0.2"
+
 # 只在 Windows 构建时参与编译，macOS 构建不受影响。
 # 用途见 src/lib.rs 的 sheetpi_open_external：open_url 内部走 ShellExecuteW，
 # 替代 `cmd /C start`，消除 cmd 元字符截断/注入面，也不再闪控制台窗口。

@@ -38,6 +38,7 @@ export const zhCN = {
     },
     notConnectedSettings: "未连接：请到 设置 → 智能 填 API Key",
     notConnectedShort: "未连接：设置 → 智能 填 API Key",
+    roundFailed: "这轮没跑完：{msg}",
     suggest: {
       chart: "图表 {name}",
       currentRange: "当前选区 {sheet}!{range}",
@@ -51,6 +52,10 @@ export const zhCN = {
     untitledConversation: "未命名对话",
   },
   aiSettings: {
+    assistantApi: "助手 API",
+    assistantApiLine: "127.0.0.1:{port} · token 见配置文件（{config}）",
+    assistantApiDown: "不可用：端口被占或服务没起来（详见日志），面板不受影响",
+    assistantApiPurpose: "让外部程序（命令行脚本、代理）通过本机回环接口驱动助手：发消息、读回复与回执。token 不显示在这里，去配置文件里看。",
     autoCompact: "自动压缩历史（保留最近 {n} 条 + 摘要）",
     autoCompactLabel: "自动压缩历史（保留最近 {n} 条 + 摘要）",
     autoCompactNote: "达到上下文占比时压缩，压缩后重新注入系统提示词与当前时间。",

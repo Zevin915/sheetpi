@@ -43,6 +43,7 @@ export const enUS: MessageTree = {
     },
     notConnectedSettings: "Not connected — go to Settings → Assistant and add an API key",
     notConnectedShort: "Not connected — add an API key in Settings → Assistant",
+    roundFailed: "This round didn't finish: {msg}",
     suggest: {
       chart: "Chart {name}",
       currentRange: "Current selection {sheet}!{range}",
@@ -56,6 +57,10 @@ export const enUS: MessageTree = {
     untitledConversation: "Untitled chat",
   },
   aiSettings: {
+    assistantApi: "Assistant API",
+    assistantApiLine: "127.0.0.1:{port} · token in the config file ({config})",
+    assistantApiDown: "Unavailable: the port is busy or the service did not start (see logs). The panel is unaffected.",
+    assistantApiPurpose: "Let external programs (CLI scripts, agents) drive the assistant over the local loopback: send messages, read replies and receipts. The token is not shown here — see the config file.",
     autoCompact: "Auto-compact history (keep the last {n} plus a summary)",
     autoCompactLabel: "Auto-compact history (keep the last {n} plus a summary)",
     autoCompactNote: "Compacts when the context reaches the threshold, then re-injects the system prompt and current time.",
