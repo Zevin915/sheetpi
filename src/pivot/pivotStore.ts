@@ -903,3 +903,103 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
 
 /** 别名：PB-5 的 pivot-refresh 任务执行器可直接调用 refreshPivot；保留此别名便于阅读 */
 export const refreshPivotTable = refreshPivot;
+
+/* =====================================================================
+ * 7. 字段面板的改档应用（透视 v2 PV2-3，蓝本 §3.1）
+ * ===================================================================== */
+
+export type ApplyRespecCode =
+  | "not-found"
+  | "host-missing"
+  | "source-missing"
+  | "busy"
+  | "error";
+
+export interface ApplyPivotRespecOptions {
+  /** 要改档的透视表名（必须是本会话登记的会话表） */
+  name: string;
+  /** 改档后的完整 spec（applyCfgToSpec 的产物；source / host 沿用原表） */
+  nextSpec: PivotSpec;
+  unitId?: string;
+  workbook?: any;
+  lang?: Lang;
+  /** 读源网格的覆写（测试用）；默认从工作簿源表读 */
+  readGrid?: (spec: PivotSpec) => PivotGrid;
+}
+
+export interface ApplyPivotRespecResult {
+  ok: boolean;
+  name: string;
+  sheet?: string;
+  rows?: number;
+  cols?: number;
+  code?: ApplyRespecCode;
+  reason?: string;
+}
+
+/** 同一张表的改档应用互斥：连点「应用」时后到的直接拒绝（busy），不排队不等待。
+ *  一次应用 = 一个撤销批次；排队会让一次点击变成两个批次，撤销语义就乱了。
+ *  UI 侧按钮在应用期间置灰 + 成功后关面板，正常操作到不了这里。 */
+const respecBusy = new Set<string>();
+
+/**
+ * 字段面板「应用」通道（会话表改档；导入表的摘旧接新写回走 PV2-4）：
+ *  - 重读源网格 → compute/render 重算（复用 computeRefreshedPivot：换 spec、沿用 host）；
+ *  - 一个撤销批次：清旧区（按原 def 的 rows/cols）→ 写新区 → 列宽；
+ *  - 更新会话 def（新 spec、新表头指纹、新尺寸）并重新登记；
+ *  - 不碰 XML / __pivotRaw：真透视表定义在保存时由 attachCreatedPivots 按新 spec 写出（蓝本 §3.1）。
+ */
+export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promise<ApplyPivotRespecResult> {
+  const lang = options.lang ?? getLang();
+  const name = options.name;
+  const { getAPI } = await import("../univer");
+  const { beginSheetpiUndoGroup } = await import("../appHelpers");
+  const wb = options.workbook ?? (getAPI() as any).getActiveWorkbook?.();
+  if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
+  const unitId = options.unitId ?? String(wb.getId?.() ?? "");
+  const def = getPivotDefs(unitId).find((d) => d.spec?.name === name);
+  if (!def) {
+    return { ok: false, name, code: "not-found", reason: tfIn(lang, "pivot.refresh.notFound", { name }) };
+  }
+  const busyKey = `${unitId}\n${name}`;
+  if (respecBusy.has(busyKey)) {
+    return { ok: false, name, code: "busy", reason: tIn(lang, "pivot.pv2.busy") };
+  }
+  respecBusy.add(busyKey);
+  const token = beginSheetpiUndoGroup();
+  try {
+    let hostSheet: any = null;
+    try {
+      hostSheet = wb.getSheetByName?.(def.spec.host.sheet) ?? null;
+      if (!hostSheet && def.hostSheetId) hostSheet = wb.getSheetBySheetId?.(def.hostSheetId) ?? null;
+    } catch { /* ignore */ }
+    if (!hostSheet) {
+      return { ok: false, name, code: "host-missing", reason: tfIn(lang, "pivot.refresh.hostSheetMissing", { sheet: def.spec.host.sheet }) };
+    }
+    let grid: PivotGrid;
+    try {
+      grid = options.readGrid ? options.readGrid(options.nextSpec) : readPivotSourceGrid(wb, options.nextSpec.source, lang);
+    } catch (e: any) {
+      return { ok: false, name, code: "source-missing", reason: e?.message ?? tfIn(lang, "pivot.refresh.sourceSheetMissing", { sheet: options.nextSpec.source.sheet }) };
+    }
+    // 重算重绘：换 spec 重算（computeRefreshedPivot 顺带产出新表头指纹与尺寸）
+    const next = computeRefreshedPivot({ ...def, spec: options.nextSpec }, grid, { lang });
+    const hostName = String(hostSheet.getSheetName?.() ?? next.spec.host.sheet);
+    next.spec.host.sheet = hostName;
+    next.def.spec.host.sheet = hostName;
+    const anchor = parseCellRef(next.spec.host.cell);
+    writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, next.render, {
+      ...(def.rows && def.cols ? { clearRows: def.rows, clearCols: def.cols } : {}),
+    });
+    next.def.hostSheetId = String(hostSheet.getSheetId?.() ?? def.hostSheetId ?? "");
+    if (unitId) registerPivotDef(unitId, next.def);
+    return { ok: true, name, sheet: hostName, rows: next.render.rows, cols: next.render.cols };
+  } catch (e: any) {
+    return { ok: false, name, code: "error", reason: e?.message ?? String(e) };
+  } finally {
+    respecBusy.delete(busyKey);
+    try {
+      token.dispose();
+    } catch { /* ignore */ }
+  }
+}

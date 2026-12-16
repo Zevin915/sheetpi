@@ -22,7 +22,18 @@ export interface PivotCfg {
   filters: number[];
   rows: number[];
   cols: number[];
-  values: { field: number; agg: PivotAgg }[];
+  /**
+   * 值字段以「条目」为单位（透视 v2 PV2-3，蓝本 §5.2 R6）：id 是条目唯一键，
+   * 同一字段可以出现多条（不同聚合），不再按 field 去重。
+   */
+  values: { id: string; field: number; agg: PivotAgg }[];
+}
+
+let pivotValueSeq = 0;
+/** 值字段条目 id（条目化后同一字段可多条值记录，key 用条目 id 而不是字段下标） */
+export function nextPivotValueId(): string {
+  pivotValueSeq += 1;
+  return `pv${pivotValueSeq}`;
 }
 
 /** 打开弹窗时从选区读到的源：工作表名 + A1 区域（含表头行）+ 源网格 */
@@ -53,7 +64,6 @@ export interface PivotWizardCtx {
   pivotSource: PivotSourceState | null;
   setDirty: Dispatch<SetStateAction<boolean>>;
   setPivotCfg: Dispatch<SetStateAction<PivotCfg>>;
-  setPivotFieldMenu: Dispatch<SetStateAction<{ anchor: HTMLElement; index: number } | null>>;
   setPivotFieldTypes: Dispatch<SetStateAction<boolean[]>>;
   setPivotFieldsState: Dispatch<SetStateAction<string[] | null>>;
   setPivotSource: Dispatch<SetStateAction<PivotSourceState | null>>;
@@ -98,7 +108,11 @@ export function pivotFieldNumFlags(grid: PivotGrid): boolean[] {
   });
 }
 
-/** 由弹窗配置组装 PivotSpec（纯函数；caption 用 defaultValueCaption，布局固定紧凑） */
+/**
+ * 由弹窗配置组装 PivotSpec（纯函数；caption 用 defaultValueCaption，布局固定紧凑）
+ * 说明：创建弹窗的预览 / 确认用它；字段面板的改档不走它（会把小计/总计写死为开、
+ * 按界面语言重生成值标题），面板用 applyCfgToSpec 只换四区、其余沿用原 spec。
+ */
 export function buildPivotSpec(
   cfg: PivotCfg,
   fields: string[],
@@ -124,10 +138,57 @@ export function buildPivotSpec(
   };
 }
 
+/**
+ * 字段面板的改档组装（透视 v2 PV2-3，蓝本 §5.2 R9）：只换四区，
+ * source / name / host / layout / rowSubtotals / rowGrandTotals / colGrandTotals 沿用 base；
+ * 值字段条目化——同一字段可多条值记录；没改聚合的条目沿用 base 的标题
+ * （导入表在 Excel 里改过名的标题不被界面语言冲掉），改了聚合的才按界面语言重生成。
+ */
+export function applyCfgToSpec(
+  base: PivotSpec,
+  cfg: PivotCfg,
+  fields: string[],
+  lang: Lang = getLang(),
+): PivotSpec {
+  const at = (i: number): string => fields[i] ?? `#${i}`;
+  const baseValues = Array.isArray(base.values) ? base.values : [];
+  const values = cfg.values.map((v) => {
+    const name = at(v.field);
+    const kept = baseValues.find((b) => b.field === name && b.agg === v.agg);
+    return { field: name, agg: v.agg, caption: kept?.caption ?? defaultValueCaption(name, v.agg, lang) };
+  });
+  return {
+    ...base,
+    filters: cfg.filters.map(at),
+    rows: cfg.rows.map(at),
+    cols: cfg.cols.map(at),
+    values,
+  };
+}
+
+/**
+ * spec → cfg 反解（字段面板打开时回填当前四区；蓝本 §5.2）：
+ * 以源表头字段名为准建「字段名 → 下标」映射；spec 里引用的字段在源表头找不到时抛错
+ * （调用方据此判「不可改档」并提示，与蓝本 §2.1 第 12 条同口径）。
+ */
+export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
+  const idx = new Map<string, number>(fields.map((n, i) => [n, i]));
+  const at = (name: string): number => {
+    const i = idx.get(name);
+    if (i === undefined || i < 0) throw new Error(tf("pivot.pv2.fieldGone", { field: name }));
+    return i;
+  };
+  return {
+    filters: (Array.isArray(spec.filters) ? spec.filters : []).map(at),
+    rows: (Array.isArray(spec.rows) ? spec.rows : []).map(at),
+    cols: (Array.isArray(spec.cols) ? spec.cols : []).map(at),
+    values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({ id: nextPivotValueId(), field: at(v.field), agg: v.agg })),
+  };
+}
+
 /** 打开透视弹窗（工具栏「数据透视表」按钮）。稀疏模式不创建，转「汇总表」并提示。 */
 export async function onOpenPivotWith(ctx: PivotWizardCtx) {
-  const { activeDocIsSparse, ensureSummarySelection, onOpenSummary, setPivotCfg, setPivotFieldMenu, setPivotFieldTypes, setPivotFieldsState, setPivotSource, setShowPivot, showToast } = ctx;
-  setPivotFieldMenu(null);
+  const { activeDocIsSparse, ensureSummarySelection, onOpenSummary, setPivotCfg, setPivotFieldTypes, setPivotFieldsState, setPivotSource, setShowPivot, showToast } = ctx;
   if (activeDocIsSparse()) {
     // 规划 v1 边界：大文件（稀疏）模式不支持创建透视表，转「汇总表」
     showToast(t("pivot.sparseFallback"));
