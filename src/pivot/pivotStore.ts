@@ -1262,11 +1262,13 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
     } catch { /* ignore */ }
   }
 
-  // importedNames 里没有解析结果的（没传 raw / raw 解析不到该表）→ 维持既有口径
+  // importedNames 里没有解析结果的（没传 raw / raw 解析不到该表）→ 维持既有口径。
+  // Y6（验收 2026-12-17）：已过户成会话 def 的表（sessionNames）在会话分支里已刷新成功，
+  // 不能再按「导入表不支持」多报一条；否则 res.ok 误为 false，AI 的回执也带上 unsupported。
   const handledNames = new Set(importedTargets.map((p) => p.name));
   if (!options.name) {
     for (const n of importedNames) {
-      if (handledNames.has(n)) continue;
+      if (handledNames.has(n) || sessionNames.has(n)) continue;
       unsupported.push({
         name: n,
         code: "unsupported-imported",
