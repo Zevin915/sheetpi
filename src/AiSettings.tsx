@@ -15,6 +15,36 @@ interface Props {
   onForgetKey: () => void;
 }
 
+/** 助手本地 API 状态行：端口/token 在 `assistant-api.json`（应用配置目录），界面只显示去哪看 */
+function AssistantApiLine() {
+  const { t, tf } = useT();
+  const [info, setInfo] = useState<{ state: string; port: number | null; configPath: string | null } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      import("@tauri-apps/api/core")
+        .then(({ invoke }) => invoke<any>("sheetpi_assistant_api_info"))
+        .then((v) => { if (alive) setInfo(v); })
+        .catch(() => { /* 服务降级时命令仍在，拿不到就先空着 */ });
+    };
+    load();
+    const timer = window.setInterval(load, 4000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+  const running = info?.state === "running" && !!info?.port;
+  return (
+    <div className="pref-row">
+      <span className="pref-label">{t("aiSettings.assistantApi")}</span>
+      <span className="pref-note">
+        {running && info?.port
+          ? tf("aiSettings.assistantApiLine", { port: String(info.port), config: info.configPath || "assistant-api.json" })
+          : t("aiSettings.assistantApiDown")}
+        {running && <span className="pref-note" style={{ display: "block", marginTop: 2 }}>{t("aiSettings.assistantApiPurpose")}</span>}
+      </span>
+    </div>
+  );
+}
+
 /** 设置 · 智能页签：连接、模型、交互、上下文、系统提示词、隐私 */
 export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForgetKey }: Props) {
   const { t, tf, lang } = useT();
@@ -62,6 +92,8 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           </label>
           <span className="pref-note">{t("aiSettings.rememberNote2")}{isTauri && t("aiSettings.desktopKeyNote")}</span>
         </div>
+        {/* 助手本地 API（仅桌面端有这个服务）：端口与 token 在配置文件里，界面只指引不展示 */}
+        {isTauri && <AssistantApiLine />}
       </div>
 
       <div className="settings-group">

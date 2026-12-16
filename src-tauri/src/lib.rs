@@ -1,3 +1,4 @@
+mod assistant_api;
 mod native;
 mod sparse;
 #[cfg(feature = "test-hooks")]
@@ -263,6 +264,7 @@ pub fn run() {
         .manage(sparse::SparseCache::default())
         .manage(CloseGuard::default())
         .manage(OpenQueue::default())
+        .manage(assistant_api::AssistantApiState::default())
         .invoke_handler(tauri::generate_handler![
             native::native_xlsx_info,
             native::native_xlsx_query,
@@ -277,7 +279,10 @@ pub fn run() {
             sheetpi_take_open_paths,
             sheetpi_open_external,
             sheetpi_local_chat,
-            sheetpi_test_event
+            sheetpi_test_event,
+            assistant_api::sheetpi_assistant_api_status,
+            assistant_api::sheetpi_assistant_api_respond,
+            assistant_api::sheetpi_assistant_api_info
         ])
         .setup(|app| {
             // 冷启动时参数里带着文件（Windows / Linux 的文件关联；macOS 走的是下面的 RunEvent::Opened）
@@ -286,6 +291,8 @@ pub fn run() {
             enqueue_open_paths(app.handle(), paths);
             // 上次异常退出留下的稀疏解压目录：后台清理，不拖慢启动
             std::thread::spawn(sparse::cleanup_stale);
+            // 助手本地 API（127.0.0.1 回环）：随 app 起服务，起不来只降级不崩（见 assistant_api.rs）
+            assistant_api::start(app.handle().clone());
             fit_main_window(app);
             // 测试包：把测试脚本注入主窗口（没设环境变量时什么都不做）
             #[cfg(feature = "test-hooks")]

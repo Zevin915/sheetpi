@@ -106,6 +106,7 @@ The key is yours, encrypted and stored on your machine. Everything else works wi
 | Big files | The desktop build opens a million rows in about 3.5 seconds in a native window, without freezing the UI |
 | Themes | Six themes (light, dark, spring, summer, autumn, winter) — title bar, toolbar and formula bar all recolour |
 | Languages | 简体中文 / English, switched in Settings and applied instantly: interface, engine menus, AI prompts and replies, and speech all follow |
+| Assistant API | While the app runs, a loopback HTTP service on `127.0.0.1` lets external programs (scripts, agents) send messages to the built-in assistant and read replies and receipts with the token from the config file; write operations still go through the usual confirmation cards (see `docs/assistant-api.md`) |
 | Local-first | No account, no upload, no ads, no subscription. When you use AI, only the selected range is read by default |
 | Small conveniences | Session restore, unsaved-work warning, external-change conflict warning, selection sum, auto column width, text-to-number, ⌘D fill down, one-click sheet index… |
 

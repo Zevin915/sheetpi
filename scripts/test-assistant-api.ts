@@ -1,0 +1,231 @@
+// 助手本地 API 的 TS 侧单测：
+//   ① assistantApiStore 纯逻辑：消息流水发号/续号/换会话重开、条目映射与回执、确认卡 id、按 docId 找会话；
+//   ② 接线约束（源码断言，与 test-regress-assistant / test-confirm-undo 同一做法）：
+//      面板暴露 apiBus、App 安装桥、设置页显示指引行、Rust 侧只听回环 + Bearer 鉴权。
+// 运行：pnpm exec tsx scripts/test-assistant-api.ts
+import { readFileSync } from "node:fs";
+import { setLangPref } from "../src/i18n";
+import {
+  buildEntries,
+  confirmIdFor,
+  emptyTrack,
+  fnv1a,
+  mergeTranscript,
+  pendingConfirmView,
+  pickConversationForDoc,
+  type ApiSnapshotInput,
+} from "../src/assistantApiStore";
+
+setLangPref("zh-CN");
+
+let ok = 0, fail = 0;
+function assert(cond: any, msg: string) {
+  if (cond) { ok++; console.log("ok:", msg); }
+  else { fail++; console.error("FAIL:", msg); }
+}
+const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+
+function snap(overrides: Partial<ApiSnapshotInput> = {}): ApiSnapshotInput {
+  return {
+    conversationId: "conv-1",
+    busy: false,
+    messages: [],
+    pendingConfirm: null,
+    pendingAsk: null,
+    ...overrides,
+  };
+}
+
+/* ---------- mergeTranscript：发号、续号、换会话重开 ---------- */
+
+function testTrackSequencing() {
+  let track = emptyTrack();
+  let r = mergeTranscript(track, snap({ messages: [{ id: 1, kind: "user", text: "a" }, { id: 2, kind: "assistant", text: "b" }] }));
+  track = r.track;
+  assert(!r.reset, "首账不算换会话（reset=false）");
+  assert(track.seqByItem[1].seq === 1 && track.seqByItem[2].seq === 2, "新条目按出现顺序领号");
+
+  // 条目更新（流式正文变长）不换号；新条目接着排
+  r = mergeTranscript(track, snap({ messages: [{ id: 1, kind: "user", text: "a" }, { id: 2, kind: "assistant", text: "b（说完了）" }, { id: 3, kind: "tool", name: "task", args: {} }] }));
+  track = r.track;
+  assert(track.seqByItem[2].seq === 2, "已有条目保持原号");
+  assert(track.seqByItem[3].seq === 3, "新条目接着号尾");
+
+  // 面板消息列表截断（slice(-80)）会丢老条目：账本不回收号，游标永不回退
+  const pruned = mergeTranscript(track, snap({ messages: [{ id: 80, kind: "user", text: "new" }] }));
+  assert(pruned.track.seqByItem[80].seq === 4, "被裁掉的老条目不回收号，新条目继续用 4");
+  // 被裁掉的老条目也不会再产出条目（应答按面板当前列表走，账本里留号只是为了不重发号）
+  const prunedEntries = buildEntries(pruned.track, snap({ messages: [{ id: 80, kind: "user", text: "new" }] }));
+  assert(prunedEntries.length === 1 && prunedEntries[0].seq === 4, "应答只包含面板当前列表里的条目");
+
+  // 换会话：重开一本账，reset=true（账本原本空着、第一次挂上去不算）
+  const switched = mergeTranscript(track, snap({ conversationId: "conv-2", messages: [{ id: 1, kind: "user", text: "另一本" }] }));
+  assert(switched.reset === true, "会话换了要 reset=true");
+  assert(switched.track.seqByItem[1].seq === 1 && switched.track.nextSeq === 2, "新账本从 1 重新发号");
+  assert(switched.track.conversationId === "conv-2", "账本挂到新会话");
+  // 空会话 id（面板还没挂好）不触发重开，账本保持原样
+  const blank = mergeTranscript(track, snap({ conversationId: "", messages: [] }));
+  assert(blank.reset === false && blank.track.conversationId === "conv-1", "空 conversationId 不动账本");
+  // 账本空着时第一次并账：挂上去，不算换
+  const fresh = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "x" }] }));
+  assert(fresh.reset === false && fresh.track.conversationId === "conv-1", "空账本第一次并账不是换会话");
+}
+
+/* ---------- buildEntries：角色/回执映射、messageId 附加 ---------- */
+
+function testEntryMapping() {
+  let track = emptyTrack();
+  track = mergeTranscript(track, snap({
+    messages: [
+      { id: 1, kind: "user", text: "在 A1 写入 123" },
+      { id: 2, kind: "assistant", text: "" },
+      { id: 3, kind: "tool", name: "task", args: { task: "write-range", params: { range: "A1", values: [[123]] } }, result: JSON.stringify({ ok: true, range: "A1:A1" }), undoable: true },
+      { id: 4, kind: "assistant", text: "写好了。" },
+    ],
+  })).track;
+  const entries = buildEntries(track, snap({
+    messages: [
+      { id: 1, kind: "user", text: "在 A1 写入 123" },
+      { id: 2, kind: "assistant", text: "" },
+      { id: 3, kind: "tool", name: "task", args: { task: "write-range" }, result: JSON.stringify({ ok: true, range: "A1:A1" }), undoable: true },
+      { id: 4, kind: "assistant", text: "写好了。" },
+    ],
+  }));
+  assert(entries.length === 4, "四条面板消息 → 四条 API 条目");
+  assert(entries[0].role === "user" && entries[0].text === "在 A1 写入 123", "user 条目带原文");
+  assert(entries[2].role === "tool" && entries[2].text === "", "tool 条目正文为空，内容在 receipt");
+  assert(entries[2].receipt?.name === "task" && entries[2].receipt?.result?.ok === true, "回执 JSON 解析成对象原样带上");
+  assert(entries[2].receipt?.undoable === true, "可撤销标记带上");
+  assert(entries[3].role === "assistant" && entries[3].text === "写好了。", "assistant 条目带正文");
+  assert(entries.every((e, i) => e.seq === i + 1), "seq 严格递增");
+
+  // result 不是合法 JSON：保留原串（信息不能丢）
+  let t2 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, result: "乱字符串" }] })).track;
+  const e2 = buildEntries(t2, snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, result: "乱字符串" }] }));
+  assert(e2[0].receipt?.result === "乱字符串", "非 JSON 回执保留原串");
+
+  // error 回执
+  let t3 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, error: "boom" }] })).track;
+  const e3 = buildEntries(t3, snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, error: "boom" }] }));
+  assert(e3[0].receipt?.error === "boom" && e3[0].receipt?.result === undefined, "失败回执带 error、不带 result");
+
+  // messageId 附加：文本对得上才挂，且挂过就记牢（重刷仍在）
+  const t4 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] })).track;
+  const snap4 = snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] });
+  const first = buildEntries(t4, snap4, { messageId: "api-1", text: "在 A1 写入 123" });
+  assert(first[0].messageId === "api-1", "POST 对应的 user 条目挂上 messageId");
+  const again = buildEntries(t4, snap4, null);
+  assert(again[0].messageId === "api-1", "重刷应答 messageId 不丢（记账在账本里）");
+  const mismatch = buildEntries(mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] })).track, snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] }), { messageId: "api-2", text: "在 A1 写入 123" });
+  assert(mismatch[0].messageId === undefined, "文本对不上不乱挂 messageId（面板用户插话抢先的情况）");
+
+  // since 过滤由调用方做（filter seq > since）——这里只保证 seq 可比
+  const since2 = entries.filter((e) => e.seq > 2);
+  assert(since2.length === 2, "since 语义成立（seq > since）");
+}
+
+/* ---------- 确认卡可见性 ---------- */
+
+function testConfirmVisibility() {
+  const view = pendingConfirmView({ name: "task", args: { task: "write-range", params: { range: "A1" } }, note: "会覆盖 1 格" });
+  assert(!!view?.confirmId && view.confirmId.startsWith("task-"), "确认卡有稳定 confirmId（工具名开头）");
+  assert(view?.args?.task === "write-range" && view?.note === "会覆盖 1 格", "确认卡带原参数与附注");
+  assert(pendingConfirmView(null) === null, "没有确认卡时是 null");
+  // 同一张卡 id 稳定；参数变了 id 变
+  const args = { task: "write-range", params: { range: "A1" } };
+  assert(confirmIdFor("task", args) === confirmIdFor("task", args), "同卡同 id");
+  assert(confirmIdFor("task", args) !== confirmIdFor("task", { ...args, params: { range: "B2" } }), "参数变了 id 变");
+  assert(confirmIdFor("task", args) !== confirmIdFor("clear-range", args), "工具名不同 id 不同");
+  assert(fnv1a("abc").length === 8, "指纹是 8 位十六进制");
+  // 循环引用的参数也不能把桥搞挂
+  const cyc: any = { a: 1 }; cyc.self = cyc;
+  assert(!!confirmIdFor("task", cyc), "循环引用参数不炸（fallback {}）");
+}
+
+/* ---------- 按文档 id 找会话（隔离性） ---------- */
+
+function testPickConversationForDoc() {
+  const list = [
+    { id: "c1", docId: "unit-a", archived: false, updatedAt: 100 },
+    { id: "c2", docId: "unit-b", archived: false, updatedAt: 200 },
+    { id: "c3", docId: "unit-a", archived: false, updatedAt: 300 },
+    { id: "c4", docId: "unit-a", archived: true, updatedAt: 999 },
+    { id: "c5", archived: false, updatedAt: 50 }, // 老记录：没有 docId
+  ];
+  const hit = pickConversationForDoc(list, "unit-a");
+  assert(hit?.id === "c3", "按 docId 找到该文档最新的未归档会话（不是别的文档的，不是已归档的）");
+  assert(pickConversationForDoc(list, "unit-b")?.id === "c2", "不同文档找到自己的会话（隔离性）");
+  assert(pickConversationForDoc(list, "unit-zz") === null, "没有归属会话时返回 null（调用方退回旧行为）");
+  assert(pickConversationForDoc(list, "") === null, "空 docId 不匹配任何会话");
+  // 撞名场景：两个同名工作簿 unit id 不同 → 各归各的会话
+  const colliding = [
+    { id: "old", docId: "unit-old-1", archived: false, updatedAt: 10 },
+    { id: "new", docId: "unit-new-2", archived: false, updatedAt: 20 },
+  ];
+  assert(pickConversationForDoc(colliding, "unit-new-2")?.id === "new", "同名不同 id：新工作簿不继承旧会话");
+}
+
+/* ---------- 接线约束（源码断言） ---------- */
+
+function testWiring() {
+  const sidebar = src("../src/AgentSidebar.tsx");
+  assert(sidebar.includes("apiBus?: AgentApiBus"), "侧栏有 apiBus prop");
+  assert(/apiBus\.send = \(text: string\) => sendRef\.current\(text\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（与面板同一条发送链路）");
+  assert(sidebar.includes("bus.send = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息）");
+  assert(/ready: connected \|\| !!\(window as any\).__SHEETPI__\?\.agentMock/.test(sidebar), "快照的 ready 口径与 send() 的放行条件一致");
+  assert(sidebar.includes("docId: activeDocId() || undefined"), "保存会话带 docId（撞名修复的落点）");
+  assert(sidebar.includes("list.find((c) => !c.archived && c.docId === docId)"), "恢复优先按文档 id 归位");
+  assert(sidebar.includes("if (!recent) recent = list.find((c) => !c.archived);"), "没有归属会话时退回旧行为（最近未归档）");
+
+  const app = src("../src/App.tsx");
+  assert(app.includes("installAssistantApi({"), "App 安装桥");
+  assert(app.includes("ensureAgentPanel: () => { setShowVoice(false); setShowAgent(true); }"), "面板没开时桥会先打开智能面板（不走暗道）");
+  assert(app.includes("apiBus={agentApiBusRef.current}"), "App 把桥传给侧栏");
+
+  const bridge = src("../src/assistantApi.ts");
+  assert(bridge.includes('invoke("sheetpi_assistant_api_status"'), "桥向 Rust 推活动文档状态");
+  assert(bridge.includes('invoke("sheetpi_assistant_api_respond"'), "桥经命令回帖");
+  assert(bridge.includes('"sheetpi://assistant-api"'), "桥监听约定事件名");
+  assert(bridge.includes('error: "confirm_pending"'), "确认卡挂着时非确认话术回 409（不静默吞）");
+  assert(bridge.includes('error: "doc_not_active"'), "docId 不是活动文档时回 409（不越文档操作）");
+  assert(bridge.includes('error: "busy"'), "管线忙时普通消息回 409（不丢消息）");
+  assert(bridge.includes('if (!isTauri) return () => {}'), "浏览器 dev 页无桥（no-op）");
+
+  const store = src("../src/chatStore.ts");
+  assert(store.includes("docId?: string"), "会话存储带 docId 字段");
+
+  const settings = src("../src/AiSettings.tsx");
+  assert(settings.includes("aiSettings.assistantApiLine"), "设置页显示「助手 API：127.0.0.1:port · token 见配置文件」");
+  assert(settings.includes("isTauri && <AssistantApiLine />"), "设置页这行只在桌面端显示");
+  assert(settings.includes('invoke<any>("sheetpi_assistant_api_info")'), "设置页从 Rust 拿端口（token 不进前端）");
+
+  const rust = src("../src-tauri/src/assistant_api.rs");
+  assert(rust.includes('"127.0.0.1"'), "Rust 侧只绑 127.0.0.1");
+  // 绑定只允许 127.0.0.1：0.0.0.0 只准出现在注释里（文档说明「绝不」绑它）
+  const rustCode = rust.split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+  assert(!rustCode.includes("0.0.0.0"), "绑定代码里不出现 0.0.0.0");
+  assert(rust.includes('("GET", "/v1/health") => Route::Health'), "health 免鉴权");
+  assert(rust.includes('if !ok {\n                return (401,'), "写/读接口一律 Bearer 校验");
+  assert(rust.includes('assistant-api.json'), "端口与 token 写进 assistant-api.json");
+}
+
+function testI18nParity() {
+  const zh = src("../src/i18n/zh-CN.ts");
+  const en = src("../src/i18n/en-US.ts");
+  for (const key of ["assistantApi", "assistantApiLine", "assistantApiDown", "assistantApiPurpose"]) {
+    assert(zh.includes(`${key}: "`) && en.includes(`${key}: "`), `i18n 双语都有 aiSettings.${key}`);
+  }
+  assert(zh.includes("assistantApiLine: \"127.0.0.1:{port} · token 见配置文件（{config}）\""), "中文文案含端口与 token 指引");
+}
+
+function main() {
+  testTrackSequencing();
+  testEntryMapping();
+  testConfirmVisibility();
+  testPickConversationForDoc();
+  testWiring();
+  testI18nParity();
+  console.log(`\n${ok} ok, ${fail} fail`);
+  if (fail) process.exit(1);
+}
+main();

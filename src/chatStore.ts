@@ -15,6 +15,14 @@ export interface StoredConversation {
   archived: boolean;
   messages: any[];
   history: any[];
+  /**
+   * 会话归属的工作簿（Univer unit id）+ 当时的名字。
+   * docs/smoke-20261216-batch-ops.md §10：以前会话只按「最近未归档」恢复，新工作簿默认名
+   * 「工作簿1.xlsx」会继承同名旧会话。带上 docId 后，恢复优先取当前文档自己的会话；
+   * 老记录没有这个字段（undefined），恢复逻辑对它们保持旧行为。
+   */
+  docId?: string;
+  docName?: string;
 }
 
 const DB_NAME = "sheetpi-chat";

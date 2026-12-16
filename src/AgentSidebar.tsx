@@ -24,6 +24,7 @@ import { Markdown, CopyBtn } from "./Markdown";
 import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
 import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
 import type { AiProviderConfig } from "./provider";
+import type { AgentApiBus } from "./assistantApi";
 import { t, tf, useT, getLang, type MessageKey } from "./i18n";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
@@ -101,6 +102,8 @@ interface Props {
   onWebSearchChange?: (on: boolean) => void;
   /** AI 伴随浮条投递的动作（send=替用户发一条话 / insert=把引用塞进输入框）；按 seq 去重 */
   companionAction?: CompanionAction | null;
+  /** 助手本地 API 的钩子（桌面端 App 传入）：桥靠它发消息、读快照；缺省（纯浏览器 dev）没有 API */
+  apiBus?: AgentApiBus;
 }
 
 type UIMessage =
@@ -175,6 +178,19 @@ function nameSources(catalog?: AgentCatalog, activeSheet?: string): {
 /** 当前活动工作簿的唯一 id（Univer unit id）；拿不到时返回空串 */
 function activeDocId(): string {
   try { return String((getAPI() as any).getActiveWorkbook?.()?.getId?.() ?? ""); } catch { return ""; }
+}
+
+/** 等引擎就绪给出活动工作簿 id（恢复会话要按它归位）；超时拿不到返回空串，调用方走旧行为 */
+async function waitForDocId(timeoutMs: number): Promise<string> {
+  const first = activeDocId();
+  if (first) return first;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250));
+    const id = activeDocId();
+    if (id) return id;
+  }
+  return "";
 }
 
 /** ask_user 选项解析：数组直接取；字符串按 /、换行、; 拆分；其余给空数组 */
@@ -299,7 +315,7 @@ const SPEAK_WATCHDOG_MIN_MS = 15000;
 const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -991,6 +1007,27 @@ export function AgentSidebar(props: Props) {
   handleHeardRef.current = handleHeard;
   sendRef.current = send;
 
+  // 助手本地 API 钩子：与上面 sendRef 同一套「渲染期重挂」模式。快照每次渲染重算（闭包里的
+  // state 是新的）；卸载时清空，防止面板关掉后桥还拿着旧的 send 往一个已卸载的组件里塞消息。
+  // ready 的口径与 send() 自己的放行条件一致：连得上（或挂着 agentMock）才收外部消息。
+  if (apiBus) {
+    apiBus.send = (text: string) => sendRef.current(text);
+    apiBus.snapshot = () => ({
+      conversationId: convId,
+      busy: busyRef.current,
+      ready: connected || !!(window as any).__SHEETPI__?.agentMock,
+      messages,
+      pendingConfirm: pending ? { name: pending.name, args: pending.args, note: pending.note } : null,
+      pendingAsk: pendingAsk ? { question: pendingAsk.question, options: pendingAsk.options } : null,
+    });
+  }
+  useEffect(() => {
+    const bus = apiBus;
+    return () => {
+      if (bus) { bus.send = null; bus.snapshot = null; }
+    };
+  }, [apiBus]);
+
   const manualText = useMemo(() => buildAiManual(prefsSummary, customInstructions, maxToolRounds), [prefsSummary, customInstructions, maxToolRounds]);
   const usage = useMemo(() => {
     const sys = Math.ceil(manualText.length / 1.6);
@@ -1013,7 +1050,10 @@ export function AgentSidebar(props: Props) {
     return () => window.clearInterval(t);
   }, [getContext]);
 
-  // 加载最近未归档会话（关闭“保留对话”时不恢复，从新对话开始）
+  // 加载最近未归档会话（关闭“保留对话”时不恢复，从新对话开始）。
+  // 恢复优先按文档 id 归位（docs/smoke-20261216-batch-ops.md §10 的撞名问题）：先等引擎就绪
+  // 拿到当前工作簿的 unit id，有归属 match 就恢复它；match 不上（首次在这个文档说话 / 老记录
+  // 没有 docId 字段 / 引擎迟迟就绪不了）退回旧行为「最近未归档」，老用户与新环境都不受影响。
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -1021,7 +1061,12 @@ export function AgentSidebar(props: Props) {
         const list = await listConversations();
         if (!alive) return;
         setConversations(list);
-        const recent = keepHistory ? list.find((c) => !c.archived) : undefined;
+        let recent: StoredConversation | undefined;
+        if (keepHistory) {
+          const docId = await waitForDocId(5000);
+          if (docId) recent = list.find((c) => !c.archived && c.docId === docId);
+          if (!recent) recent = list.find((c) => !c.archived);
+        }
         if (recent) {
           setConvId(recent.id);
           setMessages((recent.messages ?? []) as UIMessage[]);
@@ -1039,7 +1084,8 @@ export function AgentSidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 自动保存对话（debounce）；关闭“保留对话”时不落盘
+  // 自动保存对话（debounce）；关闭“保留对话”时不落盘。
+  // docId/docName 记下会话归属的工作簿：恢复时优先按它归位，API 也按它寻址。
   useEffect(() => {
     if (!keepHistory || !convId || !messages.length) return;
     const t = window.setTimeout(() => {
@@ -1053,6 +1099,8 @@ export function AgentSidebar(props: Props) {
         archived: false,
         messages,
         history: stripImages(sanitizeToolHistory(historyRef.current)),
+        docId: activeDocId() || undefined,
+        docName: (() => { try { return getContext().workbookName || undefined; } catch { return ctx?.workbookName || undefined; } })(),
       };
       void putConversation(conv);
       setConversations((prev) => [conv, ...prev.filter((c) => c.id !== convId)]);

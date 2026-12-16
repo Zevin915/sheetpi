@@ -106,7 +106,9 @@ function testSidebarSource() {
   assert(!s.includes("re: /美化(表头|标题)/"), "快速指令：不再有未锚定的美化规则");
   // 2.14 设置项
   assert(s.includes("props.showToolCalls ?? storedPrefs?.showToolCalls") && s.includes("if (!showToolCalls)"), "设置：showToolCalls 关闭时折叠工具消息");
-  assert(s.includes("keepHistory ? list.find") && s.includes("if (!keepHistory || !convId"), "设置：keepHistory 关闭时不恢复、不持久化对话");
+  assert(s.includes("if (keepHistory) {") && s.includes("if (!keepHistory || !convId"), "设置：keepHistory 关闭时不恢复、不持久化对话");
+  assert(s.includes("recent = list.find((c) => !c.archived && c.docId === docId)"), "会话恢复优先按文档 id 归位（撞名修复）");
+  assert(s.includes("if (!recent) recent = list.find((c) => !c.archived);"), "会话恢复在无归属时退回旧行为（最近未归档）");
   assert(s.includes("读表=只读元数据/选区"), "设置：allowWholeSheet 关闭时在环境说明里写明限制");
   // 语音 5.1–5.6
   assert(!s.includes("const noRe") && !s.includes("const yesRe"), "语音：旧的宽松确认词正则已移除");
