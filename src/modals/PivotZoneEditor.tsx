@@ -6,14 +6,15 @@
 //    （React 里 portal 事件沿 React 树冒泡，放进 mask 会把菜单点击冒泡成「关闭弹窗」——沿用原摆放）。
 // 交互是点选，不做拖放（蓝本 R10）：字段云悬停/点开菜单选角色，区里用 ↑/↓/×。
 // 值字段以「条目」为单位（R6）：同一字段可多条值记录（不同聚合），key 用条目 id。
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { AGG_LABEL } from "../summary";
 import { Popover } from "../ui/Popover";
-import { useT, getLang } from "../i18n";
+import { useT, getLang, type MessageKey } from "../i18n";
 import { PIVOT_AGGS, PIVOT_PERCENT_NUMFMT, validatePivotSpec, type PivotAgg, type PivotGrid, type PivotShowDataAs, type PivotSpec } from "../pivot/model";
 import { pivotAxisLabels, pivotDistinctLabels, pivotValueFieldCapabilities, type PivotComputeResult, type PivotValueCapability } from "../pivot/compute";
 import { PIVOT_RENDER_COLORS, renderPivotFromGrid, type PivotRenderCell, type PivotRenderResult } from "../pivot/render";
+import { defaultNumericGroupParams, type PivotDateGroupBy } from "../pivot/grouping";
 import { nextPivotValueId, type PivotCfg } from "../features/pivotWizard";
 
 /** 预览窗口：前 8 行 × 6 列（规划 §5.2.4） */
@@ -488,12 +489,28 @@ export interface PivotFieldMenuProps {
   /** 计算字段个数（PV2-7）：下标 ≥ fields.length - calcCount 的字段是计算字段——
    *  只给值区角色（行/列/筛选菜单不出现），聚合不限数值列 */
   calcCount?: number;
+  /** PV2-8：开放「分组」入口（只有字段面板给；创建弹窗不带——创建时分组不在本包范围） */
+  allowGrouping?: boolean;
+  /** PV2-8c：日期列下标集合（App 按类型化读源的数字格式判定；只有这些字段给「日期分组」档位） */
+  dateFields?: boolean[];
 }
 
-/** 字段私有菜单：角色 / 聚合 / 清除（创建弹窗与字段面板共用；摆放在浮层根节点的兄弟位置） */
-export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChange, onClose, calcCount }: PivotFieldMenuProps) {
+const GROUP_BY_KEYS: { by: PivotDateGroupBy; key: MessageKey }[] = [
+  { by: "years", key: "pivot.pv2.groupByYear" },
+  { by: "quarters", key: "pivot.pv2.groupByQuarter" },
+  { by: "months", key: "pivot.pv2.groupByMonth" },
+];
+
+/** 字段私有菜单：角色 / 聚合 / 分组（PV2-8，仅字段面板开放）/ 清除（摆放在浮层根节点的兄弟位置） */
+export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChange, onClose, calcCount, allowGrouping = false, dateFields }: PivotFieldMenuProps) {
   const { t, tf } = useT();
   const ops = useMemo(() => pivotCfgOps(onChange), [onChange]);
+  // PV2-8：数值分组参数表单的本地状态（菜单按字段 key 重挂，state 随字段重置）
+  const [groupFormOpen, setGroupFormOpen] = useState(false);
+  const [numParams, setNumParams] = useState<{ start: number; interval: number; end: number }>(() => {
+    const col = grid ? grid.map((row) => row[index]) : [];
+    return defaultNumericGroupParams(col.slice(1)) ?? { start: 0, interval: 10, end: 100 };
+  });
 
   useEffect(() => {
     // 浮层重开时清掉残留的菜单锚点
@@ -521,6 +538,12 @@ export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChan
     if (menuCap) return menuCap.allowedAggs.includes(a);
     return engineNumericField(index);
   };
+
+  // PV2-8 分组：只对行/列轴上的字段开放；数值列给参数表单，日期列（App 按数字格式判定）给档位
+  const curGroup = cfg.grouping?.find((g) => g.field === index);
+  const onAxis = cfg.rows.includes(index) || cfg.cols.includes(index);
+  const isDateCol = dateFields?.[index] ?? false;
+  const groupingEligible = allowGrouping && onAxis && !curGroup && (engineNumericField(index) || isDateCol);
 
   return (
     <Popover anchor={anchor} onClose={onClose} width={230} anchorLeaveClose={false} closeOutside>
@@ -557,6 +580,68 @@ export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChan
           })}
         </div>
       </div>
+      {/* PV2-8 分组：数值列出参数表单（起点/步长/上限），日期列出档位（年/季/月）；已分组给摘要 + 清除 */}
+      {allowGrouping && onAxis && (curGroup || groupingEligible) && (
+        <div className="field-menu-section" data-testid="pivot-group-section">
+          <div className="field-menu-label">{t("pivot.pv2.group")}</div>
+          {curGroup ? (
+            <div className="field-menu-grid">
+              <span className="pivot-group-summary">
+                {curGroup.kind === "numeric"
+                  ? tf("pivot.pv2.groupSummaryNumeric", { start: curGroup.start ?? 0, end: curGroup.end ?? 0, interval: curGroup.interval ?? 0 })
+                  : tf("pivot.pv2.groupSummaryDate", { by: t(`pivot.pv2.groupByLabel.${curGroup.by ?? "months"}` as MessageKey) })}
+              </span>
+              <button className="field-menu-btn danger" data-testid="pivot-group-clear"
+                onClick={() => {
+                  onChange((p) => ({ ...p, grouping: (p.grouping ?? []).filter((g) => g.field !== index) }));
+                  onClose();
+                }}>{t("pivot.pv2.groupClear")}</button>
+            </div>
+          ) : isDateCol ? (
+            <div className="field-menu-grid">
+              {GROUP_BY_KEYS.map(({ by, key }) => (
+                <button key={by} className="field-menu-btn" data-testid={`pivot-group-${by}`}
+                  onClick={() => {
+                    onChange((p) => ({
+                      ...p,
+                      grouping: [...(p.grouping ?? []).filter((g) => g.field !== index), { field: index, kind: "date" as const, by }],
+                    }));
+                    onClose();
+                  }}>{t(key)}</button>
+              ))}
+            </div>
+          ) : groupFormOpen ? (
+            <div className="pivot-group-form">
+              <label>{t("pivot.pv2.groupStart")}<input type="number" step="any" data-testid="pivot-group-start"
+                value={numParams.start}
+                onChange={(e) => setNumParams((p) => ({ ...p, start: Number(e.target.value) }))} /></label>
+              <label>{t("pivot.pv2.groupStep")}<input type="number" step="any" data-testid="pivot-group-step"
+                value={numParams.interval}
+                onChange={(e) => setNumParams((p) => ({ ...p, interval: Number(e.target.value) }))} /></label>
+              <label>{t("pivot.pv2.groupEnd")}<input type="number" step="any" data-testid="pivot-group-end"
+                value={numParams.end}
+                onChange={(e) => setNumParams((p) => ({ ...p, end: Number(e.target.value) }))} /></label>
+              <button className="field-menu-btn primary" data-testid="pivot-group-apply"
+                onClick={() => {
+                  if (!Number.isFinite(numParams.start) || !Number.isFinite(numParams.end) || !Number.isFinite(numParams.interval) || numParams.interval <= 0 || numParams.end < numParams.start) return;
+                  onChange((p) => ({
+                    ...p,
+                    grouping: [...(p.grouping ?? []).filter((g) => g.field !== index), {
+                      field: index, kind: "numeric" as const,
+                      start: numParams.start, interval: numParams.interval, end: numParams.end,
+                    }],
+                  }));
+                  onClose();
+                }}>{t("pivot.pv2.groupOk")}</button>
+            </div>
+          ) : (
+            <div className="field-menu-grid">
+              <button className="field-menu-btn" data-testid="pivot-group-numeric-open"
+                onClick={() => setGroupFormOpen(true)}>{t("pivot.pv2.groupNumeric")}</button>
+            </div>
+          )}
+        </div>
+      )}
       <div className="field-menu-section">
         <div className="field-menu-grid">
           <button className="field-menu-btn danger"

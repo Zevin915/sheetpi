@@ -25,6 +25,15 @@ import {
   type PivotSpec,
   type PivotValueSpec,
 } from "./model";
+import {
+  dateBucketKey,
+  numericBinIndexOf,
+  parseIsoDateText,
+  resolveGrouping,
+  type NumericGroupParams,
+  type PivotDateGroupBy,
+  type PivotGroupBucket,
+} from "./grouping";
 
 export type PivotComputedValue = string | number | boolean | null;
 
@@ -168,6 +177,80 @@ function axisCell(v: PivotCellValue, blankLabel: string, where: string): AxisCel
   }
   const text = String(v);
   return { kind: "s", value: text, label: text, key: `s\u0000${text}` };
+}
+
+/* ---------- PV2-8 字段分组：分桶后的轴格（有序标签——桶按桶序排，不走标签升序） ---------- */
+
+interface GroupAxisPlan {
+  kind: "numeric" | "date";
+  buckets: PivotGroupBucket[];
+  /** 数值：分桶参数与边界桶有无（resolveGrouping 已扫过） */
+  params?: NumericGroupParams;
+  /** 数值：越界桶偏移（hasUnder 时内桶整体 +1） */
+  underOffset: number;
+  hasUnder: boolean;
+  hasOver: boolean;
+  /** 日期：桶键 → 桶序 */
+  dateIndex?: Map<string, number>;
+  by?: PivotDateGroupBy;
+  fieldName: string;
+}
+
+function buildGroupAxisPlans(spec: PivotSpec, rawGrid: PivotGrid, groupFieldIdxs: Map<string, number>): Map<number, GroupAxisPlan> {
+  const plans = new Map<number, GroupAxisPlan>();
+  const resolved = resolveGrouping(spec, rawGrid);
+  if (!resolved) return plans;
+  for (const g of resolved.fields) {
+    const fieldIdx = groupFieldIdxs.get(g.field);
+    if (fieldIdx === undefined) continue;
+    if (g.kind === "numeric") {
+      const start = spec.grouping?.find((x) => x.field === g.field);
+      const params: NumericGroupParams = { start: start?.start ?? 0, end: start?.end ?? 0, interval: start?.interval ?? 1 };
+      const hasUnder = g.buckets.some((b) => b.key === "<");
+      const hasOver = g.buckets.some((b) => b.key === ">");
+      plans.set(fieldIdx, {
+        kind: "numeric",
+        buckets: g.buckets,
+        params,
+        underOffset: hasUnder ? 1 : 0,
+        hasUnder,
+        hasOver,
+        fieldName: g.field,
+      });
+    } else {
+      const by = (spec.grouping?.find((x) => x.field === g.field)?.by ?? "months") as PivotDateGroupBy;
+      const dateIndex = new Map<string, number>();
+      g.buckets.forEach((b, i) => dateIndex.set(b.key, i));
+      plans.set(fieldIdx, { kind: "date", buckets: g.buckets, dateIndex, by, underOffset: 0, hasUnder: false, hasOver: false, fieldName: g.field });
+    }
+  }
+  return plans;
+}
+
+/** 分组轴格：空白照旧；数值/日期进桶（kind=n、num=桶序——compareAxis 按桶序排，label=桶标签）；
+ *  数值列的非数值文本自成一项（s 类，排在全部桶之后）。 */
+function groupAxisCell(raw: PivotCellValue, plan: GroupAxisPlan, blankLabel: string, where: string): AxisCell {
+  if (raw === null || raw === undefined || raw === "") {
+    return { kind: "m", label: blankLabel, key: "m\u0000" };
+  }
+  if (plan.kind === "numeric") {
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      const b = numericBinIndexOf(raw, plan.params!);
+      const idx = b === -1 ? 0 : b === -2 ? plan.buckets.length - 1 : b + plan.underOffset;
+      const bucket = plan.buckets[idx];
+      if (!bucket) throw new Error(`${where}: 数值 ${raw} 不在任何分组桶里`);
+      return { kind: "n", value: raw, num: idx, label: bucket.label, key: `g\u0000${bucket.key}` };
+    }
+    const text = String(raw);
+    return { kind: "s", value: text, label: text, key: `s\u0000${text}` };
+  }
+  const d = parseIsoDateText(raw);
+  if (!d) throw new Error(`${where}: 不是日期值（${String(raw)}）；日期分组需要日期格式的源列`);
+  const bucketKey = dateBucketKey(d, plan.by!);
+  const idx = plan.dateIndex!.get(bucketKey);
+  const bucket = idx !== undefined ? plan.buckets[idx] : undefined;
+  if (!bucket) throw new Error(`${where}: 日期 ${bucketKey} 不在任何分组桶里`);
+  return { kind: "n", value: bucketKey, num: idx, label: bucket.label, key: `g\u0000${bucket.key}` };
 }
 
 function compareAxis(a: AxisCell, b: AxisCell, lang: Lang): number {
@@ -393,6 +476,12 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
 
   const rowFieldNames = spec.rows;
   const colFieldNames = spec.cols;
+  // PV2-8：分组字段的分桶计划（字段名 → 源列下标）
+  const groupPlans = buildGroupAxisPlans(
+    spec,
+    rawGrid,
+    new Map([...spec.rows, ...spec.cols].map((n) => [n, idx(n)] as const)),
+  );
   const ensureAccList = (key: string): Acc[] => {
     let list = agg.get(key);
     if (!list) {
@@ -404,12 +493,20 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
 
   for (let r = 0; r < effectiveRows.length; r++) {
     const row = effectiveRows[r];
-    const rowCells = rowIdx.map((ci, k) =>
-      axisCell(ci < row.length ? row[ci] : undefined, blankLabel, `行字段「${rowFieldNames[k]}」第 ${r + 2} 行`),
-    );
-    const colCells = colIdx.map((ci, k) =>
-      axisCell(ci < row.length ? row[ci] : undefined, blankLabel, `列字段「${colFieldNames[k]}」第 ${r + 2} 行`),
-    );
+    const rowCells = rowIdx.map((ci, k) => {
+      const raw = ci < row.length ? row[ci] : undefined;
+      const plan = groupPlans.get(ci);
+      return plan
+        ? groupAxisCell(raw, plan, blankLabel, `行字段「${rowFieldNames[k]}」第 ${r + 2} 行`)
+        : axisCell(raw, blankLabel, `行字段「${rowFieldNames[k]}」第 ${r + 2} 行`);
+    });
+    const colCells = colIdx.map((ci, k) => {
+      const raw = ci < row.length ? row[ci] : undefined;
+      const plan = groupPlans.get(ci);
+      return plan
+        ? groupAxisCell(raw, plan, blankLabel, `列字段「${colFieldNames[k]}」第 ${r + 2} 行`)
+        : axisCell(raw, blankLabel, `列字段「${colFieldNames[k]}」第 ${r + 2} 行`);
+    });
     const fullRowKey = pathKeyOf(rowCells);
     const fullColKey = pathKeyOf(colCells);
     if (!rowCombos.has(fullRowKey)) rowCombos.set(fullRowKey, rowCells);
@@ -443,6 +540,35 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
         }
       }
     }
+  }
+
+  // PV2-8：分组字段补空桶（数据里没有的桶也要出空行/空列——Excel 日期分组同款；值取 finishAcc 的空累加器语义：count 0 / sum 0 / 其余 null）
+  if (groupPlans.size) {
+    const bucketCell = (plan: GroupAxisPlan, bi: number): AxisCell =>
+      ({ kind: "n", value: plan.buckets[bi].label, num: bi, label: plan.buckets[bi].label, key: `g\u0000${plan.buckets[bi].key}` });
+    const inject = (combos: Map<string, AxisCell[]>, idxAtLevel: number[]): void => {
+      const seen = new Set(combos.keys());
+      const synthetic: AxisCell[][] = [];
+      for (const combo of combos.values()) {
+        for (let level = 0; level < idxAtLevel.length; level++) {
+          const plan = groupPlans.get(idxAtLevel[level]);
+          if (!plan) continue;
+          for (let bi = 0; bi < plan.buckets.length; bi++) {
+            const cell = bucketCell(plan, bi);
+            if (cell.key === combo[level]?.key) continue;
+            const cand = [...combo.slice(0, level), cell, ...combo.slice(level + 1)];
+            const k = pathKeyOf(cand);
+            if (!seen.has(k)) {
+              seen.add(k);
+              synthetic.push(cand);
+            }
+          }
+        }
+      }
+      for (const s of synthetic) combos.set(pathKeyOf(s), s);
+    };
+    if (R > 0) inject(rowCombos, rowIdx);
+    if (C > 0) inject(colCombos, colIdx);
   }
 
   // ---- 列展开 ----

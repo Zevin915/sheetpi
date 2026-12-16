@@ -262,6 +262,28 @@ function pivotCellsMatchSnapshot(snapshot: any, def: PivotSessionDef, cells: Piv
   return true;
 }
 
+/** PV2-8c：快照通道的日期列换 ISO（保存链路的网格来自快照原始值——Univer 日期格是序列数；
+ *  分组 compute 只认 ISO 日期。只动分组涉及的列，其余格零变化。） */
+function typedSnapshotGrid(snapshot: any, spec: PivotSpec): PivotGrid | null {
+  const grid = pivotGridFromSnapshot(snapshot, spec.source);
+  if (!grid) return null;
+  const dateFields = (spec.grouping ?? []).filter((g) => g.kind === "date").map((g) => g.field);
+  if (!dateFields.length) return grid;
+  const header = grid[0] ?? [];
+  const colSet = new Set(dateFields.map((f) => header.indexOf(f)).filter((i) => i >= 0));
+  if (!colSet.size) return grid;
+  for (let r = 1; r < grid.length; r++) {
+    const row = grid[r];
+    for (let c = 0; c < row.length; c++) {
+      const v = row[c];
+      if (colSet.has(c) && typeof v === "number" && Number.isFinite(v)) {
+        row[c] = excelSerialToIsoDate(v) ?? v;
+      }
+    }
+  }
+  return grid;
+}
+
 /**
  * 撤销联动校验：宿主表还在，且左上角到表头最后一行的每个格子仍与创建/刷新时的渲染一致。
  * 不一致（例如用户撤销了静态值写入）返回 false，调用方应静默丢弃该定义。
@@ -317,7 +339,7 @@ export async function attachCreatedPivots(
       onDrop?.(def, "source-sheet-missing");
       continue;
     }
-    const grid = pivotGridFromSnapshot(snapshot, spec.source);
+    const grid = typedSnapshotGrid(snapshot, spec);
     if (!grid) {
       onDrop?.(def, "source-grid-unavailable");
       continue;
@@ -412,7 +434,7 @@ export function dropReplacedImportedTables(
       failed.push({ name, reason: "source-sheet-missing", origin: def.origin });
       continue;
     }
-    const grid = pivotGridFromSnapshot(snapshot, spec.source);
+    const grid = typedSnapshotGrid(snapshot, spec);
     if (!grid) {
       failed.push({ name, reason: "source-grid-unavailable", origin: def.origin });
       continue;
@@ -618,6 +640,118 @@ export function readPivotSourceGrid(workbook: any, source: { sheet: string; ref:
     grid.push(row);
   }
   return grid;
+}
+
+/* ---------- PV2-8c：类型化源网格（日期列保留 ISO 日期，不走显示文本反解——蓝本 R13） ---------- */
+
+/** 数字格式含 y/m/d 字面（剔除 [..]/".."/\x 转义后）→ 视为日期格式 */
+function looksLikeDateFormat(fmt: unknown): boolean {
+  if (fmt === null || fmt === undefined) return false;
+  const s = String(fmt).trim();
+  if (!s || /^general$/i.test(s)) return false;
+  const bare = s.replace(/\[[^\]]*\]/g, "").replace(/"[^"]*"/g, "").replace(/\\./g, "");
+  return /[ymd]/i.test(bare);
+}
+
+/** Excel 1900 日期系统的序列数 → ISO 日期（YYYY-MM-DD，截到日）；越界/非有限返回 null */
+export function excelSerialToIsoDate(serial: number): string | null {
+  if (!Number.isFinite(serial)) return null;
+  const ms = Math.round(serial * 86400000);
+  const day = Math.floor(ms / 86400000);
+  const d = new Date(Date.UTC(1899, 11, 30) + day * 86400000);
+  const y = d.getUTCFullYear();
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  if (y < 1900 || y > 9999) return null;
+  return `${y}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+
+export interface TypedSourceGrid {
+  /** 源网格：日期列的数值格已转成 ISO 日期字符串（分组 compute 的直接输入） */
+  grid: PivotGrid;
+  /** 日期列下标（0 起；≥80% 非空数值格带日期格式的列） */
+  dateCols: number[];
+}
+
+/**
+ * 类型化读源（PV2-8c）：与 readPivotSourceGrid 同一条读取链，但日期格式的格保留类型
+ * ——先按列判日期列（数值格带日期格式，或非空格是 ISO 日期文本：Univer 的 getValues
+ * 对日期格返回格式化字符串，两条路径都要认），再把该列的数值格转 ISO 日期。
+ * 字段面板的「日期分组」入口与日期分组 spec 的重算都走这条通道；其余列行为与普通读源一致。
+ */
+export function readPivotSourceGridTyped(workbook: any, source: { sheet: string; ref: string }, lang: Lang = getLang()): TypedSourceGrid {
+  const sheet = workbook?.getSheetByName?.(source.sheet);
+  if (!sheet) throw new Error(tfIn(lang, "pivot.err.sourceSheetMissing", { sheet: source.sheet }));
+  let range;
+  try {
+    range = parseRangeRef(source.ref);
+  } catch {
+    throw new Error(tfIn(lang, "pivot.err.sourceRangeInvalid", { ref: source.ref }));
+  }
+  const height = range.end.row - range.start.row + 1;
+  const width = range.end.col - range.start.col + 1;
+  const fr = sheet.getRange(range.start.row - 1, range.start.col - 1, height, width);
+  let values: any[][] = [];
+  try {
+    values = fr.getValues?.() ?? [];
+  } catch {
+    values = [];
+  }
+  let display: string[][] | null = null;
+  try {
+    const d = fr.getDisplayValues?.();
+    if (Array.isArray(d)) display = d;
+  } catch { /* 取不到显示文本时只用原始值 */ }
+  // 日期列判定：每列扫最多 40 个数据格——数值格带日期格式、或本身就是 ISO 日期文本都算命中
+  const ISO_RX = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/;
+  const dateCols: number[] = [];
+  const scanRows = Math.min(values.length - 1, 40);
+  for (let c = 0; c < width; c++) {
+    let fmtHits = 0;
+    let nonEmpty = 0;
+    for (let r = 1; r <= scanRows; r++) {
+      const v = values?.[r]?.[c];
+      if (v === null || v === undefined || v === "") continue;
+      nonEmpty++;
+      if (typeof v === "string") {
+        if (ISO_RX.test(v.trim())) fmtHits++;
+        continue;
+      }
+      if (typeof v !== "number" || !Number.isFinite(v)) continue;
+      try {
+        const fmt = sheet.getRange?.(range.start.row - 1 + r, range.start.col - 1 + c, 1, 1)?.getNumberFormat?.();
+        if (looksLikeDateFormat(fmt)) fmtHits++;
+      } catch { /* 读不到格式就当没有 */ }
+    }
+    if (nonEmpty > 0 && fmtHits / nonEmpty >= 0.8) dateCols.push(c);
+  }
+  const dateColSet = new Set(dateCols);
+  const dateLike = /^\s*\d{1,4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2})?/;
+  const cellOf = (v: any, disp: string | undefined, isDateCol: boolean): PivotCellValue => {
+    if (v === null || v === undefined || v === "") return null;
+    if (typeof v === "object") {
+      if (isPivotErrorCell(v)) return v;
+      if ("error" in v && typeof (v as any).error === "string") return pivotError((v as any).error);
+      if ("v" in v) return cellOf((v as any).v, disp, isDateCol);
+      return String(v);
+    }
+    if (typeof v === "number") {
+      if (!Number.isFinite(v)) return null;
+      if (isDateCol) return excelSerialToIsoDate(v) ?? v;
+      if (disp && disp !== String(v) && dateLike.test(disp)) return disp;
+      return v;
+    }
+    if (typeof v === "string" || typeof v === "boolean") return v;
+    return String(v);
+  };
+  const grid: PivotGrid = [];
+  for (let r = 0; r < height; r++) {
+    const row: PivotCellValue[] = [];
+    for (let c = 0; c < width; c++) {
+      row.push(cellOf(values?.[r]?.[c], display?.[r]?.[c], dateColSet.has(c)));
+    }
+    grid.push(row);
+  }
+  return { grid, dateCols };
 }
 
 /* =====================================================================
@@ -969,7 +1103,12 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
       }
       let grid: PivotGrid;
       try {
-        grid = options.readGrid ? options.readGrid(def.spec) : readPivotSourceGrid(wb, def.spec.source, lang);
+        // PV2-8c：日期分组的 def 走类型化读源（日期列保留 ISO 日期），其余 def 原通道不变
+        grid = options.readGrid
+          ? options.readGrid(def.spec)
+          : (def.spec.grouping?.some((g) => g.kind === "date")
+            ? readPivotSourceGridTyped(wb, def.spec.source, lang).grid
+            : readPivotSourceGrid(wb, def.spec.source, lang));
       } catch (e: any) {
         unsupported.push({
           name,
@@ -1212,7 +1351,12 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
     }
     let grid: PivotGrid;
     try {
-      grid = options.readGrid ? options.readGrid(options.nextSpec) : readPivotSourceGrid(wb, options.nextSpec.source, lang);
+      // PV2-8c：日期分组 spec 走类型化读源（与面板预览同一条通道），其余原通道不变
+      grid = options.readGrid
+        ? options.readGrid(options.nextSpec)
+        : (options.nextSpec.grouping?.some((g) => g.kind === "date")
+          ? readPivotSourceGridTyped(wb, options.nextSpec.source, lang).grid
+          : readPivotSourceGrid(wb, options.nextSpec.source, lang));
     } catch (e: any) {
       return { ok: false, name, code: "source-missing", reason: e?.message ?? tfIn(lang, "pivot.refresh.sourceSheetMissing", { sheet: options.nextSpec.source.sheet }) };
     }

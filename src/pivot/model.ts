@@ -91,6 +91,25 @@ export function normalizeShowDataAs(raw: string | undefined): PivotShowDataAs | 
 /** 百分比档（总计/行/列）显示用的数字格式；render 与 XML numFmtId=10（内置 0.00%）共用口径 */
 export const PIVOT_PERCENT_NUMFMT = "0.00%";
 
+/**
+ * 字段分组（透视 v2 PV2-8，蓝本 §7.8；8a 探针闸门 PASS 后落地）：
+ * 会话创建的透视表可以把行/列轴上的数值字段按起点/步长/上限分桶、日期字段按年/季/月分档。
+ * spec.rows/cols 仍引用源字段名；写出时按 Excel 惯例追加 cacheField（名 = 原名+"2"），
+ * 轴下标改指追加字段（grouping.ts 是分桶的唯一口径）。
+ */
+export interface PivotGroupSpec {
+  field: string;
+  kind: "numeric" | "date";
+  /** numeric：起点下限（含） */
+  start?: number;
+  /** numeric：终点上限（含） */
+  end?: number;
+  /** numeric：步长（> 0） */
+  interval?: number;
+  /** date：分档（days/months/quarters/years；UI 提供 年/季/月） */
+  by?: "days" | "months" | "quarters" | "years";
+}
+
 export interface PivotSpec {
   /** 工作簿内唯一的透视表名，写进 pivotTableDefinition@name */
   name: string;
@@ -112,6 +131,8 @@ export interface PivotSpec {
   rowSubtotals: boolean;
   rowGrandTotals: boolean;
   colGrandTotals: boolean;
+  /** 字段分组（PV2-8；只对行/列轴上的字段生效，写出时追加 cacheField） */
+  grouping?: PivotGroupSpec[];
 }
 
 /** 可写入 pivotCacheDefinition 的单元格值：文本 / 数值 / 布尔 / 空白 / 错误值 */
@@ -487,6 +508,35 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
 
   for (const key of ["rowSubtotals", "rowGrandTotals", "colGrandTotals"] as const) {
     if (typeof spec[key] !== "boolean") throw new Error(`${key} 必须是布尔值`);
+  }
+
+  // PV2-8 字段分组：只在行/列轴上的字段、参数自洽、不重复
+  if (spec.grouping !== undefined) {
+    if (!Array.isArray(spec.grouping)) throw new Error("grouping 必须是数组");
+    const groupedSeen = new Set<string>();
+    for (const g of spec.grouping) {
+      if (!g || typeof g !== "object") throw new Error("grouping 条目必须是对象");
+      if (typeof g.field !== "string" || !fieldIndex.has(g.field)) {
+        throw new Error(`分组引用了不存在的字段：${g?.field}`);
+      }
+      if (groupedSeen.has(g.field)) throw new Error(`字段重复分组：${g.field}`);
+      groupedSeen.add(g.field);
+      if (!spec.rows.includes(g.field) && !spec.cols.includes(g.field)) {
+        throw new Error(`分组字段必须在行或列轴上：${g.field}`);
+      }
+      if (spec.filters.includes(g.field)) throw new Error(`分组字段不能同时在筛选区：${g.field}`);
+      if (g.kind !== "numeric" && g.kind !== "date") throw new Error(`分组类型必须是 numeric 或 date：${String(g.kind)}`);
+      if (g.kind === "numeric") {
+        if (typeof g.start !== "number" || !Number.isFinite(g.start)) throw new Error(`字段 ${g.field} 的数值分组起点必须是有限数`);
+        if (typeof g.end !== "number" || !Number.isFinite(g.end)) throw new Error(`字段 ${g.field} 的数值分组上限必须是有限数`);
+        if (typeof g.interval !== "number" || !Number.isFinite(g.interval) || g.interval <= 0) {
+          throw new Error(`字段 ${g.field} 的数值分组步长必须大于 0`);
+        }
+        if (g.end < g.start) throw new Error(`字段 ${g.field} 的数值分组上限（${g.end}）不能小于起点（${g.start}）`);
+      } else if (!g.by || !["days", "months", "quarters", "years"].includes(g.by)) {
+        throw new Error(`字段 ${g.field} 的日期分组档位不合法：${String(g.by)}`);
+      }
+    }
   }
 
   return { fields, fieldIndex, sourceRange, hostCell, headerRows: pivotHeaderRowCount(spec) };

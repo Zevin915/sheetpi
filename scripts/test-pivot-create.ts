@@ -11,6 +11,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPivotPackage } from "../src/pivot/packageCheck";
 import {
+  buildDateBuckets,
+  dateBucketKey,
+  dateBucketStartIso,
+  numericBinIndexOf,
+  numericBinLabels,
+} from "../src/pivot/grouping";
+import {
   checkCalcFields,
   evaluateCalcColumns,
   findCalcRefCycle,
@@ -4030,6 +4037,277 @@ function testCalcFieldImportedSpec(): void {
 }
 
 
+// ---------- PV2-8：数值 / 日期分组（compute 分桶 + 写回 fieldGroup/groupItems + 判定表联动） ----------
+
+async function testPivotGrouping(): Promise<void> {
+  console.log("== PV2-8: 分组（grouping 纯函数 / compute 分桶 / XML 写回） ==");
+  const groupSpec = (overrides: Partial<PivotSpec> = {}): PivotSpec =>
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:C11" },
+      rows: ["销售额"],
+      cols: [],
+      filters: [],
+      values: [{ field: "销售额", agg: "count", caption: "计数项:销售额" }],
+      ...overrides,
+    });
+  const numGrid: PivotGrid = [
+    ["区域", "销售额", "数量"],
+    ["东区", 250, 10], ["西区", 1300, 20], ["东区", 2700, 30], ["西区", 4100, 40],
+    ["东区", 5600, 50], ["西区", 7000, 60], ["东区", 8500, 70], ["西区", 9900, 80],
+    ["东区", -150, 90], ["西区", 10500, 100],
+  ];
+
+  // 8b-1 数值分桶边界：首项（=start）进首桶、尾项（=end）进末桶、越界进边界桶
+  const params = { start: 0, end: 10000, interval: 1000 };
+  assert(numericBinIndexOf(0, params) === 0, "数值分桶：起点进第 0 桶");
+  assert(numericBinIndexOf(10000, params) === 9, "数值分桶：上限进末桶（闭区间）");
+  assert(numericBinIndexOf(9999.5, params) === 9, "数值分桶：末桶上沿以内仍末桶");
+  assert(numericBinIndexOf(5000, params) === 5, "数值分桶：中值落对桶");
+  assert(numericBinIndexOf(-0.1, params) === -1, "数值分桶：<start 判下越界");
+  assert(numericBinIndexOf(10000.1, params) === -2, "数值分桶：>end 判上越界");
+  const labels = numericBinLabels(params);
+  assert(labels[0] === "0-1000" && labels[9] === "9000-10000", `数值分桶：桶标签首尾（${labels[0]}/${labels[9]}）`);
+  const labels2 = numericBinLabels({ start: 0, end: 10500, interval: 1000 });
+  assert(labels2.length === 11 && labels2[10] === "10000-10500", `数值分桶：非整除上限的末桶标签（${labels2[10]}）`);
+
+  // 8b-2 compute：桶序（不走标签升序）+ 空组 + 边界桶
+  const numSpec = groupSpec({ grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }] });
+  const numComputed = computePivot(numSpec, numGrid, { lang: "zh-CN" });
+  const numLabels = numComputed.rows.map((r) => r.label);
+  assert(
+    JSON.stringify(numLabels) === JSON.stringify(["<0", "0-1000", "1000-2000", "2000-3000", "3000-4000", "4000-5000", "5000-6000", "6000-7000", "7000-8000", "8000-9000", "9000-10000", ">10000"]),
+    `compute 数值分组：12 桶按桶序（${numLabels.slice(0, 3).join("|")}…）`,
+  );
+  const countOf = (label: string): unknown => numComputed.rows.find((r) => r.label === label)?.values[0];
+  assert(countOf("<0") === 1, "compute 数值分组：<0 边界桶计数 1");
+  assert(countOf("0-1000") === 1 && countOf("9000-10000") === 1, "compute 数值分组：首末桶各 1（首尾项）");
+  assert(countOf(">10000") === 1, "compute 数值分组：>10000 边界桶计数 1");
+  // 空组：只有 2500 与 10500 时中间桶全空，count=0
+  const sparseGrid: PivotGrid = [["销售额", "数量"], [2500, 5], [10500, 7]];
+  const sparseSpec = groupSpec({
+    source: { sheet: "明细", ref: "A1:B3" },
+    grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 11000, interval: 1000 }],
+  });
+  const sparseComputed = computePivot(sparseSpec, sparseGrid, { lang: "zh-CN" });
+  const sparseZero = sparseComputed.rows.filter((r) => r.values[0] === 0).length;
+  assert(sparseComputed.rows.length === 11, `compute 数值分组：空组保留 11 桶（11 个内桶，实际 ${sparseComputed.rows.length}）`);
+  assert(sparseZero === 9, `compute 数值分组：9 个空桶计 0（实际 ${sparseZero}）`);
+  assert(sparseComputed.grandTotal.values[0] === 2, "compute 数值分组：总计不受分桶影响");
+
+  // 8c-1 日期分桶：跨月同桶、空档月保留、季桶首日
+  assert(dateBucketKey({ y: 2026, m: 1, d: 31 }, "months") === "2026-01", "日期分桶：跨月边界（1/31 归 1 月）");
+  assert(dateBucketKey({ y: 2026, m: 2, d: 1 }, "months") === "2026-02", "日期分桶：2/1 归 2 月");
+  assert(dateBucketKey({ y: 2026, m: 4, d: 18 }, "quarters") === "2026-Q2", "日期分桶：4 月归 Q2");
+  const gapBuckets = buildDateBuckets([{ y: 2026, m: 1, d: 5 }, { y: 2026, m: 4, d: 18 }], "months");
+  assert(
+    !!gapBuckets && gapBuckets.length === 4 && gapBuckets.map((b) => b.label).join(",") === "2026-01,2026-02,2026-03,2026-04",
+    "日期分桶：空档月连续保留（1-4 月）",
+  );
+  assert(gapBuckets?.[1].iso === "2026-02-01" && gapBuckets?.[3].iso === "2026-04-01", "日期分桶：桶首日（<d v> 用）");
+  assert(dateBucketStartIso("2026-Q2", "quarters") === "2026-04-01", "日期分桶：季桶首日 = 季首月 1 日");
+
+  // 8c-2 compute 日期分组（月 / 季）
+  const dateGrid: PivotGrid = [
+    ["日期", "数量"],
+    ["2026-01-05", 100], ["2026-01-20", 200], ["2026-02-11", 300],
+    ["2026-03-02", 400], ["2026-03-31", 500], ["2026-04-18", 600],
+  ];
+  const monthSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B7" },
+    rows: ["日期"], cols: [],
+    values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+    grouping: [{ field: "日期", kind: "date", by: "months" }],
+  });
+  const monthComputed = computePivot(monthSpec, dateGrid, { lang: "zh-CN" });
+  assert(
+    JSON.stringify(monthComputed.rows.map((r) => r.label)) === JSON.stringify(["2026-01", "2026-02", "2026-03", "2026-04"]),
+    "compute 日期分组（月）：四个月桶按时间序",
+  );
+  const sumOf = (rows: { label: string; values: unknown[] }[], label: string): unknown => rows.find((r) => r.label === label)?.values[0];
+  assert(sumOf(monthComputed.rows, "2026-01") === 300, "compute 日期分组：跨月内同桶求和（1 月=300）");
+  assert(sumOf(monthComputed.rows, "2026-03") === 900, "compute 日期分组：3 月=900");
+  const quarterSpec: PivotSpec = { ...monthSpec, grouping: [{ field: "日期", kind: "date", by: "quarters" }] };
+  const quarterComputed = computePivot(quarterSpec, dateGrid, { lang: "zh-CN" });
+  assert(
+    quarterComputed.rows.length === 2 && sumOf(quarterComputed.rows, "2026-Q1") === 1500 && sumOf(quarterComputed.rows, "2026-Q2") === 600,
+    "compute 日期分组（季）：Q1=1500 / Q2=600",
+  );
+  const yearSpec: PivotSpec = { ...monthSpec, grouping: [{ field: "日期", kind: "date", by: "years" }] };
+  const yearComputed = computePivot(yearSpec, dateGrid, { lang: "zh-CN" });
+  assert(yearComputed.rows.length === 1 && sumOf(yearComputed.rows, "2026") === 2100, "compute 日期分组（年）：单桶 2100");
+  const badDateSpec: PivotSpec = { ...monthSpec, source: { sheet: "明细", ref: "A1:B2" } };
+  assertThrows(() => computePivot(badDateSpec, [["日期", "数量"], ["2026/1/5", 1]], { lang: "zh-CN" }), /不是日期值/, "compute 日期分组：非 ISO 值报错");
+
+  // 8b/8c-3 写回：fieldGroup / rangePr / groupItems 逐属性 + 轴下标重映射
+    const zip = makeMinimalXlsx(["明细", "透视"]);
+    const numSpecAttach = groupSpec({ grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }] });
+    const res = await attachPivotPackage(zip, numSpecAttach, numGrid);
+    const cd = res.parts.cacheDefinitionXml;
+    const pt = res.parts.pivotTableXml;
+    assert(cd.includes(`<cacheFields count="4">`), "写回数值分组：cacheFields count=3+1");
+    assert(cd.includes(`<cacheField name="销售额2" numFmtId="0"><sharedItems count="0" containsInteger="1" containsNumber="1" containsSemiMixedTypes="0" containsString="0"/>`), "写回数值分组：追加字段名 + sharedItems 标志（整数列）");
+    assert(cd.includes(`<fieldGroup par="3" base="1"><rangePr autoStart="1" autoEnd="1" groupBy="range" startNum="0" endNum="10000" groupInterval="1000"/>`), "写回数值分组：fieldGroup par/base + rangePr 逐属性");
+    assert(cd.includes(`<groupItems count="12"><s v="&lt;0"/><s v="0-1000"/>`), "写回数值分组：groupItems <s> 含边界桶（转义）");
+    assert(cd.includes(`<s v="&gt;10000"/></groupItems>`), "写回数值分组：末桶 >end");
+    assert(pt.includes(`<pivotFields count="4">`), "写回数值分组：pivotFields count=3+1");
+    assert(pt.includes(`<pivotField showAll="0"/><pivotField dataField="1" showAll="0"/><pivotField showAll="0"/>`), "写回数值分组：基字段退轴（值字段保留 dataField）");
+    assert(pt.includes(`<pivotField axis="axisRow" showAll="0"><items count="13">`), "写回数值分组：追加轴字段 items=桶数+default");
+    assert(pt.includes(`<rowFields count="1"><field x="3"/></rowFields>`), "写回数值分组：rowFields 指追加字段");
+    assert(pt.includes(`<location ref="A3:B16"`), "写回数值分组：location 按桶数（1+12+1=14 行）");
+    const pkgErrors = await checkPivotPackage(zip);
+    assert(pkgErrors.length === 0, `写回数值分组：整包校验零错误${pkgErrors.length ? `（${pkgErrors.join("；")}）` : ""}`);
+    const detail = parseCacheDefinitionDetail(cd);
+    assert(detail.fields.length === 4 && detail.fields[3]?.grouped === true && detail.fields[3]?.groupKind === "numeric" && detail.fields[3]?.groupBy === "range" && detail.fields[3]?.groupInterval === "1000", "写回数值分组：解析器读回 grouped/numeric/range/1000");
+    assert(detail.fields[1]?.grouped !== true, "写回数值分组：基字段不判 grouped");
+
+    // 8c 写回：月 / 季
+    const dateZip = makeMinimalXlsx(["明细", "透视"]);
+    const monthSpecAttach = baseSpec({
+      source: { sheet: "明细", ref: "A1:B7" },
+      rows: ["日期"], cols: [],
+      values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+      grouping: [{ field: "日期", kind: "date", by: "months" }],
+    });
+    const monthRes = await attachPivotPackage(dateZip, monthSpecAttach, dateGrid);
+    const mcd = monthRes.parts.cacheDefinitionXml;
+    const mpt = monthRes.parts.pivotTableXml;
+    assert(mcd.includes(`<cacheField name="日期2" numFmtId="0"><sharedItems count="0" containsNumber="1" containsSemiMixedTypes="0" containsString="0"/>`), "写回日期分组：追加字段 + sharedItems 标志");
+    assert(mcd.includes(`<fieldGroup par="2" base="0"><rangePr autoStart="1" autoEnd="1" groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-04-18T00:00:00" groupInterval="1"/>`), "写回日期分组：rangePr groupBy/startDate/endDate 逐属性");
+    assert(mcd.includes(`<groupItems count="4"><d v="2026-01-01T00:00:00"/><d v="2026-02-01T00:00:00"/><d v="2026-03-01T00:00:00"/><d v="2026-04-01T00:00:00"/></groupItems>`), "写回日期分组：groupItems <d> 逐桶首日");
+    assert(mpt.includes(`<rowFields count="1"><field x="2"/></rowFields>`), "写回日期分组：rowFields 指追加字段");
+    const monthPkgErrors = await checkPivotPackage(dateZip);
+    assert(monthPkgErrors.length === 0, `写回日期分组（月）：整包校验零错误${monthPkgErrors.length ? `（${monthPkgErrors.join("；")}）` : ""}`);
+    const monthDetail = parseCacheDefinitionDetail(mcd);
+    assert(monthDetail.fields[2]?.grouped === true && monthDetail.fields[2]?.groupKind === "date" && monthDetail.fields[2]?.groupBy === "months", "写回日期分组：解析器读回 grouped/date/months");
+
+    const quarterZip = makeMinimalXlsx(["明细", "透视"]);
+    const quarterSpecAttach: PivotSpec = { ...monthSpecAttach, grouping: [{ field: "日期", kind: "date", by: "quarters" }] };
+    const quarterRes = await attachPivotPackage(quarterZip, quarterSpecAttach, dateGrid);
+    const qcd = quarterRes.parts.cacheDefinitionXml;
+    assert(qcd.includes(`groupBy="quarters"`) && qcd.includes(`<groupItems count="2"><d v="2026-01-01T00:00:00"/><d v="2026-04-01T00:00:00"/></groupItems>`), "写回日期分组（季）：rangePr + 两个季桶");
+    assert((await checkPivotPackage(quarterZip)).length === 0, "写回日期分组（季）：整包校验零错误");
+
+    // 分组 + saveData=1 拒绝（records 未产出该形状，缺省 saveData=0 不受影响）
+    assertThrows(
+      () => buildCacheDefinition(numSpecAttach, numGrid, { saveData: true }),
+      /saveData=1/,
+      "写回分组：saveData=1 明确拒绝",
+    );
+
+    // 8b-5 列轴分组：colFields 指追加字段、追加 pivotField axis=axisCol、estimatePivotLayout 按桶数
+    const colGroupSpec = baseSpec({
+      source: { sheet: "明细", ref: "A1:C11" },
+      rows: ["区域"], cols: ["销售额"],
+      values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+      grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }],
+    });
+    const colZip = makeMinimalXlsx(["明细", "透视"]);
+    const colRes = await attachPivotPackage(colZip, colGroupSpec, numGrid);
+    const cpt = colRes.parts.pivotTableXml;
+    assert(cpt.includes(`<colFields count="1"><field x="3"/></colFields>`), `写回列轴分组：colFields 指追加字段（${(cpt.match(/<colFields[^>]*>[\s\S]*?<\/colFields>/) || [""])[0]}）`);
+    assert(cpt.includes(`<pivotField axis="axisCol" showAll="0"><items count="13">`), "写回列轴分组：追加 pivotField axis=axisCol + items");
+    assert(cpt.includes(`<rowFields count="1"><field x="0"/></rowFields>`), "写回列轴分组：rowFields 不受影响");
+    const colComputed = computePivot(colGroupSpec, numGrid, { lang: "zh-CN" });
+    assert(colComputed.columns.length === 13, `compute 列轴分组：12 桶 + 1 总计列（实际 ${colComputed.columns.length}）`);
+    assert((await checkPivotPackage(colZip)).length === 0, "写回列轴分组：整包校验零错误");
+
+    // 8b/8c-4 保存链路全链：def.grouping → attachCreatedPivots → 输出文件整包校验 + 解析器读回
+    resetPivotDefsForTests();
+    const specForAttach = groupSpec({ host: { sheet: "透视", cell: "A3" }, grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }] });
+    const { render } = renderPivotFromGrid(specForAttach, numGrid, { lang: "zh-CN" });
+    // 快照带宿主表 + 静态区（表头指纹校验的前置；缺宿主表 attach 会 host-sheet-missing 跳过——假绿）
+    const numAnchor = { row: 2, col: 0 };
+    const hostCellData: Record<string, Record<string, { v: unknown }>> = {};
+    for (const cell of render.cells) {
+      const rowKey = String(numAnchor.row + cell.r);
+      (hostCellData[rowKey] ??= {})[String(numAnchor.col + cell.c)] = { v: cell.v };
+    }
+    const snapshot = {
+      sheets: [
+        { id: "s1", name: "明细", cellData: Object.fromEntries(numGrid.map((row, r) => [String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }]))])) },
+        { id: "s2", name: "透视", cellData: hostCellData },
+      ],
+    };
+    const def: PivotSessionDef = {
+      spec: specForAttach,
+      header: pivotHeaderSignature(render),
+      headerRows: render.headerRows,
+      rows: render.rows,
+      cols: render.cols,
+    };
+    // 干净工作簿直接走 attachCreatedPivots（预挂会让断言过的是预挂部件，回归抓不到）
+    const zip2 = makeMinimalXlsx(["明细", "透视"]);
+    const buffer2 = (await zip2.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const out = await attachCreatedPivots({ ...snapshot, __pivotDefs: [def] }, buffer2, {});
+    const outZip = await JSZip.loadAsync(out);
+    const attachErrors = await checkPivotPackage(outZip);
+    assert(attachErrors.length === 0, `保存链路：分组 def 写出整包校验零错误${attachErrors.length ? `（${attachErrors.join("；")}）` : ""}`);
+    const outCd = await outZip.file("xl/pivotCache/pivotCacheDefinition1.xml")!.async("string");
+    assert(outCd.includes(`groupBy="range"`) && outCd.includes(`name="销售额2"`), "保存链路：输出文件带 fieldGroup（range）");
+    const outDetail = parseCacheDefinitionDetail(outCd);
+    assert(outDetail.fields[3]?.grouped === true && outDetail.fields[3]?.groupKind === "numeric", "保存链路：输出文件解析器读回分组");
+    resetPivotDefsForTests();
+
+    // 8c-6 快照通道日期列换 ISO：cellData 用序列数（Univer 日期格原始值）时 attach 仍产出分组部件
+    //（e2e 15.8c2 抓过：快照网格日期列是序列数，分组 compute 只认 ISO → attach 抛「不是日期值」→ 部件没写出）
+    const serialOf = (y: number, m: number, d: number): number =>
+      Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+    const serialRows: [number, number][] = [
+      [serialOf(2026, 1, 5), 100], [serialOf(2026, 1, 20), 200], [serialOf(2026, 2, 11), 300],
+      [serialOf(2026, 3, 2), 400], [serialOf(2026, 3, 31), 500], [serialOf(2026, 4, 18), 600],
+    ];
+    const dateSnapshot = {
+      sheets: [{
+        id: "s1", name: "明细",
+        cellData: Object.fromEntries([["日期", "数量"], ...serialRows].map((row, r) => [
+          String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }])),
+        ])),
+      }],
+    };
+    const dateDefSpec = baseSpec({
+      source: { sheet: "明细", ref: "A1:B7" },
+      host: { sheet: "透视", cell: "A3" },
+      rows: ["日期"], cols: [],
+      values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+      grouping: [{ field: "日期", kind: "date", by: "months" }],
+    });
+    const { render: dateRender } = renderPivotFromGrid(dateDefSpec, dateGrid, { lang: "zh-CN" });
+    const dateAnchor = { row: 2, col: 0 };
+    const dateHostCells: Record<string, Record<string, { v: unknown }>> = {};
+    for (const cell of dateRender.cells) {
+      const rowKey = String(dateAnchor.row + cell.r);
+      (dateHostCells[rowKey] ??= {})[String(dateAnchor.col + cell.c)] = { v: cell.v };
+    }
+    (dateSnapshot.sheets as any[]).push({ id: "s2", name: "透视", cellData: dateHostCells });
+    const dateDef: PivotSessionDef = {
+      spec: dateDefSpec,
+      header: pivotHeaderSignature(dateRender),
+      headerRows: dateRender.headerRows,
+      rows: dateRender.rows,
+      cols: dateRender.cols,
+    };
+    const dateZip2 = makeMinimalXlsx(["明细", "透视"]);
+    const dateBuffer = (await dateZip2.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const dateOut = await attachCreatedPivots({ ...dateSnapshot, __pivotDefs: [dateDef] }, dateBuffer, {});
+    const dateOutZip = await JSZip.loadAsync(dateOut);
+    const dateOutErrors = await checkPivotPackage(dateOutZip);
+    assert(dateOutErrors.length === 0, `保存链路：快照序列数 + 日期分组整包校验零错误${dateOutErrors.length ? `（${dateOutErrors.join("；")}）` : ""}`);
+    const dateOutCd = await dateOutZip.file("xl/pivotCache/pivotCacheDefinition1.xml")!.async("string");
+    assert(dateOutCd.includes(`groupBy="months"`) && dateOutCd.includes(`<groupItems count="4"><d v="2026-01-01T00:00:00"/>`), "保存链路：序列数换 ISO 后 fieldGroup/groupItems <d> 正确");
+    const dateOutPt = await dateOutZip.file("xl/pivotTables/pivotTable1.xml")!.async("string");
+    assert(dateOutPt.includes(`<rowFields count="1"><field x="2"/></rowFields>`), "保存链路：序列数路径 rowFields 指追加字段");
+    resetPivotDefsForTests();
+
+    // 8-5 判定表联动：带分组的导入表维持只读，原因文案区分 数值/日期 分组
+    const reasonNum = importedSpecIssueText({ rule: 1, kind: "groupedField", field: "数量", groupKind: "numeric" }, "zh-CN");
+    const reasonDate = importedSpecIssueText({ rule: 1, kind: "groupedField", field: "日期", groupKind: "date" }, "zh-CN");
+    assert(reasonNum.includes("数值分组") && reasonNum.includes("数量"), `判定表联动：数值分组原因文案（${reasonNum}）`);
+    assert(reasonDate.includes("日期分组") && reasonDate.includes("日期"), `判定表联动：日期分组原因文案（${reasonDate}）`);
+    const reasonNumEn = importedSpecIssueText({ rule: 1, kind: "groupedField", field: "Qty", groupKind: "numeric" }, "en-US");
+    assert(reasonNumEn.toLowerCase().includes("numeric grouping"), "判定表联动：en 文案对称");
+}
+
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -4062,6 +4340,7 @@ async function main(): Promise<void> {
 
   console.log("== PV2-4: 导入表改档摘旧接新 ==");
   await testImportedRespecStripAttach();
+  await testPivotGrouping();
 
   console.log("== PV2-5: 页字段筛选生效 ==");
   testPv25ComputeFilter();

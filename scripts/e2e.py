@@ -2814,6 +2814,358 @@ try:
     else:
         check(False, f"计算字段导入链用例异常: {r}")
 
+    # 15.8c1 数值分组（PV2-8b）：会话表（行=销售额、计数）→ 面板菜单「数值分组…」填 0/50/200 → 应用
+    #   → 静态区按桶（0-50/50-100/100-150/150-200 计数 2/5/3/1、总计 11）→ 撤销回 11 叶行 → 重做
+    #   → 保存抓下载 → 解包：追加 cacheField 销售额2（fieldGroup par=4 base=3 + rangePr + groupItems <s>）、
+    #   pivotFields count=5、rowFields x=4、items=桶数+default、整包自检过 → 清除分组应用回叶行
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      const snap0 = await S.getSnapshot();
+      const { __pivotDefs: _d0, __pivotUnitId: _u0, __pivots: _p0, __pivotRaw: _r0, __pivotEdited: _e0, ...snap } = snap0;
+      await S.loadSnapshot({ ...snap, id: 'pv2c1-' + Date.now() }, '透视分组.xlsx', null);
+      await new Promise(r => setTimeout(r, 600));
+      const wb = S.api.getActiveWorkbook();
+      const ws = wb.getActiveSheet();
+      const srcName = ws.getSheetName();
+""" + PV2_DATA_JS + """
+      const created = await S.runTask('pivot-create', {
+        sheet: srcName, range: 'A1:D12', rows: ['销售额'], cols: [],
+        values: [{ field: '销售额', agg: 'count' }], name: 'PivotTablePV2C1',
+      });
+      await new Promise(r => setTimeout(r, 500));
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const before = { a1: g('A1'), a2: g('A2'), a12: g('A12'), a13: g('A13') };
+      // 打开字段面板 → 销售额（chips[3]）菜单 → 数值分组…
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const panel = document.querySelector('.pivot-field-panel');
+      const chips = [...(panel?.querySelectorAll('.field-chip-btn') ?? [])];
+      chips[3]?.click();
+      await new Promise(r => setTimeout(r, 300));
+      let pop = [...document.querySelectorAll('.popover')].pop();
+      const openBtn = pop?.querySelector('[data-testid="pivot-group-numeric-open"]');
+      openBtn?.click();
+      await new Promise(r => setTimeout(r, 300));
+      // 参数 0 / 50 / 200（React 受控输入走原生 setter + input 事件）
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      const setNum = (testid, val) => {
+        const input = [...document.querySelectorAll('.popover input[data-testid]')].find((i) => i.getAttribute('data-testid') === testid);
+        if (!input) return false;
+        setter.call(input, String(val)); input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      };
+      const okSet = [setNum('pivot-group-start', 0), setNum('pivot-group-step', 50), setNum('pivot-group-end', 200)];
+      await new Promise(r => setTimeout(r, 300));
+      pop = [...document.querySelectorAll('.popover')].pop();
+      pop?.querySelector('[data-testid="pivot-group-apply"]')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewOk = previewText.includes('0-50') && previewText.includes('150-200') && !previewText.includes('东区');
+      // 应用 → 静态区按桶
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      let applied = false;
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { applied = true; break; }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), b3: g('B3'),
+                      a4: g('A4'), b4: g('B4'), a5: g('A5'), b5: g('B5'), a6: g('A6'), b6: g('B6') };
+      // 撤销回 11 叶行 → 重做回桶
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const undone = { a2: g('A2'), a13: g('A13') };
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const redone = { a2: g('A2') };
+      // 清除分组（保存前：保存后会话 def 清空、工具条不再浮现）→ 应用 → 回叶行
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const panel2 = document.querySelector('.pivot-field-panel');
+      const chips2 = [...(panel2?.querySelectorAll('.field-chip-btn') ?? [])];
+      chips2[3]?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const pop2 = [...document.querySelectorAll('.popover')].pop();
+      const summary = pop2?.querySelector('.pivot-group-summary')?.textContent ?? '';
+      pop2?.querySelector('[data-testid="pivot-group-clear"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...(panel2?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      let cleared = false;
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { cleared = true; break; }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const afterClear = { a2: g('A2'), a13: g('A13'), b13: g('B13') };
+      // 重新应用分组（0/50/200）→ 桶布局 → 保存对账带分组的部件
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const panel3 = document.querySelector('.pivot-field-panel');
+      const chips3 = [...(panel3?.querySelectorAll('.field-chip-btn') ?? [])];
+      chips3[3]?.click();
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover')].pop()?.querySelector('[data-testid="pivot-group-numeric-open"]')?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const setNum2 = (testid, val) => {
+        const input = [...document.querySelectorAll('.popover input[data-testid]')].find((i) => i.getAttribute('data-testid') === testid);
+        if (!input) return false;
+        setter.call(input, String(val)); input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      };
+      const reApplied = [setNum2('pivot-group-start', 0), setNum2('pivot-group-step', 50), setNum2('pivot-group-end', 200)];
+      await new Promise(r => setTimeout(r, 300));
+      [...document.querySelectorAll('.popover')].pop()?.querySelector('[data-testid="pivot-group-apply"]')?.click();
+      await new Promise(r => setTimeout(r, 400));
+      [...(panel3?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      let reappliedToast = false;
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { reappliedToast = true; break; }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const afterReapply = { a2: g('A2'), b2: g('B2'), a6: g('A6') };
+      // 保存抓下载 → 解包对账
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let bytesLen = 0, zipChecks = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        bytesLen = ab.byteLength;
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (S.JSZip && S.checkPivotPackage) {
+          const zip = await S.JSZip.loadAsync(ab);
+          const cdNames = Object.keys(zip.files).filter(n => /^xl\\/pivotCache\\/pivotCacheDefinition\\d+\\.xml$/.test(n));
+          const cd = cdNames.length ? await zip.file(cdNames[0]).async('string') : '';
+          const ptNames = Object.keys(zip.files).filter(n => /^xl\\/pivotTables\\/pivotTable\\d+\\.xml$/.test(n));
+          const pt = ptNames.length ? await zip.file(ptNames[0]).async('string') : '';
+          const errors = await S.checkPivotPackage(zip);
+          zipChecks = {
+            cdFields: (cd.match(/<cacheFields count="\\d+">/) || [''])[0],
+            groupedField: cd.includes('name="销售额2"'),
+            fieldGroupAttrs: (cd.match(/<fieldGroup par="\\d+" base="\\d+">/) || [''])[0],
+            rangePr: (cd.match(/<rangePr [^>]*groupBy="range"[^>]*\\/>/) || [''])[0],
+            groupItems: (cd.match(/<groupItems count="\\d+">[\\s\\S]*?<\\/groupItems>/) || [''])[0],
+            ptPivotFields: (pt.match(/<pivotFields count="\\d+">/) || [''])[0],
+            ptBaseField: pt.includes('<pivotField dataField="1" showAll="0"/>'),
+            ptRowFields: (pt.match(/<rowFields[^>]*>[\\s\\S]*?<\\/rowFields>/) || [''])[0],
+            ptItems: (pt.match(/<pivotField axis="axisRow" showAll="0"><items count="\\d+">/) || [''])[0],
+            locRef: (pt.match(/location ref="[^"]*"/) || [''])[0],
+            checkErrors: errors,
+          };
+        }
+      }
+      const doc = S.docs().find(d => d.name === '透视分组.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { created: created.created, before, okSet, previewOk, applied, after, undone, redone,
+               summary, cleared, afterClear, reApplied, reappliedToast, afterReapply,
+               bytesLen, zipChecks };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"数值分组用例异常: {r}")
+    elif isinstance(r, dict):
+        check(r.get("created") == "PivotTablePV2C1", f"数值分组：会话表创建（{r.get('created')}）")
+        b = r.get("before") or {}
+        check(b.get("a1") == "行标签" and b.get("a2") == "30" and b.get("a12") == "200" and b.get("a13") == "总计", f"数值分组：改档前 11 叶行（A2={b.get('a2')} A13={b.get('a13')}）")
+        okSet = r.get("okSet") or []
+        check(all(okSet), f"数值分组：参数输入 0/50/200 注入（{okSet}）")
+        check(bool(r.get("previewOk")), "数值分组：草稿预览按桶（0-50…150-200，无东区）")
+        check(bool(r.get("applied")), "数值分组：应用成功 toast")
+        a = r.get("after") or {}
+        check(a.get("a1") == "行标签" and a.get("b1") == "计数项:销售额", f"数值分组：桶表头（{a.get('a1')} | {a.get('b1')}）")
+        check(a.get("a2") == "0-50" and a.get("b2") == "1", f"数值分组：首桶 0-50 计 1（30；50 归下桶：{a.get('a2')}·{a.get('b2')}）")
+        check(a.get("a3") == "50-100" and a.get("b3") == "5", f"数值分组：50-100 计 5（{a.get('b3')}）")
+        check(a.get("a4") == "100-150" and a.get("b4") == "3", f"数值分组：100-150 计 3（{a.get('b4')}）")
+        check(a.get("a5") == "150-200" and a.get("b5") == "2", f"数值分组：末桶 150-200 计 2（150 归本桶+200：{a.get('b5')}）")
+        check(a.get("a6") == "总计" and a.get("b6") == "11", f"数值分组：总计 11（{a.get('a6')}·{a.get('b6')}）")
+        u = r.get("undone") or {}
+        check(u.get("a2") == "30" and u.get("a13") == "总计", f"数值分组：撤销一步回叶行（A2={u.get('a2')}）")
+        rd = r.get("redone") or {}
+        check(rd.get("a2") == "0-50", f"数值分组：重做恢复桶（{rd.get('a2')}）")
+        zc = r.get("zipChecks") or {}
+        check(bool(r.get("bytesLen")), f"数值分组：保存触发下载（{r.get('bytesLen')} 字节）")
+        check(zc.get("cdFields") == '<cacheFields count="5">', f"数值分组：cacheFields count=4+1（{zc.get('cdFields')}）")
+        check(bool(zc.get("groupedField")), "数值分组：追加 cacheField 销售额2")
+        check(zc.get("fieldGroupAttrs") == '<fieldGroup par="4" base="3">', f"数值分组：fieldGroup par=4 base=3（{zc.get('fieldGroupAttrs')}）")
+        check(zc.get("rangePr") == '<rangePr autoStart="1" autoEnd="1" groupBy="range" startNum="0" endNum="200" groupInterval="50"/>', f"数值分组：rangePr 逐属性（{zc.get('rangePr')}）")
+        check(zc.get("groupItems") == '<groupItems count="4"><s v="0-50"/><s v="50-100"/><s v="100-150"/><s v="150-200"/></groupItems>', f"数值分组：groupItems <s> 逐桶（{zc.get('groupItems')}）")
+        check(zc.get("ptPivotFields") == '<pivotFields count="5">', f"数值分组：pivotFields count=4+1（{zc.get('ptPivotFields')}）")
+        check(bool(zc.get("ptBaseField")), "数值分组：基字段退轴保留 dataField")
+        check(zc.get("ptRowFields") == '<rowFields count="1"><field x="4"/></rowFields>', f"数值分组：rowFields 指追加字段（{zc.get('ptRowFields')}）")
+        check(zc.get("ptItems") == '<pivotField axis="axisRow" showAll="0"><items count="5">', f"数值分组：items=桶数+default（{zc.get('ptItems')}）")
+        check(zc.get("locRef") == 'location ref="A1:B6"', f"数值分组：location 按桶数（{zc.get('locRef')}）")
+        check(zc.get("checkErrors") == [], f"数值分组：checkPivotPackage 过（{zc.get('checkErrors')}）")
+        check("数值分组" in str(r.get("summary")) and "0" in str(r.get("summary")), f"数值分组：菜单显示已分组摘要（{r.get('summary')}）")
+        check(bool(r.get("cleared")), "数值分组：清除分组应用成功")
+        ac = r.get("afterClear") or {}
+        check(ac.get("a2") == "30" and ac.get("a13") == "总计" and ac.get("b13") == "11", f"数值分组：清除后回 11 叶行（A2={ac.get('a2')} 总计={ac.get('b13')}）")
+        check(all(r.get("reApplied") or []), f"数值分组：重新应用分组参数注入（{r.get('reApplied')}）")
+        check(bool(r.get("reappliedToast")), "数值分组：重新应用成功")
+        ar = r.get("afterReapply") or {}
+        check(ar.get("a2") == "0-50" and ar.get("a6") == "总计", f"数值分组：重新应用回桶布局（A2={ar.get('a2')}）")
+    else:
+        check(False, f"数值分组用例异常: {r}")
+
+    # 15.8c2 日期分组（PV2-8c）：日期列（序列数 + yyyy-mm-dd 格式）建表 → 面板菜单「按月」→ 应用
+    #   → 静态区按月桶（2026-01..04 求和 300/300/900/600、总计 2100）→ 保存抓下载 → 解包：
+    #   fieldGroup par=2 base=0 + rangePr groupBy=months/startDate/endDate + groupItems <d> 逐桶首日、整包自检过
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      const snap0 = await S.getSnapshot();
+      const { __pivotDefs: _d0, __pivotUnitId: _u0, __pivots: _p0, __pivotRaw: _r0, __pivotEdited: _e0, ...snap } = snap0;
+      await S.loadSnapshot({ ...snap, id: 'pv2c2-' + Date.now() }, '透视日期分组.xlsx', null);
+      await new Promise(r => setTimeout(r, 600));
+      const wb = S.api.getActiveWorkbook();
+      const ws = wb.getActiveSheet();
+      const srcName = ws.getSheetName();
+      const serial = (y, m, d) => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+      const rows = [
+        ['日期', '数量'],
+        [serial(2026, 1, 5), 100], [serial(2026, 1, 20), 200], [serial(2026, 2, 11), 300],
+        [serial(2026, 3, 2), 400], [serial(2026, 3, 31), 500], [serial(2026, 4, 18), 600],
+      ];
+      ws.getRange(0, 0, rows.length, 2).setValues(rows);
+      ws.getRange(1, 0, rows.length - 1, 1).setNumberFormat('yyyy-mm-dd');
+      await new Promise(r => setTimeout(r, 500));
+      const created = await S.runTask('pivot-create', {
+        sheet: srcName, range: 'A1:B7', rows: ['日期'], cols: [],
+        values: [{ field: '数量', agg: 'sum' }], name: 'PivotTablePV2C2',
+      });
+      await new Promise(r => setTimeout(r, 500));
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const before = { a1: g('A1'), a2: g('A2') };
+      // 打开字段面板 → 日期（chips[0]）菜单 → 按月
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板')?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const panel = document.querySelector('.pivot-field-panel');
+      const chips = [...(panel?.querySelectorAll('.field-chip-btn') ?? [])];
+      chips[0]?.click();
+      await new Promise(r => setTimeout(r, 300));
+      const pop = [...document.querySelectorAll('.popover')].pop();
+      const byMonth = pop?.querySelector('[data-testid="pivot-group-months"]');
+      const byQuarter = !!pop?.querySelector('[data-testid="pivot-group-quarters"]');
+      const byYear = !!pop?.querySelector('[data-testid="pivot-group-years"]');
+      byMonth?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewOk = previewText.includes('2026-03') && !previewText.includes('2026-03-02');
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      let applied = false;
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { applied = true; break; }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), b3: g('B3'),
+                      a4: g('A4'), b4: g('B4'), a5: g('A5'), b5: g('B5'), a6: g('A6'), b6: g('B6') };
+      // 撤销回日期叶行 → 重做
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const undone = { a2: g('A2') };
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      // 保存抓下载 → 解包
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let bytesLen = 0, zipChecks = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        bytesLen = ab.byteLength;
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (S.JSZip && S.checkPivotPackage) {
+          const zip = await S.JSZip.loadAsync(ab);
+          const cdNames = Object.keys(zip.files).filter(n => /^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(n));
+          const cd = cdNames.length ? await zip.file(cdNames[0]).async('string') : '';
+          const ptNames = Object.keys(zip.files).filter(n => /^xl\/pivotTables\/pivotTable\d+\.xml$/.test(n));
+          const pt = ptNames.length ? await zip.file(ptNames[0]).async('string') : '';
+          const errors = await S.checkPivotPackage(zip);
+          zipChecks = {
+            cdFields: (cd.match(/<cacheFields count="\d+">/) || [''])[0],
+            groupedField: cd.includes('name="日期2"'),
+            fieldGroupAttrs: (cd.match(/<fieldGroup par="\d+" base="\d+">/) || [''])[0],
+            rangePr: (cd.match(/<rangePr [^>]*groupBy="months"[^>]*\/>/) || [''])[0],
+            groupItems: (cd.match(/<groupItems count="\d+">[\s\S]*?<\/groupItems>/) || [''])[0],
+            ptRowFields: (pt.match(/<rowFields[^>]*>[\s\S]*?<\/rowFields>/) || [''])[0],
+            locRef: (pt.match(/location ref="[^"]*"/) || [''])[0],
+            checkErrors: errors,
+          };
+        }
+      }
+      const doc = S.docs().find(d => d.name === '透视日期分组.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { created: created.created, before, byMonth: !!byMonth, byQuarter, byYear, previewOk, applied,
+               after, undone, bytesLen, zipChecks };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"日期分组用例异常: {r}")
+    elif isinstance(r, dict):
+        check(r.get("created") == "PivotTablePV2C2", f"日期分组：会话表创建（{r.get('created')}）")
+        b = r.get("before") or {}
+        check(b.get("a1") == "行标签" and b.get("a2") == "2026-01-05", f"日期分组：改档前日期叶行（{b}）")
+        check(bool(r.get("byMonth")) and bool(r.get("byQuarter")) and bool(r.get("byYear")), "日期分组：菜单给 按年/按季/按月 三档")
+        check(bool(r.get("previewOk")), "日期分组：草稿预览按月桶（2026-01…2026-04）")
+        check(bool(r.get("applied")), "日期分组：应用成功 toast")
+        a = r.get("after") or {}
+        check(a.get("a1") == "行标签" and a.get("b1") == "求和项:数量", f"日期分组：桶表头（{a.get('a1')} | {a.get('b1')}）")
+        check(a.get("a2") == "2026-01" and a.get("b2") == "300", f"日期分组：1 月桶 300（{a.get('a2')}·{a.get('b2')}）")
+        check(a.get("a3") == "2026-02" and a.get("b3") == "300", f"日期分组：2 月桶 300（{a.get('b3')}）")
+        check(a.get("a4") == "2026-03" and a.get("b4") == "900", f"日期分组：3 月桶 900（{a.get('b4')}）")
+        check(a.get("a5") == "2026-04" and a.get("b5") == "600", f"日期分组：4 月桶 600（{a.get('b5')}）")
+        check(a.get("a6") == "总计" and a.get("b6") == "2100", f"日期分组：总计 2100（{a.get('a6')}·{a.get('b6')}）")
+        u = r.get("undone") or {}
+        check(u.get("a2") == "2026-01-05", f"日期分组：撤销一步回日期叶行（{u.get('a2')}）")
+        zc = r.get("zipChecks") or {}
+        check(bool(r.get("bytesLen")), f"日期分组：保存触发下载（{r.get('bytesLen')} 字节）")
+        check(zc.get("cdFields") == '<cacheFields count="3">', f"日期分组：cacheFields count=2+1（{zc.get('cdFields')}）")
+        check(bool(zc.get("groupedField")), "日期分组：追加 cacheField 日期2")
+        check(zc.get("fieldGroupAttrs") == '<fieldGroup par="2" base="0">', f"日期分组：fieldGroup par=2 base=0（{zc.get('fieldGroupAttrs')}）")
+        check(zc.get("rangePr") == '<rangePr autoStart="1" autoEnd="1" groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-04-18T00:00:00" groupInterval="1"/>', f"日期分组：rangePr 逐属性（{zc.get('rangePr')}）")
+        check(zc.get("groupItems") == '<groupItems count="4"><d v="2026-01-01T00:00:00"/><d v="2026-02-01T00:00:00"/><d v="2026-03-01T00:00:00"/><d v="2026-04-01T00:00:00"/></groupItems>', f"日期分组：groupItems <d> 逐桶首日（{zc.get('groupItems')}）")
+        check(zc.get("ptRowFields") == '<rowFields count="1"><field x="2"/></rowFields>', f"日期分组：rowFields 指追加字段（{zc.get('ptRowFields')}）")
+        check(zc.get("locRef") == 'location ref="A1:B6"', f"日期分组：location 按桶数（{zc.get('locRef')}）")
+        check(zc.get("checkErrors") == [], f"日期分组：checkPivotPackage 过（{zc.get('checkErrors')}）")
+    else:
+        check(False, f"日期分组用例异常: {r}")
+
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;

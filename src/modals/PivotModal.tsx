@@ -70,6 +70,7 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
         放在 mask 里面会把菜单点击冒泡成「关闭弹窗」——与 App 顶层 FieldMenu 同款摆放） */}
     {fieldMenu && (
       <PivotFieldMenu
+        key={fieldMenu.index}
         anchor={fieldMenu.anchor}
         index={fieldMenu.index}
         fields={pivotFieldsState}

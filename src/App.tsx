@@ -93,9 +93,9 @@ import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 import { parsePivotsFromRaw, pivotListFromRaw, parseA1Span, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, refreshPivot, registerPivotDef, applyPivotRespec, type ImportedOriginInfo } from "./pivot/pivotStore";
+import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, readPivotSourceGridTyped, refreshPivot, registerPivotDef, applyPivotRespec, type ImportedOriginInfo } from "./pivot/pivotStore";
 import { convertImportedPivot, importedSpecIssueTexts, resolvePageFieldSelection } from "./pivot/importedSpec";
-import { parseCellRef, pivotFieldNames, pivotSharedItemText, type PivotSpec } from "./pivot/model";
+import { parseCellRef, pivotFieldNames, pivotSharedItemText, type PivotGrid, type PivotSpec } from "./pivot/model";
 import { pivotAxisLabels } from "./pivot/compute";
 
 export default function App() {
@@ -1854,7 +1854,7 @@ export default function App() {
   /** PV2-5：导入表（未过户）的编辑准备——判定表 + 源解析 + 表头对账 + importedOrigin 登记。
    *  字段面板与选中工具条的页字段下拉共用；全部通过返回准备数据，任一不过 toast 后返回 null。 */
   const prepareImportedPivotEdit = (defName: string, defs: { spec?: { name?: string } }[]): {
-    parsed: ParsedPivot; spec: PivotSpec; grid: ReturnType<typeof readPivotSourceGrid>; importedOrigin: ImportedOriginInfo; srcName: string; unitId: string;
+    parsed: ParsedPivot; spec: PivotSpec; grid: ReturnType<typeof readPivotSourceGrid>; typedGrid: PivotGrid; dateFields: boolean[]; importedOrigin: ImportedOriginInfo; srcName: string; unitId: string;
   } | null => {
     const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
     if (!doc || doc.sparse) { showToast(tr("pivot.toast.refreshSparse")); return null; }
@@ -1889,6 +1889,14 @@ export default function App() {
       }
       const srcName = String(srcSheet.getSheetName?.() ?? parsed.source.sheet);
       const grid = readPivotSourceGrid(wb, { sheet: srcName, ref: parsed.source.ref }, lang);
+      // PV2-8c：类型化网格与日期列标记（改档加日期分组的预览/应用同通道；已有分组的导入表进不了这里）
+      let typedGrid: PivotGrid = grid;
+      let dateFields: boolean[] = (grid[0] ?? []).map(() => false);
+      try {
+        const typed = readPivotSourceGridTyped(wb, { sheet: srcName, ref: parsed.source.ref }, lang);
+        typedGrid = typed.grid;
+        dateFields = (grid[0] ?? []).map((_, i) => typed.dateCols.includes(i));
+      } catch { /* 退回普通网格 */ }
       // 判定表第 12 条余项：源表头与缓存字段名对账
       const full = convertImportedPivot(parsed, { sourceHeader: (grid[0] ?? []).map(headText), lang });
       if (!full.ok) {
@@ -1909,6 +1917,8 @@ export default function App() {
         parsed,
         spec,
         grid,
+        typedGrid,
+        dateFields,
         srcName,
         unitId,
         importedOrigin: {
@@ -1943,6 +1953,8 @@ export default function App() {
           fields: pivotFieldNames(prepared.grid),
           fieldTypes: pivotFieldNumFlags(prepared.grid),
           grid: prepared.grid,
+          typedGrid: prepared.typedGrid,
+          dateFields: prepared.dateFields,
           sourceLine: `${prepared.srcName}!${prepared.parsed.source.ref}`,
           unitId: prepared.unitId,
           importedOrigin: prepared.importedOrigin,
@@ -1959,12 +1971,23 @@ export default function App() {
         showToast(trf("pivot.pv2.fieldGone", { field: gone }));
         return;
       }
+      // PV2-8c：再读一份类型化网格（日期列保留 ISO 日期）——「日期分组」入口与草稿日期分组预览用；
+      // 无日期列时 typedGrid 与 grid 同值，开销只多一次源读取（面板打开是低频操作）
+      let typedGrid: PivotGrid = grid;
+      let dateFields: boolean[] = fields.map(() => false);
+      try {
+        const typed = readPivotSourceGridTyped(wb, def.spec.source, getLang());
+        typedGrid = typed.grid;
+        dateFields = fields.map((_, i) => typed.dateCols.includes(i));
+      } catch { /* 类型化读源失败就退回普通网格（分组入口按无日期列处理） */ }
       setPivotPanel({
         name: def.spec.name,
         baseSpec: def.spec,
         fields,
         fieldTypes: pivotFieldNumFlags(grid),
         grid,
+        typedGrid,
+        dateFields,
         sourceLine: `${def.spec.source.sheet}!${def.spec.source.ref}`,
         unitId,
       });

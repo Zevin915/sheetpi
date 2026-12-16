@@ -15,6 +15,7 @@ import {
   type PivotShowDataAs,
   type PivotSpec,
 } from "../pivot/model";
+import type { PivotDateGroupBy } from "../pivot/grouping";
 import { pivotValueFieldCapabilities } from "../pivot/compute";
 import { createPivotTable, readPivotSourceGrid } from "../pivot/pivotStore";
 
@@ -42,6 +43,8 @@ export interface PivotCfg {
    * 创建弹窗不带（undefined）；字段面板草稿总是带数组（可能为空）。
    */
   calcFields?: { name: string; formula: string }[];
+  /** 字段分组（透视 v2 PV2-8）：字段下标 + 参数；只在行/列轴上的字段生效 */
+  grouping?: { field: number; kind: "numeric" | "date"; start?: number; end?: number; interval?: number; by?: PivotDateGroupBy }[];
 }
 
 /** 组合字段表：源表头字段 + 计算字段名（PV2-7；值条目下标在它上面） */
@@ -233,6 +236,16 @@ export function applyCfgToSpec(
     : base.calcFields
       ? base.calcFields.map((c) => ({ ...c }))
       : undefined;
+  // PV2-8：只保留仍在行/列轴上的分组（字段退出轴时分组随之失效，与 Excel 行为一致）
+  const grouping = (cfg.grouping ?? [])
+    .filter((g) => cfg.rows.includes(g.field) || cfg.cols.includes(g.field))
+    .map((g) => ({
+      field: at(g.field),
+      kind: g.kind,
+      ...(g.kind === "numeric"
+        ? { start: g.start, end: g.end, interval: g.interval }
+        : { by: g.by }),
+    }));
   const out: PivotSpec = {
     ...base,
     filters: cfg.filters.map(at),
@@ -240,6 +253,8 @@ export function applyCfgToSpec(
     cols: cfg.cols.map(at),
     values,
     filterSelections,
+    // 分组显式覆盖 base（清空时必须抹掉 base.grouping——spread 会把它带回来，清除分组就不生效了）
+    grouping: grouping.length ? grouping : undefined,
   };
   if (nextCalc && nextCalc.length) out.calcFields = nextCalc;
   else delete out.calcFields;
@@ -285,6 +300,11 @@ export function cfgFromSpec(
     })),
     ...(Object.keys(filterSelections).length ? { filterSelections } : {}),
     calcFields: calcFields.map((c) => ({ ...c })),
+    grouping: (Array.isArray(spec.grouping) ? spec.grouping : []).map((g) => ({
+      field: at(g.field),
+      kind: g.kind,
+      ...(g.kind === "numeric" ? { start: g.start, end: g.end, interval: g.interval } : { by: g.by }),
+    })),
   };
 }
 

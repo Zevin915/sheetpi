@@ -2842,3 +2842,9 @@ body.voice-open .nav-ball.big { display: none; }
 
 /* 字段云里的计算字段芯片（fx 徽标） */
 .field-chip-btn.calc { border-style: dashed; }
+/* PV2-8 字段菜单「分组」区：数值参数表单 + 分组摘要 */
+.pivot-group-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.pivot-group-form label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+.pivot-group-form input { width: 96px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--border-2, #c9ced6); border-radius: 4px; background: var(--bg-1); color: var(--text-1); }
+.pivot-group-form .field-menu-btn.primary { background: var(--accent, #2f6fed); color: #fff; border: none; }
+.pivot-group-summary { display: block; padding: 2px 0 6px; font-size: 12px; color: var(--text-2); }

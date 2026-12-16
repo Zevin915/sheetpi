@@ -29,6 +29,10 @@ export interface PivotFieldPanelData {
   fieldTypes: boolean[];
   /** 源网格（预览用；应用时 applyPivotRespec 会重读最新源） */
   grid: PivotGrid;
+  /** PV2-8c：类型化源网格（日期列保留 ISO 日期；草稿带日期分组时预览与走通道都换它） */
+  typedGrid?: PivotGrid;
+  /** PV2-8c：日期列标记（typedGrid 的 dateCols；字段菜单的「日期分组」档位入口按它放行） */
+  dateFields?: boolean[];
   /** 源区域展示串（"订单明细!A1:D121"） */
   sourceLine: string;
   unitId: string;
@@ -77,7 +81,9 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
     () => applyCfgToSpec(data.baseSpec, deferredCfg, data.fields, lang),
     [data.baseSpec, data.fields, deferredCfg, lang],
   );
-  const st = usePivotDraftState(spec, data.grid, deferredCfg);
+  // PV2-8c：草稿带日期分组时预览走类型化网格（与应用通道一致，ISO 桶标签才对得上）
+  const previewGrid = deferredCfg.grouping?.some((g) => g.kind === "date") && data.typedGrid ? data.typedGrid : data.grid;
+  const st = usePivotDraftState(spec, previewGrid, deferredCfg);
 
   // 计算字段编辑器的即时校验：候补清单过 checkCalcFields（与 validatePivotSpec 同一份口径）
   const calcError = useMemo(() => {
@@ -184,16 +190,20 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
         calcFields={draftCalc}
       />
 
-      {/* 字段菜单 portal 到 body：DOM 上在面板外，所以上面的点外关闭要放行 .popover */}
+      {/* 字段菜单 portal 到 body：DOM 上在面板外，所以上面的点外关闭要放行 .popover；
+          key=字段下标：换字段重挂菜单，分组表单的本地参数随字段重置（PV2-8 分组入口只在面板开放） */}
       {fieldMenu && (
         <PivotFieldMenu
+          key={fieldMenu.index}
           anchor={fieldMenu.anchor}
           index={fieldMenu.index}
           fields={allFields}
-          grid={data.grid}
+          grid={previewGrid}
           state={st}
           cfg={cfg}
           onChange={setCfg}
+          allowGrouping
+          dateFields={data.dateFields}
           onClose={() => setFieldMenu(null)}
           calcCount={draftCalc.length}
         />
