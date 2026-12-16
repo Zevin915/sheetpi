@@ -8,7 +8,7 @@ import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, resizeR
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
-import { setLangPref } from "../src/i18n";
+import { setLangPref, type Lang } from "../src/i18n";
 import { applyCfgToSpec, buildPivotSpec, cfgFromSpec, pivotFieldNumFlags } from "../src/features/pivotWizard";
 import { validatePivotSpec } from "../src/pivot/model";
 import { pivotValueFieldCapabilities } from "../src/pivot/compute";
@@ -663,6 +663,29 @@ function testPivotApplyCfgToSpec() {
   // 往返：cfg → spec → cfg 的四区一致
   const back1 = cfgFromSpec(spec1, fields);
   assert(back1.rows.join("|") === cfg1.rows.join("|") && back1.cols.join("|") === cfg1.cols.join("|"), "cfg↔spec 往返：四区一致");
+
+  // PV2-8 分组：cfg.grouping → spec.grouping（名字化）→ cfg 往返；字段退出轴时分组随之丢弃
+  const cfgG = { ...cfg1, rows: [3], grouping: [{ field: 3, kind: "numeric" as const, start: 0, end: 10000, interval: 1000 }] };
+  const specG = applyCfgToSpec(base, cfgG, fields, "zh-CN" as Lang);
+  assert(
+    Array.isArray(specG.grouping) && specG.grouping.length === 1 && specG.grouping[0].field === "销售额" &&
+      specG.grouping[0].kind === "numeric" && specG.grouping[0].start === 0 && specG.grouping[0].interval === 1000,
+    "分组映射：cfg.grouping → spec.grouping（字段名 + 参数）",
+  );
+  const backG = cfgFromSpec(specG, fields);
+  assert(
+    backG.grouping?.length === 1 && backG.grouping[0].field === 3 && backG.grouping[0].kind === "numeric" && backG.grouping[0].interval === 1000,
+    "分组映射：spec.grouping → cfg.grouping 往返不丢",
+  );
+  const cfgGOff = { ...cfgG, rows: [0], grouping: [{ field: 3, kind: "numeric" as const, start: 0, end: 100, interval: 10 }] };
+  const specGOff = applyCfgToSpec(base, cfgGOff, fields, "zh-CN" as Lang);
+  assert(!specGOff.grouping?.length, "分组映射：字段退出行/列轴后分组丢弃");
+  const cfgDate = { ...cfg1, rows: [3], grouping: [{ field: 3, kind: "date" as const, by: "months" as const }] };
+  const specDate = applyCfgToSpec(base, cfgDate, fields, "zh-CN" as Lang);
+  assert(specDate.grouping?.[0]?.by === "months" && specDate.grouping?.[0]?.kind === "date", "分组映射：日期档位（by）写入 spec");
+  // 清除分组：cfg.grouping 空 → spec.grouping 必须抹掉（不能从 base 透传——e2e 15.8c1 抓过这个 bug）
+  const specCleared = applyCfgToSpec(specG, { ...cfg1, rows: [3] }, fields, "zh-CN" as Lang);
+  assert(specCleared.grouping === undefined, "分组映射：清除分组后 spec.grouping 抹掉（不从 base 透传）");
 }
 
 async function main() {

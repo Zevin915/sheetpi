@@ -33,6 +33,7 @@ import {
   type ValidatedPivot,
 } from "./model";
 import type { PivotTableStyleInfo } from "./parse";
+import { resolveGrouping, type ResolvedGrouping } from "./grouping";
 
 const NS_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -250,6 +251,7 @@ function cacheDefinitionXml(
   validated: ValidatedPivot,
   sharedItems: PivotSharedItems[],
   options: PivotWriteOptions,
+  groups: ResolvedGrouping | null = null,
 ): string {
   const saveData = options.saveData === true;
   const refreshOnLoad = options.refreshOnLoad ?? true;
@@ -270,12 +272,30 @@ function cacheDefinitionXml(
         `<cacheField name="${escAttr(name)}" numFmtId="0">${sharedItemsXml(sharedItems[i])}</cacheField>`,
     )
     .join("");
+  // PV2-8 分组（8a 探针定稿形状）：每个分组字段追加一个 cacheField（名 = 原名+"2"），
+  // <fieldGroup par=自身下标 base=源字段下标> + <rangePr> + <groupItems>（数值 <s> / 日期 <d>）
+  const groupedFieldsXml = groups
+    ? groups.fields
+        .map((g, ordinal) => {
+          const appendedIdx = validated.fields.length + ordinal;
+          return (
+            `<cacheField name="${escAttr(g.appendedName)}" numFmtId="0">` +
+            `<sharedItems ${g.appendedSharedItems}/>` +
+            `<fieldGroup par="${appendedIdx}" base="${g.fieldIdx}">` +
+            `<rangePr autoStart="1" autoEnd="1" ${g.rangePrAttrs}/>` +
+            `<groupItems count="${g.buckets.length}">${g.groupItemsXml}</groupItems>` +
+            `</fieldGroup></cacheField>`
+          );
+        })
+        .join("")
+    : "";
+  const totalFieldCount = validated.fields.length + (groups?.fields.length ?? 0);
   const cacheSource =
     `<cacheSource type="worksheet"><worksheetSource ref="${escAttr(validated.sourceRange.ref)}" ` +
     `sheet="${escAttr(spec.source.sheet)}"/></cacheSource>`;
   return (
     `${XML_HEADER}<pivotCacheDefinition ${attrs.join(" ")}>${cacheSource}` +
-    `<cacheFields count="${validated.fields.length}">${cacheFields}</cacheFields></pivotCacheDefinition>`
+    `<cacheFields count="${totalFieldCount}">${cacheFields}${groupedFieldsXml}</cacheFields></pivotCacheDefinition>`
   );
 }
 
@@ -342,9 +362,13 @@ export function estimatePivotLayout(
   sharedItems: PivotSharedItems[],
   options: PivotWriteOptions = {},
   hostCellOverride?: A1Cell,
+  groups?: ResolvedGrouping | null,
 ): PivotLayoutEstimate {
   const byField = new Map(sharedItems.map((si) => [si.field, si] as const));
+  const groupedCount = groups ? new Map(groups.fields.map((g) => [g.field, g.buckets.length] as const)) : null;
   const uniqueCount = (field: string): number => {
+    const gc = groupedCount?.get(field);
+    if (gc !== undefined) return Math.max(1, gc); // 分组字段按桶数（8b/8c：有序桶，不是源共享项数）
     const si = byField.get(field);
     if (!si) throw new Error(`sharedItems 缺少字段：${field}`);
     return Math.max(1, si.items.length);
@@ -428,6 +452,7 @@ function pivotTableDefinitionXml(
   location: PivotLocation,
   cacheId: number,
   options: PivotWriteOptions,
+  groups: ResolvedGrouping | null = null,
 ): string {
   const { fields, fieldIndex } = resolveFieldIndexMap(spec, sharedItems);
   const idx = (field: string): number => {
@@ -435,12 +460,21 @@ function pivotTableDefinitionXml(
     if (i === undefined) throw new Error(`未知字段：${field}`);
     return i;
   };
+  // PV2-8：分组字段在轴上下标改指追加字段（源字段数 + 序数）；值字段仍指源字段
+  const groupedOrdinal = groups?.ordinalOf ?? new Map<string, number>();
+  const axisIdx = (field: string): number => {
+    const ord = groupedOrdinal.get(field);
+    return ord !== undefined ? fields.length + ord : idx(field);
+  };
   const rowSet = new Set(spec.rows);
   const colSet = new Set(spec.cols);
   const filterSet = new Set(spec.filters);
   const dataSet = new Set(spec.values.map((v) => v.field));
+  const groupedBase = new Set<string>(groups ? groups.fields.map((g) => g.field) : []);
 
   const itemCount = (field: string): number => {
+    const gc = groups?.fields.find((g) => g.field === field);
+    if (gc) return Math.max(1, gc.buckets.length);
     const si = sharedItems[idx(field)];
     // 轴字段都走过 scanColumn；items 含 blank 的 <m/> 项
     return Math.max(1, si.items.length);
@@ -456,6 +490,10 @@ function pivotTableDefinitionXml(
   const pivotFieldsXml = fields
     .map((name) => {
       const dataAttr = dataSet.has(name) ? ` dataField="1"` : "";
+      // 分组字段的源 pivotField 退出轴（轴由追加字段顶上；本字段只剩 dataField 标记）
+      if (groupedBase.has(name)) {
+        return `<pivotField${dataAttr} showAll="0"/>`;
+      }
       if (rowSet.has(name)) {
         // 紧凑布局照 Excel 样本：行/列字段不带 compact/outline；行字段的默认小计由 rowSubtotals 控制
         const subtotal = spec.rowSubtotals;
@@ -474,13 +512,28 @@ function pivotTableDefinitionXml(
       return `<pivotField showAll="0"/>`;
     })
     .join("");
+  // 追加的分组轴字段：轴下 items 指向 groupItems（桶序），收尾 <item t="default">
+  const groupedFieldsXml = groups
+    ? groups.fields
+        .map((g) => {
+          const isRow = rowSet.has(g.field);
+          const subtotal = isRow ? spec.rowSubtotals : true;
+          const defSubtotalAttr = isRow && !subtotal ? ` defaultSubtotal="0"` : "";
+          return (
+            `<pivotField axis="${isRow ? "axisRow" : "axisCol"}" showAll="0"${defSubtotalAttr}>` +
+            `${itemsXml(g.field, subtotal)}</pivotField>`
+          );
+        })
+        .join("")
+    : "";
+  const pivotFieldsCount = fields.length + (groups?.fields.length ?? 0);
 
   const rowFieldsXml = spec.rows.length
-    ? `<rowFields count="${spec.rows.length}">${spec.rows.map((f) => `<field x="${idx(f)}"/>`).join("")}</rowFields>`
+    ? `<rowFields count="${spec.rows.length}">${spec.rows.map((f) => `<field x="${axisIdx(f)}"/>`).join("")}</rowFields>`
     : "";
   const rowItemsXml = `<rowItems count="1"><i><x/></i></rowItems>`;
 
-  const colFieldParts: string[] = spec.cols.map((f) => `<field x="${idx(f)}"/>`);
+  const colFieldParts: string[] = spec.cols.map((f) => `<field x="${axisIdx(f)}"/>`);
   if (spec.values.length > 1) colFieldParts.push(`<field x="-2"/>`);
   const colFieldsXml = colFieldParts.length
     ? `<colFields count="${colFieldParts.length}">${colFieldParts.join("")}</colFields>`
@@ -534,7 +587,7 @@ function pivotTableDefinitionXml(
 
   return (
     `${XML_HEADER}<pivotTableDefinition ${rootAttrs.join(" ")}>${locationXml}` +
-    `<pivotFields count="${fields.length}">${pivotFieldsXml}</pivotFields>` +
+    `<pivotFields count="${pivotFieldsCount}">${pivotFieldsXml}${groupedFieldsXml}</pivotFields>` +
     `${rowFieldsXml}${rowItemsXml}${colFieldsXml}${colItemsXml}${pageFieldsXml}${dataFieldsXml}${styleXml}` +
     `</pivotTableDefinition>`
   );
@@ -542,11 +595,19 @@ function pivotTableDefinitionXml(
 
 // ---------- 纯函数入口 ----------
 
+/** PV2-8：分组 + saveData=1 不支持（records 要为追加字段写占位条目，暂不产出；缺省 saveData=0 无此问题） */
+function assertNoGroupingRecords(spec: PivotSpec, options: PivotWriteOptions): void {
+  if (options.saveData === true && Array.isArray(spec.grouping) && spec.grouping.length) {
+    throw new Error("分组透视表暂不支持 saveData=1（请用缺省的 saveData=0 + refreshOnLoad=1）");
+  }
+}
+
 /** 生成 pivotCacheDefinition XML（默认 SaveData=0 + refreshOnLoad=1） */
 export function buildCacheDefinition(spec: PivotSpec, grid: PivotGrid, options: PivotWriteOptions = {}): string {
+  assertNoGroupingRecords(spec, options);
   const validated = validatePivotSpec(spec, grid);
   const sharedItems = scanWithValidated(spec, grid, validated);
-  return cacheDefinitionXml(spec, validated, sharedItems, options);
+  return cacheDefinitionXml(spec, validated, sharedItems, options, resolveGrouping(spec, grid));
 }
 
 /** 生成 pivotTableDefinition XML（紧凑布局） */
@@ -562,6 +623,7 @@ export function buildPivotTableDefinition(
 
 /** 生成 pivotCacheRecords XML（仅 SaveData=1 模式） */
 export function buildCacheRecords(spec: PivotSpec, grid: PivotGrid): string {
+  assertNoGroupingRecords(spec, { saveData: true });
   const validated = validatePivotSpec(spec, grid);
   const sharedItems = scanWithValidated(spec, grid, validated);
   return cacheRecordsXml(validated, grid, sharedItems);
@@ -573,12 +635,14 @@ export function buildPivotParts(
   grid: PivotGrid,
   options: PivotWriteOptions = {},
 ): PivotBuiltParts {
+  assertNoGroupingRecords(spec, options);
   const validated = validatePivotSpec(spec, grid);
   const sharedItems = scanWithValidated(spec, grid, validated);
-  const cacheDefinitionXmlText = cacheDefinitionXml(spec, validated, sharedItems, options);
+  const groups = resolveGrouping(spec, grid);
+  const cacheDefinitionXmlText = cacheDefinitionXml(spec, validated, sharedItems, options, groups);
   const recordsXmlText = options.saveData === true ? cacheRecordsXml(validated, grid, sharedItems) : undefined;
-  const { location } = estimatePivotLayout(spec, sharedItems, options, validated.hostCell);
-  const pivotTableXmlText = pivotTableDefinitionXml(spec, sharedItems, location, options.cacheId ?? 1, options);
+  const { location } = estimatePivotLayout(spec, sharedItems, options, validated.hostCell, groups);
+  const pivotTableXmlText = pivotTableDefinitionXml(spec, sharedItems, location, options.cacheId ?? 1, options, groups);
   return {
     cacheDefinitionXml: cacheDefinitionXmlText,
     ...(recordsXmlText !== undefined ? { cacheRecordsXml: recordsXmlText } : {}),
@@ -820,8 +884,10 @@ export async function attachPivotPackage(
   grid: PivotGrid,
   options: PivotWriteOptions = {},
 ): Promise<PivotWiringResult> {
+  assertNoGroupingRecords(spec, options);
   const validated = validatePivotSpec(spec, grid);
   const sharedItems = scanWithValidated(spec, grid, validated);
+  const groups = resolveGrouping(spec, grid);
 
   const wbXmlOrig = await readZipText(zip, "xl/workbook.xml");
   const wbRelsXmlOrig = await readZipText(zip, "xl/_rels/workbook.xml.rels");
@@ -840,9 +906,9 @@ export async function attachPivotPackage(
   const saveData = options.saveData === true;
   const cacheRecordsPath = saveData ? `xl/pivotCache/pivotCacheRecords${cacheNumber}.xml` : undefined;
 
-  const cacheDefXmlText = cacheDefinitionXml(spec, validated, sharedItems, options);
-  const { location } = estimatePivotLayout(spec, sharedItems, options, validated.hostCell);
-  const pivotTableXmlText = pivotTableDefinitionXml(spec, sharedItems, location, cacheId, options);
+  const cacheDefXmlText = cacheDefinitionXml(spec, validated, sharedItems, options, groups);
+  const { location } = estimatePivotLayout(spec, sharedItems, options, validated.hostCell, groups);
+  const pivotTableXmlText = pivotTableDefinitionXml(spec, sharedItems, location, cacheId, options, groups);
   const recordsXmlText = saveData ? cacheRecordsXml(validated, grid, sharedItems) : undefined;
 
   zip.file(pivotTablePath, pivotTableXmlText);

@@ -14,6 +14,7 @@ import {
   type PivotGrid,
   type PivotSpec,
 } from "../pivot/model";
+import type { PivotDateGroupBy } from "../pivot/grouping";
 import { pivotValueFieldCapabilities } from "../pivot/compute";
 import { createPivotTable, readPivotSourceGrid } from "../pivot/pivotStore";
 
@@ -27,6 +28,8 @@ export interface PivotCfg {
    * 同一字段可以出现多条（不同聚合），不再按 field 去重。
    */
   values: { id: string; field: number; agg: PivotAgg }[];
+  /** 字段分组（透视 v2 PV2-8）：字段下标 + 参数；只在行/列轴上的字段生效 */
+  grouping?: { field: number; kind: "numeric" | "date"; start?: number; end?: number; interval?: number; by?: PivotDateGroupBy }[];
 }
 
 let pivotValueSeq = 0;
@@ -157,12 +160,24 @@ export function applyCfgToSpec(
     const kept = baseValues.find((b) => b.field === name && b.agg === v.agg);
     return { field: name, agg: v.agg, caption: kept?.caption ?? defaultValueCaption(name, v.agg, lang) };
   });
+  // PV2-8：只保留仍在行/列轴上的分组（字段退出轴时分组随之失效，与 Excel 行为一致）
+  const grouping = (cfg.grouping ?? [])
+    .filter((g) => cfg.rows.includes(g.field) || cfg.cols.includes(g.field))
+    .map((g) => ({
+      field: at(g.field),
+      kind: g.kind,
+      ...(g.kind === "numeric"
+        ? { start: g.start, end: g.end, interval: g.interval }
+        : { by: g.by }),
+    }));
   return {
     ...base,
     filters: cfg.filters.map(at),
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),
     values,
+    // 分组显式覆盖 base（清空时必须抹掉 base.grouping——spread 会把它带回来，清除分组就不生效了）
+    grouping: grouping.length ? grouping : undefined,
   };
 }
 
@@ -183,6 +198,11 @@ export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
     rows: (Array.isArray(spec.rows) ? spec.rows : []).map(at),
     cols: (Array.isArray(spec.cols) ? spec.cols : []).map(at),
     values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({ id: nextPivotValueId(), field: at(v.field), agg: v.agg })),
+    grouping: (Array.isArray(spec.grouping) ? spec.grouping : []).map((g) => ({
+      field: at(g.field),
+      kind: g.kind,
+      ...(g.kind === "numeric" ? { start: g.start, end: g.end, interval: g.interval } : { by: g.by }),
+    })),
   };
 }
 
