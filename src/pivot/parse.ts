@@ -4,7 +4,7 @@
 // PB-2：在 A 的轻量解析之上补全行/列/页/值字段与顺序、聚合、值字段标题、布局标志、总计/小计开关，
 // 并给出「是否支持应用内重算」的判定；数据来源是 snapshot.__pivotRaw 里的部件（不改保存主链路）。
 
-import type { PivotAgg, PivotHostRef, PivotSourceRef } from "./model";
+import { normalizeShowDataAs, type PivotAgg, type PivotHostRef, type PivotSourceRef } from "./model";
 
 /** 提取起始标签上的全部属性（含命名空间属性 r:id）。 */
 export function attrs(tag: string): Record<string, string> {
@@ -198,6 +198,8 @@ export interface PivotCacheFieldDetail {
   groupBy?: string;
   /** rangePr@groupInterval 原值 */
   groupInterval?: string;
+  /** sharedItems 里的项值（首现序；s/n/d/b 取 v 原文，m 无值不进。PV2-6 差异档基准项下标→标签用） */
+  sharedItemValues?: string[];
 }
 
 export interface CacheDefDetail extends CacheDefMeta {
@@ -225,6 +227,16 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
 
     const fg = block.match(/<fieldGroup\b[^>]*\/>|<fieldGroup\b[^>]*>[\s\S]*?<\/fieldGroup>/)?.[0] ?? null;
     const hasGrouping = !!fg || /<rangePr\b/.test(block) || /<groupItems\b/.test(block);
+    // sharedItems 的项值（首现序；PV2-6 差异档基准项下标 → 标签的解析依据）
+    const siBlock = block.match(/<sharedItems\b[^>]*\/>|<sharedItems\b[^>]*>[\s\S]*?<\/sharedItems>/)?.[0] ?? null;
+    let sharedItemValues: string[] | undefined;
+    if (siBlock && siBlock.includes(">")) {
+      const vals: string[] = [];
+      for (const im of siBlock.matchAll(/<(?:s|n|d|b)\b[^>]*\bv="([^"]*)"[^>]*\/>/g)) {
+        vals.push(xmlUnescape(im[1]));
+      }
+      if (vals.length) sharedItemValues = vals;
+    }
     let groupKind: PivotFieldGroupKind | undefined;
     let groupBy: string | undefined;
     let groupInterval: string | undefined;
@@ -256,6 +268,7 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
       ...(groupKind !== undefined ? { groupKind } : {}),
       ...(groupBy !== undefined ? { groupBy } : {}),
       ...(groupInterval !== undefined ? { groupInterval } : {}),
+      ...(sharedItemValues !== undefined ? { sharedItemValues } : {}),
     });
     ordinal++;
   }
@@ -632,6 +645,8 @@ export interface ParsedPivot {
   colAxisIndexes: number[];
   /** 页字段选中项（<pageField item>；无选中为 null；与 filters 同序。v2 判定表第 11 条用） */
   pageFieldItems: (number | null)[];
+  /** 每个 cacheField 的 sharedItems 项值（首现序，与 sourceFields 同序；PV2-6 差异档基准项解析用） */
+  cacheFieldItems?: string[][];
   /** <pivotTableStyleInfo>（PV2-4 带回写用；缺失为 undefined） */
   styleInfo?: PivotTableStyleInfo;
   /** 布局标志（根 compact/compactData/outline/outlineData/indent） */
@@ -761,7 +776,10 @@ function buildParsedPivot(
   }
   for (const v of values) {
     const label = v.caption || v.field || "—";
-    if (v.showDataAs.toLowerCase() !== "normal") {
+    // PV2-6 放宽（蓝本 §4 联动效应）：常用五档（normal / percentOfTotal / percentOfRow /
+    // percentOfCol / difference）应用内可算，不再报 issue；只有不支持档（percentDiff /
+    // runTotal / index / parent 系等）仍报。difference 的基准可解性由 importedSpec 的转换判定补查。
+    if (normalizeShowDataAs(v.showDataAs) === null) {
       pushIssue({ kind: "showDataAs", field: label, detail: v.showDataAs });
     }
     if (v.agg === null) {
@@ -808,6 +826,7 @@ function buildParsedPivot(
     rowAxisIndexes: [...table.rowFieldIndexes],
     colAxisIndexes: [...table.colFieldIndexes],
     pageFieldItems: [...(table.pageFieldItems ?? [])],
+    ...(cacheFields.some((cf) => cf.sharedItemValues?.length) ? { cacheFieldItems: cacheFields.map((cf) => cf.sharedItemValues ?? []) } : {}),
     ...(table.styleInfo !== undefined ? { styleInfo: { ...table.styleInfo } } : {}),
     layoutFlags: table.layoutFlags,
     rowGrandTotals: table.rowGrandTotals,

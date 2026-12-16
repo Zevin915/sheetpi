@@ -19,6 +19,7 @@ import {
   type PivotAgg,
   type PivotCellValue,
   type PivotGrid,
+  type PivotShowDataAs,
   type PivotSpec,
   type PivotValueSpec,
 } from "./model";
@@ -74,6 +75,12 @@ export interface PivotComputedRow {
   values: PivotComputedValue[];
   /** 本行行总计（按 spec.values 顺序；列总计开关关闭时也提供） */
   rowTotals: PivotComputedValue[];
+  /**
+   * 与 columns 对齐的显示值（透视 v2 PV2-6：值显示方式在聚合结果矩阵上的二次计算结果，
+   * 蓝本 §4「聚合值保留、显示值另出」）。没有任何值条目开值显示方式时省略，渲染用 values。
+   * 除零（分母 0 / null）显示 "#DIV/0!"；空白聚合格仍为 null；差异档找不到基准格时为 null（空白）。
+   */
+  displayValues?: PivotComputedValue[];
 }
 
 export interface PivotComputedLabels {
@@ -396,6 +403,22 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
 
   // ---- 行树与展开顺序 ----
   const rows: PivotComputedRow[] = [];
+  // 值显示方式（PV2-6）要按行路径找基准格：记录每行的路径键与轴格子（前缀），
+  // 并按层维护「标签 → 键」映射（差异档按基准项标签替换对应层的格子）。
+  const rowEntries: { row: PivotComputedRow; pKey: string; prefix: AxisCell[] }[] = [];
+  const levelKeyMaps = new Map<number, Map<string, string>>();
+  const noteLevelKeys = (prefix: AxisCell[]): void => {
+    prefix.forEach((cell, level) => {
+      let m = levelKeyMaps.get(level);
+      if (!m) {
+        m = new Map<string, string>();
+        levelKeyMaps.set(level, m);
+      }
+      const prev = m.get(cell.label);
+      if (prev === undefined) m.set(cell.label, cell.key);
+      else if (prev !== cell.key) m.set(cell.label, ""); // 同层同标签不同键（数值 1 与文本 "1"）：判歧义，差异档不找基准
+    });
+  };
   interface BuildNode {
     cell: AxisCell;
     prefix: AxisCell[];
@@ -428,38 +451,46 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       const pKey = pathKeyOf(node.prefix);
       if (level < R - 1) {
         if (spec.rowSubtotals) {
-          rows.push({
+          const r: PivotComputedRow = {
             kind: "subtotal",
             path: pathLabels,
             label: node.cell.label,
             level,
             values: rowValues(pKey),
             rowTotals: rowTotals(pKey),
-          });
+          };
+          rows.push(r);
+          rowEntries.push({ row: r, pKey, prefix: node.prefix });
+          noteLevelKeys(node.prefix);
         }
         visit(node.children, level + 1);
       } else {
-        rows.push({
+        const r: PivotComputedRow = {
           kind: "leaf",
           path: pathLabels,
           label: node.cell.label,
           level,
           values: rowValues(pKey),
           rowTotals: rowTotals(pKey),
-        });
+        };
+        rows.push(r);
+        rowEntries.push({ row: r, pKey, prefix: node.prefix });
+        noteLevelKeys(node.prefix);
       }
     }
   };
   if (R === 0) {
     const emptyKey = pathKeyOf([]);
-    rows.push({
+    const r: PivotComputedRow = {
       kind: "leaf",
       path: [],
       label: "",
       level: 0,
       values: rowValues(emptyKey),
       rowTotals: rowTotals(emptyKey),
-    });
+    };
+    rows.push(r);
+    rowEntries.push({ row: r, pKey: emptyKey, prefix: [] });
   } else {
     const sortedCombos = [...rowCombos.values()].sort((a, b) => compareCombos(a, b, lang));
     visit(buildLevel(sortedCombos, 0, []), 0);
@@ -474,6 +505,81 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
     values: rowValues(grandTotalKey),
     rowTotals: rowTotals(grandTotalKey),
   };
+  rowEntries.push({ row: grandTotal, pKey: grandTotalKey, prefix: [] });
+
+  // ---- 值显示方式（PV2-6，蓝本 §4：聚合值保留、显示值另出的纯函数后处理） ----
+  const sdaPlans = spec.values.map((vs, vi) => {
+    const mode: PivotShowDataAs | null = vs.showDataAs && vs.showDataAs !== "normal" ? vs.showDataAs : null;
+    const plan: {
+      vi: number;
+      mode: PivotShowDataAs | null;
+      /** difference：基准项标签 */
+      baseItem: string;
+      rowLevel: number;
+      colPos: number;
+      baseCol?: number;
+    } = { vi, mode, baseItem: String(vs.baseItem ?? ""), rowLevel: -1, colPos: -1 };
+    if (mode === "difference") {
+      plan.rowLevel = vs.baseField !== undefined ? spec.rows.indexOf(vs.baseField) : -1;
+      plan.colPos = vs.baseField !== undefined ? spec.cols.indexOf(vs.baseField) : -1;
+      if (plan.colPos >= 0) {
+        // 基准列：同一值字段的非总计列里找列标签 = 基准项的那一列（值显示方式按条目独立计算）
+        const ci = columns.findIndex(
+          (col) => !col.isTotal && col.valueIndex === vi && col.colLabels[plan.colPos] === vs.baseItem,
+        );
+        if (ci >= 0) plan.baseCol = ci;
+      }
+    }
+    return plan;
+  });
+  if (sdaPlans.some((p) => p.mode)) {
+    const ratio = (num: PivotComputedValue, den: PivotComputedValue): PivotComputedValue => {
+      if (typeof num !== "number") return null;
+      if (typeof den !== "number" || den === 0) return "#DIV/0!";
+      return num / den;
+    };
+    for (const { row, prefix } of rowEntries) {
+      row.displayValues = columns.map((col, ci) => {
+        const plan = sdaPlans[col.valueIndex];
+        if (!plan.mode) return row.values[ci];
+        const v = row.values[ci];
+        if (v === null) return null;
+        switch (plan.mode) {
+          case "percentOfTotal":
+            // 分母=「总计行 × 总计列」的合计（grand 行的行总计，按值字段取；列总计开关关闭也存在）
+            return ratio(v, grandTotal.rowTotals[col.valueIndex]);
+          case "percentOfCol":
+            // 分母=本列的列总计（总计行里该列的值）
+            return ratio(v, grandTotal.values[ci]);
+          case "percentOfRow":
+            return ratio(v, row.rowTotals[col.valueIndex]);
+          case "difference": {
+            // 沿基准字段找基准格：行轴按「该层标签替换为基准项」找行键；列轴直接换基准列
+            if (plan.rowLevel >= 0 && prefix.length > plan.rowLevel) {
+              const baseKey = levelKeyMaps.get(plan.rowLevel)?.get(plan.baseItem);
+              if (baseKey) {
+                const newPrefix = prefix.slice();
+                newPrefix[plan.rowLevel] = { ...prefix[plan.rowLevel], key: baseKey };
+                const list = agg.get(aggKeyOf(pathKeyOf(newPrefix), columnLookupKeys[ci]));
+                if (list) {
+                  const base = finishAcc(list[col.valueIndex], col.value.agg);
+                  return typeof v === "number" && typeof base === "number" ? v - base : null;
+                }
+              }
+              return null;
+            }
+            if (plan.colPos >= 0 && plan.baseCol !== undefined) {
+              const base = row.values[plan.baseCol];
+              return typeof v === "number" && typeof base === "number" ? v - base : null;
+            }
+            return null;
+          }
+          default:
+            return v;
+        }
+      });
+    }
+  }
 
   return {
     fields: validated.fields,
@@ -501,3 +607,40 @@ export function pivotValuesEqual(a: PivotComputedValue, b: PivotComputedValue, e
 
 /** 规划 §5.2.3 里的简写接口名：compute(spec, rawGrid) 等同于 computePivot */
 export const compute = computePivot;
+
+/**
+ * 源网格某列的去重标签（PV2-6：差异档基准项下拉用）。
+ * 标签口径与 axisCell 一致（数值/布尔/错误码取 String，空白不进）；
+ * 排序只服务下拉展示（数值升序在前、文本 localeCompare），不影响聚合与基准匹配。
+ */
+export function pivotAxisLabels(grid: PivotGrid, fieldIndex: number): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (let r = 1; r < grid.length; r++) {
+    const row = grid[r];
+    const v = fieldIndex >= 0 && fieldIndex < row.length ? row[fieldIndex] : undefined;
+    if (v === null || v === undefined || v === "") continue;
+    if (isPivotErrorCell(v)) {
+      if (!seen.has(v.error)) {
+        seen.add(v.error);
+        out.push(v.error);
+      }
+      continue;
+    }
+    const s = typeof v === "boolean" ? (v ? "TRUE" : "FALSE") : String(v);
+    if (!seen.has(s)) {
+      seen.add(s);
+      out.push(s);
+    }
+  }
+  out.sort((a, b) => {
+    const na = Number(a);
+    const nb = Number(b);
+    const aNum = a !== "" && Number.isFinite(na);
+    const bNum = b !== "" && Number.isFinite(nb);
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    if (aNum) return na - nb;
+    return a.localeCompare(b, undefined, { numeric: true });
+  });
+  return out;
+}

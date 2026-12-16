@@ -116,6 +116,7 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
         cfg={cfg}
         onChange={setCfg}
         state={st}
+        grid={data.grid}
         showPreview
         onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
       />

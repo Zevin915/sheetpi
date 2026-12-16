@@ -1977,6 +1977,233 @@ try:
     else:
         check(False, f"改档撤销用例异常: {r}")
 
+    # 15.7d45 值显示方式常用档（透视 v2 PV2-6）：面板值芯片选「总计百分比」→ 预览出百分比、画布不动
+    #   → 应用 → 静态区 0.00% 格式显示占比 → 撤销/重做 → 另存解包 dataField showDataAs + numFmtId=10
+    #   → 再选「差异」（基准 区域=西区）→ 应用 → 静态区差值 → 解包 baseField/baseItem 真实下标；
+    #   导入链路：F5-showdataas（percentOfTotal 支持档）应用内刷新 → 静态区按 0.00% 显示占比
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      const snap0 = await S.getSnapshot();
+      const { __pivotDefs: _d0, __pivotUnitId: _u0, __pivots: _p0, __pivotRaw: _r0, __pivotEdited: _e0, ...snap } = snap0;
+      await S.loadSnapshot({ ...snap, id: 'pv2d45-' + Date.now() }, '值显示方式.xlsx', null);
+      await new Promise(r => setTimeout(r, 600));
+      const wb = S.api.getActiveWorkbook();
+      const ws = wb.getActiveSheet();
+      const srcName = ws.getSheetName();
+""" + PV2_DATA_JS + """
+      const created = await S.runTask('pivot-create', {
+        sheet: srcName, range: 'A1:D12', rows: ['区域'], cols: ['季度'],
+        values: [{ field: '销售额', agg: 'sum' }], name: 'PivotTablePV2C',
+      });
+      await new Promise(r => setTimeout(r, 500));
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const before = { b3: g('B3'), d3: g('D3') };
+      // 打开字段面板，值芯片选「总计的百分比」
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const entry = [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板');
+      entry?.click();
+      await new Promise(r => setTimeout(r, 500));
+""" + PV2_PANEL_JS + """
+      const sdaSel = document.querySelector('.pivot-field-panel .pivot-sda-select');
+      const unsupportedOpt = sdaSel ? [...sdaSel.querySelectorAll('option')].find(o => o.disabled && o.textContent.includes('不支持')) : null;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+      setter.call(sdaSel, 'percentOfTotal');
+      sdaSel.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 600));
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewHasPct = previewText.includes('%');
+      const draftCanvas = { b3: g('B3') };
+      const applyBtn = await panelBtn('应用');
+      const applyOk = !!applyBtn && !applyBtn.disabled;
+      applyBtn?.click();
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) break;
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const afterPct = { b3: g('B3'), c3: g('C3'), d3: g('D3'), b4: g('B4'), d4: g('D4'), b5: g('B5'), d5: g('D5') };
+      // 撤销回原 → 重做恢复百分比
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const undone = { b3: g('B3') };
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const redone = { b3: g('B3') };
+      // 另存抓下载 → 解包 dataField
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let pctZip = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (S.JSZip && S.checkPivotPackage) {
+          const zip = await S.JSZip.loadAsync(ab);
+          const ptNames = Object.keys(zip.files).filter(n => /^xl\\/pivotTables\\/pivotTable\\d+\\.xml$/.test(n)).sort();
+          const pt = ptNames.length ? await zip.file(ptNames[0]).async('string') : '';
+          const errors = await S.checkPivotPackage(zip);
+          pctZip = { dataField: (pt.match(/<dataField [^>]*>/) || [''])[0], checkErrors: errors };
+        }
+      }
+      // 差异档：撤销回原布局 → 重开面板选「差异…」→ 基准项选西区 → 应用 → 静态区差值
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const entry2 = [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板');
+      entry2?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const sdaSel2 = document.querySelector('.pivot-field-panel .pivot-sda-select');
+      setter.call(sdaSel2, 'difference');
+      sdaSel2.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 400));
+      const baseFieldSel = document.querySelector('.pivot-field-panel .pivot-sda-basefield');
+      const baseItemSel = document.querySelector('.pivot-field-panel .pivot-sda-baseitem');
+      const baseDefaults = baseFieldSel && baseItemSel ? { field: baseFieldSel.options[baseFieldSel.selectedIndex]?.textContent, item: baseItemSel.value } : null;
+      if (baseItemSel) {
+        setter.call(baseItemSel, '西区');
+        baseItemSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 600));
+      }
+      const applyBtn2 = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用' && !b.disabled);
+      applyBtn2?.click();
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) break;
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const afterDiff = { b3: g('B3'), c3: g('C3'), d3: g('D3'), b4: g('B4'), d5: g('D5') };
+      URL.createObjectURL = origCreate;
+      let captured2 = null;
+      const origCreate2 = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured2 = b; return 'blob:sheetpi-captured'; };
+      const saveBtn2 = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn2?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const okBtn2 = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn2?.click();
+      for (let i = 0; i < 60 && !captured2; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate2;
+      let diffZip = null;
+      if (captured2) {
+        const ab = await captured2.arrayBuffer();
+        const zip = await S.JSZip.loadAsync(ab);
+        const ptNames = Object.keys(zip.files).filter(n => /^xl\\/pivotTables\\/pivotTable\\d+\\.xml$/.test(n)).sort();
+        const pt = ptNames.length ? await zip.file(ptNames[0]).async('string') : '';
+        const errors = await S.checkPivotPackage(zip);
+        diffZip = { dataField: (pt.match(/<dataField [^>]*>/) || [''])[0], checkErrors: errors };
+      }
+      const doc = S.docs().find(d => d.name === '值显示方式.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { created: created.created, before, unsupportedOpt: unsupportedOpt?.textContent ?? '', previewHasPct, draftCanvas, applyOk, afterPct, undone, redone, pctZip, baseDefaults, afterDiff, diffZip };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"值显示方式用例异常: {r}")
+    elif isinstance(r, dict):
+        check(r.get("created") == "PivotTablePV2C", f"值显示方式：会话表创建（{r.get('created')}）")
+        b = r.get("before") or {}
+        check(b.get("b3") == "260" and b.get("d3") == "610", f"值显示方式：改档前静态区原始值（B3={b.get('b3')} D3={b.get('d3')}）")
+        check("不支持" in str(r.get("unsupportedOpt")), f"值显示方式：下拉里不支持档明示禁用项（{r.get('unsupportedOpt')}）")
+        check(bool(r.get("previewHasPct")), f"值显示方式：草稿预览出百分比（画布 B3={((r.get('draftCanvas') or {}).get('b3'))}）")
+        check(((r.get("draftCanvas") or {}).get("b3")) == "260", "值显示方式：草稿期画布不动")
+        check(bool(r.get("applyOk")), "值显示方式：应用按钮可点")
+        a = r.get("afterPct") or {}
+        check(a.get("b3") == "24.53%" and a.get("c3") == "33.02%" and a.get("d3") == "57.55%", f"值显示方式：静态区总计百分比（B3={a.get('b3')} C3={a.get('c3')} D3={a.get('d3')}）")
+        check(a.get("b4") == "20.75%" and a.get("d4") == "42.45%", f"值显示方式：西区行百分比（B4={a.get('b4')} D4={a.get('d4')}）")
+        check(a.get("b5") == "45.28%" and a.get("d5") == "100.00%", f"值显示方式：总计行/总计列（B5={a.get('b5')} D5={a.get('d5')}）")
+        u = r.get("undone") or {}
+        rd = r.get("redone") or {}
+        check(u.get("b3") == "260" and rd.get("b3") == "24.53%", f"值显示方式：撤销回 260 / 重做回 24.53%（{u.get('b3')}/{rd.get('b3')}）")
+        zc = r.get("pctZip") or {}
+        df = str(zc.get("dataField") or "")
+        check('showDataAs="percentOfTotal"' in df and 'numFmtId="10"' in df, f"值显示方式：解包 dataField showDataAs + numFmtId=10（{df}）")
+        check(zc.get("checkErrors") == [], f"值显示方式：百分比档整包自检过（{zc.get('checkErrors')}）")
+        bd = r.get("baseDefaults") or {}
+        check(bd.get("field") == "区域" and bd.get("item") == "东区", f"值显示方式：差异档默认基准=第一个行列字段的第一个项（{bd}）")
+        ad = r.get("afterDiff") or {}
+        check(ad.get("b3") == "40" and ad.get("c3") == "120" and ad.get("d3") == "160", f"值显示方式：差异档东区行 260-220 等（B3={ad.get('b3')} C3={ad.get('c3')} D3={ad.get('d3')}）")
+        check(ad.get("b4") == "0" and ad.get("d5") == "", f"值显示方式：基准行自身=0、总计行空白（B4={ad.get('b4')} D5={ad.get('d5')!r}）")
+        dz = r.get("diffZip") or {}
+        dfd = str(dz.get("dataField") or "")
+        check('showDataAs="difference"' in dfd and 'baseField="0"' in dfd and 'baseItem="1"' in dfd and "numFmtId" not in dfd, f"值显示方式：解包差异档 baseField/baseItem 下标、无 numFmtId（{dfd}）")
+        check(dz.get("checkErrors") == [], f"值显示方式：差异档整包自检过（{dz.get('checkErrors')}）")
+    else:
+        check(False, f"值显示方式用例异常: {r}")
+
+    # 15.7d45b 导入链路（PV2-6 放宽判定第 1 条）：F5-showdataas（percentOfTotal 支持档）
+    #   应用内刷新 → 静态区按 0.00% 数字格式显示占比（刷新前是夹具裸小数）→ pivot-list 判可刷新
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/f5/F5-showdataas.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '导入显示方式.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const wb = S.api.getActiveWorkbook();
+      const hostSheet = wb.getSheetByName('透视表');
+      const g = (a1) => String(hostSheet.getRange(a1).getDisplayValue() ?? '');
+      const before = { b4: g('B4'), b7: g('B7') };
+      const list1 = await S.runTask('pivot-list', {});
+      const recalc1 = (list1.pivots ?? []).map((p) => p.recalc?.supported);
+      // 加载时的「检测到 N 个数据透视表」toast 固定延迟 1100ms 才弹：若在它之前点「刷新」，
+      // 刷新 toast 会在 250ms 轮询采样前被它顶掉（前面 900ms 等待 + 这里 700ms = 点击在 1100ms 之后）
+      await new Promise(r => setTimeout(r, 700));
+      const noticeBtns = [...(document.querySelector('.pivot-notice')?.querySelectorAll('button') ?? [])].map(b => b.getAttribute('class') || '');
+      const refreshBtn = [...(document.querySelector('.pivot-notice')?.querySelectorAll('button') ?? [])]
+        .find(b => (b.getAttribute('class') || '').includes('pivot-refresh-btn'));
+      refreshBtn?.click();
+      let toastText = '';
+      const toastsSeen = [];
+      for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt && !toastsSeen.includes(tt)) toastsSeen.push(tt);
+        if (tt.includes('已按当前数据刷新')) { toastText = tt; break; }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const after = { b4: g('B4'), b7: g('B7'), fmtB4: (() => { try { return String(hostSheet.getRange('B4').getNumberFormat?.() ?? ''); } catch (e) { return String(e); } })() };
+      const doc = S.docs().find(d => d.name === '导入显示方式.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { before, recalc1, toastText, toastsSeen, noticeBtns, after };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"导入显示方式用例需要先生成 F5 夹具（{r}）")
+    elif isinstance(r, dict):
+        bef = r.get("before") or {}
+        check("%" not in str(bef.get("b4")), f"导入显示方式：刷新前静态区是裸小数（B4={bef.get('b4')}）")
+        check(r.get("recalc1") == [True], f"导入显示方式：pivot-list 判可刷新（{r.get('recalc1')}）")
+        tt = str(r.get("toastText") or "")
+        check("已按当前数据刷新 1 张" in tt, f"导入显示方式：刷新成功（toast={tt[:60]!r}，期间见到：{[t[:24] for t in (r.get('toastsSeen') or [])]}）")
+        a = r.get("after") or {}
+        check(a.get("b4") == "36.52%" and a.get("b7") == "100.00%", f"导入显示方式：刷新后静态区按 0.00% 显示占比（B4={a.get('b4')} B7={a.get('b7')}）")
+        check(a.get("fmtB4") == "0.00%", f"导入显示方式：百分比列数字格式 0.00%（{a.get('fmtB4')}）")
+    else:
+        check(False, f"导入显示方式用例异常: {r}")
+
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;

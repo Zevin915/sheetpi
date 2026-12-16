@@ -32,7 +32,45 @@ export interface PivotValueSpec {
   agg: PivotAgg;
   /** 值字段标题，例如「求和项:销售额」/ "Sum of 销售额" */
   caption: string;
+  /**
+   * 值显示方式（透视 v2 PV2-6，蓝本 §4/§7.6 常用五档）：缺省 / "normal" = 无计算。
+   * compute 在聚合结果矩阵上二次计算显示值（聚合值保留、displayValues 另出）；
+   * XML 侧写 dataField@showDataAs + 百分比档的 numFmtId（终审 R11）。
+   */
+  showDataAs?: PivotShowDataAs;
+  /** difference 档的基准字段名（必须是行/列字段） */
+  baseField?: string;
+  /** difference 档的基准项标签（源字段值；写出时按 sharedItems 首现序解析成下标） */
+  baseItem?: string;
 }
+
+/**
+ * 值显示方式常用档（PV2-6 圈定，蓝本 §7.6）：token 与 OOXML ST_ShowDataAs 一致
+ * （% of 列的 XML token 是 percentOfCol）。percentDiff / runTotal / index /
+ * parent 系等冷门档不在常用档内——不支持的原因在 UI 下拉里明示（不静默错算），
+ * 导入侧也只对这五个 token 放宽判定表第 1 条。
+ */
+export type PivotShowDataAs = "normal" | "percentOfTotal" | "percentOfRow" | "percentOfCol" | "difference";
+
+export const PIVOT_SHOW_DATA_AS: readonly PivotShowDataAs[] = [
+  "normal",
+  "percentOfTotal",
+  "percentOfRow",
+  "percentOfCol",
+  "difference",
+];
+
+/** OOXML dataField@showDataAs 原值 → 支持档的规范 token；不支持 / 非法返回 null */
+export function normalizeShowDataAs(raw: string | undefined): PivotShowDataAs | null {
+  if (raw === undefined) return "normal";
+  const s = String(raw).trim();
+  if (s === "") return "normal";
+  const hit = PIVOT_SHOW_DATA_AS.find((m) => m.toLowerCase() === s.toLowerCase());
+  return hit ?? null;
+}
+
+/** 百分比档（总计/行/列）显示用的数字格式；render 与 XML numFmtId=10（内置 0.00%）共用口径 */
+export const PIVOT_PERCENT_NUMFMT = "0.00%";
 
 export interface PivotSpec {
   /** 工作簿内唯一的透视表名，写进 pivotTableDefinition@name */
@@ -366,6 +404,18 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
     if (!PIVOT_AGGS.includes(v.agg)) throw new Error(`不支持的聚合方式：${String(v.agg)}`);
     if (typeof v.caption !== "string" || !v.caption.trim()) {
       throw new Error(`值字段 ${v.field} 的标题不能为空`);
+    }
+    if (v.showDataAs !== undefined && !PIVOT_SHOW_DATA_AS.includes(v.showDataAs)) {
+      throw new Error(`不支持的值显示方式：${String(v.showDataAs)}`);
+    }
+    if (v.showDataAs === "difference") {
+      // 「差异」档必须有基准字段与基准项，且基准字段在行/列轴上（差异沿轴找基准格）
+      if (typeof v.baseField !== "string" || !fieldIndex.has(v.baseField) || (!spec.rows.includes(v.baseField) && !spec.cols.includes(v.baseField))) {
+        throw new Error(`值字段 ${v.field} 的差异档基准字段必须是行/列字段（收到：${String(v.baseField)}）`);
+      }
+      if (typeof v.baseItem !== "string" || v.baseItem.trim() === "") {
+        throw new Error(`值字段 ${v.field} 的差异档缺少基准项`);
+      }
     }
   }
 

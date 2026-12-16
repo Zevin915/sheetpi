@@ -1451,17 +1451,24 @@ function testPivotParserRecalcSupport(): void {
     "数值分组：原因带字段 / numeric 类型",
   );
 
-  // 值显示方式 showDataAs
+  // 值显示方式 showDataAs（PV2-6 起常用五档放宽：percentOfTotal 应用内可算、不再报 issue）
   const pctTable = PARSE_TABLE_XML.replace(
     'name="求和项:金额" fld="1" subtotal="sum"',
     'name="求和项:金额" fld="1" subtotal="sum" showDataAs="percentOfTotal"',
   );
   const pctPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: pctTable }))[0];
   assert(pctPivot && pctPivot.values[0].showDataAs === "percentOfTotal", "showDataAs 原值被解析");
-  assert(pctPivot && !pctPivot.recalc.supported, "showDataAs 非 normal：不支持应用内重算");
-  const pctReason = pctPivot?.recalc.reasons.find((r) => r.kind === "showDataAs");
+  assert(pctPivot && pctPivot.recalc.supported === true, "showDataAs=percentOfTotal：常用档，支持应用内重算（PV2-6 放宽）");
+  // 不支持档仍报 issue（蓝本 §4「PivotRecalcIssue.showDataAs 只对不支持档报」）
+  const unsupportedSdaTable = PARSE_TABLE_XML.replace(
+    'name="求和项:金额" fld="1" subtotal="sum"',
+    'name="求和项:金额" fld="1" subtotal="sum" showDataAs="percentDiff"',
+  );
+  const unsupportedSda = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: unsupportedSdaTable }))[0];
+  assert(unsupportedSda && !unsupportedSda.recalc.supported, "showDataAs=percentDiff（不支持档）：不支持应用内重算");
+  const pctReason = unsupportedSda?.recalc.reasons.find((r) => r.kind === "showDataAs");
   assert(
-    !!pctReason && pctReason.field === "求和项:金额" && pctReason.detail === "percentOfTotal",
+    !!pctReason && pctReason.field === "求和项:金额" && pctReason.detail === "percentDiff",
     "showDataAs：原因带标题 / 值",
   );
   const explicitNormalTable = PARSE_TABLE_XML.replace(
@@ -1518,13 +1525,17 @@ function testPivotParserRecalcSupport(): void {
     "外部数据源：不支持应用内重算",
   );
 
-  // 多种限制同时存在：原因全部列出
-  const combo = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCache, tableXml: pctTable }))[0];
+  // 多种限制同时存在：原因全部列出（PV2-6 起 percentOfTotal 不再是限制，换成 percentDiff）
+  const unsupportedSdaTable2 = PARSE_TABLE_XML.replace(
+    'name="求和项:金额" fld="1" subtotal="sum"',
+    'name="求和项:金额" fld="1" subtotal="sum" showDataAs="percentDiff"',
+  );
+  const combo = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCache, tableXml: unsupportedSdaTable2 }))[0];
   assert(
     combo && !combo.recalc.supported && combo.recalc.reasons.length === 2 &&
       combo.recalc.reasons.some((r) => r.kind === "groupedField") &&
       combo.recalc.reasons.some((r) => r.kind === "showDataAs"),
-    "多重限制：原因全部列出（分组 + showDataAs）",
+    "多重限制：原因全部列出（分组 + showDataAs 不支持档）",
   );
 
   // pivot-list 数据来源也带出重算限制
@@ -2405,7 +2416,10 @@ function testImportedSpecConverter(): void {
     '<cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/><fieldGroup><rangePr groupInterval="10" startNum="0" endNum="100"/></fieldGroup><groupItems count="2"><s v="0-10"/><s v="10-100"/></groupItems></cacheField>',
   );
   verdict(parsed(undefined, groupedCache), false, "1:groupedField", "第 1 条：分组字段");
-  verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"')), false, "1:showDataAs", "第 1 条：值显示方式");
+  // PV2-6 放宽：支持档 showDataAs 不再判只读，改为「带进 spec」；不支持档（percentDiff）仍报
+  const sdaOk = convertImportedPivot(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"')), {});
+  assert(sdaOk.ok && sdaOk.spec.values[0]?.showDataAs === "percentOfTotal", "第 1 条放宽：percentOfTotal 可转换且档位带进 spec");
+  verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentDiff"')), false, "1:showDataAs", "第 1 条：不支持档仍只读");
   verdict(parsed(undefined, PARSE_CACHE_XML.replace("<cacheField name=\"类别\"", "<cacheField name=\"类别\" formula=\"类别&amp;金额\"")), false, "1:calculatedField", "第 1 条：计算字段");
   verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="product"')), false, "1:unsupportedAggregation", "第 1 条：白名单外聚合");
   verdict(parsed(undefined, PARSE_CACHE_XML.replace('<worksheetSource ref="A1:C4" sheet="明细"/>', '<worksheetSource name="明细"/>')), false, "1:externalSource", "第 1 条：按表名取源（无 ref）");
@@ -2507,8 +2521,8 @@ interface ImportedFixtureExpectation {
   name: string;
   ok: boolean;
   issues?: string[];
-  /** 可转换时的 spec 抽查 */
-  spec?: { rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: string; caption: string }[]; hostSheet: string; hostCell: string; sourceSheet: string; rowSubtotals: boolean };
+  /** 可转换时的 spec 抽查（showDataAs：PV2-6 支持档的抽查，缺省不带） */
+  spec?: { rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: string; caption: string; showDataAs?: string }[]; hostSheet: string; hostCell: string; sourceSheet: string; rowSubtotals: boolean };
   /** 可转换且宿主表带静态区时：转换 → compute/render → 静态区逐格对拍 */
   staticCheck?: boolean;
 }
@@ -2568,7 +2582,13 @@ async function testImportedSpecFixtures(): Promise<void> {
     { file: "f5/F5-two-rows-sub.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
     { file: "f5/F5-two-rows-nosub.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["9:multi-row-no-subtotal"] }] },
     { file: "f5/F5-hidden-item.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items"] }] },
-    { file: "f5/F5-showdataas.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:showDataAs"] }] },
+    // PV2-6 放宽：percentOfTotal 是支持档——可转换、档位带进 spec、静态区（占比小数，生成器按带档 spec 渲染）逐格对拍
+    {
+      file: "f5/F5-showdataas.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum, showDataAs: "percentOfTotal" }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
     { file: "f5/F5-group-numeric.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
     { file: "f5/F5-group-date.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
     // POI 真实样本：行/列各筛掉一项（蓝本 R1 的判定表补洞证据）；第二张按表名取源 + 页字段多选
@@ -2618,7 +2638,7 @@ async function testImportedSpecFixtures(): Promise<void> {
           assert(JSON.stringify(s.rows) === JSON.stringify(exp.spec.rows), `${label}：行区 ${s.rows.join("/")}`);
           assert(JSON.stringify(s.cols) === JSON.stringify(exp.spec.cols), `${label}：列区 ${s.cols.join("/")}`);
           assert(JSON.stringify(s.filters) === JSON.stringify(exp.spec.filters), `${label}：筛选区 ${s.filters.join("/")}`);
-          assert(JSON.stringify(s.values.map((v) => ({ field: v.field, agg: v.agg, caption: v.caption }))) === JSON.stringify(exp.spec.values), `${label}：值区（聚合/标题原样保留）`);
+          assert(JSON.stringify(s.values.map((v) => ({ field: v.field, agg: v.agg, caption: v.caption, ...(v.showDataAs ? { showDataAs: v.showDataAs } : {}) }))) === JSON.stringify(exp.spec.values), `${label}：值区（聚合/标题/档位原样保留）`);
           assert(s.host.sheet === exp.spec.hostSheet && s.host.cell === exp.spec.hostCell, `${label}：宿主 ${s.host.sheet}!${s.host.cell}`);
           assert(s.source.sheet === exp.spec.sourceSheet, `${label}：源表 ${s.source.sheet}`);
           assert(s.rowSubtotals === exp.spec.rowSubtotals, `${label}：rowSubtotals=${s.rowSubtotals}`);
@@ -2974,6 +2994,245 @@ async function testImportedRespecStripAttach(): Promise<void> {
   }
 }
 
+/* =====================================================================
+ * PV2-6：值显示方式常用档（compute 后处理 / render 数字格式 / XML 写回 / 导入放宽）
+ * ===================================================================== */
+
+/** PV2-6 的两套小源网格（自造假数据，手算期望全靠它们） */
+const SDA_GRID: PivotGrid = [
+  ["区域", "季度", "销售额"],
+  ["东区", "Q1", 100],
+  ["东区", "Q2", 160],
+  ["西区", "Q1", 220],
+  ["西区", "Q2", 230],
+];
+// 二级行（区域×产品，rowSubtotals 开）：东区小计 310 / 西区小计 470 / 总计 780；
+// 东区甲 150（Q1 100, Q2 50）、东区乙 160（Q1 空、Q2 160）、西区甲 240（Q1 240、Q2 空）、西区乙 230
+const SDA_GRID2: PivotGrid = [
+  ["区域", "产品", "季度", "销售额"],
+  ["东区", "甲", "Q1", 100],
+  ["东区", "乙", "Q2", 160],
+  ["西区", "甲", "Q1", 220],
+  ["西区", "乙", "Q2", 230],
+  ["东区", "甲", "Q2", 50],
+  ["西区", "甲", "Q1", 20],
+];
+
+function sdaSpec(overrides: Partial<PivotSpec> & { values?: PivotSpec["values"] }): PivotSpec {
+  return {
+    name: "T", source: { sheet: "S", ref: "A1:C5" }, host: { sheet: "H", cell: "A1" },
+    filters: [], rows: ["区域"], cols: ["季度"],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    layout: "compact", rowSubtotals: false, rowGrandTotals: true, colGrandTotals: true,
+    ...overrides,
+  } as PivotSpec;
+}
+
+async function testShowDataAsModes(): Promise<void> {
+  console.log("== PV2-6: 值显示方式常用档 ==");
+  const raw = computePivot(sdaSpec({}), SDA_GRID);
+  assert(JSON.stringify(raw.rows.map((r) => r.values)) === JSON.stringify([[100, 160, 260], [220, 230, 450]]), "基线：聚合值矩阵（东区 100/160/260，西区 220/230/450）");
+  assert(raw.grandTotal.values.every((v, i) => pivotValuesEqual(v, [320, 390, 710][i])), "基线：总计行 320/390/710");
+  assert(raw.rows.every((r) => r.displayValues === undefined) && raw.grandTotal.displayValues === undefined, "基线：无档位不给 displayValues");
+
+  // ---- percentOfTotal：分母=总计行的该格；总计行=1；聚合值保留 ----
+  const pctTotal = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfTotal" }] }), SDA_GRID);
+  const pctTotalWant = [[100 / 710, 160 / 710, 260 / 710], [220 / 710, 230 / 710, 450 / 710]];
+  assert(pctTotal.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, pctTotalWant[ri][ci]))), "总计百分比：每格 / 总计（手算 100/710 等）");
+  assert(pctTotal.grandTotal.displayValues!.every((v, ci) => pivotValuesEqual(v, [320 / 710, 390 / 710, 1][ci])), "总计百分比：总计行 = 列值 / 总计（320/710…、总计×总计=1）");
+  assert(pctTotal.rows[0].values[0] === 100, "总计百分比：聚合原始值保留在 values（100 不被改写）");
+
+  // ---- percentOfRow：分母=本行行总计；总计行自身也是 100% ----
+  const pctRow = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfRow" }] }), SDA_GRID);
+  const pctRowWant = [[100 / 260, 160 / 260, 1], [220 / 450, 230 / 450, 1]];
+  assert(pctRow.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, pctRowWant[ri][ci]))), "行百分比：每格 / 行总计（260 / 450）");
+  assert(pctRow.grandTotal.displayValues!.every((v, ci) => pivotValuesEqual(v, [320 / 710, 390 / 710, 1][ci])), "行百分比：总计行 = 列占比（320/710…）");
+
+  // ---- percentOfCol：分母=总计行的该格（列总计）；总计列=100% ----
+  const pctCol = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfCol" }] }), SDA_GRID);
+  const pctColWant = [[100 / 320, 160 / 390, 260 / 710], [220 / 320, 230 / 390, 450 / 710]];
+  assert(pctCol.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, pctColWant[ri][ci]))), "列百分比：每格 / 列总计（320 / 390 / 710）");
+  assert(pctCol.grandTotal.displayValues!.every((v) => pivotValuesEqual(v, 1)), "列百分比：总计行 100%");
+
+  // ---- difference（行轴基准）：沿基准字段替换标签找基准格；总计行空白；基准行自身=0 ----
+  const diffRow = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "区域", baseItem: "西区" }] }), SDA_GRID);
+  const diffRowWant = [[-120, -70, -190], [0, 0, 0]];
+  assert(diffRow.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, diffRowWant[ri][ci]))), "差异（基准区域=西区）：东区行 100-220 等、西区行 0");
+  assert(diffRow.grandTotal.displayValues!.every((v) => v === null), "差异：总计行空白（无路径可替换基准）");
+
+  // ---- difference（列轴基准）：换基准列；总计行也按列差可算 ----
+  const diffCol = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "季度", baseItem: "Q1" }] }), SDA_GRID);
+  const diffColWant = [[0, 60, 160], [0, 10, 230]];
+  assert(diffCol.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, diffColWant[ri][ci]))), "差异（基准季度=Q1）：Q2-Q1、总计-Q1");
+
+  // ---- 二级行 + 小计：小计行也按档算；差异档跨基准字段替换到兄弟子树 ----
+  const spec2base = sdaSpec({
+    source: { sheet: "S", ref: "A1:D7" },
+    rows: ["区域", "产品"], cols: ["季度"],
+    rowSubtotals: true,
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+  });
+  const two2 = computePivot({ ...spec2base, values: [{ ...spec2base.values[0], showDataAs: "percentOfTotal" }] }, SDA_GRID2);
+  assert(two2.dataRows === 6, "二级：网格 6 行数据");
+  const subEast = two2.rows.find((r) => r.kind === "subtotal" && r.path[0] === "东区");
+  const leafEastJia = two2.rows.find((r) => r.kind === "leaf" && r.path[1] === "甲" && r.path[0] === "东区");
+  assert(!!subEast && subEast.displayValues!.every((v, ci) => pivotValuesEqual(v, [100 / 780, 210 / 780, 310 / 780][ci])), "二级总计百分比：东区小计行 100/210/310 ÷ 780");
+  assert(!!leafEastJia && leafEastJia.values[1] === 50 && leafEastJia.displayValues![1] !== null && pivotValuesEqual(leafEastJia.displayValues![1], 50 / 780), "二级总计百分比：东区·甲叶行 Q2 50/780");
+  const leafEastYi = two2.rows.find((r) => r.kind === "leaf" && r.path[1] === "乙" && r.path[0] === "东区");
+  // 缺失组合的 sum 聚合按既有 compute 口径是 0（不是 null）→ 显示 0（0/780）
+  assert(!!leafEastYi && leafEastYi.values[0] === 0 && leafEastYi.displayValues![0] === 0, "二级：缺失组合（东区乙 Q1）sum=0 → 显示值 0");
+  // null 聚合值（avg 无数据）→ 显示值仍是 null（空白进空白）
+  const two2avg = computePivot({ ...spec2base, values: [{ field: "销售额", agg: "avg", caption: "平均值项:销售额", showDataAs: "percentOfTotal" }] }, SDA_GRID2);
+  const avgEastYi = two2avg.rows.find((r) => r.kind === "leaf" && r.path[1] === "乙" && r.path[0] === "东区");
+  assert(!!avgEastYi && avgEastYi.values[0] === null && avgEastYi.displayValues![0] === null, "二级：avg 无数据的格（null）显示值仍空白");
+  const two2diff = computePivot({ ...spec2base, values: [{ ...spec2base.values[0], showDataAs: "difference", baseField: "区域", baseItem: "西区" }] }, SDA_GRID2);
+  const subEastDiff = two2diff.rows.find((r) => r.kind === "subtotal" && r.path[0] === "东区");
+  const leafEastJiaDiff = two2diff.rows.find((r) => r.kind === "leaf" && r.path[1] === "甲" && r.path[0] === "东区");
+  assert(!!subEastDiff && subEastDiff.displayValues!.every((v, ci) => pivotValuesEqual(v, [100 - 240, 210 - 230, 310 - 470][ci])), "二级差异：东区小计 − 西区小计（-140/-20/-160）");
+  assert(!!leafEastJiaDiff && leafEastJiaDiff.displayValues![0] === 100 - 240 && leafEastJiaDiff.displayValues![1] === null, "二级差异：东区甲 Q1=100−240，Q2 基准（西区甲 Q2）空白 → 显示空白");
+
+  // ---- 除零 / 空矩阵边界 ----
+  const zeroGrid: PivotGrid = [["区域", "季度", "销售额"], ["东区", "Q1", 0], ["西区", "Q1", 0]];
+  const zero = computePivot(sdaSpec({ source: { sheet: "S", ref: "A1:C3" }, cols: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfTotal" }] }), zeroGrid);
+  assert(zero.rows.every((r) => r.displayValues!.every((v) => v === "#DIV/0!")), "除零：总计为 0 时显示 #DIV/0!（不静默算 0%）");
+  const blankGrid: PivotGrid = [["区域", "季度", "销售额"], ["东区", "Q1", null], ["西区", "Q1", null]];
+  const blank = computePivot(sdaSpec({ source: { sheet: "S", ref: "A1:C3" }, cols: [], values: [{ field: "销售额", agg: "count", caption: "计数项:销售额", showDataAs: "percentOfTotal" }] }), blankGrid);
+  assert(blank.rows.every((r) => r.displayValues!.every((v) => v === "#DIV/0!")), "空矩阵：计数全 0（0/0）→ #DIV/0!");
+  const noRows = computePivot(sdaSpec({ rows: [], cols: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfRow" }] }), SDA_GRID);
+  assert(noRows.rows.length === 1 && pivotValuesEqual(noRows.rows[0].displayValues![0], 1), "无行字段：行百分比单行=100%");
+
+  // ---- 多值字段：只对带档位条目做二次计算，无档位条目显示值=聚合值 ----
+  const multi = computePivot(sdaSpec({
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "销售额", agg: "count", caption: "计数项:销售额", showDataAs: "percentOfTotal" },
+    ],
+  }), SDA_GRID);
+  assert(multi.rows[0].values[0] === 100 && multi.rows[0].displayValues![0] === 100, "多值：无档位条目显示值=聚合值");
+  assert(multi.rows.every((r, ri) => pivotValuesEqual(r.displayValues![1], [2 / 8, 2 / 8][ri])), "多值：计数条目按计数总计（8）算百分比");
+
+  // ---- render：显示值进静态格 + 百分比档 numFmt=0.00%（差异/无档位不带） ----
+  const { renderPivot } = await import("../src/pivot/render");
+  const pctSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfTotal" }] });
+  const pctComputed = computePivot(pctSpec, SDA_GRID);
+  const pctRender = renderPivot(pctSpec, pctComputed);
+  const pctCell = pctRender.cells.find((c) => c.r === 2 && c.c === 1);
+  assert(!!pctCell && pivotValuesEqual(pctCell.v as number, 100 / 710) && pctCell.style?.numFmt === "0.00%", "render：百分比格=显示值 + numFmt 0.00%");
+  const pctHeaderCell = pctRender.cells.find((c) => c.r === 0 && c.c === 1);
+  assert(!!pctHeaderCell && pctHeaderCell.style?.numFmt === undefined, "render：表头不带 numFmt");
+  const diffRenderSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "区域", baseItem: "西区" }] });
+  const diffRender = renderPivot(diffRenderSpec, computePivot(diffRenderSpec, SDA_GRID));
+  const diffCell = diffRender.cells.find((c) => c.r === 2 && c.c === 1);
+  assert(!!diffCell && diffCell.style?.numFmt === undefined && diffCell.v === -120, "render：差异格不带 numFmt、值=−120");
+  const plainRender = renderPivot(sdaSpec({}), raw);
+  assert(plainRender.cells.every((c) => c.style?.numFmt === undefined), "render：无档位全部不带 numFmt");
+
+  // ---- validate：差异档必须带行/列基准字段与基准项 ----
+  let threw = false;
+  try {
+    validatePivotSpec(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference" }] }), SDA_GRID);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "validate：差异档缺基准字段被拦");
+  threw = false;
+  try {
+    validatePivotSpec(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "区域", baseItem: "" }] }), SDA_GRID);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "validate：差异档缺基准项被拦");
+  threw = false;
+  try {
+    validatePivotSpec(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfGrandTotal" }] }), SDA_GRID);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "validate：不在常用五档的档位被拦");
+
+  // ---- XML 写回：showDataAs / numFmtId=10（百分比档）/ difference 的 baseField/baseItem 下标 ----
+  const si = scanPivotSharedItems(sdaSpec({}), SDA_GRID);
+  const dataFieldOf = (spec: PivotSpec): string =>
+    (buildPivotTableDefinition(spec, scanPivotSharedItems(spec, SDA_GRID)).match(/<dataField [^>]*>/) ?? [""])[0];
+  const pctDf = dataFieldOf(pctSpec);
+  assert(pctDf.includes('showDataAs="percentOfTotal"') && pctDf.includes('numFmtId="10"') && pctDf.includes('baseField="0"') && pctDf.includes('baseItem="0"'), `XML：总计百分比 dataField（${pctDf}）`);
+  const colSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfCol" }] });
+  const colDf = dataFieldOf(colSpec);
+  assert(colDf.includes('showDataAs="percentOfCol"') && colDf.includes('numFmtId="10"'), `XML：列百分比 token=percentOfCol + numFmtId（${colDf}）`);
+  const rowColSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfRow" }] });
+  assert(dataFieldOf(rowColSpec).includes('showDataAs="percentOfRow"'), "XML：行百分比 token=percentOfRow");
+  const diffDf = dataFieldOf(diffRenderSpec);
+  assert(diffDf.includes('showDataAs="difference"') && diffDf.includes('baseField="0"') && diffDf.includes('baseItem="1"') && !diffDf.includes("numFmtId"), `XML：差异档 baseField=0（区域）baseItem=1（西区，sharedItems 首现序）、无 numFmtId（${diffDf}）`);
+  const plainDf = dataFieldOf(sdaSpec({}));
+  assert(!plainDf.includes("showDataAs") && !plainDf.includes("numFmtId"), "XML：无档位不写 showDataAs/numFmtId（形状与既有一致）");
+  // 同一源字段挂两个值字段（求和 + 占比）：numFmtId 各落各的 dataField（终审 R11 落点）
+  const dualSpec = sdaSpec({
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "销售额", agg: "sum", caption: "占比", showDataAs: "percentOfTotal" },
+    ],
+  });
+  const dualXml = buildPivotTableDefinition(dualSpec, scanPivotSharedItems(dualSpec, SDA_GRID));
+  const dualDfs = dualXml.match(/<dataField [^>]*>/g) ?? [];
+  assert(dualDfs.length === 2 && !dualDfs[0].includes("numFmtId") && dualDfs[1].includes('numFmtId="10"'), "XML：双值字段 numFmtId 只落占比那条 dataField");
+  assert(si.findIndex((s) => s.field === "区域") === 0 && si[0].items.map((i) => i.value).join(",") === "东区,西区", "前置：sharedItems 首现序（东区=0，西区=1）");
+
+  // ---- XML 往返：写出的部件经解析读回档位一致（showDataAs / baseField / baseItem 原值） ----
+  const parts = buildPivotParts(diffRenderSpec, SDA_GRID);
+  const rawLike = {
+    parts: {
+      "xl/pivotTables/pivotTable1.xml": Buffer.from(parts.pivotTableXml, "utf8").toString("base64"),
+      "xl/pivotCache/pivotCacheDefinition1.xml": Buffer.from(parts.cacheDefinitionXml, "utf8").toString("base64"),
+    },
+  };
+  const back = parsePivotsFromRaw(rawLike as never)[0];
+  assert(back?.values[0]?.showDataAs === "difference" && back?.values[0]?.baseField === "0" && back?.values[0]?.baseItem === "1", "往返：写出→解析 showDataAs/baseField/baseItem 一致");
+  const pctBack = parsePivotsFromRaw({
+    parts: {
+      "xl/pivotTables/pivotTable1.xml": Buffer.from(buildPivotParts(pctSpec, SDA_GRID).pivotTableXml, "utf8").toString("base64"),
+      "xl/pivotCache/pivotCacheDefinition1.xml": Buffer.from(buildPivotParts(pctSpec, SDA_GRID).cacheDefinitionXml, "utf8").toString("base64"),
+    },
+  } as never)[0];
+  assert(pctBack?.recalc.supported === true && pctBack?.values[0]?.showDataAs === "percentOfTotal", "往返：写出→解析 percentOfTotal 可刷新（刷新链路闭环）");
+
+  // ---- 导入转换：difference 基准项下标 → 标签（sharedItems 解析）；特殊值/越界判只读 ----
+  const diffCacheXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="2"><cacheField name="区域" numFmtId="0"><sharedItems count="2"><s v="东区"/><s v="西区"/></sharedItems></cacheField><cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
+  const diffTableXml = PARSE_TABLE_XML.replace(
+    '<pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField>',
+    '<pivotField axis="axisRow" showAll="0"><items count="2"><item x="0"/><item x="1"/><item t="default"/></items></pivotField>',
+  ).replace(
+    '<dataField name="求和项:金额" fld="1" subtotal="sum"/>',
+    '<dataField name="求和项:金额" fld="1" subtotal="sum" showDataAs="difference" baseField="0" baseItem="1"/>',
+  );
+  const diffParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: diffCacheXml, tableXml: diffTableXml }))[0];
+  assert(diffParsed?.recalc.supported === true, "导入：difference（基准可解）parse 判可刷新");
+  const diffConv = convertImportedPivot(diffParsed!, {});
+  assert(diffConv.ok && diffConv.spec.values[0]?.showDataAs === "difference" && diffConv.spec.values[0]?.baseField === "区域" && diffConv.spec.values[0]?.baseItem === "西区", "导入：difference baseField/baseItem 下标解析成字段名/项标签");
+  const specialTableXml = diffTableXml.replace('baseItem="1"', 'baseItem="1048832"');
+  const specialParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: diffCacheXml, tableXml: specialTableXml }))[0];
+  const specialConv = convertImportedPivot(specialParsed!, {});
+  assert(!specialConv.ok && specialConv.issues.some((i) => i.rule === 1 && i.kind === "showDataAs"), "导入：previous 特殊值 baseItem=1048832 判只读（未对拍不写，终审 R11 ◐）");
+  const pctOfTotalParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"') }))[0];
+  const pctConv = convertImportedPivot(pctOfTotalParsed, {});
+  assert(pctConv.ok && pctConv.spec.values[0]?.showDataAs === "percentOfTotal" && pctConv.spec.values[0]?.baseField === undefined && pctConv.spec.values[0]?.baseItem === undefined, "导入：percentOfTotal 带档位、不带基准键");
+
+  // ---- 保存链路（attachPivotPackage 接进 exceljs 工作簿 → 整包自检 → 部件属性在位） ----
+  const wb = new ExcelJS.Workbook();
+  const dataWs = wb.addWorksheet("明细");
+  SDA_GRID.forEach((row, r) => row.forEach((v, c) => (dataWs.getCell(r + 1, c + 1).value = v as ExcelJS.CellValue)));
+  wb.addWorksheet("透视");
+  const buf = await wb.xlsx.writeBuffer();
+  const zip = await JSZip.loadAsync(buf as ArrayBuffer);
+  const attachSpec = { ...pctSpec, source: { sheet: "明细", ref: "A1:C5" }, host: { sheet: "透视", cell: "A3" } };
+  await attachPivotPackage(zip, attachSpec, SDA_GRID);
+  const pkgErrors = await checkPivotPackage(zip);
+  assert(pkgErrors.length === 0, `保存链路：整包自检过（${pkgErrors.join(";")}）`);
+  const ptOut = (await readPart(zip, "xl/pivotTables/pivotTable1.xml")) ?? "";
+  const outDf = (ptOut.match(/<dataField [^>]*>/) ?? [""])[0];
+  assert(outDf.includes('showDataAs="percentOfTotal"') && outDf.includes('numFmtId="10"'), `保存链路：输出部件 dataField 带档位与数字格式（${outDf}）`);
+}
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -3006,6 +3265,9 @@ async function main(): Promise<void> {
 
   console.log("== PV2-4: 导入表改档摘旧接新 ==");
   await testImportedRespecStripAttach();
+
+  console.log("== PV2-6: 值显示方式常用档 ==");
+  await testShowDataAsModes();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);
