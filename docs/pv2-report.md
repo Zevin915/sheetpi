@@ -249,6 +249,80 @@
 
 ---
 
+## PV2-5 实施记录（P3：页字段筛选生效——compute 过滤 / 页字段行 / @item 写回 / 面板与画布下拉）
+
+- **分支 / commit**：`hz915/pv2-5`，基于 `hz915/pv2-4`（`280d497`）；实现提交一个 + 本报告提交紧随其后（符合「每包 1-2 个提交」）。
+- **估时**：11-17 小时档（蓝本 §7.5；探针先行 + 全链实现 + 门禁）。
+
+### @item 语义探针（先行，任务书第 1 条）
+
+`scripts/probe-pv25-pagefield.ts`（13 ok / 0 FAIL，实跑记录即证据），对拍对象 = 仓内 POI 真实存盘样本 + F5 夹具 + 手写乱序 XML：
+
+1. **`pageField@item` 是两层间接**：指向该字段 `pivotField <items>` 列表里的位置，再经 `<item@x>` 才到 `pivotCacheDefinition sharedItems` 下标。恒等项表下两层恰好相等（F5-page-selected：item=0 → Q1，与静态区页值格一致）；乱序项表下不相等（手写 `<item x="2"/><item x="0"/>` + item=0 → Q2 而非 Q1）。**读链路必须走两层间接，写回恒等项表可直接写共享项下标**（我们的写出器恒写恒等序）。
+2. **多选编码**：`pivotField@multipleItemSelectionAllowed="1"` + `<item h="1">` 隐藏项、`pageField` 不带 `item`——选中集合 = 共享项全集 − 隐藏项（POI 真实样本：3 项 − 1 隐藏 = 2 可见，`<d>` 日期共享项同规则）；全可见 =（全部）。
+3. **页字段行版式**：POI 样本（Tabelle3：A1=Field3、B1=(Mehrere Elemente)，同一行横排，第 2 行空，`ref="A3:B6"` 不含页行）与 G-B 的 WPS 实测（`docs/pivot-gb-wps-macos.md` C6：A1=季度、B1=(全部)▼、静态区下移约 2 行）一致——**横排「字段名、当前值」两格**，蓝本 R14 口径。F2/F5 组的竖排占位（A1/A2）是 v1 夹具自己的写法（ref 外静态格、无语义），读入不依赖它。
+4. **标签归一**：布尔共享项 XML 里是小写 true/false，界面/引擎标签是 TRUE/FALSE（映射时归一）；空白共享项 `<m/>` 对应 `pivot.blankLabel` 文案。
+5. **两种编码可区分**：行/列字段上的 `h="1"` 是标签筛选（仍不支持，判定表第 6 条对行/列字段不变）；页字段上的隐藏项/项序是选中项编码的一部分（第 6 条对页字段放开）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/pivot/model.ts` | `PivotSpec.filterSelections?: Record<string, PivotFilterSelection>`（`string \| string[] \| null`；缺省 = 全部，向后兼容）；`pivotSharedItemText`（共享项→显示标签的统一归一）；`pivotFilterSelectionActive`（是否带生效选中项） |
+| `src/pivot/compute.ts` | `computePivot` 按选中项标签先筛数据行再聚合（单选=相等、多选=包含、空白项与轴单元空白键同文案匹配；能力校验仍在未过滤源上；`dataRows` = 过滤后行数）；`labels` 增 `pageAll/pageMulti`；导出 `pivotAxisLabels`（下拉选项与 compute 同一套归一/排序） |
+| `src/pivot/render.ts` | `PivotRenderResult.pageCells`（r=−2 一行横排、每页字段「字段名、当前值」两格；无 filters 为空数组）；`pivotPageFieldDisplayText`（null→全部、数组→多项、单选→标签）；**结果区几何零改动**（rows/cols/headerRows/estimatePivotLayout 不动，蓝本 R14） |
+| `src/pivot/xml.ts` | 写回：单选 `<pageField fld=i item=k/>`（k=共享项下标）；多选 `pivotField@multipleItemSelectionAllowed="1"` + 未选中共享项打 `h="1"`；无选中维持 v1 金样板逐字节不变；选中标签不在共享项里（源数据已变）**抛错拒绝写出**（不静默把筛选放大成全部）；`PivotWriteOptions.blankLabel`（m 项匹配用，缺省认 zh/en 文案） |
+| `src/pivot/parse.ts` | 解析补充（探针两层间接的读侧）：`cacheField` 的 `sharedItems` 值清单（含 `<d>` 日期项）、`pivotField <items>` 的 `itemsX/itemsHidden` 序列；`ParsedPivot.cacheSharedItems`（与 sourceFields 同序） |
+| `src/pivot/importedSpec.ts` | **判定表第 11 条放开**（PV2-5 的核心口子）：新增 `resolvePageFieldSelection`——单选 @item 走两层间接（乱序项表可读）、多选隐藏项解析成可见项数组、全可见→null；单选带隐藏项 / item 越界 / 缺共享项清单 → 保守只读（11）；**第 6 条对页字段不再触发**（页字段 `<items>` 的隐藏/乱序是选中项编码，行/列字段照旧）；转换 spec 带出 `filterSelections` |
+| `src/pivot/pivotStore.ts` | ① `writePivotRenderToSheet` 加 `pageCells`（写 ref 上方页行+空行两排，空排清旧文本）与 `clearTopRows`（清旧区向上多清两行）选项——**导入表纯刷新两个都不传**（页字段行原样保留，§2.1 第 11 条口径）；② `createPivotTable`：带 filters 的表锚点下移两行（`shiftHostCellForPageFields`，A1→A3 与 Excel 新建起点一致）、写页行、def 带 `anchorLifted`/带选中项时带 `area`；③ `refreshPivot` 会话分支：旧表带页字段清到页行、新 spec 带页字段写页行；④ `applyPivotRespec`：改档**加上页字段**的锚点迁移（`anchorLifted` 防删了再加反复下移漂移；迁移前检查上方两行是否被占用，占用拒绝本次应用并提示）、同款清/写页行；⑤ `computeRefreshedPivot`：带生效选中项的 def（含会话表）留整区指纹 `area`；⑥ `attachCreatedPivots`：def 带 `area` 时补整区比对（页字段改选只动数据区、表头可能不变——撤销后只有整区比对能识别），写出器透传 `blankLabel` |
+| `src/features/pivotWizard.ts` | `PivotCfg.filterSelections`（键=字段下标字符串）；`buildPivotSpec` / `applyCfgToSpec` / `cfgFromSpec` 三处映射（字段换区后旧选中作废；`applyCfgToSpec` 显式覆盖该键防 base 遗留渗透） |
+| `src/modals/PivotZoneEditor.tsx` | 筛选区芯片带原生 `<select>`（`.pivot-filter-select`：全部 + `pivotAxisLabels` 标签清单 + 多选态显示禁用「(多项)」）；新增 `grid` prop（创建弹窗与面板都传）；**摘除「筛选字段暂不参与计算」角标**（`pivot.modal.filterHint`，P3 起筛选参与计算——蓝本 §1.3 既有口径的摘除项） |
+| `src/modals/PivotModal.tsx` / `PivotFieldPanel.tsx` | 各传 `grid` 一行 |
+| `src/App.tsx` | ① 选中工具条注册表：带页字段的表把**锚点上方两行也算表的范围**（§5.4「页字段值格也算这张表的范围」）；选中的是页字段**值格**时 `pivotBar.page` 带下拉元数据（会话表选项=当前源网格 `pivotAxisLabels`（按 name/field 记忆化），导入表选项=缓存共享项标签）；② 工具条原生下拉 `.pivot-page-select`，改选即 `applyPivotRespec`（一个撤销批次；多选态从下拉改选塌缩成单选编码）；③ `prepareImportedPivotEdit`：把 `openPivotFieldPanel` 的导入表判定/源解析/表头对账抽成共用（面板与画布下拉同一条放行口径）；④ `onPivotBarPageSelect` 处理器 |
+| `src/App.css` | 只追加 `.pivot-page-select` / `.pivot-filter-select` |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | 同增 `pivot.pageAll`（(全部)/(All)）、`pivot.pageMulti`（(多项)/(Multiple Items)）、`pivot.pv2.pageAreaOccupied`（迁移占用拒绝）、`pivot.pv2.pageField`；改值 2 处（pv2 期键，不在守卫基线内）：`pivot.refresh.pv2.reason.pageFieldFiltered`（「选中项无法解析」）、`pageFieldFilteredRef`（「暂不支持」——「随后续版本开放」的措辞随 P3 落地作废）；**删键 1 对**：`pivot.modal.filterHint`（语义已反转） |
+| `scripts/make-pivot-fixtures.ts` | **F6 页字段选中项组**：`F6-page-multi.xlsx`（多选编码：multipleItemSelectionAllowed + 隐藏 Q2、页行 B1=(多项)、静态区=可见项过滤值，与真实 Excel 存盘同形状）；`F5-page-selected` 静态区改为 Q1 过滤后的值（真实 Excel 存盘的是过滤后静态区——原「未过滤静态区」是 P1/P2 只读时代的形状）；`recordsOf` 提升为模块级供 F6 复用 |
+| `scripts/probe-pv25-pagefield.ts`（新增） | @item 语义探针（结论见上节） |
+| `scripts/test-pivot-create.ts` | 新增 PV2-5 组 5 块 +91 条（compute 过滤/axisLabels/pageCells/XML 写回与解析往返/importedSpec 合成用例/锚点+area+attach 整链）；夹具期望更新（F5-page-selected 可转换 + filterSelections 断言 + 静态区对拍、F6 多选=全集−隐藏、POI 表 2 原因清单随之收窄） |
+| `scripts/test-chart-wizards.ts` | cfg↔spec 选中项往返 +9 条（下标键↔字段名键、字段换区作废、多选数组、无选中不带键、buildPivotSpec 带选中项） |
+| `scripts/e2e.py` | 新段 **15.8b1**（17 条）与 **15.8b2**（19 条），插在 15.7d1b 之后、15.7d 之前 |
+
+### UI 行为（任务书第 3 条口径）
+
+- **面板筛选区**：每个页字段芯片带原生下拉（(全部) + 选项清单）；多选态的导入表显示禁用的「(多项)」，从这里改选任意项/全部会塌缩成单选编码；草稿 + 「应用」既有通道不变。
+- **画布基础下拉**（已裁口径，无贴格 Popover）：选区落在页字段**值格**（页行横排的偶数格）→ 工具条出现该字段的原生下拉，改选即重算重绘（走 `applyPivotRespec` 既有通道，一个撤销批次）；选区落在页行但不是值格 → 工具条出现但无下拉。
+- **创建弹窗**复用同一 `PivotZoneEditor`，创建时选页字段项即生效（锚点自动 A3 起）。
+
+### 测试
+
+- **Node**：`test-pivot-create` **1196/0**（基线 1105 + 91）；`test-chart-wizards` **191/0**（基线 182 + 9）。探针 13/0。
+- **e2e**：15.8b1（会话表：带页字段创建 → 页行 A1/B1、锚点 A3 → 选页值格 B1 → 工具条下拉 → 选 Q1 即应用（1060→480，东区 260/西区 220）→ 撤销回 1060+(全部)、重做回 480 → (全部) 往返 → 保存解包 `pageField@item="0"` + `location ref="A3:B6"` + 整包自检）；15.8b2（导入表：F5-page-selected 单选 Q1 → 下拉改 Q2 即过户改档 → 静态区按 Q2 重算、旧竖排占位清掉、撤销一步回 Q1 值 → 保存解包 `item="1"`（Q2 共享项下标）+ 摘旧接新整包自检；F6-page-multi 多选 → 页行 (多项)、下拉 (多项) 禁选、工具条刷新可转换、刷新值与夹具静态区一致）。两段 36 条全绿。
+- **门禁全绿**：`tsc --noEmit` 0 错；`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-convert` 退出 0；`test-regress-assistant` 269/0；`test-confirm-undo` 61/0；`test-i18n` 22/0；`test-ai-prompt-guard` 8/0（**基线未刷**，本次只动了 pv2 期新键与 i18n 文件，不碰 tasks/toolRunner/help 中文行）；旁证：`test-regressions` 121/0、`test-batch-ops` 182/0、`test-feature-toggles` 38/0、`test-assistant-api` 94/0。
+- **e2e 全量：568 ok / 11 FAIL**（= 基线 533 + 本包 36 条全绿；11 条 FAIL 与既有尾段抖动清单**逐字节一致**（连续两跑 md5 相同）：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格；比较口径=失败清单不比通过数，蓝本 §1.3）。
+- 夹具先行：全套 `make-pivot-fixtures.ts`（+F6）+ `make-pivot-a-check.ts` + `make-test-xlsx.ts` + `make-big-xlsx.ts`；e2e 独立端口 5198 + 首跑预热。
+
+### 蓝本裁剪与偏差（实施 vs §7.5 详设）
+
+1. **`filterSelections` 值类型扩为 `string | string[] | null`**（蓝本写 `string | null`）：任务书第 2 条要求「多选按 multipleItemSelectionAllowed」+ 页行显示「(多项)」，蓝本的 string 装不下多选语义；数组=显式选中清单（写回即 Excel 的隐藏项编码），探针 C2 实测语义一致。
+2. **判定表第 6 条对页字段放开**（蓝本第 6 条覆盖行/列/页三轴）：页字段的隐藏项/项序是选中项编码（探针 C1/C2 区分了两类编码），两层间接解析使其可安全读取；行/列字段照旧只读。写回恒等序的前提不受影响（写出器恒写恒等序）。
+3. **下拉选项来源**：面板/会话表画布下拉按当前源网格取标签（`pivotAxisLabels`，与 compute 过滤同一套归一，源数据改动后不过期）；导入表画布下拉按缓存共享项（同步可得，探针口径）。蓝本 §5.4 只写了「缓存 sharedItems」一种来源。
+4. **e2e 段位用 15.8b1/b2**：任务书写「从 15.7d2 起编」，但 15.7d2 已被既有段（智能侧边栏）占用（15.7d40-44 也在）；按 PV2-4 报告给出的备选「续 15.8b」落段。
+5. **迁移占用守卫**（新增，蓝本未列）：改档给无页字段的表**加上**页字段时，锚点下移前检查上方两行是否已有内容（共享表上的导入过户表尤其可能撞内容），占用则拒绝本次应用并提示 `pivot.pv2.pageAreaOccupied`；`anchorLifted` 标记防「删了再加」反复下移漂移。
+6. **F5-page-selected 静态区改判**：夹具原静态区是「未过滤值」（P1/P2 只读时代的自洽形状），PV2-5 起该表可转换、刷新按 Q1 过滤——夹具静态区改为过滤后的值，与真实 Excel 存盘形状一致（Node 静态区对拍由「跳过」变「通过」）。
+7. **e2e 排障备注（给后来者）**：①r""" 段里的 JS 正则必须单反斜杠；经 `+ PV2_DATA_JS + """` 拼接的**尾段是非 raw**，`\\/` 才合法（15.8a1/15.8b1 尾段模式）——拼接前段与整段 raw 的转义规则相反；②vite transform 缓存可能漏掉编辑（served 模块是旧版）：e2e 结果与源码行为对不上时先 `curl :5198/src/<模块>.ts` 核对服务内容，`--force` 重启 vite 再跑；③导入表段落加载快照后活动表是源数据表，工具条断言前要先 `setActiveSheet(透视表)`。
+
+### 给 PV2-9 收口的 WPS / Excel 对拍点（本机无 WPS/Excel，全部留收口）
+
+1. **@item 选中项**：本包产物（15.8b1/b2 的保存件）在 WPS/Excel 打开自动刷新后，页字段下拉当前项 = app 所选（Q1/Q2），值矩阵一致；切一个别的项存盘，回 app 刷新判定仍可转换。
+2. **多选编码**：F6-page-multi 在 WPS/Excel 打开 → 页字段显示「(多项)」态、可见集合 = 全集 − 隐藏项；app 里从多选塌缩成单选的产物（写 `pageField@item`）打开后选中项一致、无修复弹窗。
+3. **页字段行版式**：锚点下移两行的会话表产物打开后页行在 ref 上方两行横排、第 2 行空；location 不含页行（POI/WPS 同款）。
+4. **空白项**：带空白值的源，选「(空白)」产物在 Excel 刷新后只剩空白行（`item` 指向 `<m/>` 共享项）。
+5. G-B 遗留的「WPS 筛选弹层合成输入即逝」不影响本包：本包对拍走存盘文件，不需要在 WPS 里驱动下拉（若要补驱动路径，参考 G-B C6 的四路尝试记录）。
+
+---
+
+*PV2-5 完成于 2026-12-17；PV2-6（值显示方式）在 pv2-4 合并基线上并行开工（冲突面：App.tsx 工具条、i18n pivot.pv2 块、importedSpec 判定表）。*
+
 *PV2-4 完成于 2026-12-17；PV2-5（页字段筛选生效）与 PV2-6（值显示方式）在本次合并基线上并行开工（冲突面：App.tsx 工具条/面板入口、importedSpec 判定表 11/1 条、i18n pivot.pv2 块）。*
 
 *PV2-3 完成于 2026-12-17；PV2-4（导入表改档写回，摘旧接新）在 PV2-2、PV2-3 汇合后开工。*
