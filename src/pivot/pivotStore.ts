@@ -1385,6 +1385,15 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
       if (occupied) {
         return { ok: false, name, code: "error", reason: tIn(lang, "pivot.pv2.pageAreaOccupied") };
       }
+      // Y7（验收 2026-12-17）：迁移前先按旧锚点清掉旧区域（def.rows × def.cols）。
+      // 迁移后的清旧区从新锚点起算，页行条带又只盖页字段的两列——旧锚点下第 1–2 行、
+      // 第 3 列以远的旧表头没人清，残留在新表上方并随保存写进文件。
+      if ((def.rows ?? 0) > 0 && (def.cols ?? 0) > 0) {
+        try {
+          const nulls: any[][] = Array.from({ length: def.rows }, () => Array<any>(def.cols).fill(null));
+          hostSheet.getRange(oldAnchor.row - 1, oldAnchor.col - 1, def.rows, def.cols).setValues(nulls);
+        } catch { /* 清不掉（测试桩等）时交由主写路径的 clearRows 清下半部分 */ }
+      }
       nextSpec = { ...nextSpec, host: { ...nextSpec.host, cell: shiftHostCellForPageFields(def.spec.host.cell) } };
     }
     // 重算重绘：换 spec 重算（computeRefreshedPivot 顺带产出新表头指纹与尺寸）
