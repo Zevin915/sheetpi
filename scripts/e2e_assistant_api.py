@@ -76,7 +76,9 @@ INJECT_SCRIPT = r"""
       }
       const call = /加粗/.test(text)
         ? { id: "call-bold", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "format-style", params: { range: "B2:C3", style: { bold: true } } }) } }
-        : { id: "call-write", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "write-range", params: { range: "A1", values: [[123]] } }) } };
+        : /C4/.test(text)
+          ? { id: "call-c4", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "write-range", params: { range: "C4", values: [[7]] } }) } }
+          : { id: "call-write", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "write-range", params: { range: "A1", values: [[123]] } }) } };
       return { choices: [{ message: { role: "assistant", content: null, tool_calls: [call] } }] };
     };
     report({ type: "ready" });
@@ -91,6 +93,9 @@ INJECT_SCRIPT = r"""
     let bold = "unknown";
     try { bold = !!S.api.getActiveWorkbook().getActiveSheet().getRange(2, 2, 1, 1).getCellStyle().bold; } catch (e) { bold = String(e && e.message || e).slice(0, 80); }
     report({ type: "result", phase: "cancel-bold", value: cancelSeen ? (bold === false ? "ok" : `bold=${bold}`) : "timeout" });
+    // 阶段 3（Y5）：确认卡挂着时发英文「OK」也要能确认 → C4 == 7
+    const phase3 = await until(() => { try { return S.api.getActiveWorkbook().getActiveSheet().getRange("C4").getValue() === 7 ? "ok" : null; } catch (e) { return null; } }, 180000);
+    report({ type: "result", phase: "ok-confirm", value: phase3 || "timeout" });
     report({ type: "done" });
   })();
 })();
@@ -327,6 +332,27 @@ def main():
         check(poll(cancel_done, 60) is not None, "取消后：cancelled 回执 + 已取消回复 + 卡片消失")
         phase2 = wait_test_line("result", "cancel-bold", 60)
         check(phase2 is not None and phase2.get("value") == "ok", f"app 内断言：B2 没被加粗（{phase2 and phase2.get('value')}）")
+
+        # 8b) Y5：确认卡挂着时发英文「OK」也能确认 → C4 == 7
+        st, sent3 = http("POST", "/v1/message", {"text": "请把 C4 写成 7"}, token=cfg["token"])
+        check(st == 200, "第三条 POST message（C4）200")
+        pend3 = poll(lambda: (get_msgs() or {}).get("pendingConfirm"), 30)
+        check(pend3 is not None, "第三张确认卡可见")
+        st, _ = http("POST", "/v1/message", {"text": "OK"}, token=cfg["token"])
+        check(st == 200, "POST 英文「OK」被收下（不再 409）")
+
+        def ok_confirm_done():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            receipt = any(m.get("role") == "tool" and receipt_dict(m).get("written", 0) >= 1
+                          and (m.get("receipt") or {}).get("args", {}).get("params", {}).get("range") == "C4" for m in msgs)
+            return b if (receipt and not b.get("pendingConfirm")) else None
+
+        check(poll(ok_confirm_done, 60) is not None, "英文 OK 确认后：C4 回执完成 + 卡片消失")
+        phase3 = wait_test_line("result", "ok-confirm", 60)
+        check(phase3 is not None and phase3.get("value") == "ok", f"app 内断言：C4 == 7（{phase3 and phase3.get('value')}）")
 
         # 9) 参数校验负例（不碰模型）
         st, body = http("POST", "/v1/message", {}, token=cfg["token"])
