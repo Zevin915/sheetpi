@@ -54,6 +54,12 @@ export interface ApiSnapshotInput {
   conversationId: string;
   /** 管线是否在跑（busy=true 时普通新消息会被拒 409） */
   busy: boolean;
+  /**
+   * B1：面板状态是否就绪（会话恢复完成、没有正在进行的会话切换）。
+   * false 期间桥要排队等，不能发——恢复的 setMessages 会把先发进去的消息整体替换掉。
+   * undefined（旧桥实现没这个字段）按就绪处理，不阻塞。
+   */
+  settled?: boolean;
   /** Y7：当前错误态（send 开始清空、模型调用失败置上）；空串 = 最近一轮没出错 */
   error?: string;
   /** 面板消息列表（UIMessage 结构：kind = user/assistant/tool/status/web） */

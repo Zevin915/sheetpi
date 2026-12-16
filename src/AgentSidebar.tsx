@@ -1019,6 +1019,9 @@ export function AgentSidebar(props: Props) {
       conversationId: convId,
       busy: busyRef.current,
       ready: connected || !!(window as any).__SHEETPI__?.agentMock,
+      // B1：会话恢复（读 IndexedDB + 等引擎给出 unit id）是异步的；没就绪就发消息会被
+      // 恢复的 setMessages 整体替换掉。桥在 settled=false 期间排队等待，保证先后顺序确定
+      settled: historyReady,
       // Y7：当前错误态（send 开始时清空、失败时置上）——API 靠它区分「模型挂了」和「模型没话说」
       error: error || "",
       messages,

@@ -74,6 +74,8 @@ INJECT_SCRIPT = r"""
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "user") { text = typeof msgs[i].content === "string" ? msgs[i].content : ""; break; }
       }
+      // B1：面板关着发的这条走纯回复路径（不触发写操作），用于验证重开面板后的会话连续性
+      if (/面板关后再来一条/.test(text)) return { choices: [{ message: { role: "assistant", content: "好的。" } }] };
       // Y1：免选项澄清卡——模型问一个 options:[] 的问题，外部代理用自由文本回答
       if (/问问我/.test(text)) {
         return { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] } }) } }] }] };
@@ -102,6 +104,17 @@ INJECT_SCRIPT = r"""
     // 阶段 3（Y5）：确认卡挂着时发英文「OK」也要能确认 → C4 == 7
     const phase3 = await until(() => { try { return S.api.getActiveWorkbook().getActiveSheet().getRange("C4").getValue() === 7 ? "ok" : null; } catch (e) { return null; } }, 180000);
     report({ type: "result", phase: "ok-confirm", value: phase3 || "timeout" });
+    // 阶段 4（B1）：等外部代理跑完后续轮次（口径 B 回执出现在面板），然后关掉面板——
+    // 下一轮外部代理就要从「面板关着 + 有历史会话」的状态发第一条，桥必须在恢复完成前排队
+    await until(() => {
+      const t = [...document.querySelectorAll(".agent-msg")].map((n) => n.textContent || "").join("\n");
+      return t.includes("口径 B") ? "ok" : null;
+    }, 300000);
+    await sleep(1500);   // 等落盘防抖（600ms）走完，恢复才有完整数据可比
+    const closeBtn = document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]');
+    if (closeBtn) closeBtn.click();
+    const closed = await until(() => !document.querySelector(".agent-inputbox") ? "ok" : null, 10000);
+    report({ type: "result", phase: "panel-closed", value: closed || "still-open" });
     report({ type: "done" });
   })();
 })();
@@ -409,6 +422,27 @@ def main():
             return b if (chosen and not b.get("lastError") and not b.get("pendingAsk")) else None
 
         check(poll(recovered, 60) is not None, "下一轮成功后 lastError 清空（恢复可判读）")
+
+        # 8e) B1：面板关着（有历史会话）发第一条——桥等恢复完成再发，消息不会被替换掉
+        closed = wait_test_line("result", "panel-closed", 60)
+        check(closed is not None and closed.get("value") == "ok", f"注入脚本已关掉面板（{closed and closed.get('value')}）")
+        time.sleep(1.0)   # 落盘防抖走完
+        conv1 = sent.get("conversationId")
+        st, sent7 = http("POST", "/v1/message", {"text": "面板关后再来一条"}, token=cfg["token"])
+        check(st == 200 and sent7.get("conversationId") == conv1,
+              f"重开面板后消息落回同一本会话（conv1={conv1}，本次={sent7.get('conversationId')}）")
+
+        def reopened_ok():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            old_kept = any(m.get("messageId") == sent.get("messageId") for m in msgs)
+            user_new = any(m.get("role") == "user" and "面板关后再来一条" in (m.get("text") or "") and m.get("messageId") == sent7.get("messageId") for m in msgs)
+            reply = any(m.get("role") == "assistant" and "好的。" in (m.get("text") or "") for m in msgs)
+            return b if (old_kept and user_new and reply) else None
+
+        check(poll(reopened_ok, 60) is not None, "关面板后的第一条消息完整落账：旧消息未丢、新消息带 messageId、回复到位")
 
         # 9) 参数校验负例（不碰模型）
         st, body = http("POST", "/v1/message", {}, token=cfg["token"])

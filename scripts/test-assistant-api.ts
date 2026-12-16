@@ -223,6 +223,11 @@ function testWiring() {
   assert(bridge.includes("pathResetMark(lastServed, storedConvId, false)"), "持久层应答同样算口径切换");
   assert(bridge.includes("let lastServed: { conversationId: string; live: boolean } | null = null;"), "桥记住上一次的记账口径");
   assert(bridge.includes("const usableLive = !!live && !!live.conversationId"), "会话未恢复完（空 convId）不当作 live 口径");
+  // B1：恢复完成前不发消息——快照带 settled，桥排队等待
+  const apiStore = src("../src/assistantApiStore.ts");
+  assert(sidebar.includes("settled: historyReady"), "快照暴露 settled（恢复未完成时为 false）");
+  assert(bridge.includes("waitForSettled(opts, snap)"), "桥发消息前等 settled（顺序确定，不被恢复整体替换）");
+  assert(apiStore.includes("settled?: boolean"), "快照类型带 settled 字段");
   assert(bridge.includes('if (!isTauri) return () => {}'), "浏览器 dev 页无桥（no-op）");
   assert(sidebar.includes("apiBus.answerAsk = (text: string)"), "侧栏把 answerAsk 挂到桥上（免选项也能答）");
   assert(sidebar.includes("answerAsk(v || { skipped: true })"), "空文本按「跳过」语义（与面板 Enter 路径一致）");

@@ -68,6 +68,22 @@ async function snapshotWithPanel(opts: AssistantApiOptions): Promise<(ApiSnapsho
 }
 
 /**
+ * B1：等面板状态就绪（settled）再发消息。面板挂载后会异步恢复上次会话（IndexedDB 读取
+ * + 等引擎给出工作簿 id），期间 send 进去的消息会被恢复的 setMessages 整体替换掉——
+ * 外部代理的第一条消息正好踩在面板关着、恢复未完成的窗口上。恢复最多等 5 秒（waitForDocId）
+ * + IndexedDB 读取，这里给 12 秒上限；超时（恢复卡死的病态情况）按旧路径放行，不把 API 挂死。
+ */
+async function waitForSettled(opts: AssistantApiOptions, snap: ApiSnapshotInput & { ready: boolean }, timeoutMs = 12000): Promise<ApiSnapshotInput & { ready: boolean }> {
+  const deadline = Date.now() + timeoutMs;
+  let current = snap;
+  while (current.settled === false && Date.now() < deadline) {
+    await sleep(100);
+    current = opts.getBus()?.snapshot?.() ?? current;
+  }
+  return current;
+}
+
+/**
  * 安装桥。返回清理函数（App 卸载时用；普通生命周期里不会走到）。
  */
 export function installAssistantApi(opts: AssistantApiOptions): () => void {
@@ -133,16 +149,18 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
         const snap = await snapshotWithPanel(opts);
         if (!snap) return fail(503, { error: "panel_unavailable" });
         if (!snap.ready) return fail(503, { error: "assistant_not_configured" });
+        // B1：恢复/切换会话完成前不发——顺序确定，消息不会被恢复整体替换
+        const s = await waitForSettled(opts, snap);
         // 与面板完全一致的「等待中的话该说什么」：确认卡只收确认/取消（classifyVoiceConfirm 同判定）
-        if (snap.pendingConfirm) {
+        if (s.pendingConfirm) {
           const verdict = classifyVoiceConfirm(text.trim());
           if (verdict === "unclear") {
-            return fail(409, { error: "confirm_pending", pendingConfirm: pendingConfirmView(snap.pendingConfirm) });
+            return fail(409, { error: "confirm_pending", pendingConfirm: pendingConfirmView(s.pendingConfirm) });
           }
-        } else if (snap.pendingAsk) {
+        } else if (s.pendingAsk) {
           // 澄清卡：文本就是回答，与面板输入框同一条 answerAsk 路（Y1）。命中选项用选项原文，
           // 其余原样带给模型——免选项的卡（options: []）也能答，外部代理不再死锁
-          const hit = matchVoiceOption(text, snap.pendingAsk.options);
+          const hit = matchVoiceOption(text, s.pendingAsk.options);
           opts.getBus()?.answerAsk?.(hit ?? text);
           return responder.ok(200, {
             ok: true,
@@ -150,9 +168,9 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
             askAnswered: true,
             docId: doc?.id ?? "",
             docName: doc?.name ?? "",
-            conversationId: snap.conversationId,
+            conversationId: s.conversationId,
           });
-        } else if (snap.busy) {
+        } else if (s.busy) {
           return fail(409, { error: "busy", pendingConfirm: null, pendingAsk: null });
         }
         const messageId = crypto.randomUUID();
@@ -164,7 +182,7 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
           messageId,
           docId: doc?.id ?? "",
           docName: doc?.name ?? "",
-          conversationId: snap.conversationId,
+          conversationId: s.conversationId,
         });
       }
 
