@@ -185,6 +185,12 @@ function tagBlock(xml: string, tag: string): string | null {
 
 export type PivotFieldGroupKind = "date" | "numeric" | "other";
 
+/** sharedItems 里的单项（PV2-5 页字段选中项解析用；m 无 value） */
+export interface PivotSharedItemLite {
+  kind: "s" | "n" | "b" | "e" | "m" | "d";
+  value?: string;
+}
+
 export interface PivotCacheFieldDetail {
   /** 源字段名（cacheField name） */
   name: string;
@@ -198,6 +204,8 @@ export interface PivotCacheFieldDetail {
   groupBy?: string;
   /** rangePr@groupInterval 原值 */
   groupInterval?: string;
+  /** sharedItems 的值清单（PV2-5；count=0 占位 / 数值字段无清单时省略） */
+  sharedItems?: PivotSharedItemLite[];
 }
 
 export interface CacheDefDetail extends CacheDefMeta {
@@ -249,6 +257,16 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
       }
     }
 
+    // sharedItems 的值清单（PV2-5 页字段选中项解析用；s/n/b/e/d 取 v，m 无值；count=0 占位时为空清单）
+    const siBlock = tagBlock(block, "sharedItems");
+    const sharedItems: PivotSharedItemLite[] = [];
+    if (siBlock) {
+      for (const im of siBlock.matchAll(/<(s|n|b|e|m|d)\b([^>]*?)\/>/g)) {
+        const ia = attrs(`<x ${im[2]}>`);
+        sharedItems.push(ia.v !== undefined ? { kind: im[1] as PivotSharedItemLite["kind"], value: xmlUnescape(ia.v) } : { kind: im[1] as PivotSharedItemLite["kind"] });
+      }
+    }
+
     fields.push({
       name,
       ...(formula !== undefined ? { formula } : {}),
@@ -256,6 +274,7 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
       ...(groupKind !== undefined ? { groupKind } : {}),
       ...(groupBy !== undefined ? { groupBy } : {}),
       ...(groupInterval !== undefined ? { groupInterval } : {}),
+      ...(sharedItems.length ? { sharedItems } : {}),
     });
     ordinal++;
   }
@@ -310,6 +329,10 @@ export interface PivotFieldDetail {
   hiddenItemCount?: number;
   /** <item x> 序列非恒等序（手工排序 / 按值排序；v2 判定表第 6 条用，恒等序或缺 items 时省略） */
   itemsReordered?: boolean;
+  /** <items> 的 x 序列（PV2-5 页字段选中项两层间接用；缺 items 时省略） */
+  itemsX?: number[];
+  /** 与 itemsX 对齐的 h="1" 隐藏标志（PV2-5；全 false 时省略） */
+  itemsHidden?: boolean[];
   /** pivotField@formula，非空表示计算字段（少见；通常计算字段在 cacheField 上） */
   formula?: string;
 }
@@ -369,23 +392,28 @@ function parseFieldSpecificSubtotals(a: Record<string, string>): string[] {
   return SUBTOTAL_ATTRS.filter((k) => xmlBool(a[k], false));
 }
 
-/** 解析 pivotField 块里的 <items>：h="1" 隐藏项个数 + <item x> 是否恒等序（忽略 t 属性条目） */
-function parsePivotFieldItems(block: string): { hiddenCount: number; identityOrder: boolean } {
+/** 解析 pivotField 块里的 <items>：h="1" 隐藏项个数 + <item x> 是否恒等序 + x/h 序列（PV2-5 页字段选中项解析用） */
+function parsePivotFieldItems(block: string): { hiddenCount: number; identityOrder: boolean; itemsX: number[]; itemsHidden: boolean[] } {
   const itemsBlock = block.match(/<items\b[^>]*>[\s\S]*?<\/items>/)?.[0] ?? null;
-  if (!itemsBlock) return { hiddenCount: 0, identityOrder: true };
+  if (!itemsBlock) return { hiddenCount: 0, identityOrder: true, itemsX: [], itemsHidden: [] };
   let hiddenCount = 0;
   let expect = 0;
   let identity = true;
+  const itemsX: number[] = [];
+  const itemsHidden: boolean[] = [];
   for (const m of itemsBlock.matchAll(/<item\b[^>]*?\/?>/g)) {
     const a = attrs(m[0]);
-    if (xmlBool(a.h, false)) hiddenCount++;
+    const hidden = xmlBool(a.h, false);
+    if (hidden) hiddenCount++;
     if (a.x !== undefined) {
       const x = parseInt(a.x, 10);
+      itemsX.push(x);
+      itemsHidden.push(hidden);
       if (!Number.isInteger(x) || x !== expect) identity = false;
       else expect++;
     }
   }
-  return { hiddenCount, identityOrder: identity };
+  return { hiddenCount, identityOrder: identity, itemsX, itemsHidden };
 }
 
 function parseFieldIndexes(xml: string, tag: string): { present: boolean; indexes: number[] } {
@@ -483,6 +511,8 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
       ...(multipleItemSelection ? { multipleItemSelection } : {}),
       ...(items.hiddenCount > 0 ? { hiddenItemCount: items.hiddenCount } : {}),
       ...(items.identityOrder ? {} : { itemsReordered: true }),
+      ...(items.itemsX.length ? { itemsX: [...items.itemsX] } : {}),
+      ...(items.itemsHidden.some(Boolean) ? { itemsHidden: [...items.itemsHidden] } : {}),
       ...(formula !== undefined ? { formula } : {}),
     });
   }
@@ -578,6 +608,10 @@ export interface ParsedPivotField {
   hiddenItemCount?: number;
   /** <item x> 序列非恒等序（手工排序 / 按值排序）时为 true；恒等序或缺 items 时省略 */
   itemsReordered?: boolean;
+  /** <items> 的 x 序列（PV2-5 页字段选中项两层间接用；缺 items 时省略） */
+  itemsX?: number[];
+  /** 与 itemsX 对齐的 h="1" 隐藏标志（PV2-5；全 false 时省略） */
+  itemsHidden?: boolean[];
   /** 字段带分组（日期 / 数值等） */
   grouped: boolean;
   groupKind?: PivotFieldGroupKind;
@@ -632,6 +666,8 @@ export interface ParsedPivot {
   colAxisIndexes: number[];
   /** 页字段选中项（<pageField item>；无选中为 null；与 filters 同序。v2 判定表第 11 条用） */
   pageFieldItems: (number | null)[];
+  /** 各缓存字段的 sharedItems 值清单（与 sourceFields 同序；无清单为 undefined。PV2-5 页字段选中项解析用） */
+  cacheSharedItems: (PivotSharedItemLite[] | undefined)[];
   /** <pivotTableStyleInfo>（PV2-4 带回写用；缺失为 undefined） */
   styleInfo?: PivotTableStyleInfo;
   /** 布局标志（根 compact/compactData/outline/outlineData/indent） */
@@ -694,6 +730,8 @@ function buildParsedPivot(
       ...(pf?.multipleItemSelection ? { multipleItemSelection: true } : {}),
       ...(pf?.hiddenItemCount ? { hiddenItemCount: pf.hiddenItemCount } : {}),
       ...(pf?.itemsReordered ? { itemsReordered: true } : {}),
+      ...(pf?.itemsX?.length ? { itemsX: [...pf.itemsX] } : {}),
+      ...(pf?.itemsHidden?.some(Boolean) ? { itemsHidden: [...pf.itemsHidden] } : {}),
       grouped: !!cf?.grouped,
       ...(cf?.groupKind !== undefined ? { groupKind: cf.groupKind } : {}),
       calculated: !!formula,
@@ -808,6 +846,10 @@ function buildParsedPivot(
     rowAxisIndexes: [...table.rowFieldIndexes],
     colAxisIndexes: [...table.colFieldIndexes],
     pageFieldItems: [...(table.pageFieldItems ?? [])],
+    cacheSharedItems: sourceFields.map((_n, idx2) => {
+      const cf = idx2 >= 0 && idx2 < cacheFields.length ? cacheFields[idx2] : undefined;
+      return cf?.sharedItems ? [...cf.sharedItems] : undefined;
+    }),
     ...(table.styleInfo !== undefined ? { styleInfo: { ...table.styleInfo } } : {}),
     layoutFlags: table.layoutFlags,
     rowGrandTotals: table.rowGrandTotals,

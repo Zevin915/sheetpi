@@ -2748,3 +2748,27 @@ body.voice-open .nav-ball.big { display: none; }
 .pivot-panel-hint { font-size: 11.5px; color: var(--text-3); margin: 4px 0 6px; line-height: 1.5; }
 .pivot-panel-source { font-size: 11.5px; color: var(--text-2); margin-bottom: 6px; }
 .pivot-panel-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* PV2-5：页字段下拉（选中工具条上的画布基础下拉 + 字段面板筛选区芯片内下拉） */
+.pivot-page-select {
+  font-size: 11.5px;
+  line-height: 1.3;
+  padding: 2px 4px;
+  border: 1px solid var(--border-1);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-1);
+  cursor: pointer;
+  max-width: 140px;
+}
+.pivot-filter-select {
+  font-size: 11px;
+  padding: 0 2px;
+  border: 1px solid var(--border-1);
+  border-radius: 4px;
+  background: var(--surface-1);
+  color: var(--text-1);
+  cursor: pointer;
+  max-width: 110px;
+  margin-left: 2px;
+}

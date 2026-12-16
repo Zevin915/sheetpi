@@ -93,9 +93,10 @@ import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 import { parsePivotsFromRaw, pivotListFromRaw, parseA1Span, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, refreshPivot, registerPivotDef } from "./pivot/pivotStore";
-import { convertImportedPivot, importedSpecIssueTexts } from "./pivot/importedSpec";
-import { parseCellRef, pivotFieldNames } from "./pivot/model";
+import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, refreshPivot, registerPivotDef, applyPivotRespec, type ImportedOriginInfo } from "./pivot/pivotStore";
+import { convertImportedPivot, importedSpecIssueTexts, resolvePageFieldSelection } from "./pivot/importedSpec";
+import { parseCellRef, pivotFieldNames, pivotSharedItemText, type PivotSpec } from "./pivot/model";
+import { pivotAxisLabels } from "./pivot/compute";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -488,7 +489,13 @@ export default function App() {
   /* 透视 v2 PV2-3：字段面板（会话表改档，草稿 + 应用）与选中工具条。
    * panel 携带打开那一刻的快照（def / 源网格 / 字段表），面板内部持草稿。 */
   const [pivotPanel, setPivotPanel] = useState<PivotFieldPanelData | null>(null);
-  const [pivotBar, setPivotBar] = useState<{ name: string; origin: "created" | "imported"; convertible: boolean } | null>(null);
+  const [pivotBar, setPivotBar] = useState<{
+    name: string;
+    origin: "created" | "imported";
+    convertible: boolean;
+    /** PV2-5：选中的是页字段值格时，带上该字段的下拉元数据（当前选中 + 选项清单） */
+    page?: { field: string; sel: string | string[] | null; options: string[] };
+  } | null>(null);
 
   const summaryColEstimate = useMemo(() => {
     if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
@@ -1844,6 +1851,79 @@ export default function App() {
    *  任一条不满足给逐条原因不开面板（蓝本 §5.1-B「只在可转换时给编辑入口」）。
    *  打开时按源表头反解四区回填（cfgFromSpec 在面板内做）；源表头变了（字段名对不上）
    *  判不可改档并提示（蓝本 §5.2，与 §2.1 第 12 条同口径）。 */
+  /** PV2-5：导入表（未过户）的编辑准备——判定表 + 源解析 + 表头对账 + importedOrigin 登记。
+   *  字段面板与选中工具条的页字段下拉共用；全部通过返回准备数据，任一不过 toast 后返回 null。 */
+  const prepareImportedPivotEdit = (defName: string, defs: { spec?: { name?: string } }[]): {
+    parsed: ParsedPivot; spec: PivotSpec; grid: ReturnType<typeof readPivotSourceGrid>; importedOrigin: ImportedOriginInfo; srcName: string; unitId: string;
+  } | null => {
+    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    if (!doc || doc.sparse) { showToast(tr("pivot.toast.refreshSparse")); return null; }
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const lang = getLang();
+      const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
+      const parsed: ParsedPivot | undefined = raw
+        ? parsePivotsFromRaw(raw).find((p) => p.name === defName && !defs.some((d) => d.spec?.name === p.name))
+        : undefined;
+      if (!parsed) return null;
+      const headText = (v: any): string => {
+        if (v === null || v === undefined || v === "") return "";
+        if (typeof v === "object") return String((v as any).error ?? (v as any).v ?? "");
+        return String(v);
+      };
+      // 判定表 1-11（只读部件文本，便宜且原因最具体）
+      const converted = convertImportedPivot(parsed, { lang });
+      if (!converted.ok) {
+        showToast(`${defName}：${importedSpecIssueTexts(converted.issues, lang)}`);
+        return null;
+      }
+      // 源表：workbook 当前表名（sheetIds 跟随改名，refreshPivot 导入分支同口径）
+      const srcId = (raw as any)?.sheetIds?.[parsed.source.sheet];
+      let srcSheet: any = null;
+      try { if (srcId) srcSheet = wb.getSheetBySheetId?.(String(srcId)) ?? null; } catch { /* ignore */ }
+      if (!srcSheet) srcSheet = wb.getSheetByName?.(parsed.source.sheet) ?? null;
+      if (!srcSheet) {
+        showToast(trf("pivot.refresh.pv2.reason.sourceSheetMissing", { sheet: parsed.source.sheet }));
+        return null;
+      }
+      const srcName = String(srcSheet.getSheetName?.() ?? parsed.source.sheet);
+      const grid = readPivotSourceGrid(wb, { sheet: srcName, ref: parsed.source.ref }, lang);
+      // 判定表第 12 条余项：源表头与缓存字段名对账
+      const full = convertImportedPivot(parsed, { sourceHeader: (grid[0] ?? []).map(headText), lang });
+      if (!full.ok) {
+        showToast(`${defName}：${importedSpecIssueTexts(full.issues, lang)}`);
+        return null;
+      }
+      const spec = full.spec;
+      spec.source.sheet = srcName;
+      // 宿主表：id 跟随改名（def.hostSheetId 记当前 id，摘旧接新/工具条都靠它）
+      const hostId = parsed.hostSheetId ?? (raw as any)?.sheetIds?.[parsed.hostSheet];
+      let hostSheet: any = null;
+      try { if (hostId) hostSheet = wb.getSheetBySheetId?.(String(hostId)) ?? null; } catch { /* ignore */ }
+      if (!hostSheet) hostSheet = wb.getSheetByName?.(parsed.hostSheet) ?? null;
+      const hostName = String(hostSheet?.getSheetName?.() ?? parsed.hostSheet);
+      spec.host.sheet = hostName;
+      const span = parsed.locationRef ? parseA1Span(parsed.locationRef) : null;
+      return {
+        parsed,
+        spec,
+        grid,
+        srcName,
+        unitId,
+        importedOrigin: {
+          partPath: String(parsed.partPath ?? ""),
+          ...(parsed.styleInfo ? { styleTag: parsed.styleInfo } : {}),
+          ...(parsed.dataCaption ? { dataCaption: parsed.dataCaption } : {}),
+          ...(hostSheet?.getSheetId ? { hostSheetId: String(hostSheet.getSheetId()) } : {}),
+          ...(span ? { spanRows: span.row2 - span.row1 + 1, spanCols: span.col2 - span.col1 + 1 } : {}),
+        },
+      };
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+      return null;
+    }
+  };
   const openPivotFieldPanel = (defName: string) => {
     const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
     if (!doc) return;
@@ -1851,69 +1931,21 @@ export default function App() {
     try {
       const wb = (getAPI() as any)?.getActiveWorkbook?.();
       const unitId = String(wb?.getId?.() ?? "");
-      const lang = getLang();
       const defs = getPivotDefs(unitId);
       const def = defs.find((d) => d.spec?.name === defName);
       if (!def) {
-        // PV2-4：导入表（还没过户成会话 def）——判定表 + 源解析 + 表头对账，全过才开同一面板
-        const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
-        const parsed: ParsedPivot | undefined = raw
-          ? parsePivotsFromRaw(raw).find((p) => p.name === defName && !defs.some((d) => d.spec?.name === p.name))
-          : undefined;
-        if (!parsed) return;
-        const headText = (v: any): string => {
-          if (v === null || v === undefined || v === "") return "";
-          if (typeof v === "object") return String((v as any).error ?? (v as any).v ?? "");
-          return String(v);
-        };
-        // 判定表 1-11（只读部件文本，便宜且原因最具体）
-        const converted = convertImportedPivot(parsed, { lang });
-        if (!converted.ok) {
-          showToast(`${defName}：${importedSpecIssueTexts(converted.issues, lang)}`);
-          return;
-        }
-        // 源表：workbook 当前表名（sheetIds 跟随改名，refreshPivot 导入分支同口径）
-        const srcId = (raw as any)?.sheetIds?.[parsed.source.sheet];
-        let srcSheet: any = null;
-        try { if (srcId) srcSheet = wb.getSheetBySheetId?.(String(srcId)) ?? null; } catch { /* ignore */ }
-        if (!srcSheet) srcSheet = wb.getSheetByName?.(parsed.source.sheet) ?? null;
-        if (!srcSheet) {
-          showToast(trf("pivot.refresh.pv2.reason.sourceSheetMissing", { sheet: parsed.source.sheet }));
-          return;
-        }
-        const srcName = String(srcSheet.getSheetName?.() ?? parsed.source.sheet);
-        const grid = readPivotSourceGrid(wb, { sheet: srcName, ref: parsed.source.ref }, lang);
-        // 判定表第 12 条余项：源表头与缓存字段名对账
-        const full = convertImportedPivot(parsed, { sourceHeader: (grid[0] ?? []).map(headText), lang });
-        if (!full.ok) {
-          showToast(`${defName}：${importedSpecIssueTexts(full.issues, lang)}`);
-          return;
-        }
-        const spec = full.spec;
-        spec.source.sheet = srcName;
-        // 宿主表：id 跟随改名（def.hostSheetId 记当前 id，摘旧接新/工具条都靠它）
-        const hostId = parsed.hostSheetId ?? (raw as any)?.sheetIds?.[parsed.hostSheet];
-        let hostSheet: any = null;
-        try { if (hostId) hostSheet = wb.getSheetBySheetId?.(String(hostId)) ?? null; } catch { /* ignore */ }
-        if (!hostSheet) hostSheet = wb.getSheetByName?.(parsed.hostSheet) ?? null;
-        const hostName = String(hostSheet?.getSheetName?.() ?? parsed.hostSheet);
-        spec.host.sheet = hostName;
-        const span = parsed.locationRef ? parseA1Span(parsed.locationRef) : null;
+        // PV2-4/PV2-5：导入表（还没过户成会话 def）——判定表 + 源解析 + 表头对账，全过才开同一面板
+        const prepared = prepareImportedPivotEdit(defName, defs);
+        if (!prepared) return;
         setPivotPanel({
-          name: spec.name,
-          baseSpec: spec,
-          fields: pivotFieldNames(grid),
-          fieldTypes: pivotFieldNumFlags(grid),
-          grid,
-          sourceLine: `${srcName}!${parsed.source.ref}`,
-          unitId,
-          importedOrigin: {
-            partPath: String(parsed.partPath ?? ""),
-            ...(parsed.styleInfo ? { styleTag: parsed.styleInfo } : {}),
-            ...(parsed.dataCaption ? { dataCaption: parsed.dataCaption } : {}),
-            ...(hostSheet?.getSheetId ? { hostSheetId: String(hostSheet.getSheetId()) } : {}),
-            ...(span ? { spanRows: span.row2 - span.row1 + 1, spanCols: span.col2 - span.col1 + 1 } : {}),
-          },
+          name: prepared.spec.name,
+          baseSpec: prepared.spec,
+          fields: pivotFieldNames(prepared.grid),
+          fieldTypes: pivotFieldNumFlags(prepared.grid),
+          grid: prepared.grid,
+          sourceLine: `${prepared.srcName}!${prepared.parsed.source.ref}`,
+          unitId: prepared.unitId,
+          importedOrigin: prepared.importedOrigin,
         });
         return;
       }
@@ -1961,13 +1993,54 @@ export default function App() {
       showToast(e?.message ?? String(e));
     }
   };
+  /** 选中工具条页字段下拉（PV2-5，蓝本 §5.4 画布基础下拉）：改选即应用——
+   *  走 applyPivotRespec 既有通道（一个撤销批次）；导入表先过 prepareImportedPivotEdit 的判定表再过户。
+   *  多选状态的导入表从这里改选会塌缩成单选编码（写回 pageField@item），Excel 刷新结果一致。 */
+  const onPivotBarPageSelect = async (pivotName: string, field: string, value: string) => {
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const lang = getLang();
+      const defs = getPivotDefs(unitId);
+      const sel: string | null = value === "" ? null : value;
+      let nextSpec: PivotSpec;
+      let importedOrigin: ImportedOriginInfo | undefined;
+      const def = defs.find((d) => d.spec?.name === pivotName);
+      if (def) {
+        const sels = { ...(def.spec.filterSelections ?? {}) };
+        if (sel === null) delete sels[field];
+        else sels[field] = sel;
+        nextSpec = { ...def.spec, filterSelections: sels };
+      } else {
+        const prepared = prepareImportedPivotEdit(pivotName, defs);
+        if (!prepared) return;
+        const sels = { ...(prepared.spec.filterSelections ?? {}) };
+        if (sel === null) delete sels[field];
+        else sels[field] = sel;
+        nextSpec = { ...prepared.spec, filterSelections: sels };
+        importedOrigin = prepared.importedOrigin;
+      }
+      const r = await applyPivotRespec({ unitId, name: pivotName, nextSpec, lang, ...(importedOrigin ? { importedOrigin } : {}) });
+      if (r.ok) {
+        markPivotPanelDirty();
+        showToast(trf("pivot.pv2.applied", { name: r.sheet ?? pivotName, rows: r.rows ?? 0, cols: r.cols ?? 0 }));
+      } else {
+        showToast(r.reason ?? tr("pivot.modal.errSpec"));
+      }
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
   /** 选中工具条注册表（透视 v2 PV2-3 / PV2-4，蓝本 §5.1-B）：透视注册表 =
    *  会话 defs（含导入改档过户的）+ parsePivotsFromRaw(raw) 里 partPath 未被 def 替换的导入表，
    *  与当前选区做 O(表数) 跨度相交判断。800ms 轮询（App 没有选区变化订阅，蓝本 R7 的最省接法，
-   *  并入状态栏求和的节拍口径）；导入表的 raw 解析按 raw 对象身份缓存，不每拍重跑。 */
+   *  并入状态栏求和的节拍口径）；导入表的 raw 解析按 raw 对象身份缓存，不每拍重跑。
+   *  PV2-5（§5.4）：页字段值格也算这张表的范围——选中的是某个页字段的值格（锚点上方第 1 行、
+   *  每字段隔两列）时，工具条上出现该字段的原生下拉（选项：会话表按当前源网格；导入表按缓存共享项）。 */
   const hasSummaryRef = useRef(has("summary"));
   hasSummaryRef.current = has("summary");
-  const importedBarCacheRef = useRef<{ raw: any; entries: { name: string; sheetName: string; sheetId: string; r1: number; c1: number; r2: number; c2: number; convertible: boolean }[] }>({ raw: null, entries: [] });
+  const importedBarCacheRef = useRef<{ raw: any; entries: { name: string; sheetName: string; sheetId: string; r1: number; c1: number; r2: number; c2: number; convertible: boolean; parsed: ParsedPivot }[] }>({ raw: null, entries: [] });
+  const pageOptionsCacheRef = useRef<Map<string, { field: string; sel: string | string[] | null; options: string[] }>>(new Map());
   useEffect(() => {
     const tick = () => {
       try {
@@ -1977,6 +2050,7 @@ export default function App() {
         let hit: string | null = null;
         let hitOrigin: "created" | "imported" = "created";
         let hitConvertible = false;
+        let hitPage: { field: string; sel: string | string[] | null; options: string[] } | undefined;
         if (hasSummaryRef.current && doc && !doc.sparse && wb && sheet) {
           const unitId = String(wb.getId?.() ?? "");
           const defs = unitId ? getPivotDefs(unitId) : [];
@@ -1987,7 +2061,9 @@ export default function App() {
             const selR1 = Number(rr.startRow), selR2 = Number(rr.endRow);
             const selC1 = Number(rr.startColumn), selC2 = Number(rr.endColumn);
             const hitTest = (r1: number, c1: number, r2: number, c2: number) => selR1 <= r2 && selR2 >= r1 && selC1 <= c2 && selC2 >= c1;
-            // 会话 defs（含导入改档的——过户后按 spec 走会话形态）
+            // 会话 defs（含导入改档的——过户后按 spec 走会话形态）。
+            // PV2-5（§5.4）：带页字段的表，锚点上方两行（页字段行+空行）也算这张表的范围——
+            // 选区落进页行同样浮现工具条；下拉只在选中的是页字段「值格」时出现。
             for (const def of defs) {
               const spec = def?.spec;
               if (!spec?.host?.cell || !(def.rows && def.cols)) continue;
@@ -1996,7 +2072,35 @@ export default function App() {
                 const anchor = parseCellRef(spec.host.cell);
                 const r1 = anchor.row - 1, c1 = anchor.col - 1;
                 const r2 = r1 + def.rows - 1, c2 = c1 + def.cols - 1;
-                if (hitTest(r1, c1, r2, c2)) { hit = spec.name; hitOrigin = "created"; break; }
+                const filters = spec.filters ?? [];
+                // 页字段值格（页行那排的偶数格）
+                let pageIdx = -1;
+                for (let i = 0; i < filters.length; i++) {
+                  const pr = r1 - 2, pc = c1 + 1 + 2 * i;
+                  if (hitTest(pr, pc, pr, pc)) { pageIdx = i; break; }
+                }
+                const inTable = hitTest(r1, c1, r2, c2);
+                const inPageStrip = filters.length > 0 && selR1 >= r1 - 2 && selR1 <= r1 - 1;
+                if (!inTable && !inPageStrip) continue;
+                hit = spec.name;
+                hitOrigin = "created";
+                if (pageIdx >= 0) {
+                  const f = filters[pageIdx];
+                  const cacheKey = `${unitId}|${spec.name}|${f}`;
+                  let meta = pageOptionsCacheRef.current.get(cacheKey);
+                  if (!meta || JSON.stringify(meta.sel) !== JSON.stringify(spec.filterSelections?.[f] ?? null)) {
+                    let options: string[] = [];
+                    try {
+                      const grid = readPivotSourceGrid(wb, spec.source, getLang());
+                      const col = pivotFieldNames(grid).indexOf(f);
+                      options = col >= 0 ? pivotAxisLabels(grid, col, { lang: getLang() }) : [];
+                    } catch { options = []; }
+                    meta = { field: f, sel: spec.filterSelections?.[f] ?? null, options };
+                    pageOptionsCacheRef.current.set(cacheKey, meta);
+                  }
+                  hitPage = meta;
+                }
+                break;
               } catch { /* 非法锚点跳过 */ }
             }
             // 导入表（PV2-4，蓝本 §5.1-B）：partPath 未被 def 替换的才进注册表（过户的不重复出现）
@@ -2018,21 +2122,47 @@ export default function App() {
                     r1: span.row1 - 1, c1: span.col1 - 1,
                     r2: span.row2 - 1, c2: span.col2 - 1,
                     convertible: convertImportedPivot(p, { lang: getLang() }).ok,
+                    parsed: p,
                   });
                 }
                 importedBarCacheRef.current = { raw, entries };
               }
               for (const e of importedBarCacheRef.current.entries) {
                 if (sheetName !== e.sheetName && (!e.sheetId || sheetId !== e.sheetId)) continue;
-                if (hitTest(e.r1, e.c1, e.r2, e.c2)) { hit = e.name; hitOrigin = "imported"; hitConvertible = e.convertible; break; }
+                const p = e.parsed;
+                const hasPage = (p.filters ?? []).length > 0;
+                const inPageStrip = hasPage && selR1 >= e.r1 - 2 && selR1 <= e.r1 - 1;
+                if (!hitTest(e.r1, e.c1, e.r2, e.c2) && !inPageStrip) continue;
+                hit = e.name;
+                hitOrigin = "imported";
+                hitConvertible = e.convertible;
+                // PV2-5：选中的是页字段值格（页行那排的偶数格）→ 下拉（选项来自缓存共享项，探针口径）
+                const blank = tr("pivot.blankLabel");
+                for (let i = 0; i < (p.filters ?? []).length; i++) {
+                  const pr = e.r1 - 2, pc = e.c1 + 1 + 2 * i;
+                  if (!hitTest(pr, pc, pr, pc)) continue;
+                  const info = p.filterFields[i];
+                  if (!info) break;
+                  const labels = (p.cacheSharedItems?.[info.index] ?? []).map((it) => pivotSharedItemText(it, blank));
+                  const resolved = resolvePageFieldSelection(p, info, i, blank);
+                  hitPage = {
+                    field: p.filters[i],
+                    sel: "sel" in resolved ? resolved.sel : null,
+                    options: labels,
+                  };
+                  break;
+                }
+                break;
               }
             }
           }
         }
+        const pageKey = hitPage ? `${hitPage.field}|${JSON.stringify(hitPage.sel)}|${hitPage.options.length}` : "";
         setPivotBar((prev) => {
-          const same = prev && hit && prev.name === hit && prev.origin === hitOrigin && prev.convertible === hitConvertible;
+          const prevKey = prev?.page ? `${prev.page.field}|${JSON.stringify(prev.page.sel)}|${prev.page.options.length}` : "";
+          const same = prev && hit && prev.name === hit && prev.origin === hitOrigin && prev.convertible === hitConvertible && prevKey === pageKey;
           if (same) return prev;
-          return hit ? { name: hit, origin: hitOrigin, convertible: hitConvertible } : null;
+          return hit ? { name: hit, origin: hitOrigin, convertible: hitConvertible, ...(hitPage ? { page: hitPage } : {}) } : null;
         });
       } catch { /* 引擎未就绪：本轮不更新 */ }
     };
@@ -4504,10 +4634,29 @@ export default function App() {
 
       {/* 透视选中工具条（PV2-3/PV2-4，蓝本 §5.1-B 完整三按钮形态）：选区落进某张透视表的
           location 时浮现。画布上方悬浮，非模态。会话表（含导入改档过户的）：刷新｜字段面板｜信息；
-          导入表只在「可转换」时给编辑入口，不可转换的给 信息（只读视图 + 逐条原因） */}
+          导入表只在「可转换」时给编辑入口，不可转换的给 信息（只读视图 + 逐条原因）。
+          PV2-5：选中页字段值格时，条上多一个该页字段的原生下拉（改选即应用，蓝本 §5.4 已裁口径） */}
       {pivotBar && !activeDocIsSparse() && has("summary") && !pivotPanel && (
         <div className="pivot-sel-bar" role="toolbar" aria-label={tr("pivot.pv2.toolbar")} data-pivot={pivotBar.name}>
           <span className="pivot-sel-bar-name">{pivotBar.name}</span>
+          {pivotBar.page && (() => {
+            const sel = pivotBar.page.sel;
+            const value = sel === undefined || sel === null ? "" : Array.isArray(sel) ? "__multi__" : sel;
+            return (
+              <select
+                className="pivot-page-select"
+                data-pivot-page={pivotBar.page.field}
+                title={`${tr("pivot.pv2.pageField")}: ${pivotBar.page.field}`}
+                aria-label={`${tr("pivot.pv2.pageField")}: ${pivotBar.page.field}`}
+                value={value}
+                onChange={(e) => void onPivotBarPageSelect(pivotBar.name, pivotBar.page!.field, e.target.value)}
+              >
+                <option value="">{tr("pivot.pageAll")}</option>
+                {pivotBar.page.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                {value === "__multi__" && <option value="__multi__" disabled>{tr("pivot.pageMulti")}</option>}
+              </select>
+            );
+          })()}
           <button className="pivot-sel-bar-btn" title={tr("pivot.refreshTip")} aria-label={tr("pivot.refreshTip")}
             onClick={() => void onPivotBarRefresh(pivotBar.name)}>{tr("pivot.refreshBtn")}</button>
           {(pivotBar.origin === "created" || pivotBar.convertible) && (

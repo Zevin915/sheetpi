@@ -18,6 +18,7 @@ import {
   validatePivotSpec,
   type PivotAgg,
   type PivotCellValue,
+  type PivotFilterSelection,
   type PivotGrid,
   type PivotSpec,
   type PivotValueSpec,
@@ -81,6 +82,10 @@ export interface PivotComputedLabels {
   columnLabels: string;
   grandTotal: string;
   blank: string;
+  /** 页字段行的「全部」指示符（PV2-5；zh "(全部)" / en "(All)"） */
+  pageAll: string;
+  /** 页字段行的「多项」指示符（PV2-5；zh "(多项)" / en "(Multiple Items)"） */
+  pageMulti: string;
 }
 
 export interface PivotComputeResult {
@@ -270,6 +275,22 @@ export function pivotValueFieldCapabilities(spec: PivotSpec, rawGrid: PivotGrid,
   return buildCapabilities(spec, validated.fieldIndex, rawGrid.slice(1), lang);
 }
 
+/**
+ * 页字段选中项的行匹配（PV2-5，蓝本 §7.5「compute 先过滤数据行」）：
+ * 选中的是轴单元的显示标签——字符串单选 / 数组多选按「包含」匹配；空白项与轴单元的
+ * 空白键一致（比较 blankLabel 文案）。selection 为 null / undefined / 空数组时不过滤。
+ */
+function filterSelectionActive(sel: PivotFilterSelection | undefined): sel is string | string[] {
+  if (sel === undefined || sel === null) return false;
+  if (Array.isArray(sel)) return sel.length > 0;
+  return true;
+}
+
+function rowMatchesSelection(cell: AxisCell, sel: string | string[]): boolean {
+  if (Array.isArray(sel)) return sel.includes(cell.label);
+  return sel === cell.label;
+}
+
 /** 校验值字段能力：非数值列只能计数，否则抛出带原因的错误。 */
 export function assertPivotValueCapabilities(spec: PivotSpec, rawGrid: PivotGrid, options: PivotComputeOptions = {}): void {
   const caps = pivotValueFieldCapabilities(spec, rawGrid, options);
@@ -290,6 +311,21 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   const capabilities = buildCapabilities(spec, validated.fieldIndex, dataRows, lang);
   const bad = capabilities.find((c) => !c.allowed);
   if (bad?.reason) throw new Error(bad.reason);
+
+  // ---- 页字段过滤（PV2-5）：按 filterSelections 的标签匹配先筛数据行，再进聚合 ----
+  const selEntries = spec.filters
+    .map((f) => ({ field: f, sel: spec.filterSelections?.[f] }))
+    .filter((e) => filterSelectionActive(e.sel));
+  let effectiveRows = dataRows;
+  if (selEntries.length > 0) {
+    effectiveRows = dataRows.filter((row) =>
+      selEntries.every((e) => {
+        const col = validated.fieldIndex.get(e.field)!;
+        const cell = axisCell(col < row.length ? row[col] : undefined, blankLabel, `筛选字段「${e.field}」`);
+        return rowMatchesSelection(cell, e.sel as string | string[]);
+      }),
+    );
+  }
 
   const idx = (field: string): number => {
     const i = validated.fieldIndex.get(field);
@@ -317,8 +353,8 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
     return list;
   };
 
-  for (let r = 0; r < dataRows.length; r++) {
-    const row = dataRows[r];
+  for (let r = 0; r < effectiveRows.length; r++) {
+    const row = effectiveRows[r];
     const rowCells = rowIdx.map((ci, k) =>
       axisCell(ci < row.length ? row[ci] : undefined, blankLabel, `行字段「${rowFieldNames[k]}」第 ${r + 2} 行`),
     );
@@ -477,7 +513,7 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
 
   return {
     fields: validated.fields,
-    dataRows: dataRows.length,
+    dataRows: effectiveRows.length,
     rowFields: spec.rows.slice(),
     colFields: spec.cols.slice(),
     columns,
@@ -489,8 +525,26 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       columnLabels: tIn(lang, "pivot.columnLabels"),
       grandTotal: grandTotalLabel,
       blank: blankLabel,
+      pageAll: tIn(lang, "pivot.pageAll"),
+      pageMulti: tIn(lang, "pivot.pageMulti"),
     },
   };
+}
+
+/**
+ * 字段列的去重标签清单（PV2-5，页字段下拉选项用）：与 computePivot 的轴单元同一套
+ * 归一（数值 String(v)、布尔 TRUE/FALSE、空白取 pivot.blankLabel）与同一比较器排序。
+ */
+export function pivotAxisLabels(grid: PivotGrid, colIndex: number, options: PivotComputeOptions = {}): string[] {
+  const lang = options.lang ?? getLang();
+  const blankLabel = options.blankLabel ?? tIn(lang, "pivot.blankLabel");
+  const byKey = new Map<string, AxisCell>();
+  for (let r = 1; r < grid.length; r++) {
+    const row = grid[r] ?? [];
+    const cell = axisCell(colIndex < row.length ? row[colIndex] : undefined, blankLabel, `第 ${r + 1} 行`);
+    if (!byKey.has(cell.key)) byKey.set(cell.key, cell);
+  }
+  return [...byKey.values()].sort((a, b) => compareAxis(a, b, lang)).map((c) => c.label);
 }
 
 /** 对比两个聚合值的辅助（测试/对拍用）：数值允许微小浮点误差。 */

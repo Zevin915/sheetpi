@@ -76,6 +76,7 @@ import {
   pivotGridFromSnapshot,
   registerPivotDef,
   resetPivotDefsForTests,
+  shiftHostCellForPageFields,
   type PivotSessionDef,
 } from "../src/pivot/pivotStore";
 import { detectPivotTables, extractPivotParts, snapshotToXlsx, xlsxToSnapshot } from "../src/convert";
@@ -83,9 +84,12 @@ import {
   convertImportedPivot,
   importedSpecIssueText,
   judgeImportedRefreshable,
+  resolvePageFieldSelection,
   type ImportedSpecContext,
   type ImportedSpecConversion,
 } from "../src/pivot/importedSpec";
+import { pivotAxisLabels } from "../src/pivot/compute";
+import { pivotPageFieldDisplayText } from "../src/pivot/render";
 
 let ok = 0;
 let fail = 0;
@@ -2509,6 +2513,10 @@ interface ImportedFixtureExpectation {
   issues?: string[];
   /** 可转换时的 spec 抽查 */
   spec?: { rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: string; caption: string }[]; hostSheet: string; hostCell: string; sourceSheet: string; rowSubtotals: boolean };
+  /** 可转换时的页字段选中项抽查（PV2-5；键 = 字段名） */
+  filterSelections?: Record<string, string | string[] | null>;
+  /** 多选编码的语义抽查：filterSelections = 缓存共享项全集 − h="1" 隐藏项（共享项序） */
+  filterSelectionsMinusHidden?: { field: string; hiddenLabel: string };
   /** 可转换且宿主表带静态区时：转换 → compute/render → 静态区逐格对拍 */
   staticCheck?: boolean;
 }
@@ -2564,18 +2572,34 @@ async function testImportedSpecFixtures(): Promise<void> {
         spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
       }],
     },
-    { file: "f5/F5-page-selected.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["11:page-field-filtered"] }] },
+    {
+      // PV2-5：单选 @item 页字段放开（选中项转 filterSelections）；静态区照真实 Excel = Q1 过滤后的值
+      file: "f5/F5-page-selected.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        filterSelections: { 季度: "Q1" },
+        spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    {
+      // PV2-5：多选编码（multipleItemSelectionAllowed + 隐藏 Q2）→ filterSelections = 可见项清单（共享项序）
+      file: "f6/F6-page-multi.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        filterSelectionsMinusHidden: { field: "季度", hiddenLabel: "Q2" },
+        spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
     { file: "f5/F5-two-rows-sub.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
     { file: "f5/F5-two-rows-nosub.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["9:multi-row-no-subtotal"] }] },
     { file: "f5/F5-hidden-item.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items"] }] },
     { file: "f5/F5-showdataas.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:showDataAs"] }] },
     { file: "f5/F5-group-numeric.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
     { file: "f5/F5-group-date.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
-    // POI 真实样本：行/列各筛掉一项（蓝本 R1 的判定表补洞证据）；第二张按表名取源 + 页字段多选
+    // POI 真实样本：行/列各筛掉一项（蓝本 R1 的判定表补洞证据，行/列仍只读）；第二张按表名取源 + 页字段多选
+    // （PV2-5：页字段的隐藏项/项序改由第 11 条的选中项解析处理，多选不再触发 6/11 的只读判定）
     {
       file: "reference/ExcelPivotTableSample-apache-poi.xlsx", tables: [
         { name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items", "6:hidden-or-reordered-items"] },
-        { name: "PivotTable1", ok: false, issues: ["1:externalSource", "6:hidden-or-reordered-items", "11:page-field-filtered", "12:source-ref-invalid"] },
+        { name: "PivotTable1", ok: false, issues: ["1:externalSource", "12:source-ref-invalid"] },
       ],
     },
   ];
@@ -2622,6 +2646,30 @@ async function testImportedSpecFixtures(): Promise<void> {
           assert(s.host.sheet === exp.spec.hostSheet && s.host.cell === exp.spec.hostCell, `${label}：宿主 ${s.host.sheet}!${s.host.cell}`);
           assert(s.source.sheet === exp.spec.sourceSheet, `${label}：源表 ${s.source.sheet}`);
           assert(s.rowSubtotals === exp.spec.rowSubtotals, `${label}：rowSubtotals=${s.rowSubtotals}`);
+        }
+        // PV2-5：页字段选中项（单选 / 多选语义）
+        if (exp.filterSelections) {
+          assert(JSON.stringify(s.filterSelections ?? {}) === JSON.stringify(exp.filterSelections),
+            `${label}：filterSelections（${JSON.stringify(s.filterSelections)}）`);
+        }
+        if (exp.filterSelectionsMinusHidden) {
+          const { field, hiddenLabel } = exp.filterSelectionsMinusHidden;
+          const sel = s.filterSelections?.[field];
+          const fldIdx = p.filters.indexOf(field);
+          const info = p.filterFields[fldIdx];
+          const shared = p.cacheSharedItems?.[info?.index ?? -1] ?? [];
+          const xAt = (pos: number): number => (info?.itemsX && info.itemsX.length > 0 ? info.itemsX[pos] : pos);
+          const hiddenSet = new Set<number>();
+          (info?.itemsX ?? []).forEach((x2, pos) => { if (info?.itemsHidden?.[pos]) hiddenSet.add(x2); });
+          const want = shared.map((_it, x2) => x2).filter((x2) => !hiddenSet.has(x2)).map((x2) => {
+            const it = shared[x2];
+            return it.kind === "m" ? "(空白)" : it.value ?? "";
+          });
+          const labels = Array.isArray(sel) ? sel : null;
+          assert(Array.isArray(sel), `${label}：多选 → filterSelections.${field} 是数组（${JSON.stringify(sel)}）`);
+          assert(labels !== null && JSON.stringify(labels) === JSON.stringify(want),
+            `${label}：多选 = 共享项全集−隐藏（got ${JSON.stringify(labels)} want ${JSON.stringify(want)}）`);
+          assert(labels !== null && !labels.includes(hiddenLabel), `${label}：隐藏项 ${hiddenLabel} 不在选中清单里`);
         }
         if (exp.staticCheck) {
           // 转换 → 重算静态区 → 与夹具宿主表静态区逐格对拍（PB-3 对拍口径；源未改时刷新是同值重写）
@@ -2974,6 +3022,276 @@ async function testImportedRespecStripAttach(): Promise<void> {
   }
 }
 
+/* =====================================================================
+ * PV2-5：页字段筛选生效（蓝本 §7.5 / R14 / §5.4；探针 scripts/probe-pv25-pagefield.ts 的语义落地）
+ * ===================================================================== */
+
+/** 确定性测试数据：总计 520；Q1=180（东130/西50）；Q2=280；空白季度=60 */
+const pv25Grid: PivotGrid = [
+  ["区域", "产品", "季度", "销售额"],
+  ["东区", "甲", "Q1", 100],
+  ["东区", "乙", "Q2", 200],
+  ["西区", "甲", "Q1", 50],
+  ["西区", "乙", "Q2", 80],
+  ["东区", "甲", "Q1", 30],
+  ["西区", "乙", null, 60],
+];
+
+function pv25Spec(filterSelections?: Record<string, string | string[] | null>): PivotSpec {
+  return {
+    name: "PivotTablePV25",
+    source: { sheet: "明细", ref: "A1:D7" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["季度"],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    ...(filterSelections !== undefined ? { filterSelections } : {}),
+    layout: "compact",
+    rowSubtotals: false,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+  };
+}
+
+function testPv25ComputeFilter(): void {
+  console.log("== PV2-5: compute 页字段过滤（单选/多选/全部/空白/未知项） ==");
+  const grandOf = (sel?: Record<string, string | string[] | null>): number => {
+    const r = computePivot(pv25Spec(sel), pv25Grid, zhOpts);
+    return typeof r.grandTotal.values[0] === "number" ? r.grandTotal.values[0] : -1;
+  };
+  assert(grandOf() === 520, "compute：无 filterSelections 键 = 全部（520）");
+  assert(grandOf({ 季度: null }) === 520, "compute：显式 null = 全部（520）");
+  assert(grandOf({ 季度: "Q1" }) === 180, "compute：单选 Q1 = 180");
+  assert(grandOf({ 季度: "Q2" }) === 280, "compute：单选 Q2 = 280");
+  assert(grandOf({ 季度: ["Q1", "Q2"] }) === 460, "compute：多选 [Q1,Q2] = 460（空白行排除）");
+  assert(grandOf({ 季度: "(空白)" }) === 60, "compute：选空白 = 60（m 键与轴单元空白一致）");
+  assert(grandOf({ 季度: "Q9" }) === 0, "compute：未知标签 = 全滤空（sum 0）");
+  const eastOnly = computePivot(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  const east = eastOnly.rows.find((r) => r.label === "东区");
+  assert(east && east.values[0] === 130, "compute：过滤后行值（东区 Q1 = 130）");
+  assert(eastOnly.dataRows === 3, "compute：dataRows = 过滤后的行数（3）");
+  // 能力校验仍在未过滤的源上（过滤不改变列是否数值列）
+  const caps = pivotValueFieldCapabilities(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  assert(caps[0].allowed && caps[0].numericField, "compute：能力校验按源列（过滤不影响）");
+  // 旧 spec（无 filterSelections 键）与 v1 行为逐位一致
+  const plain = computePivot(pv25Spec(), pv25Grid, zhOpts);
+  const baseline = computePivot({ ...pv25Spec(), filterSelections: undefined }, pv25Grid, zhOpts);
+  assert(JSON.stringify(plain.grandTotal.values) === JSON.stringify(baseline.grandTotal.values), "compute：undefined 键与旧 spec 等价");
+  resetPivotDefsForTests();
+}
+
+function testPv25AxisLabels(): void {
+  console.log("== PV2-5: pivotAxisLabels（下拉选项，与 compute 同一套标签归一/排序） ==");
+  const labels = pivotAxisLabels(pv25Grid, 2, { lang: "zh-CN" });
+  assert(JSON.stringify(labels) === JSON.stringify(["Q1", "Q2", "(空白)"]), `axisLabels：Q1/Q2/空白升序（${JSON.stringify(labels)}）`);
+  const boolGrid: PivotGrid = [["v", "f"], ["x", true], ["y", false], ["z", true]];
+  assert(JSON.stringify(pivotAxisLabels(boolGrid, 1, { lang: "zh-CN" })) === JSON.stringify(["FALSE", "TRUE"]), "axisLabels：布尔归一 TRUE/FALSE");
+  assert(pivotAxisLabels([["a"], ["x"]], 0, { lang: "zh-CN" }).join(",") === "x", "axisLabels：单值列");
+  resetPivotDefsForTests();
+}
+
+function testPv25RenderPageCells(): void {
+  console.log("== PV-5: render 页字段行（ref 外、r=-2 横排） ==");
+  const { render } = renderPivotFromGrid(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  assert(render.pageCells.length === 2, `pageCells：一对（${render.pageCells.length}）`);
+  assert(render.pageCells[0].r === -2 && render.pageCells[0].c === 0 && render.pageCells[0].v === "季度", "pageCells：字段名格 (−2,0)=季度");
+  assert(render.pageCells[1].r === -2 && render.pageCells[1].c === 1 && render.pageCells[1].v === "Q1", "pageCells：当前值格 (−2,1)=Q1");
+  assert(render.rows === 4 && render.cells.every((c) => c.r >= 0), "pageCells：结果区几何不变（页行不在 cells 里）");
+  const { render: rAll } = renderPivotFromGrid(pv25Spec(null), pv25Grid, zhOpts);
+  assert(rAll.pageCells[1].v === "(全部)", "pageCells：无选中显示 (全部)");
+  const { render: rMulti } = renderPivotFromGrid(pv25Spec({ 季度: ["Q1", "Q2"] }), pv25Grid, zhOpts);
+  assert(rMulti.pageCells[1].v === "(多项)", "pageCells：多选显示 (多项)");
+  const { render: rNone } = renderPivotFromGrid({ ...pv25Spec(), filters: [] }, pv25Grid, zhOpts);
+  assert(rNone.pageCells.length === 0, "pageCells：无页字段的表不产页行");
+  assert(pivotPageFieldDisplayText(null, "(全部)", "(多项)") === "(全部)", "displayText：null → 全部");
+  assert(pivotPageFieldDisplayText(["a"], "(全部)", "(多项)") === "(多项)", "displayText：数组 → 多项");
+  assert(pivotPageFieldDisplayText("Q1", "(全部)", "(多项)") === "Q1", "displayText：单选 → 标签");
+  resetPivotDefsForTests();
+}
+
+function testPv25XmlWriteBack(): void {
+  console.log("== PV2-5: XML 写回 pageField@item / 多选编码 + 解析往返 ==");
+  // 单选：@item = 共享项下标（恒等项表下与 <items> 位置一致；共享项首现序 [Q1, Q2, m]）
+  const single = buildPivotParts(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  assert(single.pivotTableXml.includes(`<pageField fld="2" item="0"/>`), `写回：单选 @item=0（${(single.pivotTableXml.match(/<pageField[^>]*\/>/) ?? [""])[0]}）`);
+  assert(single.pivotTableXml.includes(`<pivotField axis="axisPage" showAll="0">`), "写回：单选页字段不带 multipleItemSelectionAllowed");
+  assert(!single.pivotTableXml.includes(`h="1"`), "写回：单选无隐藏项");
+  const single2 = buildPivotParts(pv25Spec({ 季度: "Q2" }), pv25Grid, zhOpts);
+  assert(single2.pivotTableXml.includes(`<pageField fld="2" item="1"/>`), "写回：单选 Q2 @item=1");
+  // 空白选中：zh 文案经 blankLabel 选项匹配 m 项；en 文案走缺省兜底
+  const blankSel = buildPivotParts(pv25Spec({ 季度: "(空白)" }), pv25Grid, { blankLabel: "(空白)" });
+  assert(blankSel.pivotTableXml.includes(`<pageField fld="2" item="2"/>`), "写回：空白选中 item=2（m 项）");
+  const blankSelEn = buildPivotParts(pv25Spec({ 季度: "(Blank)" }), pv25Grid, { blankLabel: "(BlanK)".toLowerCase() });
+  assert(blankSelEn.pivotTableXml.includes(`item="2"`), "写回：en 空白文案缺省兜底也匹配 m 项");
+  // 多选：multipleItemSelectionAllowed + 隐藏 m 项（[Q1,Q2] 选中 → 只有 m 被隐藏）
+  const multi = buildPivotParts(pv25Spec({ 季度: ["Q1", "Q2"] }), pv25Grid, zhOpts);
+  assert(multi.pivotTableXml.includes(`<pivotField axis="axisPage" multipleItemSelectionAllowed="1" showAll="0">`), "写回：多选 pivotField@multipleItemSelectionAllowed=1");
+  assert(multi.pivotTableXml.includes(`<item h="1" x="2"/>`), "写回：多选隐藏未选中的 m 项（x=2）");
+  assert(multi.pivotTableXml.includes(`<pageField fld="2"/>`), "写回：多选 pageField 不带 item");
+  // 无选中：与 v1 金样板逐字节一致（未选页字段的表不变）
+  const none = buildPivotParts(pv25Spec(), pv25Grid, zhOpts);
+  assert(none.pivotTableXml.includes(`<pageFields count="1"><pageField fld="2"/></pageFields>`), "写回：无选中维持 v1 形态 <pageField fld=2/>");
+  // 选中标签不在共享项里 → 抛错（宁可不写，不把筛选静默放大成全部）
+  let threw = false;
+  try { buildPivotParts(pv25Spec({ 季度: "Q9" }), pv25Grid, zhOpts); } catch { threw = true; }
+  assert(threw, "写回：未知选中标签抛错（不静默丢筛选）");
+
+  // 解析往返：写 → 包成 raw → parse → resolvePageFieldSelection → 同一标签
+  const roundTrip = (sel: string | string[] | null): string | string[] | null | "convert-failed" => {
+    const parts = buildPivotParts(pv25Spec(sel === null ? undefined : { 季度: sel }), pv25Grid, zhOpts);
+    const raw: PivotRawLike = {
+      parts: {
+        "xl/pivotTables/pivotTable1.xml": b64utf8(parts.pivotTableXml),
+        "xl/pivotCache/pivotCacheDefinition1.xml": b64utf8(parts.cacheDefinitionXml),
+      },
+      relations: [{ sheet: "透视", type: RT_PIVOT_TABLE, target: "../pivotTables/pivotTable1.xml" }],
+      sheetIds: { 透视: "sheet2" },
+      caches: [{ cacheId: "1", path: "xl/pivotCache/pivotCacheDefinition1.xml" }],
+      tables: [{ name: "PivotTablePV25", path: "xl/pivotTables/pivotTable1.xml", cacheId: "1", hostSheet: "透视" }],
+    };
+    const parsed = parsePivotsFromRaw(raw)[0];
+    if (!parsed) return "convert-failed";
+    const conv = convertImportedPivot(parsed, { lang: "zh-CN" });
+    if (!conv.ok) return "convert-failed";
+    return conv.spec.filterSelections?.["季度"] ?? null;
+  };
+  console.log("DBG roundTrip Q1 ->", JSON.stringify(roundTrip("Q1")), JSON.stringify(roundTrip(["Q1","Q2"])));
+  assert(roundTrip("Q1") === "Q1", "往返：单选 Q1 写→读一致");
+  assert(roundTrip("Q2") === "Q2", "往返：单选 Q2 写→读一致");
+  assert(JSON.stringify(roundTrip(["Q1", "Q2"])) === JSON.stringify(["Q1", "Q2"]), "往返：多选 [Q1,Q2] 写→读一致");
+  assert(roundTrip(null) === null, "往返：无选中 → null（全部）");
+  resetPivotDefsForTests();
+}
+
+function testPv25ImportedSpecSynthetic(): void {
+  console.log("== PV2-5: importedSpec 选中项解析（乱序两层间接 / 单选带隐藏 / 多选全可见） ==");
+  // 底表：pivotFields 加到 3 个（行 / 值 / 页），缓存同步加第 3 个字段「页」（共享项 Q1/Q2/m）——
+  // 页字段 fld=2 要能在 cacheSharedItems 里找到共享项清单
+  const tableOf = (itemsXml: string, pageFieldAttrs: string, pfAttrs: string): string =>
+    PARSE_TABLE_XML
+      .replace('count="2"', 'count="3"')
+      .replace('<pivotField dataField="1" showAll="0"/>', `<pivotField dataField="1" showAll="0"/><pivotField ${pfAttrs} axis="axisPage" showAll="0">${itemsXml}</pivotField>`)
+      .replace('<colItems count="1"><i/></colItems>', `<pageFields count="1"><pageField fld="2"${pageFieldAttrs}/></pageFields><colItems count="1"><i/></colItems>`);
+  const parsedOf = (tableXml: string, cacheXml?: string): ParsedPivot => parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml, cacheXml }))[0];
+
+  // 乱序项表：@item 走两层间接（位置 0 → x=2 → m→(空白)？不对——x=2 是 m；探针 D1 口径）。
+  // 共享项 = [Q1, Q2, m]；项表 [x2, x0, x1] → 位置 0=x2=(空白)，位置 1=x0=Q1，位置 2=x1=Q2
+  const reordered = parsedOf(tableOf('<items count="4"><item x="2"/><item x="0"/><item x="1"/><item t="default"/></items>', ' item="0"', ""), PARSE_CACHE_XML_WITH_PAGE);
+  const convReordered = convertImportedPivot(reordered, {});
+  assert(convReordered.ok && convReordered.spec.filters[0] === "页",
+    `乱序底表的页字段是「页」（filters=${JSON.stringify(convReordered.ok ? convReordered.spec.filters : convReordered.issues)}）`);
+  const selReordered = resolvePageFieldSelection(reordered, reordered.filterFields[0], 0, "(空白)");
+  assert("sel" in selReordered && selReordered.sel === "(空白)", `乱序：item=0 → x=2 → m → (空白)（got ${JSON.stringify(selReordered)}）`);
+  const selReordered2 = (() => {
+    const t2 = parsedOf(tableOf('<items count="4"><item x="2"/><item x="0"/><item x="1"/><item t="default"/></items>', ' item="1"', ""), PARSE_CACHE_XML_WITH_PAGE);
+    return resolvePageFieldSelection(t2, t2.filterFields[0], 0, "(空白)");
+  })();
+  assert("sel" in selReordered2 && selReordered2.sel === "Q1", `乱序：item=1 → x=0 → Q1（got ${JSON.stringify(selReordered2)}）`);
+  const conv2 = convertImportedPivot(parsedOf(tableOf('<items count="4"><item x="2"/><item x="0"/><item x="1"/><item t="default"/></items>', ' item="1"', ""), PARSE_CACHE_XML_WITH_PAGE), {});
+  assert(conv2.ok && conv2.spec.filterSelections?.["页"] === "Q1", `乱序往返：spec.filterSelections.页 = Q1（${JSON.stringify(conv2.ok ? conv2.spec.filterSelections : conv2.issues)}）`);
+  // 乱序项表不再触发第 6 条（页字段的项序是选中项编码）
+  assert(conv2.ok && conv2.issues.length === 0, "乱序：页字段项序不触发 6:hidden-or-reordered-items");
+
+  // item 越界 / 单选带隐藏 → 第 11 条只读
+  const outOfRange = parsedOf(tableOf('<items count="2"><item x="0"/><item t="default"/></items>', ' item="5"', ""), PARSE_CACHE_XML_WITH_PAGE);
+  const convRange = convertImportedPivot(outOfRange, {});
+  assert(!convRange.ok && convRange.issues.some((i) => i.rule === 11 && i.kind === "page-field-filtered"), "越界：item=5 → 11:page-field-filtered");
+
+  const singleHidden = parsedOf(tableOf('<items count="3"><item x="0"/><item h="1" x="1"/><item t="default"/></items>', ' item="0"', ""), PARSE_CACHE_XML_WITH_PAGE);
+  const convSingleHidden = convertImportedPivot(singleHidden, {});
+  assert(!convSingleHidden.ok && convSingleHidden.issues.some((i) => i.rule === 11), "单选带隐藏项：保守只读（11）");
+
+  // 多选全可见 → 无选中键；多选部分隐藏 → 数组（共享项序）
+  const multiAll = parsedOf(tableOf('<items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items>', "", 'multipleItemSelectionAllowed="1"'), PARSE_CACHE_XML_WITH_PAGE);
+  const convMultiAll = convertImportedPivot(multiAll, {});
+  assert(convMultiAll.ok && convMultiAll.spec.filterSelections?.["页"] === undefined, "多选全可见：无选中（全部）");
+  const multiPart = parsedOf(tableOf('<items count="4"><item x="0"/><item h="1" x="1"/><item x="2"/><item t="default"/></items>', "", 'multipleItemSelectionAllowed="1"'), PARSE_CACHE_XML_WITH_PAGE);
+  const convMultiPart = convertImportedPivot(multiPart, {});
+  assert(convMultiPart.ok && JSON.stringify(convMultiPart.spec.filterSelections?.["页"]) === JSON.stringify(["Q1", "(空白)"]),
+    `多选部分隐藏：可见=全集−h项（${JSON.stringify(convMultiPart.ok ? convMultiPart.spec.filterSelections : convMultiPart.issues)}）`);
+  const convMulti2 = convertImportedPivot(parsedOf(tableOf('<items count="4"><item x="0"/><item h="1" x="2"/><item t="default"/></items>', "", 'multipleItemSelectionAllowed="1"'), PARSE_CACHE_XML_WITH_PAGE), {});
+  assert(convMulti2.ok && JSON.stringify(convMulti2.spec.filterSelections?.["页"]) === JSON.stringify(["Q1", "Q2"]), "多选隐藏乱序 x=2：两层间接定位 m");
+  resetPivotDefsForTests();
+}
+
+/** 页字段合成用例的三字段缓存：类别 / 金额 / 页（共享项 Q1、Q2、m） */
+const PARSE_CACHE_XML_WITH_PAGE = PARSE_CACHE_XML.replace(
+  "</cacheFields>",
+  '<cacheField name="页" numFmtId="0"><sharedItems count="3"><s v="Q1"/><s v="Q2"/><m/></sharedItems></cacheField></cacheFields>',
+);
+
+async function testPv25StoreAnchorsAndArea(): Promise<void> {
+  console.log("== PV2-5: 锚点迁移 / computeRefreshedPivot 整区指纹 / attach area 校验 ==");
+  assert(shiftHostCellForPageFields("A1") === "A3", "锚点：A1 → A3");
+  assert(shiftHostCellForPageFields("B2") === "B4", "锚点：B2 → B4");
+  assert(shiftHostCellForPageFields("AA10") === "AA12", "锚点：AA10 → AA12");
+
+  // 带生效选中项的 def 留整区指纹；无选中（会话表）不留
+  const defSel: PivotSessionDef = { spec: pv25Spec({ 季度: "Q1" }), header: [], headerRows: 1, rows: 1, cols: 1 };
+  const updSel = computeRefreshedPivot(defSel, pv25Grid, zhOpts);
+  assert(!!updSel.def.area && updSel.def.area.length > 0, "area：带选中项的会话 def 留整区指纹");
+  const defPlain: PivotSessionDef = { spec: pv25Spec(), header: [], headerRows: 1, rows: 1, cols: 1 };
+  const updPlain = computeRefreshedPivot(defPlain, pv25Grid, zhOpts);
+  assert(!updPlain.def.area, "area：无选中的会话 def 不留（与 v1 同形）");
+
+  // attach：带选中项的会话表保存 → pageField@item 写进输出；撤销数据区 → area-mismatch 丢弃
+  const spec = pv25Spec({ 季度: "Q1" });
+  const { render } = renderPivotFromGrid(spec, pv25Grid, zhOpts);
+  const anchor = parseCellRef(spec.host.cell);
+  const hostCells: SnapCellInput[] = [];
+  // 页字段行 + 空行（锚点上方两行）照 createPivotTable 的写法
+  for (const pc of render.pageCells) hostCells.push({ r: anchor.row - 1 + pc.r, c: anchor.col - 1 + pc.c, v: pc.v });
+  for (const cell of render.cells) if (cell.v !== null) hostCells.push({ r: anchor.row - 1 + cell.r, c: anchor.col - 1 + cell.c, v: cell.v });
+  const def: PivotSessionDef = {
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    area: pivotAreaSignature(render),
+    anchorLifted: true,
+    hostSheetId: "sheet2",
+  };
+  const srcRange = parseRangeRef(spec.source.ref);
+  const mkSnap = (mutate?: (s: any) => void): any => {
+    const snap = makeTestSnapshot(
+      [
+        { id: "sheet1", name: spec.source.sheet, cells: gridToSnapCells(pv25Grid, srcRange.start.row - 1, srcRange.start.col - 1) },
+        { id: "sheet2", name: spec.host.sheet, cells: hostCells },
+      ],
+      { id: "wb-pv25", name: "wb-pv25", __pivotDefs: [JSON.parse(JSON.stringify(def))], __pivotUnitId: "wb-pv25" },
+    );
+    mutate?.(snap);
+    return snap;
+  };
+  resetPivotDefsForTests();
+  const out = await snapshotToXlsx(mkSnap());
+  const zip = await JSZip.loadAsync(out);
+  const errors = await checkPivotPackage(zip);
+  assert(errors.length === 0, `PV2-5 保存：整包自检过（${errors.join(";")}）`);
+  const ptXml = (await readPart(zip, "xl/pivotTables/pivotTable1.xml")) ?? "";
+  assert(ptXml.includes('<pageField fld="2" item="0"/>'), `PV2-5 保存：输出 pageField@item=0（${(ptXml.match(/<pageField[^>]*\/>/) ?? [""])[0]}）`);
+  const loc = (ptXml.match(/<location[^>]*\/>/) ?? [""])[0];
+  assert(loc.includes('ref="A3:B6"'), `PV2-5 保存：location 在 A3 起、不含页字段行（${loc}）`);
+  const hostSheetOut = (await xlsxToSnapshot(out)).sheets.find((s: any) => s.name === "透视") as any;
+  assert(hostSheetOut?.cellData?.["0"]?.["0"]?.v === "季度" && hostSheetOut?.cellData?.["0"]?.["1"]?.v === "Q1", "PV2-5 保存：页字段行 A1/B1 在静态区里");
+  assert(hostSheetOut?.cellData?.["1"]?.["0"] === undefined, "PV2-5 保存：第 2 行空行");
+
+  // 撤销数据区（表头不变——页字段选中项只动数据）→ area-mismatch 丢弃，输出不带部件
+  const snapUndo = mkSnap((s: any) => {
+    // 数据区一格改掉（过滤后的值被撤销成别的数）——表头区逐位不变
+    s.sheets["sheet2"].cellData["5"]["1"] = { v: 999 };
+  });
+  const outUndo = await snapshotToXlsx(snapUndo);
+  const info = consumePivotSaveOutput("wb-pv25");
+  assert(!!info && (info.droppedDefs?.length ?? 0) === 1 && info.droppedDefs?.[0]?.reason === "area-mismatch",
+    `PV2-5 保存：撤销数据区 → area-mismatch 丢弃（${JSON.stringify(info?.droppedDefs)}）`);
+  const zipUndo = await JSZip.loadAsync(outUndo);
+  assert(!zipUndo.file("xl/pivotTables/pivotTable1.xml"), "PV2-5 保存：丢弃后输出无 pivotTable 部件");
+  resetPivotDefsForTests();
+}
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -3006,6 +3324,14 @@ async function main(): Promise<void> {
 
   console.log("== PV2-4: 导入表改档摘旧接新 ==");
   await testImportedRespecStripAttach();
+
+  console.log("== PV2-5: 页字段筛选生效 ==");
+  testPv25ComputeFilter();
+  testPv25AxisLabels();
+  testPv25RenderPageCells();
+  testPv25XmlWriteBack();
+  testPv25ImportedSpecSynthetic();
+  await testPv25StoreAnchorsAndArea();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

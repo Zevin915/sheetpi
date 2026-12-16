@@ -54,6 +54,7 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
           cfg={pivotCfg}
           onChange={setPivotCfg}
           state={st}
+          grid={grid}
           showPreview
           onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
         />

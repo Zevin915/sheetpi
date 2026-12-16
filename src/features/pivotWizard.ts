@@ -17,7 +17,7 @@ import {
 import { pivotValueFieldCapabilities } from "../pivot/compute";
 import { createPivotTable, readPivotSourceGrid } from "../pivot/pivotStore";
 
-/** 弹窗里的配置：四个投放区的字段下标（对应 pivotFieldsState）+ 值字段聚合 */
+/** 弹窗里的配置：四个投放区的字段下标（对应 pivotFieldsState）+ 值字段聚合 + 页字段选中项 */
 export interface PivotCfg {
   filters: number[];
   rows: number[];
@@ -27,6 +27,12 @@ export interface PivotCfg {
    * 同一字段可以出现多条（不同聚合），不再按 field 去重。
    */
   values: { id: string; field: number; agg: PivotAgg }[];
+  /**
+   * 页字段选中项（透视 v2 PV2-5）：键 = 字段下标的字符串（JSON 键只能字符串），
+   * 值与 PivotSpec.filterSelections 同语义（标签 / 标签数组 / null=全部）。
+   * 只对 filters 区里出现的字段生效；字段换区时留下的旧条目在 applyCfgToSpec 里被丢弃。
+   */
+  filterSelections?: Record<string, import("../pivot/model").PivotFilterSelection>;
 }
 
 let pivotValueSeq = 0;
@@ -121,6 +127,8 @@ export function buildPivotSpec(
   lang: Lang = getLang(),
 ): PivotSpec {
   const at = (i: number): string => fields[i] ?? `#${i}`;
+  // PV2-5：页字段选中项只保留仍在 filters 区的字段
+  const filterSelections = collectCfgFilterSelections(cfg, fields);
   return {
     name,
     source: { sheet: source.sheet, ref: source.ref },
@@ -131,11 +139,22 @@ export function buildPivotSpec(
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),
     values: cfg.values.map((v) => ({ field: at(v.field), agg: v.agg, caption: defaultValueCaption(at(v.field), v.agg, lang) })),
+    ...(filterSelections ? { filterSelections } : {}),
     layout: "compact",
     rowSubtotals: true,
     rowGrandTotals: true,
     colGrandTotals: true,
   };
+}
+
+/** cfg.filterSelections → spec.filterSelections（键换回字段名；只留仍在 filters 区的字段；空则 undefined） */
+function collectCfgFilterSelections(cfg: PivotCfg, fields: string[]): Record<string, import("../pivot/model").PivotFilterSelection> | undefined {
+  const out: Record<string, import("../pivot/model").PivotFilterSelection> = {};
+  for (const i of cfg.filters) {
+    const sel = cfg.filterSelections?.[String(i)];
+    if (sel !== undefined) out[fields[i] ?? `#${i}`] = sel;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -157,12 +176,16 @@ export function applyCfgToSpec(
     const kept = baseValues.find((b) => b.field === name && b.agg === v.agg);
     return { field: name, agg: v.agg, caption: kept?.caption ?? defaultValueCaption(name, v.agg, lang) };
   });
+  // PV2-5：页字段选中项只保留仍在 filters 区的字段（字段换区后旧选中作废，与四区一致）；
+  // 显式覆盖（含 undefined）——避免 base 里遗留的选中项透过 ...base 漏进新 spec
+  const filterSelections = collectCfgFilterSelections(cfg, fields);
   return {
     ...base,
     filters: cfg.filters.map(at),
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),
     values,
+    filterSelections,
   };
 }
 
@@ -170,6 +193,7 @@ export function applyCfgToSpec(
  * spec → cfg 反解（字段面板打开时回填当前四区；蓝本 §5.2）：
  * 以源表头字段名为准建「字段名 → 下标」映射；spec 里引用的字段在源表头找不到时抛错
  * （调用方据此判「不可改档」并提示，与蓝本 §2.1 第 12 条同口径）。
+ * PV2-5：spec.filterSelections（字段名键）随 filters 区一起反解回 cfg（下标字符串键）。
  */
 export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
   const idx = new Map<string, number>(fields.map((n, i) => [n, i]));
@@ -178,11 +202,18 @@ export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
     if (i === undefined || i < 0) throw new Error(tf("pivot.pv2.fieldGone", { field: name }));
     return i;
   };
+  const filters = (Array.isArray(spec.filters) ? spec.filters : []).map(at);
+  const filterSelections: Record<string, import("../pivot/model").PivotFilterSelection> = {};
+  for (const i of filters) {
+    const sel = spec.filterSelections?.[fields[i] ?? ""];
+    if (sel !== undefined) filterSelections[String(i)] = sel;
+  }
   return {
-    filters: (Array.isArray(spec.filters) ? spec.filters : []).map(at),
+    filters,
     rows: (Array.isArray(spec.rows) ? spec.rows : []).map(at),
     cols: (Array.isArray(spec.cols) ? spec.cols : []).map(at),
     values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({ id: nextPivotValueId(), field: at(v.field), agg: v.agg })),
+    ...(Object.keys(filterSelections).length ? { filterSelections } : {}),
   };
 }
 

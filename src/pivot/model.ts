@@ -34,6 +34,16 @@ export interface PivotValueSpec {
   caption: string;
 }
 
+/**
+ * 页字段选中项（透视 v2 PV2-5，蓝本 §7.5）：键 = spec.filters 里的字段名。
+ *  - undefined / null = （全部），不过滤；
+ *  - string = 单选（选中项的显示标签；写回 XML 时落 pageField@item）；
+ *  - string[] = 多选（选中项标签清单；写回 multipleItemSelectionAllowed="1" + 隐藏其余项）。
+ * 旧 spec 无该字段 = 全部，向后兼容。匹配规则与 compute 的轴单元标签一致
+ * （数值 String(v)、布尔 TRUE/FALSE、空白取 pivot.blankLabel 文案）。
+ */
+export type PivotFilterSelection = string | string[] | null;
+
 export interface PivotSpec {
   /** 工作簿内唯一的透视表名，写进 pivotTableDefinition@name */
   name: string;
@@ -43,6 +53,8 @@ export interface PivotSpec {
   rows: string[];
   cols: string[];
   values: PivotValueSpec[];
+  /** 页字段选中项（PV2-5）；缺省 = 全部。只对 filters 里出现的字段生效 */
+  filterSelections?: Record<string, PivotFilterSelection>;
   layout: PivotLayout;
   rowSubtotals: boolean;
   rowGrandTotals: boolean;
@@ -97,6 +109,32 @@ export interface PivotSharedItems {
   count: number;
   /** true：按源列扫描（行/列/筛选字段）；false：excelize 同款的空白占位（<m/>） */
   scanned: boolean;
+}
+
+/**
+ * 共享项的显示标签（PV2-5）：页字段下拉选项、filterSelections 匹配、pageField@item
+ * 写回/解析共用同一套归一——与 compute 的轴单元标签一致（布尔大写 TRUE/FALSE，
+ * XML 里的小写 true/false 在这里归一；空白取 pivot.blankLabel 文案）。
+ * kind 接受解析侧的 "d"（日期共享项，与 s 同为文本标签）。
+ */
+export function pivotSharedItemText(item: { kind: PivotSharedItemKind | "d"; value?: string }, blankLabel: string): string {
+  switch (item.kind) {
+    case "m":
+      return blankLabel;
+    case "b":
+      return (item.value ?? "").toLowerCase() === "true" ? "TRUE" : "FALSE";
+    default:
+      return item.value ?? "";
+  }
+}
+
+/** spec 是否带着生效中的页字段选中项（PV2-5：compute 过滤 / area 指纹 / @item 写回的判据） */
+export function pivotFilterSelectionActive(spec: Pick<PivotSpec, "filters" | "filterSelections">): boolean {
+  return (spec.filters ?? []).some((f) => {
+    const s = spec.filterSelections?.[f];
+    if (s === undefined || s === null) return false;
+    return !Array.isArray(s) || s.length > 0;
+  });
 }
 
 // ---------- 写出结果模型 ----------

@@ -607,6 +607,26 @@ function firstAppearance(values: string[]): string[] {
   return seen;
 }
 
+/** F5/F6 组的 records 行（轴字段写共享项索引 <x v>，数值字段内联 <n>） */
+function recordsOf(fields: F5FieldPlan[], rows2: OrderRow[], dateOf?: (r: OrderRow, i: number) => string): { cells: string[] }[] {
+  return rows2.map((r, ri) => ({
+    cells: fields.map((f) => {
+      if (f.kind === "s") {
+        const v = f.name === FIELD_NAMES[0] ? r.region : f.name === FIELD_NAMES[1] ? r.product : r.quarter;
+        const i = (f.items ?? []).indexOf(v);
+        if (i < 0) throw new Error(`值 ${v} 不在共享项里`);
+        return `<x v="${i}"/>`;
+      }
+      if (f.kind === "d") {
+        const i = (f.items ?? []).indexOf(dateOf ? dateOf(r, ri) : "");
+        if (i < 0) throw new Error(`日期不在共享项里`);
+        return `<x v="${i}"/>`;
+      }
+      return `<n v="${r.amount}"/>`;
+    }),
+  }));
+}
+
 /** 生成 F5 组（产物写 <outDir>/f5/；生成物不入库） */
 export async function buildF5Group(outDir: string): Promise<string[]> {
   const rows = buildOrderRows();
@@ -618,17 +638,6 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
     if (i < 0) throw new Error(`F5: 值 ${v} 不在共享项里`);
     return `<x v="${i}"/>`;
   };
-  const recordsOf = (fields: F5FieldPlan[], rows2: OrderRow[], dateOf?: (r: OrderRow, i: number) => string): { cells: string[] }[] =>
-    rows2.map((r, ri) => ({
-      cells: fields.map((f) => {
-        if (f.kind === "s") {
-          const v = f.name === FIELD_NAMES[0] ? r.region : f.name === FIELD_NAMES[1] ? r.product : r.quarter;
-          return xOf(f.items ?? [], v);
-        }
-        if (f.kind === "d") return xOf(f.items ?? [], dateOf ? dateOf(r, ri) : "");
-        return `<n v="${r.amount}"/>`;
-      }),
-    }));
 
   const zhSum = `${DATA_FIELD_LABELS.sum}:销售额`;
   const zhCount = `${DATA_FIELD_LABELS.count}:销售额`;
@@ -686,7 +695,8 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
     };
     files.push({ file: "f5/F5-page.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
   }
-  { // F5-page-selected：页字段带选中项（单选 item）——只读：页字段带筛选随 P3 开放
+  { // F5-page-selected：页字段带选中项（单选 item=Q1）——PV2-5 起可转换（filterSelections 带选中标签）。
+    // 静态区照真实 Excel 存盘口径 = 选中项过滤后的值（f5RenderStatic 按 filterSelections 重算）
     const fields: F5FieldPlan[] = [
       { name: FIELD_NAMES[0], kind: "s", items: regionItems },
       { name: FIELD_NAMES[1], kind: "s", items: productItems },
@@ -697,6 +707,7 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
       name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
       filters: [FIELD_NAMES[2]], rows: [FIELD_NAMES[1]], cols: [],
       values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      filterSelections: { [FIELD_NAMES[2]]: "Q1" },
       layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
     };
     const st = f5RenderStatic(spec, f5Grid(rows));
@@ -884,6 +895,60 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
   return outFiles;
 }
 
+// ======================= F6 页字段选中项组（透视 v2 PV2-5） =======================
+// 蓝本 §1.4 F6（页字段选中项）在 PV2-5 落地：F5 组的 page/page-selected 覆盖「无选中 / 单选」，
+// 这里补多选编码（multipleItemSelectionAllowed="1" + 隐藏项）——探针 C2 钉死的语义
+// （选中 = 共享项全集 − 隐藏项）的应用内刷新对拍样本；静态区照真实 Excel = 多选过滤后的值。
+
+export async function buildF6Group(outDir: string): Promise<string[]> {
+  const rows = buildOrderRows();
+  const regionItems = firstAppearance(rows.map((r) => r.region));
+  const productItems = firstAppearance(rows.map((r) => r.product));
+  const quarterItems = firstAppearance(rows.map((r) => r.quarter));
+  const zhSum = `${DATA_FIELD_LABELS.sum}:销售额`;
+  const outFiles: string[] = [];
+  const files: { file: string; buf: Promise<ArrayBuffer> }[] = [];
+  const pageAllText = "(多项)";
+
+  { // F6-page-multi：页字段多选（multipleItemSelectionAllowed + 隐藏一项）——PV2-5 起可刷新
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const hiddenIdx = quarterItems.indexOf("Q2");
+    const visible = quarterItems.filter((_q, i) => i !== hiddenIdx);
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [FIELD_NAMES[2]], rows: [FIELD_NAMES[1]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      filterSelections: { [FIELD_NAMES[2]]: [...visible] },
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const staticCells = [cell(1, 1, FIELD_NAMES[2]), cell(1, 2, pageAllText), ...st.cells];
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [1], pageFields: [{ fld: 2 }], pageFieldMulti: 2, hiddenItems: { 2: [hiddenIdx] },
+      dataFields: [{ name: zhSum, fld: 3, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1, rowPageCount: 1, colPageCount: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells, dim: `A1:${st.dim.slice(3)}`, hostSheetName: "透视表",
+    };
+    files.push({ file: "f6/F6-page-multi.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+
+  mkdirSync(join(outDir, "f6"), { recursive: true });
+  for (const f of files) {
+    const buf = await f.buf;
+    const p = join(outDir, f.file);
+    writeFileSync(p, Buffer.from(buf));
+    outFiles.push(p);
+    console.log("fixture:", p);
+  }
+  return outFiles;
+}
+
 
 // ---------- 夹具配置 ----------
 export function singlePlans(rows: OrderRow[], opts: { rowField: "region" | "product"; page?: boolean; sentinel?: boolean; cacheId: number; name: string }): { plan: PivotPlan; spec: PivotXmlSpec; rows: OrderRow[] } {
@@ -997,6 +1062,9 @@ async function main() {
 
   // F5 真实样本组（PV2-2）：POI 形状的生成夹具（f5/ 子目录）
   manifest.push(...await buildF5Group(outDir));
+
+  // F6 页字段选中项组（PV2-5）：多选编码（f6/ 子目录）
+  manifest.push(...await buildF6Group(outDir));
 
   // 黄金参照拷贝（tests/fixtures/pivot/reference/ 入库；public 下仅运行副本）
   const refSrc = join(repoRoot, "tests", "fixtures", "pivot", "reference");

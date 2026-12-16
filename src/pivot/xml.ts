@@ -16,6 +16,7 @@ import {
   isPivotErrorCell,
   parseCellRef,
   parseRangeRef,
+  pivotSharedItemText,
   rangeRefFromSize,
   pivotHeaderRowCount,
   pivotLocationOffsets,
@@ -70,6 +71,8 @@ export interface PivotWriteOptions {
   locationRef?: string;
   /** 纯函数写出时使用的 cacheId，默认 1；attachPivotPackage 会按工作簿现状自动分配 */
   cacheId?: number;
+  /** 空白标签文案（PV2-5：页字段选中「空白」项时匹配 sharedItems 的 m 项用）；缺省认 zh「(空白)」/ en「(Blank)」 */
+  blankLabel?: string;
 }
 
 // ---------- XML 基础工具 ----------
@@ -445,12 +448,32 @@ function pivotTableDefinitionXml(
     // 轴字段都走过 scanColumn；items 含 blank 的 <m/> 项
     return Math.max(1, si.items.length);
   };
-  const itemsXml = (field: string, appendDefault: boolean): string => {
+  const itemsXml = (field: string, appendDefault: boolean, hidden?: Set<number>): string => {
     const n = itemCount(field);
     const parts: string[] = [];
-    for (let i = 0; i < n; i++) parts.push(`<item x="${i}"/>`);
+    for (let i = 0; i < n; i++) parts.push(hidden?.has(i) ? `<item h="1" x="${i}"/>` : `<item x="${i}"/>`);
     if (appendDefault) parts.push(`<item t="default"/>`);
     return `<items count="${parts.length}">${parts.join("")}</items>`;
+  };
+
+  // ---- 页字段选中项（PV2-5）：单选写 pageField@item；多选写 multipleItemSelectionAllowed + 隐藏其余项 ----
+  const blankLabel = options.blankLabel ?? "(空白)";
+  const isBlankText = (s: string): boolean => s === blankLabel || s === "(空白)" || s === "(Blank)";
+  const selOf = (field: string): string | string[] | null | undefined => spec.filterSelections?.[field];
+  const labelMatchesSel = (label: string, sel: string | string[]): boolean =>
+    Array.isArray(sel) ? sel.includes(label) : sel === label;
+  /** 选中标签 → 共享项下标（恒等项表下 @item == 共享项下标，探针 A4 已钉）；找不到返回 -1 */
+  const sharedIndexOfLabel = (field: string, want: string): number => {
+    const items = sharedItems[idx(field)]?.items ?? [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "m") {
+        if (isBlankText(want)) return i;
+        continue;
+      }
+      if (pivotSharedItemText(it, blankLabel) === want) return i;
+    }
+    return -1;
   };
 
   const pivotFieldsXml = fields
@@ -466,6 +489,17 @@ function pivotTableDefinitionXml(
         return `<pivotField axis="axisCol"${dataAttr} showAll="0">${itemsXml(name, true)}</pivotField>`;
       }
       if (filterSet.has(name)) {
+        const sel = selOf(name);
+        if (Array.isArray(sel)) {
+          // 多选（PV2-5）：multipleItemSelectionAllowed="1"，没选中的共享项打 h="1"（Excel 同款编码，探针 C2 已钉）
+          const hidden = new Set<number>();
+          const items = sharedItems[idx(name)]?.items ?? [];
+          items.forEach((it, i) => {
+            const label = it.kind === "m" ? blankLabel : pivotSharedItemText(it, blankLabel);
+            if (!labelMatchesSel(label, sel)) hidden.add(i);
+          });
+          return `<pivotField axis="axisPage" multipleItemSelectionAllowed="1"${dataAttr} showAll="0">${itemsXml(name, true, hidden)}</pivotField>`;
+        }
         return `<pivotField axis="axisPage"${dataAttr} showAll="0">${itemsXml(name, true)}</pivotField>`;
       }
       if (dataSet.has(name)) {
@@ -489,7 +523,19 @@ function pivotTableDefinitionXml(
 
   const pageFieldsXml = spec.filters.length
     ? `<pageFields count="${spec.filters.length}">${spec.filters
-        .map((f) => `<pageField fld="${idx(f)}"/>`)
+        .map((f) => {
+          // 单选（PV2-5）：pageField@item = 共享项下标（恒等项表下与 <items> 位置一致）。
+          // 选中标签在共享项里找不到（源数据已变）时抛错——写出器宁可不写，也不能把筛选静默放大成「全部」。
+          const sel = selOf(f);
+          if (typeof sel === "string" && sel) {
+            const itemIdx = sharedIndexOfLabel(f, sel);
+            if (itemIdx < 0) {
+              throw new Error(`页字段「${f}」的选中项「${sel}」不在共享项里（源数据可能已变）`);
+            }
+            return `<pageField fld="${idx(f)}" item="${itemIdx}"/>`;
+          }
+          return `<pageField fld="${idx(f)}"/>`;
+        })
         .join("")}</pageFields>`
     : "";
 

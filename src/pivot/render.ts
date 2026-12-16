@@ -35,6 +35,8 @@ export type PivotRenderValue = string | number | boolean | null;
 
 export type PivotRenderRole =
   | "header"
+  | "pageFieldName"
+  | "pageFieldValue"
   | "subtotalLabel"
   | "leafLabel"
   | "grandTotalLabel"
@@ -98,6 +100,13 @@ export interface PivotRenderResult {
   dims: PivotRenderDimensions & { rows: number; cols: number };
   /** 宿主左上角（来自 spec.host.cell） */
   anchor: { cell: string; row: number; col: number };
+  /**
+   * 页字段行（PV2-5，蓝本 §7.5 / R14）：一行横排、每个页字段占「字段名、当前值」两格，
+   * 在 location.ref 之外（相对结果区 r=-2；r=-1 是空行）。spec 没有 filters 时为空数组。
+   * location / firstHeaderRow / headerRows 等几何全部不动——调用方把宿主锚点下移两行后，
+   * 由 writePivotRenderToSheet 的 pageCells 选项把这排写进 ref 上方。
+   */
+  pageCells: PivotRenderCell[];
 }
 
 export interface PivotRenderOptions {
@@ -115,6 +124,20 @@ export interface PivotHeaderCellSnapshot {
 function normalizeValue(v: PivotComputedValue): PivotRenderValue {
   if (v === undefined || v === null) return null;
   return v as PivotRenderValue;
+}
+
+/**
+ * 页字段行的当前值文案（PV2-5）：无选中 =「(全部)」；多选 =「(多项)」；单选 = 选中标签。
+ * 工具条下拉与面板下拉共用同一口径。
+ */
+export function pivotPageFieldDisplayText(
+  sel: string | string[] | null | undefined,
+  pageAll: string,
+  pageMulti: string,
+): string {
+  if (sel === undefined || sel === null) return pageAll;
+  if (Array.isArray(sel)) return pageMulti;
+  return sel;
 }
 
 function textMeasurePx(v: PivotRenderValue): number {
@@ -270,6 +293,22 @@ export function renderPivot(spec: PivotSpec, computed: PivotComputeResult): Pivo
     grid: headerGrid,
   };
 
+  // ---------- 页字段行（PV2-5）：location.ref 外、结果区上方两行，一行横排 ----------
+  const pageCells: PivotRenderCell[] = [];
+  if (spec.filters.length > 0) {
+    const pageAll = computed.labels.pageAll;
+    const pageMulti = computed.labels.pageMulti;
+    spec.filters.forEach((f, i) => {
+      pageCells.push({ r: -2, c: 2 * i, v: f, role: "pageFieldName" });
+      pageCells.push({
+        r: -2,
+        c: 2 * i + 1,
+        v: pivotPageFieldDisplayText(spec.filterSelections?.[f], pageAll, pageMulti),
+        role: "pageFieldValue",
+      });
+    });
+  }
+
   return {
     cells,
     rows,
@@ -293,6 +332,7 @@ export function renderPivot(spec: PivotSpec, computed: PivotComputeResult): Pivo
     },
     body: renderBody,
     anchor: { cell: spec.host.cell, row: anchorCell.row, col: anchorCell.col },
+    pageCells,
   };
 }
 

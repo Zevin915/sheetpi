@@ -1977,6 +1977,299 @@ try:
     else:
         check(False, f"改档撤销用例异常: {r}")
 
+    # 15.8b1 会话表页字段（PV2-5）：带页字段创建（锚点下移到 A3、页行 A1/B1）→ 选页字段值格 B1
+    #   → 工具条出原生下拉 → 选 Q1 即应用（一个撤销批次：B6 总计 1060→480）→ 撤销回 1060 → 重做
+    #   → (全部) 往返 → 再选 Q1 → 保存抓下载 → 解包 pageField@item=0 + location 从 A3 起 + 整包自检
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      const snap0 = await S.getSnapshot();
+      const { __pivotDefs: _d0, __pivotUnitId: _u0, __pivots: _p0, __pivotRaw: _r0, __pivotEdited: _e0, ...snap } = snap0;
+      await S.loadSnapshot({ ...snap, id: 'pv2c-' + Date.now() }, '透视页字段.xlsx', null);
+      await new Promise(r => setTimeout(r, 600));
+      const wb = S.api.getActiveWorkbook();
+      const ws = wb.getActiveSheet();
+      const srcName = ws.getSheetName();
+""" + PV2_DATA_JS + """
+      const created = await S.runTask('pivot-create', {
+        sheet: srcName, range: 'A1:D12', rows: ['区域'], cols: [],
+        filters: ['季度'], values: [{ field: '销售额', agg: 'sum' }], name: 'PivotTablePV25',
+      });
+      await new Promise(r => setTimeout(r, 500));
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      // 锚点下移两行：页行 A1=季度 B1=(全部)，表头 A3/B3，数据 A4/B4 起
+      const before = { a1: g('A1'), b1: g('B1'), a2: g('A2'), a3: g('A3'), b3: g('B3'), a4: g('A4'), b4: g('B4'), b6: g('B6') };
+      // 选中页字段值格 B1（行 0、列 1）→ 工具条带原生下拉
+      ps.setActiveRange(ps.getRange(0, 1, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const bar = document.querySelector('.pivot-sel-bar');
+      const barName = bar?.getAttribute('data-pivot') ?? '';
+      const sel = bar?.querySelector('.pivot-page-select') ?? null;
+      const selField = sel?.getAttribute('data-pivot-page') ?? '';
+      const selOptions = sel ? [...sel.querySelectorAll('option')].map((o) => o.value === '' ? '(全部)' : o.textContent) : [];
+      const selValue = sel?.value ?? '';
+      // 原生 setter + change 事件（React 受控 select 的标准驱动法）
+      const setSelect = (el, v) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(el, v);
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      let q1Toast = '';
+      if (sel) {
+        setSelect(sel, 'Q1');
+        for (let i = 0; i < 16; i++) {
+          await new Promise(r => setTimeout(r, 250));
+          const tt = document.querySelector('.toast')?.textContent ?? '';
+          if (tt.includes('已更新透视表')) { q1Toast = tt; break; }
+        }
+      }
+      await new Promise(r => setTimeout(r, 500));
+      const afterQ1 = { b1: g('B1'), b4: g('B4'), b5: g('B5'), b6: g('B6') };
+      // 撤销一步回 1060（静态值 + 页行一起回）；重做恢复
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const undone = { b1: g('B1'), b6: g('B6') };
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const redone = { b1: g('B1'), b6: g('B6') };
+      // (全部) 往返 → 回 1060；再选回 Q1（为保存解包 @item）
+      const sel2 = document.querySelector('.pivot-sel-bar .pivot-page-select');
+      let allOk = false, reSelOk = false;
+      if (sel2) {
+        setSelect(sel2, '');
+        await new Promise(r => setTimeout(r, 900));
+        allOk = g('B6') === '1060' && g('B1') === '(全部)';
+        const sel3 = document.querySelector('.pivot-sel-bar .pivot-page-select');
+        if (sel3) { setSelect(sel3, 'Q1'); await new Promise(r => setTimeout(r, 900)); reSelOk = g('B6') === '480'; }
+      }
+      // 保存抓下载 → 解包
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      const okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let zipChecks = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (S.JSZip && S.checkPivotPackage) {
+          const zip = await S.JSZip.loadAsync(ab);
+          const ptNames = Object.keys(zip.files).filter(n => /^xl\\/pivotTables\\/pivotTable\\d+\\.xml$/.test(n)).sort();
+          const pt = ptNames.length ? await zip.file(ptNames[0]).async('string') : '';
+          const errors = await S.checkPivotPackage(zip);
+          zipChecks = {
+            pageField: (pt.match(/<pageField [^>]*\\/>/) || [''])[0],
+            locRef: (pt.match(/location ref="[^"]*"/) || [''])[0],
+            hasName: pt.includes('name="PivotTablePV25"'),
+            checkErrors: errors,
+          };
+        }
+      }
+      const doc = S.docs().find(d => d.name === '透视页字段.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { created: created.created, before, barName, selField, selOptions, selValue, q1Toast, afterQ1, undone, redone, allOk, reSelOk, zipChecks };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"页字段会话表用例异常: {r}")
+    elif isinstance(r, dict):
+        check(r.get("created") == "PivotTablePV25", f"页字段会话表：创建（{r.get('created')}）")
+        b = r.get("before") or {}
+        check(b.get("a1") == "季度" and b.get("b1") == "(全部)" and b.get("a2") == "", f"页字段会话表：页行 A1=季度 B1=(全部)、第 2 行空（{b.get('a1')}/{b.get('b1')}/{b.get('a2')}）")
+        check(b.get("a3") == "行标签" and b.get("b3") == "求和项:销售额", f"页字段会话表：锚点下移后表头在 A3（{b.get('a3')}/{b.get('b3')}）")
+        check(b.get("b6") == "1060", f"页字段会话表：总计 1060（{b.get('b6')}）")
+        check(r.get("barName") == "PivotTablePV25", f"页字段会话表：选中页值格工具条浮现（{r.get('barName')}）")
+        check(r.get("selField") == "季度", f"页字段会话表：下拉带字段名（{r.get('selField')}）")
+        opts = r.get("selOptions") or []
+        check("(全部)" in opts and "Q1" in opts and "Q2" in opts, f"页字段会话表：下拉选项 全部/Q1/Q2（{opts}）")
+        check(r.get("selValue") == "", f"页字段会话表：当前值 = (全部)（{r.get('selValue')}）")
+        tt = str(r.get("q1Toast") or "")
+        check("已更新透视表" in tt, f"页字段会话表：改选即应用 toast（{tt[:50]!r}）")
+        a = r.get("afterQ1") or {}
+        check(a.get("b1") == "Q1" and a.get("b6") == "480" and a.get("b4") == "260" and a.get("b5") == "220", f"页字段会话表：选 Q1 后页行与总计（B1={a.get('b1')} 东区={a.get('b4')} 西区={a.get('b5')} 总计={a.get('b6')}）")
+        u = r.get("undone") or {}
+        check(u.get("b1") == "(全部)" and u.get("b6") == "1060", f"页字段会话表：撤销一步回 1060 + (全部)（{u.get('b1')}/{u.get('b6')}）")
+        rd = r.get("redone") or {}
+        check(rd.get("b6") == "480", f"页字段会话表：重做恢复 480（{rd.get('b6')}）")
+        check(bool(r.get("allOk")), "页字段会话表：(全部) 往返回 1060")
+        check(bool(r.get("reSelOk")), "页字段会话表：再选 Q1 回 480")
+        zc = r.get("zipChecks") or {}
+        check(zc.get("pageField") == '<pageField fld="2" item="0"/>', f"页字段会话表：解包 pageField@item=0（{zc.get('pageField')}）")
+        check(str(zc.get("locRef") or "").startswith('location ref="A3:'), f"页字段会话表：location 从 A3 起（{zc.get('locRef')}）")
+        check(bool(zc.get("hasName")) and zc.get("checkErrors") == [], f"页字段会话表：整包自检过（{zc.get('checkErrors')}）")
+    else:
+        check(False, f"页字段会话表用例异常: {r}")
+
+    # 15.8b2 导入表页字段（PV2-5）：F5-page-selected 单选 Q1 → 选页值格 B1 → 下拉改 Q2（过户改档）
+    #   → 静态区按 Q2 重算 → 撤销一步回 Q1 → 保存解包 @item=Q2 下标 + 摘旧接新整包自检；
+    #   F6-page-multi 多选编码 → 工具条刷新值不变（夹具静态区=可见项过滤值）、下拉显示 (多项)
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      const loadF = async (path, name) => {
+        const fb = await fetch(path);
+        if (!fb.ok) return null;
+        const snap = await S.xlsxToSnapshot(await fb.arrayBuffer());
+        // 保留 __pivotRaw/__pivots（导入表的来源），只换新快照 id（15.7d1 同款防泄漏）
+        const { __pivotDefs: _d, __pivotUnitId: _u, __pivotEdited: _e, ...rest } = snap;
+        await S.loadSnapshot({ ...rest, id: 'pv2d-' + Date.now() + Math.random().toString(36).slice(2, 6) }, name, null);
+        await new Promise(r => setTimeout(r, 900));
+        return true;
+      };
+      const loaded1 = await loadF('/test-assets/pivot/f5/F5-page-selected.xlsx', '导入页字段.xlsx');
+      const wb1 = S.api.getActiveWorkbook();
+      const ps = wb1.getSheetByName('透视表');
+      if (!ps) return { loaded1, error: 'no 透视表 sheet' };
+      try { wb1.setActiveSheet(ps); } catch (e) {}
+      await new Promise(r => setTimeout(r, 400));
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const before = { a1: g('A1'), a2: g('A2'), a3: g('A3'), b3: g('B3'), b7: g('B7') };
+      // 选中页值格（锚点 A3 → 页值格 B1 = 行 0 列 1）
+      ps.setActiveRange(ps.getRange(0, 1, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const bar = document.querySelector('.pivot-sel-bar');
+      const barName = bar?.getAttribute('data-pivot') ?? '';
+      const sel = bar?.querySelector('.pivot-page-select') ?? null;
+      const selValue = sel?.value ?? '';
+      const selOptions = sel ? [...sel.querySelectorAll('option')].map((o) => o.value === '' ? '(全部)' : o.textContent) : [];
+      const setSelect = (el, v) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(el, v);
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      let q2Toast = '';
+      if (sel) {
+        setSelect(sel, 'Q2');
+        for (let i = 0; i < 16; i++) {
+          await new Promise(r => setTimeout(r, 250));
+          const tt = document.querySelector('.toast')?.textContent ?? '';
+          if (tt.includes('已更新透视表')) { q2Toast = tt; break; }
+        }
+      }
+      await new Promise(r => setTimeout(r, 500));
+      const afterQ2 = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b7: g('B7') };
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const undone = { b7: g('B7') };
+      // 重做回 Q2 后保存解包（摘旧接新 + @item=Q2 下标）
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      try { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }); } catch (e) {}
+      let captured = null;
+      const origCreate = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => { captured = b; return 'blob:sheetpi-captured'; };
+      const saveBtn = [...document.querySelectorAll('button.icon-btn')].find(b => (b.getAttribute('title') || '').startsWith('保存'));
+      saveBtn?.click();
+      await new Promise(r => setTimeout(r, 600));
+      let okBtn = document.querySelector('.modal-mask .modal-actions button.primary') || document.querySelector('.modal-mask .modal-actions button:last-child');
+      okBtn?.click();
+      for (let i = 0; i < 60 && !captured; i++) await new Promise(r => setTimeout(r, 250));
+      URL.createObjectURL = origCreate;
+      let zipChecks = null;
+      if (captured) {
+        const ab = await captured.arrayBuffer();
+        for (let i = 0; i < 40 && !(S.JSZip && S.checkPivotPackage); i++) await new Promise(r => setTimeout(r, 250));
+        if (S.JSZip && S.checkPivotPackage) {
+          const zip = await S.JSZip.loadAsync(ab);
+          const ptNames = Object.keys(zip.files).filter(n => /^xl\/pivotTables\/pivotTable\d+\.xml$/.test(n)).sort();
+          const pt = ptNames.length ? await zip.file(ptNames[0]).async('string') : '';
+          const errors = await S.checkPivotPackage(zip);
+          zipChecks = { pageField: (pt.match(/<pageField [^>]*\/>/) || [''])[0], rowFields: (pt.match(/<rowFields[^>]*>[\s\S]*?<\/rowFields>/) || [''])[0], checkErrors: errors };
+        }
+      }
+      const doc1 = S.docs().find(d => d.name === '导入页字段.xlsx');
+      if (doc1) {
+        const p = S.closeDoc(doc1.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      // F6-page-multi：多选编码可刷新、下拉显示 (多项)
+      const loaded2 = await loadF('/test-assets/pivot/f6/F6-page-multi.xlsx', '导入多选页字段.xlsx');
+      const wb2 = S.api.getActiveWorkbook();
+      const ps2 = wb2.getSheetByName('透视表');
+      if (!ps2) return { loaded1, loaded2, error: 'no 透视表 sheet (F6)' };
+      try { wb2.setActiveSheet(ps2); } catch (e) {}
+      await new Promise(r => setTimeout(r, 400));
+      const g2 = (a1) => String(ps2.getRange(a1).getDisplayValue() ?? '');
+      const f6before = { a2: g2('A2'), b7: g2('B7') };
+      ps2.setActiveRange(ps2.getRange(0, 1, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const f6bar = document.querySelector('.pivot-sel-bar');
+      const f6barName = f6bar?.getAttribute('data-pivot') ?? '';
+      const f6sel = f6bar?.querySelector('.pivot-page-select') ?? null;
+      const f6selValue = f6sel?.selectedOptions?.[0]?.textContent ?? '';
+      const f6selDisabled = f6sel?.selectedOptions?.[0]?.disabled ?? false;
+      // 工具条刷新（单张）→ 可转换（多选编码）→ 值应保持（夹具静态区已是可见项过滤值）
+      const refreshBtn = f6bar ? [...f6bar.querySelectorAll('button')].find(b => b.textContent === '刷新') : null;
+      refreshBtn?.click();
+      let f6Toast = '';
+      for (let i = 0; i < 24; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('已按当前数据刷新')) { f6Toast = tt; break; }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const f6after = { b7: g2('B7') };
+      const doc2 = S.docs().find(d => d.name === '导入多选页字段.xlsx');
+      if (doc2) {
+        const p = S.closeDoc(doc2.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { loaded1, before, barName, selValue, selOptions, q2Toast, afterQ2, undone, zipChecks, loaded2, f6before, f6barName, f6selValue, f6selDisabled, f6Toast, f6after };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"页字段导入表用例需要先生成 F5/F6 夹具（{r}）")
+    elif isinstance(r, dict):
+        check(bool(r.get("loaded1")), f"页字段导入表：F5-page-selected 加载（{r.get('loaded1')}）")
+        b = r.get("before") or {}
+        check(b.get("a1") == "季度" and b.get("a2") == "Q1", f"页字段导入表：夹具页行 A1=季度 A2=Q1（{b.get('a1')}/{b.get('a2')}）")
+        check(r.get("barName") == "PivotTable1", f"页字段导入表：选页值格工具条浮现（{r.get('barName')}）")
+        check(r.get("selValue") == "Q1", f"页字段导入表：下拉当前值 = Q1（{r.get('selValue')}）")
+        opts = r.get("selOptions") or []
+        check("(全部)" in opts and "Q1" in opts, f"页字段导入表：下拉选项来自缓存共享项（{opts}）")
+        tt = str(r.get("q2Toast") or "")
+        check("已更新透视表" in tt, f"页字段导入表：改选 Q2 即过户改档（{tt[:50]!r}）")
+        a = r.get("afterQ2") or {}
+        check(a.get("b1") == "Q2" and float(a.get("b7") or 0) > 0, f"页字段导入表：页行写 Q2、静态区重算（B1={a.get('b1')} B7={a.get('b7')}）")
+        check(str(a.get("a2") or "") == "", f"页字段导入表：旧竖排占位清掉（A2={a.get('a2')}）")
+        u = r.get("undone") or {}
+        try:
+            undoOk = abs(float(u.get("b7")) - float((r.get("before") or {}).get("b7"))) < 1e-6
+        except Exception:
+            undoOk = False
+        check(undoOk, f"页字段导入表：撤销一步回 Q1 的值（{u.get('b7')}）")
+        zc = r.get("zipChecks") or {}
+        pf = str(zc.get("pageField") or "")
+        check('item="1"' in pf, f"页字段导入表：解包 @item=1（Q2 共享项下标）（{pf}）")
+        check(str(zc.get("rowFields") or "").startswith('<rowFields count="1">'), f"页字段导入表：行区仍单字段（{zc.get('rowFields')}）")
+        check(zc.get("checkErrors") == [], f"页字段导入表：摘旧接新整包自检过（{zc.get('checkErrors')}）")
+        check(bool(r.get("loaded2")), f"页字段导入表：F6-page-multi 加载（{r.get('loaded2')}）")
+        f6b = r.get("f6before") or {}
+        check(f6b.get("a2") == "(多项)", f"页字段导入表：多选页行显示 (多项)（{f6b.get('a2')}）")
+        check(r.get("f6barName") == "PivotTable1", f"页字段导入表：多选表工具条浮现（{r.get('f6barName')}）")
+        check(r.get("f6selValue") == "(多项)" and bool(r.get("f6selDisabled")), f"页字段导入表：多选下拉显示 (多项) 不可选（{r.get('f6selValue')}）")
+        ft = str(r.get("f6Toast") or "")
+        check("已按当前数据刷新 1 张" in ft, f"页字段导入表：多选编码可刷新（{ft[:50]!r}）")
+        f6a = r.get("f6after") or {}
+        check(f6a.get("b7") == f6b.get("b7"), f"页字段导入表：刷新后值与夹具静态区一致（{f6b.get('b7')} → {f6a.get('b7')}）")
+    else:
+        check(False, f"页字段导入表用例异常: {r}")
+
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;

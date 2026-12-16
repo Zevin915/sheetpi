@@ -16,7 +16,9 @@ import {
   parseCellRef,
   parseRangeRef,
   pivotError,
+  pivotFilterSelectionActive,
   rangeRefFromSize,
+  cellRef,
   type PivotCellValue,
   type PivotGrid,
   type PivotSpec,
@@ -29,6 +31,7 @@ import {
   pivotHeaderSignature,
   renderPivotFromGrid,
   type PivotHeaderCellSnapshot,
+  type PivotRenderCell,
   type PivotRenderResult,
   type PivotRenderStyle,
   type PivotRenderValue,
@@ -61,8 +64,13 @@ export interface PivotSessionDef {
   /** 原部件的 pivotTableDefinition@dataCaption（带回写，同 §11-5 原则） */
   dataCaption?: string;
   /** 整区指纹（PV2-4，仅导入改档 def）：改档可能只动四区而表头区与原表相同（如 F3 去一个行字段），
-   *  撤销后表头指纹无法识别，保存预检按整区比对判「静态区被撤销」 */
+   *  撤销后表头指纹无法识别，保存预检按整区比对判「静态区被撤销」。
+   *  PV2-5 起会话表带生效中的页字段选中项时也带整区指纹（改选只动数据区、表头可能不变，
+   *  撤销后只有整区比对能识别；attach 与摘旧预检同查）。 */
   area?: PivotHeaderCellSnapshot[];
+  /** 锚点已为页字段行抬升过（PV2-5）：带页字段的会话表锚点从缺省 A1 下移两行（A3）时置真；
+   *  面板改档「加上页字段」只对未抬升过的锚点迁移，避免删了再加反复下移漂移。 */
+  anchorLifted?: boolean;
 }
 
 const defsByUnit = new Map<string, PivotSessionDef[]>();
@@ -293,6 +301,12 @@ export async function attachCreatedPivots(
       onDrop?.(def, "host-header-mismatch");
       continue;
     }
+    // PV2-4/PV2-5：def 带整区指纹时补一道整区比对——导入改档表与带页字段选中项的会话表
+    // 都可能「只动数据区、表头不变」，撤销后只有整区比对能识别（静态区被撤销 → 定义不写入）
+    if (Array.isArray(def.area) && def.area.length && !pivotCellsMatchSnapshot(snapshot, def, def.area)) {
+      onDrop?.(def, "area-mismatch");
+      continue;
+    }
     const hostSheet = findSnapshotSheet(snapshot, spec.host?.sheet ?? "", def.hostSheetId);
     if (!hostSheet?.name) {
       onDrop?.(def, "host-sheet-missing");
@@ -318,6 +332,8 @@ export async function attachCreatedPivots(
       // 写出器原样透传——用户在 Excel 里换的样式、改的「值」标题不被重排冲掉；会话表走缺省。
       await attachPivotPackage(zip, specForAttach, grid, {
         locationRef: locRef,
+        // PV2-5：写出器按界面语言的空白文案匹配「(空白)」选中项的 m 共享项
+        blankLabel: tIn(getLang(), "pivot.blankLabel"),
         ...(def.dataCaption ? { dataCaption: def.dataCaption } : {}),
         ...(def.styleTag ? { styleInfo: def.styleTag } : {}),
       });
@@ -475,17 +491,22 @@ function cellValueTypeFlag(v: PivotRenderValue): number | undefined {
  * 调用方负责开始撤销分组（beginSheetpiUndoGroup）；清旧区域、写新区域、列宽都在同一批命令里。
  * options.colNumFmts（PV2-2，蓝本 R18）：按列回填数据区的数字格式（下标 = 渲染列号）——
  * 纯刷新时结构没变，清旧区前记下的旧格式按列还原，避免把 12,345.00 这类格写成常规。
+ * options.pageCells（PV2-5）：页字段行（render.pageCells，r=-2 相对结果区）——给了才写 ref 上方的
+ *   页字段行与空行（写空白会把旧行文本一并清掉）；导入表纯刷新不传（页字段行原样保留，§2.1 第 11 条）。
+ * options.clearTopRows（PV2-5）：清旧区时向上多清的行数——旧表带页字段行时传 2，把 ref 上方两行
+ *   一并覆盖（蓝本 §7.5「清旧区把页字段行一并覆盖」）。
  */
 export function writePivotRenderToSheet(
   target: any,
   row0: number,
   col0: number,
   render: PivotRenderResult,
-  options: { clearRows?: number; clearCols?: number; colNumFmts?: (string | undefined)[] | null } = {},
+  options: { clearRows?: number; clearCols?: number; clearTopRows?: number; colNumFmts?: (string | undefined)[] | null; pageCells?: PivotRenderCell[] } = {},
 ): void {
+  const clearTop = options.clearTopRows ?? 0;
   if (options.clearRows && options.clearCols) {
-    const clearMatrix = Array.from({ length: options.clearRows }, () => Array<any>(options.clearCols).fill(null));
-    target.getRange(row0, col0, options.clearRows, options.clearCols).setValues(clearMatrix);
+    const clearMatrix = Array.from({ length: options.clearRows + clearTop }, () => Array<any>(options.clearCols).fill(null));
+    target.getRange(row0 - clearTop, col0, options.clearRows + clearTop, options.clearCols).setValues(clearMatrix);
   }
   const matrix: any[][] = Array.from({ length: render.rows }, () => Array<any>(render.cols).fill(null));
   for (const cell of render.cells) {
@@ -504,6 +525,18 @@ export function writePivotRenderToSheet(
     matrix[cell.r][cell.c] = data;
   }
   target.getRange(row0, col0, render.rows, render.cols).setValues(matrix);
+  // 页字段行（PV2-5）：页字段行 + 空行两行横排写进 ref 上方（空白格清掉旧文本）
+  const pageCells = options.pageCells;
+  if (pageCells && pageCells.length) {
+    const minR = Math.min(...pageCells.map((c) => c.r));
+    const maxC = Math.max(...pageCells.map((c) => c.c));
+    const strip: any[][] = Array.from({ length: 0 - minR }, () => Array<any>(maxC + 1).fill(null));
+    for (const pc of pageCells) {
+      if (pc.v === null || pc.v === undefined) continue;
+      strip[pc.r - minR][pc.c] = { v: pc.v, t: 1 };
+    }
+    target.getRange(row0 + minR, col0, strip.length, maxC + 1).setValues(strip);
+  }
   for (let c = 0; c < render.cols; c++) {
     try {
       target.setColumnWidth?.(col0 + c, render.colWidths[c]);
@@ -589,6 +622,16 @@ export function readPivotSourceGrid(workbook: any, source: { sheet: string; ref:
  * 5. 创建 API（PB-4 UI / PB-5 调用）
  * ===================================================================== */
 
+/**
+ * 带页字段的宿主锚点（PV2-5，蓝本 §7.5 / R14）：页字段行横排在 location.ref 之外（上方两行，
+ * 第 2 行空）——带 filters 的表锚点从缺省 A1 下移两行到 A3，与 Excel 新建透视表的起点一致。
+ * 纯函数，改档迁移（applyPivotRespec）与创建共用同一口径。
+ */
+export function shiftHostCellForPageFields(hostCell: string): string {
+  const a = parseCellRef(hostCell);
+  return cellRef(a.col, a.row + 2);
+}
+
 export interface CreatePivotOptions {
   lang?: Lang;
   /** 新工作表基础名；默认按语言取「数据透视表」/「Pivot Table」 */
@@ -663,8 +706,12 @@ export async function createPivotTable(
     rows: Array.isArray(specInput.rows) ? [...specInput.rows] : [],
     cols: Array.isArray(specInput.cols) ? [...specInput.cols] : [],
     values: Array.isArray(specInput.values) ? specInput.values.map((v) => ({ ...v })) : [],
+    ...(specInput.filterSelections ? { filterSelections: cloneJson(specInput.filterSelections) } : {}),
     host: { sheet: sheetName, cell: hostCell },
   };
+  // PV2-5：带页字段的表锚点下移两行（页字段行 + 空行画在 ref 外），与 Excel 新建起点一致
+  const hasPageFields = spec.filters.length > 0;
+  if (hasPageFields) spec.host = { sheet: sheetName, cell: shiftHostCellForPageFields(hostCell) };
   // 先在内存里算完并校验（失败不建表）
   const { computed, render } = renderPivotFromGrid(spec, rawGrid, { lang });
   const anchor = parseCellRef(spec.host.cell);
@@ -673,7 +720,9 @@ export async function createPivotTable(
   try {
     target = wb.insertSheet?.(sheetName);
     if (!target) throw new Error(tIn(lang, "pivot.err.sheetCreateFailed"));
-    writePivotRenderToSheet(target, anchor.row - 1, anchor.col - 1, render);
+    writePivotRenderToSheet(target, anchor.row - 1, anchor.col - 1, render, {
+      ...(hasPageFields && render.pageCells.length ? { pageCells: render.pageCells } : {}),
+    });
     if (options.activate !== false) {
       try {
         wb.setActiveSheet?.(target);
@@ -691,6 +740,9 @@ export async function createPivotTable(
     headerRows: render.headerRows,
     rows: render.rows,
     cols: render.cols,
+    ...(hasPageFields ? { anchorLifted: true } : {}),
+    // PV2-5：创建时带页字段选中项也留整区指纹（撤销识别与 attach 预检同口径）
+    ...(pivotFilterSelectionActive(spec) ? { area: pivotAreaSignature(render) } : {}),
     ...(sheetId ? { hostSheetId: sheetId } : {}),
   };
   if (options.register !== false && unitId) registerPivotDef(unitId, def);
@@ -709,6 +761,8 @@ export function computeRefreshedPivot(
 ): { spec: PivotSpec; computed: PivotComputeResult; render: PivotRenderResult; def: PivotSessionDef } {
   const spec = cloneSpec(def.spec);
   const { computed, render } = renderPivotFromGrid(spec, grid, options);
+  // PV2-5：带生效中的页字段选中项时也留整区指纹（改选只动数据区，撤销后表头指纹抓不到）
+  const keepArea = def.origin === "imported" || pivotFilterSelectionActive(spec);
   const updated: PivotSessionDef = {
     ...cloneJson(def),
     spec,
@@ -716,7 +770,7 @@ export function computeRefreshedPivot(
     headerRows: render.headerRows,
     rows: render.rows,
     cols: render.cols,
-    ...(def.origin === "imported" ? { area: pivotAreaSignature(render) } : {}),
+    ...(keepArea ? { area: pivotAreaSignature(render) } : {}),
   };
   return { spec, computed, render, def: updated };
 }
@@ -929,8 +983,11 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
         nextSpec.host.sheet = hostName;
         next.def.spec.host.sheet = hostName;
         const anchor = parseCellRef(nextSpec.host.cell);
+        // PV2-5：旧表带页字段行时清旧区向上多清两行（页字段行 + 空行一并覆盖）；新 spec 带页字段时写页字段行
         writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, next.render, {
           ...(def.rows && def.cols ? { clearRows: def.rows, clearCols: def.cols } : {}),
+          ...((def.spec.filters?.length ?? 0) > 0 ? { clearTopRows: 2 } : {}),
+          ...(next.render.pageCells.length ? { pageCells: next.render.pageCells } : {}),
         });
         next.def.hostSheetId = String(hostSheet.getSheetId?.() ?? def.hostSheetId ?? "");
         if (unitId) registerPivotDef(unitId, next.def);
@@ -1157,14 +1214,37 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
     } catch (e: any) {
       return { ok: false, name, code: "source-missing", reason: e?.message ?? tfIn(lang, "pivot.refresh.sourceSheetMissing", { sheet: options.nextSpec.source.sheet }) };
     }
+    // PV2-5 锚点迁移（蓝本 §7.5「改档加上页字段的同样迁移」）：原表没有页字段、新 spec 加了页字段，
+    // 且锚点还没抬升过（anchorLifted，防删了再加反复下移漂移）→ 锚点下移两行，页字段行写在原锚点处。
+    // 抬升前先看上方两行是否被别的数据占用——共享表上的导入表尤其可能撞内容，占用就拒绝本次应用。
+    let nextSpec = options.nextSpec;
+    const oldHadPageFields = (def.spec.filters?.length ?? 0) > 0;
+    const newHasPageFields = (nextSpec.filters?.length ?? 0) > 0;
+    const needsLift = newHasPageFields && !oldHadPageFields && !def.anchorLifted;
+    if (needsLift) {
+      const oldAnchor = parseCellRef(def.spec.host.cell);
+      const width = Math.max(1, nextSpec.filters.length * 2);
+      let occupied = false;
+      try {
+        const strip = hostSheet.getRange?.(oldAnchor.row - 1 - 2, oldAnchor.col - 1, 2, width)?.getValues?.() ?? [];
+        occupied = strip.some((row: any[]) => (row ?? []).some((v) => v !== null && v !== undefined && v !== ""));
+      } catch { /* 读不到（测试桩等）就不拦 */ }
+      if (occupied) {
+        return { ok: false, name, code: "error", reason: tIn(lang, "pivot.pv2.pageAreaOccupied") };
+      }
+      nextSpec = { ...nextSpec, host: { ...nextSpec.host, cell: shiftHostCellForPageFields(def.spec.host.cell) } };
+    }
     // 重算重绘：换 spec 重算（computeRefreshedPivot 顺带产出新表头指纹与尺寸）
-    const next = computeRefreshedPivot({ ...def, spec: options.nextSpec }, grid, { lang });
+    const next = computeRefreshedPivot({ ...def, spec: nextSpec, ...(needsLift ? { anchorLifted: true } : {}) }, grid, { lang });
     const hostName = String(hostSheet.getSheetName?.() ?? next.spec.host.sheet);
     next.spec.host.sheet = hostName;
     next.def.spec.host.sheet = hostName;
     const anchor = parseCellRef(next.spec.host.cell);
+    // PV2-5：原表带页字段行时清旧区向上多清两行；新 spec 带页字段时把页字段行写进 ref 上方
     writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, next.render, {
       ...(def.rows && def.cols ? { clearRows: def.rows, clearCols: def.cols } : {}),
+      ...(oldHadPageFields ? { clearTopRows: 2 } : {}),
+      ...(next.render.pageCells.length ? { pageCells: next.render.pageCells } : {}),
     });
     next.def.hostSheetId = String(hostSheet.getSheetId?.() ?? def.hostSheetId ?? "");
     if (unitId) registerPivotDef(unitId, next.def);

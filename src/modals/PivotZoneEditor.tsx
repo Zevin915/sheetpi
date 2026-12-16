@@ -12,7 +12,7 @@ import { AGG_LABEL } from "../summary";
 import { Popover } from "../ui/Popover";
 import { useT, getLang } from "../i18n";
 import { PIVOT_AGGS, validatePivotSpec, type PivotAgg, type PivotGrid, type PivotSpec } from "../pivot/model";
-import { pivotValueFieldCapabilities, type PivotComputeResult, type PivotValueCapability } from "../pivot/compute";
+import { pivotAxisLabels, pivotValueFieldCapabilities, type PivotComputeResult, type PivotValueCapability } from "../pivot/compute";
 import { PIVOT_RENDER_COLORS, renderPivotFromGrid, type PivotRenderCell, type PivotRenderResult } from "../pivot/render";
 import { nextPivotValueId, type PivotCfg } from "../features/pivotWizard";
 
@@ -158,6 +158,8 @@ export interface PivotZoneEditorProps {
   onChange: Dispatch<SetStateAction<PivotCfg>>;
   /** 源网格（字段云徽标与预览用；抽进 state 的 preview 已按它算好） */
   state: PivotDraftState;
+  /** 源网格（PV2-5：页字段下拉选项按它取去重标签；创建弹窗与面板都有） */
+  grid?: PivotGrid | null;
   /** 是否渲染预览块（字段面板与创建弹窗都渲染；留开关给后续窄面板用） */
   showPreview?: boolean;
   /** 点字段云芯片时上抛菜单锚点（菜单浮层由调用方持有状态并渲染 PivotFieldMenu） */
@@ -165,24 +167,55 @@ export interface PivotZoneEditorProps {
 }
 
 /** 四区 + 字段云 + 警示条 + 预览（不含弹窗外壳、按钮与字段菜单；菜单归 PivotFieldMenu） */
-export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, showPreview = true, onFieldMenu }: PivotZoneEditorProps) {
+export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid, showPreview = true, onFieldMenu }: PivotZoneEditorProps) {
   const { t, tf } = useT();
   const ops = useMemo(() => pivotCfgOps(onChange), [onChange]);
   const fieldName = (i: number) => fields[i] || tf("sumModal.colN", { n: i + 1 });
   const fieldTypeOf = (i: number) => fieldTypes[i] ?? false;
+  // 页字段下拉选项（PV2-5）：与 compute 同一套标签归一与排序；grid 没有就只给「全部」
+  const pageOptions = useMemo(() => {
+    const map = new Map<number, string[]>();
+    if (grid) for (const i of cfg.filters) map.set(i, pivotAxisLabels(grid, i, { lang: getLang() }));
+    return map;
+  }, [grid, cfg.filters]);
 
   const renderZoneChips = (zone: "filters" | "rows" | "cols") => (
     <div className="assign-tags">
       {cfg[zone].length === 0 && <span className="assign-empty">{t("pivot.info.none")}</span>}
-      {cfg[zone].map((i, idx) => (
-        <span key={i} className="assign-tag">
-          {fieldName(i)}
-          <button className="tag-move" title={t("sumModal.moveUp")} onClick={() => ops.zoneMove(zone, idx, -1)}>↑</button>
-          <button className="tag-move" title={t("sumModal.moveDown")} onClick={() => ops.zoneMove(zone, idx, 1)}>↓</button>
-          <button className="tag-x" title={t("sumModal.remove")}
-            onClick={() => onChange((p) => ({ ...p, [zone]: p[zone].filter((x) => x !== i) }))}>×</button>
-        </span>
-      ))}
+      {cfg[zone].map((i, idx) => {
+        const isFilter = zone === "filters";
+        const sel = cfg.filterSelections?.[String(i)];
+        const selValue = sel === undefined || sel === null ? "" : Array.isArray(sel) ? "__multi__" : sel;
+        const options = pageOptions.get(i) ?? [];
+        return (
+          <span key={i} className="assign-tag">
+            {fieldName(i)}
+            {isFilter && (
+              <select
+                className="pivot-filter-select"
+                data-field-index={i}
+                title={t("pivot.pv2.pageField")}
+                value={selValue}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  onChange((p) => ({
+                    ...p,
+                    filterSelections: { ...p.filterSelections, [String(i)]: v === "" ? null : v },
+                  }));
+                }}
+              >
+                <option value="">{t("pivot.pageAll")}</option>
+                {options.map((o) => <option key={o} value={o}>{o}</option>)}
+                {selValue === "__multi__" && <option value="__multi__" disabled>{t("pivot.pageMulti")}</option>}
+              </select>
+            )}
+            <button className="tag-move" title={t("sumModal.moveUp")} onClick={() => ops.zoneMove(zone, idx, -1)}>↑</button>
+            <button className="tag-move" title={t("sumModal.moveDown")} onClick={() => ops.zoneMove(zone, idx, 1)}>↓</button>
+            <button className="tag-x" title={t("sumModal.remove")}
+              onClick={() => onChange((p) => ({ ...p, [zone]: p[zone].filter((x) => x !== i) }))}>×</button>
+          </span>
+        );
+      })}
     </div>
   );
 
@@ -193,7 +226,6 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, show
         <div className="pivot-zone pv-span2">
           <span className="pivot-zone-label">{t("pivot.info.filters")}</span>
           {renderZoneChips("filters")}
-          <span className="pivot-zone-note">{t("pivot.modal.filterHint")}</span>
         </div>
         <div className="pivot-zone pv-span2">
           <span className="pivot-zone-label">{t("pivot.info.columns")}</span>

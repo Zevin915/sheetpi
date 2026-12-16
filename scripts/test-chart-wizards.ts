@@ -663,6 +663,35 @@ function testPivotApplyCfgToSpec() {
   // 往返：cfg → spec → cfg 的四区一致
   const back1 = cfgFromSpec(spec1, fields);
   assert(back1.rows.join("|") === cfg1.rows.join("|") && back1.cols.join("|") === cfg1.cols.join("|"), "cfg↔spec 往返：四区一致");
+
+  // ---- PV2-5：页字段选中项的 cfg↔spec 往返 ----
+  const basePage: any = {
+    ...base,
+    filters: ["季度"],
+    filterSelections: { 季度: "Q1" },
+  };
+  const cfgP = cfgFromSpec(basePage, fields);
+  assert(cfgP.filters.join("|") === "2", `cfgFromSpec：页字段反解（filters=${cfgP.filters}）`);
+  assert(cfgP.filterSelections?.["2"] === "Q1", `cfgFromSpec：选中项换键到下标字符串（${JSON.stringify(cfgP.filterSelections)}）`);
+  const specP = applyCfgToSpec(basePage, cfgP, fields);
+  assert(specP.filterSelections?.["季度"] === "Q1", "applyCfgToSpec：选中项换键回字段名");
+  const cfgP2 = cfgFromSpec(specP, fields);
+  assert(cfgP2.filterSelections?.["2"] === "Q1", "cfg↔spec 往返：选中项不丢");
+  // 字段换区后旧选中作废（不在 filters 区的条目丢弃）
+  const cfgMoved = { ...cfgP, filters: [], filterSelections: { "2": "Q1" } };
+  const specMoved = applyCfgToSpec(basePage, cfgMoved, fields);
+  assert(specMoved.filterSelections === undefined, `applyCfgToSpec：字段移出筛选区后旧选中作废（${JSON.stringify(specMoved.filterSelections)}）`);
+  // 多选数组往返
+  const specMulti = applyCfgToSpec(basePage, { ...cfgP, filterSelections: { "2": ["Q1", "Q2"] } }, fields);
+  assert(JSON.stringify(specMulti.filterSelections?.["季度"]) === JSON.stringify(["Q1", "Q2"]), "applyCfgToSpec：多选数组原样映射");
+  const cfgMulti = cfgFromSpec(specMulti, fields);
+  assert(JSON.stringify(cfgMulti.filterSelections?.["2"]) === JSON.stringify(["Q1", "Q2"]), "cfgFromSpec：多选数组反解");
+  // 无选中的 base：applyCfgToSpec 不带键（与旧 spec 同形）
+  const specNoSel = applyCfgToSpec(base, { ...cfg0, filters: [2] }, fields);
+  assert(specNoSel.filterSelections === undefined, "applyCfgToSpec：无选中的 spec 不带 filterSelections 键");
+  // buildPivotSpec（创建弹窗）也带选中项
+  const specCreate = buildPivotSpec({ ...cfg0, filters: [2], filterSelections: { "2": "Q1" } }, fields, { sheet: "订单明细", ref: "A1:D5" }, "PivotTableCreate");
+  assert(specCreate.filterSelections?.["季度"] === "Q1" && specCreate.filters[0] === "季度", "buildPivotSpec：创建弹窗的选中项进 spec");
 }
 
 async function main() {

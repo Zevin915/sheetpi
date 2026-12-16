@@ -12,8 +12,8 @@
 // 纯函数、无副作用，Node 测试与浏览器共用。
 
 import { tIn, type Lang } from "../i18n";
-import { defaultValueCaption, type PivotSpec, type PivotValueSpec } from "./model";
-import { isA1Ref, type ParsedPivot, type PivotRecalcIssueKind } from "./parse";
+import { defaultValueCaption, pivotSharedItemText, type PivotFilterSelection, type PivotSpec, type PivotValueSpec } from "./model";
+import { isA1Ref, type ParsedPivot, type ParsedPivotField, type PivotRecalcIssueKind } from "./parse";
 
 /** 判定不通过的原因类别：PB-2 的五类（判定表第 1 条透传）+ v2 判定表 2-12 条的新类别 */
 export type ImportedSpecIssueKind =
@@ -59,11 +59,66 @@ export type ImportedSpecConversion =
   | { ok: false; spec: null; issues: ImportedSpecIssue[] };
 
 /**
+ * 页字段选中项解析（PV2-5，探针 scripts/probe-pv25-pagefield.ts 钉死的两层间接语义）：
+ *  - 单选：pageField@item = pivotField <items> 列表里的位置 → <item@x> → sharedItems 下标 → 标签；
+ *    项表恒等序时位置与 x 相等（探针 A4），乱序时经间接层解析（探针 D1）；
+ *  - 多选（pivotField@multipleItemSelectionAllowed="1"、pageField 无 item）：选中 = 共享项全集 −
+ *    h="1" 隐藏项（探针 C2），全可见 = （全部）→ null；
+ *  - 无 item 且未开多选 = （全部）→ null；解析不了（越界 / 缺共享项 / 单选字段带隐藏项）返回 error。
+ */
+export function resolvePageFieldSelection(
+  parsed: ParsedPivot,
+  f: ParsedPivotField,
+  pageIndex: number,
+  blankLabel: string,
+): { sel: PivotFilterSelection } | { error: string } {
+  const item = parsed.pageFieldItems?.[pageIndex] ?? null;
+  const shared = parsed.cacheSharedItems?.[f.index];
+  const itemsX = f.itemsX;
+  const xAtPos = (pos: number): number | undefined => (itemsX && itemsX.length > 0 ? itemsX[pos] : pos);
+  const labelAt = (x: number): string | undefined => {
+    const it = shared?.[x];
+    if (!it) return undefined;
+    if (it.kind === "m") return blankLabel;
+    return pivotSharedItemText(it, blankLabel);
+  };
+  if (item !== null) {
+    // 单选字段带 h="1" 隐藏项是非典型编码（Excel 单选只用 @item，不叠隐藏项）——保守只读
+    if ((f.hiddenItemCount ?? 0) > 0) return { error: `单选页字段带 ${f.hiddenItemCount} 个隐藏项` };
+    const x = xAtPos(item);
+    if (x === undefined) return { error: `item=${item} 超出 <items>（共 ${itemsX?.length ?? 0} 项）` };
+    const label = labelAt(x);
+    if (label === undefined) return { error: `共享项下标 ${x} 不存在` };
+    return { sel: label };
+  }
+  if (f.multipleItemSelection) {
+    if (!shared || shared.length === 0) return { error: "多选编码但 sharedItems 无值清单" };
+    const hidden = new Set<number>();
+    (itemsX ?? []).forEach((x, pos) => {
+      if (f.itemsHidden?.[pos]) hidden.add(x);
+    });
+    const labels: string[] = [];
+    shared.forEach((_it, x) => {
+      if (hidden.has(x)) return;
+      const l = labelAt(x);
+      if (l !== undefined) labels.push(l);
+    });
+    if (labels.length === shared.length) return { sel: null };
+    return { sel: labels };
+  }
+  // 无选中：单选字段带 h="1" 隐藏项是非典型编码（Excel 单选用 @item，不用隐藏项）——保守只读
+  if ((f.hiddenItemCount ?? 0) > 0) return { error: `单选页字段带 ${f.hiddenItemCount} 个隐藏项` };
+  return { sel: null };
+}
+
+/**
  * 转换判定（蓝本 §2.1 判定表 12 条）：全部通过 → 给出等价的 PivotSpec；
  * 任一不满足 → 只读，issues 里是逐条原因（可能多条同时成立，按判定顺序排列）。
  */
 export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecContext = {}): ImportedSpecConversion {
   const issues: ImportedSpecIssue[] = [];
+  const lang = ctx.lang ?? "zh-CN";
+  const blankLabel = tIn(lang, "pivot.blankLabel");
 
   // 1. PB-2 五类既有判定：无分组 / 无计算字段 / 无 showDataAs≠normal / 聚合白名单 / 工作表源
   if (!parsed.recalc.supported) {
@@ -96,8 +151,9 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
   if ((parsed.rowAxisIndexes ?? []).includes(-2) || (dataPos >= 0 && dataPos !== colRaw.length - 1)) {
     issues.push({ rule: 5, kind: "value-field-position" });
   }
-  // 6. 轴字段（行/列/页）无隐藏项、无自定义项序
-  for (const f of [...parsed.rowFields, ...parsed.colFields, ...parsed.filterFields]) {
+  // 6. 行/列字段无隐藏项、无自定义项序。PV2-5 起页字段不再走这一条：页字段 <items> 的
+  //    隐藏项与项序是选中项编码的一部分（@item / 多选隐藏项），由第 11 条的解析统一处理。
+  for (const f of [...parsed.rowFields, ...parsed.colFields]) {
     if ((f.hiddenItemCount ?? 0) > 0 || f.itemsReordered) {
       issues.push({ rule: 6, kind: "hidden-or-reordered-items", field: f.name });
     }
@@ -126,12 +182,16 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
       issues.push({ rule: 10, kind: "inner-row-field-split", field: f.name });
     }
   }
-  // 11. 页字段：P1/P2 要求没有选中项（无 item 且未开 multipleItemSelectionAllowed），
-  //     且 ref 里不含页字段行（firstHeaderRow ≤ 1；页字段行在 ref 上方的 Excel 写法不算）
+  // 11. 页字段（PV2-5 放开）：选中项按探针钉死的两层间接语义解析——单选 @item、多选隐藏项
+  //     都转成 filterSelections；解析不了的（越界 / 缺共享项清单）仍然只读。
+  //     ref 里含页字段行（firstHeaderRow > 1）依旧只读：那是另一种版式（v1 渲染不画 ref 内的页行）。
+  const filterSelections: Record<string, PivotFilterSelection> = {};
   parsed.filterFields.forEach((f, i) => {
-    const item = parsed.pageFieldItems?.[i] ?? null;
-    if (item !== null || f.multipleItemSelection) {
-      issues.push({ rule: 11, kind: "page-field-filtered", field: f.name });
+    const res = resolvePageFieldSelection(parsed, f, i, blankLabel);
+    if ("error" in res) {
+      issues.push({ rule: 11, kind: "page-field-filtered", field: f.name, detail: res.error });
+    } else if (res.sel !== null) {
+      filterSelections[f.name] = res.sel;
     }
   });
   if ((parsed.locationOffsets?.firstHeaderRow ?? 1) > 1) {
@@ -159,7 +219,6 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
 
   // ---- 全部通过：组装等价 spec ----
   // 值字段标题原样保留（Excel 改过名的不能被界面语言冲掉）；dataField 无 name 时才补缺省标题。
-  const lang = ctx.lang ?? "zh-CN";
   const values: PivotValueSpec[] = parsed.values.map((v) => {
     const agg = v.agg ?? "sum";
     const caption = v.caption.trim() ? v.caption : defaultValueCaption(v.field, agg, lang);
@@ -176,6 +235,8 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
     rows: [...parsed.rows],
     cols: [...parsed.cols],
     values,
+    // 页字段选中项（PV2-5）：第 11 条解析出的 filterSelections；没有非空选中时不带该键（与旧 spec 同形）
+    ...(Object.keys(filterSelections).length ? { filterSelections } : {}),
     layout: "compact",
     rowSubtotals,
     rowGrandTotals: parsed.rowGrandTotals,
