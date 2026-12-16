@@ -138,9 +138,12 @@ export function pivotCfgOps(setCfg: Dispatch<SetStateAction<PivotCfg>>) {
         return { ...p, values: [...p.values, { id: nextPivotValueId(), field, agg }] };
       });
     },
-    /** 菜单「清除」：把字段从所有区拿掉（含它的全部值条目） */
+    /** 菜单「清除」：把字段从所有区拿掉（含它的全部值条目）。
+     *  Y4（验收 2026-12-17）：必须带 ...p 保留 filterSelections / calcFields / grouping 三个 PV2-5/7/8 后加的可选键——
+     *  字面量重建会把它们整体丢掉，对一个不在任何区的字段「清除」就连带清空页字段选中、计算字段与分组。 */
     clearField(i: number) {
       setCfg((p) => ({
+        ...p,
         filters: p.filters.filter((x) => x !== i),
         rows: p.rows.filter((x) => x !== i),
         cols: p.cols.filter((x) => x !== i),
