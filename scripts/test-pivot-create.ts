@@ -4492,6 +4492,126 @@ async function testPv2Y3RespecAreaFingerprint(): Promise<void> {
 }
 
 
+// ---------- Y8（验收 2026-12-17 补修）：XML 字段空间三段式的回归用例 ----------
+// 验收变异 M2（cacheDefinition 的 appendedIdx 去掉 + calcFields.length）与 M3（pivotTable 的
+// axisIdx 改回 sharedItems.length + ord）在产品四套与自检器下全绿——此处按验收探针 B 的
+// 12 格矩阵（计算字段 0/1/2 × 分组 无/行数值/列日期/行+列）+ 全叠加变体钉住：
+// fieldGroup@par/@base、rowFields/colFields 的 x、dataField@fld、cacheFields/pivotFields count、
+// pageField@fld/@item、整包校验。
+
+async function testPv27Pv28FieldSpace(): Promise<void> {
+  console.log("== Y8: 字段空间三段式（计算字段 × 分组的 12 格矩阵 + 全叠加） ==");
+  const fsGrid: PivotGrid = [
+    ["季度", "区域", "销售额", "数量", "日期"],
+    ["Q1", "东区", 30, 1, "2026-01-05"],
+    ["Q1", "东区", 79, 2, "2026-01-20"],
+    ["Q2", "东区", 120, 3, "2026-02-11"],
+    ["Q2", "西区", 45, 1, "2026-02-25"],
+    ["Q3", "西区", 200, 4, "2026-03-02"],
+    ["Q3", "南区", 15, 5, "2026-03-18"],
+    ["Q4", "南区", 160, 2, "2026-04-07"],
+    ["Q4", "北区", 98, 3, "2026-04-22"],
+    ["Q1", "北区", 260, 6, "2026-05-09"],
+  ];
+  const SRC = 5; // 源字段数；计算字段追加在 5+序，分组追加字段在 5+计算字段数+序
+  const srcIdxOf = (name: string): number => ["季度", "区域", "销售额", "数量", "日期"].indexOf(name);
+  const fsBase = (over: Partial<PivotSpec>): PivotSpec => ({
+    name: "P",
+    source: { sheet: "明细", ref: "A1:E10" },
+    host: { sheet: "透视", cell: "A1" },
+    filters: [],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    layout: "compact",
+    rowSubtotals: true,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+    ...over,
+  });
+  const CALC_ALL = [
+    { name: "提成", formula: "销售额*0.1" },
+    { name: "提成2", formula: "提成+数量" },
+  ];
+
+  let cells = 0;
+  for (let c = 0; c <= 2; c++) {
+    for (const g of ["none", "rowNum", "colDate", "both"] as const) {
+      const calc = CALC_ALL.slice(0, c);
+      const grouping: NonNullable<PivotSpec["grouping"]> = [
+        ...(g === "rowNum" || g === "both" ? [{ field: "销售额", kind: "numeric" as const, start: 0, end: 200, interval: 100 }] : []),
+        ...(g === "colDate" || g === "both" ? [{ field: "日期", kind: "date" as const, by: "months" as const }] : []),
+      ];
+      const spec = fsBase({
+        filters: ["季度"],
+        filterSelections: { 季度: "Q1" },
+        rows: g === "rowNum" || g === "both" ? ["区域", "销售额"] : ["区域"],
+        cols: g === "colDate" || g === "both" ? ["日期"] : [],
+        values: [
+          ...(c > 0 ? [{ field: "提成", agg: "sum" as const, caption: "求和项:提成" }] : []),
+          { field: "销售额", agg: "sum" as const, caption: "求和项:销售额" },
+          ...(c > 1 ? [{ field: "提成2", agg: "avg" as const, caption: "平均值项:提成2" }] : []),
+        ],
+        ...(c ? { calcFields: calc } : {}),
+        ...(grouping.length ? { grouping } : {}),
+      });
+      const label = `Y8 c${c}-${g}`;
+      const zip = makeMinimalXlsx(["明细", "透视"]);
+      const res = await attachPivotPackage(zip, spec, fsGrid);
+      const cd = res.parts.cacheDefinitionXml;
+      const pt = res.parts.pivotTableXml;
+      const total = SRC + c + grouping.length;
+      assert(cd.includes(`<cacheFields count="${total}">`), `${label}：cacheFields count=${total}（源+计算+分组追加）`);
+      assert(pt.includes(`<pivotFields count="${total}">`), `${label}：pivotFields count=${total}`);
+      assert(pt.includes(`<pageField fld="0" item="0"/>`), `${label}：pageField fld=0 item=0（Q1）`);
+      grouping.forEach((gf, ord) => {
+        const appended = SRC + c + ord;
+        const fieldIdx = srcIdxOf(gf.field);
+        assert(cd.includes(`<fieldGroup par="${appended}" base="${fieldIdx}">`), `${label}：fieldGroup par=${appended}（源${SRC}+计算${c}+序${ord}）base=${fieldIdx}`);
+        assert(cd.includes(`<cacheField name="${gf.field}2" `), `${label}：追加字段 ${gf.field}2 在位（下标 ${appended}）`);
+        const isRow = spec.rows.includes(gf.field);
+        const axisXml = (pt.match(isRow ? /<rowFields[^>]*>[\s\S]*?<\/rowFields>/ : /<colFields[^>]*>[\s\S]*?<\/colFields>/) ?? [""])[0];
+        assert(axisXml.includes(`<field x="${appended}"/>`), `${label}：${isRow ? "rowFields" : "colFields"} x 指追加轴字段 ${appended}（${axisXml.slice(0, 60)}…）`);
+        const axisFieldXml = pt.includes(`<pivotField axis="${isRow ? "axisRow" : "axisCol"}" showAll="0"><items count=`);
+        assert(axisFieldXml, `${label}：追加 pivotField 在 ${isRow ? "axisRow" : "axisCol"} 上带 items`);
+      });
+      for (const v of spec.values) {
+        const fld = v.field === "提成" ? SRC : v.field === "提成2" ? SRC + 1 : srcIdxOf(v.field);
+        assert(pt.includes(`<dataField name="${v.caption}" fld="${fld}"`), `${label}：${v.caption} fld=${fld}`);
+      }
+      const errors = await checkPivotPackage(zip);
+      assert(errors.length === 0, `${label}：整包校验零错误${errors.length ? `（${errors.join("；")}）` : ""}`);
+      cells++;
+    }
+  }
+  assert(cells === 12, `Y8：12 格矩阵全跑（实际 ${cells}）`);
+
+  // 全叠加：筛选 + 计算字段 + 日期分组（列轴）+ 多值字段（colFields 的 -2 占位）
+  const allIn = fsBase({
+    filters: ["季度"],
+    filterSelections: { 季度: "Q1" },
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+    grouping: [{ field: "日期", kind: "date", by: "months" }],
+    rows: ["区域"],
+    cols: ["日期"],
+    values: [
+      { field: "提成", agg: "sum", caption: "求和项:提成" },
+      { field: "销售额", agg: "count", caption: "计数项:销售额" },
+    ],
+  });
+  const allZip = makeMinimalXlsx(["明细", "透视"]);
+  const allRes = await attachPivotPackage(allZip, allIn, fsGrid);
+  const allCd = allRes.parts.cacheDefinitionXml;
+  const allPt = allRes.parts.pivotTableXml;
+  assert(allCd.includes(`<cacheFields count="7">`) && allPt.includes(`<pivotFields count="7">`), "Y8 all-in：源5+计算1+分组1 ⇒ count=7");
+  assert(allCd.includes(`<fieldGroup par="6" base="4">`), "Y8 all-in：fieldGroup par=6（5+1+0）base=4（日期）");
+  const allCol = (allPt.match(/<colFields[^>]*>[\s\S]*?<\/colFields>/) ?? [""])[0];
+  assert(allCol.includes(`<field x="6"/>`) && allCol.includes(`<field x="-2"/>`), `Y8 all-in：colFields 指追加字段 6 + 值占位 -2（${allCol}）`);
+  assert(allPt.includes(`<dataField name="求和项:提成" fld="5"`) && allPt.includes(`<dataField name="计数项:销售额" fld="2"`), "Y8 all-in：dataField fld=5（计算）/2（源）");
+  assert((await checkPivotPackage(allZip)).length === 0, "Y8 all-in：整包校验零错误");
+}
+
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -4527,6 +4647,7 @@ async function main(): Promise<void> {
   await testPivotGrouping();
   await testPv2Y2DateLabelBridge();
   await testPv2Y3RespecAreaFingerprint();
+  await testPv27Pv28FieldSpace();
 
   console.log("== PV2-5: 页字段筛选生效 ==");
   testPv25ComputeFilter();
