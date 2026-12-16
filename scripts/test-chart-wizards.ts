@@ -663,6 +663,52 @@ function testPivotApplyCfgToSpec() {
   // 往返：cfg → spec → cfg 的四区一致
   const back1 = cfgFromSpec(spec1, fields);
   assert(back1.rows.join("|") === cfg1.rows.join("|") && back1.cols.join("|") === cfg1.cols.join("|"), "cfg↔spec 往返：四区一致");
+
+  // ===== PV2-7：计算字段（cfg.calcFields ↔ spec.calcFields；值条目下标在组合字段表上） =====
+  // 草稿：加一个计算字段「提成」并把值条目指向它（下标 = 源字段数 4 + 0 = 4）
+  const cfgCalc = {
+    filters: [] as number[], rows: [0], cols: [] as number[],
+    values: [{ id: "c1", field: 4, agg: "sum" as const }],
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+  };
+  const specCalc = applyCfgToSpec(base, cfgCalc, fields);
+  assert(
+    (specCalc.calcFields ?? []).length === 1 && specCalc.calcFields?.[0]?.name === "提成" && specCalc.calcFields?.[0]?.formula === "销售额*0.1",
+    `PV2-7：cfg.calcFields 带进 spec（${JSON.stringify(specCalc.calcFields)}）`,
+  );
+  assert(specCalc.values[0]?.field === "提成" && specCalc.values[0]?.agg === "sum", "PV2-7：值条目下标 4 反解成计算字段名（组合字段表）");
+  assert(specCalc.rows.join("|") === "区域" && specCalc.rowGrandTotals === false, "PV2-7：其余沿用 base 不受影响");
+
+  // 反解：带计算字段的 spec → cfg（计算字段落在源字段数 + 序号）
+  const backCalc = cfgFromSpec(specCalc, fields, specCalc.calcFields ?? []);
+  assert((backCalc.calcFields ?? []).length === 1 && backCalc.calcFields?.[0]?.name === "提成", "PV2-7：cfgFromSpec 回填 calcFields");
+  assert(backCalc.values.length === 1 && backCalc.values[0].field === 4, "PV2-7：值条目反解回下标 4（源字段数 + 序号）");
+
+  // 草稿删除全部计算字段（空数组也要覆盖 base，不能让 ...base 把旧值带回来）
+  const cfgNoCalc = { ...cfgCalc, values: [{ id: "c2", field: 3, agg: "sum" as const }], calcFields: [] };
+  const specNoCalc = applyCfgToSpec(specCalc, cfgNoCalc, fields);
+  assert(!specNoCalc.calcFields, `PV2-7：calcFields 删光后 spec 不带（实际 ${JSON.stringify(specNoCalc.calcFields ?? null)}）`);
+  assert(specNoCalc.values[0]?.field === "销售额", "PV2-7：删光计算字段后值条目回到源字段");
+
+  // cfg 不带 calcFields（undefined，创建弹窗路径）：沿用 base 的 calcFields
+  const cfgLegacy = { filters: [] as number[], rows: [0], cols: [] as number[], values: [{ id: "c3", field: 4, agg: "sum" as const }] };
+  const specLegacy = applyCfgToSpec(specCalc, cfgLegacy, fields);
+  assert((specLegacy.calcFields ?? []).length === 1 && specLegacy.calcFields?.[0]?.name === "提成", "PV2-7：cfg 无 calcFields 时沿用 base（创建弹窗路径不丢）");
+
+  // buildPivotSpec：带 calcFields 的 cfg → spec（创建弹窗当前不带；带上时同口径）
+  const built = buildPivotSpec(cfgCalc, fields, { sheet: "订单明细", ref: "A1:D5" }, "PivotTableB", "zh-CN");
+  assert((built.calcFields ?? []).length === 1 && built.values[0]?.field === "提成", "PV2-7：buildPivotSpec 同样处理 calcFields");
+  const builtPlain = buildPivotSpec({ filters: [], rows: [0], cols: [], values: [{ id: "c4", field: 3, agg: "sum" }] }, fields, { sheet: "订单明细", ref: "A1:D5" }, "PivotTableB", "zh-CN");
+  assert(!builtPlain.calcFields, "PV2-7：buildPivotSpec 无 calcFields 的 cfg 不带（创建路径零变化）");
+
+  // 往返：cfg → spec → cfg 计算字段不丢
+  const backCalc2 = cfgFromSpec(specCalc, fields, specCalc.calcFields ?? []);
+  const specCalc2 = applyCfgToSpec(base, backCalc2, fields);
+  assert(
+    JSON.stringify(specCalc2.calcFields) === JSON.stringify(specCalc.calcFields) &&
+      specCalc2.values.map((v) => `${v.field}:${v.agg}`).join("|") === specCalc.values.map((v) => `${v.field}:${v.agg}`).join("|"),
+    "PV2-7：cfg↔spec 往返计算字段与值引用不丢",
+  );
 }
 
 async function main() {

@@ -12,7 +12,8 @@
 // 纯函数、无副作用，Node 测试与浏览器共用。
 
 import { tIn, type Lang } from "../i18n";
-import { defaultValueCaption, type PivotSpec, type PivotValueSpec } from "./model";
+import { checkCalcFields, isCalcFormulaSupported, type PivotCalcFieldDef } from "./calcField";
+import { defaultValueCaption, type PivotCalcFieldSpec, type PivotSpec, type PivotValueSpec } from "./model";
 import { isA1Ref, type ParsedPivot, type PivotRecalcIssueKind } from "./parse";
 
 /** 判定不通过的原因类别：PB-2 的五类（判定表第 1 条透传）+ v2 判定表 2-12 条的新类别 */
@@ -66,6 +67,7 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
   const issues: ImportedSpecIssue[] = [];
 
   // 1. PB-2 五类既有判定：无分组 / 无计算字段 / 无 showDataAs≠normal / 聚合白名单 / 工作表源
+  //    （PV2-7：白名单内计算字段的 issue 已由 parse.ts 收窄，白名单外的仍在这里透传）
   if (!parsed.recalc.supported) {
     for (const r of parsed.recalc.reasons) {
       issues.push({
@@ -75,6 +77,25 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
         ...(r.detail !== undefined ? { detail: r.detail } : {}),
         ...(r.groupKind !== undefined ? { groupKind: r.groupKind } : {}),
       });
+    }
+  }
+  // 1b. PV2-7（蓝本 §7.7「importedSpec.ts 放宽 calculatedField」）：公式在受限求值器白名单内的
+  //     计算字段不再判只读（带进 spec 逐行求值）。结构性拒绝仍给原因：
+  //     ① 计算字段放在行/列/页轴上（只能做值字段）；② 公式引用不可解 / 循环引用。
+  const parsedCalcDefs: PivotCalcFieldDef[] = (parsed.calcFields ?? []).map((c) => ({ name: c.name, formula: c.formula }));
+  const calcIdxSet = new Set((parsed.calcFields ?? []).map((c) => c.index));
+  for (const f of [...parsed.rowFields, ...parsed.colFields, ...parsed.filterFields]) {
+    if (f.calculated || calcIdxSet.has(f.index)) {
+      issues.push({ rule: 1, kind: "calculatedField", field: f.name, detail: "只能作为值字段使用" });
+    }
+  }
+  // 公式引用不可解 / 循环引用：只对白名单内（parse 未报 issue）的公式补查——白名单外的
+  // parse.ts 已经给过 calculatedField 原因，这里再报会重复
+  if (parsedCalcDefs.length > 0 && parsedCalcDefs.every((d) => isCalcFormulaSupported(d.formula))) {
+    const dbFieldNames = parsed.sourceFields.filter((_, i) => !calcIdxSet.has(i));
+    const calcErr = checkCalcFields(parsedCalcDefs, dbFieldNames, ctx.lang ?? "zh-CN");
+    if (calcErr) {
+      issues.push({ rule: 1, kind: "calculatedField", field: parsedCalcDefs.map((c) => c.name).join("、"), detail: calcErr });
     }
   }
   // 2. 紧凑布局（compact && compactData；F3 式「只写 outline」的根缺省仍是紧凑，不受影响）
@@ -149,9 +170,11 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
     issues.push({ rule: 12, kind: "source-sheet-missing", field: parsed.source.sheet });
   }
   if (ctx.sourceHeader && parsed.sourceFields.length > 0) {
-    // 表头与缓存字段名逐位对账（A 的 fingerprintMatches 同款口径：前 N 位相等）
+    // 表头与缓存字段名逐位对账（A 的 fingerprintMatches 同款口径：前 N 位相等）。
+    // PV2-7：对账只对「源字段」（数据库字段）——计算字段不是源列，追加在 cacheFields 尾部
+    const dbFields = parsed.sourceFields.filter((_, i) => !calcIdxSet.has(i));
     const header = ctx.sourceHeader;
-    const match = parsed.sourceFields.every((name, k) => header[k] !== undefined && String(header[k]) === name);
+    const match = dbFields.every((name, k) => header[k] !== undefined && String(header[k]) === name);
     if (!match) issues.push({ rule: 12, kind: "source-header-mismatch" });
   }
 
@@ -168,6 +191,10 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
   // rowSubtotals：外层行字段的共同开关（第 8 条保证一致）；单行字段时取该字段自己的开关
   // （单字段的小计开关不影响 v1 渲染——compute 只在 level < R-1 出小计行——但改档写出时保真）。
   const rowSubtotals = outerRowFields.length > 0 ? outerRowFields[0].subtotals : (parsed.rowFields[0]?.subtotals ?? false);
+  // PV2-7：白名单内的计算字段带进 spec（值字段引用它们的字段名；compute 逐行求值成虚拟列）
+  const calcFields: PivotCalcFieldSpec[] | undefined = parsedCalcDefs.length
+    ? parsedCalcDefs.map((c) => ({ name: c.name, formula: c.formula }))
+    : undefined;
   const spec: PivotSpec = {
     name: parsed.name,
     source: { sheet: parsed.source.sheet, ref: parsed.source.ref },
@@ -176,6 +203,7 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
     rows: [...parsed.rows],
     cols: [...parsed.cols],
     values,
+    ...(calcFields ? { calcFields } : {}),
     layout: "compact",
     rowSubtotals,
     rowGrandTotals: parsed.rowGrandTotals,

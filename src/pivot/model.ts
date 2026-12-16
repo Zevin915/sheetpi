@@ -5,6 +5,7 @@
 
 import type { Agg } from "../summary";
 import type { Lang } from "../i18n";
+import { checkCalcFields } from "./calcField";
 
 /** 聚合方式：复用 src/summary.ts 导出的 Agg（不改 summary.ts） */
 export type PivotAgg = Agg;
@@ -34,6 +35,14 @@ export interface PivotValueSpec {
   caption: string;
 }
 
+/** 计算字段定义（透视 v2 PV2-7，蓝本 §7.7）：名称 + 受限公式（写进 cacheField@name / @formula） */
+export interface PivotCalcFieldSpec {
+  /** 计算字段名（不得与源字段或其他计算字段重名；公式引用字段名用它） */
+  name: string;
+  /** 公式（不含前导 =；语法与白名单见 src/pivot/calcField.ts） */
+  formula: string;
+}
+
 export interface PivotSpec {
   /** 工作簿内唯一的透视表名，写进 pivotTableDefinition@name */
   name: string;
@@ -43,6 +52,12 @@ export interface PivotSpec {
   rows: string[];
   cols: string[];
   values: PivotValueSpec[];
+  /**
+   * 计算字段（PV2-7）：只做值字段（不能进行/列/筛选区）；compute 内部逐行求值成虚拟列再走
+   * 既有聚合——虚拟列不进源网格，「网格列数 = 源区域列数」的硬不变量不受影响（终审 R12，
+   * 写出器按「源字段 + 计算字段」追加 cacheField@formula）。
+   */
+  calcFields?: PivotCalcFieldSpec[];
   layout: PivotLayout;
   rowSubtotals: boolean;
   rowGrandTotals: boolean;
@@ -340,11 +355,24 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
 
   const zones: PivotZone[] = ["filters", "rows", "cols"];
   const zoneOf = new Map<string, PivotZone>();
+  // 计算字段（PV2-7）：名称唯一且不撞源字段、公式过受限求值器（白名单/引用/循环）；
+  // 校验文案走 checkCalcFields 的 i18n（面板即时校验与这里同一份口径）
+  const rawCalcFields = (spec as { calcFields?: unknown }).calcFields;
+  if (rawCalcFields !== undefined && !Array.isArray(rawCalcFields)) {
+    throw new Error("calcFields 必须是数组");
+  }
+  const calcFields = (rawCalcFields as PivotCalcFieldSpec[] | undefined) ?? [];
+  // 文案固定 zh-CN：与 validatePivotSpec 其余错误文案同一族（面板即时校验走自己的 lang 调 checkCalcFields）
+  const calcErr = calcFields.length ? checkCalcFields(calcFields, fields, "zh-CN") : null;
+  if (calcErr) throw new Error(calcErr);
+  const calcNames = new Set<string>(calcFields.map((c) => c.name));
   const checkZone = (zone: PivotZone, list: unknown): void => {
     if (!Array.isArray(list)) throw new Error(`${zone} 必须是字段名数组`);
     const seen = new Set<string>();
     for (const item of list) {
       if (typeof item !== "string") throw new Error(`${zone} 里的字段名必须是字符串`);
+      // 计算字段先判（它不在源表头 fieldIndex 里；报「只能放值区」而不是「字段不存在」）
+      if (calcNames.has(item)) throw new Error(`计算字段「${item}」只能放在值区（不支持行 / 列 / 筛选）`);
       if (!fieldIndex.has(item)) throw new Error(`${zone} 引用了不存在的字段：${item}`);
       if (seen.has(item)) throw new Error(`${zone} 里的字段重复：${item}`);
       seen.add(item);
@@ -360,7 +388,7 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
   }
   if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
   for (const v of spec.values) {
-    if (!v || typeof v.field !== "string" || !fieldIndex.has(v.field)) {
+    if (!v || typeof v.field !== "string" || (!fieldIndex.has(v.field) && !calcNames.has(v.field))) {
       throw new Error(`值字段引用了不存在的字段：${v?.field}`);
     }
     if (!PIVOT_AGGS.includes(v.agg)) throw new Error(`不支持的聚合方式：${String(v.agg)}`);

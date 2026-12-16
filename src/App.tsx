@@ -1919,8 +1919,10 @@ export default function App() {
       }
       const grid = readPivotSourceGrid(wb, def.spec.source);
       const fields = pivotFieldNames(grid);
+      // PV2-7：计算字段不在源表头里（spec.calcFields），字段缺失检查放行它们
+      const calcNames = (def.spec.calcFields ?? []).map((c) => c.name);
       const used = [...def.spec.filters, ...def.spec.rows, ...def.spec.cols, ...def.spec.values.map((v) => v.field)];
-      const gone = used.find((n) => !fields.includes(n));
+      const gone = used.find((n) => !fields.includes(n) && !calcNames.includes(n));
       if (gone !== undefined) {
         showToast(trf("pivot.pv2.fieldGone", { field: gone }));
         return;

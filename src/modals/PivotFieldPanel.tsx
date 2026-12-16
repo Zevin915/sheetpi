@@ -7,10 +7,14 @@
 //    → applyPivotRespec（校验 → 重算重绘静态区 → 一个撤销批次 → 更新会话 def）；
 //  - 「取消」/点外面/Esc：丢弃草稿，画布不动。
 // 字段回填用 cfgFromSpec（以源表头字段名为准；打开前 App 已校验字段都能解析）。
+// 计算字段管理（PV2-7，蓝本 §7.7）：新建/编辑/删除 + 公式即时校验（checkCalcFields，
+// 与 validatePivotSpec 同一份口径；不支持范围在提示里明示）；计算字段芯片出现在字段云、
+// 只能加入值区（点选，不做拖放——R10）。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useT, getLang } from "../i18n";
+import { useT, getLang, type Lang } from "../i18n";
 import type { PivotGrid, PivotSpec } from "../pivot/model";
-import { applyCfgToSpec, cfgFromSpec, type PivotCfg } from "../features/pivotWizard";
+import { checkCalcFields } from "../pivot/calcField";
+import { applyCfgToSpec, cfgFromSpec, pivotCombinedFields, type PivotCfg } from "../features/pivotWizard";
 import { applyPivotRespec, type ImportedOriginInfo } from "../pivot/pivotStore";
 import { PivotFieldMenu, PivotZoneEditor, usePivotDraftState } from "./PivotZoneEditor";
 
@@ -32,6 +36,13 @@ export interface PivotFieldPanelData {
   importedOrigin?: ImportedOriginInfo;
 }
 
+interface CalcEditorState {
+  mode: "add" | "edit";
+  index: number;
+  name: string;
+  formula: string;
+}
+
 export interface PivotFieldPanelProps {
   data: PivotFieldPanelData;
   onClose: () => void;
@@ -42,11 +53,17 @@ export interface PivotFieldPanelProps {
 
 export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFieldPanelProps) {
   const { t, tf } = useT();
-  const lang = getLang();
-  const [cfg, setCfg] = useState<PivotCfg>(() => cfgFromSpec(data.baseSpec, data.fields));
+  const lang: Lang = getLang();
+  const [cfg, setCfg] = useState<PivotCfg>(() => cfgFromSpec(data.baseSpec, data.fields, data.baseSpec.calcFields ?? []));
   const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
+  const [calcEditor, setCalcEditor] = useState<CalcEditorState | null>(null);
   const [applying, setApplying] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const draftCalc = cfg.calcFields ?? [];
+  // 组合字段表：源字段 + 计算字段（值条目下标在它上面；芯片与菜单共用）
+  const allFields = useMemo(() => pivotCombinedFields(data.fields, draftCalc), [data.fields, draftCalc]);
+  const allFieldTypes = useMemo(() => [...data.fieldTypes, ...draftCalc.map(() => true)], [data.fieldTypes, draftCalc]);
 
   // 预览的草稿 cfg：200ms 尾缘去抖（蓝本 §3.1「仅预览」）；清理函数保证过期结果不落地
   const [deferredCfg, setDeferredCfg] = useState<PivotCfg>(cfg);
@@ -56,10 +73,21 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
   }, [cfg]);
 
   const spec = useMemo(
+    // applyCfgToSpec 内部自己拼组合字段表（源 + cfg.calcFields）；这里传源表头即可
     () => applyCfgToSpec(data.baseSpec, deferredCfg, data.fields, lang),
     [data.baseSpec, data.fields, deferredCfg, lang],
   );
   const st = usePivotDraftState(spec, data.grid, deferredCfg);
+
+  // 计算字段编辑器的即时校验：候补清单过 checkCalcFields（与 validatePivotSpec 同一份口径）
+  const calcError = useMemo(() => {
+    if (!calcEditor) return "";
+    const list = [...draftCalc];
+    const entry = { name: calcEditor.name.trim(), formula: calcEditor.formula };
+    if (calcEditor.mode === "edit") list[calcEditor.index] = entry;
+    else list.push(entry);
+    return checkCalcFields(list, data.fields, lang) ?? "";
+  }, [calcEditor, draftCalc, data.fields, lang]);
 
   // 点面板外面关闭（丢弃草稿）；字段菜单 portal 在 body 上，不算「外面」；
   // 打开面板的那次点击在下一拍才挂监听，不会立刻把自己关掉
@@ -77,6 +105,40 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
       document.removeEventListener("mousedown", onDocDown);
     };
   }, [onClose]);
+
+  const saveCalcField = () => {
+    if (!calcEditor || calcError) return;
+    const name = calcEditor.name.trim();
+    // XML 的 cacheField@formula 不带前导 =（Excel 口径）；编辑器接受 = 开头的输入
+    const formula = calcEditor.formula.trim().replace(/^=/, "").trim();
+    setCfg((p) => {
+      const list = [...(p.calcFields ?? [])];
+      const entry = { name, formula };
+      if (calcEditor.mode === "edit") list[calcEditor.index] = entry;
+      else list.push(entry);
+      return { ...p, calcFields: list };
+    });
+    setCalcEditor(null);
+  };
+
+  /** 删除计算字段：连带删除它的值条目，并整体平移后续计算字段的下标 */
+  const removeCalcField = (idx: number) => {
+    setCfg((p) => {
+      const list = p.calcFields ?? [];
+      if (!list[idx]) return p;
+      const removedIdx = data.fields.length + idx;
+      const shift = (fi: number): number => (fi === removedIdx ? -1 : fi > removedIdx ? fi - 1 : fi);
+      return {
+        ...p,
+        calcFields: list.filter((_, i) => i !== idx),
+        values: p.values
+          .map((v) => ({ ...v, field: shift(v.field) }))
+          .filter((v) => v.field >= 0),
+      };
+    });
+    // 编辑器开着时删除任何一条都会让下标漂移，直接收起编辑器（草稿里删掉的行不再展示）
+    if (calcEditor) setCalcEditor(null);
+  };
 
   const onApply = async () => {
     if (applying) return;
@@ -111,13 +173,14 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
       <div className="pivot-panel-source">{data.sourceLine}</div>
 
       <PivotZoneEditor
-        fields={data.fields}
-        fieldTypes={data.fieldTypes}
+        fields={allFields}
+        fieldTypes={allFieldTypes}
         cfg={cfg}
         onChange={setCfg}
         state={st}
         showPreview
         onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
+        calcFields={draftCalc}
       />
 
       {/* 字段菜单 portal 到 body：DOM 上在面板外，所以上面的点外关闭要放行 .popover */}
@@ -125,14 +188,61 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
         <PivotFieldMenu
           anchor={fieldMenu.anchor}
           index={fieldMenu.index}
-          fields={data.fields}
+          fields={allFields}
           grid={data.grid}
           state={st}
           cfg={cfg}
           onChange={setCfg}
           onClose={() => setFieldMenu(null)}
+          calcCount={draftCalc.length}
         />
       )}
+
+      {/* 计算字段管理（PV2-7）：新建 / 编辑 / 删除 + 公式即时校验（不支持范围明示） */}
+      <div className="pivot-calc-block">
+        <div className="pivot-calc-head">
+          <span className="pivot-calc-title">{t("pivot.pv2.calcTitle")}</span>
+          {!calcEditor && (
+            <button className="pivot-calc-add" onClick={() => setCalcEditor({ mode: "add", index: -1, name: "", formula: "" })}>
+              {t("pivot.pv2.calcAdd")}
+            </button>
+          )}
+        </div>
+        {draftCalc.length === 0 && !calcEditor && <div className="pivot-calc-empty">{t("pivot.pv2.calcEmpty")}</div>}
+        {draftCalc.map((c, i) => (
+          <div className="pivot-calc-row" key={`${c.name}:${i}`} data-calc-row={c.name}>
+            <span className="pivot-calc-name">{c.name}</span>
+            <span className="pivot-calc-formula" title={c.formula}>{c.formula}</span>
+            <button className="pivot-calc-btn"
+              onClick={() => setCalcEditor({ mode: "edit", index: i, name: c.name, formula: c.formula })}>
+              {t("pivot.pv2.calcEdit")}
+            </button>
+            <button className="pivot-calc-btn danger" onClick={() => removeCalcField(i)}>{t("pivot.pv2.calcDelete")}</button>
+          </div>
+        ))}
+        {calcEditor && (
+          <div className="pivot-calc-editor">
+            <div className="pivot-calc-editor-row">
+              <label>{t("pivot.pv2.calcName")}</label>
+              <input className="pivot-calc-input" data-calc-input="name" value={calcEditor.name}
+                placeholder={t("pivot.pv2.calcNamePlaceholder")}
+                onChange={(e) => setCalcEditor({ ...calcEditor, name: e.target.value })} />
+            </div>
+            <div className="pivot-calc-editor-row">
+              <label>{t("pivot.pv2.calcFormula")}</label>
+              <input className="pivot-calc-input" data-calc-input="formula" value={calcEditor.formula}
+                placeholder={t("pivot.pv2.calcFormulaPlaceholder")}
+                onChange={(e) => setCalcEditor({ ...calcEditor, formula: e.target.value })} />
+            </div>
+            {calcError && <div className="pivot-calc-error">{calcError}</div>}
+            <div className="pivot-calc-hint">{t("pivot.pv2.calcHint")}</div>
+            <div className="pivot-calc-editor-actions">
+              <button onClick={() => setCalcEditor(null)}>{t("common.cancel")}</button>
+              <button className="primary" disabled={!!calcError} onClick={saveCalcField}>{t("pivot.pv2.calcSave")}</button>
+            </div>
+          </div>
+        )}
+      </div>
 
       <div className="pivot-panel-actions">
         <button onClick={onClose}>{t("common.cancel")}</button>

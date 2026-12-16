@@ -27,6 +27,17 @@ export interface PivotCfg {
    * 同一字段可以出现多条（不同聚合），不再按 field 去重。
    */
   values: { id: string; field: number; agg: PivotAgg }[];
+  /**
+   * 计算字段草稿（PV2-7，字段面板专用）：下标序 = spec.calcFields 序；
+   * 值条目里的 field 下标在「源字段 + 计算字段」的组合字段表上（计算字段 = 源字段数 + 此处序号）。
+   * 创建弹窗不带（undefined）；字段面板草稿总是带数组（可能为空）。
+   */
+  calcFields?: { name: string; formula: string }[];
+}
+
+/** 组合字段表：源表头字段 + 计算字段名（PV2-7；值条目下标在它上面） */
+export function pivotCombinedFields(fields: string[], calcFields?: { name: string; formula: string }[] | null): string[] {
+  return [...fields, ...(calcFields ?? []).map((c) => c.name)];
 }
 
 let pivotValueSeq = 0;
@@ -120,7 +131,10 @@ export function buildPivotSpec(
   name: string,
   lang: Lang = getLang(),
 ): PivotSpec {
-  const at = (i: number): string => fields[i] ?? `#${i}`;
+  // PV2-7：cfg 可带计算字段（创建弹窗当前不带；带上时下标在组合字段表上解析）
+  const calc = Array.isArray(cfg.calcFields) ? cfg.calcFields : [];
+  const all = pivotCombinedFields(fields, calc);
+  const at = (i: number): string => all[i] ?? `#${i}`;
   return {
     name,
     source: { sheet: source.sheet, ref: source.ref },
@@ -131,6 +145,7 @@ export function buildPivotSpec(
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),
     values: cfg.values.map((v) => ({ field: at(v.field), agg: v.agg, caption: defaultValueCaption(at(v.field), v.agg, lang) })),
+    ...(calc.length ? { calcFields: calc.map((c) => ({ ...c })) } : {}),
     layout: "compact",
     rowSubtotals: true,
     rowGrandTotals: true,
@@ -150,29 +165,47 @@ export function applyCfgToSpec(
   fields: string[],
   lang: Lang = getLang(),
 ): PivotSpec {
-  const at = (i: number): string => fields[i] ?? `#${i}`;
+  // PV2-7：fields 传组合字段表（源 + 计算字段）；面板草稿的 cfg.calcFields 总是有定义
+  // （可能为空数组 = 删光），此时必须覆盖 base 的 calcFields，不能让 `...base` 把旧值带回来
+  const calc = Array.isArray(cfg.calcFields) ? cfg.calcFields : [];
+  const all = pivotCombinedFields(fields, calc);
+  const at = (i: number): string => all[i] ?? `#${i}`;
   const baseValues = Array.isArray(base.values) ? base.values : [];
   const values = cfg.values.map((v) => {
     const name = at(v.field);
     const kept = baseValues.find((b) => b.field === name && b.agg === v.agg);
     return { field: name, agg: v.agg, caption: kept?.caption ?? defaultValueCaption(name, v.agg, lang) };
   });
-  return {
+  const nextCalc = cfg.calcFields !== undefined
+    ? cfg.calcFields.map((c) => ({ ...c }))
+    : base.calcFields
+      ? base.calcFields.map((c) => ({ ...c }))
+      : undefined;
+  const out: PivotSpec = {
     ...base,
     filters: cfg.filters.map(at),
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),
     values,
   };
+  if (nextCalc && nextCalc.length) out.calcFields = nextCalc;
+  else delete out.calcFields;
+  return out;
 }
 
 /**
  * spec → cfg 反解（字段面板打开时回填当前四区；蓝本 §5.2）：
  * 以源表头字段名为准建「字段名 → 下标」映射；spec 里引用的字段在源表头找不到时抛错
  * （调用方据此判「不可改档」并提示，与蓝本 §2.1 第 12 条同口径）。
+ * PV2-7：计算字段按「源字段数 + 序号」落在组合字段表上，与 calcFields 一并回填草稿。
  */
-export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
-  const idx = new Map<string, number>(fields.map((n, i) => [n, i]));
+export function cfgFromSpec(
+  spec: PivotSpec,
+  fields: string[],
+  calcFields: { name: string; formula: string }[] = [],
+): PivotCfg {
+  const all = pivotCombinedFields(fields, calcFields);
+  const idx = new Map<string, number>(all.map((n, i) => [n, i]));
   const at = (name: string): number => {
     const i = idx.get(name);
     if (i === undefined || i < 0) throw new Error(tf("pivot.pv2.fieldGone", { field: name }));
@@ -183,6 +216,7 @@ export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
     rows: (Array.isArray(spec.rows) ? spec.rows : []).map(at),
     cols: (Array.isArray(spec.cols) ? spec.cols : []).map(at),
     values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({ id: nextPivotValueId(), field: at(v.field), agg: v.agg })),
+    calcFields: calcFields.map((c) => ({ ...c })),
   };
 }
 

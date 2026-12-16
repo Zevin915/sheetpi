@@ -432,6 +432,8 @@ interface F5TablePlan {
   hiddenItems?: Record<number, number[]>;
   noDefaultSubtotalRows?: number[];
   dataFields: { name: string; fld: number; subtotal: PivotSubtotal; showDataAs?: string }[];
+  /** PV2-7：计算字段（追加在 cacheFields 尾部；records 不含它们） */
+  calcFields?: { name: string; formula: string }[];
   location: { firstHeaderRow: number; firstDataRow: number; firstDataCol: number; rowPageCount?: number; colPageCount?: number };
   groupedFields?: { fld: number; groupBy?: string; groupInterval?: number; groupItemsXml: string }[];
   rowGrandTotals?: boolean;
@@ -444,6 +446,8 @@ interface F5TablePlan {
 
 /** F5 组的 pivotTableDefinition（POI 样本形状：根属性 / 全量 items / styleInfo / extLst） */
 function f5PivotTableXml(t: F5TablePlan): string {
+  const calcFields = t.calcFields ?? [];
+  const sourceCount = t.fields.length;
   const axisOf = (i: number): string | undefined =>
     t.pageFields?.some((p) => p.fld === i) ? "axisPage" : t.colFields?.includes(i) ? "axisCol" : t.rowFields?.includes(i) ? "axisRow" : undefined;
   const groupedSet = new Set((t.groupedFields ?? []).map((g) => g.fld));
@@ -468,6 +472,15 @@ function f5PivotTableXml(t: F5TablePlan): string {
       return `${head}/>`;
     })
     .join("");
+  // PV2-7：计算字段的 pivotField 追加在源字段后面（dataField 形状；不占轴）
+  const calcPivotFields = calcFields
+    .map((c, k) => {
+      const fld = sourceCount + k;
+      return t.dataFields.some((d) => d.fld === fld)
+        ? `<pivotField dataField="1" showAll="0"/>`
+        : `<pivotField showAll="0"/>`;
+    })
+    .join("");
 
   const parts: string[] = [];
   const locAttrs = [
@@ -479,7 +492,7 @@ function f5PivotTableXml(t: F5TablePlan): string {
   if (t.location.rowPageCount !== undefined) locAttrs.push(`rowPageCount="${t.location.rowPageCount}"`);
   if (t.location.colPageCount !== undefined) locAttrs.push(`colPageCount="${t.location.colPageCount}"`);
   parts.push(`<location ${locAttrs.join(" ")}/>`);
-  parts.push(`<pivotFields count="${t.fields.length}">${pivotFields}</pivotFields>`);
+  parts.push(`<pivotFields count="${t.fields.length + calcFields.length}">${pivotFields}${calcPivotFields}</pivotFields>`);
   if (t.rowFields?.length) {
     parts.push(`<rowFields count="${t.rowFields.length}">${t.rowFields.map((x) => `<field x="${x}"/>`).join("")}</rowFields>`);
     parts.push(`<rowItems count="2"><i><x/></i><i t="grand"><x/></i></rowItems>`);
@@ -507,6 +520,7 @@ function f5PivotTableXml(t: F5TablePlan): string {
 /** F5 组的 pivotCacheDefinition（saveData 缺省 =1 + r:id + 真实 sharedItems + 可选分组注入） */
 function f5CacheDefinitionXml(t: F5TablePlan): string {
   const groupedByFld = new Map((t.groupedFields ?? []).map((g) => [g.fld, g]));
+  const calcFields = t.calcFields ?? [];
   const cacheFields = t.fields
     .map((f, i) => {
       const g = groupedByFld.get(i);
@@ -530,8 +544,12 @@ function f5CacheDefinitionXml(t: F5TablePlan): string {
       return `<cacheField name="${esc(f.name)}" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" containsInteger="1" minValue="100" maxValue="9999"/>${groupXml}</cacheField>`;
     })
     .join("");
+  // PV2-7：计算字段 = cacheField@formula + databaseField="0"（追加在源字段后；不写 sharedItems）
+  const calcCacheFields = calcFields
+    .map((c) => `<cacheField name="${esc(c.name)}" numFmtId="0" formula="${esc(c.formula)}" databaseField="0"/>`)
+    .join("");
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<pivotCacheDefinition ${NS_MAIN} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1" refreshedBy="SheetPi F5 fixtures" refreshedDate="45000.0" createdVersion="8" refreshedVersion="8" minRefreshableVersion="3" recordCount="${t.recordsRows.length}"><cacheSource type="worksheet"><worksheetSource ref="${esc(t.sourceRef)}" sheet="${esc(t.sourceSheet)}"/></cacheSource><cacheFields count="${t.fields.length}">${cacheFields}</cacheFields><extLst><ext uri="{725AE2AE-9491-48be-B2B4-4EB974FC3084}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition/></ext></extLst></pivotCacheDefinition>`;
+<pivotCacheDefinition ${NS_MAIN} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1" refreshedBy="SheetPi F5 fixtures" refreshedDate="45000.0" createdVersion="8" refreshedVersion="8" minRefreshableVersion="3" recordCount="${t.recordsRows.length}"><cacheSource type="worksheet"><worksheetSource ref="${esc(t.sourceRef)}" sheet="${esc(t.sourceSheet)}"/></cacheSource><cacheFields count="${t.fields.length + calcFields.length}">${cacheFields}${calcCacheFields}</cacheFields><extLst><ext uri="{725AE2AE-9491-48be-B2B4-4EB974FC3084}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition/></ext></extLst></pivotCacheDefinition>`;
 }
 
 /** F5 组的 pivotCacheRecords（每行按字段类型写 x/n） */
@@ -871,6 +889,75 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
         return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
       })(),
     });
+  }
+  { // F5-calc：计算字段「提成 = 销售额*0.1」——PV2-7 判定第 1 条放宽的正例（白名单内 → 可转换）
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const zhBonus = `${DATA_FIELD_LABELS.sum}:提成`;
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0]], cols: [],
+      values: [{ field: "提成", agg: "sum", caption: zhBonus }],
+      calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0],
+      dataFields: [{ name: zhBonus, fld: 4, subtotal: "sum" }],
+      calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-calc.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-calc-bad：计算字段公式带聚合函数（SUM）——白名单外 → 只读（rule 1 calculatedField）
+    //  静态区按 Excel 的 SUM 语义手排（SUM(销售额)/2 = 源总和的一半；应用内不重算，值不参与对拍）
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const zhBonus = `${DATA_FIELD_LABELS.sum}:提成`;
+    // 静态区借用应用渲染（值列改成销售额求和），再把数据区数值格减半 → 与 Excel 的 SUM(销售额)/2 一致
+    const approxSpec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhBonus }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st0 = f5RenderStatic(approxSpec, f5Grid(rows));
+    // st0.cells 是绝对坐标（Cell.ref = "B4" 形态；宿主 A3 → 表头行 3、标签列 1）
+    const colNumberOf = (letters: string): number => {
+      let n = 0;
+      for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+      return n;
+    };
+    const cells: Cell[] = st0.cells.map((c) => {
+      const m = c.ref.match(/^([A-Z]+)(\d+)$/);
+      if (!m) return c;
+      const col = colNumberOf(m[1]);
+      const row = Number(m[2]);
+      if (row >= 4 && col >= 2 && typeof c.v === "number") {
+        return cell(col, row, Math.round((c.v / 2) * 100) / 100);
+      }
+      return c;
+    });
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st0.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0],
+      dataFields: [{ name: zhBonus, fld: 4, subtotal: "sum" }],
+      calcFields: [{ name: "提成", formula: "SUM(销售额)/2" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: cells, dim: st0.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-calc-bad.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
   }
 
   mkdirSync(join(outDir, "f5"), { recursive: true });

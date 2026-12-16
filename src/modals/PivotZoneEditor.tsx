@@ -150,9 +150,9 @@ export function pivotCfgOps(setCfg: Dispatch<SetStateAction<PivotCfg>>) {
 }
 
 export interface PivotZoneEditorProps {
-  /** 源表头字段名（创建弹窗的 pivotFieldsState / 面板的源网格首行） */
+  /** 组合字段表：源表头字段名 + 计算字段名（PV2-7；值条目下标在它上面） */
   fields: string[];
-  /** 每列是否数值列（字段云的 num/txt 标识） */
+  /** 每列是否数值列（字段云的 num/txt 标识；与 fields 对齐） */
   fieldTypes: boolean[];
   cfg: PivotCfg;
   onChange: Dispatch<SetStateAction<PivotCfg>>;
@@ -162,14 +162,18 @@ export interface PivotZoneEditorProps {
   showPreview?: boolean;
   /** 点字段云芯片时上抛菜单锚点（菜单浮层由调用方持有状态并渲染 PivotFieldMenu） */
   onFieldMenu?: (anchor: HTMLElement, index: number) => void;
+  /** 计算字段草稿（PV2-7，字段面板专用；跟随在源字段后面，字段云给 fx 徽标） */
+  calcFields?: { name: string; formula: string }[];
 }
 
 /** 四区 + 字段云 + 警示条 + 预览（不含弹窗外壳、按钮与字段菜单；菜单归 PivotFieldMenu） */
-export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, showPreview = true, onFieldMenu }: PivotZoneEditorProps) {
+export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, showPreview = true, onFieldMenu, calcFields }: PivotZoneEditorProps) {
   const { t, tf } = useT();
   const ops = useMemo(() => pivotCfgOps(onChange), [onChange]);
   const fieldName = (i: number) => fields[i] || tf("sumModal.colN", { n: i + 1 });
   const fieldTypeOf = (i: number) => fieldTypes[i] ?? false;
+  const calcCount = calcFields?.length ?? 0;
+  const sourceCount = fields.length - calcCount;
 
   const renderZoneChips = (zone: "filters" | "rows" | "cols") => (
     <div className="assign-tags">
@@ -288,7 +292,7 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, show
       <div className="field-cloud">
         <div className="field-cloud-title">{t("pivot.modal.fieldsTitle")}</div>
         <div className="field-cloud-chips">
-          {fields.map((h, i) => {
+          {fields.slice(0, sourceCount).map((h, i) => {
             const isNum = fieldTypeOf(i);
             const valueEntries = cfg.values.filter((x) => x.field === i);
             const badges = [
@@ -312,6 +316,28 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, show
               </button>
             );
           })}
+          {/* PV2-7：计算字段芯片（fx 徽标；点开菜单只给值区角色） */}
+          {(calcFields ?? []).map((c, k) => {
+            const i = sourceCount + k;
+            const valueEntries = cfg.values.filter((x) => x.field === i);
+            const badges = [
+              valueEntries.length === 1
+                ? tf("sumModal.valueWith", { agg: AGG_LABEL[valueEntries[0].agg] })
+                : valueEntries.length > 1
+                  ? valueEntries.map((x) => AGG_LABEL[x.agg]).join("·")
+                  : "",
+            ].filter(Boolean);
+            return (
+              <button key={`calc-${k}`} data-field-index={i} data-calc-field={c.name}
+                className={"field-chip-btn num calc" + (badges.length ? " used" : "")}
+                title={`${c.name} = ${c.formula}`}
+                onMouseEnter={(e) => onFieldMenu?.(e.currentTarget, i)}
+                onClick={(e) => onFieldMenu?.(e.currentTarget, i)}>
+                {c.name}
+                <span className="chip-badges">fx{badges.length ? `·${badges.join("·")}` : ""}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="field-cloud-hint">
           <span className="type-dot txt" /> {t("summaryModal.typeHintText")}　<span className="type-dot num" /> {t("summaryModal.typeHintNum")}
@@ -324,6 +350,7 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, show
 export interface PivotFieldMenuProps {
   anchor: HTMLElement;
   index: number;
+  /** 组合字段表（源 + 计算字段） */
   fields: string[];
   /** 源网格（非数值列只有计数可用的引擎同口径判断用） */
   grid: PivotGrid | null;
@@ -331,10 +358,13 @@ export interface PivotFieldMenuProps {
   cfg: PivotCfg;
   onChange: Dispatch<SetStateAction<PivotCfg>>;
   onClose: () => void;
+  /** 计算字段个数（PV2-7）：下标 ≥ fields.length - calcCount 的字段是计算字段——
+   *  只给值区角色（行/列/筛选菜单不出现），聚合不限数值列 */
+  calcCount?: number;
 }
 
 /** 字段私有菜单：角色 / 聚合 / 清除（创建弹窗与字段面板共用；摆放在浮层根节点的兄弟位置） */
-export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChange, onClose }: PivotFieldMenuProps) {
+export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChange, onClose, calcCount }: PivotFieldMenuProps) {
   const { t, tf } = useT();
   const ops = useMemo(() => pivotCfgOps(onChange), [onChange]);
 
@@ -346,18 +376,21 @@ export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChan
   }, [onClose]);
 
   const fieldName = (i: number) => fields[i] || tf("sumModal.colN", { n: i + 1 });
+  const isCalc = index >= fields.length - (calcCount ?? 0);
   const menuCap = (state.caps ?? []).find((c) => c.field === fields[index]);
   // 与引擎 buildCapabilities 同口径：列里至少一个有限数值即数值列（不限于是不是已选的值字段）
   const engineNumericField = (i: number): boolean => {
     if (!grid) return false;
     for (let r = 1; r < grid.length; r++) {
-      const v = grid[r][i];
+      const v = grid[r]?.[i];
       if (typeof v === "number" && Number.isFinite(v)) return true;
     }
     return false;
   };
   const menuAggAllowed = (a: PivotAgg): boolean => {
     if (a === "count") return true;
+    // 计算字段的结果是数值 / 错误值：不在值区时没有 caps 条目，按数值列给全部聚合（引擎仍是最终拦截）
+    if (isCalc) return menuCap ? menuCap.allowedAggs.includes(a) : true;
     if (menuCap) return menuCap.allowedAggs.includes(a);
     return engineNumericField(index);
   };
@@ -365,17 +398,19 @@ export function PivotFieldMenu({ anchor, index, fields, grid, state, cfg, onChan
   return (
     <Popover anchor={anchor} onClose={onClose} width={230} anchorLeaveClose={false} closeOutside>
       <div className="field-menu-head">{fieldName(index)}</div>
-      <div className="field-menu-section">
-        <div className="field-menu-label">{t("fieldMenu.role")}</div>
-        <div className="field-menu-grid">
-          <button className={"field-menu-btn" + (cfg.filters.includes(index) ? " on" : "")}
-            onClick={() => { ops.zoneAdd("filters", index); onClose(); }}>{t("pivot.info.filters")}</button>
-          <button className={"field-menu-btn" + (cfg.cols.includes(index) ? " on" : "")}
-            onClick={() => { ops.zoneAdd("cols", index); onClose(); }}>{t("fieldMenu.colField")}</button>
-          <button className={"field-menu-btn" + (cfg.rows.includes(index) ? " on" : "")}
-            onClick={() => { ops.zoneAdd("rows", index); onClose(); }}>{t("fieldMenu.rowField")}</button>
+      {!isCalc && (
+        <div className="field-menu-section">
+          <div className="field-menu-label">{t("fieldMenu.role")}</div>
+          <div className="field-menu-grid">
+            <button className={"field-menu-btn" + (cfg.filters.includes(index) ? " on" : "")}
+              onClick={() => { ops.zoneAdd("filters", index); onClose(); }}>{t("pivot.info.filters")}</button>
+            <button className={"field-menu-btn" + (cfg.cols.includes(index) ? " on" : "")}
+              onClick={() => { ops.zoneAdd("cols", index); onClose(); }}>{t("fieldMenu.colField")}</button>
+            <button className={"field-menu-btn" + (cfg.rows.includes(index) ? " on" : "")}
+              onClick={() => { ops.zoneAdd("rows", index); onClose(); }}>{t("fieldMenu.rowField")}</button>
+          </div>
         </div>
-      </div>
+      )}
       <div className="field-menu-section">
         <div className="field-menu-label">{t("fieldMenu.asValue")}</div>
         <div className="field-menu-grid">

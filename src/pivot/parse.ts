@@ -5,6 +5,7 @@
 // 并给出「是否支持应用内重算」的判定；数据来源是 snapshot.__pivotRaw 里的部件（不改保存主链路）。
 
 import type { PivotAgg, PivotHostRef, PivotSourceRef } from "./model";
+import { isCalcFormulaSupported } from "./calcField";
 
 /** 提取起始标签上的全部属性（含命名空间属性 r:id）。 */
 export function attrs(tag: string): Record<string, string> {
@@ -56,7 +57,9 @@ export interface CacheDefMeta {
   hasWorksheetSource: boolean; // false = 外部数据源 / 数据模型，不打 refreshOnLoad 补丁（§4.2.2）
   sourceSheet?: string;        // worksheetSource sheet（表名）
   sourceRef?: string;          // worksheetSource ref（A1 区域）
-  fieldNames: string[];        // cacheField name 序列（字段名指纹）
+  /** cacheField name 序列（字段名指纹）；PV2-7 起不含计算字段（cacheField@formula）——
+   *  指纹要对齐源表头，计算字段不是源列 */
+  fieldNames: string[];
 }
 
 /** 解析 pivotCacheDefinition：根属性 + worksheetSource + 字段名序列。 */
@@ -65,7 +68,11 @@ export function parseCacheDefinition(xml: string): CacheDefMeta {
   const wsTag = xml.match(/<worksheetSource\b[^>]*\/?>/)?.[0] ?? "";
   const wsAttrs = wsTag ? attrs(wsTag) : {};
   const fieldNames: string[] = [];
-  for (const m of xml.matchAll(/<cacheField\b[^>]*\bname="([^"]*)"[^>]*\/?>/g)) fieldNames.push(xmlUnescape(m[1]));
+  for (const m of xml.matchAll(/<cacheField\b[^>]*\bname="([^"]*)"[^>]*\/?>/g)) {
+    // PV2-7：带 formula 的 cacheField 是计算字段（databaseField="0"），不属于源列指纹
+    if (/\bformula="/.test(m[0])) continue;
+    fieldNames.push(xmlUnescape(m[1]));
+  }
   return {
     saveData: root.saveData ?? "1",
     refreshOnLoad: root.refreshOnLoad,
@@ -632,6 +639,11 @@ export interface ParsedPivot {
   colAxisIndexes: number[];
   /** 页字段选中项（<pageField item>；无选中为 null；与 filters 同序。v2 判定表第 11 条用） */
   pageFieldItems: (number | null)[];
+  /**
+   * 计算字段（PV2-7，蓝本 §7.7）：带 cacheField@formula 的字段（下标在 cacheFields 空间里）。
+   * 公式在受限求值器白名单内的不再进 recalc 原因，转换器（importedSpec）按它带进 spec.calcFields。
+   */
+  calcFields?: { index: number; name: string; formula: string }[];
   /** <pivotTableStyleInfo>（PV2-4 带回写用；缺失为 undefined） */
   styleInfo?: PivotTableStyleInfo;
   /** 布局标志（根 compact/compactData/outline/outlineData/indent） */
@@ -714,6 +726,16 @@ function buildParsedPivot(
   const colFields = resolveZone(table.colFieldIndexes);
   const filterFields = resolveZone(table.pageFieldIndexes);
 
+  // PV2-7：带公式（cacheField@formula）的字段清单（计算字段；下标在 cacheFields 空间）
+  const calcFields = cacheFields
+    .map((cf, idx) => ({ cf, idx }))
+    .filter((x) => !!x.cf.formula)
+    .map((x) => ({
+      index: x.idx,
+      name: x.cf.name || fieldNameAt(x.idx),
+      formula: String(x.cf.formula),
+    }));
+
   const values: ParsedPivotValue[] = table.dataFields.map((df) => {
     const idx = df.fld !== undefined ? parseInt(df.fld, 10) : NaN;
     const field = Number.isInteger(idx) && idx >= 0 ? fieldNameAt(idx) : "";
@@ -741,7 +763,12 @@ function buildParsedPivot(
   if (cache) {
     cacheFields.forEach((cf, idx) => {
       const name = cf.name || fieldNameAt(idx);
-      if (cf.formula) pushIssue({ kind: "calculatedField", field: name, detail: cf.formula });
+      // PV2-7 判定第 1 条放宽（蓝本 §7.7「importedSpec 放宽 calculatedField」）：
+      // 公式在受限求值器白名单内的计算字段不再判只读（转换器带进 spec 逐行求值）；
+      // 白名单外（聚合 / 文本函数等）维持既有口径并给原因。
+      if (cf.formula && !isCalcFormulaSupported(cf.formula)) {
+        pushIssue({ kind: "calculatedField", field: name, detail: cf.formula });
+      }
       if (cf.grouped) {
         const detail = cf.groupBy ?? cf.groupKind ?? "grouped";
         pushIssue({
@@ -808,6 +835,7 @@ function buildParsedPivot(
     rowAxisIndexes: [...table.rowFieldIndexes],
     colAxisIndexes: [...table.colFieldIndexes],
     pageFieldItems: [...(table.pageFieldItems ?? [])],
+    ...(calcFields.length ? { calcFields: calcFields.map((c) => ({ ...c })) } : {}),
     ...(table.styleInfo !== undefined ? { styleInfo: { ...table.styleInfo } } : {}),
     layoutFlags: table.layoutFlags,
     rowGrandTotals: table.rowGrandTotals,

@@ -11,8 +11,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPivotPackage } from "../src/pivot/packageCheck";
 import {
+  checkCalcFields,
+  evaluateCalcColumns,
+  findCalcRefCycle,
+  isCalcFormulaSupported,
+  parseCalcFormula,
+} from "../src/pivot/calcField";
+import {
   buildPivotList,
   parseA1Span,
+  parseCacheDefinition,
   parseCacheDefinitionDetail,
   parsePivotsFromRaw,
   parsePivotsFromSnapshot,
@@ -1471,7 +1479,7 @@ function testPivotParserRecalcSupport(): void {
   const explicitNormal = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: explicitNormalTable }))[0];
   assert(explicitNormal?.recalc.supported === true, "showDataAs=normal 仍支持应用内重算");
 
-  // 计算字段
+  // 计算字段（PV2-7 判定第 1 条放宽：白名单内公式不再判只读；白名单外维持）
   const calcCache = PARSE_CACHE_XML.replace(
     PARSE_AMOUNT_FIELD,
     `<cacheField name="金额" numFmtId="0" formula="类别*2"><sharedItems containsNumber="1" count="0"/></cacheField>`,
@@ -1482,11 +1490,20 @@ function testPivotParserRecalcSupport(): void {
     "cache 解析：计算字段 formula",
   );
   const calcPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: calcCache }))[0];
-  assert(calcPivot && !calcPivot.recalc.supported, "计算字段：不支持应用内重算");
-  const calcReason = calcPivot?.recalc.reasons.find((r) => r.kind === "calculatedField");
+  assert(calcPivot && calcPivot.recalc.supported && (calcPivot.calcFields ?? []).length === 1 &&
+      calcPivot.calcFields?.[0]?.formula === "类别*2" && calcPivot.calcFields?.[0]?.index === 1,
+    "计算字段：白名单内公式支持应用内重算并带 calcFields（PV2-7）");
+  assert(!calcPivot?.recalc.reasons.some((r) => r.kind === "calculatedField"), "计算字段：白名单内不再给原因");
+  const calcBadCache = PARSE_CACHE_XML.replace(
+    PARSE_AMOUNT_FIELD,
+    `<cacheField name="金额" numFmtId="0" formula="SUM(类别)*2"><sharedItems containsNumber="1" count="0"/></cacheField>`,
+  );
+  const calcBadPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: calcBadCache }))[0];
+  assert(calcBadPivot && !calcBadPivot.recalc.supported, "计算字段：白名单外（聚合函数）不支持应用内重算");
+  const calcReason = calcBadPivot?.recalc.reasons.find((r) => r.kind === "calculatedField");
   assert(
-    !!calcReason && calcReason.field === "金额" && calcReason.detail === "类别*2",
-    "计算字段：原因带字段 / 公式",
+    !!calcReason && calcReason.field === "金额" && calcReason.detail === "SUM(类别)*2",
+    "计算字段：白名单外原因带字段 / 公式",
   );
 
   // 不支持的聚合方式（product 等 PivotAgg 以外的 subtotal）
@@ -1527,13 +1544,19 @@ function testPivotParserRecalcSupport(): void {
     "多重限制：原因全部列出（分组 + showDataAs）",
   );
 
-  // pivot-list 数据来源也带出重算限制
+  // pivot-list 数据来源也带出重算限制（PV2-7：白名单内计算字段 → 可重算；白名单外 → calculatedField 原因）
   const listItems = pivotListFromRaw(makeMinimalPivotRaw({ cacheXml: calcCache }));
   assert(
     listItems.length === 1 && listItems[0].name === "PivotTable1" && listItems[0].hostSheet === "透视" &&
       listItems[0].sourceSheet === "明细" && listItems[0].sourceRef === "A1:C4" &&
-      !listItems[0].recalc.supported && listItems[0].recalc.reasons[0]?.kind === "calculatedField",
-    "pivot-list：带出源区域与重算限制原因",
+      listItems[0].recalc.supported,
+    "pivot-list：带出源区域与重算口径（白名单内计算字段可重算）",
+  );
+  const listBadItems = pivotListFromRaw(makeMinimalPivotRaw({ cacheXml: calcBadCache }));
+  assert(
+    listBadItems.length === 1 && !listBadItems[0].recalc.supported &&
+      listBadItems[0].recalc.reasons[0]?.kind === "calculatedField",
+    "pivot-list：白名单外计算字段仍带重算限制原因",
   );
 }
 // ---------- PB-3：聚合引擎 / 紧凑布局渲染 / 缩进映射 / 撤销联动 / 保存 ----------
@@ -2511,6 +2534,8 @@ interface ImportedFixtureExpectation {
   spec?: { rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: string; caption: string }[]; hostSheet: string; hostCell: string; sourceSheet: string; rowSubtotals: boolean };
   /** 可转换且宿主表带静态区时：转换 → compute/render → 静态区逐格对拍 */
   staticCheck?: boolean;
+  /** PV2-7：spec.calcFields 抽查（转换判定放宽后白名单内计算字段带进 spec） */
+  calc?: { name: string; formula: string }[];
 }
 
 async function testImportedSpecFixtures(): Promise<void> {
@@ -2571,6 +2596,15 @@ async function testImportedSpecFixtures(): Promise<void> {
     { file: "f5/F5-showdataas.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:showDataAs"] }] },
     { file: "f5/F5-group-numeric.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
     { file: "f5/F5-group-date.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
+    // PV2-7：计算字段——白名单内可转换（带 spec.calcFields），白名单外（聚合函数）只读
+    {
+      file: "f5/F5-calc.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+        calc: [{ name: "提成", formula: "销售额*0.1" }],
+      }],
+    },
+    { file: "f5/F5-calc-bad.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:calculatedField"] }] },
     // POI 真实样本：行/列各筛掉一项（蓝本 R1 的判定表补洞证据）；第二张按表名取源 + 页字段多选
     {
       file: "reference/ExcelPivotTableSample-apache-poi.xlsx", tables: [
@@ -2622,6 +2656,14 @@ async function testImportedSpecFixtures(): Promise<void> {
           assert(s.host.sheet === exp.spec.hostSheet && s.host.cell === exp.spec.hostCell, `${label}：宿主 ${s.host.sheet}!${s.host.cell}`);
           assert(s.source.sheet === exp.spec.sourceSheet, `${label}：源表 ${s.source.sheet}`);
           assert(s.rowSubtotals === exp.spec.rowSubtotals, `${label}：rowSubtotals=${s.rowSubtotals}`);
+        }
+        if (exp.calc) {
+          assert(
+            JSON.stringify(s.calcFields ?? []) === JSON.stringify(exp.calc),
+            `${label}：spec.calcFields 带进 spec（${JSON.stringify(s.calcFields ?? [])}）`,
+          );
+        } else {
+          assert(!s.calcFields, `${label}：不带 calcFields 时 spec 也没有（${JSON.stringify(s.calcFields ?? null)}）`);
         }
         if (exp.staticCheck) {
           // 转换 → 重算静态区 → 与夹具宿主表静态区逐格对拍（PB-3 对拍口径；源未改时刷新是同值重写）
@@ -2974,6 +3016,420 @@ async function testImportedRespecStripAttach(): Promise<void> {
   }
 }
 
+/* =====================================================================
+ * PV2-7：计算字段受限求值器（蓝本 §7.7 / §12-R12）
+ * ===================================================================== */
+
+/** 求值辅助：公式 + 简单字段表 → 数值或错误码字符串（单测直接断结果） */
+function evalFormula(formula: string, cols: Record<string, unknown> = {}): number | string {
+  const fieldIndex = new Map<string, number>(Object.keys(cols).map((n, i) => [n, i] as const));
+  const row = Object.keys(cols).map((n) => cols[n] as any);
+  const out = evaluateCalcColumns([{ name: "结果", formula }], fieldIndex, [row], "zh-CN");
+  const v = out[0][0];
+  if (typeof v === "number") return v;
+  return (v as any)?.error ?? "null";
+}
+
+function testCalcFieldEvaluator(): void {
+  console.log("== PV2-7: 受限求值器（四则 / 括号 / 优先级 / 除零 / 白名单函数） ==");
+  const eq = (a: unknown, b: unknown, msg: string): void => assert(String(a) === String(b), `${msg}（实际 ${String(a)}，期望 ${String(b)}）`);
+
+  // 四则与优先级
+  eq(evalFormula("2+3*4"), 14, "求值：优先级 2+3*4=14");
+  eq(evalFormula("(2+3)*4"), 20, "求值：括号 (2+3)*4=20");
+  eq(evalFormula("10/4"), 2.5, "求值：除法 10/4=2.5");
+  eq(evalFormula("10-2-3"), 5, "求值：左结合 10-2-3=5");
+  eq(evalFormula("-5+3"), -2, "求值：一元负号 -5+3=-2");
+  eq(evalFormula("2*-3"), -6, "求值：一元负号参与乘法 2*-3=-6");
+  eq(evalFormula("1.5e2+.5"), 150.5, "求值：数值字面量 1.5e2 与 .5");
+  eq(evalFormula(" 2 * ( 3 + 1 ) "), 8, "求值：空白容忍");
+  // Excel 除零语义
+  eq(evalFormula("10/0"), "#DIV/0!", "求值：除零 → #DIV/0!（Excel 语义）");
+  eq(evalFormula("0/0"), "#DIV/0!", "求值：0/0 → #DIV/0!");
+  eq(evalFormula("1/(1/0)"), "#DIV/0!", "求值：错误传播 1/(1/0)");
+  // 白名单函数
+  eq(evalFormula("ABS(-5)"), 5, "求值：ABS(-5)=5");
+  eq(evalFormula("abs(3-10)"), 7, "求值：函数名大小写不敏感 abs");
+  eq(evalFormula("ROUND(2.675, 2)"), 2.68, "求值：ROUND(2.675,2)=2.68（Excel 远离零 + 浮点缓冲）");
+  eq(evalFormula("ROUND(-2.5, 0)"), -3, "求值：ROUND(-2.5,0)=-3（远离零）");
+  eq(evalFormula("ROUND(1234.5678, -2)"), 1200, "求值：ROUND 负位数 1234.5678→1200");
+  eq(evalFormula("IF(1>2, 10, 20)"), 20, "求值：IF 条件假取第二分支");
+  eq(evalFormula("IF(2>=2, 10, 20)"), 10, "求值：IF 条件真取第一分支");
+  eq(evalFormula("IF(销售额>100, 销售额, 0)", { 销售额: 200 }), 200, "求值：中文字段引用 + IF");
+  eq(evalFormula("IF(销售额>100, 销售额, 0)", { 销售额: 80 }), 0, "求值：中文引用条件假");
+  eq(evalFormula("IF(1, 5)", { }), 5, "求值：IF 两参形式（省略 else 按 0）");
+  eq(evalFormula("IF(0, 5)"), 0, "求值：IF 两参条件假 → 0");
+  eq(evalFormula("IF(1=1, ABS(-2), ROUND(9.99,0))"), 2, "求值：IF 嵌套函数");
+  eq(evalFormula("1<>2"), 1, "求值：<> 结果为 TRUE(1)");
+  eq(evalFormula("IF(3<=3, 1, 0)"), 1, "求值：<= 比较");
+  // Excel 计算字段对源数据的口径
+  eq(evalFormula("销售额*2", { 销售额: null }), 0, "求值：空白按 0（Excel 计算字段口径）");
+  eq(evalFormula("销售额*2", { 销售额: "文本" }), 0, "求值：文本按 0（Excel 计算字段口径）");
+  eq(evalFormula("销售额+1", { 销售额: true }), 2, "求值：布尔 TRUE 按 1");
+  eq(evalFormula("销售额*2", { 销售额: { error: "#REF!" } }), "#REF!", "求值：源格错误值原样传递");
+  eq(evalFormula("IF(销售额>0, 销售额, 1/0)", { 销售额: 5 }), 5, "求值：IF 只求值被选分支（未选分支除零不影响）");
+  eq(evalFormula("9E300*9E300"), "#NUM!", "求值：溢出 → #NUM!");
+
+  // 拒绝矩阵（超出白名单即拒并给原因）
+  assertThrows(() => parseCalcFormula("", "zh-CN"), /公式不能为空/, "拒绝：空公式");
+  assertThrows(() => parseCalcFormula("   ", "zh-CN"), /公式不能为空/, "拒绝：全空白公式");
+  assertThrows(() => parseCalcFormula("2+", "zh-CN"), /公式不完整|语法有误/, "拒绝：悬空运算符 2+");
+  assertThrows(() => parseCalcFormula("(2+3", "zh-CN"), /公式不完整/, "拒绝：缺右括号");
+  assertThrows(() => parseCalcFormula("2 3", "zh-CN"), /末尾有多余内容/, "拒绝：缺运算符 2 3");
+  assertThrows(() => parseCalcFormula("SUM(销售额)", "zh-CN"), /SUM 不在支持范围.*聚合/, "拒绝：聚合函数明示不支持");
+  assertThrows(() => parseCalcFormula("COUNTIF(A:A, 1)", "zh-CN"), /语法有误|不在支持范围/, "拒绝：带条件的聚合函数（冒号是非法记号）");
+  assertThrows(() => parseCalcFormula("LEFT(销售额,2)", "zh-CN"), /LEFT 不在支持范围/, "拒绝：文本函数明示不支持");
+  assertThrows(() => parseCalcFormula("销售额!A1", "zh-CN"), /语法有误|多余内容/, "拒绝：跨表引用 !");
+  assertThrows(() => parseCalcFormula("2^3", "zh-CN"), /语法有误/, "拒绝：幂运算 ^");
+  assertThrows(() => parseCalcFormula("50%", "zh-CN"), /语法有误/, "拒绝：百分号字面量");
+  assertThrows(() => parseCalcFormula("IF(1,2,3,4)", "zh-CN"), /IF 需要 3 个参数/, "拒绝：IF 参数个数");
+  assertThrows(() => parseCalcFormula("ROUND(1)", "zh-CN"), /ROUND 需要 2 个参数/, "拒绝：ROUND 参数个数");
+  assertThrows(() => parseCalcFormula("ABS()", "zh-CN"), /ABS 需要 1 个参数/, "拒绝：ABS 参数个数");
+  assertThrows(() => parseCalcFormula("\"销售额\"*2", "zh-CN"), /语法有误/, "拒绝：带引号的引用");
+  assert(isCalcFormulaSupported("=销售额*0.1"), "接受：前导 =（Excel UI 风格）剥掉后可解析");
+
+  // fuzz：任意字符串不产生非 Error 异常（蓝本 §7.7「fuzz 一轮非法输入」）
+  const chars = "0123456789.+*/()<>[], \t销售额中文SUMIFABROUNDifsalesamount-=%!&|:;?\"'{}[]#eE";
+  let seed = 20261217;
+  const rnd = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  let fuzzOk = 0;
+  let fuzzNonError: string | null = null;
+  for (let i = 0; i < 500; i++) {
+    const len = 1 + Math.floor(rnd() * 14);
+    let s = "";
+    for (let j = 0; j < len; j++) s += chars[Math.floor(rnd() * chars.length)];
+    try {
+      parseCalcFormula(s);
+      evaluateCalcColumns([{ name: "X", formula: s }], new Map([["销售额", 0]]), [["销售额", 1]], "zh-CN");
+      fuzzOk++;
+    } catch (e: unknown) {
+      if (!(e instanceof Error)) {
+        fuzzNonError = `input=${JSON.stringify(s)} got=${String(e)}`;
+        break;
+      }
+    }
+  }
+  assert(fuzzNonError === null, `fuzz 500 条非法/合法输入只抛 Error 不崩（正常解析 ${fuzzOk} 条）`);
+
+  // 定义校验：checkCalcFields（validatePivotSpec 与面板即时校验同一份）
+  const srcFields = ["区域", "销售额", "数量"];
+  assert(checkCalcFields([{ name: "提成", formula: "销售额*0.1" }], srcFields, "zh-CN") === null, "校验：合法计算字段通过");
+  assert(/名称不能为空/.test(checkCalcFields([{ name: "", formula: "1" }], srcFields, "zh-CN") ?? ""), "校验：空名称拒绝");
+  assert(/与现有字段重复/.test(checkCalcFields([{ name: "销售额", formula: "1" }], srcFields, "zh-CN") ?? ""), "校验：与源字段重名拒绝");
+  assert(/与现有字段重复/.test(checkCalcFields([
+    { name: "A", formula: "1" }, { name: "A", formula: "2" },
+  ], srcFields, "zh-CN") ?? ""), "校验：计算字段彼此重名拒绝");
+  assert(/不存在的字段/.test(checkCalcFields([{ name: "提成", formula: "成本*2" }], srcFields, "zh-CN") ?? ""), "校验：引用不可解拒绝并带字段名");
+  assert(/循环引用/.test(checkCalcFields([
+    { name: "A", formula: "B+1" }, { name: "B", formula: "A+1" },
+  ], srcFields, "zh-CN") ?? ""), "校验：循环引用拒绝");
+  assert(/循环引用/.test(checkCalcFields([{ name: "自指", formula: "自指+1" }], srcFields, "zh-CN") ?? ""), "校验：自引用拒绝");
+  assert(checkCalcFields([
+    { name: "利润", formula: "销售额-数量" },
+    { name: "提成", formula: "利润*0.1" },
+    { name: "回提成", formula: "提成+利润*0" },
+  ], srcFields, "zh-CN") === null, "校验：链式引用（前向引用也允许）通过");
+  const cycle = findCalcRefCycle([
+    { name: "A", formula: "B" }, { name: "B", formula: "C" }, { name: "C", formula: "A" },
+  ]);
+  assert(!!cycle && cycle.join("→") === "A→B→C→A", `findCalcRefCycle：环名按环序（${(cycle ?? []).join("→")}）`);
+  assert(findCalcRefCycle([{ name: "A", formula: "销售额" }]) === null, "findCalcRefCycle：无环返回 null");
+}
+
+function testCalcFieldValidateAndCompute(): void {
+  console.log("== PV2-7: spec 校验 + compute 虚拟列进聚合 ==");
+  const grid: PivotGrid = [
+    ["区域", "季度", "销售额", "数量"],
+    ["东区", "Q1", 100, 10],
+    ["东区", "Q2", 200, 0],
+    ["西区", "Q1", 50, 5],
+    ["西区", "Q2", null, null],
+  ];
+  const base = {
+    name: "PivotTableC", source: { sheet: "订单明细", ref: "A1:D5" }, host: { sheet: "数据透视表", cell: "A3" },
+    filters: [] as string[], rows: ["区域"], cols: [], layout: "compact" as const,
+    rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+  };
+
+  // validatePivotSpec：计算字段只能放值区
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["提成"], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }], calcFields: [{ name: "提成", formula: "销售额*0.1" }] } as PivotSpec, grid),
+    /计算字段「提成」只能放在值区/,
+    "validatePivotSpec：计算字段进行区拒绝",
+  );
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["区域"], values: [{ field: "销售额", agg: "sum", caption: "x" }], calcFields: [{ name: "销售额", formula: "1" }] } as PivotSpec, grid),
+    /与现有字段重复/,
+    "validatePivotSpec：计算字段与源字段重名拒绝",
+  );
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["区域"], values: [{ field: "销售额", agg: "sum", caption: "x" }], calcFields: [{ name: "A", formula: "SUM(销售额)" }] } as PivotSpec, grid),
+    /SUM 不在支持范围/,
+    "validatePivotSpec：白名单外公式拒绝",
+  );
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["区域"], values: [{ field: "提成", agg: "sum", caption: "x" }] } as PivotSpec, grid),
+    /值字段引用了不存在的字段/,
+    "validatePivotSpec：值字段引用未定义的计算字段拒绝",
+  );
+  const okSpec: PivotSpec = {
+    ...base,
+    values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }],
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+  } as PivotSpec;
+  validatePivotSpec(okSpec, grid); // 不抛
+  assert(true, "validatePivotSpec：值字段引用计算字段通过（网格列数不变量不受影响——R12）");
+
+  // compute：线性公式逐行求值再聚合（与 Excel 语义一致）
+  const sum = computePivot(okSpec, grid, zhOpts);
+  const bySum = (label: string) => sum.rows.find((r) => r.label === label);
+  assert(pivotValuesEqual(bySum("东区")?.values[0] as any, 30), "compute：提成（sum）东区 = (100+200)*0.1 = 30");
+  assert(pivotValuesEqual(bySum("西区")?.values[0] as any, 5), "compute：提成（sum）西区 = (50+空白0)*0.1 = 5");
+  assert(pivotValuesEqual(sum.grandTotal.values[0] as any, 35), "compute：总计行也按虚拟列聚合 = 35");
+  assert(pivotValuesEqual(sum.grandTotal.rowTotals[0] as any, 35), "compute：rowTotals 同口径");
+  const avgC = computePivot({ ...okSpec, values: [{ field: "提成", agg: "avg", caption: "平均项:提成" }] } as PivotSpec, grid, zhOpts);
+  assert(pivotValuesEqual(avgC.rows.find((r) => r.label === "东区")?.values[0] as any, 15), "compute：avg 按虚拟列 = (10+20)/2 = 15");
+  const cntC = computePivot({ ...okSpec, values: [{ field: "提成", agg: "count", caption: "计数项:提成" }] } as PivotSpec, grid, zhOpts);
+  assert(cntC.rows.find((r) => r.label === "西区")?.values[0] === 2, "compute：count 按虚拟列非空格计（空白→0 也算一格）");
+
+  // compute：除零错误按 Excel 语义传进聚合（sum → #DIV/0!，count 照常计数）
+  const divGrid: PivotGrid = [
+    ["区域", "季度", "销售额", "数量"],
+    ["东区", "Q1", 100, 10],
+    ["东区", "Q2", 200, 0],
+    ["西区", "Q1", 50, 5],
+    ["西区", "Q2", 40, 4],
+  ];
+  const divSpec: PivotSpec = {
+    ...base,
+    values: [{ field: "单价", agg: "sum", caption: "求和项:单价" }],
+    calcFields: [{ name: "单价", formula: "销售额/数量" }],
+  } as PivotSpec;
+  const div = computePivot(divSpec, divGrid, zhOpts);
+  assert(div.rows.find((r) => r.label === "东区")?.values[0] === "#DIV/0!", "compute：200/0 的行错误传给 sum（东区 → #DIV/0!）");
+  assert(pivotValuesEqual(div.rows.find((r) => r.label === "西区")?.values[0] as any, 10 + 10), "compute：西区 50/5+40/4=20（无错误行正常累加）");
+  assert(div.grandTotal.values[0] === "#DIV/0!", "compute：总计行含错误 → #DIV/0!");
+  assert(div.rows.find((r) => r.label === "东区")?.rowTotals[0] === "#DIV/0!", "compute：rowTotals 同样传错误");
+  const divCount = computePivot({ ...divSpec, values: [{ field: "单价", agg: "count", caption: "计数项:单价" }] } as PivotSpec, divGrid, zhOpts);
+  assert(divCount.grandTotal.values[0] === 4, "compute：count 对错误值格照常计数（4 行全非空）");
+
+  // compute：非线性公式逐行求值 ≠ 对聚合值求值（蓝本「逐行求值再聚合」的关键证据）
+  const ratioGrid: PivotGrid = [
+    ["区域", "销售额", "数量"],
+    ["东区", 100, 10],
+    ["东区", 300, 10],
+  ];
+  const ratioSpec: PivotSpec = {
+    ...base, source: { sheet: "订单明细", ref: "A1:C3" }, rows: ["区域"],
+    values: [{ field: "单价", agg: "sum", caption: "求和项:单价" }],
+    calcFields: [{ name: "单价", formula: "销售额/数量" }],
+  } as PivotSpec;
+  const ratio = computePivot(ratioSpec, ratioGrid, zhOpts);
+  assert(pivotValuesEqual(ratio.rows.find((r) => r.label === "东区")?.values[0] as any, 10 + 30), "compute：逐行求值 100/10+300/10=40（不是 400/20=20）");
+
+  // compute：能力校验感知计算字段（虚拟列含数值 → 全聚合可用）
+  const caps = pivotValueFieldCapabilities(okSpec, grid, zhOpts);
+  assert(caps.length === 1 && caps[0].allowed && caps[0].allowedAggs.length === 5, `caps：计算字段全聚合可用（${caps[0]?.allowedAggs}）`);
+  const badFormulaSpec: PivotSpec = { ...okSpec, calcFields: [{ name: "提成", formula: "MIN(销售额)" }] } as PivotSpec;
+  assertThrows(() => pivotValueFieldCapabilities(badFormulaSpec, grid, zhOpts), /MIN 不在支持范围/, "caps：白名单外公式在能力校验前被 validate 拦");
+
+  // compute：多计算字段链式引用（拓扑序）+ 列字段组合 + 多值字段混合源字段
+  const chainGrid: PivotGrid = [
+    ["区域", "季度", "销售额"],
+    ["东区", "Q1", 100],
+    ["东区", "Q2", 260],
+    ["西区", "Q1", 60],
+    ["西区", "Q2", 40],
+  ];
+  const chainSpec: PivotSpec = {
+    ...base, source: { sheet: "订单明细", ref: "A1:C5" }, cols: ["季度"],
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "提成取整", agg: "sum", caption: "求和项:提成取整" },
+    ],
+    calcFields: [
+      { name: "提成", formula: "销售额*0.1" },
+      { name: "提成取整", formula: "ROUND(提成, 0)" },
+    ],
+  } as PivotSpec;
+  const chain = computePivot(chainSpec, chainGrid, zhOpts);
+  const q1提成 = chain.rows.find((r) => r.label === "东区")?.values.find((_, i) => chain.columns[i]?.value.field === "提成取整" && chain.columns[i]?.colLabels[0] === "Q1");
+  assert(pivotValuesEqual(q1提成 as any, Math.round(100 * 0.1)), "compute：链式计算字段（提成→提成取整）按拓扑序求值 + 列组合");
+  const grand提成 = chain.grandTotal.values.find((_, i) => chain.columns[i]?.value.field === "提成取整" && chain.columns[i]?.isTotal);
+  assert(pivotValuesEqual(grand提成 as any, Math.round(460 * 0.1)), "compute：链式计算字段的总计 = ROUND(460*0.1) = 46");
+}
+
+async function testCalcFieldXmlWriteBack(): Promise<void> {
+  console.log("== PV2-7: XML 写回（cacheField@formula + dataField 引用 + 整包自检 + 往返） ==");
+  const toAb = (buf: any): ArrayBuffer => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+  const grid: PivotGrid = [
+    ["区域", "季度", "销售额"],
+    ["东区", "Q1", 100],
+    ["东区", "Q2", 200],
+    ["西区", "Q1", 50],
+    ["西区", "Q2", 110],
+  ];
+  const spec: PivotSpec = {
+    name: "PivotTableCalc", source: { sheet: "订单明细", ref: "A1:C5" }, host: { sheet: "数据透视表", cell: "A3" },
+    filters: [], rows: ["区域"], cols: ["季度"],
+    values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }],
+    calcFields: [{ name: "提成", formula: "IF(销售额>100, 销售额, 销售额*0.1)" }],
+    layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+  } as PivotSpec;
+
+  // 纯函数三部件
+  const parts = buildPivotParts(spec, grid);
+  assert(
+    parts.cacheDefinitionXml.includes(`<cacheField name="提成" numFmtId="0" formula="IF(销售额&gt;100, 销售额, 销售额*0.1)" databaseField="0"/>`),
+    `写回：cacheField 带 formula + databaseField="0"（XML 转义比较符）`,
+  );
+  assert(parts.cacheDefinitionXml.includes('<cacheFields count="4">'), "写回：cacheFields count = 源字段 3 + 计算字段 1");
+  assert(!/formula="[^"]*"/.test(parts.cacheRecordsXml ?? "") && (parts.cacheRecordsXml === undefined || !parts.cacheRecordsXml.includes("提成")),
+    "写回：saveData=0 不写 records；计算字段不进 records");
+  const ptXml = parts.pivotTableXml;
+  assert(ptXml.includes('<pivotFields count="4">'), "写回：pivotFields count 与 cacheFields 对齐（4）");
+  assert(/<pivotField dataField="1" showAll="0"\/>/.test(ptXml), "写回：计算字段的 pivotField 是 dataField 形状");
+  assert(ptXml.includes('<dataField name="求和项:提成" fld="3" subtotal="sum" baseField="0" baseItem="0"/>'),
+    "写回：dataField@fld 指向计算字段的下标（源字段数 3 → fld=3）");
+  assert(!ptXml.includes('axis="axisRow" showAll="0" dataField="1"') || !ptXml.includes('axis="axisRow" dataField="1"'), "写回：计算字段不占行轴");
+
+  // saveData=1：records 只含源字段
+  const partsSaved = buildPivotParts(spec, grid, { saveData: true });
+  const recXml = partsSaved.cacheRecordsXml ?? "";
+  assert(recXml.includes("<r>") && !recXml.includes("提成") && recXml.includes("<n v="), "写回：saveData=1 的 records 每行只含源字段格");
+  assert(recXml.match(/<r>/g)?.length === 4, "写回：records 行数 = 源数据行数（4）");
+
+  // 整包接线 + 自检
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("订单明细");
+  ws.addRow(grid[0]);
+  for (let r = 1; r < grid.length; r++) ws.addRow(grid[r] as any);
+  wb.addWorksheet("数据透视表");
+  const zip = await JSZip.loadAsync(toAb(await wb.xlsx.writeBuffer()));
+  await attachPivotPackage(zip, spec, grid);
+  const checkErrors = await checkPivotPackage(zip);
+  assert(checkErrors.length === 0, `写回：整包自检过（${checkErrors.join("; ")}）`);
+  const cdOut = (await zip.file("xl/pivotCache/pivotCacheDefinition1.xml")?.async("string")) ?? "";
+  assert(cdOut.includes('formula="IF(销售额&gt;100, 销售额, 销售额*0.1)"') && cdOut.includes('databaseField="0"'), "写回：接进工作簿的缓存部件含公式（转义在位）");
+
+  // openpyxl 之外的 schema 侧证：字段名指纹不含计算字段（parseCacheDefinition）
+  const baseMeta = parseCacheDefinition(cdOut);
+  assert(baseMeta.fieldNames.join("|") === "区域|季度|销售额", `写回：A 轻量解析的字段名指纹不含计算字段（${baseMeta.fieldNames}）`);
+  const det = parseCacheDefinitionDetail(cdOut);
+  assert(det.fieldNames.length === 4 && det.fields[3]?.formula === "IF(销售额>100, 销售额, 销售额*0.1)", "写回：详细解析读回 formula（XML 转义还原）");
+
+  // 往返：zip → 快照 → 解析 → 转换 → spec.calcFields / 值引用 → 重算一致
+  const outBuf = (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const snap: any = await xlsxToSnapshot(outBuf);
+  const raw = snap.__pivotRaw;
+  const parsed = parsePivotsFromRaw(raw).find((p) => p.name === "PivotTableCalc");
+  assert(!!parsed, "往返：解析出计算字段表");
+  assert((parsed?.calcFields ?? []).length === 1 && parsed?.calcFields?.[0]?.name === "提成" && parsed?.calcFields?.[0]?.index === 3,
+    "往返：ParsedPivot.calcFields 带下标与公式");
+  assert(parsed?.recalc.supported === true, "往返：白名单内公式不再判只读（判定第 1 条放宽）");
+  const converted = convertImportedPivot(parsed!, { sheetNames: snap.sheets.map((s: any) => String(s.name)) });
+  assert(converted.ok && (converted.spec.calcFields ?? []).length === 1 && converted.spec.values[0]?.field === "提成",
+    "往返：转换器带进 spec.calcFields 且值字段引用计算字段");
+  const headRow = ["区域", "季度", "销售额"];
+  const converted2 = convertImportedPivot(parsed!, { sourceHeader: headRow });
+  assert(converted2.ok, "往返：源表头对账只对源字段（计算字段排除在第 12 条外）");
+  if (converted.ok) {
+    const g2 = pivotGridFromSnapshot(snap, converted.spec.source);
+    assert(!!g2, "往返：源网格可抽取");
+    if (g2) {
+      const { render } = renderPivotFromGrid(converted.spec, g2, { lang: "zh-CN" });
+      // 行序：东区 < 西区；列序：Q1 < Q2；数据格 (headerRows, 2) = 东区 Q2 = IF(200>100, 200, 20) = 200
+      const val = render.cells.find((c) => c.r === render.headerRows && c.c === 2)?.v;
+      assert(pivotValuesEqual(val as any, 200), "往返：重算静态区 = IF(销售额>100, 销售额, …) = 200（东区 Q2）");
+    }
+  }
+
+  // 白名单外公式的表：parse 判只读 + 原因（写出器本身按 validate 拒绝白名单外公式——
+  // 所以这里直接把合法产物的缓存部件补丁成 SUM 公式，等价 Excel 写出的文件形态）
+  assert(!isCalcFormulaSupported("SUM(销售额)/2"), "白名单外：SUM 公式判不支持");
+  assertThrows(
+    () => validatePivotSpec({ ...spec, calcFields: [{ name: "提成", formula: "SUM(销售额)/2" }] } as PivotSpec, grid),
+    /SUM 不在支持范围/,
+    "白名单外：写出前 validatePivotSpec 拒绝（attach 不会把非法公式写进文件）",
+  );
+  const cdPatched = cdOut.replace('formula="IF(销售额&gt;100, 销售额, 销售额*0.1)"', 'formula="SUM(销售额)/2"');
+  assert(cdPatched !== cdOut, "白名单外：缓存部件补丁生效");
+  const zip2 = await JSZip.loadAsync(toAb(await wb.xlsx.writeBuffer()));
+  await attachPivotPackage(zip2, spec, grid);
+  zip2.file("xl/pivotCache/pivotCacheDefinition1.xml", cdPatched);
+  const out2 = (await zip2.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const snap2: any = await xlsxToSnapshot(out2);
+  const parsed2 = parsePivotsFromRaw(snap2.__pivotRaw).find((p) => p.name === "PivotTableCalc");
+  assert(parsed2?.recalc.supported === false && parsed2?.recalc.reasons.some((r) => r.kind === "calculatedField"),
+    "白名单外：recalc 判只读且带 calculatedField 原因");
+  const converted3 = convertImportedPivot(parsed2!, {});
+  assert(!converted3.ok && converted3.issues.some((i) => i.rule === 1 && i.kind === "calculatedField"),
+    "白名单外：转换判定只读（rule 1）");
+}
+
+function testCalcFieldImportedSpec(): void {
+  console.log("== PV2-7: 导入表判定放宽（轴上计算字段 / 白名单内进 spec） ==");
+  // 结构性拒绝 ①：计算字段放在行轴上（只能做值字段）
+  const mkParsed = (overrides: Partial<ParsedPivot>): ParsedPivot => ({
+    name: "PivotTable1",
+    hostSheet: "透视表",
+    host: { sheet: "透视表", cell: "A3" },
+    source: { sheet: "订单明细", ref: "A1:C120" },
+    hasWorksheetSource: true,
+    sourceFields: ["区域", "季度", "销售额"],
+    filters: [], cols: [], rows: [],
+    values: [],
+    filterFields: [], colFields: [], rowFields: [],
+    rowAxisIndexes: [], colAxisIndexes: [],
+    pageFieldItems: [],
+    layoutFlags: { compact: true, compactData: true, outline: false, outlineData: false, indent: 0 },
+    rowGrandTotals: true, colGrandTotals: true,
+    rowSubtotals: false, colSubtotals: false,
+    rowSubtotalTop: true, colSubtotalTop: true,
+    recalc: { supported: true, reasons: [] },
+    ...overrides,
+  } as ParsedPivot);
+
+  const axisParsed = mkParsed({
+    rows: ["提成"],
+    rowFields: [{ index: 3, name: "提成", compact: true, outline: true, subtotals: true, subtotalTop: true, calculated: true, formula: "销售额*0.1" }],
+    rowAxisIndexes: [3],
+    values: [{ field: "销售额", agg: "sum", rawSubtotal: "sum", caption: "求和项:销售额", showDataAs: "normal" }],
+    calcFields: [{ index: 3, name: "提成", formula: "销售额*0.1" }],
+  });
+  const axisRes = convertImportedPivot(axisParsed, {});
+  assert(!axisRes.ok && axisRes.issues.some((i) => i.rule === 1 && i.kind === "calculatedField"),
+    "导入判定：轴上的计算字段只读（rule 1 + 只能作为值字段）");
+
+  // 白名单内：转换带 spec.calcFields；表头对账排除计算字段
+  const calcParsed = mkParsed({
+    rows: ["区域"],
+    rowFields: [{ index: 0, name: "区域", compact: true, outline: true, subtotals: false, subtotalTop: true }],
+    values: [{ field: "提成", agg: "sum", rawSubtotal: "sum", caption: "求和项:提成", showDataAs: "normal" }],
+    sourceFields: ["区域", "季度", "销售额", "提成"],
+    calcFields: [{ index: 3, name: "提成", formula: "销售额*0.1" }],
+  });
+  const calcRes = convertImportedPivot(calcParsed, { sourceHeader: ["区域", "季度", "销售额"] });
+  assert(calcRes.ok, `导入判定：白名单内计算字段可转换（${calcRes.ok ? "" : calcRes.issues.map((i) => `${i.rule}:${i.kind}`).join(",")}）`);
+  assert(calcRes.ok && (calcRes.spec.calcFields ?? []).length === 1 && calcRes.spec.values[0]?.field === "提成",
+    "导入判定：spec.calcFields 与值引用都在");
+  const judged = judgeImportedRefreshable(calcParsed);
+  assert(judged.refreshable, "导入判定：pivot-list 口径（judgeImportedRefreshable）一致为可刷新");
+
+  // 引用不可解的计算字段：rule 1 原因（parse 收窄后由转换器补查兜底）
+  const badRefParsed = mkParsed({
+    values: [{ field: "提成", agg: "sum", rawSubtotal: "sum", caption: "求和项:提成", showDataAs: "normal" }],
+    sourceFields: ["区域", "季度", "销售额", "提成"],
+    calcFields: [{ index: 3, name: "提成", formula: "成本*2" }],
+  });
+  const badRefRes = convertImportedPivot(badRefParsed, {});
+  assert(!badRefRes.ok && badRefRes.issues.some((i) => i.rule === 1 && i.kind === "calculatedField"),
+    "导入判定：公式引用不可解的计算字段只读");
+}
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -3006,6 +3462,12 @@ async function main(): Promise<void> {
 
   console.log("== PV2-4: 导入表改档摘旧接新 ==");
   await testImportedRespecStripAttach();
+
+  console.log("== PV2-7: 计算字段受限求值器 ==");
+  testCalcFieldEvaluator();
+  testCalcFieldValidateAndCompute();
+  await testCalcFieldXmlWriteBack();
+  testCalcFieldImportedSpec();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);
