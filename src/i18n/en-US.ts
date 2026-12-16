@@ -43,6 +43,7 @@ export const enUS: MessageTree = {
     },
     notConnectedSettings: "Not connected — go to Settings → Assistant and add an API key",
     notConnectedShort: "Not connected — add an API key in Settings → Assistant",
+    roundFailed: "This round didn't finish: {msg}",
     suggest: {
       chart: "Chart {name}",
       currentRange: "Current selection {sheet}!{range}",

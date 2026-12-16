@@ -38,6 +38,7 @@ export const zhCN = {
     },
     notConnectedSettings: "未连接：请到 设置 → 智能 填 API Key",
     notConnectedShort: "未连接：设置 → 智能 填 API Key",
+    roundFailed: "这轮没跑完：{msg}",
     suggest: {
       chart: "图表 {name}",
       currentRange: "当前选区 {sheet}!{range}",

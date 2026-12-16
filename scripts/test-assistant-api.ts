@@ -11,6 +11,7 @@ import {
   emptyTrack,
   fnv1a,
   mergeTranscript,
+  pathResetMark,
   pendingConfirmView,
   pickConversationForDoc,
   type ApiSnapshotInput,
@@ -109,19 +110,37 @@ function testEntryMapping() {
   const e3 = buildEntries(t3, snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, error: "boom" }] }));
   assert(e3[0].receipt?.error === "boom" && e3[0].receipt?.result === undefined, "失败回执带 error、不带 result");
 
-  // messageId 附加：文本对得上才挂，且挂过就记牢（重刷仍在）
-  const t4 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] })).track;
-  const snap4 = snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] });
-  const first = buildEntries(t4, snap4, { messageId: "api-1", text: "在 A1 写入 123" });
-  assert(first[0].messageId === "api-1", "POST 对应的 user 条目挂上 messageId");
-  const again = buildEntries(t4, snap4, null);
-  assert(again[0].messageId === "api-1", "重刷应答 messageId 不丢（记账在账本里）");
+  // messageId 来自消息自己的 apiId 章（POST 随消息入列、随会话持久化）：实况/持久层都天然带
+  const t4 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123", apiId: "api-1" }] })).track;
+  const first = buildEntries(t4, snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123", apiId: "api-1" }] }));
+  assert(first[0].messageId === "api-1", "带 apiId 章的 user 条目挂上 messageId");
+  const again = buildEntries(t4, snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123", apiId: "api-1" }] }));
+  assert(again[0].messageId === "api-1", "重刷应答 messageId 不丢（章在消息上，不在账本里）");
+  const plain = buildEntries(mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "手打的" }] })).track, snap({ messages: [{ id: 1, kind: "user", text: "手打的" }] }));
+  assert(plain[0].messageId === undefined, "面板手打的 user 消息不带 messageId");
   const mismatch = buildEntries(mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] })).track, snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] }), { messageId: "api-2", text: "在 A1 写入 123" });
   assert(mismatch[0].messageId === undefined, "文本对不上不乱挂 messageId（面板用户插话抢先的情况）");
 
   // since 过滤由调用方做（filter seq > since）——这里只保证 seq 可比
   const since2 = entries.filter((e) => e.seq > 2);
   assert(since2.length === 2, "since 语义成立（seq > since）");
+
+  // Y7：模型调用失败的一轮在流水里是 status 条目（带本地化错误文案），API 可判读
+  let t7 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "hi" }, { id: 2, kind: "status", text: "这轮没跑完：DeepSeek API 502" }] })).track;
+  const e7 = buildEntries(t7, snap({ messages: [{ id: 1, kind: "user", text: "hi" }, { id: 2, kind: "status", text: "这轮没跑完：DeepSeek API 502" }] }));
+  assert(e7.length === 2 && e7[1].role === "status" && e7[1].text.includes("502"), "失败轮的 status 条目进流水（role=status 带错误文案）");
+}
+
+/* ---------- 游标口径切换（Y3）：live ↔ 持久层 / 换会话都要给 reset ---------- */
+
+function testPathResetMark() {
+  assert(pathResetMark(null, "c1", true) === false, "第一次应答不算口径切换");
+  assert(pathResetMark({ conversationId: "c1", live: true }, "c1", true) === false, "同会话同口径：不 reset");
+  assert(pathResetMark({ conversationId: "c1", live: true }, "c1", false) === true, "面板关掉转持久层（live→stored）：要 reset");
+  assert(pathResetMark({ conversationId: "c1", live: false }, "c1", true) === true, "面板打开转实况（stored→live）：要 reset");
+  assert(pathResetMark({ conversationId: "c1", live: true }, "c2", true) === true, "换会话：要 reset");
+  // G2 场景：重启后第一次是 stored 读（known:false 不记口径），再发消息转 live —— 第一条 live 应答要 reset
+  assert(pathResetMark({ conversationId: "c1", live: false }, "c1", true) === true, "重启后 stored→live 也要 reset（G2）");
 }
 
 /* ---------- 确认卡可见性 ---------- */
@@ -170,12 +189,15 @@ function testPickConversationForDoc() {
 function testWiring() {
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes("apiBus?: AgentApiBus"), "侧栏有 apiBus prop");
-  assert(/apiBus\.send = \(text: string\) => sendRef\.current\(text\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（与面板同一条发送链路）");
-  assert(sidebar.includes("bus.send = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息）");
+  assert(/apiBus\.send = \(text: string, apiId\?: string\) => sendRef\.current\(text, undefined, false, apiId\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（messageId 作为 apiId 章随消息入列）");
+  assert(sidebar.includes("bus.send = null; bus.answerAsk = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息/答卡）");
   assert(/ready: connected \|\| !!\(window as any\).__SHEETPI__\?\.agentMock/.test(sidebar), "快照的 ready 口径与 send() 的放行条件一致");
-  assert(sidebar.includes("docId: activeDocId() || undefined"), "保存会话带 docId（撞名修复的落点）");
-  assert(sidebar.includes("list.find((c) => !c.archived && c.docId === docId)"), "恢复优先按文档 id 归位");
-  assert(sidebar.includes("if (!recent) recent = list.find((c) => !c.archived);"), "没有归属会话时退回旧行为（最近未归档）");
+  // Y2：会话真实按文档 id 归属——切换换会话、忙时顺延、归属跟着会话走
+  assert(sidebar.includes("docId: convDocRef.current || activeDocId() || undefined"), "保存会话带 docId（撞名修复的落点）");
+  assert(sidebar.includes("const convDocRef = useRef(\"\")"), "会话绑定当前文档（convDocRef）");
+  assert(sidebar.includes("recent = pickConversationForDoc(list as any, docId) as StoredConversation | undefined"), "恢复复用 pickConversationForDoc 纯函数（与 API 同一套判定）");
+  assert(sidebar.includes("convDocRef.current = c.docId || activeDocId() || convDocRef.current"), "手动挑历史会话时重新绑定归属");
+  assert(sidebar.includes("settled: historyReady && !convSwitching"), "settled 包含「会话切换进行中」（桥在此窗口排队）");
 
   const app = src("../src/App.tsx");
   assert(app.includes("installAssistantApi({"), "App 安装桥");
@@ -187,9 +209,31 @@ function testWiring() {
   assert(bridge.includes('invoke("sheetpi_assistant_api_respond"'), "桥经命令回帖");
   assert(bridge.includes('"sheetpi://assistant-api"'), "桥监听约定事件名");
   assert(bridge.includes('error: "confirm_pending"'), "确认卡挂着时非确认话术回 409（不静默吞）");
+  // Y1：澄清卡的文本就是回答（与面板输入框同一条 answerAsk 路），不再有 409 ask_pending 死锁
+  assert(bridge.includes("opts.getBus()?.answerAsk?.(hit ?? text)"), "澄清卡：命中选项用选项原文，其余文本原样作答");
+  assert(bridge.includes("askAnswered: true"), "澄清卡回答回 askAnswered:true（可判读的确定性回执）");
   assert(bridge.includes('error: "doc_not_active"'), "docId 不是活动文档时回 409（不越文档操作）");
   assert(bridge.includes('error: "busy"'), "管线忙时普通消息回 409（不丢消息）");
+  // Y7：失败轮对 API 可见——快照带 error、应答带 lastError，流水里 status 条目留痕
+  assert(sidebar.includes("error: error || \"\""), "快照带当前错误态（send 开始清空、失败置上）");
+  assert(sidebar.includes('kind: "status", text: tf("agent.roundFailed"'), "失败轮在流水里加 status 条目（面板与 API 都看得到）");
+  assert(bridge.includes("lastError: live!.error || null"), "messages 应答带 lastError 字段");
+  // Y3：口径切换（live ↔ 持久层 / 换会话）给确定性 reset 信号
+  assert(bridge.includes("const switched = pathResetMark(lastServed, live!.conversationId, true);"), "live 应答前先算口径切换");
+  assert(bridge.includes("pathResetMark(lastServed, storedConvId, false)"), "持久层应答同样算口径切换");
+  assert(bridge.includes("let lastServed: { conversationId: string; live: boolean } | null = null;"), "桥记住上一次的记账口径");
+  assert(bridge.includes("const usableLive = !!live && !!live.conversationId"), "会话未恢复完（空 convId）不当作 live 口径");
+  // messageId 在持久层口径同样挂账（lastApi 跨面板开关存活，按文本对上第一条未挂账的 user 条目）
+  assert(bridge.includes("if (m.apiId) u.messageId = String(m.apiId);"), "stored 路径映射消息上的 apiId 章（messageId 跨口径一致）");
+  // B1：恢复完成前不发消息——快照带 settled，桥排队等待
+  const apiStore = src("../src/assistantApiStore.ts");
+  assert(sidebar.includes("settled: historyReady"), "快照暴露 settled（恢复未完成时为 false）");
+  assert(bridge.includes("waitForSettled(opts, snap)"), "桥发消息前等 settled（顺序确定，不被恢复整体替换）");
+  assert(apiStore.includes("settled?: boolean"), "快照类型带 settled 字段");
   assert(bridge.includes('if (!isTauri) return () => {}'), "浏览器 dev 页无桥（no-op）");
+  assert(sidebar.includes("apiBus.answerAsk = (text: string)"), "侧栏把 answerAsk 挂到桥上（免选项也能答）");
+  assert(sidebar.includes("answerAsk(v || { skipped: true })"), "空文本按「跳过」语义（与面板 Enter 路径一致）");
+  assert(sidebar.includes("bus.answerAsk = null;"), "侧栏卸载时清空 answerAsk 钩子");
 
   const store = src("../src/chatStore.ts");
   assert(store.includes("docId?: string"), "会话存储带 docId 字段");
@@ -221,6 +265,7 @@ function testI18nParity() {
 function main() {
   testTrackSequencing();
   testEntryMapping();
+  testPathResetMark();
   testConfirmVisibility();
   testPickConversationForDoc();
   testWiring();

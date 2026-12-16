@@ -107,8 +107,11 @@ function testSidebarSource() {
   // 2.14 设置项
   assert(s.includes("props.showToolCalls ?? storedPrefs?.showToolCalls") && s.includes("if (!showToolCalls)"), "设置：showToolCalls 关闭时折叠工具消息");
   assert(s.includes("if (keepHistory) {") && s.includes("if (!keepHistory || !convId"), "设置：keepHistory 关闭时不恢复、不持久化对话");
-  assert(s.includes("recent = list.find((c) => !c.archived && c.docId === docId)"), "会话恢复优先按文档 id 归位（撞名修复）");
-  assert(s.includes("if (!recent) recent = list.find((c) => !c.archived);"), "会话恢复在无归属时退回旧行为（最近未归档）");
+  assert(s.includes("recent = pickConversationForDoc(list as any, docId) as StoredConversation | undefined"), "会话恢复只认当前文档自己的会话（Y2 按 docId 真归位）");
+  assert(/} else \{\s*recent = list\.find\(\(c\) => !c\.archived\);/.test(s), "引擎给不出 docId 才退回旧行为（最近未归档）");
+  assert(s.includes("const switchDocConvRef = useRef<(docId: string) => Promise<void>>"), "文档切换时换到该文档名下的会话（Y2）");
+  assert(s.includes("if (busyRef.current || confirmRef.current || askRef.current) return;"), "管线忙/卡挂着时切换顺延到下一个 tick（不与进行中的一轮互踩）");
+  assert(s.includes("docId: convDocRef.current || activeDocId() || undefined"), "保存时盖的是会话绑定的文档章（不是存盘时刻的活动文档）");
   assert(s.includes("读表=只读元数据/选区"), "设置：allowWholeSheet 关闭时在环境说明里写明限制");
   // 语音 5.1–5.6
   assert(!s.includes("const noRe") && !s.includes("const yesRe"), "语音：旧的宽松确认词正则已移除");

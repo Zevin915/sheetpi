@@ -30,7 +30,7 @@ export interface ApiEntry {
     error?: string;
     undoable?: boolean;
   };
-  /** 只挂在这条是「API 发进去的那条用户消息」时：POST /v1/message 返回的 messageId */
+  /** 只挂在这条是「API 发进去的那条用户消息」时：POST /v1/message 返回的 messageId（来源：面板消息上的 apiId 章） */
   messageId?: string;
 }
 
@@ -39,13 +39,11 @@ export interface ApiTrack {
   conversationId: string;
   /** 面板消息 id（数字）→ (seq, ts) */
   seqByItem: Record<number, { seq: number; ts: number }>;
-  /** 已经附带过 messageId 的条目（seq → messageId），重刷应答时不重复attach */
-  messageIds: Record<number, string>;
   nextSeq: number;
 }
 
 export function emptyTrack(): ApiTrack {
-  return { conversationId: "", seqByItem: {}, messageIds: {}, nextSeq: 1 };
+  return { conversationId: "", seqByItem: {}, nextSeq: 1 };
 }
 
 /** 桥从面板读到的实时快照（AgentSidebar 每次渲染刷新） */
@@ -54,6 +52,14 @@ export interface ApiSnapshotInput {
   conversationId: string;
   /** 管线是否在跑（busy=true 时普通新消息会被拒 409） */
   busy: boolean;
+  /**
+   * B1：面板状态是否就绪（会话恢复完成、没有正在进行的会话切换）。
+   * false 期间桥要排队等，不能发——恢复的 setMessages 会把先发进去的消息整体替换掉。
+   * undefined（旧桥实现没这个字段）按就绪处理，不阻塞。
+   */
+  settled?: boolean;
+  /** Y7：当前错误态（send 开始清空、模型调用失败置上）；空串 = 最近一轮没出错 */
+  error?: string;
   /** 面板消息列表（UIMessage 结构：kind = user/assistant/tool/status/web） */
   messages: any[];
   /** 确认卡挂着时的内容；没有则 null */
@@ -73,12 +79,12 @@ export interface ApiSnapshotInput {
  */
 export function mergeTranscript(prev: ApiTrack, snap: ApiSnapshotInput): { track: ApiTrack; reset: boolean } {
   if (!snap.conversationId) {
-    return { track: { conversationId: prev.conversationId, seqByItem: { ...prev.seqByItem }, messageIds: { ...prev.messageIds }, nextSeq: prev.nextSeq }, reset: false };
+    return { track: { conversationId: prev.conversationId, seqByItem: { ...prev.seqByItem }, nextSeq: prev.nextSeq }, reset: false };
   }
   const switched = prev.conversationId !== "" && prev.conversationId !== snap.conversationId;
   const track: ApiTrack = switched
     ? { ...emptyTrack(), conversationId: snap.conversationId }
-    : { conversationId: snap.conversationId, seqByItem: { ...prev.seqByItem }, messageIds: { ...prev.messageIds }, nextSeq: prev.nextSeq };
+    : { conversationId: snap.conversationId, seqByItem: { ...prev.seqByItem }, nextSeq: prev.nextSeq };
   for (const m of snap.messages ?? []) {
     const id = Number(m?.id);
     if (!Number.isFinite(id) || track.seqByItem[id]) continue;
@@ -100,7 +106,12 @@ function tryParseResult(raw: unknown): any {
 /** 面板消息 → API 条目；认不出的 kind 返回 null（账本里也不会有它的号） */
 export function entryFor(msg: any, seq: number, ts: number): ApiEntry | null {
   const kind = String(msg?.kind ?? "");
-  if (kind === "user") return { seq, role: "user", text: String(msg.text ?? ""), ts };
+  if (kind === "user") {
+    const e: ApiEntry = { seq, role: "user", text: String(msg.text ?? ""), ts };
+    // API 发进去的消息盖了 apiId 章（随会话持久化）：实况/持久层两条口径都能对账
+    if (msg.apiId) e.messageId = String(msg.apiId);
+    return e;
+  }
   if (kind === "assistant") return { seq, role: "assistant", text: String(msg.text ?? ""), ts };
   if (kind === "status") return { seq, role: "status", text: String(msg.text ?? ""), ts };
   if (kind === "tool") {
@@ -138,11 +149,9 @@ export function entryFor(msg: any, seq: number, ts: number): ApiEntry | null {
 
 /**
  * 产出 GET /v1/messages 的应答数组：按面板当前顺序取账本里的号，正文现取。
- * attach: POST 时记下的 {messageId, text}——第一条还没挂 messageId、文本对得上的 user 条目
- * 挂上它（挂过就记进账本，之后每次重刷都带上）。对不上就不挂：面板用户插话抢了先，
- * messageId 不能乱安到别人头上，外部代理按返回顺序对齐即可。
+ * messageId 来自面板消息自己的 apiId 章（POST 时随消息入列并持久化），两条口径都能对上。
  */
-export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput, attach?: { messageId: string; text: string } | null): ApiEntry[] {
+export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput): ApiEntry[] {
   const entries: ApiEntry[] = [];
   for (const m of snap.messages ?? []) {
     const id = Number(m?.id);
@@ -150,12 +159,6 @@ export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput, attach?: {
     if (!hit) continue;
     const e = entryFor(m, hit.seq, hit.ts);
     if (!e) continue;
-    const already = track.messageIds[e.seq];
-    if (already) e.messageId = already;
-    else if (attach && e.role === "user" && e.text === attach.text) {
-      e.messageId = attach.messageId;
-      track.messageIds[e.seq] = attach.messageId;
-    }
     entries.push(e);
   }
   return entries.sort((a, b) => a.seq - b.seq);
@@ -193,6 +196,17 @@ export function pendingConfirmView(p: ApiSnapshotInput["pendingConfirm"]) {
   const out: any = { confirmId: confirmIdFor(p.name, p.args), name: p.name, args: p.args };
   if (p.note) out.note = p.note;
   return out;
+}
+
+/**
+ * 换了「记账口径」就要让外部代理作废游标（Y3）：同一本会话，面板开着走内存账本
+ * （流式占位条目也领号）、面板关着走持久层（按位置编号），两套 seq 对不上——
+ * 切换时不带 reset 的话，代理拿旧游标增量拉取会静默漏掉/重背景消息。
+ * 会话 id 变化同样算切换。last 为 null（本轮是第一次应答）不算切换。
+ */
+export function pathResetMark(last: { conversationId: string; live: boolean } | null, conversationId: string, live: boolean): boolean {
+  if (!last) return false;
+  return last.live !== live || last.conversationId !== conversationId;
 }
 
 /* ---------------------------------------------------------------- 按文档 id 找会话 */

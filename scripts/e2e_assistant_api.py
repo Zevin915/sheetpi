@@ -74,9 +74,22 @@ INJECT_SCRIPT = r"""
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "user") { text = typeof msgs[i].content === "string" ? msgs[i].content : ""; break; }
       }
+      // B1：面板关着发的这条走纯回复路径（不触发写操作），用于验证重开面板后的会话连续性
+      if (/面板关后再来一条/.test(text)) return { choices: [{ message: { role: "assistant", content: "好的。" } }] };
+      // Y2：切换指令本身只回一句话；真正的换文档由本脚本在 DOM 里看到这条指令后执行
+      if (/请切换到第二个文档/.test(text)) return { choices: [{ message: { role: "assistant", content: "好的，正在切换。" } }] };
+      // Y1：免选项澄清卡——模型问一个 options:[] 的问题，外部代理用自由文本回答
+      if (/问问我/.test(text)) {
+        const askCall = { id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] }) } };
+        return { choices: [{ message: { role: "assistant", content: null, tool_calls: [askCall] } }] };
+      }
+      // Y7：模拟模型故障——send 的 catch 会把失败写进流水（status 条目）与错误态
+      if (/模型故障/.test(text)) { throw new Error("mock-model-down"); }
       const call = /加粗/.test(text)
         ? { id: "call-bold", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "format-style", params: { range: "B2:C3", style: { bold: true } } }) } }
-        : { id: "call-write", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "write-range", params: { range: "A1", values: [[123]] } }) } };
+        : /C4/.test(text)
+          ? { id: "call-c4", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "write-range", params: { range: "C4", values: [[7]] } }) } }
+          : { id: "call-write", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "write-range", params: { range: "A1", values: [[123]] } }) } };
       return { choices: [{ message: { role: "assistant", content: null, tool_calls: [call] } }] };
     };
     report({ type: "ready" });
@@ -91,7 +104,45 @@ INJECT_SCRIPT = r"""
     let bold = "unknown";
     try { bold = !!S.api.getActiveWorkbook().getActiveSheet().getRange(2, 2, 1, 1).getCellStyle().bold; } catch (e) { bold = String(e && e.message || e).slice(0, 80); }
     report({ type: "result", phase: "cancel-bold", value: cancelSeen ? (bold === false ? "ok" : `bold=${bold}`) : "timeout" });
-    report({ type: "done" });
+    // 阶段 3（Y5）：确认卡挂着时发英文「OK」也要能确认 → C4 == 7
+    const phase3 = await until(() => { try { return S.api.getActiveWorkbook().getActiveSheet().getRange("C4").getValue() === 7 ? "ok" : null; } catch (e) { return null; } }, 180000);
+    report({ type: "result", phase: "ok-confirm", value: phase3 || "timeout" });
+    // 阶段 4（B1）：等外部代理跑完后续轮次（口径 B 回执出现在面板），然后关掉面板——
+    // 下一轮外部代理就要从「面板关着 + 有历史会话」的状态发第一条，桥必须在恢复完成前排队
+    await until(() => {
+      const t = [...document.querySelectorAll(".agent-msg")].map((n) => n.textContent || "").join("\n");
+      return t.includes("口径 B") ? "ok" : null;
+    }, 300000);
+    await sleep(1500);   // 等落盘防抖（600ms）走完，恢复才有完整数据可比
+    const closeBtn = document.querySelector('.agent-head-actions .agent-icon-btn[title="关闭"]');
+    if (closeBtn) closeBtn.click();
+    const closed = await until(() => !document.querySelector(".agent-inputbox") ? "ok" : null, 10000);
+    report({ type: "result", phase: "panel-closed", value: closed || "still-open" });
+    // 阶段 5（Y2）：等外部代理发「切换」指令（出现在面板 DOM），然后开第二个文档——
+    // 会话要跟着文档走：doc2 是新会话，doc1 的会话原地不动
+    await until(() => {
+      const t = [...document.querySelectorAll(".agent-msg")].map((n) => n.textContent || "").join("\n");
+      return t.includes("请切换到第二个文档") ? "ok" : null;
+    }, 300000);
+    try {
+      const buf2 = await fetch("/test-assets/test.xlsx").then((r) => r.arrayBuffer());
+      const snap2 = await S.xlsxToSnapshot(buf2);
+      await S.loadSnapshot(snap2, "api-e2e-2.xlsx", null);
+    } catch (e) { report({ type: "result", phase: "doc-switched", value: String(e && e.message || e).slice(0, 120) }); return; }
+    await sleep(1800);   // 会话切换 + 落盘防抖
+    report({ type: "result", phase: "doc-switched", value: "ok" });
+    // 阶段 6（Y2）：doc2 上的写流程走完 → doc2 自己的 A1 == 123（不是 doc1 那本的延续）
+    // 不用 wb.getName() 当门：doc 显示名（addDoc 的 uniqueName）≠ 快照内部名（wb.getName()）。
+    // doc2 的 A1 起始为空，==123 只可能是它自己那轮写入，不需要再核对名字。
+    const phase6 = await until(() => {
+      try {
+        const wb = S.api.getActiveWorkbook();
+        if (!wb || !(S.docs() || []).some((d) => d.name === "api-e2e-2.xlsx" && d.loaded)) return null;
+        return wb.getActiveSheet().getRange("A1").getValue() === 123 ? "ok" : null;
+      } catch (e) { return null; }
+    }, 240000);
+    report({ type: "result", phase: "doc2-write", value: phase6 || "timeout" });
+    report({ type: "done2" });
   })();
 })();
 """
@@ -184,6 +235,10 @@ def main():
         cfg_file.unlink()
     try:
         INJECT_JS.write_text(INJECT_SCRIPT)
+        syntax = subprocess.run(["node", "--check", str(INJECT_JS)], capture_output=True, text=True)
+        check(syntax.returncode == 0, f"注入脚本 JS 语法自检（{syntax.stderr.strip().splitlines()[:1]}）")
+        if syntax.returncode != 0:
+            print(syntax.stderr); return
         if TEST_OUT.exists():
             TEST_OUT.unlink()
 
@@ -289,7 +344,7 @@ def main():
                              and (m.get("receipt") or {}).get("args", {}).get("task") == "write-range" for m in msgs)
             reply_ok = any(m.get("role") == "assistant" and "已完成" in (m.get("text") or "") for m in msgs)
             no_pending = not b.get("pendingConfirm")
-            return b if (user_ok and receipt_ok and reply_ok and no_pending) else None
+            return b if (user_ok and receipt_ok and reply_ok and no_pending and b.get("busy") is False) else None
 
         done = poll(write_done, 60)
         check(done is not None, "确认后：回执完成 + 收尾回复 + 确认卡消失（全在 messages 里可观察到）")
@@ -322,11 +377,135 @@ def main():
             cancelled = any(m.get("role") == "tool" and ("取消" in str((m.get("receipt") or {}).get("result") or "")
                              or receipt_dict(m).get("cancelled") is True) for m in msgs)
             reply = any(m.get("role") == "assistant" and "已取消" in (m.get("text") or "") for m in msgs)
-            return b if (cancelled and reply and not b.get("pendingConfirm")) else None
+            return b if (cancelled and reply and not b.get("pendingConfirm") and b.get("busy") is False) else None
 
         check(poll(cancel_done, 60) is not None, "取消后：cancelled 回执 + 已取消回复 + 卡片消失")
         phase2 = wait_test_line("result", "cancel-bold", 60)
         check(phase2 is not None and phase2.get("value") == "ok", f"app 内断言：B2 没被加粗（{phase2 and phase2.get('value')}）")
+
+        # 8b) Y5：确认卡挂着时发英文「OK」也能确认 → C4 == 7
+        st, sent3 = http("POST", "/v1/message", {"text": "请把 C4 写成 7"}, token=cfg["token"])
+        check(st == 200, "第三条 POST message（C4）200")
+        pend3 = poll(lambda: (get_msgs() or {}).get("pendingConfirm"), 30)
+        check(pend3 is not None, "第三张确认卡可见")
+        st, _ = http("POST", "/v1/message", {"text": "OK"}, token=cfg["token"])
+        check(st == 200, "POST 英文「OK」被收下（不再 409）")
+
+        def ok_confirm_done():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            receipt = any(m.get("role") == "tool" and receipt_dict(m).get("written", 0) >= 1
+                          and (m.get("receipt") or {}).get("args", {}).get("params", {}).get("range") == "C4" for m in msgs)
+            return b if (receipt and not b.get("pendingConfirm") and b.get("busy") is False) else None
+
+        check(poll(ok_confirm_done, 60) is not None, "英文 OK 确认后：C4 回执完成 + 卡片消失")
+        phase3 = wait_test_line("result", "ok-confirm", 60)
+        check(phase3 is not None and phase3.get("value") == "ok", f"app 内断言：C4 == 7（{phase3 and phase3.get('value')}）")
+
+        # 8c) Y1：免选项澄清卡——自由文本就是回答（不再是 409 死锁）
+        st, sent4 = http("POST", "/v1/message", {"text": "问问我口径的事"}, token=cfg["token"])
+        check(st == 200, "第四条 POST message（触发 ask_user）200")
+        ask = poll(lambda: (get_msgs() or {}).get("pendingAsk"), 30)
+        check(ask is not None and ask.get("options") == [], f"免选项澄清卡可见（{ask and ask.get('question')}）")
+        st, answered = http("POST", "/v1/message", {"text": "用近三年口径"}, token=cfg["token"])
+        check(st == 200 and answered.get("ok") is True and answered.get("askAnswered") is True,
+              f"自由文本回答被收下（askAnswered={answered.get('askAnswered')}，messageId={answered.get('messageId')}）")
+
+        def ask_done():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            chosen = any(m.get("role") == "tool" and receipt_dict(m).get("chosen") == "用近三年口径" for m in msgs)
+            return b if (chosen and not b.get("pendingAsk") and b.get("busy") is False) else None
+
+        check(poll(ask_done, 60) is not None, "回答送达：回执 chosen=回答原文 + 澄清卡消失")
+
+        # 8d) Y7：模型抛错对 API 可见（lastError + 流水 status 条目），下一轮恢复
+        st, sent5 = http("POST", "/v1/message", {"text": "模拟一次模型故障"}, token=cfg["token"])
+        check(st == 200, "模型故障那条 POST 仍 200（入队即回）")
+
+        def fail_round():
+            b = get_msgs()
+            if not b or not b.get("lastError"):
+                return None
+            msgs = b.get("messages") or []
+            status = any(m.get("role") == "status" and "mock-model-down" in (m.get("text") or "") for m in msgs)
+            busy_gone = b.get("busy") is False
+            return b if (status and busy_gone) else None
+
+        check(poll(fail_round, 60) is not None, "模型抛错：lastError 可见 + 流水有 status 条目 + busy 回落")
+        st, sent6 = http("POST", "/v1/message", {"text": "再问问我口径"}, token=cfg["token"])
+        check(st == 200, "故障后下一条 POST 正常收下")
+        ask2 = poll(lambda: (get_msgs() or {}).get("pendingAsk"), 30)
+        check(ask2 is not None, "故障后澄清卡照常挂起")
+        st, answered2 = http("POST", "/v1/message", {"text": "口径 B"}, token=cfg["token"])
+        check(st == 200 and answered2.get("askAnswered") is True, "故障后回答照常收下")
+
+        def recovered():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            chosen = any(m.get("role") == "tool" and receipt_dict(m).get("chosen") == "口径 B" for m in msgs)
+            return b if (chosen and not b.get("lastError") and not b.get("pendingAsk") and b.get("busy") is False) else None
+
+        check(poll(recovered, 60) is not None, "下一轮成功后 lastError 清空（恢复可判读）")
+
+        # 8e) B1：面板关着（有历史会话）发第一条——桥等恢复完成再发，消息不会被替换掉
+        closed = wait_test_line("result", "panel-closed", 60)
+        check(closed is not None and closed.get("value") == "ok", f"注入脚本已关掉面板（{closed and closed.get('value')}）")
+        time.sleep(1.0)   # 落盘防抖走完
+        conv1 = sent.get("conversationId")
+        st, sent7 = http("POST", "/v1/message", {"text": "面板关后再来一条"}, token=cfg["token"])
+        check(st == 200 and sent7.get("conversationId") == conv1,
+              f"重开面板后消息落回同一本会话（conv1={conv1}，本次={sent7.get('conversationId')}）")
+
+        def reopened_ok():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            old_kept = any(m.get("messageId") == sent.get("messageId") for m in msgs)
+            user_new = any(m.get("role") == "user" and "面板关后再来一条" in (m.get("text") or "") and m.get("messageId") == sent7.get("messageId") for m in msgs)
+            reply = any(m.get("role") == "assistant" and "好的。" in (m.get("text") or "") for m in msgs)
+            return b if (old_kept and user_new and reply and b.get("busy") is False) else None
+
+        check(poll(reopened_ok, 60) is not None, "关面板后的第一条消息完整落账：旧消息未丢、新消息带 messageId、回复到位")
+
+        # 8f) Y2：切到第二个文档——会话跟着文档走（新文档新会话 + reset 信号），doc1 原地不动
+        st, sent8 = http("POST", "/v1/message", {"text": "请切换到第二个文档"}, token=cfg["token"])
+        check(st == 200, "切换指令 POST 200")
+        switched = wait_test_line("result", "doc-switched", 120)
+        check(switched is not None and switched.get("value") == "ok", f"注入脚本已打开第二个文档（{switched and switched.get('value')}）")
+
+        def doc2_fresh():
+            b = get_msgs()
+            if not b or not b.get("reset"):
+                return None
+            if b.get("conversationId") == conv1:
+                return None
+            return b
+
+        b2 = poll(doc2_fresh, 30)
+        check(b2 is not None, "切到 doc2：新会话 + reset 信号（旧游标作废，外部代理可判读）")
+        st, sent9 = http("POST", "/v1/message", {"text": "在 A1 写入 123"}, token=cfg["token"])
+        check(st == 200 and sent9.get("docId") != doc_id, "doc2 上 POST 写入 200，docId 已是新文档")
+        pend4 = poll(lambda: (get_msgs() or {}).get("pendingConfirm"), 30)
+        check(pend4 is not None, "doc2 写入确认卡可见")
+        st, _ = http("POST", "/v1/message", {"text": "确认"}, token=cfg["token"])
+        check(st == 200, "doc2 确认收下")
+        phase6 = wait_test_line("result", "doc2-write", 90)
+        check(phase6 is not None and phase6.get("value") == "ok", f"app 内断言：doc2 自己的 A1 == 123（{phase6 and phase6.get('value')}）")
+        # doc1 的会话还在自己名下（按 docId 读持久层：隔离性）
+        st1, b1docs = http("GET", f"/v1/messages?docId={doc_id}&since=0", token=cfg["token"])
+        doc1_kept = st1 == 200 and b1docs.get("live") is False and b1docs.get("known") is True \
+            and any(m.get("messageId") == sent.get("messageId") for m in b1docs.get("messages") or [])
+        check(doc1_kept, "按 docId 读 doc1：它自己的会话原样都在（不串 doc2、live:false 已知）")
+        st, body9 = http("POST", "/v1/message", {"text": "hi", "docId": doc_id}, token=cfg["token"])
+        check(st == 409 and body9.get("error") == "doc_not_active", "doc1 现在不是活动文档 → 409 doc_not_active（真实 docId）")
 
         # 9) 参数校验负例（不碰模型）
         st, body = http("POST", "/v1/message", {}, token=cfg["token"])

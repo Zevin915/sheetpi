@@ -20,6 +20,7 @@ import {
   buildEntries,
   emptyTrack,
   mergeTranscript,
+  pathResetMark,
   pendingConfirmView,
   pickConversationForDoc,
   type ApiEntry,
@@ -32,7 +33,9 @@ const EVENT_NAME = "sheetpi://assistant-api";
 
 /** 面板挂载期间暴露给桥的钩子（AgentSidebar 每次渲染刷新，卸载时清空） */
 export interface AgentApiBus {
-  send: ((text: string) => Promise<void>) | null;
+  send: ((text: string, apiId?: string) => Promise<void>) | null;
+  /** 澄清卡的回答：与面板输入框同一条 answerAsk 路（Y1 免选项死锁的解法） */
+  answerAsk: ((text: string) => void) | null;
   snapshot: (() => ApiSnapshotInput & { ready: boolean }) | null;
 }
 
@@ -65,6 +68,22 @@ async function snapshotWithPanel(opts: AssistantApiOptions): Promise<(ApiSnapsho
 }
 
 /**
+ * B1：等面板状态就绪（settled）再发消息。面板挂载后会异步恢复上次会话（IndexedDB 读取
+ * + 等引擎给出工作簿 id），期间 send 进去的消息会被恢复的 setMessages 整体替换掉——
+ * 外部代理的第一条消息正好踩在面板关着、恢复未完成的窗口上。恢复最多等 5 秒（waitForDocId）
+ * + IndexedDB 读取，这里给 12 秒上限；超时（恢复卡死的病态情况）按旧路径放行，不把 API 挂死。
+ */
+async function waitForSettled(opts: AssistantApiOptions, snap: ApiSnapshotInput & { ready: boolean }, timeoutMs = 12000): Promise<ApiSnapshotInput & { ready: boolean }> {
+  const deadline = Date.now() + timeoutMs;
+  let current = snap;
+  while (current.settled === false && Date.now() < deadline) {
+    await sleep(100);
+    current = opts.getBus()?.snapshot?.() ?? current;
+  }
+  return current;
+}
+
+/**
  * 安装桥。返回清理函数（App 卸载时用；普通生命周期里不会走到）。
  */
 export function installAssistantApi(opts: AssistantApiOptions): () => void {
@@ -87,8 +106,8 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
 
   // 活动文档的实况账本：发号只在这里发生
   let track: ApiTrack = emptyTrack();
-  // POST 刚收下、还没在面板里看到对应 user 消息时，先记在这（见 buildEntries 的 attach）
-  let lastApi: { messageId: string; text: string } | null = null;
+  // Y3：上一次 messages 应答的「记账口径」（会话 × live/持久层）——切换时要给 reset 信号
+  let lastServed: { conversationId: string; live: boolean } | null = null;
 
   const respond = (id: string, status: number, body: any) => {
     void invoke("sheetpi_assistant_api_respond", { id, status, body: JSON.stringify(body) }).catch(() => { /* 回帖通道没了：等桥超时兜底 */ });
@@ -128,29 +147,40 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
         const snap = await snapshotWithPanel(opts);
         if (!snap) return fail(503, { error: "panel_unavailable" });
         if (!snap.ready) return fail(503, { error: "assistant_not_configured" });
-        // 与面板完全一致的「等待中的话该说什么」：确认卡只收确认/取消，澄清卡只收选项
-        if (snap.pendingConfirm) {
+        // B1：恢复/切换会话完成前不发——顺序确定，消息不会被恢复整体替换
+        const s = await waitForSettled(opts, snap);
+        // 与面板完全一致的「等待中的话该说什么」：确认卡只收确认/取消（classifyVoiceConfirm 同判定）
+        if (s.pendingConfirm) {
           const verdict = classifyVoiceConfirm(text.trim());
           if (verdict === "unclear") {
-            return fail(409, { error: "confirm_pending", pendingConfirm: pendingConfirmView(snap.pendingConfirm) });
+            return fail(409, { error: "confirm_pending", pendingConfirm: pendingConfirmView(s.pendingConfirm) });
           }
-        } else if (snap.pendingAsk) {
-          const hit = matchVoiceOption(text, snap.pendingAsk.options);
-          if (!hit) {
-            return fail(409, { error: "ask_pending", pendingAsk: snap.pendingAsk });
-          }
-        } else if (snap.busy) {
+        } else if (s.pendingAsk) {
+          // 澄清卡：文本就是回答，与面板输入框同一条 answerAsk 路（Y1）。命中选项用选项原文，
+          // 其余原样带给模型——免选项的卡（options: []）也能答，外部代理不再死锁
+          const hit = matchVoiceOption(text, s.pendingAsk.options);
+          opts.getBus()?.answerAsk?.(hit ?? text);
+          return responder.ok(200, {
+            ok: true,
+            messageId: null,
+            askAnswered: true,
+            docId: doc?.id ?? "",
+            docName: doc?.name ?? "",
+            conversationId: s.conversationId,
+          });
+        } else if (s.busy) {
           return fail(409, { error: "busy", pendingConfirm: null, pendingAsk: null });
         }
         const messageId = crypto.randomUUID();
-        lastApi = { messageId, text };
-        void opts.getBus()?.send?.(text);
+        // messageId 作为 apiId 章随消息入列并持久化（Y6/复验）：流水与持久层两条口径都能对账，
+        // 不再靠桥内存里的文本比对
+        void opts.getBus()?.send?.(text, messageId);
         return responder.ok(200, {
           ok: true,
           messageId,
           docId: doc?.id ?? "",
           docName: doc?.name ?? "",
-          conversationId: snap.conversationId,
+          conversationId: s.conversationId,
         });
       }
 
@@ -159,36 +189,48 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
         const doc = opts.getActiveDoc();
         const docId = typeof payload.docId === "string" && payload.docId ? payload.docId : doc?.id ?? "";
         const live = opts.getBus()?.snapshot?.() ?? null;
-        if (live && (!docId || docId === doc?.id)) {
-          const { track: next, reset } = mergeTranscript(track, live);
+        // 面板刚挂载、会话还没恢复完时 conversationId 是空串：这时的面板数据不可用作口径，
+        // 落到持久层读（Y3——否则空 convId 会把口径标记搅乱）
+        const usableLive = !!live && !!live.conversationId && (!docId || docId === doc?.id);
+        if (usableLive) {
+          const { track: next, reset } = mergeTranscript(track, live!);
           track = next;
-          const entries = buildEntries(track, live, lastApi);
-          if (entries.some((e) => e.messageId)) lastApi = null;
+          const entries = buildEntries(track, live!);
           const cursor = entries.length ? entries[entries.length - 1].seq : track.nextSeq - 1;
+          const switched = pathResetMark(lastServed, live!.conversationId, true);
+          lastServed = { conversationId: live!.conversationId, live: true };
           return responder.ok(200, {
             ok: true,
             live: true,
             known: true,
-            reset: reset || undefined,
+            reset: reset || switched || undefined,
             docId,
             docName: doc?.name ?? "",
-            conversationId: live.conversationId,
-            busy: live.busy,
-            pendingConfirm: pendingConfirmView(live.pendingConfirm),
-            pendingAsk: live.pendingAsk,
+            conversationId: live!.conversationId,
+            busy: live!.busy,
+            // Y7：最近一轮的失败原因（成功轮为空串 → null）；配合流水里的 status 条目一起看
+            lastError: live!.error || null,
+            pendingConfirm: pendingConfirmView(live!.pendingConfirm),
+            pendingAsk: live!.pendingAsk,
             cursor,
             messages: entries.filter((e) => e.seq > since),
           });
         }
-        // 面板没开（或指名要别的文档）：读持久层，只读、不开面板
+        // 面板没开（或指名要别的文档）：读持久层，只读、不开面板。
+        // 持久层是按位置编号的另一套口径：与上次应答口径不同就给 reset（Y3）
         const stored = await readFromStore(docId || null, since);
+        const storedConvId = stored.conversationId;
+        const switchedStored = storedConvId ? pathResetMark(lastServed, storedConvId, false) : false;
+        if (storedConvId) lastServed = { conversationId: storedConvId, live: false };
         return responder.ok(200, {
           ok: true,
           live: false,
           ...stored,
+          reset: switchedStored || undefined,
           docId,
           docName: "",
           busy: false,
+          lastError: null,
           pendingConfirm: null,
           pendingAsk: null,
         });
@@ -222,7 +264,11 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
 function entryFromStored(m: any, seq: number, ts: number): ApiEntry | null {
   const kind = String(m?.kind ?? "");
   const e = { seq, ts };
-  if (kind === "user") return { ...e, role: "user", text: String(m.text ?? "") };
+  if (kind === "user") {
+    const u: ApiEntry = { ...e, role: "user", text: String(m.text ?? "") };
+    if (m.apiId) u.messageId = String(m.apiId);
+    return u;
+  }
   if (kind === "assistant") return { ...e, role: "assistant", text: String(m.text ?? "") };
   if (kind === "status") return { ...e, role: "status", text: String(m.text ?? "") };
   if (kind === "tool") {

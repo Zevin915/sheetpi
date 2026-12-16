@@ -118,19 +118,26 @@ fn write_config(path: &std::path::Path, cfg: &ApiConfigFile) {
     }
 }
 
-/// token：24 字节随机数 → 48 位十六进制。getrandom 失败（几乎不可能）退回时间+pid 混合，
-/// 量级不够但也不至于空串——本地回环 + 读取文件本身仍有门槛
+/// token：24 字节随机数 → 48 位十六进制。getrandom 失败（几乎不可能）退回时间+pid 混合——
+/// 退路本身绝不能 panic（release profile 是 panic=abort，炸在启动路径上等于整个服务挂）；
+/// 独立成纯函数便于单测覆盖（否则只有 getrandom 真失败才能走到，测不到）。
 pub fn generate_token() -> String {
     let mut bytes = [0u8; 24];
     if getrandom::getrandom(&mut bytes).is_ok() {
         return hex(&bytes);
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let mut fallback = [0u8; 24];
-    fallback[..8].copy_from_slice(&now.as_nanos().to_le_bytes());
-    fallback[8..16].copy_from_slice(&std::process::id().to_le_bytes());
-    fallback[16..].copy_from_slice(&now.as_secs().to_le_bytes());
-    hex(&fallback)
+    fallback_token(now, std::process::id())
+}
+
+/// getrandom 失败时的退路：纳秒时间（16B）+ 进程号（4B）+ 纳秒内的亚秒部分（4B）。
+/// 熵不如真随机，但量级足够让「本机猜 token」不现实，且任何输入都不会越界
+fn fallback_token(now: Duration, pid: u32) -> String {
+    let mut bytes = [0u8; 24];
+    bytes[..16].copy_from_slice(&now.as_nanos().to_le_bytes());
+    bytes[16..20].copy_from_slice(&pid.to_le_bytes());
+    bytes[20..].copy_from_slice(&now.subsec_nanos().to_le_bytes());
+    hex(&bytes)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -639,6 +646,21 @@ mod tests {
         assert_eq!(a.len(), 48);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b, "连续两次生成的 token 不能一样");
+    }
+
+    #[test]
+    fn token_fallback_never_panics_and_stays_hex() {
+        // 修 Y4：旧退路把 16 字节的 u128 / 4 字节的 pid 塞进 8 字节槽，getrandom 一失败就 panic
+        // （release 是 panic=abort）。这里把各种输入都喂一遍：不能炸，输出永远是 48 位十六进制。
+        for (secs, nanos, pid) in [(0u64, 0u32, 1u32), (1, 999_999_999, u32::MAX), (u64::MAX, 123_456_789, 42)] {
+            let t = fallback_token(Duration::new(secs, nanos), pid);
+            assert_eq!(t.len(), 48, "fallback 长度恒定");
+            assert!(t.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        // 同输入同输出、不同输入不同输出（时间戳是主熵源）
+        assert_eq!(fallback_token(Duration::new(1, 2), 3), fallback_token(Duration::new(1, 2), 3));
+        assert_ne!(fallback_token(Duration::new(1, 2), 3), fallback_token(Duration::new(1, 3), 3));
+        assert_ne!(fallback_token(Duration::new(1, 2), 3), fallback_token(Duration::new(1, 2), 4));
     }
 
     #[test]

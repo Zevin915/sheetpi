@@ -143,6 +143,11 @@ export type VoiceConfirmVerdict = "confirm" | "cancel" | "unclear";
  * - 带否定/犹豫（不确定、不可以、不好、好像不对、再想想、不好说…）一律取消；
  * - 只有整句是明确确认词才算确认；
  * - 其余无法判断，交给用户再说一次。
+ *
+ * 英文同规则（Y5，2026-12-16 补）：ok / yes / confirm / approve / go 一类整句算确认，
+ * no / cancel / stop 一类算取消，否定优先与中文一致——英文界面用嘴确认、外部代理发
+ * 「OK」过确认卡，走的都是这一个判定。归一化已把标点和空格去掉，所以 "Yes, please"
+ * 归一成 yesplease、可以整句匹配。
  */
 export function classifyVoiceConfirm(text: string): VoiceConfirmVerdict {
   const t = String(text ?? "").trim().replace(/[。！!.？?，,、；;：:\s]/g, "");
@@ -150,7 +155,12 @@ export function classifyVoiceConfirm(text: string): VoiceConfirmVerdict {
   const negative = /(不确定|不清楚|不好说|好像不对|不太对|不对劲|不太好|不对|不可以|不行|不好|不要|不用|别|取消|拒绝|停止|算了|再想想|等等|否|退回)/;
   if (negative.test(t)) return "cancel";
   const affirmative = /^(确认|确定|执行|同意|可以|好的|好|是的|是|继续|开始|没问题|干吧|就这么办|行)(执行)?(吧|呀|啊|了|哦)?$/;
-  return affirmative.test(t) ? "confirm" : "unclear";
+  if (affirmative.test(t)) return "confirm";
+  // 英文：归一化小写后整句匹配（no 这个否定按子串兜住 nope/nah 之外的写法）
+  const en = t.toLowerCase();
+  if (/(no|nope|nah|cancel|cancelled|canceled|stop|abort|dont|donot|notsure|holdon|reject|deny|nevermind|wait)/.test(en)) return "cancel";
+  const affirmativeEn = /^(ok|okay|yes|yep|yup|yeah|y|sure|confirm|confirmed|approve|approved|proceed|continue|go|goahead|doit|yesplease)$/;
+  return affirmativeEn.test(en) ? "confirm" : "unclear";
 }
 
 /**

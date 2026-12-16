@@ -25,6 +25,7 @@ import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicro
 import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
 import type { AiProviderConfig } from "./provider";
 import type { AgentApiBus } from "./assistantApi";
+import { pickConversationForDoc } from "./assistantApiStore";
 import { t, tf, useT, getLang, type MessageKey } from "./i18n";
 
 export type AgentConfirmMode = "confirm" | "danger" | "silent";
@@ -107,7 +108,7 @@ interface Props {
 }
 
 type UIMessage =
-  | { id: number; kind: "user"; text: string }
+  | { id: number; kind: "user"; text: string; /** 助手本地 API 的 messageId（apiBus.send 带入）：流水/持久层里都能对账 */ apiId?: string }
   | { id: number; kind: "assistant"; text: string }
   | { id: number; kind: "tool"; name: string; args: any; result?: string; error?: string; undoable?: boolean }
   | { id: number; kind: "status"; text: string }
@@ -354,6 +355,17 @@ export function AgentSidebar(props: Props) {
   const [convId, setConvId] = useState("");
   const [conversations, setConversations] = useState<StoredConversation[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // Y2：会话真实按文档 id 归属——convDocRef 是「当前会话属于哪个工作簿」。
+  // 活动文档变了就切到该文档名下的会话（没有就新开一本），保存时盖的也是这个章，
+  // 不再是「存盘那一刻的活动文档」（那是 600ms 防抖后的文档，归属会随机漂移）。
+  const convDocRef = useRef("");
+  // 会话切换进行中（读 IndexedDB / 换 messages 引用）：桥的 settled 要看到它，别在这窗口里发消息
+  const [convSwitching, setConvSwitching] = useState(false);
+  const switchingRef = useRef(false);
+  // 600ms tick 闭包要用到的实时值：走 ref 镜像（与 sendRef 同一套模式），不吃 state 旧闭包
+  const convIdRef = useRef(convId);
+  const messagesRef = useRef<UIMessage[]>([]);
+  const historyReadyRef = useRef(false);
   const [compactInfo, setCompactInfo] = useState<{ summaryChars: number; kept: number } | null>(null);
   const [usageToday, setUsageToday] = useState<UsageRow>(() => getTodayUsage());
   const [balance, setBalance] = useState<BalanceCache | null>(() => loadBalanceCache());
@@ -399,7 +411,7 @@ export function AgentSidebar(props: Props) {
   const handleHeardRef = useRef<(mode: "auto" | "wake" | "mic" | "realtime", text: string) => void>(() => {});
   /** 最新一轮渲染的 send。等了一段时间之后（比如等 AI 收尾）再发消息必须用它：
    *  旧闭包里的 busy 还是旧值，会在 send() 开头的忙碌检查处被静默挡掉 */
-  const sendRef = useRef<(text?: string, images?: string[]) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text?: string, images?: string[], viaVoice?: boolean, apiTag?: string) => Promise<void>>(async () => {});
   const micTimerRef = useRef<number | null>(null);
   const lastSpokenRef = useRef("");
   const [wakeMode, setWakeMode] = useState(false);
@@ -1011,20 +1023,30 @@ export function AgentSidebar(props: Props) {
   // state 是新的）；卸载时清空，防止面板关掉后桥还拿着旧的 send 往一个已卸载的组件里塞消息。
   // ready 的口径与 send() 自己的放行条件一致：连得上（或挂着 agentMock）才收外部消息。
   if (apiBus) {
-    apiBus.send = (text: string) => sendRef.current(text);
+    apiBus.send = (text: string, apiId?: string) => sendRef.current(text, undefined, false, apiId);
+    // 澄清卡的回答与面板输入框同一条路（answerAsk）：非空文本就是回答，空串按「跳过」
+    // （与 Enter 路径 v || { skipped: true } 一致）。免选项的卡外部代理也能答，不再死锁（Y1）
+    apiBus.answerAsk = (text: string) => { const v = text.trim(); answerAsk(v || { skipped: true }); };
     apiBus.snapshot = () => ({
       conversationId: convId,
       busy: busyRef.current,
       ready: connected || !!(window as any).__SHEETPI__?.agentMock,
+      // B1/Y2：面板状态就绪（恢复完成、没有正在进行的会话切换）才发——桥在 settled=false 期间排队
+      settled: historyReady && !convSwitching,
+      // Y7：当前错误态（send 开始时清空、失败时置上）——API 靠它区分「模型挂了」和「模型没话说」
+      error: error || "",
       messages,
       pendingConfirm: pending ? { name: pending.name, args: pending.args, note: pending.note } : null,
       pendingAsk: pendingAsk ? { question: pendingAsk.question, options: pendingAsk.options } : null,
     });
   }
+  // 600ms tick / 切会话用的实时镜像（与上面 sendRef 同一模式：渲染期重挂）
+  convIdRef.current = convId;
+  messagesRef.current = messages;
   useEffect(() => {
     const bus = apiBus;
     return () => {
-      if (bus) { bus.send = null; bus.snapshot = null; }
+      if (bus) { bus.send = null; bus.answerAsk = null; bus.snapshot = null; }
     };
   }, [apiBus]);
 
@@ -1044,16 +1066,73 @@ export function AgentSidebar(props: Props) {
   useEffect(() => {
     const tick = () => {
       try { setCtx(getContext()); } catch { /* ignore */ }
+      // Y2：活动文档变了 → 会话切到该文档名下的那本（忙时函数内部顺延到下一个 tick）
+      try { const did = activeDocId(); if (did) void switchDocConvRef.current?.(did); } catch { /* ignore */ }
     };
     tick();
     const t = window.setInterval(tick, 600);
     return () => window.clearInterval(t);
   }, [getContext]);
 
-  // 加载最近未归档会话（关闭“保留对话”时不恢复，从新对话开始）。
-  // 恢复优先按文档 id 归位（docs/smoke-20261216-batch-ops.md §10 的撞名问题）：先等引擎就绪
-  // 拿到当前工作簿的 unit id，有归属 match 就恢复它；match 不上（首次在这个文档说话 / 老记录
-  // 没有 docId 字段 / 引擎迟迟就绪不了）退回旧行为「最近未归档」，老用户与新环境都不受影响。
+  // Y2：把会话切到指定文档名下的那本（有归属就恢复，没有就新开一本）。
+  // 恢复完成前不动作（和恢复抢 messages 引用没意义）、管线忙/卡挂着时顺延——
+  // 切换会整体换掉 messages，不能和进行中的一轮互相踩。
+  const switchDocConvRef = useRef<(docId: string) => Promise<void>>(async () => {});
+  {
+    const switchDocConv = async (docId: string) => {
+      if (!docId || convDocRef.current === docId || switchingRef.current) return;
+      if (!historyReadyRef.current) return;                      // 初始恢复还没完：让它先落定
+      if (busyRef.current || confirmRef.current || askRef.current) return;   // 忙：下一个 tick 再来
+      switchingRef.current = true;
+      setConvSwitching(true);
+      try {
+        const curId = convIdRef.current;
+        const curMessages = messagesRef.current;
+        // 当前会话有内容就立刻落盘：防抖可能还没到点，换掉 messages 引用后旧数据就存不成了
+        if (keepHistory && curId && curMessages.length) {
+          const firstUser = curMessages.find((m) => m.kind === "user") as any;
+          void putConversation({
+            id: curId,
+            title: String(firstUser?.text ?? "").slice(0, 24) || tr("agent.untitledConversation"),
+            createdAt: createdRef.current,
+            updatedAt: Date.now(),
+            archived: false,
+            messages: curMessages,
+            history: stripImages(sanitizeToolHistory(historyRef.current)),
+            docId: convDocRef.current || docId,
+            docName: (() => { try { return getContext().workbookName || undefined; } catch { return undefined; } })(),
+          });
+        }
+        const list = keepHistory ? await listConversations() : [];
+        if (list.length) setConversations(list);
+        const match = keepHistory ? pickConversationForDoc(list as any, docId) as StoredConversation | undefined : undefined;
+        convDocRef.current = docId;
+        if (match) {
+          setConvId(match.id);
+          setMessages((match.messages ?? []) as UIMessage[]);
+          historyRef.current = (match.history ?? []) as AgentChatMessage[];
+          createdRef.current = match.createdAt;
+          seqRef.current = Math.max(1, ...(match.messages ?? []).map((m: any) => Number(m?.id) || 0)) + 1;
+        } else {
+          // 这个文档从没聊过：新开一本，不继承别的文档的旧会话
+          setConvId(crypto.randomUUID());
+          setMessages([]);
+          historyRef.current = [];
+          imageRef.current = [];
+          createdRef.current = Date.now();
+          setError("");
+        }
+      } finally {
+        switchingRef.current = false;
+        setConvSwitching(false);
+      }
+    };
+    switchDocConvRef.current = switchDocConv;
+  }
+
+  // 加载会话：只认「当前文档自己的那本」。文档 id 拿得到就按它归位，找不到从新对话开始——
+  // 不再继承别的文档的旧会话（撞名问题 docs/smoke-20261216-batch-ops.md §10 的根治）；
+  // 引擎迟迟给不出 unit id（极端环境）才退回旧行为「最近未归档」。
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -1064,8 +1143,12 @@ export function AgentSidebar(props: Props) {
         let recent: StoredConversation | undefined;
         if (keepHistory) {
           const docId = await waitForDocId(5000);
-          if (docId) recent = list.find((c) => !c.archived && c.docId === docId);
-          if (!recent) recent = list.find((c) => !c.archived);
+          if (docId) {
+            convDocRef.current = docId;
+            recent = pickConversationForDoc(list as any, docId) as StoredConversation | undefined;
+          } else {
+            recent = list.find((c) => !c.archived);
+          }
         }
         if (recent) {
           setConvId(recent.id);
@@ -1073,12 +1156,13 @@ export function AgentSidebar(props: Props) {
           historyRef.current = (recent.history ?? []) as AgentChatMessage[];
           createdRef.current = recent.createdAt;
           seqRef.current = Math.max(1, ...(recent.messages ?? []).map((m: any) => Number(m?.id) || 0)) + 1;
+          convDocRef.current = recent.docId || convDocRef.current;
         } else {
           setConvId(crypto.randomUUID());
           createdRef.current = Date.now();
         }
       } catch { /* ignore */ }
-      if (alive) setHistoryReady(true);
+      if (alive) { historyReadyRef.current = true; setHistoryReady(true); }
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1099,7 +1183,8 @@ export function AgentSidebar(props: Props) {
         archived: false,
         messages,
         history: stripImages(sanitizeToolHistory(historyRef.current)),
-        docId: activeDocId() || undefined,
+        // Y2：归属是会话自己的属性（绑定跟着会话走），不是存盘那一刻的活动文档
+        docId: convDocRef.current || activeDocId() || undefined,
         docName: (() => { try { return getContext().workbookName || undefined; } catch { return ctx?.workbookName || undefined; } })(),
       };
       void putConversation(conv);
@@ -1596,7 +1681,7 @@ export function AgentSidebar(props: Props) {
     return false;
   }
 
-  async function send(textOverride?: string, imagesOverride?: string[], viaVoice = false) {
+  async function send(textOverride?: string, imagesOverride?: string[], viaVoice = false, apiTag?: string) {
     const text = (textOverride ?? input).trim();
     if (!text) return;
     // 等待确认/选项时 busy 仍为 true，必须先处理“确认/取消/序号/选项名”
@@ -1666,7 +1751,7 @@ export function AgentSidebar(props: Props) {
     if (autoCompact && historyRef.current.length > 8 && estimateTokens(historyRef.current) > 1_000_000 * (compactPercent / 100)) {
       await compactHistory();
     }
-    add({ id: nextId(), kind: "user", text });
+    add(apiTag ? { id: nextId(), kind: "user", text, apiId: apiTag } : { id: nextId(), kind: "user", text });
     // L2 动态上下文：放在本轮 user 末尾，保持 system 前缀稳定（缓存友好）
     const env = (() => {
       try {
@@ -1932,8 +2017,12 @@ export function AgentSidebar(props: Props) {
       add({ id: nextId(), kind: "status", text: tf("sb.toolRoundsLimit", { n: Math.max(4, Math.min(999, Number(maxToolRounds) || 30)) }) });
     } catch (e: any) {
       if (e?.name !== "AbortError") {
-        setError(e?.message ?? String(e));
-        logEvent({ type: "ai.error", actor: "ai", action: "request", detail: String(e?.message ?? e).slice(0, 120) });
+        const msg = String(e?.message ?? e);
+        setError(msg);
+        // Y7：失败的一轮也要在对话里留痕（面板看得到来龙去脉，API 也能从流水里判读「模型挂了」），
+        // 否则用户消息进去了、回复没有，外部代理分不清「模型没话说」和「这轮根本没跑成」
+        add({ id: nextId(), kind: "status", text: tf("agent.roundFailed", { msg: msg.slice(0, 160) }) });
+        logEvent({ type: "ai.error", actor: "ai", action: "request", detail: msg.slice(0, 120) });
       }
     } finally {
       setBusy(false);
@@ -1962,6 +2051,8 @@ export function AgentSidebar(props: Props) {
     if (convId) await deleteConversation(convId);
     const id = crypto.randomUUID();
     setConvId(id);
+    // Y2：新对话仍属于当前文档
+    convDocRef.current = activeDocId() || convDocRef.current;
     createdRef.current = Date.now();
     setMessages([]);
     historyRef.current = [];
@@ -2011,6 +2102,8 @@ export function AgentSidebar(props: Props) {
     setMessages((c.messages ?? []) as UIMessage[]);
     historyRef.current = (c.history ?? []) as AgentChatMessage[];
     seqRef.current = Math.max(1, ...(c.messages ?? []).map((m: any) => Number(m?.id) || 0)) + 1;
+    // Y2：手动挑历史会话时，会话跟着它自己的归属走；老记录没有 docId 就绑到当前文档
+    convDocRef.current = c.docId || activeDocId() || convDocRef.current;
     setHistoryOpen(false);
   }
 

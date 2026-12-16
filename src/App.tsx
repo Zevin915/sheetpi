@@ -328,7 +328,7 @@ export default function App() {
   /* 助手本地 API（桌面端）：127.0.0.1 的回环 HTTP 服务在 Rust 侧（src-tauri/src/assistant_api.rs），
    * 请求经事件转到这里，由桥驱动面板发消息/读快照。apiBus 由 AgentSidebar 挂载期间填（见其 props）。
    * 浏览器 dev 页没有这个服务，installAssistantApi 内部 no-op。 */
-  const agentApiBusRef = useRef<AgentApiBus>({ send: null, snapshot: null });
+  const agentApiBusRef = useRef<AgentApiBus>({ send: null, answerAsk: null, snapshot: null });
   useEffect(() => {
     return installAssistantApi({
       getBus: () => agentApiBusRef.current,
