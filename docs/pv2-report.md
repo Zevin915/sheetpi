@@ -47,4 +47,75 @@
 
 ---
 
-*PV2-1 完成于 2026-12-17；后续包按蓝本 §6.2 并行/串行关系推进，各自在本文件追加小节。*
+## PV2-2 实施记录（P1b：导入透视表应用内刷新——parse→spec 转换器 + refreshPivot 导入分支）
+
+- **分支 / commit**：`hz915/pv2-2`，基于 `hz915/pv2-1`（`ebcae07`）；代码提交 `8510854`，本报告提交紧随其后（同包第 2 个提交，符合「每包 1-2 个提交」）。
+- **估时**：天级内（蓝本 12-18 小时档；转换器 + 判定矩阵 + 夹具组 + 探针 + 接线 + 门禁）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/pivot/importedSpec.ts`（新增） | 转换判定器（蓝本 §2.1 判定表 **12 条**）：`convertImportedPivot(parsed, ctx)` 输入 PB-2 的 `ParsedPivot` + 快照上下文（工作表清单 / 源表头），全部通过 → 等价 `PivotSpec`（值字段标题原样保留，`dataField` 无 name 才按界面语言补缺省标题；`rowSubtotals` 取外层行字段共同开关，单行字段取该字段自身）；任一不满足 → `issues[]` 逐条原因（`rule` + `kind` + field/detail，可多条并存）。1-11 条只读部件文本先算；12 条需要快照的子项（表存在 / 表头对账）放最后，ctx 缺的子项由调用方补齐。另导出 `judgeImportedRefreshable`（1-11 + 值个数 / ref 合法性，pivot-list 用）与 `importedSpecIssueText(s)`（zh/en 文案；第 1 条沿用 `pivot.info.reason.*`） |
+| `src/pivot/parse.ts` | 解析补充（蓝本 §7.2「本包一次做完，PV2-4/5 复用」）：① `pivotField` 改整段匹配（自闭合或成对），新增 `<items>` 解析——`hiddenItemCount`（`h="1"` 个数）与 `itemsReordered`（`<item x>` 非恒等序，忽略 `t` 条目）；② 具体小计勾选 `specificSubtotals`（`*Subtotal="1"` 属性名清单，判定表第 7 条）；③ `pageField@item` 解析（`pageFieldItems`，第 11 条）与 `pivotField@multipleItemSelectionAllowed`；④ `<pivotTableStyleInfo>` 解析（PV2-4 带回写用）；⑤ `ParsedPivot` 新增 `rowAxisIndexes` / `colAxisIndexes`（保留值字段占位 -2，判定表第 5 条）、`pageFieldItems`、`styleInfo`。既有字段与行为零改动（compareParsedPivot 全部通过） |
+| `src/pivot/pivotStore.ts` | `refreshPivot` 导入分支：新 option `importedRaw`；解析 `__pivotRaw` 逐张导入表（跳过与会话 def 同名的）：转换判定 → 可转换的按 `resolveWorkbookSheet`（id 跟随改名）找宿主/源表 → `readPivotSourceGrid` → 表头对账（判定表 12 条余项）→ `renderPivotFromGrid` → `writePivotRenderToSheet`（清旧区 = `location.ref` 跨度与上次刷新尺寸取大，内存 Map 记尺寸、不改 XML）→ `refreshed`；不可转换 → `unsupported`（`code` 沿用 `unsupported-imported`，`reason` 是判定表逐条文案）。**纯刷新不登记 def、不动部件**（刷新语义与 Excel「刷新数据」一致：值变、字段布局不变、pivotTable XML 原样）。`writePivotRenderToSheet` 新增可选 `colNumFmts`（蓝本 R18：清旧区前按列记下数据区数字格式、写完回填；新 helper `readDataColumnNumFmts` 每列自首个数据行向下扫 ≤40 格取第一个非 General 格式）。全部在既有 `beginSheetpiUndoGroup` 里 = 点一次刷新一步撤销 |
+| `src/App.tsx` | `onPivotNoticeRefresh` 一行：`refreshPivot({ unitId, importedNames, importedRaw: raw })`（PV2-1 的提示条接线原样复用；toast / dirty / 撤销逻辑零改动） |
+| `src/agent/toolRunner.ts` | R23 AI 口径：`pivot_op list` 对导入表的 `recalc` 改用 `judgeImportedRefreshable`（与界面刷新入口同口径）；`pivot_op refresh` 传 `importedRaw: rawP` |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | 改值 3 处（R21 开口内的刷新文案，i18n 不在守卫覆盖面）：`pivot.refresh.unsupportedImported`（改为「未能读取结构」的兜底口径——转换失败时 toast 给的是判定表逐条文案）、`pivot.refreshTip`、`app.notice.pivotDetail` 句尾（「…重算本会话创建的透视表与可转换的导入透视表」，e2e 断言的「保留」「自动刷新」「刷新」子串原样）；同增 `pivot.refresh.noneCreated` 语义更新 + 新键块 `pivot.refresh.pv2.reason.*`（15 条，判定表 2-12 条的 zh/en 原因文案；pv2 前缀减少与 PV2-3 的撞键面） |
+| `scripts/make-pivot-fixtures.ts` | 新增 **F5 真实样本组**生成（`buildF5Group`，产物 `public/test-assets/pivot/f5/`，生成物不入库）：按仓内 POI 样本的部件形状手写——缓存 `saveData` 缺省（=1）+ `r:id` + **records 部件** + `recordCount` + 真实 `sharedItems`（首现序）/日期 `<d>` 项、轴字段全量 `<items>`（`t="default"` 收尾）、`pivotTableStyleInfo`、POI 同款根属性；静态区直接用应用渲染函数生成（刷新对拍即同值重写）。九份：`two-values`（双值字段、-2 末位）、`page`（页字段无选中项）、`page-selected`（页字段带选中项，只读）、`two-rows-sub`（二级行 + 外层小计开，正例）、`two-rows-nosub`（关小计，只读）、`hidden-item`（筛掉一项，只读）、`showdataas`（% 总计，只读）、`group-numeric`（数值分组，只读）、`group-date`（日期分组 + 真实日期列，只读）——覆盖蓝本 §1.4 F5 清单全部七项 |
+| `scripts/test-pivot-create.ts` | 新增两组：`testImportedSpecConverter`（判定矩阵：12 条各正/反例 + 标题保留/语言 + 文案抽查 + pivot-list 口径，28 条）与 `testImportedSpecFixtures`（夹具转换实测：F1-F4 全系 + current 三份 + **a/ 五份** + F5 九份 + **POI 真实样本两表**，逐份断言判定 / 原因清单 / spec 四区与聚合标题 / rowSubtotals，可转换且宿主带静态区的做「转换 → compute/render → 静态区逐格对拍」） |
+| `scripts/probe-pivot-perf-node.ts`（新增） | 12 万格源纯函数计时探针（Node） |
+| `scripts/probe-pivot-perf-browser.py`（新增） | 12 万格源浏览器三段计时探针（无头 Chrome + dev server；页内 import `/src/pivot/*` 真函数，快照方式建 30001 行源表避开新表 1000 行边界） |
+| `scripts/e2e.py` | 新增 **15.7c7**（可转换导入表：F1 导入 → 改源 → 提示条刷新 → 导入表静态区值变、布局不变、**pivotTable XML 未改写**、数字格式按列保留、撤销/重做、pivot-list recalc 可刷新）+ **15.7c7b**（不可转换：F5-hidden-item 刷新回执「筛掉」原因、静态区原样、pivot-list recalc=false + kind）；**15.7c6 同步更新**——它断言的「导入表保持原样 / toast 说明不支持」是 PV2-1 时代的语义，PV2-2 起 F1 可转换会刷新（toast 变 2 张、导入表静态区随源更新），断言按新语义改写，会话表刷新与撤销/重做结构未动 |
+
+### 转换实测结果（判定表 12 条 × 仓内全部夹具）
+
+| 夹具 | 判定 | 原因（rule:kind） |
+|---|---|---|
+| F1 / F1s / F4×2 / current 三份 / a/ T3、T5、T6、T8、T10 | 可转换 | —（A-T5/A-T6/A-T10 的改名源/宿主经保存补丁后按新名解析；A-T8 剩余表 2 源表仍在） |
+| F2 / F2s | 可转换 | 页字段无选中项 + ref 外占位（Excel 写法），原样保留 |
+| F3 / F3s | 可转换 | 双值字段 `-2` 在列轴末位；两级行小计全开（真实缺省形状） |
+| F5：two-values / page / two-rows-sub | 可转换 | — |
+| F5：page-selected | 只读 | 11:page-field-filtered |
+| F5：two-rows-nosub | 只读 | 9:multi-row-no-subtotal |
+| F5：hidden-item | 只读 | 6:hidden-or-reordered-items |
+| F5：showdataas | 只读 | 1:showDataAs |
+| F5：group-numeric / group-date | 只读 | 1:groupedField |
+| **POI 真实样本** @Tabelle3（行+列） | 只读 | 6:hidden-or-reordered-items ×2（行/列各筛掉一项——蓝本 R1 的补洞证据） |
+| **POI 真实样本** @Tabelle2（行+页） | 只读 | 1:externalSource（按表名取源无 ref）+ 6:hidden-or-reordered-items + 11:page-field-filtered（多选编码）+ 12:source-ref-invalid |
+
+静态区对拍：可转换夹具（宿主带静态区者）转换 → `renderPivotFromGrid` → 与夹具静态区逐格一致（F1-F4 手写夹具的行标签列以前导空格近似缩进，对拍按去前导空格比较；A-T3 的源被刻意改过、静态区是改前值，跳过值对拍）。
+
+### 两个探针（蓝本 §7.2 / R20，预算 ≤2s）
+
+- **Node 纯函数**（`probe-pivot-perf-node.ts`，30000 行 × 4 列 = 120,004 格，5 次）：`computePivot+renderPivot` **20.1 / 20.1 / 21.3 ms**（min/中位/max）。与蓝本终审实测（34-54 ms）同量级。
+- **浏览器三段**（`probe-pivot-perf-browser.py`，无头 Chrome + dev server，页内 import 真函数，预热后 5 次）：
+  - `readPivotSourceGrid`（Univer 读源，含 getValues + getDisplayValues 两遍 + dateLike 扫描）：**76.6 / 85.3 / 107.1 ms**
+  - `renderPivotFromGrid`（compute+render）：14.4 / 16.1 / 21.1 ms
+  - `writePivotRenderToSheet`（Univer 写表）：9.1 / 9.9 / 10.4 ms
+  - **整链合计：100.6 / 108.9 / 133.5 ms** —— 预算 ≤2s 内余量约 15-20 倍，**未超预算，无需实施 §7.2 分层方案**。大头确在 Univer 读源（占 ~78%），与 R20 判断一致；如未来源规模上一个量级，分层方案第①条（跳过 `getDisplayValues`）是首选，本次不动。
+
+### 测试
+
+- **Node（test-pivot-create.ts，+146 条 = 1053/0，基线 807/0）**：判定矩阵 12 条逐条正/反例（第 1 条含五类各自反例；第 12 条含表不在/表头不符/ref 非法/值个数 4 个；第 8/9 条共用多行字段落位互不误报——全关只有 9、部分开关只有 8）；夹具转换实测 26 份文件 27 张表（上表）；值字段标题保留与缺省标题语言；`judgeImportedRefreshable` 与转换判定同结论（pivot-list 口径）。
+- **e2e**：15.7c7（11 条）/ 15.7c7b（4 条）新段全绿；15.7c6 按新语义更新后 12 条全绿；全量 **449 ok / 11 FAIL**（434 基线 + 新段 15 条全绿；11 条 FAIL 与既有尾段抖动清单逐条一致：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格——无透视相关失败；比较口径=失败清单不比通过数，蓝本 §1.3）。
+- **门禁全绿**：`tsc --noEmit` 0 错；`test-pivot-create` **1053/0**；`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-convert` 退出 0；`test-regress-assistant` 269/0；`test-i18n` 22/0；`test-ai-prompt-guard` 8/0（**基线未刷**）；`test-confirm-undo` 61/0；全量 e2e 见下方。
+- 夹具先行：新 worktree 全套 = `make-pivot-fixtures.ts` + `make-pivot-a-check.ts` + `make-test-xlsx.ts` + `make-big-xlsx.ts`。
+
+### 蓝本裁剪与偏差（实施 vs §7.2 详设）
+
+1. **`tasks.ts` 的 `pivot-refresh` 描述未改**（R23 的一半）：任务要求 prompt-guard 不刷基线，而守卫按「原有中文片段仍在」判定——改 zh 描述必挂守卫。已落地的是 R23 功能侧（`pivot-list` recalc 用转换器口径，AI 看到的「可重算」与界面一致）；`tasks.ts` zh/en 描述与 `help.pivot.detail` 的措辞更新留给 PV2-9 收口的守卫基线独立提交（蓝本 §6.1 收口项）。
+2. **PV2-1 报告说的「App 侧调用零改动」实际是「近零」**：转换需要部件文本，仅靠 `importedNames` 不够——App 调用点加传 `importedRaw: raw`（一行）。提示条的 toast/dirty/撤销接线确实零改动。
+3. **e2e 15.7c6 断言按 PV2-2 语义更新**（非退步）：该段断言的「导入表保持原样」正是本包要翻转的行为，保留旧断言就是保留红灯。
+4. **WPS macOS 的 F5 自测未做**（蓝本门禁第 4 条）：任务范围未含 WPS 环节，留收口/目验统一安排；F5 组的可转换三份已在 e2e/Node 走应用内刷新链路验证。
+5. 转换器的表存在性检查不在浏览器刷新流里按名判（会误杀改名表）：刷新流按 `sheetIds` id 跟随解析后再判，ctx.sheetNames 仅供 Node/离线判定用。
+
+### 给 PV2-3 / PV2-4 的注意点
+
+1. **冲突面**：本包碰了 `pivotStore.ts` 的 `refreshPivot`（函数体大改）——B 线（PV2-3）按并行约定不碰它即可；`App.tsx` 只动了 `onPivotNoticeRefresh` 注释与一行参数；i18n 新键在 `pivot.refresh.pv2.*`（PV2-3 用别的名字，后合者 rebase）；e2e 新段到 **15.7c7b**，PV2-3 从 15.7c8 起编。
+2. **PV2-4 接手点**：`ParsedPivot.styleInfo`（`pivotTableStyleInfo`）已解析好，带回写只需把它接进 def 与 `PivotWriteOptions`；`refreshPivot` 导入分支的「清旧区取大」逻辑（内存 Map `importedRefreshSizes`）在改档登记 def 后应换成会话 def 的 rows/cols 口径；`pageFieldItems` / 轴原始下标已可直接用于面板反解与 `@item` 写出。
+3. **数字格式保留只做了纯刷新**（列位一一对应）；改档会换列，帮助文案与蓝本一致写明「刷新会重写透视区」。
+
+---
+
+*PV2-2 完成于 2026-12-17；PV2-1 节保留在上，后续包按蓝本 §6.2 并行/串行关系推进，各自在本文件追加小节。*
