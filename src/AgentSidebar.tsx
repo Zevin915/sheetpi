@@ -1012,6 +1012,9 @@ export function AgentSidebar(props: Props) {
   // ready 的口径与 send() 自己的放行条件一致：连得上（或挂着 agentMock）才收外部消息。
   if (apiBus) {
     apiBus.send = (text: string) => sendRef.current(text);
+    // 澄清卡的回答与面板输入框同一条路（answerAsk）：非空文本就是回答，空串按「跳过」
+    // （与 Enter 路径 v || { skipped: true } 一致）。免选项的卡外部代理也能答，不再死锁（Y1）
+    apiBus.answerAsk = (text: string) => { const v = text.trim(); answerAsk(v || { skipped: true }); };
     apiBus.snapshot = () => ({
       conversationId: convId,
       busy: busyRef.current,
@@ -1024,7 +1027,7 @@ export function AgentSidebar(props: Props) {
   useEffect(() => {
     const bus = apiBus;
     return () => {
-      if (bus) { bus.send = null; bus.snapshot = null; }
+      if (bus) { bus.send = null; bus.answerAsk = null; bus.snapshot = null; }
     };
   }, [apiBus]);
 

@@ -175,7 +175,7 @@ function testWiring() {
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes("apiBus?: AgentApiBus"), "侧栏有 apiBus prop");
   assert(/apiBus\.send = \(text: string\) => sendRef\.current\(text\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（与面板同一条发送链路）");
-  assert(sidebar.includes("bus.send = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息）");
+  assert(sidebar.includes("bus.send = null; bus.answerAsk = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息/答卡）");
   assert(/ready: connected \|\| !!\(window as any\).__SHEETPI__\?\.agentMock/.test(sidebar), "快照的 ready 口径与 send() 的放行条件一致");
   assert(sidebar.includes("docId: activeDocId() || undefined"), "保存会话带 docId（撞名修复的落点）");
   assert(sidebar.includes("list.find((c) => !c.archived && c.docId === docId)"), "恢复优先按文档 id 归位");
@@ -191,9 +191,15 @@ function testWiring() {
   assert(bridge.includes('invoke("sheetpi_assistant_api_respond"'), "桥经命令回帖");
   assert(bridge.includes('"sheetpi://assistant-api"'), "桥监听约定事件名");
   assert(bridge.includes('error: "confirm_pending"'), "确认卡挂着时非确认话术回 409（不静默吞）");
+  // Y1：澄清卡的文本就是回答（与面板输入框同一条 answerAsk 路），不再有 409 ask_pending 死锁
+  assert(bridge.includes("opts.getBus()?.answerAsk?.(hit ?? text)"), "澄清卡：命中选项用选项原文，其余文本原样作答");
+  assert(bridge.includes("askAnswered: true"), "澄清卡回答回 askAnswered:true（可判读的确定性回执）");
   assert(bridge.includes('error: "doc_not_active"'), "docId 不是活动文档时回 409（不越文档操作）");
   assert(bridge.includes('error: "busy"'), "管线忙时普通消息回 409（不丢消息）");
   assert(bridge.includes('if (!isTauri) return () => {}'), "浏览器 dev 页无桥（no-op）");
+  assert(sidebar.includes("apiBus.answerAsk = (text: string)"), "侧栏把 answerAsk 挂到桥上（免选项也能答）");
+  assert(sidebar.includes("answerAsk(v || { skipped: true })"), "空文本按「跳过」语义（与面板 Enter 路径一致）");
+  assert(sidebar.includes("bus.answerAsk = null;"), "侧栏卸载时清空 answerAsk 钩子");
 
   const store = src("../src/chatStore.ts");
   assert(store.includes("docId?: string"), "会话存储带 docId 字段");

@@ -33,6 +33,8 @@ const EVENT_NAME = "sheetpi://assistant-api";
 /** 面板挂载期间暴露给桥的钩子（AgentSidebar 每次渲染刷新，卸载时清空） */
 export interface AgentApiBus {
   send: ((text: string) => Promise<void>) | null;
+  /** 澄清卡的回答：与面板输入框同一条 answerAsk 路（Y1 免选项死锁的解法） */
+  answerAsk: ((text: string) => void) | null;
   snapshot: (() => ApiSnapshotInput & { ready: boolean }) | null;
 }
 
@@ -128,17 +130,25 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
         const snap = await snapshotWithPanel(opts);
         if (!snap) return fail(503, { error: "panel_unavailable" });
         if (!snap.ready) return fail(503, { error: "assistant_not_configured" });
-        // 与面板完全一致的「等待中的话该说什么」：确认卡只收确认/取消，澄清卡只收选项
+        // 与面板完全一致的「等待中的话该说什么」：确认卡只收确认/取消（classifyVoiceConfirm 同判定）
         if (snap.pendingConfirm) {
           const verdict = classifyVoiceConfirm(text.trim());
           if (verdict === "unclear") {
             return fail(409, { error: "confirm_pending", pendingConfirm: pendingConfirmView(snap.pendingConfirm) });
           }
         } else if (snap.pendingAsk) {
+          // 澄清卡：文本就是回答，与面板输入框同一条 answerAsk 路（Y1）。命中选项用选项原文，
+          // 其余原样带给模型——免选项的卡（options: []）也能答，外部代理不再死锁
           const hit = matchVoiceOption(text, snap.pendingAsk.options);
-          if (!hit) {
-            return fail(409, { error: "ask_pending", pendingAsk: snap.pendingAsk });
-          }
+          opts.getBus()?.answerAsk?.(hit ?? text);
+          return responder.ok(200, {
+            ok: true,
+            messageId: null,
+            askAnswered: true,
+            docId: doc?.id ?? "",
+            docName: doc?.name ?? "",
+            conversationId: snap.conversationId,
+          });
         } else if (snap.busy) {
           return fail(409, { error: "busy", pendingConfirm: null, pendingAsk: null });
         }

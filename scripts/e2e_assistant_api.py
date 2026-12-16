@@ -74,6 +74,10 @@ INJECT_SCRIPT = r"""
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i].role === "user") { text = typeof msgs[i].content === "string" ? msgs[i].content : ""; break; }
       }
+      // Y1：免选项澄清卡——模型问一个 options:[] 的问题，外部代理用自由文本回答
+      if (/问问我/.test(text)) {
+        return { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] } }) } }] }] };
+      }
       const call = /加粗/.test(text)
         ? { id: "call-bold", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "format-style", params: { range: "B2:C3", style: { bold: true } } }) } }
         : /C4/.test(text)
@@ -353,6 +357,25 @@ def main():
         check(poll(ok_confirm_done, 60) is not None, "英文 OK 确认后：C4 回执完成 + 卡片消失")
         phase3 = wait_test_line("result", "ok-confirm", 60)
         check(phase3 is not None and phase3.get("value") == "ok", f"app 内断言：C4 == 7（{phase3 and phase3.get('value')}）")
+
+        # 8c) Y1：免选项澄清卡——自由文本就是回答（不再是 409 死锁）
+        st, sent4 = http("POST", "/v1/message", {"text": "问问我口径的事"}, token=cfg["token"])
+        check(st == 200, "第四条 POST message（触发 ask_user）200")
+        ask = poll(lambda: (get_msgs() or {}).get("pendingAsk"), 30)
+        check(ask is not None and ask.get("options") == [], f"免选项澄清卡可见（{ask and ask.get('question')}）")
+        st, answered = http("POST", "/v1/message", {"text": "用近三年口径"}, token=cfg["token"])
+        check(st == 200 and answered.get("ok") is True and answered.get("askAnswered") is True,
+              f"自由文本回答被收下（askAnswered={answered.get('askAnswered')}，messageId={answered.get('messageId')}）")
+
+        def ask_done():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            chosen = any(m.get("role") == "tool" and receipt_dict(m).get("chosen") == "用近三年口径" for m in msgs)
+            return b if (chosen and not b.get("pendingAsk")) else None
+
+        check(poll(ask_done, 60) is not None, "回答送达：回执 chosen=回答原文 + 澄清卡消失")
 
         # 9) 参数校验负例（不碰模型）
         st, body = http("POST", "/v1/message", {}, token=cfg["token"])
