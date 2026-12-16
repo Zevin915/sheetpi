@@ -33,6 +33,17 @@ export interface PivotCfg {
    * 只对 filters 区里出现的字段生效；字段换区时留下的旧条目在 applyCfgToSpec 里被丢弃。
    */
   filterSelections?: Record<string, import("../pivot/model").PivotFilterSelection>;
+  /**
+   * 计算字段草稿（PV2-7，字段面板专用）：下标序 = spec.calcFields 序；
+   * 值条目里的 field 下标在「源字段 + 计算字段」的组合字段表上（计算字段 = 源字段数 + 此处序号）。
+   * 创建弹窗不带（undefined）；字段面板草稿总是带数组（可能为空）。
+   */
+  calcFields?: { name: string; formula: string }[];
+}
+
+/** 组合字段表：源表头字段 + 计算字段名（PV2-7；值条目下标在它上面） */
+export function pivotCombinedFields(fields: string[], calcFields?: { name: string; formula: string }[] | null): string[] {
+  return [...fields, ...(calcFields ?? []).map((c) => c.name)];
 }
 
 let pivotValueSeq = 0;
@@ -126,7 +137,10 @@ export function buildPivotSpec(
   name: string,
   lang: Lang = getLang(),
 ): PivotSpec {
-  const at = (i: number): string => fields[i] ?? `#${i}`;
+  // PV2-7：cfg 可带计算字段（创建弹窗当前不带；带上时下标在组合字段表上解析）
+  const calc = Array.isArray(cfg.calcFields) ? cfg.calcFields : [];
+  const all = pivotCombinedFields(fields, calc);
+  const at = (i: number): string => all[i] ?? `#${i}`;
   // PV2-5：页字段选中项只保留仍在 filters 区的字段
   const filterSelections = collectCfgFilterSelections(cfg, fields);
   return {
@@ -140,6 +154,7 @@ export function buildPivotSpec(
     cols: cfg.cols.map(at),
     values: cfg.values.map((v) => ({ field: at(v.field), agg: v.agg, caption: defaultValueCaption(at(v.field), v.agg, lang) })),
     ...(filterSelections ? { filterSelections } : {}),
+    ...(calc.length ? { calcFields: calc.map((c) => ({ ...c })) } : {}),
     layout: "compact",
     rowSubtotals: true,
     rowGrandTotals: true,
@@ -169,7 +184,11 @@ export function applyCfgToSpec(
   fields: string[],
   lang: Lang = getLang(),
 ): PivotSpec {
-  const at = (i: number): string => fields[i] ?? `#${i}`;
+  // PV2-7：fields 传组合字段表（源 + 计算字段）；面板草稿的 cfg.calcFields 总是有定义
+  // （可能为空数组 = 删光），此时必须覆盖 base 的 calcFields，不能让 `...base` 把旧值带回来
+  const calc = Array.isArray(cfg.calcFields) ? cfg.calcFields : [];
+  const all = pivotCombinedFields(fields, calc);
+  const at = (i: number): string => all[i] ?? `#${i}`;
   const baseValues = Array.isArray(base.values) ? base.values : [];
   const values = cfg.values.map((v) => {
     const name = at(v.field);
@@ -179,7 +198,12 @@ export function applyCfgToSpec(
   // PV2-5：页字段选中项只保留仍在 filters 区的字段（字段换区后旧选中作废，与四区一致）；
   // 显式覆盖（含 undefined）——避免 base 里遗留的选中项透过 ...base 漏进新 spec
   const filterSelections = collectCfgFilterSelections(cfg, fields);
-  return {
+  const nextCalc = cfg.calcFields !== undefined
+    ? cfg.calcFields.map((c) => ({ ...c }))
+    : base.calcFields
+      ? base.calcFields.map((c) => ({ ...c }))
+      : undefined;
+  const out: PivotSpec = {
     ...base,
     filters: cfg.filters.map(at),
     rows: cfg.rows.map(at),
@@ -187,6 +211,9 @@ export function applyCfgToSpec(
     values,
     filterSelections,
   };
+  if (nextCalc && nextCalc.length) out.calcFields = nextCalc;
+  else delete out.calcFields;
+  return out;
 }
 
 /**
@@ -194,9 +221,15 @@ export function applyCfgToSpec(
  * 以源表头字段名为准建「字段名 → 下标」映射；spec 里引用的字段在源表头找不到时抛错
  * （调用方据此判「不可改档」并提示，与蓝本 §2.1 第 12 条同口径）。
  * PV2-5：spec.filterSelections（字段名键）随 filters 区一起反解回 cfg（下标字符串键）。
+ * PV2-7：计算字段按「源字段数 + 序号」落在组合字段表上，与 calcFields 一并回填草稿。
  */
-export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
-  const idx = new Map<string, number>(fields.map((n, i) => [n, i]));
+export function cfgFromSpec(
+  spec: PivotSpec,
+  fields: string[],
+  calcFields: { name: string; formula: string }[] = [],
+): PivotCfg {
+  const all = pivotCombinedFields(fields, calcFields);
+  const idx = new Map<string, number>(all.map((n, i) => [n, i]));
   const at = (name: string): number => {
     const i = idx.get(name);
     if (i === undefined || i < 0) throw new Error(tf("pivot.pv2.fieldGone", { field: name }));
@@ -214,6 +247,7 @@ export function cfgFromSpec(spec: PivotSpec, fields: string[]): PivotCfg {
     cols: (Array.isArray(spec.cols) ? spec.cols : []).map(at),
     values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({ id: nextPivotValueId(), field: at(v.field), agg: v.agg })),
     ...(Object.keys(filterSelections).length ? { filterSelections } : {}),
+    calcFields: calcFields.map((c) => ({ ...c })),
   };
 }
 

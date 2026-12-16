@@ -267,18 +267,28 @@ function cacheDefinitionXml(
     `refreshedVersion="8"`,
     `minRefreshableVersion="3"`,
   ];
-  const cacheFields = validated.fields
-    .map(
-      (name, i) =>
-        `<cacheField name="${escAttr(name)}" numFmtId="0">${sharedItemsXml(sharedItems[i])}</cacheField>`,
-    )
-    .join("");
+  const calcFields = Array.isArray(spec.calcFields) ? spec.calcFields : [];
+  // PV2-7：计算字段 = 追加 cacheField@formula + databaseField="0"（openpyxl CT_CacheField schema 同款；
+  // 不写 sharedItems——Excel 刷新后按公式重算，占位 sharedItems 是否被接受留三端对拍）
+  const cacheFields =
+    validated.fields
+      .map(
+        (name, i) =>
+          `<cacheField name="${escAttr(name)}" numFmtId="0">${sharedItemsXml(sharedItems[i])}</cacheField>`,
+      )
+      .join("") +
+    calcFields
+      .map(
+        (c) =>
+          `<cacheField name="${escAttr(c.name)}" numFmtId="0" formula="${escAttr(c.formula)}" databaseField="0"/>`,
+      )
+      .join("");
   const cacheSource =
     `<cacheSource type="worksheet"><worksheetSource ref="${escAttr(validated.sourceRange.ref)}" ` +
     `sheet="${escAttr(spec.source.sheet)}"/></cacheSource>`;
   return (
     `${XML_HEADER}<pivotCacheDefinition ${attrs.join(" ")}>${cacheSource}` +
-    `<cacheFields count="${validated.fields.length}">${cacheFields}</cacheFields></pivotCacheDefinition>`
+    `<cacheFields count="${validated.fields.length + calcFields.length}">${cacheFields}</cacheFields></pivotCacheDefinition>`
   );
 }
 
@@ -403,7 +413,10 @@ function resolveFieldIndexMap(spec: PivotSpec, sharedItems: PivotSharedItems[]):
   fields: string[];
   fieldIndex: Map<string, number>;
 } {
-  const fields = sharedItems.map((si) => si.field);
+  // PV2-7：字段空间 = 源字段（sharedItems）+ 计算字段（spec.calcFields，追加在尾部）。
+  // pivotFields / dataField@fld 的下标空间与 cacheFields 一致；records 仍只含源字段。
+  const calcFields = Array.isArray(spec.calcFields) ? spec.calcFields : [];
+  const fields = [...sharedItems.map((si) => si.field), ...calcFields.map((c) => c.name)];
   if (fields.length === 0) throw new Error("sharedItems 为空");
   const fieldIndex = new Map<string, number>();
   fields.forEach((name, i) => {

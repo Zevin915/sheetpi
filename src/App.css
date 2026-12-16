@@ -2772,3 +2772,73 @@ body.voice-open .nav-ball.big { display: none; }
   max-width: 110px;
   margin-left: 2px;
 }
+/* 计算字段管理（透视 v2 PV2-7）：字段面板内的「计算字段」块 */
+.pivot-calc-block {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.pivot-calc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pivot-calc-title { font-weight: 600; font-size: 12.5px; }
+.pivot-calc-add {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-1);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pivot-calc-add:hover { background: var(--hover, rgba(0, 0, 0, 0.04)); }
+.pivot-calc-empty { font-size: 11.5px; color: var(--text-3); margin: 6px 0; }
+.pivot-calc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+.pivot-calc-name { font-weight: 600; white-space: nowrap; }
+.pivot-calc-formula {
+  flex: 1;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.pivot-calc-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pivot-calc-btn.danger { color: #c0392b; }
+.pivot-calc-btn:hover { background: var(--hover, rgba(0, 0, 0, 0.04)); }
+.pivot-calc-editor {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--surface);
+}
+.pivot-calc-editor-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pivot-calc-editor-row label { width: 34px; color: var(--text-2); font-size: 11.5px; }
+.pivot-calc-input {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  min-width: 0;
+}
+.pivot-calc-error { color: #c0392b; font-size: 11.5px; margin: 4px 0; }
+.pivot-calc-hint { color: var(--text-3); font-size: 11px; line-height: 1.5; margin: 4px 0 6px; }
+.pivot-calc-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 字段云里的计算字段芯片（fx 徽标） */
+.field-chip-btn.calc { border-style: dashed; }

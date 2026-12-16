@@ -12,6 +12,7 @@
 //    由 render 按 spec.rowGrandTotals 决定是否输出；
 //  - 列字段展开顺序：列组合升序 → 每个列组合内按 spec.values 顺序 → 末尾列总计（按 spec.values 顺序）。
 import { getLang, tIn, type Lang } from "../i18n";
+import { evaluateCalcColumns } from "./calcField";
 import {
   PIVOT_AGGS,
   isPivotErrorCell,
@@ -123,6 +124,8 @@ interface Acc {
   sum: number;
   min: number;
   max: number;
+  /** PV2-7：计算字段虚拟列里的错误值（#DIV/0! 等）；sum/avg/max/min 传错误、count 照常计数 */
+  err?: string;
 }
 
 function tfIn(lang: Lang, key: Parameters<typeof tIn>[1], args: Record<string, string | number>): string {
@@ -197,9 +200,15 @@ function newAcc(): Acc {
   return { count: 0, numCount: 0, sum: 0, min: Infinity, max: -Infinity };
 }
 
-function addToAcc(acc: Acc, v: PivotCellValue): void {
+function addToAcc(acc: Acc, v: PivotCellValue, propagateError = false): void {
   if (!isNonEmptyCell(v)) return;
   acc.count++;
+  // PV2-7：计算字段虚拟列的错误值（Excel 口径——sum/avg/max/min 遇错误传错误，count 照常计数）。
+  // 只对计算字段开（propagateError）：源列错误值维持既有口径（计数、不进数值聚合）。
+  if (propagateError && acc.err === undefined && isPivotErrorCell(v)) {
+    acc.err = v.error;
+    return;
+  }
   if (isNumericCell(v)) {
     acc.numCount++;
     acc.sum += v;
@@ -214,6 +223,7 @@ function finishAcc(acc: Acc | undefined, agg: PivotAgg): PivotComputedValue {
     if (agg === "count") return 0;
     return null;
   }
+  if (acc.err !== undefined && agg !== "count") return acc.err;
   switch (agg) {
     case "count":
       return acc.count;
@@ -228,25 +238,40 @@ function finishAcc(acc: Acc | undefined, agg: PivotAgg): PivotComputedValue {
   }
 }
 
+/** 计算字段虚拟列（PV2-7）：name → 列（与 dataRows 等长） */
+type CalcColumnMap = Map<string, PivotCellValue[]>;
+
+function calcColumnsOf(spec: PivotSpec, fieldIndex: Map<string, number>, dataRows: PivotCellValue[][]): CalcColumnMap {
+  const map: CalcColumnMap = new Map();
+  if (!Array.isArray(spec.calcFields) || spec.calcFields.length === 0) return map;
+  const cols = evaluateCalcColumns(spec.calcFields, fieldIndex, dataRows);
+  spec.calcFields.forEach((c, i) => map.set(c.name, cols[i] ?? []));
+  return map;
+}
+
 function buildCapabilities(
   spec: PivotSpec,
   fieldIndex: Map<string, number>,
   dataRows: PivotCellValue[][],
   lang: Lang,
+  calcCols: CalcColumnMap = new Map(),
 ): PivotValueCapability[] {
   const stats = new Map<string, { numericCells: number; nonEmptyCells: number }>();
+  const columnOf = (v: PivotValueSpec): PivotCellValue[] => {
+    const calc = calcCols.get(v.field);
+    if (calc) return calc;
+    const col = fieldIndex.get(v.field);
+    if (col === undefined) return [];
+    return dataRows.map((row) => (col < row.length ? row[col] : undefined));
+  };
   for (const v of spec.values) {
     if (stats.has(v.field)) continue;
-    const col = fieldIndex.get(v.field);
     let numericCells = 0;
     let nonEmptyCells = 0;
-    if (col !== undefined) {
-      for (const row of dataRows) {
-        const value = col < row.length ? row[col] : undefined;
-        if (!isNonEmptyCell(value)) continue;
-        nonEmptyCells++;
-        if (isNumericCell(value)) numericCells++;
-      }
+    for (const value of columnOf(v)) {
+      if (!isNonEmptyCell(value)) continue;
+      nonEmptyCells++;
+      if (isNumericCell(value)) numericCells++;
     }
     stats.set(v.field, { numericCells, nonEmptyCells });
   }
@@ -272,7 +297,9 @@ function buildCapabilities(
 export function pivotValueFieldCapabilities(spec: PivotSpec, rawGrid: PivotGrid, options: PivotComputeOptions = {}): PivotValueCapability[] {
   const lang = options.lang ?? getLang();
   const validated = validatePivotSpec(spec, rawGrid);
-  return buildCapabilities(spec, validated.fieldIndex, rawGrid.slice(1), lang);
+  const dataRows = rawGrid.slice(1);
+  const calcCols = calcColumnsOf(spec, validated.fieldIndex, dataRows);
+  return buildCapabilities(spec, validated.fieldIndex, dataRows, lang, calcCols);
 }
 
 /**
@@ -308,7 +335,9 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   const grandTotalLabel = options.grandTotalLabel ?? tIn(lang, "pivot.grandTotal");
   const validated = validatePivotSpec(spec, rawGrid);
   const dataRows = rawGrid.slice(1);
-  const capabilities = buildCapabilities(spec, validated.fieldIndex, dataRows, lang);
+  // PV2-7：虚拟列算一次，能力校验与聚合共用（12 万格源下求值是毫秒级，但没必要算两遍）
+  const calcColMap = calcColumnsOf(spec, validated.fieldIndex, dataRows);
+  const capabilities = buildCapabilities(spec, validated.fieldIndex, dataRows, lang, calcColMap);
   const bad = capabilities.find((c) => !c.allowed);
   if (bad?.reason) throw new Error(bad.reason);
 
@@ -317,14 +346,22 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
     .map((f) => ({ field: f, sel: spec.filterSelections?.[f] }))
     .filter((e) => filterSelectionActive(e.sel));
   let effectiveRows = dataRows;
+  // PV2-5×PV2-7 集成：虚拟列（calcColMap）按**全量** dataRows 的行下标对位，过滤后
+  // effectiveRows[r] 的原行号是 effectiveIdx[r]——聚合循环取虚拟列值必须用原行号，
+  // 否则「页字段筛选 + 计算字段」组合时求值结果整体错位。
+  let effectiveIdx: number[] | null = null;
   if (selEntries.length > 0) {
-    effectiveRows = dataRows.filter((row) =>
-      selEntries.every((e) => {
+    const kept: number[] = [];
+    effectiveRows = dataRows.filter((row, i) => {
+      const ok = selEntries.every((e) => {
         const col = validated.fieldIndex.get(e.field)!;
         const cell = axisCell(col < row.length ? row[col] : undefined, blankLabel, `筛选字段「${e.field}」`);
         return rowMatchesSelection(cell, e.sel as string | string[]);
-      }),
-    );
+      });
+      if (ok) kept.push(i);
+      return ok;
+    });
+    effectiveIdx = kept;
   }
 
   const idx = (field: string): number => {
@@ -334,7 +371,12 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   };
   const rowIdx = spec.rows.map(idx);
   const colIdx = spec.cols.map(idx);
-  const valueIdx = spec.values.map((v) => idx(v.field));
+  // PV2-7：值字段可以是源字段（源列下标）或计算字段（虚拟列）；虚拟列在聚合前逐行算好
+  const valueSources: ({ src: number } | { calc: PivotCellValue[] })[] = spec.values.map((v) => {
+    const calc = calcColMap.get(v.field);
+    if (calc) return { calc };
+    return { src: idx(v.field) };
+  });
   const R = rowIdx.length;
   const C = colIdx.length;
 
@@ -385,8 +427,12 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
         const key = aggKeyOf(rp, cp);
         const list = ensureAccList(key);
         for (let vi = 0; vi < spec.values.length; vi++) {
-          const ci = valueIdx[vi];
-          addToAcc(list[vi], ci < row.length ? row[ci] : undefined);
+          const vs = valueSources[vi];
+          addToAcc(
+            list[vi],
+            "calc" in vs ? (vs.calc[effectiveIdx ? effectiveIdx[r] : r] ?? null) : vs.src < row.length ? row[vs.src] : undefined,
+            "calc" in vs,
+          );
         }
       }
     }
