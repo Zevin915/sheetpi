@@ -558,4 +558,83 @@
 
 *PV2-8 完成于 2026-12-17；PV2-7（计算字段）与本包并行域不相交（spec/写出器/面板互不冲突，i18n pivot.pv2 块注意后合者 rebase）；PV2-9 收口按 §7.9。*
 
+
+---
+
+## PV2-9 收口记录（全分支集成 + WPS macOS 对拍 + 帮助文案）
+
+- **分支 / commit**：`hz915/pv2-9`，基于 `hz915/pv2-4`（`280d497`）；四个 merge commit（pv2-5 → pv2-7 → pv2-6 → pv2-8，按任务书序）+ 帮助文案与报告提交；不 push、不动 main。
+- **估时**：任务书收口档（集成冲突解决 + 全量门禁 + 三端对拍 WPS 侧 + 帮助文案）。
+
+### 集成冲突清单与解决（冲突文件 13 个，两包/多包功能全保留）
+
+| 文件 | 冲突 | 解决 |
+|---|---|---|
+| `src/pivot/compute.ts`（merge ④） | PV2-5 过滤循环（effectiveRows）与 PV2-8 分组轴格（groupAxisCell）同函数 | 合并保留：循环走 effectiveRows（PV2-5），行/列轴格按 groupPlans 走 groupAxisCell（PV2-8）；groupPlans 仍按全量 rawGrid 建桶（桶定义与过滤无关，语义正确） |
+| `src/pivot/compute.ts`（merge ③） | 无文本冲突但 pv2-5 与 pv2-6 各导出一个 `pivotAxisLabels`（语义不同：PV2-5 含空白项按轴序；PV2-6 排空白按展示序） | tsc 抓重名——PV2-6 版改名 `pivotDistinctLabels`（唯一调用点 PivotZoneEditor.baseItemsOf 同步），PV2-5 版保留原名（App/面板/测试三处调用） |
+| `src/pivot/compute.ts`（merge ②，**语义修复**） | 无文本冲突；PV2-5×PV2-7 组合语义错位：虚拟列（calcColMap）按全量 dataRows 对位，页字段过滤后聚合循环 `vs.calc[r]` 用的是**过滤后行号**——「筛选+计算字段」组合时整体错位 | 过滤时记 `effectiveIdx`（原行号清单），聚合取虚拟列值用原行号；新增回归 `testPv25Pv27FilterPlusCalc`（Q1 过滤+提成=18/13/52 三断言）钉住 |
+| `src/pivot/parse.ts` | 接口与构造五处（imports / sharedItems 字段 / fields.push / ParsedPivot 字段 / 构造体）+ **siBlock 重名**（两包各解析一遍 sharedItems） | 字段全保留；siBlock 合并为一处（PV2-5 的 tagBlock 版本，含 m/e 类），`sharedItemValues` 从 sharedItems 清单按 s/n/d/b 有值派生（同 PV2-6 原语义） |
+| `src/pivot/xml.ts`（merge ④） | cacheFields 组装：PV2-7 追加计算字段、PV2-8 追加分组字段 | **字段空间统一 = 源 + 计算字段 + 分组追加**：分组 cacheField 的 `appendedIdx` 跳过计算字段数（源 + calcCount + 序数）、`<fieldGroup par>` 同步、cacheFields/pivotFields count 都含三段；pivotTable 侧 `axisIdx = fields.length + 序数`（fields 已含 calc）天然一致。单包各自为真、组合会撞下标——集成修复点 |
+| `src/pivot/model.ts` | 类型块（PivotFilterSelection/PivotCalcFieldSpec vs PivotShowDataAs 组 vs PivotGroupSpec） | 三包类型块顺序全保留（filterSelections / calcFields / showDataAs+normalize / grouping） |
+| `src/features/pivotWizard.ts` | merge ②③④ 各 3-6 处：PivotCfg 四扩展字段、buildPivotSpec/applyCfgToSpec/cfgFromSpec 三条映射 | 全部合入：applyCfgToSpec 的「档位没带沿用 base」(pv2-6)、「calcFields 空数组覆盖 base」(pv2-7)、「grouping 显式覆盖含 undefined」(pv2-8)、「filterSelections 显式覆盖」(pv2-5) 四条覆盖语义共存 |
+| `src/modals/PivotZoneEditor.tsx` | merge ②③④ 共 7 处：签名（grid/calcFields prop）、imports、pageOptions/calcCount/sda 状态、PivotFieldMenu 签名（calcCount vs allowGrouping/dateFields） | 签名合并 `{… grid, onFieldMenu, calcFields}` 与 `{… calcCount, allowGrouping, dateFields}`；常量与状态块并存 |
+| `src/modals/PivotFieldPanel.tsx` | 菜单 props：`allFields+data.grid`（pv2-5/7）vs `data.fields+previewGrid`（pv2-8） | `fields={allFields}`（组合字段表）+ `grid={previewGrid}`（带日期分组草稿走类型化网格）——两包语义正交 |
+| `src/App.tsx` | imports 与 `openPivotFieldPanel` 导入表分支：pv2-5 已抽 `prepareImportedPivotEdit`、pv2-8 是 pv2-4 时代的内联版+typedGrid | 保留 pv2-5 的 helper 抽取，把 pv2-8 的类型化读源（readPivotSourceGridTyped/dateFields）并入 helper 返回与面板数据（helper +typedGrid +dateFields，面板两行） |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | pivot.pv2 块三次三方冲突（calc* / sda* / group*） | 键块全保留（zh/en 对称，test-i18n 22/0 过） |
+| `scripts/e2e.py` | 三次同位冲突（四包段落都插在 15.7d1b 之后） | 段落整体重组：**15.7d1b → 15.8b1/b2（pv2-5）→ 15.7d45/45b（pv2-6）→ 15.7d46/46b（pv2-7）→ 15.8c1/c2（pv2-8）→ 15.7d**，每次重组后 `ast.parse` + 段名 grep 顺序对账（PV2-4 报告教训执行到位） |
+| `scripts/test-pivot-create.ts` | 同位冲突 + pv2-6 对既有用例的 5 处翻正被整块拼接盖掉 | 分节重建（PV2-5/6/7/8 四节按包序插在 PV2-4 后）；逐 hunk 对照 pv2-6↔pv2-4 diff 补回翻正：parse percentOfTotal 可刷新/percentDiff 报原因、组合限制换 percentDiff、判定第 1 条放宽正/反例、F5-showdataas 夹具翻正（可转换+档位+静态区对拍）、值区断言带档位 |
+| `scripts/test-chart-wizards.ts` | 同位冲突（PV2-5/6/7/8 测试块） | 四块全保留；`const built` 撞名改名 `builtSda`（pv2-6 块） |
+
+### 集成后门禁（终态）
+
+- **Node 全量**：`test-pivot-create` **1473/0**（1108 基线 +91 pv2-5 +149 pv2-7 +59 pv2-6 +63 pv2-8 +3 集成回归，分项合计恰等）；`test-chart-wizards` **214/0**（182+9+11+7+5）；`test-regress-assistant` 269/0；`test-pivot` 61/0；`test-pivot-package` 57/0；`test-pivot-getpivotdata` 49/0；`test-confirm-undo` 61/0；`test-i18n` 22/0；`test-i18n-live` 7/0；`test-regressions` 121/0；`test-batch-ops` 182/0；`test-feature-toggles` 38/0；`test-assistant-api` 94/0；`test-voice` 182/0；`test-voice-lang` 15/0；`test-search` 73/0；`test-sheets-panel` 30/0；`test-companion` 105/0；`test-companion-prefs` 35/0；`test-qa-p1` 102/0；`test-regress-files-summary` 112/0；`test-regress-readrange` 59/0；`test-char2text` 31/0；`test-daily` 46/0；`test-convert` 退出 0——**全部不退步**。
+- **守卫**：`test-ai-prompt-guard` **8/0**——帮助索引基线独立提交（见下），**哈希基线（baseline_hashes / baseline_cjk_lines）一字未动**。
+- **tsc** 0 错；**vite build** 过；**cargo test** 61 passed / 0 failed / 2 ignored。
+- **e2e 全量：680 ok / 11 FAIL**（连续两跑，FAIL 清单 md5 相同；11 条与既有尾段抖动清单**逐条一致**：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格）。680 = 四包各自全量分项合计（533 基线 + pv2-5 35 + pv2-6 22 + pv2-7 38 + pv2-8 52，与各包报告实测全量数吻合）；比较口径=失败清单不比通过数（蓝本 §1.3）。e2e 用独立端口 5198 + 首跑预热（vite 冷启动断 CDP 已知现象，第二跑为准）+ /usr/bin/python3 跑 CDP。
+- 夹具先行：全套 `make-pivot-fixtures.ts`（26 文件，含 F6/F5-calc/showdataas 翻正后的生成器）+ `make-pivot-a-check.ts` + `make-test-xlsx.ts` + `make-big-xlsx.ts`。
+
+### 帮助文案（任务第 4 条）
+
+- `help.pivot` 条目 zh/en 更新：创建（点选四区）→ **刷新**（提示条全部刷新 / 工具条单表刷新）→ **字段面板改档**（草稿画布不动、应用一步撤销）→ **筛选**（面板筛选区 + 画布页字段值格下拉）→ **分组**（数值起点/步长/上限、日期年/季/月）→ **值显示方式**（总计/行/列百分比、差异）→ **计算字段**（+ - * / 与 IF / ROUND / ABS、逐行求值再聚合）→ GETPIVOTDATA 保留；**不支持清单**改为「大文件模式创建；透视图/切片器/日程表（仅提示）；导入的透视表带分组、**白名单外**计算字段或**不支持的**值显示方式档时不支持应用内重算（Excel/WPS 可刷新）」——旧文案「带计算字段或值显示方式一律不支持」随 PV2-6/7 放宽作废。keywords 增 刷新/字段面板/分组/值显示方式/计算字段。
+- **帮助索引基线独立提交**：`audit-tools/.work/i18n/baseline_help_index.txt` 按守卫同款运行时拼法重建、单独成 commit；哈希类基线零改动（`--update-baseline` 未跑）。
+
+### WPS macOS 对拍矩阵（任务第 3 条；只碰自造文件，产物与截图在 temp/pv29-wps/，gitignored）
+
+产件 = CDP 驱动 app 保存链路生成（`scripts/make-pv29-wps-artifacts.py`，入库可复跑）+ 仓内夹具副本；会话件 refreshOnLoad=1、导入件 0。
+
+| 对拍点 | 文件 | 结果 |
+|---|---|---|
+| PV2-5① @item 选中项 | pv29b-page-session（会话，pageField@item="0"） | **一致**：WPS 打开自动刷新后页行 A1=季度、B1=Q1（选中态保持），值矩阵 东区260/西区220/总计480 = app 所选 Q1 的过滤值；识别为透视表（分析/设计选项卡+字段窗格 筛选器=季度、行=区域、值=求和项）；无修复弹窗 |
+| PV2-5② 页字段状态（导入） | pv29-page-imported（F5-page-selected 单选 Q1） | **一致**：筛选器=季度（带筛选标记），静态区=Q1 过滤值（总计 **151133**，与 G-B 报告的已知锚点同值）；识别为透视表；无修复 |
+| PV2-5③ 多选编码 | pv29-page-multi（F6，multipleItemSelectionAllowed+隐藏 Q2） | **一致**：页行显示 **(多项)** 态（A2=(多项)），静态区=可见项过滤值（总计 453992）；无修复 |
+| PV2-6② numFmtId/档位刷新 | pv29b-sda-session（percentOfTotal + numFmtId="10"） | **一致**：刷新后数据格显示 24.53%/33.02%/57.55%/20.75%/21.70%/42.45%/45.28%/54.72%/100.00%，与 app 静态区逐格同值同格式（R11 的「不写 numFmtId 显示裸小数」反面证据成立） |
+| PV2-7② 会话链计算字段 | pv29b-calc-session（提成=销售额*0.1） | **一致**：刷新后提成列 东区61/西区45/总计106（逐行求值再聚合语义）；字段列表出现「提成」字段；值标题「求和项:提成汇总」属 G-B 已知表头命名口径差异 |
+| PV2-7② 导入链计算字段 | pv29b-calc-imported（F5-calc 白名单内） | **一致**：华北22742.7/华东17354.8/华南22176.4/总计62273.9 = F5 源销售额×0.1（G-B 基准值 ×0.1 逐格吻合）；无修复 |
+| PV2-8① 数值分组刷新 | pv29b-group-numeric（fieldGroup rangePr 0/200/50） | **值守恒一致**：打开无修复、自动刷新、追加字段「销售额2」被识别（字段列表+行区+活动字段联动）、每行归属唯一桶、总计 11 不变；**桶边界不一致**（见分级建议 1） |
+| PV2-8① 日期分组刷新 | pv29b-group-date（groupBy="months"） | **逐格一致**：1月300/2月300/3月900/4月600/总计2100（= app 桶值），月份标签「N月」格式（pv2-8 预告口径），「日期2」被识别；无修复 |
+| PV2-8 改字段/分组/筛选交互 | WPS 内驱动 | **工具限制未完成**：筛选弹层/字段和项菜单/字段列表勾选在合成输入下不生效（G-B C6 四路尝试的限制全面复现，另 gui-agent VLM 后端本次不可用）；改用存盘文件+解包+常驻面板读取补证 |
+
+截图证据：`temp/pv29-wps/shots/01…08*.png`（文件名含检查项与关键值，沿用 G-B 命名口径）。
+
+### 问题分级
+
+- **阻断**：无。
+- **应修**：无。
+- **建议**：
+  1. **数值分组桶边界**：我们写 `rangePr autoStart="1" autoEnd="1"` + 显式 startNum/endNum/groupInterval；WPS/Excel 刷新时按 autoStart 从**数据最小值**重建桶（30-79/80-129/130-179/180-200），与 app 静态区（显式 start=0 → 0-50/50-100/100-150/150-200）标签不同，计数逐桶合计守恒（11）。pv2-8 蓝本已裁「刷新后被 Excel 重写属预期、静态区标签以我们口径为准」——行为与裁决一致，不算数据错误。若未来要钉死边界，写出 `autoStart="0" autoEnd="0"` 即可（一行），但会偏离 8a 探针钉下的 openpyxl 基准形状，留后议。
+  2. **WPS 弹层对合成输入即逝**（G-B C6 同款）：页字段下拉改选、字段和项→计算字段、字段列表勾选均不可合成驱动——PV2-7①（WPS 真建计算字段存盘解包 formula 原始语法）与 ④（公式编辑器中文回显）、PV2-8 的 WPS 内交互腿因此未完成；属工具限制非产品问题，留主人在机器前手点或后续专用环境补。
+- 工具环境注记：gui-agent 的 VLM 后端（owl）本次不可用，全部点击走 `orca computer` 坐标路径（AX 树读屏 + 截图判读）；WPS 在后台窗口时 Cmd/W 与部分点击不达——8 个 `pv29*` 标签页未关闭留主人手关（文件全在 temp/pv29-wps/，gitignored，关时不保存即可）。
+
+### 给协调者验收的接手点
+
+1. **集成修复三处语义点**（都带回归或门禁钉住）：compute 虚拟列×过滤的原行号对位、xml 分组×计算字段的字段空间三段式、importedSpec/parse 重复声明清理——合并 main 前无需再动。
+2. **680 ok / 11 FAIL** 的口径：11 条 FAIL 清单与四包报告逐条一致（两跑 md5 相同），通过数为四包分项合计，无透视段失败。
+3. **tasks.ts 的 pivot-refresh 描述仍未改**（R23 的另一半）：守卫「原有中文行不能变」约束 + 本包不刷哈希基线，措辞更新仍留有意刷基线时一并做。
+4. **help.pivot 不支持清单**已按 PV2-6/7 放宽语义改写——若终验收发现口径出入以蓝本 §6.1 为准。
+5. 产件与截图都在 gitignored 的 temp/pv29-wps/；复跑 = 起 dev server 后 `SHEETPI_URL=… /usr/bin/python3 scripts/make-pv29-wps-artifacts.py`。
+
+---
+
+*PV2-9 完成于 2026-12-17；全分支集成终态门禁全绿（e2e 680 ok / 11 FAIL 与既有抖动清单一致），WPS macOS 对拍 8 项一致、交互腿受工具限制留人工、1 项建议级口径差异（数值分组桶边界）——不动 main，合并由协调者独立验收后执行。*
+
 *PV2-3 完成于 2026-12-17；PV2-4（导入表改档写回，摘旧接新）在 PV2-2、PV2-3 汇合后开工。*

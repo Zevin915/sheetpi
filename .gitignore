@@ -17,3 +17,6 @@ dist-desktop/
 temp/site-shots/
 # PV2-8a 分组探针产物（注入 xlsx，不入库）
 temp/pv28a/
+
+# PV2-9 WPS 对拍产物（不入库）
+temp/pv29-wps/
