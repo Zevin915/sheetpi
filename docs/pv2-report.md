@@ -47,4 +47,59 @@
 
 ---
 
+## PV2-3 实施记录（P2a：字段面板——抽 PivotZoneEditor + 会话表改档）
+
+- **分支 / commit**：`hz915/pv2-3`，基于 `hz915/pv2-1`（`ebcae07`）；代码提交一个、本报告提交紧随其后（符合「每包 1-2 个提交」）。
+- **估时**：13-18 小时档（蓝本 §7.3）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/features/pivotWizard.ts` | ① `PivotCfg.values` 条目化（`{ id, field, agg }`，R6）+ `nextPivotValueId()`；② 新增 `applyCfgToSpec(base, cfg, fields, lang)`（R9：只换四区，`source/name/host/layout/rowSubtotals/rowGrandTotals/colGrandTotals` 沿用 base；没改聚合的值条目沿用 base 标题，改了聚合才按界面语言重生成）；③ 新增 `cfgFromSpec(spec, fields)`（spec→cfg 反解，字段名→下标；源表头找不到的字段直接抛带字段名的错）；④ `PivotWizardCtx` 摘掉 `setPivotFieldMenu`（菜单状态下放到弹窗/面板自己持有） |
+| `src/modals/PivotZoneEditor.tsx`（新） | 从 PivotModal 抽出的共享件：① `usePivotDraftState(spec, grid, cfg)`——能力校验/预览/spec 校验/拦截条件的求值 hook（与抽取前四个 useMemo 逐条等价）；② `PivotZoneEditor` 受控组件（字段云 + 四区 + 能力警示条 + 预览，props：fields/fieldTypes/cfg/onChange/state/showPreview/onFieldMenu）——**DOM 结构与类名和抽取前逐字节一致**（e2e 15.7c3 的选择器不动）；③ `PivotFieldMenu`（字段私有菜单：角色/聚合/清除，Popover 仍是浮层根的兄弟节点摆放）；④ `pivotCfgOps(setCfg)`——四区操作。zoneAdd 改成**换区语义**（加进一个区时从其余两区移走：同字段同时进两区永远过不了 validatePivotSpec，v1 会留无效草稿）；菜单「值」区按条目化语义点聚合：同字段同聚合再点一次=移除（开关），不同聚合=追加一条 |
+| `src/modals/PivotModal.tsx` | 只留弹窗外壳（标题/hint/源区域行/取消/创建按钮）；四区、字段云、菜单、预览、能力警示条全部复用 PivotZoneEditor / PivotFieldMenu；字段菜单状态改弹窗自有（不再走 App 全局状态）；创建按钮置灰条件 = `st.blocked`（求值口径同 v1） |
+| `src/modals/PivotFieldPanel.tsx`（新） | 字段面板：非模态浮层（无遮罩，画布保持可交互；点面板外面=丢弃草稿关闭，Esc 同效走 App 的 Esc 链）；草稿 + 「应用」（R8）：草稿期只动面板内 cfg，预览 **200ms 尾缘去抖**（effect 清理丢弃过期定时器，等价「代际戳」）；应用 = `applyCfgToSpec(草稿cfg)` → `applyPivotRespec` → 成功则 dirty + toast + 关面板，失败 toast 原因留在面板；「取消」丢弃草稿 |
+| `src/pivot/pivotStore.ts` | 新增 `applyPivotRespec(options)`（应用通道，§3.1）：查会话 def → 解析宿主表（名+hostSheetId 双通道）→ 重读源网格 → `computeRefreshedPivot({...def, spec: nextSpec}, grid)` 换 spec 重算（顺带产出新表头指纹/尺寸）→ **一个撤销批次**：`writePivotRenderToSheet` 清旧区（原 def.rows×cols）+ 写新区 + 列宽 → `registerPivotDef`。**不碰 XML / `__pivotRaw`**——真透视表定义保存时由 `attachCreatedPivots` 按新 spec 写出（蓝本 §3.1 口径）。同表互斥：应用中再来的调用给 `code:"busy"` 直接拒绝（不排队——排队会把一次点击变成两个撤销批次；UI 侧应用期间按钮置灰 + 成功即关面板，正常操作到不了 busy） |
+| `src/App.tsx` | ① `pivotPanel` / `pivotBar` 状态；② 选中工具条注册表：800ms 轮询（App 无选区变化订阅，R7 最省接法）里做 O(表数) 的跨度相交判断（会话 defs，宿主表名+hostSheetId 双匹配；sparse 文档与 summary 开关关时不出）；③ `openPivotFieldPanel`：读源 → `pivotFieldNames` → spec 引用的字段在源表头缺一个就 `pivot.pv2.fieldGone` 提示不开面板（§2.1 第 12 条同口径）；④ `onPivotBarRefresh`：单表刷新（`refreshPivot({ name })`，与提示条的「全部刷新」区分）；⑤ Esc 链加 `pivotPanel` 档；⑥ `PivotModalCtx` 摘掉 `fieldMenu/setFieldMenu` |
+| `src/App.css` | 只追加：`.pivot-sel-bar`（画布上方悬浮条）与 `.pivot-field-panel`（右侧浮层）及内部分隔样式 |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | `pivot.pv2.*` 8 键同增：`applied / apply / busy / editFields / fieldGone / panelHint / panelTitle / toolbar` |
+| `scripts/test-chart-wizards.ts` | cfg 字面量补条目 id；新增 `testPivotApplyCfgToSpec` 15 条（见下） |
+| `scripts/e2e.py` | 新段 **15.8a1 / 15.8a2 / 15.8a3**（接在 15.7c6 之后、15.7d 之前；与 PV2-2 的 15.7c7+ 错开），共 55 条 check |
+
+### 语义要点（与蓝本已裁决策对齐）
+
+- **点选不做拖放**（R10）：面板原样复用 v1 的点选交互（字段云菜单选角色/聚合/清除、区里 ↑/↓/×）；功能上覆盖 Excel 拖拽的换区与区内排序。
+- **值字段条目化**（R6）：同一字段可挂多条值记录（F3 型「求和+计数」反解不回 cfg 的问题就此消除）；芯片 key、聚合下拉、菜单增删全部按**条目 id** 定位；改某条聚合走芯片上的聚合下拉，菜单里点聚合=追加/开关该条目。
+- **cfg→spec 不走 `buildPivotSpec`**（R9）：面板走 `applyCfgToSpec`——用户在 Excel 里改过的值标题、关掉的总计/小计不会被冲掉；创建弹窗仍走 `buildPivotSpec`（行为不回退）。
+- **面板不改总计/小计开关**（§5.2）：沿用原表设置。
+- **应用与静态区写入同一撤销批次**：`applyPivotRespec` 全程在 `beginSheetpiUndoGroup` 里（点一次应用=一步撤销，e2e 实证）；定义不进撤销栈——撤销后保存按表头指纹丢弃定义（与创建/刷新同一既有口径，丢弃透出 onDrop 归 PV2-4 接线）。
+- **快速连点「应用」**：按蓝本 R8 不移植 B1 settled 调度——应用期间按钮置灰 + 成功即关面板，第二次点击到不了；store 层同表互斥兜底给 `busy`。「排队」会让一次点击产生两个撤销批次，反而破坏「一次应用=一步撤销」，故用互斥不用队列。
+- **Esc/关闭**：App 模态统一 Esc 链加 `pivotPanel` 档（在 showPivot 之后）；面板无遮罩（画布可交互），点面板外面=丢弃草稿关闭（字段菜单 portal 在 body 上，不算「外面」）。
+- **工具条不给「信息」按钮**：会话表还没进 raw、PivotInfoModal 无结构可看；随 PV2-4（导入表进注册表）一起补（§5.1-B 的完整三按钮形态）。
+
+### 测试
+
+- **Node（test-chart-wizards.ts，+15 条 = 182/0，基线 167/0）**：`applyCfgToSpec` 只换四区/其余沿用 base（关掉的总计不被打开、自定义标题 `Summe von 销售额` 保留）/改聚合才重生成标题/入参 base 不被修改/改档结果过 validatePivotSpec；`cfgFromSpec` 反解四区与值条目（带 id）/源表头缺字段抛带字段名的错；**值字段条目化**：同字段双聚合两条记录过校验、cfg↔spec 往返不丢（不再按 field 去重）；cfg→spec→cfg 四区往返一致。
+- **e2e 15.8a1（22 条）**：runTask 建会话表 → 选区命中浮现工具条（带表名，含 刷新/字段面板 按钮）→ 移出消失 → 打开面板 → 菜单把「季度」挪到行区 → **画布不动（草稿）**、面板预览按新四区重算 → 应用 → toast（报宿主表名+尺寸）→ 静态区重排（行标签|求和项 两级行小计：东区610/西区450/总计1060）→ 撤销一步回改前 → 重做 → 保存抓下载 → 解包对账：`rowFields count="2"` x=0,2、单值不写 `x="-2"`、dataField 原样、`location ref="A1:B8"`、缓存 `refreshOnLoad="1"`、`checkPivotPackage` 过。
+- **e2e 15.8a2（19 条）**：面板四区按当前 spec 回填（芯片徽标 区域=行、季度=列）→ 角色互换草稿（画布不动）→ **取消**丢弃草稿（画布不变）→ 重开面板仍是原四区 → 再做互换 + 值芯片聚合下拉改 max 一起应用 → 行列互换后的静态区（行标签|东区|西区|总计；Q1 行 110/90/110、总计 200）→ 撤销回原（求和项 260）→ 重做再应用 → Esc 丢弃草稿（画布不变）。
+- **e2e 15.8a3（14 条）**：菜单给「销售额」追加第二条值记录（计数）→ 值区两条芯片、预览两条值标题 → 画布不动 → 应用 → 多值布局逐格对拍（值标题行 求和项|计数项、东区 Q1 260/3、东区小计 610/6、总计行 1060/11）→ 撤销回单值 → 重做恢复。
+- **门禁全绿**：`tsc --noEmit` 0 错；`test-pivot-create` **807/0**（基线 792+PV2-1 的 15）；`test-regress-assistant` **269/0**；`test-i18n` 22/0（pv2 键 zh/en 对称）；`test-ai-prompt-guard` 8/0（**基线未刷**，本次未碰 tasks/toolRunner/help 的中文行）；`test-confirm-undo` 61/0；`test-chart-wizards` 182/0。旁证全套：`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-regressions` 121/0、`test-batch-ops` 182/0、`test-feature-toggles` 38/0、`test-convert` 退出码 0。
+- **e2e 全量：489 ok / 11 FAIL**（PV2-1 基线 434 + 本包 55 条全绿；11 条 FAIL 与既有尾段抖动清单**逐条一致**：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格；连续两跑结果一致）。
+- 夹具先行：新 worktree 先 `npx tsx scripts/make-pivot-fixtures.ts` + `make-pivot-a-check.ts`（+ `make-test-xlsx.ts` / `make-big-xlsx.ts`）再跑门禁；e2e 用独立端口 5198 + 首跑预热（vite 冷启动重载断 CDP，第二跑为准）。
+- **e2e 用例注意点（给后来者）**：①三段各自用**新快照 id**（`'pv2a-' + Date.now()`）并**剥掉基础快照里的 `__pivotDefs/__pivotUnitId/__pivots/__pivotRaw/__pivotEdited`**——否则会话 def 按 unitId 泄漏进新文档（工具条会命中之前段落遗留的表）、残留 `__pivots` 元数据会触发保存的「透视表剔除」确认弹窗（该弹窗没有 primary 按钮，15.7c2 式的 okBtn 选择器会扑空）；②源区域 range 给 `A1:D12`（11 行数据 + 表头）。
+
+### 给 PV2-4 的接口说明（改档记录结构 / pivotStore 登记 API）
+
+1. **改档记录 = 会话 def 本身，没有新记录结构**。`applyPivotRespec` 之后 `def.spec` 已是新四区、`def.header/rows/cols` 已按新渲染更新，仍走 `registerPivotDef(unitId, def)` 存进 `defsByUnit`；保存路径零改动——`getSnapshot` 注入 `__pivotDefs` → `attachCreatedPivots` 按新 spec 写出，`locationRef` 自动按新渲染尺寸（e2e 15.8a1 已实证 `location ref="A1:B8"` 随改档变化）。PV2-4 要做的只是给 `PivotSessionDef` 加 `origin:"imported"` / `partPath` / `styleTag` / `dataCaption`，并在摘旧接新时**复用同一条应用通道**——`applyPivotRespec` 按 `spec.name` 查 def，对 origin 不敏感。
+2. **pivotStore 登记 API 面**：`registerPivotDef(unitId, def)`（按 name 覆盖）、`getPivotDefs(unitId)`（返回深克隆）、`applyPivotRespec({ name, nextSpec, unitId?, workbook?, lang?, readGrid? })` → `{ ok, name, sheet?, rows?, cols? }` 或 `{ ok: false, code: "not-found"|"host-missing"|"source-missing"|"busy"|"error", reason }`。
+3. **选中工具条注册表**在 `App.tsx` 的 800ms 轮询 tick 里（`hasSummaryRef` + `getPivotDefs` + 选区相交，宿主表名+hostSheetId 双匹配）；PV2-4 把导入表并入时在这里追加 `parsePivotsFromRaw(raw)` 中 partPath 未被 def 替换的表（蓝本 §5.1-B），「信息」按钮也挂那里。
+4. **面板打开前置校验**在 `App.openPivotFieldPanel`：读源 → `pivotFieldNames` → spec 引用的字段缺一即 `pivot.pv2.fieldGone` toast 且不开面板；PV2-4 的导入表入口需先过 §2.1 判定表（`importedSpec.ts`）再放行同一面板。
+5. **e2e 编号**：15.8a1-a3 已用；PV2-4 从 **15.8a4** 起编（PV2-2 用 15.7c7+）。
+6. **未做项**：蓝本 §7.3 门禁第 4 条（WPS macOS：改档保存产物打开自动刷新后布局与 app 一致）本包未跑——本包门禁按任务书为 Node+e2e 七项；三端对拍留给包收口/目验统一安排。创建弹窗（15.7c3）与既有透视段（65 条）零改动即绿。
+
+---
+
+*PV2-3 完成于 2026-12-17；PV2-4（导入表改档写回，摘旧接新）在 PV2-2、PV2-3 汇合后开工。*
+
 *PV2-1 完成于 2026-12-17；后续包按蓝本 §6.2 并行/串行关系推进，各自在本文件追加小节。*
