@@ -109,13 +109,17 @@ function testEntryMapping() {
   const e3 = buildEntries(t3, snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, error: "boom" }] }));
   assert(e3[0].receipt?.error === "boom" && e3[0].receipt?.result === undefined, "失败回执带 error、不带 result");
 
-  // messageId 附加：文本对得上才挂，且挂过就记牢（重刷仍在）
+  // messageId 附加：文本对得上才挂，且挂过就记牢（重刷仍在）；两端空白不碍事（Y6）
   const t4 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] })).track;
   const snap4 = snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] });
   const first = buildEntries(t4, snap4, { messageId: "api-1", text: "在 A1 写入 123" });
   assert(first[0].messageId === "api-1", "POST 对应的 user 条目挂上 messageId");
   const again = buildEntries(t4, snap4, null);
   assert(again[0].messageId === "api-1", "重刷应答 messageId 不丢（记账在账本里）");
+  // Y6：面板 send() 先 trim——桥记的原文带空白也要挂得上
+  const t6 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "前后空白" }] })).track;
+  const first6 = buildEntries(t6, snap({ messages: [{ id: 1, kind: "user", text: "前后空白" }] }), { messageId: "api-6", text: "\n\n  前后空白  \n\n" });
+  assert(first6[0].messageId === "api-6", "带两端空白的原文也挂上 messageId（send 会 trim）");
   const mismatch = buildEntries(mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] })).track, snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] }), { messageId: "api-2", text: "在 A1 写入 123" });
   assert(mismatch[0].messageId === undefined, "文本对不上不乱挂 messageId（面板用户插话抢先的情况）");
 

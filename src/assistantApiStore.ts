@@ -152,7 +152,8 @@ export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput, attach?: {
     if (!e) continue;
     const already = track.messageIds[e.seq];
     if (already) e.messageId = already;
-    else if (attach && e.role === "user" && e.text === attach.text) {
+    else if (attach && e.role === "user" && e.text === attach.text.trim()) {
+      // 两边都 trim：面板 send() 会先去掉文本两端空白（Y6），桥记下的原文带着空白就永远对不上
       e.messageId = attach.messageId;
       track.messageIds[e.seq] = attach.messageId;
     }

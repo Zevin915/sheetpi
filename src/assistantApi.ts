@@ -143,7 +143,8 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
           return fail(409, { error: "busy", pendingConfirm: null, pendingAsk: null });
         }
         const messageId = crypto.randomUUID();
-        lastApi = { messageId, text };
+        // 存 trim 后的文本：send() 先 trim 再上屏，流水里的 user 条目是去掉两端空白的（Y6）
+        lastApi = { messageId, text: text.trim() };
         void opts.getBus()?.send?.(text);
         return responder.ok(200, {
           ok: true,
