@@ -1809,8 +1809,8 @@ export default function App() {
   };
   const closePivotInfo = () => setPivotInfo(null);
   /** 提示条「刷新」（透视 v2 PV2-1，已裁决策＝全部刷新）：本会话创建的透视表走 refreshPivot 既有链路
-   *  重算静态区（pivotStore → compute/render，一个撤销批次，静态值可撤销）；导入透视表本包不做应用内刷新
-   *  （PV2-2），保持原样并在提示里说明（沿用 unsupported-imported 口径文案）。 */
+   *  重算静态区（pivotStore → compute/render，一个撤销批次，静态值可撤销）；导入透视表自 PV2-2 起
+   *  过转换判定（importedSpec 12 条）后同样应用内刷新，不可转换的保持原样并在提示里给出逐条原因。 */
   const onPivotNoticeRefresh = async () => {
     const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
     if (!doc) return;
@@ -1820,7 +1820,7 @@ export default function App() {
       const unitId = String(wb?.getId?.() ?? "");
       const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
       const importedNames = pivotListFromRaw(raw).map((p) => p.name).filter(Boolean);
-      const res = await refreshPivot({ unitId, importedNames });
+      const res = await refreshPivot({ unitId, importedNames, importedRaw: raw });
       if (res.refreshed.length) {
         dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
       }

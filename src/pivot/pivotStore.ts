@@ -21,6 +21,8 @@ import {
   type PivotGrid,
   type PivotSpec,
 } from "./model";
+import { parseA1Span, parsePivotsFromRaw, type ParsedPivot, type PivotRawLike } from "./parse";
+import { convertImportedPivot, importedSpecIssueTexts, type ImportedSpecIssue } from "./importedSpec";
 import type { PivotComputeResult } from "./compute";
 import {
   pivotHeaderSignature,
@@ -96,6 +98,7 @@ export function clearPivotDefs(unitId: string, names?: string[]): void {
 export function resetPivotDefsForTests(): void {
   defsByUnit.clear();
   saveOutputs.clear();
+  importedRefreshSizes.clear();
 }
 
 /* =====================================================================
@@ -332,13 +335,15 @@ function cellValueTypeFlag(v: PivotRenderValue): number | undefined {
 /**
  * 把渲染结果写进工作表（Univer 值写入接口，单次 setValues 写入值 + 完整样式，保证文本标签不被当公式/数字解析）。
  * 调用方负责开始撤销分组（beginSheetpiUndoGroup）；清旧区域、写新区域、列宽都在同一批命令里。
+ * options.colNumFmts（PV2-2，蓝本 R18）：按列回填数据区的数字格式（下标 = 渲染列号）——
+ * 纯刷新时结构没变，清旧区前记下的旧格式按列还原，避免把 12,345.00 这类格写成常规。
  */
 export function writePivotRenderToSheet(
   target: any,
   row0: number,
   col0: number,
   render: PivotRenderResult,
-  options: { clearRows?: number; clearCols?: number } = {},
+  options: { clearRows?: number; clearCols?: number; colNumFmts?: (string | undefined)[] | null } = {},
 ): void {
   if (options.clearRows && options.clearCols) {
     const clearMatrix = Array.from({ length: options.clearRows }, () => Array<any>(options.clearCols).fill(null));
@@ -346,7 +351,10 @@ export function writePivotRenderToSheet(
   }
   const matrix: any[][] = Array.from({ length: render.rows }, () => Array<any>(render.cols).fill(null));
   for (const cell of render.cells) {
-    const s = pivotStyleToUniver(cell.style);
+    let s = pivotStyleToUniver(cell.style);
+    // 数据区按列回填数字格式（渲染本身不继承源列格式；只回填有值的格，空白格保持空白）
+    const colFmt = cell.v !== null && cell.r >= render.headerRows ? options.colNumFmts?.[cell.c] : undefined;
+    if (colFmt) s = pivotStyleToUniver({ ...(cell.style ?? {}), numFmt: colFmt });
     if (cell.v === null && !s) {
       matrix[cell.r][cell.c] = null;
       continue;
@@ -581,6 +589,92 @@ export type RefreshUnsupportedCode =
   | "host-missing"
   | "error";
 
+/* ---------- PV2-2：导入表应用内刷新的辅助 ---------- */
+
+/** 导入表纯刷新不登记 def、不改写部件；上次刷新写入的尺寸记在内存里，供下一次清旧区取大（防止新表比旧 ref 大时留残迹） */
+const importedRefreshSizes = new Map<string, { rows: number; cols: number }>();
+
+function importedSizeKey(unitId: string, key: string): string {
+  return `${unitId}\u0000${key}`;
+}
+
+function lastImportedRefreshSize(unitId: string, key: string): { rows: number; cols: number } | undefined {
+  return importedRefreshSizes.get(importedSizeKey(unitId, key));
+}
+
+function rememberImportedRefreshSize(unitId: string, key: string, rows: number, cols: number): void {
+  importedRefreshSizes.set(importedSizeKey(unitId, key), { rows, cols });
+}
+
+/** 测试辅助：清空导入表刷新尺寸记录 */
+export function resetImportedRefreshSizesForTests(): void {
+  importedRefreshSizes.clear();
+}
+
+/** 工作表解析：先按 id 跟随改名，再按名字（导入时记录的 id 在当前簿里还在就叫新名字，preserve.resolveSheet 同口径） */
+function resolveWorkbookSheet(wb: any, name: string, id?: string): any {
+  try {
+    if (id) {
+      const s = wb.getSheetBySheetId?.(String(id));
+      if (s) return s;
+    }
+  } catch { /* ignore */ }
+  try {
+    return wb.getSheetByName?.(name) ?? null;
+  } catch { return null; }
+}
+
+/** 源网格首行 → 表头文本（第 12 条表头对账用；错误值取错误码，空白为空串） */
+function gridHeaderText(v: PivotCellValue): string {
+  if (v === null || v === undefined || v === "") return "";
+  if (isPivotErrorCell(v)) return v.error;
+  if (typeof v === "boolean") return v ? "TRUE" : "FALSE";
+  return String(v);
+}
+
+/**
+ * 清旧区前记下旧静态区数据列的数字格式（蓝本 R18）：每列从第一个数据行向下扫最多 40 格，
+ * 取第一个非 General 的格式；列位与纯刷新后的渲染一一对应。
+ */
+function readDataColumnNumFmts(
+  sheet: any,
+  anchor: { row: number; col: number },
+  span: { row1: number; col1: number; row2: number; col2: number } | null,
+  firstDataRowRel: number,
+): (string | undefined)[] | null {
+  if (!span) return null;
+  const spanRows = span.row2 - span.row1 + 1;
+  const spanCols = span.col2 - span.col1 + 1;
+  if (spanCols < 2 || spanRows <= firstDataRowRel) return null;
+  const out: (string | undefined)[] = [undefined]; // 第 0 列是行标签列，不回填
+  const scanRows = Math.min(spanRows - firstDataRowRel, 40);
+  for (let c = 1; c < spanCols; c++) {
+    let fmt: string | undefined;
+    for (let r = firstDataRowRel; r < firstDataRowRel + scanRows; r++) {
+      try {
+        const raw = sheet.getRange?.(anchor.row - 1 + r, anchor.col - 1 + c, 1, 1)?.getNumberFormat?.();
+        const text = raw === undefined || raw === null ? "" : String(raw).trim();
+        if (text && !/^general$/i.test(text)) {
+          fmt = text;
+          break;
+        }
+      } catch { /* 读不到格式就当没有 */ }
+    }
+    out.push(fmt);
+  }
+  return out;
+}
+
+/** 转换失败 → unsupported 的统一形状（code 沿用 unsupported-imported，reason 是逐条原因文案） */
+function importedUnsupported(name: string, lang: Lang, issues: ImportedSpecIssue[], fallback: string) {
+  return {
+    name,
+    code: "unsupported-imported" as const,
+    reason: importedSpecIssueTexts(issues, lang) || fallback,
+  };
+}
+
+
 export interface RefreshUnsupportedInfo {
   name?: string;
   code: RefreshUnsupportedCode;
@@ -611,6 +705,8 @@ export interface RefreshPivotOptions {
   importedNames?: string[];
   /** 或直接传 snapshot.__pivotRaw.tables（{ name }[]） */
   importedTables?: { name?: string }[];
+  /** 导入透视表的原始部件（PV2-2）：给了才对导入表跑转换判定，可转换的按 spec 走 compute/render 应用内刷新 */
+  importedRaw?: PivotRawLike | null;
   /** 读源网格的覆写（测试用）；默认从工作簿源表读 */
   readGrid?: (spec: PivotSpec) => PivotGrid;
 }
@@ -619,8 +715,10 @@ export interface RefreshPivotOptions {
  * 应用内刷新：
  *  - 会话内创建的透视表：按 pivotStore 的 PivotSpec 从当前源数据重算，重写静态区（同一撤销批次；
  *    旧区域比新区域大时先清旧区域），更新会话定义的表头指纹；
- *  - 导入的透视表：当前 parse.ts 没有行/列/值结构与聚合方式，明确返回不支持原因
- *    （unsupported-imported；PB-2 合并后可按 docs/pivot-b-report.md 的接口需求衔接）。
+ *  - 导入的透视表（PV2-2，蓝本 §7.2）：给了 importedRaw 时逐张跑转换判定（importedSpec 12 条）——
+ *    可转换的按 spec 走 readPivotSourceGrid → renderPivotFromGrid → writePivotRenderToSheet 重算静态区
+ *    （不改写 pivotTable XML，刷新语义与 Excel「刷新数据」一致：值变、字段布局不变）；不可转换的
+ *    返回 unsupported-imported + 判定表逐条原因。纯刷新不登记 def、不动 __pivotRaw。
  */
 export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<RefreshPivotResult> {
   const lang = options.lang ?? getLang();
@@ -633,6 +731,10 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
   const importedNames = new Set<string>();
   for (const n of options.importedNames ?? []) if (n) importedNames.add(String(n));
   for (const t of options.importedTables ?? []) if (t?.name) importedNames.add(String(t.name));
+  // PV2-2：导入表结构（有 raw 才能转；没传 raw 时导入表维持既有 unsupported-imported 口径）
+  const importedParsed: ParsedPivot[] = options.importedRaw ? parsePivotsFromRaw(options.importedRaw) : [];
+  const sessionNames = new Set(defs.map((d) => d.spec?.name ?? ""));
+  const importedTargets = importedParsed.filter((p) => p.name && !sessionNames.has(p.name) && (!options.name || p.name === options.name));
 
   const unsupported: RefreshUnsupportedInfo[] = [];
   const refreshed: RefreshedPivotInfo[] = [];
@@ -640,7 +742,7 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
     ? defs.filter((d) => d.spec?.name === options.name)
     : defs;
 
-  if (options.name && !targets.length) {
+  if (options.name && !targets.length && !importedTargets.length) {
     if (importedNames.has(options.name)) {
       const reason = tIn(lang, "pivot.refresh.unsupportedImported");
       return { ok: false, refreshed: [], unsupported: [{ name: options.name, code: "unsupported-imported", reason }], reason };
@@ -648,7 +750,7 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
     const reason = tfIn(lang, "pivot.refresh.notFound", { name: options.name });
     return { ok: false, refreshed: [], unsupported: [{ name: options.name, code: "not-found", reason }], reason };
   }
-  if (!options.name && !targets.length && !importedNames.size) {
+  if (!options.name && !targets.length && !importedTargets.length && !importedNames.size) {
     const reason = tIn(lang, "pivot.refresh.noneCreated");
     return { ok: false, refreshed: [], unsupported: [], reason };
   }
@@ -698,14 +800,91 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
         unsupported.push({ name, code: "error", reason: e?.message ?? String(e) });
       }
     }
+
+    // ---- PV2-2：导入表分支（同一撤销批次；可转换的重算静态区，不可转换的逐条原因） ----
+    for (const p of importedTargets) {
+      const name = p.name;
+      // 判定表 1-11 + 值字段个数 / ref 合法性（只读部件文本，先算便宜且原因最具体）。
+      // 表存在性不走 ctx.sheetNames 的按名检查：改名要用 sheetIds 跟随，放在下面按 id 解析。
+      const converted = convertImportedPivot(p, { lang });
+      if (!converted.ok) {
+        unsupported.push(importedUnsupported(name, lang, converted.issues, tIn(lang, "pivot.refresh.unsupportedImported")));
+        continue;
+      }
+      // 宿主表：按 id 跟随改名，再按部件里的名字
+      const hostSheet = resolveWorkbookSheet(wb, p.hostSheet, p.hostSheetId);
+      if (!hostSheet) {
+        unsupported.push({
+          name,
+          code: "host-missing",
+          reason: tfIn(lang, "pivot.refresh.hostSheetMissing", { sheet: p.hostSheet }),
+        });
+        continue;
+      }
+      // 源表：workbook 当前表名（sheetIds 跟随改名；id 解析不到再按名，都没有则源不可用）
+      const srcId = (options.importedRaw as { sheetIds?: Record<string, string> } | null | undefined)?.sheetIds?.[p.source.sheet];
+      const srcSheet = resolveWorkbookSheet(wb, p.source.sheet, srcId);
+      if (!srcSheet) {
+        unsupported.push(importedUnsupported(name, lang, [
+          { rule: 12, kind: "source-sheet-missing", field: p.source.sheet },
+        ], tfIn(lang, "pivot.refresh.sourceSheetMissing", { sheet: p.source.sheet })));
+        continue;
+      }
+      let grid: PivotGrid;
+      try {
+        grid = readPivotSourceGrid(wb, { sheet: String(srcSheet.getSheetName?.() ?? p.source.sheet), ref: p.source.ref }, lang);
+      } catch (e: any) {
+        unsupported.push({
+          name,
+          code: "source-missing",
+          reason: e?.message ?? tfIn(lang, "pivot.refresh.sourceSheetMissing", { sheet: p.source.sheet }),
+        });
+        continue;
+      }
+      // 第 12 条余下的表头对账（需要源网格）：不满足则只读 + 原因
+      const headerCtx = convertImportedPivot(p, {
+        sourceHeader: (grid[0] ?? []).map((v) => gridHeaderText(v)),
+        lang,
+      });
+      if (!headerCtx.ok) {
+        unsupported.push(importedUnsupported(name, lang, headerCtx.issues, tIn(lang, "pivot.refresh.unsupportedImported")));
+        continue;
+      }
+      const spec = headerCtx.spec;
+      try {
+        const hostName = String(hostSheet.getSheetName?.() ?? spec.host.sheet);
+        spec.host.sheet = hostName;
+        const { render } = renderPivotFromGrid(spec, grid, { lang });
+        const anchor = parseCellRef(spec.host.cell);
+        // 清旧区跨度：XML location ref（不改写部件，ref 停留在导入时）与上次应用内刷新写入的尺寸取大
+        const span = p.locationRef ? parseA1Span(p.locationRef) : null;
+        const sizeKey = p.partPath ?? `${p.hostSheet}!${p.host.cell}`;
+        const last = lastImportedRefreshSize(unitId, sizeKey);
+        const clearRows = Math.max(span ? span.row2 - span.row1 + 1 : 0, last?.rows ?? 0);
+        const clearCols = Math.max(span ? span.col2 - span.col1 + 1 : 0, last?.cols ?? 0);
+        // 数字格式保留（R18）：清旧区前记下数据区各列格式，写完按列回填
+        const colNumFmts = readDataColumnNumFmts(hostSheet, anchor, span, Math.max(1, p.locationOffsets?.firstDataRow ?? 1));
+        writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, render, {
+          ...(clearRows && clearCols ? { clearRows, clearCols } : {}),
+          ...(colNumFmts ? { colNumFmts } : {}),
+        });
+        rememberImportedRefreshSize(unitId, sizeKey, render.rows, render.cols);
+        refreshed.push({ name, sheet: hostName, rows: render.rows, cols: render.cols });
+      } catch (e: any) {
+        unsupported.push({ name, code: "error", reason: e?.message ?? String(e) });
+      }
+    }
   } finally {
     try {
       token.dispose();
     } catch { /* ignore */ }
   }
 
+  // importedNames 里没有解析结果的（没传 raw / raw 解析不到该表）→ 维持既有口径
+  const handledNames = new Set(importedTargets.map((p) => p.name));
   if (!options.name) {
     for (const n of importedNames) {
+      if (handledNames.has(n)) continue;
       unsupported.push({
         name: n,
         code: "unsupported-imported",

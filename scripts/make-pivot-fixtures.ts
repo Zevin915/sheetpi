@@ -21,6 +21,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 
 import { basename, dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
+import { parseCellRef, rangeRefFromSize, type PivotGrid, type PivotSpec } from "../src/pivot/model";
+import { renderPivotFromGrid } from "../src/pivot/render";
 
 // ---------- 固定种子数据（订单明细 A1:D121） ----------
 const SEED = 20261215;
@@ -398,6 +400,491 @@ export async function buildFixture(name: string, plans: PivotPlan[], sheets: { n
   return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
 }
 
+// ======================= F5 真实样本组（透视 v2 PV2-2） =======================
+// 蓝本 §1.4/§7.2：现有 F1-F4 是手写最小夹具，代表不了真实 Excel / WPS 存盘文件；
+// F5 组按仓内唯一真实存盘样本（tests/fixtures/pivot/reference/ExcelPivotTableSample-apache-poi.xlsx）
+// 的部件形状生成——缓存 saveData 缺省（=1）+ r:id + records 部件 + recordCount、轴字段带真实
+// sharedItems 与全量 <items>（含 t="default" 收尾）、pivotTableStyleInfo、POI 同款根属性。
+// 覆盖面（蓝本 §1.4 F5 清单）：双值字段、页字段（含选中项）、关闭小计的二级行字段、
+// 字段里筛掉一项、值显示方式 %、数值分组、日期分组。可转换的三份（two-values / page /
+// two-rows-sub）+ 只读的五份（page-selected / two-rows-nosub / hidden-item / showdataas /
+// group-numeric / group-date——其中 two-rows-sub 顺带钉「外层字段带小计」的判定正例）。
+
+export interface F5FieldPlan {
+  name: string;
+  /** sharedItems 类型：s=字符串列表 / n=数字（无列表）/ d=日期列表 */
+  kind: "s" | "n" | "d";
+  /** s/d：共享项（首现序，真实 Excel 按数据首现序写） */
+  items?: string[];
+}
+
+interface F5TablePlan {
+  name: string;
+  cacheId: number;
+  ref: string;
+  fields: F5FieldPlan[];
+  sourceSheet: string;
+  sourceRef: string;
+  rowFields?: number[];
+  colFields?: number[];
+  pageFields?: { fld: number; item?: number }[];
+  pageFieldMulti?: number;
+  hiddenItems?: Record<number, number[]>;
+  noDefaultSubtotalRows?: number[];
+  dataFields: { name: string; fld: number; subtotal: PivotSubtotal; showDataAs?: string }[];
+  location: { firstHeaderRow: number; firstDataRow: number; firstDataCol: number; rowPageCount?: number; colPageCount?: number };
+  groupedFields?: { fld: number; groupBy?: string; groupInterval?: number; groupItemsXml: string }[];
+  rowGrandTotals?: boolean;
+  colGrandTotals?: boolean;
+  recordsRows: { cells: string[] }[];
+  staticCells: Cell[];
+  dim: string;
+  hostSheetName: string;
+}
+
+/** F5 组的 pivotTableDefinition（POI 样本形状：根属性 / 全量 items / styleInfo / extLst） */
+function f5PivotTableXml(t: F5TablePlan): string {
+  const axisOf = (i: number): string | undefined =>
+    t.pageFields?.some((p) => p.fld === i) ? "axisPage" : t.colFields?.includes(i) ? "axisCol" : t.rowFields?.includes(i) ? "axisRow" : undefined;
+  const groupedSet = new Set((t.groupedFields ?? []).map((g) => g.fld));
+  const pivotFields = t.fields
+    .map((f, i) => {
+      const axis = axisOf(i);
+      const itemsCount = f.kind === "n" ? 0 : (f.items?.length ?? 0);
+      const hidden = new Set(t.hiddenItems?.[i] ?? []);
+      const attrs: string[] = [];
+      if (axis) attrs.push(`axis="${axis}"`);
+      if (t.pageFieldMulti === i) attrs.push(`multipleItemSelectionAllowed="1"`);
+      if (groupedSet.has(i)) attrs.push(`numFmtId="16"`);
+      attrs.push(`showAll="0"`);
+      if (t.noDefaultSubtotalRows?.includes(i)) attrs.push(`defaultSubtotal="0"`);
+      const head = `<pivotField ${attrs.join(" ")}`;
+      if (itemsCount > 0) {
+        let s = "";
+        for (let k = 0; k < itemsCount; k++) s += hidden.has(k) ? `<item h="1" x="${k}"/>` : `<item x="${k}"/>`;
+        return `${head}>${`<items count="${itemsCount + 1}">${s}<item t="default"/></items>`}</pivotField>`;
+      }
+      if (t.dataFields.some((d) => d.fld === i)) return `${head} dataField="1"/>`;
+      return `${head}/>`;
+    })
+    .join("");
+
+  const parts: string[] = [];
+  const locAttrs = [
+    `ref="${esc(t.ref)}"`,
+    `firstHeaderRow="${t.location.firstHeaderRow}"`,
+    `firstDataRow="${t.location.firstDataRow}"`,
+    `firstDataCol="${t.location.firstDataCol}"`,
+  ];
+  if (t.location.rowPageCount !== undefined) locAttrs.push(`rowPageCount="${t.location.rowPageCount}"`);
+  if (t.location.colPageCount !== undefined) locAttrs.push(`colPageCount="${t.location.colPageCount}"`);
+  parts.push(`<location ${locAttrs.join(" ")}/>`);
+  parts.push(`<pivotFields count="${t.fields.length}">${pivotFields}</pivotFields>`);
+  if (t.rowFields?.length) {
+    parts.push(`<rowFields count="${t.rowFields.length}">${t.rowFields.map((x) => `<field x="${x}"/>`).join("")}</rowFields>`);
+    parts.push(`<rowItems count="2"><i><x/></i><i t="grand"><x/></i></rowItems>`);
+  }
+  if (t.colFields?.length) {
+    parts.push(`<colFields count="${t.colFields.length}">${t.colFields.map((x) => `<field x="${x}"/>`).join("")}</colFields>`);
+    parts.push(`<colItems count="2"><i/><i t="grand"><x/></i></colItems>`);
+  } else {
+    parts.push(`<colItems count="1"><i/></colItems>`);
+  }
+  if (t.pageFields?.length) {
+    parts.push(`<pageFields count="${t.pageFields.length}">${t.pageFields.map((p) => `<pageField fld="${p.fld}"${p.item !== undefined ? ` item="${p.item}"` : ""} hier="-1"/>`).join("")}</pageFields>`);
+  }
+  if (t.dataFields.length) {
+    parts.push(`<dataFields count="${t.dataFields.length}">${t.dataFields.map((d) =>
+      `<dataField name="${esc(d.name)}" fld="${d.fld}" subtotal="${d.subtotal}"${d.showDataAs ? ` showDataAs="${d.showDataAs}"` : ""} baseField="0" baseItem="0"/>`,
+    ).join("")}</dataFields>`);
+  }
+  parts.push(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>`);
+
+  const root = `<pivotTableDefinition ${NS_MAIN} name="${esc(t.name)}" cacheId="${t.cacheId}" applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="值" updatedVersion="8" minRefreshableVersion="3" useAutoFormatting="1" itemPrintTitles="1" createdVersion="8" indent="0" outline="1" outlineData="1" multipleFieldFilters="0" rowGrandTotals="${t.rowGrandTotals === false ? 0 : 1}" colGrandTotals="${t.colGrandTotals === false ? 0 : 1}">`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${root}${parts.join("")}</pivotTableDefinition>`;
+}
+
+/** F5 组的 pivotCacheDefinition（saveData 缺省 =1 + r:id + 真实 sharedItems + 可选分组注入） */
+function f5CacheDefinitionXml(t: F5TablePlan): string {
+  const groupedByFld = new Map((t.groupedFields ?? []).map((g) => [g.fld, g]));
+  const cacheFields = t.fields
+    .map((f, i) => {
+      const g = groupedByFld.get(i);
+      if (f.kind === "s") {
+        const items = (f.items ?? []).map((v) => `<s v="${esc(v)}"/>`).join("");
+        return `<cacheField name="${esc(f.name)}" numFmtId="0"><sharedItems count="${f.items?.length ?? 0}">${items}</sharedItems>${g ? `<fieldGroup${g.groupBy ? ` groupBy="${g.groupBy}"` : ""}/>` : ""}</cacheField>`;
+      }
+      if (f.kind === "d") {
+        const items = (f.items ?? []).map((v) => `<d v="${esc(v)}"/>`).join("");
+        const extra = g
+          ? `<fieldGroup${g.groupBy ? ` groupBy="${g.groupBy}"` : ""}/><groupItems count="${f.items?.length ?? 0}">${items}</groupItems>`
+          : "";
+        const minDate = f.items?.[0] ? ` minDate="${esc(f.items[0])}"` : "";
+        const maxDate = f.items?.length ? ` maxDate="${esc(f.items[f.items.length - 1])}"` : "";
+        return `<cacheField name="${esc(f.name)}" numFmtId="16"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0"${minDate}${maxDate} count="${f.items?.length ?? 0}">${g ? "" : items}</sharedItems>${extra}</cacheField>`;
+      }
+      // n：数字字段（无共享项列表）；数值分组时注入 rangePr + groupItems
+      const groupXml = g
+        ? `<fieldGroup><rangePr${g.groupInterval ? ` groupInterval="${g.groupInterval}"` : ""} startNum="0" endNum="10000"/></fieldGroup><groupItems count="10">${g.groupItemsXml}</groupItems>`
+        : "";
+      return `<cacheField name="${esc(f.name)}" numFmtId="0"><sharedItems containsSemiMixedTypes="0" containsString="0" containsNumber="1" containsInteger="1" minValue="100" maxValue="9999"/>${groupXml}</cacheField>`;
+    })
+    .join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition ${NS_MAIN} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1" refreshedBy="SheetPi F5 fixtures" refreshedDate="45000.0" createdVersion="8" refreshedVersion="8" minRefreshableVersion="3" recordCount="${t.recordsRows.length}"><cacheSource type="worksheet"><worksheetSource ref="${esc(t.sourceRef)}" sheet="${esc(t.sourceSheet)}"/></cacheSource><cacheFields count="${t.fields.length}">${cacheFields}</cacheFields><extLst><ext uri="{725AE2AE-9491-48be-B2B4-4EB974FC3084}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:pivotCacheDefinition/></ext></extLst></pivotCacheDefinition>`;
+}
+
+/** F5 组的 pivotCacheRecords（每行按字段类型写 x/n） */
+function f5CacheRecordsXml(t: F5TablePlan): string {
+  const rows = t.recordsRows.map((r) => `<r>${r.cells.join("")}</r>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheRecords ${NS_MAIN} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" count="${t.recordsRows.length}">${rows}</pivotCacheRecords>`;
+}
+
+const CT_PIVOT_CACHE_RECORDS = "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml";
+
+/** F5 组接线：同 injectPivots，另加 records 部件 + 缓存 rels + records 的 ContentType */
+async function injectF5Pivots(zip: JSZip, plans: F5TablePlan[]): Promise<void> {
+  const legacy: PivotPlan[] = plans.map((p) => ({
+    hostSheetName: p.hostSheetName,
+    ptXml: f5PivotTableXml(p),
+    cdXml: f5CacheDefinitionXml(p),
+    staticCells: p.staticCells,
+    dim: p.dim,
+  }));
+  await injectPivots(zip, legacy);
+  for (let i = 0; i < plans.length; i++) {
+    const n = i + 1;
+    const recordsPath = `xl/pivotCache/pivotCacheRecords${n}.xml`;
+    zip.file(recordsPath, f5CacheRecordsXml(plans[i]));
+    zip.file(`xl/pivotCache/_rels/pivotCacheDefinition${n}.xml.rels`, relsXml([
+      { id: "rId1", type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheRecords", target: basename(recordsPath) },
+    ]));
+    let ct = await zip.file("[Content_Types].xml")!.async("string");
+    if (!ct.includes(basename(recordsPath))) {
+      ct = ct.replace("</Types>", `<Override PartName="/${recordsPath}" ContentType="${CT_PIVOT_CACHE_RECORDS}"/></Types>`);
+      zip.file("[Content_Types].xml", ct);
+    }
+  }
+}
+
+/** 应用渲染 → F5 静态区（与 SheetPi 写出的静态区逐值一致，刷新对拍用它当期望） */
+function f5RenderStatic(spec: PivotSpec, grid: PivotGrid): { cells: Cell[]; ref: string; dim: string } {
+  const { render } = renderPivotFromGrid(spec, grid, { lang: "zh-CN" });
+  const anchor = parseCellRef(spec.host.cell);
+  const cells: Cell[] = [];
+  for (const c of render.cells) {
+    if (c.v === null) continue;
+    cells.push(cell(anchor.col + c.c, anchor.row + c.r, c.v as string | number));
+  }
+  const ref = rangeRefFromSize(anchor, render.cols, render.rows);
+  const dim = `A1:${colName(anchor.col + render.cols - 1)}${anchor.row + render.rows - 1}`;
+  return { cells, ref, dim };
+}
+
+function f5Grid(rows: OrderRow[], fieldNames: string[] = FIELD_NAMES): PivotGrid {
+  const idx = (n: string): number => fieldNames.indexOf(n);
+  const header = fieldNames;
+  const body = rows.map((r) => {
+    const out: (string | number)[] = [];
+    for (const n of fieldNames) {
+      if (n === FIELD_NAMES[0]) out.push(r.region);
+      else if (n === FIELD_NAMES[1]) out.push(r.product);
+      else if (n === FIELD_NAMES[2]) out.push(r.quarter);
+      else if (n === FIELD_NAMES[3]) out.push(r.amount);
+    }
+    return out;
+  });
+  void idx;
+  return [header, ...body] as PivotGrid;
+}
+
+/** 数据列首现序去重（真实 Excel sharedItems 的顺序） */
+function firstAppearance(values: string[]): string[] {
+  const seen: string[] = [];
+  const set = new Set<string>();
+  for (const v of values) if (!set.has(v)) { set.add(v); seen.push(v); }
+  return seen;
+}
+
+/** 生成 F5 组（产物写 <outDir>/f5/；生成物不入库） */
+export async function buildF5Group(outDir: string): Promise<string[]> {
+  const rows = buildOrderRows();
+  const regionItems = firstAppearance(rows.map((r) => r.region));
+  const productItems = firstAppearance(rows.map((r) => r.product));
+  const quarterItems = firstAppearance(rows.map((r) => r.quarter));
+  const xOf = (items: string[], v: string): string => {
+    const i = items.indexOf(v);
+    if (i < 0) throw new Error(`F5: 值 ${v} 不在共享项里`);
+    return `<x v="${i}"/>`;
+  };
+  const recordsOf = (fields: F5FieldPlan[], rows2: OrderRow[], dateOf?: (r: OrderRow, i: number) => string): { cells: string[] }[] =>
+    rows2.map((r, ri) => ({
+      cells: fields.map((f) => {
+        if (f.kind === "s") {
+          const v = f.name === FIELD_NAMES[0] ? r.region : f.name === FIELD_NAMES[1] ? r.product : r.quarter;
+          return xOf(f.items ?? [], v);
+        }
+        if (f.kind === "d") return xOf(f.items ?? [], dateOf ? dateOf(r, ri) : "");
+        return `<n v="${r.amount}"/>`;
+      }),
+    }));
+
+  const zhSum = `${DATA_FIELD_LABELS.sum}:销售额`;
+  const zhCount = `${DATA_FIELD_LABELS.count}:销售额`;
+  const files: { file: string; buf: Promise<ArrayBuffer> }[] = [];
+  const outFiles: string[] = [];
+
+  { // F5-two-values：双值字段（-2 在 colFields 末位）——判定正例
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0]], cols: [FIELD_NAMES[2]],
+      values: [
+        { field: FIELD_NAMES[3], agg: "sum", caption: zhSum },
+        { field: FIELD_NAMES[3], agg: "count", caption: zhCount },
+      ],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0], colFields: [2, -2], dataFields: [
+        { name: zhSum, fld: 3, subtotal: "sum" },
+        { name: zhCount, fld: 3, subtotal: "count" },
+      ],
+      location: { firstHeaderRow: 1, firstDataRow: 3, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-two-values.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-page：页字段无选中项（ref 外占位 A1:A2）——判定正例
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [FIELD_NAMES[2]], rows: [FIELD_NAMES[1]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const staticCells = [cell(1, 1, FIELD_NAMES[2]), cell(1, 2, "(全部)"), ...st.cells];
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [1], pageFields: [{ fld: 2 }], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1, rowPageCount: 1, colPageCount: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells, dim: `A1:${st.dim.slice(3)}`, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-page.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-page-selected：页字段带选中项（单选 item）——只读：页字段带筛选随 P3 开放
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [FIELD_NAMES[2]], rows: [FIELD_NAMES[1]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const staticCells = [cell(1, 1, FIELD_NAMES[2]), cell(1, 2, "Q1"), ...st.cells];
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [1], pageFields: [{ fld: 2, item: quarterItems.indexOf("Q1") }], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1, rowPageCount: 1, colPageCount: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells, dim: `A1:${st.dim.slice(3)}`, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-page-selected.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-two-rows-sub：二级行字段 + 外层小计开（真实 Excel 缺省形状）——判定正例（与 F3 互补）
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0], FIELD_NAMES[1]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0, 1], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-two-rows-sub.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-two-rows-nosub：二级行字段且关闭小计（defaultSubtotal="0"）——只读：多级行且关闭小计
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0], FIELD_NAMES[1]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: false, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0, 1], noDefaultSubtotalRows: [0, 1], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-two-rows-nosub.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-hidden-item：行字段里筛掉一项（h="1"，POI 样本同款）——只读：有筛掉的项或自定义排序
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0], hiddenItems: { 0: [1] }, dataFields: [{ name: zhSum, fld: 3, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-hidden-item.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-showdataas：值显示方式 % 总计——只读：showDataAs ≠ normal（P4a 前的判定第 1 条）
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[0]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [0], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum", showDataAs: "percentOfTotal" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-showdataas.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-group-numeric：数值分组（rangePr groupInterval + groupItems）——只读：分组字段
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: FIELD_NAMES[1], kind: "s", items: productItems },
+      { name: FIELD_NAMES[2], kind: "s", items: quarterItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const bins = Array.from({ length: 10 }, (_, k) => `<s v="${k * 1000}-${(k + 1) * 1000}"/>`).join("");
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: [FIELD_NAMES[3]], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "count", caption: zhCount }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, f5Grid(rows));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
+      rowFields: [3], groupedFields: [{ fld: 3, groupInterval: 1000, groupItemsXml: bins }], dataFields: [{ name: zhCount, fld: 3, subtotal: "count" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    files.push({ file: "f5/F5-group-numeric.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
+  }
+  { // F5-group-date：日期分组（fieldGroup groupBy="months" + groupItems <d>）——只读：分组字段
+    const dateOf = (_r: OrderRow, i: number): string => {
+      const m = (i % 6) + 1;
+      const d = (i % 28) + 1;
+      return `2026-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}T00:00:00`;
+    };
+    const dateItems = firstAppearance(rows.map((_, i) => dateOf(null as unknown as OrderRow, i)));
+    const fieldNames = [FIELD_NAMES[0], "日期", FIELD_NAMES[3]];
+    const fields: F5FieldPlan[] = [
+      { name: FIELD_NAMES[0], kind: "s", items: regionItems },
+      { name: "日期", kind: "d", items: dateItems },
+      { name: FIELD_NAMES[3], kind: "n" },
+    ];
+    const dataRows = rows.map((r) => ({ region: r.region, product: r.product, quarter: r.quarter, amount: r.amount }));
+    const grid: PivotGrid = [
+      fieldNames,
+      ...dataRows.map((r, i) => [r.region, dateOf(r, i), r.amount] as (string | number)[]),
+    ];
+    const spec: PivotSpec = {
+      name: "PivotTable1", source: { sheet: DATA_SHEET, ref: `A1:C121` }, host: { sheet: "透视表", cell: "A3" },
+      filters: [], rows: ["日期"], cols: [],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+    };
+    const st = f5RenderStatic(spec, grid);
+    const records = dataRows.map((r, i) => ({
+      cells: [xOf(regionItems, r.region), xOf(dateItems, dateOf(r, i)), `<n v="${r.amount}"/>`],
+    }));
+    const plan: F5TablePlan = {
+      name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:C121",
+      rowFields: [1], groupedFields: [{ fld: 1, groupBy: "months" }], dataFields: [{ name: zhSum, fld: 2, subtotal: "sum" }],
+      location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
+      recordsRows: records, staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
+    };
+    // 数据表带真实日期列（buildWorkbook 只支持订单四列），这里直接用 exceljs 建簿再接线
+    files.push({
+      file: "f5/F5-group-date.xlsx",
+      buf: (async (): Promise<ArrayBuffer> => {
+        const wb = new ExcelJS.Workbook();
+        const ws = wb.addWorksheet(DATA_SHEET);
+        ws.addRow(fieldNames);
+        dataRows.forEach((r, i) => {
+          const row = ws.addRow([r.region, new Date(dateOf(r, i)), r.amount]);
+          row.getCell(2).numFmt = "yyyy-mm-dd";
+        });
+        wb.addWorksheet("透视表");
+        const zip = await JSZip.loadAsync(ab(await wb.xlsx.writeBuffer()));
+        await injectF5Pivots(zip, [plan]);
+        return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+      })(),
+    });
+  }
+
+  mkdirSync(join(outDir, "f5"), { recursive: true });
+  for (const f of files) {
+    const buf = await f.buf;
+    const p = join(outDir, f.file);
+    writeFileSync(p, Buffer.from(buf));
+    outFiles.push(p);
+    console.log("fixture:", p);
+  }
+  return outFiles;
+}
+
+
 // ---------- 夹具配置 ----------
 export function singlePlans(rows: OrderRow[], opts: { rowField: "region" | "product"; page?: boolean; sentinel?: boolean; cacheId: number; name: string }): { plan: PivotPlan; spec: PivotXmlSpec; rows: OrderRow[] } {
   const render = renderSingle(rows, opts.rowField, !!opts.page, !!opts.sentinel);
@@ -507,6 +994,9 @@ async function main() {
     manifest.push(p);
     console.log("fixture:", p);
   }
+
+  // F5 真实样本组（PV2-2）：POI 形状的生成夹具（f5/ 子目录）
+  manifest.push(...await buildF5Group(outDir));
 
   // 黄金参照拷贝（tests/fixtures/pivot/reference/ 入库；public 下仅运行副本）
   const refSrc = join(repoRoot, "tests", "fixtures", "pivot", "reference");

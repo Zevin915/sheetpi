@@ -20,7 +20,8 @@ import { FORMULA_NAMES } from "../formulaList";
 import { buildSummary } from "../summary";
 import { getLang } from "../i18n";
 import { createPivotTable, getPivotDefs, readPivotSourceGrid, refreshPivot } from "../pivot/pivotStore";
-import { pivotListFromRaw } from "../pivot/parse";
+import { buildPivotList, parsePivotsFromRaw, pivotListFromRaw } from "../pivot/parse";
+import { judgeImportedRefreshable } from "../pivot/importedSpec";
 import { defaultValueCaption, type PivotSpec } from "../pivot/model";
 import { capturePageToPng } from "../PageOverlay";
 import type { PageDoc } from "../pages";
@@ -952,7 +953,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       };
     }
     if (action === "list") {
-      // 会话内创建的 + 导入的；origin 标出来源，导入的带 recalc（是否支持应用内重算）
+      // 会话内创建的 + 导入的；origin 标出来源，导入的带 recalc（是否支持应用内刷新）。
+      // PV2-2（蓝本 R23）：导入表的 recalc 改用转换器判定（12 条），与界面刷新入口同口径——
+      // 否则 AI 说「可重算」而界面说只读。
       const sessionP = getPivotDefs(unitIdP).map((d) => ({
         origin: "session",
         name: d.spec?.name ?? "",
@@ -966,7 +969,22 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         values: (d.spec?.values ?? []).map((v) => ({ field: v.field, agg: v.agg, caption: v.caption })),
         recalc: { supported: true, reasons: [] },
       }));
-      const importedP = rawP ? pivotListFromRaw(rawP).map((p) => ({ origin: "imported" as const, ...p })) : [];
+      const parsedImportedP = rawP ? parsePivotsFromRaw(rawP) : [];
+      const importedP = buildPivotList(parsedImportedP).map((item, i) => {
+        const judge = judgeImportedRefreshable(parsedImportedP[i]);
+        return {
+          origin: "imported" as const,
+          ...item,
+          recalc: {
+            supported: judge.refreshable,
+            reasons: judge.issues.map((iss) => ({
+              kind: iss.kind,
+              ...(iss.field !== undefined ? { field: iss.field } : {}),
+              ...(iss.detail !== undefined ? { detail: iss.detail } : {}),
+            })),
+          },
+        };
+      });
       const items = [...sessionP, ...importedP];
       return { count: items.length, pivots: items, ...(items.length ? {} : { note: ti("pivot.list.empty") }) };
     }
@@ -976,6 +994,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         name: args.name != null && String(args.name).trim() ? String(args.name).trim() : undefined,
         unitId: unitIdP,
         importedNames: importedNamesP,
+        importedRaw: rawP,
       });
       if (res.refreshed.length > 0) { mark(); invalidateMeta(); }
       return { ...res, undoable: res.refreshed.length > 0 };

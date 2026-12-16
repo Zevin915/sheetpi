@@ -76,6 +76,13 @@ import {
   type PivotSessionDef,
 } from "../src/pivot/pivotStore";
 import { detectPivotTables, extractPivotParts, snapshotToXlsx, xlsxToSnapshot } from "../src/convert";
+import {
+  convertImportedPivot,
+  importedSpecIssueText,
+  judgeImportedRefreshable,
+  type ImportedSpecContext,
+  type ImportedSpecConversion,
+} from "../src/pivot/importedSpec";
 
 let ok = 0;
 let fail = 0;
@@ -2368,6 +2375,287 @@ function testNoticeRefreshAll(): void {
   resetPivotDefsForTests();
 }
 
+function testImportedSpecConverter(): void {
+  console.log("== PV2-2: 导入表转换判定（蓝本 §2.1 判定表 12 条，逐条正/反例） ==");
+  const kindsOf = (res: ImportedSpecConversion): string => (res.ok ? "可转换" : res.issues.map((i) => `r${i.rule}:${i.kind}${i.field ? "/" + i.field : ""}`).join(", "));
+  const verdict = (p: ParsedPivot, ok: boolean, wantIssue: string | null, label: string, ctx: ImportedSpecContext = {}): ImportedSpecConversion => {
+    const res = convertImportedPivot(p, ctx);
+    assert(res.ok === ok, `${label}：判定=${kindsOf(res)}（期望 ${ok ? "可转换" : `含 ${wantIssue}`}`);
+    if (!ok && !res.ok && wantIssue) {
+      assert(res.issues.some((i) => `${i.rule}:${i.kind}` === wantIssue), `${label}：原因含 ${wantIssue}`);
+    }
+    return res;
+  };
+  const parsed = (tableXml?: string, cacheXml?: string): ParsedPivot => parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml, cacheXml }))[0];
+
+  // 基线（正例）：单行字段 + 求和值字段，全表默认档
+  const base = parsed();
+  const baseRes = verdict(base, true, null, "判定表基线");
+  assert(baseRes.ok && baseRes.spec.host.cell === "A3" && baseRes.spec.host.sheet === "透视", "判定表基线：host（透视!A3）");
+  assert(baseRes.ok && baseRes.spec.source.sheet === "明细" && baseRes.spec.source.ref === "A1:C4", "判定表基线：源区域");
+  assert(baseRes.ok && baseRes.spec.rows.length === 1 && baseRes.spec.rows[0] === "类别", "判定表基线：行字段=类别");
+  assert(baseRes.ok && baseRes.spec.values.length === 1 && baseRes.spec.values[0].agg === "sum" && baseRes.spec.values[0].caption === "求和项:金额", "判定表基线：值字段 sum/标题保留");
+
+  // 第 1 条：PB-2 五类透传（分组 / showDataAs / 计算字段 / 白名单外聚合 / 外部源）
+  const groupedCache = PARSE_CACHE_XML.replace(
+    '<cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField>',
+    '<cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/><fieldGroup><rangePr groupInterval="10" startNum="0" endNum="100"/></fieldGroup><groupItems count="2"><s v="0-10"/><s v="10-100"/></groupItems></cacheField>',
+  );
+  verdict(parsed(undefined, groupedCache), false, "1:groupedField", "第 1 条：分组字段");
+  verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"')), false, "1:showDataAs", "第 1 条：值显示方式");
+  verdict(parsed(undefined, PARSE_CACHE_XML.replace("<cacheField name=\"类别\"", "<cacheField name=\"类别\" formula=\"类别&amp;金额\"")), false, "1:calculatedField", "第 1 条：计算字段");
+  verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="product"')), false, "1:unsupportedAggregation", "第 1 条：白名单外聚合");
+  verdict(parsed(undefined, PARSE_CACHE_XML.replace('<worksheetSource ref="A1:C4" sheet="明细"/>', '<worksheetSource name="明细"/>')), false, "1:externalSource", "第 1 条：按表名取源（无 ref）");
+
+  // 第 2 条：非紧凑布局
+  verdict(parsed(PARSE_TABLE_XML.replace('dataCaption="值"', 'dataCaption="值" compact="0" compactData="0"')), false, "2:layout-not-compact", "第 2 条：非紧凑布局");
+  // （F3 式「只写 outline=1」不改 compact 缺省，仍是紧凑：已在夹具实测里覆盖）
+
+  // 第 3 条：小计在下方
+  verdict(parsed(PARSE_TABLE_XML.replace('<pivotField axis="axisRow" showAll="0">', '<pivotField axis="axisRow" subtotalTop="0" showAll="0">')), false, "3:subtotal-below", "第 3 条：小计在下方");
+
+  // 第 4 条：多列字段
+  verdict(parsed(PARSE_TABLE_XML.replace('<rowFields count="1"><field x="0"/></rowFields>', '<rowFields count="1"><field x="0"/></rowFields><colFields count="2"><field x="0"/><field x="1"/></colFields>')), false, "4:multi-col-fields", "第 4 条：多列字段");
+
+  // 第 5 条：值字段占位落位（行上出现 -2；列上 -2 不在末位）
+  verdict(parsed(PARSE_TABLE_XML.replace('<rowFields count="1"><field x="0"/></rowFields>', '<rowFields count="2"><field x="0"/><field x="-2"/></rowFields>')), false, "5:value-field-position", "第 5 条：值字段在行轴");
+  verdict(parsed(PARSE_TABLE_XML.replace('<colItems count="1"><i/></colItems>', '<colFields count="2"><field x="-2"/><field x="1"/></colFields><colItems count="1"><i/></colItems>')), false, "5:value-field-position", "第 5 条：-2 不在列轴末位");
+
+  // 第 6 条：隐藏项 / 自定义项序
+  verdict(parsed(PARSE_TABLE_XML.replace('<items count="1"><item t="default"/></items>', '<items count="3"><item x="0"/><item h="1" x="1"/><item t="default"/></items>')), false, "6:hidden-or-reordered-items", "第 6 条：字段里筛掉一项");
+  verdict(parsed(PARSE_TABLE_XML.replace('<items count="1"><item t="default"/></items>', '<items count="3"><item x="1"/><item x="0"/><item t="default"/></items>')), false, "6:hidden-or-reordered-items", "第 6 条：项序非恒等");
+
+  // 多行字段用的底表：3 个行字段 + 1 个值字段（cache 三字段：类别/金额/数量）
+  const MULTI_CACHE_XML = PARSE_CACHE_XML.replace(
+    "</cacheFields>",
+    '<cacheField name="数量" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields>',
+  ).replace('count="2"', 'count="3"');
+  const multiTable = (f0: string, f1: string, f2: string, f3: string): string =>
+    PARSE_TABLE_XML
+      .replace('count="2"', 'count="4"')
+      .replace('<pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField>', `<pivotField axis="axisRow" showAll="0" ${f0}><items count="1"><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0" ${f1}/><pivotField axis="axisRow" showAll="0" ${f2}/><pivotField axis="axisRow" showAll="0" ${f3}/>`)
+      .replace('<rowFields count="1"><field x="0"/></rowFields>', '<rowFields count="3"><field x="0"/><field x="1"/><field x="2"/></rowFields>')
+      .replace('<dataField name="求和项:金额" fld="1" subtotal="sum"/>', '<dataField name="求和项:金额" fld="1" subtotal="sum"/><dataField name="求和项:数量" fld="2" subtotal="sum"/>')
+      .replace('<dataFields count="1">', '<dataFields count="2">');
+  const multiParsed = (f0: string, f1: string, f2: string, f3: string): ParsedPivot =>
+    parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: multiTable(f0, f1, f2, f3), cacheXml: MULTI_CACHE_XML }))[0];
+
+  // 第 7 条：小计方式不是默认档（defaultSubtotal 关 + 具体勾选开）
+  verdict(multiParsed("", 'defaultSubtotal="0" sumSubtotal="1"', "", ""), false, "7:non-default-subtotal", "第 7 条：小计方式非默认档");
+  // 第 8 条：各字段小计开关不一致（外层两个字段一开一关）
+  verdict(multiParsed("", 'defaultSubtotal="0"', "", ""), false, "8:subtotal-switch-mixed", "第 8 条：小计开关不一致");
+  // 第 8/9 条正例：全开（真实 Excel 缺省形状）
+  const allOn = multiParsed("", "", "", "");
+  const allOnRes = verdict(allOn, true, null, "第 8/9 条：外层全开（正例）");
+  assert(allOnRes.ok && allOnRes.spec.rowSubtotals === true, "第 8/9 条正例：spec.rowSubtotals=true");
+  // 第 9 条：多级行且关闭小计（全关）
+  const allOff = multiParsed('defaultSubtotal="0"', 'defaultSubtotal="0"', 'defaultSubtotal="0"', 'defaultSubtotal="0"');
+  const allOffRes = verdict(allOff, false, "9:multi-row-no-subtotal", "第 9 条：多级行且关闭小计");
+  assert(!allOffRes.ok && allOffRes.issues.length === 1 && allOffRes.issues[0].kind === "multi-row-no-subtotal", "第 9 条：只有这一条原因（第 8 条不误报）");
+  // 第 9 条正例：单行字段关小计（F1 形态，不多级行）
+  // （F1 夹具实测里覆盖：defaultSubtotal="0" 单行字段可转换）
+  // 第 10 条：内层行字段分列显示
+  verdict(multiParsed("", 'compact="0"', "", ""), false, "10:inner-row-field-split", "第 10 条：内层行字段分列");
+
+  // 第 11 条：页字段（带选中项 / 多选编码 / ref 里含页字段行）
+  const pageTable = (pageFieldAttrs: string, pfAttrs: string, firstHeaderRow = "1"): string =>
+    PARSE_TABLE_XML
+      .replace('count="2"', 'count="3"')
+      .replace('<pivotField dataField="1" showAll="0"/>', '<pivotField dataField="1" showAll="0"/><pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField>')
+      .replace(`<pivotField axis="axisPage"`, `<pivotField ${pfAttrs} axis="axisPage"`)
+      .replace('<colItems count="1"><i/></colItems>', `<pageFields count="1"><pageField fld="2"${pageFieldAttrs}/></pageFields><colItems count="1"><i/></colItems>`)
+      .replace('firstHeaderRow="1"', `firstHeaderRow="${firstHeaderRow}"`);
+  verdict(parsed(pageTable(' item="1"', "")), false, "11:page-field-filtered", "第 11 条：页字段带选中项");
+  verdict(parsed(pageTable("", 'multipleItemSelectionAllowed="1"')), false, "11:page-field-filtered", "第 11 条：页字段多选编码");
+  verdict(parsed(pageTable("", "", "2")), false, "11:page-field-filtered", "第 11 条：ref 里含页字段行（firstHeaderRow>1）");
+
+  // 第 12 条：源可用（表存在 / ref 合法 / 值字段个数 / 表头对账）
+  const ctxFull: ImportedSpecContext = { sheetNames: ["明细", "透视"], sourceHeader: ["类别", "金额"] };
+  verdict(base, true, null, "第 12 条：源在、表头对得上（正例）", ctxFull);
+  verdict(base, false, "12:source-sheet-missing", "第 12 条：源表不在", { sheetNames: ["其他"], sourceHeader: ctxFull.sourceHeader });
+  verdict(base, false, "12:source-header-mismatch", "第 12 条：表头对不上", { sheetNames: ctxFull.sheetNames, sourceHeader: ["类别X", "金额"] });
+  verdict(parsed(undefined, PARSE_CACHE_XML.replace('ref="A1:C4"', 'ref="A1:C"')), false, "12:source-ref-invalid", "第 12 条：源区域引用非法");
+  const fourValues = PARSE_TABLE_XML
+    .replace('<dataFields count="1"><dataField name="求和项:金额" fld="1" subtotal="sum"/></dataFields>',
+      '<dataFields count="4"><dataField name="a" fld="1" subtotal="sum"/><dataField name="b" fld="1" subtotal="count"/><dataField name="c" fld="1" subtotal="avg"/><dataField name="d" fld="1" subtotal="max"/></dataFields>');
+  verdict(parsed(fourValues), false, "12:value-count-unsupported", "第 12 条：值字段 4 个");
+
+  // 值字段标题：dataField 无 name 时才补缺省标题（蓝本 §2.1：改过名的不能被界面语言冲掉）
+  const unnamed = parsed(PARSE_TABLE_XML.replace('name="求和项:金额" ', ""));
+  const unnamedRes = convertImportedPivot(unnamed, {});
+  assert(unnamedRes.ok && unnamedRes.spec.values[0].caption === defaultValueCaption("金额", "sum", "zh-CN"), "值字段标题：dataField 无 name 补缺省标题");
+  const enRes = convertImportedPivot(unnamed, { lang: "en-US" });
+  assert(enRes.ok && enRes.spec.values[0].caption === defaultValueCaption("金额", "sum", "en-US"), "值字段标题：缺省标题按界面语言");
+
+  // 原因文案（zh/en 各抽两条带参数的）
+  const hiddenIssue = { rule: 6 as const, kind: "hidden-or-reordered-items" as const, field: "区域" };
+  assert(importedSpecIssueText(hiddenIssue, "zh-CN").includes("区域") && importedSpecIssueText(hiddenIssue, "zh-CN").includes("筛掉"), "原因文案 zh：隐藏项带字段名");
+  assert(importedSpecIssueText(hiddenIssue, "en-US").includes("Region") === false && importedSpecIssueText(hiddenIssue, "en-US").length > 0, "原因文案 en：非空");
+  const colIssue = { rule: 4 as const, kind: "multi-col-fields" as const, detail: "2" };
+  assert(importedSpecIssueText(colIssue, "zh-CN").includes("2"), "原因文案 zh：多列字段带数量");
+
+  // pivot-list 口径（R23）：judgeImportedRefreshable 与转换判定同结论
+  assert(judgeImportedRefreshable(base).refreshable === true, "pivot-list 口径：基线可刷新");
+  assert(judgeImportedRefreshable(allOff).refreshable === false, "pivot-list 口径：关小计多级行不可刷新");
+  resetPivotDefsForTests();
+}
+
+interface ImportedFixtureExpectation {
+  name: string;
+  ok: boolean;
+  issues?: string[];
+  /** 可转换时的 spec 抽查 */
+  spec?: { rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: string; caption: string }[]; hostSheet: string; hostCell: string; sourceSheet: string; rowSubtotals: boolean };
+  /** 可转换且宿主表带静态区时：转换 → compute/render → 静态区逐格对拍 */
+  staticCheck?: boolean;
+}
+
+async function testImportedSpecFixtures(): Promise<void> {
+  console.log("== PV2-2: 夹具转换实测（F1-F4 / a/ 五份 / F5 真实样本组 / POI 样本） ==");
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = join(repoRoot, "public", "test-assets", "pivot");
+  if (!existsSync(dir)) {
+    assert(false, "夹具目录 public/test-assets/pivot 存在（先跑 make-pivot-fixtures.ts 与 make-pivot-a-check.ts）");
+    return Promise.resolve();
+  }
+  const zhSum = "求和项:销售额";
+  const zhCount = "计数项:销售额";
+  const cases: { file: string; tables: ImportedFixtureExpectation[] }[] = [
+    { file: "F1.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    { file: "F1s.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    { file: "F2.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true, spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    { file: "F2s.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false, spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    {
+      file: "F3.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域", "产品"], cols: ["季度"], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }, { field: "销售额", agg: "count", caption: zhCount }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    { file: "F3s.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false }] },
+    {
+      file: "F4.xlsx", tables: [
+        { name: "PivotTable1", ok: true, staticCheck: true, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表1", hostCell: "A3", sourceSheet: "订单明细1", rowSubtotals: false } },
+        { name: "PivotTable2", ok: true, staticCheck: true, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表2", hostCell: "A3", sourceSheet: "订单明细2", rowSubtotals: false } },
+      ],
+    },
+    {
+      file: "current/F1-current.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }],
+    },
+    { file: "current/F3-current.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "current/F4-current.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }, { name: "PivotTable2", ok: true, staticCheck: true }] },
+    { file: "a/A-T3-edited.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false }] },
+    { file: "a/A-T5-src-renamed.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "a/A-T6-host-renamed.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "a/A-T8-drop-host.xlsx", tables: [{ name: "PivotTable2", ok: true, staticCheck: false }] },
+    { file: "a/A-T10-relocated.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    // F5 真实样本组（POI 形状生成）：三份可转换 + 六份只读，逐份给判定与原因
+    {
+      file: "f5/F5-two-values.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域"], cols: ["季度"], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }, { field: "销售额", agg: "count", caption: zhCount }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    {
+      file: "f5/F5-page.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    { file: "f5/F5-page-selected.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["11:page-field-filtered"] }] },
+    { file: "f5/F5-two-rows-sub.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "f5/F5-two-rows-nosub.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["9:multi-row-no-subtotal"] }] },
+    { file: "f5/F5-hidden-item.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items"] }] },
+    { file: "f5/F5-showdataas.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:showDataAs"] }] },
+    { file: "f5/F5-group-numeric.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
+    { file: "f5/F5-group-date.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
+    // POI 真实样本：行/列各筛掉一项（蓝本 R1 的判定表补洞证据）；第二张按表名取源 + 页字段多选
+    {
+      file: "reference/ExcelPivotTableSample-apache-poi.xlsx", tables: [
+        { name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items", "6:hidden-or-reordered-items"] },
+        { name: "PivotTable1", ok: false, issues: ["1:externalSource", "6:hidden-or-reordered-items", "11:page-field-filtered", "12:source-ref-invalid"] },
+      ],
+    },
+  ];
+
+  const issueKinds = (res: ImportedSpecConversion): string[] => (res.ok ? [] : res.issues.map((i) => `${i.rule}:${i.kind}`));
+  const sameKinds = (got: string[], want: string[]): boolean => got.length === want.length && want.every((w) => got.includes(w));
+  for (const { file, tables } of cases) {
+    const p = join(dir, file);
+    if (!existsSync(p)) {
+      assert(false, `夹具存在 ${file}（先跑 make-pivot-fixtures.ts 与 make-pivot-a-check.ts）`);
+      continue;
+    }
+    const buf = readFileSync(p);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    const snap: any = await xlsxToSnapshot(ab);
+    const sheetNames: string[] = snap.sheets.map((s: any) => String(s.name));
+    const pivots = parsePivotsFromRaw(snap.__pivotRaw);
+    assert(pivots.length === tables.length, `${file}：解析出 ${tables.length} 张（实际 ${pivots.length}）`);
+    for (let i = 0; i < Math.min(pivots.length, tables.length); i++) {
+      const p = pivots[i];
+      const exp = tables[i];
+      const label = `${file}#${i + 1} ${exp.name}`;
+      // 表头行（源区域首行）——Node 侧从 cellData 读；refreshPivot 的浏览器链路从源网格读，同口径
+      let headerRow: string[] | null = null;
+      const srcSheet = snap.sheets.find((s: any) => s.name === p.source.sheet);
+      if (srcSheet && p.source.ref) {
+        const m = p.source.ref.match(/^[A-Za-z]+(\d+)/);
+        const row0 = m ? Number(m[1]) - 1 : 0;
+        const row = srcSheet.cellData?.[String(row0)] ?? {};
+        headerRow = Object.keys(row).map(Number).sort((a, b) => a - b).map((c) => String(row[String(c)]?.v ?? ""));
+      }
+      const res = convertImportedPivot(p, { sheetNames, sourceHeader: headerRow });
+      assert(res.ok === exp.ok, `${label}：判定=${res.ok ? "可转换" : issueKinds(res).join(",")}（期望 ${exp.ok ? "可转换" : (exp.issues ?? []).join(",")}）`);
+      if (!exp.ok && !res.ok) {
+        assert(sameKinds(issueKinds(res), exp.issues ?? []), `${label}：原因清单逐条一致（${issueKinds(res).join(",")}）`);
+      }
+      if (exp.ok && res.ok) {
+        const s = res.spec;
+        if (exp.spec) {
+          assert(JSON.stringify(s.rows) === JSON.stringify(exp.spec.rows), `${label}：行区 ${s.rows.join("/")}`);
+          assert(JSON.stringify(s.cols) === JSON.stringify(exp.spec.cols), `${label}：列区 ${s.cols.join("/")}`);
+          assert(JSON.stringify(s.filters) === JSON.stringify(exp.spec.filters), `${label}：筛选区 ${s.filters.join("/")}`);
+          assert(JSON.stringify(s.values.map((v) => ({ field: v.field, agg: v.agg, caption: v.caption }))) === JSON.stringify(exp.spec.values), `${label}：值区（聚合/标题原样保留）`);
+          assert(s.host.sheet === exp.spec.hostSheet && s.host.cell === exp.spec.hostCell, `${label}：宿主 ${s.host.sheet}!${s.host.cell}`);
+          assert(s.source.sheet === exp.spec.sourceSheet, `${label}：源表 ${s.source.sheet}`);
+          assert(s.rowSubtotals === exp.spec.rowSubtotals, `${label}：rowSubtotals=${s.rowSubtotals}`);
+        }
+        if (exp.staticCheck) {
+          // 转换 → 重算静态区 → 与夹具宿主表静态区逐格对拍（PB-3 对拍口径；源未改时刷新是同值重写）
+          const grid = pivotGridFromSnapshot(snap, s.source);
+          assert(!!grid, `${label}：源网格可抽取`);
+          if (grid) {
+            try {
+              const { render } = renderPivotFromGrid(s, grid, { lang: "zh-CN" });
+              const hostSheet = snap.sheets.find((x: any) => x.name === s.host.sheet);
+              const anchor = parseCellRef(s.host.cell);
+              assert(!!hostSheet, `${label}：宿主表 ${s.host.sheet} 在快照里`);
+              if (hostSheet) {
+                let checked = 0;
+                let mismatch: string | null = null;
+                for (const cell of render.cells) {
+                  if (cell.v === null) continue;
+                  const cd = hostSheet.cellData?.[String(anchor.row - 1 + cell.r)]?.[String(anchor.col - 1 + cell.c)];
+                  const got = cd?.v === undefined || cd?.v === null ? "" : String(cd.v);
+                  const want = String(cell.v);
+                  // F1-F4 手写夹具的行标签用前导空格近似缩进、app 渲染用样式缩进——标签列去掉前导空格再比
+                  if (got.replace(/^\s+/, "") !== want.replace(/^\s+/, "")) { mismatch = `(${cell.r},${cell.c}) got=${got} want=${want}`; break; }
+                  checked++;
+                }
+                assert(mismatch === null, `${label}：静态区逐格对拍一致${mismatch ? `（${mismatch}）` : ""}`);
+                assert(checked > 0, `${label}：静态区对拍 ${checked} 格`);
+              }
+            } catch (e: any) {
+              assert(false, `${label}：转换后可重算（${e?.message ?? String(e)}）`);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -2393,6 +2681,10 @@ async function main(): Promise<void> {
   await testCreatedPivotSaveAndUndo();
   testPivotStoreAndRefreshCore();
   testNoticeRefreshAll();
+
+  console.log("== PV2-2: 导入表转换判定与夹具实测 ==");
+  testImportedSpecConverter();
+  await testImportedSpecFixtures();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

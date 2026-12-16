@@ -1174,11 +1174,16 @@ try:
         except Exception:
             totalOk = False
         check(totalOk, f"提示条刷新：刷新后总计={a.get('f6')}（期望 {r.get('expectedTotal')}）")
+        # PV2-2 起：导入表过转换判定后同样应用内刷新（F1 可转换），静态区随源数据更新（总计走同一条 delta；B4 是区域小计，只断言变了）
         ib = r.get("importedBefore") or {}
-        check(a.get("b4") == ib.get("b4") and a.get("b7") == ib.get("b7"), f"提示条刷新：导入透视表静态区保持原样（{ib.get('b4')}/{ib.get('b7')} → {a.get('b4')}/{a.get('b7')}）")
+        try:
+            ib7Ok = abs(float(a.get("b7") or 0) - (float(ib.get("b7") or 0) + float(r.get("expectedTotal") or 0) - 622739)) < 1e-6
+        except Exception:
+            ib7Ok = False
+        check(ib7Ok, f"提示条刷新：导入表总计按新源重算（{ib.get('b7')} → {a.get('b7')}，期望 +{float(r.get('expectedTotal') or 0) - 622739:.0f}）")
+        check(str(a.get("b4")) != str(ib.get("b4")), f"提示条刷新：导入表区域小计随源更新（{ib.get('b4')} → {a.get('b4')}）")
         tt = str(r.get("toastText") or "")
-        check("已按当前数据刷新 1 张透视表" in tt, f"提示条刷新：toast 报刷新数量（{tt[:80]!r}）")
-        check("PivotTable1" in tt and "不支持应用内重算" in tt, f"提示条刷新：toast 说明导入表不支持（{tt[-100:]!r}）")
+        check("已按当前数据刷新 2 张透视表" in tt, f"提示条刷新：toast 报刷新数量（会话表+导入表，{tt[:80]!r}）")
         u = r.get("undone") or {}
         check(u.get("f6") == "622739", f"提示条刷新：撤销一步回旧总计 622739（{u.get('f6')}）")
         rd = r.get("redone") or {}
@@ -1189,6 +1194,163 @@ try:
         check(redoOk, f"提示条刷新：重做恢复新总计（{rd.get('f6')}，期望 {r.get('expectedTotal')}）")
     else:
         check(False, f"提示条刷新用例异常: {r}")
+
+    # 15.7c7 导入透视表应用内刷新（透视 v2 PV2-2）：F1 导入 → 改源 → 点提示条「刷新」
+    #   → 导入表静态区值变（与 Excel「刷新数据」同语义：值变、字段布局不变、不改写 pivotTable XML）
+    #   → 数据列数字格式按列保留 → 撤销一步回旧值 → 重做恢复；
+    #   不可转换表（F5-hidden-item）：刷新回执逐条原因、静态区原样；pivot-list 的 recalc 用转换器口径
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/F1.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '导入刷新.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const wb = S.api.getActiveWorkbook();
+      const hostSheet = wb.getSheetByName('透视表');
+      // getValue 对带数字格式的格返回「651,321.00」这类显示串：统一剥掉千分位再转数
+      const num = (a1) => { const x = hostSheet.getRange(a1).getValue(); const n = typeof x === 'number' ? x : Number(String(x ?? '').replace(/[, ]/g, '')); return Number.isFinite(n) ? n : null; };
+      const b7Before = num('B7');
+      // pivot-list：导入表 recalc 应为「可刷新」（转换器口径，R23）
+      const list1 = await S.runTask('pivot-list', {});
+      const recalc1 = (list1.pivots ?? []).map((p) => p.recalc?.supported);
+      // 改源两格：订单明细 D2/D3（源区域 A1:D121 的销售额列前两行）
+      const ws = wb.getSheetByName('订单明细');
+      const d2raw = Number(ws.getRange('D2').getValue() ?? 0);
+      const d3raw = Number(ws.getRange('D3').getValue() ?? 0);
+      ws.getRange(1, 3, 1, 1).setValue(12345);
+      ws.getRange(2, 3, 1, 1).setValue(23456);
+      await new Promise(r => setTimeout(r, 300));
+      // 数据列数字格式（R18）：清旧区前记下、写完按列回填
+      try { hostSheet.getRange('B4:B7').setNumberFormat?.('#,##0.00'); } catch (e) {}
+      const fmtBefore = (() => { try { return String(hostSheet.getRange('B7').getNumberFormat?.() ?? ''); } catch (e) { return String(e); } })();
+      // 部件不改写检查：活引用（loadSnapshot 之后的同一份 raw.tables），刷新前后逐字节对比
+      const rawTablesRef = snap.__pivotRaw?.tables ?? [];
+      const rawBefore = JSON.stringify(rawTablesRef);
+      // 点提示条「刷新」
+      const refreshBtn = [...(document.querySelector('.pivot-notice')?.querySelectorAll('button') ?? [])]
+        .find(b => (b.getAttribute('class') || '').includes('pivot-refresh-btn'));
+      refreshBtn?.click();
+      let toastText = '';
+      for (let i = 0; i < 16; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('已按当前数据刷新')) { toastText = tt; break; }
+      }
+      const expectedTotal = 622739 + (12345 - d2raw) + (23456 - d3raw);
+      const b7After = num('B7');
+      const fmtAfter = (() => { try { return String(hostSheet.getRange('B7').getNumberFormat?.() ?? ''); } catch (e) { return String(e); } })();
+      const a3After = String(hostSheet.getRange('A3').getDisplayValue() ?? '');
+      const rawAfter = JSON.stringify(rawTablesRef);
+      // 撤销一步 → 回旧值；重做 → 恢复新值
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const b7Undone = num('B7');
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const b7Redone = num('B7');
+      const fmtRedone = (() => { try { return String(hostSheet.getRange('B7').getNumberFormat?.() ?? ''); } catch (e) { return String(e); } })();
+      const doc = S.docs().find(d => d.name === '导入刷新.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { missing: false, rawBefore, rawAfter, recalc1, b7Before, expectedTotal, b7After, b7Undone, b7Redone,
+               fmtBefore, fmtAfter, fmtRedone, a3After, toastText };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"导入刷新用例需要先生成夹具 public/test-assets/pivot/F1.xlsx（{r}）")
+    elif isinstance(r, dict):
+        check(all(x is True for x in (r.get("recalc1") or [])) and len(r.get("recalc1") or []) == 1, f"导入刷新：pivot-list recalc 可刷新（转换器口径）: {r.get('recalc1')}")
+        b = r.get("b7Before")
+        check(b == 622739, f"导入刷新：刷新前总计 622739（{b}）")
+        a = r.get("b7After")
+        try:
+            totalOk = a is not None and abs(float(a) - float(r.get("expectedTotal") or 0)) < 1e-6
+        except Exception:
+            totalOk = False
+        check(totalOk, f"导入刷新：刷新后总计={a}（期望 {r.get('expectedTotal')}）")
+        check(str(r.get("a3After")) == "行标签", f"导入刷新：字段布局不变（A3 仍是行标签，{r.get('a3After')}）")
+        check(r.get("rawBefore") == r.get("rawAfter") and (r.get("rawBefore") or "").strip() not in ("", "[]"), f"导入刷新：pivotTable XML 未改写（raw.tables 刷新前后一致）")
+        tt = str(r.get("toastText") or "")
+        check("已按当前数据刷新 1 张透视表" in tt, f"导入刷新：toast 报刷新数量（{tt[:60]!r}）")
+        fb = str(r.get("fmtBefore") or "")
+        check("0.00" in fb, f"导入刷新：刷新前 B7 已带数字格式（设值生效，{fb}）")
+        fa = str(r.get("fmtAfter") or "")
+        check("#,##0.00" in fa or "0.00" in fa, f"导入刷新：数字格式按列保留（{fa}）")
+        u = r.get("b7Undone")
+        check(u == 622739, f"导入刷新：撤销一步回旧总计 622739（{u}）")
+        rd = r.get("b7Redone")
+        try:
+            redoOk = rd is not None and abs(float(rd) - float(r.get("expectedTotal") or 0)) < 1e-6
+        except Exception:
+            redoOk = False
+        check(redoOk, f"导入刷新：重做恢复新总计（{rd}，期望 {r.get('expectedTotal')}）")
+        fr = str(r.get("fmtRedone") or "")
+        check("0.00" in fr, f"导入刷新：重做后数字格式仍在（{fr}）")
+    else:
+        check(False, f"导入刷新用例异常: {r}")
+
+    # 15.7c7b 不可转换的导入表：刷新回执逐条原因、静态区原样；pivot-list recalc=false（转换器口径）
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/f5/F5-hidden-item.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '导入只读.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const wb = S.api.getActiveWorkbook();
+      const hostSheet = wb.getSheetByName('透视表');
+      const gv = (a1) => String(hostSheet.getRange(a1).getValue() ?? '');
+      const before = { a4: gv('A4'), b4: gv('B4'), b7: gv('B7') };
+      const list = await S.runTask('pivot-list', {});
+      const recalcList = (list.pivots ?? []).map((p) => ({ o: p.origin, ok: p.recalc?.supported, reasons: (p.recalc?.reasons ?? []).map((x) => x.kind) }));
+      const noticeText = document.querySelector('.pivot-notice')?.textContent ?? '';
+      const refreshBtn = [...(document.querySelector('.pivot-notice')?.querySelectorAll('button') ?? [])]
+        .find(b => (b.getAttribute('class') || '').includes('pivot-refresh-btn'));
+      refreshBtn?.click();
+      let toastText = '';
+      for (let i = 0; i < 32; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('筛掉') || tt.includes('PivotTable1')) { toastText = tt; break; }
+        if (i === 15) { // 中途没等到就再点一次（防偶发点击丢失）
+          refreshBtn?.click();
+        }
+      }
+      await new Promise(r => setTimeout(r, 400));
+      const after = { a4: gv('A4'), b4: gv('B4'), b7: gv('B7') };
+      const doc = S.docs().find(d => d.name === '导入只读.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { missing: false, before, after, recalcList, noticeText, toastText };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"导入只读用例需要先生成 F5 夹具 public/test-assets/pivot/f5/F5-hidden-item.xlsx（{r}）")
+    elif isinstance(r, dict):
+        check("数据透视表" in str(r.get("noticeText")) and "刷新" in str(r.get("noticeText")), f"导入只读：提示条与刷新入口在（{str(r.get('noticeText'))[:50]!r}）")
+        rl = r.get("recalcList") or []
+        imported = [x for x in rl if x.get("o") == "imported"]
+        check(len(imported) == 1 and imported[0].get("ok") is False and "hidden-or-reordered-items" in (imported[0].get("reasons") or []),
+              f"导入只读：pivot-list recalc=false + 原因 kind（{rl}）")
+        b, a = r.get("before") or {}, r.get("after") or {}
+        check(b == a and (b.get("b4") or "") != "", f"导入只读：静态区原样（{b.get('b4')}/{b.get('b7')} → {a.get('b4')}/{a.get('b7')}）")
+        tt = str(r.get("toastText") or "")
+        check("筛掉" in tt and "PivotTable1" in tt, f"导入只读：toast 逐条原因（{tt[:90]!r}）")
+    else:
+        check(False, f"导入只读用例异常: {r}")
 
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {

@@ -299,11 +299,29 @@ export interface PivotFieldDetail {
   outline: boolean;
   /** 该字段是否显示分类汇总（defaultSubtotal 或具体 *Subtotal 任一为真） */
   subtotals: boolean;
+  /** 具体小计勾选（*Subtotal="1" 的属性名；v2 判定表第 7 条用，缺省空） */
+  specificSubtotals?: string[];
   /** pivotField@subtotalTop，缺省 true（小计在上方） */
   subtotalTop: boolean;
   showAll?: boolean;
+  /** pivotField@multipleItemSelectionAllowed（页字段多选；v2 判定表第 11 条用） */
+  multipleItemSelection?: boolean;
+  /** <items> 里 h="1" 的条目数（用户筛掉的项；v2 判定表第 6 条用，缺省 0） */
+  hiddenItemCount?: number;
+  /** <item x> 序列非恒等序（手工排序 / 按值排序；v2 判定表第 6 条用，恒等序或缺 items 时省略） */
+  itemsReordered?: boolean;
   /** pivotField@formula，非空表示计算字段（少见；通常计算字段在 cacheField 上） */
   formula?: string;
+}
+
+/** <pivotTableStyleInfo> 属性（v2 PV2-2 顺手解析，PV2-4 带回写用） */
+export interface PivotTableStyleInfo {
+  name?: string;
+  showRowHeaders: boolean;
+  showColHeaders: boolean;
+  showRowStripes: boolean;
+  showColStripes: boolean;
+  showLastColumn: boolean;
 }
 
 export interface PivotTableDetail {
@@ -319,7 +337,11 @@ export interface PivotTableDetail {
   rowFieldIndexes: number[];
   colFieldIndexes: number[];
   pageFieldIndexes: number[];
+  /** 页字段选中项（<pageField item="n">；无选中 / 无 item 属性为 null；与 pageFieldIndexes 同序） */
+  pageFieldItems: (number | null)[];
   dataFields: PivotDataFieldDetail[];
+  /** <pivotTableStyleInfo>（缺失为 undefined） */
+  styleInfo?: PivotTableStyleInfo;
 }
 
 const SUBTOTAL_ATTRS = [
@@ -342,6 +364,30 @@ function parseFieldSubtotals(a: Record<string, string>): boolean {
   return SUBTOTAL_ATTRS.some((k) => xmlBool(a[k], false));
 }
 
+/** 具体小计勾选：*Subtotal="1" 的属性名清单（v2 判定表第 7 条：小计方式不是默认档） */
+function parseFieldSpecificSubtotals(a: Record<string, string>): string[] {
+  return SUBTOTAL_ATTRS.filter((k) => xmlBool(a[k], false));
+}
+
+/** 解析 pivotField 块里的 <items>：h="1" 隐藏项个数 + <item x> 是否恒等序（忽略 t 属性条目） */
+function parsePivotFieldItems(block: string): { hiddenCount: number; identityOrder: boolean } {
+  const itemsBlock = block.match(/<items\b[^>]*>[\s\S]*?<\/items>/)?.[0] ?? null;
+  if (!itemsBlock) return { hiddenCount: 0, identityOrder: true };
+  let hiddenCount = 0;
+  let expect = 0;
+  let identity = true;
+  for (const m of itemsBlock.matchAll(/<item\b[^>]*?\/?>/g)) {
+    const a = attrs(m[0]);
+    if (xmlBool(a.h, false)) hiddenCount++;
+    if (a.x !== undefined) {
+      const x = parseInt(a.x, 10);
+      if (!Number.isInteger(x) || x !== expect) identity = false;
+      else expect++;
+    }
+  }
+  return { hiddenCount, identityOrder: identity };
+}
+
 function parseFieldIndexes(xml: string, tag: string): { present: boolean; indexes: number[] } {
   const block = tagBlock(xml, tag);
   if (block === null) return { present: false, indexes: [] };
@@ -355,17 +401,21 @@ function parseFieldIndexes(xml: string, tag: string): { present: boolean; indexe
   return { present: true, indexes };
 }
 
-function parsePageFieldIndexes(xml: string): { present: boolean; indexes: number[] } {
+function parsePageFieldIndexes(xml: string): { present: boolean; indexes: number[]; items: (number | null)[] } {
   const block = tagBlock(xml, "pageFields");
-  if (block === null) return { present: false, indexes: [] };
+  if (block === null) return { present: false, indexes: [], items: [] };
   const indexes: number[] = [];
+  const items: (number | null)[] = [];
   for (const m of block.matchAll(/<pageField\b[^>]*?\/?>/g)) {
     const a = attrs(m[0]);
     if (a.fld === undefined) continue;
     const fld = parseInt(a.fld, 10);
-    if (Number.isInteger(fld)) indexes.push(fld);
+    if (!Number.isInteger(fld)) continue;
+    indexes.push(fld);
+    const item = a.item !== undefined ? parseInt(a.item, 10) : NaN;
+    items.push(Number.isInteger(item) ? item : null);
   }
-  return { present: true, indexes };
+  return { present: true, indexes, items };
 }
 
 function parseDataFields(xml: string): PivotDataFieldDetail[] {
@@ -411,9 +461,14 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
 
   const pivotFields: PivotFieldDetail[] = [];
   let pfIndex = 0;
-  for (const m of xml.matchAll(/<pivotField\b[^>]*>/g)) {
-    const a = attrs(m[0]);
+  // 整段匹配 pivotField（自闭合或成对标签）：items 隐藏项 / 项序要从块内读（v2 PV2-2）
+  for (const m of xml.matchAll(/<pivotField\b[^>]*\/>|<pivotField\b[^>]*>[\s\S]*?<\/pivotField>/g)) {
+    const block = m[0];
+    const a = attrs(block.match(/^<pivotField\b[^>]*>/)?.[0] ?? "");
     const formula = a.formula !== undefined && a.formula.trim() !== "" ? xmlUnescape(a.formula) : undefined;
+    const specificSubtotals = parseFieldSpecificSubtotals(a);
+    const items = parsePivotFieldItems(block);
+    const multipleItemSelection = xmlBool(a.multipleItemSelectionAllowed, false);
     pivotFields.push({
       index: pfIndex++,
       ...(a.name !== undefined ? { name: xmlUnescape(a.name) } : {}),
@@ -422,8 +477,12 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
       compact: xmlBool(a.compact, true),
       outline: xmlBool(a.outline, true),
       subtotals: parseFieldSubtotals(a),
+      ...(specificSubtotals.length ? { specificSubtotals } : {}),
       subtotalTop: xmlBool(a.subtotalTop, true),
       ...(a.showAll !== undefined ? { showAll: xmlBool(a.showAll, true) } : {}),
+      ...(multipleItemSelection ? { multipleItemSelection } : {}),
+      ...(items.hiddenCount > 0 ? { hiddenItemCount: items.hiddenCount } : {}),
+      ...(items.identityOrder ? {} : { itemsReordered: true }),
       ...(formula !== undefined ? { formula } : {}),
     });
   }
@@ -436,6 +495,23 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
   const rowFieldIndexes = rowBlock.present ? rowBlock.indexes : byAxis("row");
   const colFieldIndexes = colBlock.present ? colBlock.indexes : byAxis("col");
   const pageFieldIndexes = pageBlock.present ? pageBlock.indexes : byAxis("page");
+  const pageFieldItems = pageBlock.present
+    ? pageBlock.items
+    : pageFieldIndexes.map(() => null);
+  const styleMatch = xml.match(/<pivotTableStyleInfo\b[^>]*\/?>/)?.[0];
+  const styleInfo = styleMatch
+    ? (() => {
+        const a = attrs(styleMatch);
+        return {
+          ...(a.name !== undefined ? { name: xmlUnescape(a.name) } : {}),
+          showRowHeaders: xmlBool(a.showRowHeaders, true),
+          showColHeaders: xmlBool(a.showColHeaders, true),
+          showRowStripes: xmlBool(a.showRowStripes, false),
+          showColStripes: xmlBool(a.showColStripes, false),
+          showLastColumn: xmlBool(a.showLastColumn, true),
+        };
+      })()
+    : undefined;
 
   return {
     ...(root.name !== undefined ? { name: xmlUnescape(root.name) } : {}),
@@ -450,7 +526,9 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
     rowFieldIndexes,
     colFieldIndexes,
     pageFieldIndexes,
+    pageFieldItems,
     dataFields: parseDataFields(xml),
+    ...(styleInfo !== undefined ? { styleInfo } : {}),
   };
 }
 
@@ -490,8 +568,16 @@ export interface ParsedPivotField {
   outline: boolean;
   /** 分类汇总开关（defaultSubtotal 或具体 *Subtotal） */
   subtotals: boolean;
+  /** 具体小计勾选（*Subtotal="1" 属性名；缺省空数组） */
+  specificSubtotals?: string[];
   /** 小计在顶部（subtotalTop，缺省 true） */
   subtotalTop: boolean;
+  /** pivotField@multipleItemSelectionAllowed（页字段多选） */
+  multipleItemSelection?: boolean;
+  /** <items> 里 h="1" 的条目数（缺省 0） */
+  hiddenItemCount?: number;
+  /** <item x> 序列非恒等序（手工排序 / 按值排序）时为 true；恒等序或缺 items 时省略 */
+  itemsReordered?: boolean;
   /** 字段带分组（日期 / 数值等） */
   grouped: boolean;
   groupKind?: PivotFieldGroupKind;
@@ -541,6 +627,13 @@ export interface ParsedPivot {
   filterFields: ParsedPivotField[];
   colFields: ParsedPivotField[];
   rowFields: ParsedPivotField[];
+  /** 轴上的原始字段下标（保留值字段占位 -2；rows/cols 是去掉占位后的字段名。v2 判定表第 5 条用） */
+  rowAxisIndexes: number[];
+  colAxisIndexes: number[];
+  /** 页字段选中项（<pageField item>；无选中为 null；与 filters 同序。v2 判定表第 11 条用） */
+  pageFieldItems: (number | null)[];
+  /** <pivotTableStyleInfo>（PV2-4 带回写用；缺失为 undefined） */
+  styleInfo?: PivotTableStyleInfo;
   /** 布局标志（根 compact/compactData/outline/outlineData/indent） */
   layoutFlags: PivotLayoutFlags;
   /** 总计 / 分类汇总开关 */
@@ -596,7 +689,11 @@ function buildParsedPivot(
       compact: pf ? pf.compact : true,
       outline: pf ? pf.outline : true,
       subtotals: pf ? pf.subtotals : true,
+      ...(pf?.specificSubtotals?.length ? { specificSubtotals: [...pf.specificSubtotals] } : {}),
       subtotalTop: pf ? pf.subtotalTop : true,
+      ...(pf?.multipleItemSelection ? { multipleItemSelection: true } : {}),
+      ...(pf?.hiddenItemCount ? { hiddenItemCount: pf.hiddenItemCount } : {}),
+      ...(pf?.itemsReordered ? { itemsReordered: true } : {}),
       grouped: !!cf?.grouped,
       ...(cf?.groupKind !== undefined ? { groupKind: cf.groupKind } : {}),
       calculated: !!formula,
@@ -708,6 +805,10 @@ function buildParsedPivot(
     filterFields,
     colFields,
     rowFields,
+    rowAxisIndexes: [...table.rowFieldIndexes],
+    colAxisIndexes: [...table.colFieldIndexes],
+    pageFieldItems: [...(table.pageFieldItems ?? [])],
+    ...(table.styleInfo !== undefined ? { styleInfo: { ...table.styleInfo } } : {}),
     layoutFlags: table.layoutFlags,
     rowGrandTotals: table.rowGrandTotals,
     colGrandTotals: table.colGrandTotals,
