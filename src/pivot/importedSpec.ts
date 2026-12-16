@@ -13,7 +13,7 @@
 
 import { tIn, type Lang } from "../i18n";
 import { checkCalcFields, isCalcFormulaSupported, type PivotCalcFieldDef } from "./calcField";
-import { defaultValueCaption, pivotSharedItemText, type PivotCalcFieldSpec, type PivotFilterSelection, type PivotSpec, type PivotValueSpec } from "./model";
+import { defaultValueCaption, normalizeShowDataAs, pivotSharedItemText, type PivotCalcFieldSpec, type PivotFilterSelection, type PivotSpec, type PivotValueSpec } from "./model";
 import { isA1Ref, type ParsedPivot, type ParsedPivotField, type PivotRecalcIssueKind } from "./parse";
 
 /** 判定不通过的原因类别：PB-2 的五类（判定表第 1 条透传）+ v2 判定表 2-12 条的新类别 */
@@ -238,14 +238,52 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
     if (!match) issues.push({ rule: 12, kind: "source-header-mismatch" });
   }
 
+  // ---- PV2-6（蓝本 §4 联动效应 / §7.6）：判定第 1 条放宽——支持档 showDataAs 不再判只读。
+  // parse 已只对不支持档（percentDiff / runTotal / index / parent 系等）报 issue；这里补
+  // difference 档的基准可解性：baseField 必须是缓存里的行/列字段，baseItem 下标必须能解析成
+  // sharedItems 的项标签（特殊值 1048832+ 的 previous/next 编码未对拍，先判只读——终审 R11 ◐）。
+  const sdaResolved = new Map<number, { baseField?: string; baseItem?: string }>();
+  parsed.values.forEach((v, vi) => {
+    const sda = normalizeShowDataAs(v.showDataAs);
+    if (sda !== "difference") return; // percent 档无基准可解性问题；normal/null（不支持档）已在 rule 1 处理
+    const label = v.caption || v.field || "—";
+    const rawBf = Number(v.baseField);
+    if (!Number.isInteger(rawBf) || rawBf < 0 || rawBf >= parsed.sourceFields.length) {
+      issues.push({ rule: 1, kind: "showDataAs", field: label, detail: `difference baseField=${v.baseField ?? "—"}` });
+      return;
+    }
+    const bfName = parsed.sourceFields[rawBf];
+    if (!parsed.rows.includes(bfName) && !parsed.cols.includes(bfName)) {
+      issues.push({ rule: 1, kind: "showDataAs", field: label, detail: `difference baseField=${bfName}` });
+      return;
+    }
+    const rawBi = Number(v.baseItem);
+    const items = parsed.cacheFieldItems?.[rawBf] ?? [];
+    if (!Number.isInteger(rawBi) || rawBi < 0 || rawBi >= items.length) {
+      issues.push({ rule: 1, kind: "showDataAs", field: label, detail: `difference baseItem=${v.baseItem ?? "—"}` });
+      return;
+    }
+    sdaResolved.set(vi, { baseField: bfName, baseItem: items[rawBi] });
+  });
+
   if (issues.length > 0) return { ok: false, spec: null, issues };
 
   // ---- 全部通过：组装等价 spec ----
   // 值字段标题原样保留（Excel 改过名的不能被界面语言冲掉）；dataField 无 name 时才补缺省标题。
-  const values: PivotValueSpec[] = parsed.values.map((v) => {
+  // 值显示方式（PV2-6）：支持档原样带进 spec（聚合值之上的显示口径，刷新/改档/写回共用）。
+  const values: PivotValueSpec[] = parsed.values.map((v, vi) => {
     const agg = v.agg ?? "sum";
     const caption = v.caption.trim() ? v.caption : defaultValueCaption(v.field, agg, lang);
-    return { field: v.field, agg, caption };
+    const sda = normalizeShowDataAs(v.showDataAs);
+    const resolved = sdaResolved.get(vi);
+    return {
+      field: v.field,
+      agg,
+      caption,
+      ...(sda && sda !== "normal" ? { showDataAs: sda } : {}),
+      ...(resolved?.baseField !== undefined ? { baseField: resolved.baseField } : {}),
+      ...(resolved?.baseItem !== undefined ? { baseItem: resolved.baseItem } : {}),
+    };
   });
   // rowSubtotals：外层行字段的共同开关（第 8 条保证一致）；单行字段时取该字段自己的开关
   // （单字段的小计开关不影响 v1 渲染——compute 只在 level < R-1 出小计行——但改档写出时保真）。

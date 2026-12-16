@@ -737,6 +737,30 @@ function testPivotApplyCfgToSpec() {
       specCalc2.values.map((v) => `${v.field}:${v.agg}`).join("|") === specCalc.values.map((v) => `${v.field}:${v.agg}`).join("|"),
     "PV2-7：cfg↔spec 往返计算字段与值引用不丢",
   );
+  // ===== PV2-6：值显示方式——cfg 带档位 → spec（字段名/项标签）→ cfg 往返 =====
+  const cfgSda = {
+    filters: [] as number[], rows: [0], cols: [2],
+    values: [
+      { id: "s1", field: 3, agg: "sum" as const, showDataAs: "percentOfTotal" as const },
+      { id: "s2", field: 3, agg: "sum" as const, showDataAs: "difference" as const, baseField: 0, baseItem: "西区" },
+    ],
+  };
+  const specSda = applyCfgToSpec(base, cfgSda, fields);
+  assert(specSda.values[0]?.showDataAs === "percentOfTotal" && specSda.values[0]?.baseField === undefined, "applyCfgToSpec：percent 档带档位、不带基准键");
+  assert(specSda.values[1]?.showDataAs === "difference" && specSda.values[1]?.baseField === "区域" && specSda.values[1]?.baseItem === "西区", `applyCfgToSpec：差异档基准字段下标 → 字段名（${specSda.values[1]?.baseField}）`);
+  let sdaValid = true;
+  try { validatePivotSpec(specSda, grid); } catch { sdaValid = false; }
+  assert(sdaValid, "applyCfgToSpec：带档位 spec 过 validatePivotSpec");
+  const backSda = cfgFromSpec(specSda, fields);
+  assert(backSda.values[0]?.showDataAs === "percentOfTotal" && backSda.values[0]?.baseField === undefined, "cfg↔spec 往返：percent 档不丢");
+  assert(backSda.values[1]?.showDataAs === "difference" && backSda.values[1]?.baseField === 0 && backSda.values[1]?.baseItem === "西区", "cfg↔spec 往返：差异档基准（下标 0 / 西区）不丢");
+  // cfg 没带档位（面板没动它）→ 沿用 base 的档位（含差异档的基准）
+  const baseWithSda = { ...base, values: [{ field: "销售额", agg: "sum", caption: "Summe von 销售额", showDataAs: "difference" as const, baseField: "区域", baseItem: "东区" }] };
+  const specKeepSda = applyCfgToSpec(baseWithSda, cfg1, fields);
+  assert(specKeepSda.values[0]?.showDataAs === "difference" && specKeepSda.values[0]?.baseField === "区域" && specKeepSda.values[0]?.baseItem === "东区", "applyCfgToSpec：cfg 无档位沿用 base 的档位与基准");
+  // buildPivotSpec（创建弹窗）也带档位
+  const builtSda = buildPivotSpec(cfgSda, fields, { sheet: "订单明细", ref: "A1:D5" }, "T1", "zh-CN");
+  assert(builtSda.values[1]?.showDataAs === "difference" && builtSda.values[1]?.baseField === "区域" && builtSda.values[1]?.baseItem === "西区", "buildPivotSpec：创建弹窗的档位映射一致");
 }
 
 async function main() {

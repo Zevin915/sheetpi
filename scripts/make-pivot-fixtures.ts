@@ -431,7 +431,7 @@ interface F5TablePlan {
   pageFieldMulti?: number;
   hiddenItems?: Record<number, number[]>;
   noDefaultSubtotalRows?: number[];
-  dataFields: { name: string; fld: number; subtotal: PivotSubtotal; showDataAs?: string }[];
+  dataFields: { name: string; fld: number; subtotal: PivotSubtotal; showDataAs?: string; numFmtId?: number }[];
   /** PV2-7：计算字段（追加在 cacheFields 尾部；records 不含它们） */
   calcFields?: { name: string; formula: string }[];
   location: { firstHeaderRow: number; firstDataRow: number; firstDataCol: number; rowPageCount?: number; colPageCount?: number };
@@ -508,7 +508,7 @@ function f5PivotTableXml(t: F5TablePlan): string {
   }
   if (t.dataFields.length) {
     parts.push(`<dataFields count="${t.dataFields.length}">${t.dataFields.map((d) =>
-      `<dataField name="${esc(d.name)}" fld="${d.fld}" subtotal="${d.subtotal}"${d.showDataAs ? ` showDataAs="${d.showDataAs}"` : ""} baseField="0" baseItem="0"/>`,
+      `<dataField name="${esc(d.name)}" fld="${d.fld}" subtotal="${d.subtotal}"${d.showDataAs ? ` showDataAs="${d.showDataAs}"` : ""} baseField="0" baseItem="0"${d.numFmtId !== undefined ? ` numFmtId="${d.numFmtId}"` : ""}/>`,
     ).join("")}</dataFields>`);
   }
   parts.push(`<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>`);
@@ -804,7 +804,9 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
     };
     files.push({ file: "f5/F5-hidden-item.xlsx", buf: buildWorkbook([{ name: DATA_SHEET, rows }, { name: "透视表", rows: [] }]).then((z) => injectF5Pivots(z, [plan]).then(() => z.generateAsync({ type: "arraybuffer" }) as Promise<ArrayBuffer>)) });
   }
-  { // F5-showdataas：值显示方式 % 总计——只读：showDataAs ≠ normal（P4a 前的判定第 1 条）
+  { // F5-showdataas：值显示方式 % 总计——PV2-6 起是支持档（判定第 1 条放宽）：
+    // 部件 dataField@showDataAs="percentOfTotal"（真实 Excel 形状，无 numFmtId）；
+    // 静态区按带档 spec 渲染（显示值=占比小数，刷新对拍即同值重写）
     const fields: F5FieldPlan[] = [
       { name: FIELD_NAMES[0], kind: "s", items: regionItems },
       { name: FIELD_NAMES[1], kind: "s", items: productItems },
@@ -814,13 +816,13 @@ export async function buildF5Group(outDir: string): Promise<string[]> {
     const spec: PivotSpec = {
       name: "PivotTable1", source: { sheet: DATA_SHEET, ref: "A1:D121" }, host: { sheet: "透视表", cell: "A3" },
       filters: [], rows: [FIELD_NAMES[0]], cols: [],
-      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum }],
+      values: [{ field: FIELD_NAMES[3], agg: "sum", caption: zhSum, showDataAs: "percentOfTotal" }],
       layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
     };
     const st = f5RenderStatic(spec, f5Grid(rows));
     const plan: F5TablePlan = {
       name: "PivotTable1", cacheId: 1, ref: st.ref, fields, sourceSheet: DATA_SHEET, sourceRef: "A1:D121",
-      rowFields: [0], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum", showDataAs: "percentOfTotal" }],
+      rowFields: [0], dataFields: [{ name: zhSum, fld: 3, subtotal: "sum", showDataAs: "percentOfTotal", numFmtId: 10 }],
       location: { firstHeaderRow: 1, firstDataRow: 1, firstDataCol: 1 },
       recordsRows: recordsOf(fields, rows), staticCells: st.cells, dim: st.dim, hostSheetName: "透视表",
     };

@@ -9,8 +9,9 @@
 //  - 行标签并成一列：小计行（外层字段标签）只写一次、带小计值；子行只写本级标签、
 //    每级缩进一次（style.indent，单位 px，对应 Univer 的 pd.l；每级 PIVOT_INDENT_PX）。
 //  - 末尾总计行按 spec.rowGrandTotals 输出；列总计列按 spec.colGrandTotals 输出。
-//  - 表头加粗 + 底色；小计行与总计行加粗。数值格式 v1 不继承源列格式（默认 General）。
-import { parseCellRef, pivotHeaderRowCount, type PivotSpec } from "./model";
+//  - 表头加粗 + 底色；小计行与总计行加粗。数值格式 v1 不继承源列格式（默认 General）；
+//    PV2-6 起：值显示方式百分比档的显示格带 numFmt 0.00%（与 dataField@numFmtId=10 同口径）。
+import { parseCellRef, pivotHeaderRowCount, PIVOT_PERCENT_NUMFMT, type PivotSpec } from "./model";
 import { computePivot, type PivotComputeOptions, type PivotComputeResult, type PivotComputedRow, type PivotComputedValue } from "./compute";
 import type { PivotGrid } from "./model";
 
@@ -236,6 +237,13 @@ export function renderPivot(spec: PivotSpec, computed: PivotComputeResult): Pivo
   }
 
   // ---------- 行数据 ----------
+  // 值显示方式（PV2-6）：显示值优先（无档位的条目与聚合值一致）；百分比档的数字格式 0.00%
+  // （与 XML dataField@numFmtId=10 同口径，Excel 刷新后仍按百分比显示，终审 R11）。
+  const pctValueIndexes = new Set<number>(
+    spec.values
+      .map((v, vi) => (v.showDataAs === "percentOfTotal" || v.showDataAs === "percentOfRow" || v.showDataAs === "percentOfCol" ? vi : -1))
+      .filter((vi) => vi >= 0),
+  );
   const renderBody: PivotRenderBodyRow[] = [];
   bodyRows.forEach((row, bi) => {
     const r = headerRows + bi;
@@ -252,14 +260,17 @@ export function renderPivot(spec: PivotSpec, computed: PivotComputeResult): Pivo
     const valueRole: PivotRenderRole = isGrand ? "grandTotalValue" : isSubtotal ? "subtotalValue" : "leafValue";
     const label = row.label === "" ? null : row.label;
     put(r, 0, label, labelRole, labelStyle);
+    const shown = row.displayValues ?? row.values;
     for (let ci = 0; ci < dataCols; ci++) {
-      put(r, 1 + ci, normalizeValue(row.values[ci] ?? null), valueRole, baseStyle);
+      const pctStyle = pctValueIndexes.has(computed.columns[ci].valueIndex) ? { numFmt: PIVOT_PERCENT_NUMFMT } : undefined;
+      const cellStyle = pctStyle ? { ...(baseStyle ?? {}), ...pctStyle } : baseStyle;
+      put(r, 1 + ci, normalizeValue(shown[ci] ?? null), valueRole, cellStyle);
     }
     renderBody.push({
       kind: row.kind,
       level: row.level,
       label: row.label,
-      values: row.values.map(normalizeValue),
+      values: shown.map(normalizeValue),
     });
   });
 
@@ -275,7 +286,13 @@ export function renderPivot(spec: PivotSpec, computed: PivotComputeResult): Pivo
 
   const colWidths = Array<number>(cols).fill(0);
   for (const cell of cells) {
-    const w = textMeasurePx(cell.v) + (cell.style?.indent ?? 0);
+    // 值显示方式（PV2-6）：百分比格的显示文本是「24.53%」这类格式化串，按它量宽
+    //（cell.v 是 0.2452… 小数，按裸值量会把列拉得过宽）
+    let measure: PivotRenderValue = cell.v;
+    if (cell.style?.numFmt === PIVOT_PERCENT_NUMFMT && typeof measure === "number") {
+      measure = `${(measure * 100).toFixed(2)}%`;
+    }
+    const w = textMeasurePx(measure) + (cell.style?.indent ?? 0);
     if (w > colWidths[cell.c]) colWidths[cell.c] = w;
   }
   for (let c = 0; c < cols; c++) {

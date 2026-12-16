@@ -11,8 +11,8 @@ import type { Dispatch, SetStateAction } from "react";
 import { AGG_LABEL } from "../summary";
 import { Popover } from "../ui/Popover";
 import { useT, getLang } from "../i18n";
-import { PIVOT_AGGS, validatePivotSpec, type PivotAgg, type PivotGrid, type PivotSpec } from "../pivot/model";
-import { pivotAxisLabels, pivotValueFieldCapabilities, type PivotComputeResult, type PivotValueCapability } from "../pivot/compute";
+import { PIVOT_AGGS, PIVOT_PERCENT_NUMFMT, validatePivotSpec, type PivotAgg, type PivotGrid, type PivotShowDataAs, type PivotSpec } from "../pivot/model";
+import { pivotAxisLabels, pivotDistinctLabels, pivotValueFieldCapabilities, type PivotComputeResult, type PivotValueCapability } from "../pivot/compute";
 import { PIVOT_RENDER_COLORS, renderPivotFromGrid, type PivotRenderCell, type PivotRenderResult } from "../pivot/render";
 import { nextPivotValueId, type PivotCfg } from "../features/pivotWizard";
 
@@ -158,7 +158,7 @@ export interface PivotZoneEditorProps {
   onChange: Dispatch<SetStateAction<PivotCfg>>;
   /** 源网格（字段云徽标与预览用；抽进 state 的 preview 已按它算好） */
   state: PivotDraftState;
-  /** 源网格（PV2-5：页字段下拉选项按它取去重标签；创建弹窗与面板都有） */
+  /** 源网格（PV2-5：页字段下拉选项按它取去重标签；PV2-6：差异档基准项下拉的项标签也从源列取；创建弹窗与面板都有） */
   grid?: PivotGrid | null;
   /** 是否渲染预览块（字段面板与创建弹窗都渲染；留开关给后续窄面板用） */
   showPreview?: boolean;
@@ -182,6 +182,12 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
   }, [grid, cfg.filters]);
   const calcCount = calcFields?.length ?? 0;
   const sourceCount = fields.length - calcCount;
+  // 值显示方式（PV2-6）：差异档的基准字段限定行/列字段；基准项标签按源列去重
+  const axisFieldIdxs = useMemo(() => [...cfg.rows, ...cfg.cols], [cfg.rows, cfg.cols]);
+  const baseItemsOf = (fieldIdx: number): string[] => pivotDistinctLabels(grid ?? [], fieldIdx);
+  const sdaIncomplete = cfg.values.some(
+    (v) => v.showDataAs === "difference" && ((v.baseField === undefined && axisFieldIdxs.length === 0) || !v.baseItem),
+  );
 
   const renderZoneChips = (zone: "filters" | "rows" | "cols") => (
     <div className="assign-tags">
@@ -246,6 +252,10 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
             {cfg.values.map((v, idx) => {
               const cap = (state.caps ?? []).find((c) => c.field === fields[v.field]);
               const allowedAggs = cap?.allowedAggs ?? [...PIVOT_AGGS];
+              const sda = v.showDataAs ?? "normal";
+              const baseFieldIdx = v.baseField ?? axisFieldIdxs[0];
+              const baseItems = baseFieldIdx !== undefined ? baseItemsOf(baseFieldIdx) : [];
+              const baseItemVal = v.baseItem !== undefined && baseItems.includes(v.baseItem) ? v.baseItem : baseItems[0];
               return (
                 <span key={v.id} className="assign-tag value-tag">
                   {fieldName(v.field)}
@@ -259,6 +269,84 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
                       <option key={a} value={a} disabled={!allowedAggs.includes(a)}>{AGG_LABEL[a]}</option>
                     ))}
                   </select>
+                  {/* 值显示方式（PV2-6）：常用五档 + 不支持档明示（禁用项，不静默错算） */}
+                  <select
+                    className="pivot-agg-select pivot-sda-select"
+                    value={sda}
+                    title={t("pivot.pv2.sda")}
+                    onChange={(e) => {
+                      const mode = e.target.value as PivotShowDataAs;
+                      if (mode === "difference") {
+                        // 选中差异档时立即落默认基准（第一个行列字段的第一个项），预览即刻可算；
+                        // 基准字段/项再由下面两个下拉调整
+                        const bf = baseFieldIdx;
+                        const items = bf !== undefined ? baseItemsOf(bf) : [];
+                        const bi = items[0];
+                        onChange((p) => ({
+                          ...p,
+                          values: p.values.map((x) => (
+                            x.id === v.id
+                              ? { ...x, showDataAs: mode, ...(bf !== undefined ? { baseField: bf } : {}), ...(bi !== undefined ? { baseItem: bi } : {}) }
+                              : x
+                          )),
+                        }));
+                      } else {
+                        onChange((p) => ({
+                          ...p,
+                          values: p.values.map((x) => {
+                            if (x.id !== v.id) return x;
+                            const { showDataAs: _s, baseField: _b, baseItem: _i, ...rest } = x;
+                            void _s; void _b; void _i;
+                            return mode === "normal" ? rest : { ...rest, showDataAs: mode };
+                          }),
+                        }));
+                      }
+                    }}
+                  >
+                    <option value="normal">{t("pivot.pv2.sdaNormal")}</option>
+                    <option value="percentOfTotal">{t("pivot.pv2.sdaTotal")}</option>
+                    <option value="percentOfRow">{t("pivot.pv2.sdaRow")}</option>
+                    <option value="percentOfCol">{t("pivot.pv2.sdaCol")}</option>
+                    <option value="difference" disabled={axisFieldIdxs.length === 0}>{t("pivot.pv2.sdaDiff")}</option>
+                    <option disabled>{t("pivot.pv2.sdaUnsupported")}</option>
+                  </select>
+                  {sda === "difference" && axisFieldIdxs.length > 0 && (
+                    <>
+                      <select
+                        className="pivot-agg-select pivot-sda-basefield"
+                        title={t("pivot.pv2.sdaBaseField")}
+                        value={String(baseFieldIdx)}
+                        onChange={(e) => {
+                          const bf = Number(e.target.value);
+                          const items = baseItemsOf(bf);
+                          const bi = items.includes(v.baseItem ?? "") ? v.baseItem : items[0];
+                          onChange((p) => ({
+                            ...p,
+                            values: p.values.map((x) => (
+                              x.id === v.id ? { ...x, baseField: bf, ...(bi !== undefined ? { baseItem: bi } : { baseItem: undefined }) } : x
+                            )),
+                          }));
+                        }}
+                      >
+                        {axisFieldIdxs.map((i) => (
+                          <option key={i} value={String(i)}>{fieldName(i)}</option>
+                        ))}
+                      </select>
+                      <select
+                        className="pivot-agg-select pivot-sda-baseitem"
+                        title={t("pivot.pv2.sdaBaseItem")}
+                        value={baseItemVal ?? ""}
+                        onChange={(e) => {
+                          const bi = e.target.value;
+                          onChange((p) => ({ ...p, values: p.values.map((x) => (x.id === v.id ? { ...x, baseItem: bi } : x)) }));
+                        }}
+                      >
+                        {baseItems.map((lbl) => (
+                          <option key={lbl} value={lbl}>{lbl}</option>
+                        ))}
+                      </select>
+                    </>
+                  )}
                   <button className="tag-move" title={t("sumModal.moveUp")} onClick={() => ops.valueMove(idx, -1)}>↑</button>
                   <button className="tag-move" title={t("sumModal.moveDown")} onClick={() => ops.valueMove(idx, 1)}>↓</button>
                   <button className="tag-x" title={t("sumModal.remove")}
@@ -277,6 +365,7 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
       )}
       {state.tooManyValues && <div className="pivot-warning">{t("pivot.err.tooManyValues")}</div>}
       {state.specInvalid && <div className="pivot-warning">{t("pivot.modal.errSpec")}</div>}
+      {sdaIncomplete && <div className="pivot-warning">{t("pivot.pv2.sdaNeedBase")}</div>}
 
       {/* 实时预览：前 8 行 × 6 列，与写入工作表的 render 同源 */}
       {showPreview && (
@@ -295,13 +384,19 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
                         const v = cell?.v ?? null;
                         const indent = cell?.style?.indent ?? 0;
                         const bg = cell?.style?.bg ?? (cell?.role === "header" ? PIVOT_RENDER_COLORS.headerBg : undefined);
+                        // 值显示方式（PV2-6）：预览与静态区一致——百分比格按 0.00% 格式化显示
+                        const text = v === null
+                          ? "·"
+                          : cell?.style?.numFmt === PIVOT_PERCENT_NUMFMT && typeof v === "number"
+                            ? `${(v * 100).toFixed(2)}%`
+                            : String(v);
                         return (
                           <td key={c} style={{
                             fontWeight: cell?.style?.bold ? 600 : undefined,
                             background: bg,
                             paddingLeft: indent > 0 ? 6 + indent : undefined,
                             color: v === null ? "transparent" : undefined,
-                          }}>{v === null ? "·" : String(v)}</td>
+                          }}>{text}</td>
                         );
                       })}
                     </tr>

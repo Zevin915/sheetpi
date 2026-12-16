@@ -326,6 +326,73 @@
 *PV2-5 完成于 2026-12-17；PV2-6（值显示方式）在 pv2-4 合并基线上并行开工（冲突面：App.tsx 工具条、i18n pivot.pv2 块、importedSpec 判定表）。*
 ---
 
+## PV2-6 实施记录（P4a：值显示方式常用档）
+
+- **分支 / commit**：`hz915/pv2-6`，基于 `hz915/pv2-4`（`280d497`）；代码提交一个、本报告提交紧随其后（同包 1-2 个提交口径）。
+- **估时**：8-12 小时档（蓝本 §7.6 / 终审 R11 重估口径）。
+
+### 改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `src/pivot/model.ts` | ① `PivotValueSpec` 增加 `showDataAs?`（token 与 OOXML ST_ShowDataAs 一致：`normal / percentOfTotal / percentOfRow / percentOfCol / difference`——% of 列的 XML token 是 `percentOfCol`）与 `baseField? / baseItem?`（difference 档的基准字段名/基准项标签）；② `normalizeShowDataAs(raw)`：XML 原值 → 支持档规范 token，不支持返回 null（parse 判只读的依据）；③ `PIVOT_PERCENT_NUMFMT = "0.00%"`（render 与 XML numFmtId=10 共用口径）；④ `validatePivotSpec` 增加档位校验：档位必须在常用五档内，difference 必须带基准字段（行/列字段）与基准项 |
+| `src/pivot/compute.ts` | 值显示方式的纯函数后处理（蓝本 §4「聚合值保留、显示值另出」）：聚合矩阵算完后，对带档条目逐格算显示值进新字段 `PivotComputedRow.displayValues`（与 columns 对齐；无档位省略）。**分母口径**：总计百分比=「总计行×总计列」合计（`grandTotal.rowTotals[vi]`，列总计开关关闭也存在）；行百分比=本行行总计；列百分比=本列列总计（总计行该格）。差异档沿基准字段找基准格：行轴按「该层标签替换为基准项」找行键（visit 时记录每行路径键 + 按层建「标签→键」映射，同层同标签不同键判歧义不找基准）；列轴直接换基准列（同值字段、非总计列里找列标签=基准项的那列）；基准格不存在（缺失组合）或聚合 null → 显示 null（空白），基准行自身=差 0，总计行行轴无路径 → 空白、列轴可算（列差）。**除零**：分子 null → null；分母 0/null → 显示 `"#DIV/0!"`（不静默算 0%）。另导出 `pivotAxisLabels(grid, col)`（源列去重标签、展示序排序）给差异档基准项下拉 |
+| `src/pivot/render.ts` | ① 数据格写显示值（`row.displayValues ?? row.values`），renderBody 同步；② 百分比档（总计/行/列）的数据格带 `style.numFmt = "0.00%"`（bold 等既有样式合并保留），差异/无档位不带；③ 列宽按显示文本量（百分比格把 `0.2452…` 换算成 `"24.53%"` 再量，避免列被裸小数拉宽） |
+| `src/pivot/xml.ts` | `dataField` 写出：`showDataAs`（非 normal 档）+ **百分比档 `numFmtId="10"`**（内置 0.00%；终审 R11：不写它 Excel 刷新后显示 0.1234 而不是 12.34%）。**落点=CT_DataField@numFmtId**（openpyxl 模型同序、按值字段各写各的——「同一源字段挂多个值字段」不冲突，蓝本担心的 pivotField 落点实为轴字段项格式的另一事，POI 样本里 `pivotField@numFmtId` 属后者）。attribute 顺序照 F5 夹具/真实形状：`name fld subtotal showDataAs baseField baseItem numFmtId`。difference 档写基准的真实下标：baseField=字段下标，baseItem=基准项标签在 sharedItems 首现序里的下标（找不到标签直接抛错——源数据变了就拒写，不静默错位）；其余档沿用 `baseField="0" baseItem="0"`（F5-showdataas 夹具同款缺省形状） |
+| `src/pivot/parse.ts` | ① `parseCacheDefinitionDetail` 抽 sharedItems 项值（`PivotCacheFieldDetail.sharedItemValues`，s/n/d/b 取 v 首现序）；`ParsedPivot.cacheFieldItems` 带出（差异档导入解析基准项用）；② **判定第 1 条放宽**（蓝本 §4 联动效应）：`showDataAs` 只对不支持档（percentDiff / runTotal / index / parent 系等）报 issue——常用五档不再判只读；difference 的基准可解性归 importedSpec 转换判定补查 |
+| `src/pivot/importedSpec.ts` | ① 支持档带进 spec：`percentOfTotal/Row/Col` 只带档位；`difference` 补基准解析——baseField 下标 → 缓存字段名（须是行/列字段）、baseItem 下标 → `cacheFieldItems` 项标签（越界/特殊值 1048832+ 的 previous/next 编码未对拍，一律判只读并给 rule-1 原因，终审 R11 ◐）；② 值区抽查比对（夹具实测）含档位 |
+| `src/pivot/pivotStore.ts` | `writePivotRenderToSheet` 一行：列数字格式回填让位于渲染自带 numFmt——纯刷新的格式保留（R18）不覆盖百分比列的 0.00%，否则刷新后显示裸小数（R11 同源问题） |
+| `src/features/pivotWizard.ts` | ① `PivotCfg.values` 条目增加 `showDataAs? / baseField?（字段下标）/ baseItem?（标签）`；② `buildPivotSpec` / `applyCfgToSpec` / `cfgFromSpec` 三条映射：cfg 下标 ↔ spec 字段名互转；cfg 条目没带档位时沿用 base 同字段同聚合条目的档位（面板没动它就不改）；创建弹窗与面板同支持 |
+| `src/modals/PivotZoneEditor.tsx` | 值芯片加「值显示方式」下拉（`.pivot-sda-select`，样式复用 `.pivot-agg-select` 零新增 CSS）：无计算 / 总计的百分比 / 行汇总的百分比 / 列汇总的百分比 / 差异…，外加一条**禁用项明示「差异百分比 / 父级汇总百分比等档暂不支持」**（不静默错算，蓝本 §10 边界）；选「差异」立即落默认基准（第一个行列字段的第一个项，预览即刻可算），芯片内展开基准字段（`.pivot-sda-basefield`，行/列字段）与基准项（`.pivot-sda-baseitem`，源列去重标签）两个下拉，换基准字段自动重置基准项；差异档配置不完整时警示条（`pivot.pv2.sdaNeedBase`）；**预览格按 numFmt 显示**（百分比格 `(v*100).toFixed(2)%`，与静态区一致——预览 cell.v 是裸小数，直接 String 会显示 0.2452…）；新 prop `grid`（基准项标签取源列），PivotModal / PivotFieldPanel 各传一行 |
+| `src/i18n/zh-CN.ts` / `en-US.ts` | `pivot.pv2` 块同增 10 键（`sda / sdaNormal / sdaTotal / sdaRow / sdaCol / sdaDiff / sdaUnsupported / sdaBaseField / sdaBaseItem / sdaNeedBase`）；`pivot.info.reason.showDataAs` 措辞改为「暂不支持应用内刷新」语义（放宽后它只对不支持档出现；i18n 不在 prompt-guard 覆盖面） |
+| `scripts/make-pivot-fixtures.ts` | F5-showdataas 翻正：dataField 加 `numFmtId="10"`（真实 Excel 对 % 档的写法）、生成 spec 带档位 → 静态区是占比小数（刷新对拍即同值重写）。夹具已重新生成 |
+| `scripts/test-pivot-create.ts` | ① PV2-6 前的 5 处断言按放宽语义翻正（parse：percentOfTotal 可刷新、percentDiff 报原因；组合限制用 percentDiff；转换器第 1 条放宽正/反例；F5-showdataas 判定=可转换+档位抽查+静态区对拍）；② 新增 `testShowDataAsModes` **59 条**（见下）；③ 夹具期望类型带 `showDataAs` 抽查 |
+| `scripts/test-chart-wizards.ts` | `testPivotApplyCfgToSpec` 追加 7 条：cfg 带档位 → spec（下标→字段名）→ cfg 往返不丢；cfg 无档位沿用 base 档位与基准；`buildPivotSpec` 映射一致 |
+| `scripts/e2e.py` | 新段 **15.7d45**（会话链 17 条）与 **15.7d45b**（导入链 5 条） |
+
+### 语义要点（与蓝本已裁决策对齐）
+
+- **常用五档圈定**（任务书：蓝本 §7.6 为准）：无计算 / 总计百分比 / 行百分比 / 列百分比 / 差异。`percentDiff`（差异百分比）与 parent/runTotal/index 系按「不支持档」处理——UI 下拉禁用项明示、导入判只读给原因，不静默错算。差异档基准**只支持指定项**：上一项/下一项的 `baseItem` 特殊值编码（1048832 系）蓝本标注「要先对拍」（终审 R11 ◐），三端探针留收口——此前写出/导入一律不给（导入判只读、UI 不提供），宁可少做不可错写。
+- **compute 后处理，聚合值保留**（§4）：`values/rowTotals` 始终是原始聚合，显示值进 `displayValues`；无任何档位时字段省略，渲染与既有路径零差异（既有套件不退步的关键）。
+- **XML 三属性 + numFmtId**（§12 R11）：`showDataAs / baseField / baseItem` + 百分比档 `numFmtId="10"`。**numFmtId 落点用 schema 钉死**：CT_DataField 自带 numFmtId（openpyxl `DataField.__attrs__` 实证，本机解包对照），按值字段各写各的；POI 真实样本里 `pivotField@numFmtId="16"` 是轴字段项格式（另一回事，不碰）。
+- **两条写回链路零新接线**（§7.6 蓝本设计兑现）：spec 带档位后，会话表保存走 `attachCreatedPivots`（写出器按 spec 写属性）、导入表改档走摘旧接新（同一写出器）、纯刷新走 `refreshPivot` 导入分支（渲染带显示值+数字格式，XML 原样）——PV2-4 预告的「PivotWriteOptions 三步透传」不需要：档位是 spec 数据不是写选项，`styleTag/dataCaption` 样板的透传通道用不上。
+- **判定表第 1 条放宽**（§4 联动效应）：parse 只对不支持档报 `showDataAs`；`pivot-list` 的 recalc 口径（R23）经 `judgeImportedRefreshable` 自动一致，AI 看到的「可重算」与界面刷新同口径，toolRunner/tasks 零改动（prompt-guard 基线未刷）。
+- **草稿/应用/撤销口径不变**：档位是值芯片草稿的一部分，应用仍是一个撤销批次；撤销回旧静态区后保存按指纹丢弃定义（既有三键文案复用）。
+- **静态区显示**：百分比格是「小数值 + 0.00% 数字格式」（Univer 显示 24.53%），与 Excel 刷新后的 `numFmtId=10` 显示一致；`writePivotRenderToSheet` 的列格式保留让位于渲染自带 numFmt。
+
+### 测试
+
+- **Node（test-pivot-create.ts，+59 条 = 1167/0，基线 1108/0）**，新组 `testShowDataAsModes`：
+  - compute 五档：单行字段矩阵手算对拍（东区 100/160/260、西区 220/230/450、总计 320/390/710）——总计百分比（100/710 等、总计行 320/710…与角格 1）、行百分比（/260、/450）、列百分比（/320、/390）、差异行轴基准（−120/−70/−190、基准行 0、总计行空白）、差异列轴基准（Q2−Q1、总计−Q1、总计行也可算）；聚合原始值保留、无档位不给 displayValues；
+  - 二级行+小计：小计行按档算（东区小计 ÷780）、差异档跨基准字段替换到兄弟子树（东区小计−西区小计 −140/−20/−160）、叶行基准格空白（西区甲 Q2 空 → 显示空白）、缺失组合 sum=0 → 显示 0、avg 无数据 null → 显示空白；
+  - 边界：全零源 #DIV/0!（不静默算 0%）、空矩阵计数 0/0 → #DIV/0!、无行字段行百分比=100%、多值字段只对带档条目算（计数百分比按计数总计 8）；
+  - validate：差异档缺基准字段/缺基准项/不在五档的档位全被拦；
+  - render：百分比格 numFmt=0.00% + 显示值、表头/差异格/无档位不带 numFmt；
+  - XML：五档 dataField 属性逐档断言（percentOfCol token、numFmtId 只落百分比档、difference baseField=0/baseItem=1 按 sharedItems 首现序、无档位形状与既有一致）、双值字段 numFmtId 只落占比那条（R11 落点）、写出→解析往返一致（含 percentOfTotal 可刷新闭环）、导入 difference 基准下标→标签、特殊值 1048832 判只读、attachPivotPackage 整包自检 + 输出部件属性在位。
+- **Node 旁证**：`test-chart-wizards` **189/0**（基线 182+7）；`test-pivot` 61/0、`test-pivot-package` 57/0、`test-pivot-getpivotdata` 49/0、`test-convert` 退出 0、`test-regress-assistant` 269/0、`test-i18n` 22/0、`test-ai-prompt-guard` 8/0（基线未刷）、`test-confirm-undo` 61/0、`test-feature-toggles` 38/0、`test-regressions` 121/0、`test-batch-ops` 182/0；`tsc --noEmit` 0 错。
+- **e2e（15.7d45 共 17 条 / 15.7d45b 共 5 条，全绿）**：会话链=建表 → 面板值芯片选「总计的百分比」（预览出百分比、画布不动、下拉含不支持档禁用项）→ 应用 → 静态区 24.53%/33.02%/57.55%/20.75%/42.45%/45.28%/100.00% → 撤销回 260 / 重做回 24.53% → 另存解包 `showDataAs="percentOfTotal" + numFmtId="10"` + 整包自检 → 差异档（默认基准=区域·东区，改基准项=西区）→ 应用 → 静态区 40/120/160、基准行 0、总计行空白 → 解包 `showDataAs="difference" baseField="0" baseItem="1"`、无 numFmtId + 整包自检；导入链=F5-showdataas 加载（刷新前裸小数、pivot-list 判可刷新）→ 提示条刷新 → 静态区 36.52%/100.00%、列格式 0.00%。**全量 e2e：555 ok / 11 FAIL**（PV2-4 基线 533 + 本包 22 条全绿；11 条 FAIL 与既有尾段抖动清单**逐条一致**：底部求和 pill/万元/亿元、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格；连续两跑核对，run2 的 1 条 toast 竞态见下方注意点 0）。
+- 夹具先行：`make-pivot-fixtures.ts` + `make-pivot-a-check.ts`（+ `make-test-xlsx.ts` / `make-big-xlsx.ts`）；e2e 独立端口 5198 + 首跑预热（/usr/bin/python3 跑 CDP）。
+
+### 蓝本裁剪与偏差（实施 vs §7.6 / R11 详设）
+
+1. **e2e 段位用 15.7d45/45b，不是任务书的「15.7d3 起编」**：15.7d3 已是既有段落（AI 侧栏），15.7d2-d44 全被占；按 PV2-4 报告的接手点（「后续包从 15.7d45 起编」）落位，段插在 15.7d1b 之后、15.7d（大文件提示）之前，透视段保持聚在一起。
+2. **开工探针（WPS/Excel 真做五档存盘解包）未做**：任务边界「本机可行范围做解包对照，三端留收口」。本机做的对照=仓内 POI 真实样本解包（`pivotField@numFmtId` 属轴字段项格式，佐证落点辨析）+ openpyxl schema 模型钉 CT_DataField 属性集与 ST_ShowDataAs 枚举 + F5-showdataas 夹具（真实形状）对拍写出器。`baseItem` 特殊值（上一项/下一项）、Excel 刷新后空白格/#DIV/0! 的显示细节留三端收口；在此之前差异档只支持指定项、特殊值导入判只读。
+3. **`percentDiff`（差异百分比）不进常用档**：蓝本 §4 表把五档（含 percentDifference）都标了「v2.0 应用内可算」，任务书圈定常用档为「% 总计、% 行、% 列、差异、无计算」五档——以任务书为准，percentDiff 按「不支持档」明示。compute 侧它与差异档共享基准格机制，收口对拍后要开放是增量小改。
+4. **值芯片入口是芯片内下拉，不是「值字段芯片展开的子菜单」字样**：蓝本 §7.6 写「面板值芯片加『值显示方式』子菜单」；落成与聚合下拉同款的原生 `<select>`（`.pivot-sda-select`），差异档选中后芯片内再展开基准字段/基准项两个下拉——交互一致性与 e2e 可驱动性（原生 setter + change 事件，15.8a2 同款）都更好，DOM 无新增浮层。
+5. **`getPivotData`（GETPIVOTDATA）不感知档位**：它按聚合值/静态格返回（未动）。静态区已写显示值，经静态格查询返回占比小数；语义与 Excel 对 % 档返回显示值一致，收口若有出入再补。
+
+### 给 PV2-5 / PV2-7 / PV2-8 / 收口的注意点
+
+0. **e2e 用例注意点（给后来者）**：加载带导入透视表的文档后，App 有一枚**固定延迟 1100ms** 才弹的「检测到 N 个数据透视表」toast（App.tsx `setTimeout(…, 1100)`）——在它之前点「刷新」，刷新 toast 会在轮询采样前被它顶掉（15.7d45b 首跑即踩：静态区已按百分比重写、toast 抓到的是检测文案）。点刷新前等到 >1100ms（段内 900+700ms）即可；要抓 toast 的段落都留意这枚延迟弹。
+1. **冲突面**（与 PV2-5 并行）：本包碰了 `importedSpec.ts` 的判定第 1 条（PV2-5 是第 11 条，不同代码块）、`PivotZoneEditor`（值芯片）与 i18n `pivot.pv2` 块（本包键名全带 `sda` 前缀，后合者 rebase 即可）；`compute.ts` 的行树改动（visit 记录路径键）与 PV2-5 的过滤改动可能同函数冲突——合并时以「过滤在聚合前、显示值在聚合后」为序。
+2. **PV2-7（计算字段）**：计算字段与值显示方式都落在 `spec.values` 条目上（PV2-7 是派生字段、PV2-6 是显示口径），`applyCfgToSpec` 的值条目映射两包都要动，后合者 rebase。
+3. **收口要做的三端对拍**（本包留）：① WPS/Excel 真做五档存盘解包，钉 `baseItem` 特殊值编码（1048832=previous 的推断）与空白格显示；② Excel 打开本包产物刷新后与 app 静态区逐格对拍（Node/e2e 层已对账「静态区=XML 同一 spec 的渲染」）；③ percentDiff 等档若要开放，compute 侧机制已备。
+4. **e2e 编号**：15.7d45/45b 已用；下一段从 **15.7d46** 起编（或 15.8b）。
+5. **`pivot.pv2.sda*` 十键**是新增文案（zh/en 对称，test-i18n 过）；`pivot.info.reason.showDataAs` 语义已改为「暂不支持」措辞，若 PV2-5 也改它请以后合者为准。
+
+
+---
+
 ## PV2-7 实施记录（P4b：计算字段受限求值器）
 
 - **分支 / commit**：`hz915/pv2-7`，基于 `hz915/pv2-4`（`280d497`；不基于 pv2-6，冲突面按协调者安排合并）；代码提交一个、本报告提交紧随其后（同包 1-2 个提交口径）。

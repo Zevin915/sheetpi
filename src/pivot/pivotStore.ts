@@ -511,8 +511,10 @@ export function writePivotRenderToSheet(
   const matrix: any[][] = Array.from({ length: render.rows }, () => Array<any>(render.cols).fill(null));
   for (const cell of render.cells) {
     let s = pivotStyleToUniver(cell.style);
-    // 数据区按列回填数字格式（渲染本身不继承源列格式；只回填有值的格，空白格保持空白）
-    const colFmt = cell.v !== null && cell.r >= render.headerRows ? options.colNumFmts?.[cell.c] : undefined;
+    // 数据区按列回填数字格式（渲染本身不继承源列格式；只回填有值的格，空白格保持空白）。
+    // PV2-6：渲染自带 numFmt 的格（值显示方式百分比档 0.00%）优先——百分比列不能被旧的
+    // 源列格式（如 #,##0）盖掉，否则刷新后显示 0.1234 而不是 12.34%（蓝本 R11 同源问题）
+    const colFmt = cell.v !== null && cell.r >= render.headerRows && !cell.style?.numFmt ? options.colNumFmts?.[cell.c] : undefined;
     if (colFmt) s = pivotStyleToUniver({ ...(cell.style ?? {}), numFmt: colFmt });
     if (cell.v === null && !s) {
       matrix[cell.r][cell.c] = null;

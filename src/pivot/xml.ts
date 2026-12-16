@@ -555,7 +555,32 @@ function pivotTableDefinitionXml(
   const dataFieldsXml = `<dataFields count="${spec.values.length}">${spec.values
     .map((v) => {
       const subtotal = AGG_SUBTOTAL[v.agg];
-      return `<dataField name="${escAttr(v.caption)}" fld="${idx(v.field)}" subtotal="${subtotal}" baseField="0" baseItem="0"/>`;
+      // 值显示方式（PV2-6，终审 R11）：showDataAs + 百分比档 numFmtId=10（内置 0.00%）——
+      // 不写 numFmtId 的话 Excel 刷新后显示 0.1234 而不是 12.34%。落点在 dataField 上
+      // （CT_DataField@numFmtId，openpyxl 模型同序），同一源字段挂多个值字段各写各的、互不冲突。
+      // difference 档写基准字段/基准项的真实下标（baseItem 按 sharedItems 首现序解析）；
+      // 其余档沿用 Excel 缺省形状 baseField="0" baseItem="0"（F5-showdataas 夹具同款）。
+      const mode = v.showDataAs && v.showDataAs !== "normal" ? v.showDataAs : null;
+      const pct = mode === "percentOfTotal" || mode === "percentOfRow" || mode === "percentOfCol";
+      const sdaAttr = mode ? ` showDataAs="${mode}"` : "";
+      const numFmtAttr = pct ? ` numFmtId="10"` : "";
+      let baseFieldAttr = "0";
+      let baseItemAttr = "0";
+      if (mode === "difference") {
+        const bf = v.baseField ?? "";
+        const bfIdx = idx(bf);
+        baseFieldAttr = String(bfIdx);
+        const items = sharedItems[bfIdx]?.items ?? [];
+        const at = items.findIndex((it) => it.value === v.baseItem);
+        if (at < 0) {
+          throw new Error(`值字段「${v.caption}」差异档的基准项「${v.baseItem ?? ""}」在字段「${bf}」的共享项里找不到`);
+        }
+        baseItemAttr = String(at);
+      }
+      return (
+        `<dataField name="${escAttr(v.caption)}" fld="${idx(v.field)}" subtotal="${subtotal}"${sdaAttr} ` +
+        `baseField="${baseFieldAttr}" baseItem="${baseItemAttr}"${numFmtAttr}/>`
+      );
     })
     .join("")}</dataFields>`;
 

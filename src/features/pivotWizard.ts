@@ -12,6 +12,7 @@ import {
   rangeRefFromSize,
   type PivotAgg,
   type PivotGrid,
+  type PivotShowDataAs,
   type PivotSpec,
 } from "../pivot/model";
 import { pivotValueFieldCapabilities } from "../pivot/compute";
@@ -25,8 +26,10 @@ export interface PivotCfg {
   /**
    * 值字段以「条目」为单位（透视 v2 PV2-3，蓝本 §5.2 R6）：id 是条目唯一键，
    * 同一字段可以出现多条（不同聚合），不再按 field 去重。
+   * PV2-6：showDataAs 值显示方式（常用五档，缺省 normal）；difference 档带
+   * baseField（行/列字段的下标）与 baseItem（基准项标签）。
    */
-  values: { id: string; field: number; agg: PivotAgg }[];
+  values: { id: string; field: number; agg: PivotAgg; showDataAs?: PivotShowDataAs; baseField?: number; baseItem?: string }[];
   /**
    * 页字段选中项（透视 v2 PV2-5）：键 = 字段下标的字符串（JSON 键只能字符串），
    * 值与 PivotSpec.filterSelections 同语义（标签 / 标签数组 / null=全部）。
@@ -152,7 +155,14 @@ export function buildPivotSpec(
     filters: cfg.filters.map(at),
     rows: cfg.rows.map(at),
     cols: cfg.cols.map(at),
-    values: cfg.values.map((v) => ({ field: at(v.field), agg: v.agg, caption: defaultValueCaption(at(v.field), v.agg, lang) })),
+    values: cfg.values.map((v) => ({
+      field: at(v.field),
+      agg: v.agg,
+      caption: defaultValueCaption(at(v.field), v.agg, lang),
+      ...(v.showDataAs && v.showDataAs !== "normal" ? { showDataAs: v.showDataAs } : {}),
+      ...(v.showDataAs === "difference" && v.baseField !== undefined ? { baseField: at(v.baseField) } : {}),
+      ...(v.showDataAs === "difference" && v.baseItem ? { baseItem: v.baseItem } : {}),
+    })),
     ...(filterSelections ? { filterSelections } : {}),
     ...(calc.length ? { calcFields: calc.map((c) => ({ ...c })) } : {}),
     layout: "compact",
@@ -193,7 +203,27 @@ export function applyCfgToSpec(
   const values = cfg.values.map((v) => {
     const name = at(v.field);
     const kept = baseValues.find((b) => b.field === name && b.agg === v.agg);
-    return { field: name, agg: v.agg, caption: kept?.caption ?? defaultValueCaption(name, v.agg, lang) };
+    return {
+      field: name,
+      agg: v.agg,
+      caption: kept?.caption ?? defaultValueCaption(name, v.agg, lang),
+      // 值显示方式（PV2-6）：草稿条目带了档位就换上（含差异档的基准字段/项），
+      // 没带的沿用 base 同字段同聚合条目的档位（面板没动它就不改）
+      ...(v.showDataAs !== undefined
+        ? {
+            showDataAs: v.showDataAs,
+            ...(v.showDataAs === "difference" && v.baseField !== undefined
+              ? { baseField: at(v.baseField), ...(v.baseItem ? { baseItem: v.baseItem } : {}) }
+              : {}),
+          }
+        : kept?.showDataAs !== undefined
+          ? {
+              showDataAs: kept.showDataAs,
+              ...(kept.baseField !== undefined ? { baseField: kept.baseField } : {}),
+              ...(kept.baseItem !== undefined ? { baseItem: kept.baseItem } : {}),
+            }
+          : {}),
+    };
   });
   // PV2-5：页字段选中项只保留仍在 filters 区的字段（字段换区后旧选中作废，与四区一致）；
   // 显式覆盖（含 undefined）——避免 base 里遗留的选中项透过 ...base 漏进新 spec
@@ -245,7 +275,14 @@ export function cfgFromSpec(
     filters,
     rows: (Array.isArray(spec.rows) ? spec.rows : []).map(at),
     cols: (Array.isArray(spec.cols) ? spec.cols : []).map(at),
-    values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({ id: nextPivotValueId(), field: at(v.field), agg: v.agg })),
+    values: (Array.isArray(spec.values) ? spec.values : []).map((v) => ({
+      id: nextPivotValueId(),
+      field: at(v.field),
+      agg: v.agg,
+      ...(v.showDataAs !== undefined ? { showDataAs: v.showDataAs } : {}),
+      ...(v.showDataAs === "difference" && v.baseField !== undefined ? { baseField: at(v.baseField) } : {}),
+      ...(v.showDataAs === "difference" && v.baseItem !== undefined ? { baseItem: v.baseItem } : {}),
+    })),
     ...(Object.keys(filterSelections).length ? { filterSelections } : {}),
     calcFields: calcFields.map((c) => ({ ...c })),
   };
