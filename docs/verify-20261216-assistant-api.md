@@ -19,6 +19,8 @@
 
 最该先看的三条：**B1、Y1、Y2**。
 
+> **2026-12-16 晚更新**：B1 与 Y1–Y7 已补修（`hz915/assistant-api` @ `aa17959`）并复验通过，门禁 61/94/269/64 全绿，结论改为「**可并 main**」——见 §9。
+
 ## 1 环境与方法
 
 - worktree `/Users/hz/orca/workspaces/sheetpi/assistant-api-verify`。原分支头在 `066bd6a`，用 `git merge --ff-only hz915/assistant-api` 快进到 `1b11f1c`（纯快进，0 个本地提交）。
@@ -276,3 +278,64 @@ rustc -O -C panic=abort audit-tools/probes/assistant_api_token_fallback.rs -o /t
 - Windows、打包版（release）：只跑了 macOS 上 `tauri dev` 的 debug 包。B1 的自然命中率跟 IndexedDB 和引擎就绪的速度有关，慢机器上只会更高。
 - 「连临时端口都绑不上」：只读了代码——写 `{ok:false, error}` 后直接返回，不再碰 app；设置页靠 `port` 为 0 显示「不可用」。
 - 语音面板、伴随浮条与 API 同时工作的组合。
+
+## 9 复验（2026-12-16 晚，补修 aa17959 后）
+
+> 基线：`hz915/assistant-api` 补修 10 个提交（`05684a4..aa17959`），本分支以合并提交 `94c5df3` 并入。只验证不修复；本节结论取代 §0。
+
+**结论：可并 main。** B1 与 Y1–Y7 逐项复验通过（证据见下）；门禁达到实施报告口径；新发现 1 条建议级文档口径问题（R-1），不阻断。
+
+### 9.1 门禁复跑
+
+| 门禁 | 上轮（1b11f1c） | 本次（aa17959） | 判定 |
+|---|---|---|---|
+| `cargo test` | 60 / 0 | **61 passed / 0 failed / 2 ignored**（含新增 `token_fallback_never_panics_and_stays_hex`） | ✅ |
+| `scripts/test-assistant-api.ts` | 68 / 0 | **94 ok / 0 fail** | ✅ |
+| `scripts/test-regress-assistant.ts` | 266 / 0 | **269 ok / 0 FAIL** | ✅ |
+| `scripts/e2e_assistant_api.py` | 36 ok / 0 FAIL | **64 ok / 0 FAIL** | ✅ |
+
+### 9.2 B1 —— 面板恢复竞态（c193e17：settled + 排队）
+
+- probe `race` 组 9 个场景 **38 轮 0 异常**：上轮 3/3 复现的「idb getAll +150ms」「+600 ms mock」「+tool」「engine not ready 600 ms」「+tool」全部转绿（各 3→0）；自然条件瞬时 8、慢 600 ms 6、慢 600 ms+写 5、大历史（40 轮×800 字）4 也全 0；对照面板开着 4/4。
+- e2e 关面板重开轮通过：「关面板后的第一条消息完整落账：旧消息未丢、新消息带 messageId、回复到位」。
+- 机制核对：快照带 `settled: historyReady && !convSwitching`（AgentSidebar.tsx:1035），桥发消息前 `waitForSettled`（assistantApi.ts，12 s 上限，恢复卡死按旧路径放行不挂死 API）。
+
+### 9.3 Y1 —— 免选项澄清卡（3d3cb5e：文本即回答，answerAsk 路）
+
+- probe C7（`options: []`）：`/tmp/out.xlsx`、`跳过`、`确认`、`取消`、`1`、`不用了` 全部 **200**（上轮全是 `409 ask_pending`），卡片被回答、轮次正常收尾，外部代理不再死锁；带选项卡挂着时自由文本同样按回答收（新契约，`askAnswered:true`）。
+- e2e：免选项卡可见（`options==[]`）→ `askAnswered:true` → 「回执 chosen=回答原文 + 澄清卡消失」。
+
+### 9.4 Y2 —— 会话真实按 docId 归位（8ec2ee5：convDocRef）
+
+- probe session 组：
+  - D2 切到乙**不再续写**甲的会话（`same_conversation:false`，乙有自己的会话、盖乙的章）；乙活动期间按 `docId=甲` 读持久层，甲那本原样都在（`known:true, n:2`，上轮 `known:false`）。
+  - D4c 盖章不再跟「存盘那一刻的活动文档」走：`stamped_on_new_doc:[false,false,false]`、会话保持在甲（`stamped_on_X` 为真）。
+  - D5 全新文档 0 继承：`known:false, n:0`，重开面板也是空会话（上轮照样恢复旧会话）。
+  - D4 面板关着也能读活动文档自己的会话（上轮 `known:false, messages:[]`）。
+  - D7 三个文档各读各的；甲重开面板恢复的是甲那本，`reset:true`。
+- e2e 文档切换轮：切到 doc2 → 新会话 + `reset:true`；doc2 的写确认落在 doc2 自己的 A1；按 `docId` 读 doc1 原样都在（`live:false, known:true`，messageId 在）；对非活动的 doc1 发 POST → `409 doc_not_active`。
+- 面板用户切工作簿标签与探针 `switchDoc` 走同一条活动文档变化路径（AgentSidebar 的 convDoc effect，:1083 起），会话跟随切换（D2/D3 即此路径的证据）。
+
+### 9.5 Y3–Y7
+
+| 项 | 修复 | 复验证据 | 判定 |
+|---|---|---|---|
+| Y3 游标/reset 口径 | 5f3d451 `pathResetMark` | D3/D7 换会话 `reset:true`；D8 live→持久层切换 `reset:true`（store `seqs [1..9]` vs live `[1..7,9,10]`，口径差异不再静默）；e2e 切 doc2 断言 `reset:true`。重启场景见 R-1 | ✅（附 R-1） |
+| Y4 token 退路 panic | 05684a4 `fallback_token` 纯函数 | `cargo test` 61 项含 `token_fallback_never_panics_and_stays_hex`（极端输入不炸、输出恒 48 位十六进制）；16B/4B 塞 8B 槽的越界写已消除 | ✅ |
+| Y5 英文确认词 | fa47396 | probe C6 卡挂着时首个英文词 `ok` 即确认卡（A1=123、`still_pending:false`）；e2e 专轮「英文 OK 确认后：C4 回执完成 + 卡片消失」；test-voice 断言 OK/okay!/yes/Yes, please/approve→confirm、no/nope/cancel it→cancel | ✅ |
+| Y6 messageId 挂账 | 81045d9 + aa17959（apiId 随消息持久化） | probe C8 **12/12** 条全挂 messageId（上轮 11/12，前后空白那条也不再丢）；D4b 关面板轮 `has_messageId:true`；e2e 关面板轮按持久层断言 messageId 到位 | ✅ |
+| Y7 模型失败不可见 | 8cb49f9 | probe C9 失败轮流水 `new_entries:2`（用户消息 + status 错误条目）、面板红条在；e2e「模型抛错：lastError 可见 + 流水有 status 条目 + busy 回落」「下一轮成功后 lastError 清空（恢复可判读）」 | ✅ |
+
+### 9.6 复验新发现
+
+| 编号 | 级 | 问题 | 证据 |
+|---|---|---|---|
+| R-1 | 建议 | **「app 重启触发 `reset:true`」与实测不符**：桥内存（`lastServed`/账本）随进程消失，重启后首读不带 reset——面板关着回 `n:0, cursor:0, reset:null`，发第一条后 `reset` 仍是 `null`。缓解因素：恢复出的会话按位置重编号是确定的；会话 id 变化、messageId(apiId) 稳定，外部代理可自行判读。建议把 `docs/assistant-api.md` 两处「app 重启」从 reset 触发条件里拿掉（改为「重启后以 conversationId 变化 + 首次全量拉取为准」），或在恢复路径补发一次性 reset。 | degrade G2 restart |
+
+上轮 §5 的 J1–J12 为建议级、不在本次补修范围，未逐条重验；degrade 复跑顺带确认其中 J2（配置文件 0644）现状未变，G1/G3/G4 行为与上轮一致（无回归）。
+
+### 9.7 复验方法与耗时说明
+
+- 基线并入：`git merge --no-ff hz915/assistant-api`（合并提交 `94c5df3`，工作区即 aa17959 代码）；未改产品代码。
+- 门禁命令同 §7。探针：`flow session` 一次启动连跑，`race`、`degrade` 各一次启动；e2e 一次通过。
+- 本次冷启动特别慢（约 50 分钟）与验证无关：`cargo test`（默认 features）与 `tauri dev --features test-hooks` 是两套 feature 解析，切换触发 bundled DuckDB（libduckdb-sys，C++）全量重编；缓存热后 app 秒级起。后续跑门禁建议注意这个顺序成本。
