@@ -55,7 +55,7 @@
 | PV2-8 | P4c | 数值分组 + 日期分组（fieldGroup 写回，可裁剪） | 3-5 天级 | PV2-4 + 三端对拍通道 |
 | PV2-9 | 收口 | 文档 / 帮助 / 不支持清单 / 全量回归 / 目验包 | 4-6 小时 | 全部 |
 
-P1+P2 合计 31-44 小时（3-5 天级），P3-P7 合计 40-59 小时，P4c 30-50 小时；全量 101-153 小时（10-15 天级）。
+P1+P2（PV2-1~4）合计 31-44 小时（3-5 天级）；P3+P4a/b（PV2-5~7）合计 22-33 小时；P4c 30-50 小时；收口 4-6 小时。全量 87-133 小时（9-13 天级）；不含 P4c 为 57-83 小时（6-8 天级）。
 
 **版本策略建议**（§9 细说）：P1+P2 赶 0.1.12；P3 与 P4a（值显示方式）候选 0.1.13；P4b/P4c 按分包节奏。仅建议，主人拍板。
 
@@ -208,28 +208,188 @@ PB-2 报告 §7 已经给了「PB-3 消费 `ParsedPivot`」的约定；v2 把它
 
 ## 5. 硬问题四：UI 方案
 
-（本节为第二批交付内容：入口 / 复用 / sparse 行为，见下方占位——随 §6-§11 一并补齐。）
+### 5.1 入口（三层，按包落地）
+
+| 入口 | 形态 | 落点 |
+|---|---|---|
+| A：提示条「刷新」 | 现有 `.pivot-notice`（`App.tsx:4206-4214`）在「查看」旁加「刷新」按钮；**关闭按钮保持 DOM 第一位**（e2e 15.7c 依赖） | PV2-1 |
+| B：选中浮现工具条 | 选区/活动格落在某张透视表的 `location` 跨度内（host 表匹配 + A1 跨度判定）→ 画布上方浮现「透视表分析」条：`刷新｜字段面板｜信息`。数据源是「透视注册表」= 会话 defs（`getPivotDefs`）+ 导入表（`parsePivotsFromSnapshot`），选区变化时匹配（`sheetSel` / `activeRange` 已在 App 状态里） | PV2-3 |
+| C：InfoModal 卡片按钮 | `PivotInfoModal` 每张卡片按该表能力显示「刷新」（可转换时）/「编辑字段」（可改档时），点开复用面板 | PV2-3（面板接上后） |
+
+工具条只在「该表可转换」时给编辑入口；不可转换的表给「信息」（只读视图）+ 原因。选中判定纯前端内存操作，无性能问题。
+
+### 5.2 与 PivotModal 的复用程度
+
+- **抽共享组件 `PivotZoneEditor`**（PV2-3）：把 `PivotModal.tsx` 的四区投放、字段云、私有 FieldMenu（角色/聚合/清除）、聚合下拉、能力警示条、（可选）实时预览抽成受控组件，props：`fields[]`、`fieldTypes[]`、`grid`、`cfg`、`onChange(cfg)`、`showPreview`。创建弹窗（`PivotModal`）与字段面板都渲染它——四区交互 ~90% 复用，创建弹窗保留「源选区读取 + 新表命名 + 确认创建」，字段面板新增「初始 spec → cfg 反解 + 确认改档」。
+- **cfg ↔ spec 映射**：创建向导用字段下标（`PivotCfg`），面板以「源表头字段名」为准——反解时用源网格首行建 `字段名 → 下标` 表；找不到的字段（源表头变了）直接判不可改档并给原因（与 §2.1 第 6 条一致）。
+- **预览**：字段面板默认关预览（改档马上落画布，预览冗余）；`showPreview` 打开时走 `renderPivotFromGrid`（与创建同源）。
+- 已知坑沿用 PB-4 报告 §5：菜单是 modal-mask 兄弟节点；`buildPivotSpec` 的 host 占位必须非空。
+
+### 5.3 大文件模式（sparse）下的行为
+
+沿用「转汇总表」口径，**v2 全程不参与 sparse**：无 `cellData`（没有可重算的源）、无 `__pivotRaw`（没有可改的定义）。具体表现：提示条仍是数量 + 「查看」空态（PB-2 §8 既有）；选中工具条不出现（注册表为空）；若未来在 sparse 里触发面板/刷新入口（如 API），返回 `sparseFallback` 同款提示。不在 sparse 里补解析（大文件模式的透视数据源在盘上，按 v1 规划 §4.2.4 的边界）。
+
+### 5.4 页字段的选择交互（P3）
+
+- **面板内选择（必做）**：筛选区页字段芯片带下拉——`(全部)` + `sharedItems` 标签列表（来自缓存 `sharedItems`，parse 已能给）。
+- **画布页字段行（可选增强）**：P3 把页字段行画进静态区后（`字段名 | 当前值` 两格），点击值格出 Popover 选择列表（与字段菜单同款浮层）。画布交互成本高、收益是「像 Excel」；建议列为 P3 的可裁剪尾项，主人拍板（§11）。
+
+---
 
 ## 6. 分包总表与依赖
 
-（待补。）
+### 6.1 包定义（每包独立可验收、独立提交；「透视 V2：包号」提交标题）
 
-## 7. 各包详设
+| 包 | 属性 | 一句话范围 | 改动面 | 估时 | 依赖 |
+|---|---|---|---|---|---|
+| PV2-1 | P1a | 提示条「刷新」按钮 + 会话表刷新接 UI | `App.tsx`（提示条 + handler）、i18n、`scripts/e2e.py` 新段 | 3-4 小时 | — |
+| PV2-2 | P1b | 导入表应用内刷新 | 新增 `src/pivot/importedSpec.ts`（转换器）；`src/pivot/parse.ts` 补 `pageField@item` + `locationOffsets` 既有字段的消费；`src/pivot/pivotStore.ts`（`refreshPivot` 导入分支）；`App.tsx`（刷新入口接导入表）；i18n（原因文案改写）；`scripts/make-pivot-fixtures.ts`（F7/F8）+ `scripts/test-pivot-create.ts` 新用例；12 万格性能探针 | 8-12 小时 | PV2-1 |
+| PV2-3 | P2a | 字段面板 UI + 会话表字段改档 | 新增 `src/modals/PivotFieldPanel.tsx`（或并入 PivotModal 文件）；`PivotModal.tsx` 抽 `PivotZoneEditor`；`App.tsx`（选中工具条 + 注册表匹配 + 面板状态）；`App.css`（只追加）；i18n；e2e 新段 | 10-14 小时 | PV2-1；与 PV2-2 并行（不同函数，`App.tsx`/i18n 合并时注意 hunk） |
+| PV2-4 | P2b | 导入表字段改档写回 | `src/pivot/xml.ts` 导出参数化组装函数 + 新增 `rewriteImportedPivotTable`；`src/pivot/parse.ts` 补 `pivotTableStyleInfo` 解析；`src/pivot/pivotStore.ts`（改档记录模型 + `rewriteImportedPivotParts` + 指纹校验）；`src/convert.ts`（`snapshotToXlsx` 在 reattach 前调用重写）；保存报告透出；`scripts/test-pivot-create.ts` / `test-pivot.ts` 新用例；e2e 新段（改档 → 另存 → 回读部件） | 10-14 小时 | PV2-2、PV2-3 |
+| PV2-5 | P3 | 页字段筛选生效 | `src/pivot/model.ts`（`filterSelections?`）；`compute.ts`（过滤）；`render.ts`（页字段行）；`xml.ts`（`@item` 写回、`estimatePivotLayout`/`pivotLocationOffsets` 几何）；`pivotStore.ts`（重绘尺寸联动）；`parse.ts`（`@item` → 标签）；面板筛选区下拉；F6 夹具；`@item` 语义探针（真实文件对拍）；i18n；e2e 新段 | 8-12 小时 | PV2-3（UI）、PV2-4（写回通道）；`@item` 语义探针可提前单独跑 |
+| PV2-6 | P4a | 值显示方式常用档 | `compute.ts`（后处理）、`render.ts`（显示值）、`xml.ts`（`@showDataAs` 取值）、面板值芯片「值显示方式」菜单、i18n；`importedSpec.ts` 放宽判定 | 6-9 小时 | 建议 PV2-4 后（导入表口径一起放开）；核心可提前 |
+| PV2-7 | P4b | 计算字段（受限求值器） | 新增 `src/pivot/calcField.ts`（求值器，纯函数 + fuzz）；`compute.ts`（虚拟列）；`xml.ts`（`cacheField@formula` 写出）；`importedSpec.ts` 放宽判定；面板「计算字段」入口（公式输入 + 校验） | 8-12 小时 | 同 PV2-6 |
+| PV2-8 | P4c | 数值分组 + 日期分组（可裁剪） | `src/pivot/grouping.ts`（分箱/日期解析，纯函数）；`xml.ts`（`fieldGroup/rangePr/groupItems` 写出器——v2 唯一新机制）；`model.ts`（分组字段进 spec 的表示）；`parse.ts`（分组结构解析对账）；F9 夹具 + Excel 产物对拍；i18n | 30-50 小时（3-5 天级） | PV2-4 + 三端对拍通道（主人目验） |
+| PV2-9 | 收口 | 文档/帮助/清单/回归/目验包 | `src/help.ts`、i18n、README ×2、`docs/DEVELOPMENT.md`、目验包目录、守卫基线刷新（独立提交） | 4-6 小时 | 全部 |
 
-（待补。）
+合计：P1+P2（PV2-1~4）31-44 小时；P3+P4a/b（PV2-5~7）22-33 小时；P4c（PV2-8）30-50 小时；收口 4-6 小时。全量 87-133 小时（9-13 天级）；不含 P4c 为 57-83 小时（6-8 天级）。
+
+### 6.2 依赖与并行
+
+```
+PV2-1 ──┬─► PV2-2 ──┬─► PV2-4 ──┬─► PV2-5 ──► PV2-9
+        │           │           ├─► PV2-6 ──┤
+        └─► PV2-3 ──┘           ├─► PV2-7 ──┤
+                                └─► PV2-8（对拍门禁；不过则摘除降级）─► PV2-9
+```
+
+- **并行点 1**：PV2-2 与 PV2-3 可并行（PV2-1 后）。两者都碰 `App.tsx` 与 i18n——PV2-2 动提示条 handler 段，PV2-3 动工具条/面板状态段，不同 hunk；i18n 都在 `pivot` 块内追加，先合者后 rebase。
+- **并行点 2**：PV2-6 / PV2-7 在 PV2-4 之后可并行（compute/xml 不同函数；面板菜单各自追加）。
+- **串行硬依赖**：PV2-5 的几何改动必须独占（`estimatePivotLayout`/`pivotHeaderRowCount` 是共享面）；PV2-8 独占（新 XML 机制）。
+- 每包 1-2 个提交、不跨包；不 push、不 bump 版本、不碰「进度记录」（沿用 v1 规划 §8.1 约定）。
+
+---
+
+## 7. 各包详设（方案要点 + 文件锚点 + 测试 + 门禁）
+
+### 7.1 PV2-1（P1a）：提示条「刷新」按钮 + 会话表刷新接 UI
+
+- 方案：提示条加「刷新」（`.pivot-notice` 内、「查看」之后）；点击调 `refreshPivot({ unitId, importedNames/importedTables })`（PB-5 的 AI 执行器同款参数），`refreshed` 给 toast、`unsupported` 给原因 toast；**关闭按钮保持 DOM 第一位**。
+- 文件锚点：`App.tsx:4206-4214`（提示条）、`pivotStore.ts:625-723`（现有 API 原样用）。
+- 测试：e2e 新段 15.7c6——F1 加载 → `runTask("pivot-create")` 建会话表 → 改源数据两格 → 点提示条「刷新」→ 静态区值变 → 撤销一步回到旧值 → 重做恢复。
+- 门禁：e2e 新段绿；`test-regress-assistant.ts` 264 不退步；tsc 干净。
+- 估时 3-4 小时。
+
+### 7.2 PV2-2（P1b）：导入表应用内刷新
+
+- 方案：`importedSpec.ts` 导出 `parsedPivotToSpec(p: ParsedPivot, snapshot): { spec } | { unsupported: string[] }`（§2.1 判定表）；`refreshPivot` 的导入分支改为：转换成功 → `pivotGridFromSnapshot` 抽源网格 → `renderPivotFromGrid` → `writePivotRenderToSheet`（锚点 = `host.cell`，清旧区 = `locationRef` 跨度）→ 结果进 `refreshed`；转换失败 → `unsupported` 带具体原因（改写过时的 `pivot.refresh.unsupportedImported` 文案）。`parse.ts` 补 `pageField@item` 解析（本包只用于判定第 5 条）。
+- 边界（写死在转换器里，配单测）：页字段带选中项或 `firstHeaderRow > 1` → 等 P3；非紧凑/小计在下/列字段 ≥2 → 只读；分组/计算字段/`showDataAs`/外部源 → 沿用五类原因。
+- 性能探针（开工即做）：`make-big-xlsx` 同款思路造 4 列 × 3 万行源（12 万格）→ `refreshPivot` 计时；预算 ≤ 2 秒；超预算先优化 compute 的键拼接（实现细节），仍超则回报协调者调预算。20 万格拦截沿用。
+- 测试：`test-pivot-create.ts` 新用例——F1/F3 转换对账（spec 四区/聚合/标题/总计开关逐字段）、F7 各类不可转换表的逐条原因、转换→刷新→静态值对拍（复用 PB-3 的对拍口径）；无头浏览器冒烟：F1 导入 → 改源 → 刷新 → 值变。
+- 门禁（验收标准）：**导入 F1 夹具 → 改源数据 → 点刷新 → 值变**（任务书 P1 门禁）；F3 同；F7 每张表给的原因与判定表一致；Node 门禁基线不退步；e2e 15.7c6 扩充导入表分支。
+- 估时 8-12 小时。
+
+### 7.3 PV2-3（P2a）：字段面板 UI + 会话表字段改档
+
+- 方案：`PivotModal.tsx` 抽 `PivotZoneEditor`（§5.2）；新增字段面板组件：打开时按目标表构造 cfg（会话表从 `def.spec`，导入表在 PV2-4 接），确认 → 走 §3.1 编辑通道（校验 → 重算 → 单撤销批次重绘 → 更新会话记录 → dirty）；「取消/Esc」不动文档。选中工具条按 §5.1-B 实现（注册表匹配 + location 跨度判定）。
+- 会话表改档的保存路径零改动：`attachCreatedPivots` 按新 spec 写出（locationRef 自动按新渲染尺寸，PB-3 §11.1 既有机制）。
+- 测试：`test-chart-wizards.ts` 补 `PivotZoneEditor` 的 cfg↔spec 纯函数用例；`test-pivot-create.ts` 补「改档 → 保存 → 输出部件字段序与静态区一致」用例；无头冒烟：拖字段（行↔列、加值字段）→ 静态区变 → 撤销一步 → 保存 → 回读。
+- 门禁（验收标准）：**选中会话表 → 面板出现 → 拖字段 → 静态区变 → 保存 → WPS/Excel 打开刷新后布局与 app 一致**（WPS macOS worker 自测 + 主人目验）；快速连拖 5 次只产生最后一次结果（settled 探针）；撤销口径不回退。
+- 估时 10-14 小时。
+
+### 7.4 PV2-4（P2b）：导入表字段改档写回
+
+- 方案：§2.2/§2.3 全部落在这里——改档记录模型（`origin:"imported"` 扩展 `PivotSessionDef`：`partPath`/`cacheId`/`styleName`/布局标志）、`rewriteImportedPivotParts(snapshot)`（保存时、reattach 前：指纹校验 → 抽网格 → 重扫 sharedItems → 重写两部件 → 更新 `raw.tables[].locationRef`）、`convert.ts:1514` 前插入调用、与 A 保真计划的交互（改档表被剔除时记录一并清、原因进确认框 `dropReasons`）、styleInfo 带回写。
+- 测试：`test-pivot-create.ts` 新用例——改档后 `__pivotRaw` 部件重写对账（字段轴/sharedItems/location/styleInfo 逐项）、`checkPivotPackage` 过、指纹不符（撤销）时跳过重写、A 剔除联动；`test-pivot.ts` 补保存链路场景（T3 变体：改档保存 → 输出部件为重写版）。
+- 门禁（验收标准）：**导入 F3 → 面板拖字段 → 保存 → 解包：pivotTable XML 为重写版且 `checkPivotPackage` 全过 → Excel/WPS 打开刷新，布局与值和 app 内一致**；源表删除场景：改档表进剔除清单、确认框文案正确；e2e 新段（改档 → 另存 → 浏览器内解包回读）。
+- 估时 10-14 小时。
+
+### 7.5 PV2-5（P3）：页字段筛选生效
+
+- 方案：`PivotSpec` 加可选 `filterSelections?: Record<string, string | null>`（旧 spec 无该字段 = 全部，向后兼容）；compute 先过滤 `dataRows`（`(全部)`=不过滤；空白标签的匹配规则与 axisCell 的空白键一致）；render 画页字段行（每字段一行 `字段名 | 值`，表头上方），`pivotHeaderRowCount`/`pivotLocationOffsets`/`estimatePivotLayout`/`writePivotRenderToSheet` 尺寸联动——**这是共享几何面，独占改动**；xml 写回 `pageField@item`；面板筛选区下拉（§5.4）；导入表判定第 5 条放开。
+- **开工探针（先行，可单独 1-2 小时跑）**：`pageField@item` 的语义（指向 `pivotField.items` 还是 sharedItems 下标）——手写夹具 + Excel/WPS 产物对拍钉死后再实现（◐ 规划时未核实，按待核项管理）。
+- 兼容面：F2 夹具静态区会多一行页字段行（旧行数 → 新行数），旧会话 def 的 `rows/cols` 清旧区按「先清更大区域」处理；`test-pivot-create.ts` 792 用例中涉及 F2/页字段的断言要跟着几何改（同一提交内改，用例语义不放松）。
+- 门禁（验收标准）：**F2 → 面板选季度=Q1 → 静态区只剩 Q1 数据 → 保存 → Excel 打开刷新，页字段选中一致、值一致**；`(全部)` 往返；e2e 新段。
+- 估时 8-12 小时（探针另计 1-2 小时）。
+
+### 7.6 PV2-6（P4a）：值显示方式常用档
+
+- 方案：五档（§4 表）——compute 后处理（`PivotComputeResult → 显示值矩阵`，聚合值保留、显示值进 render/render 的 `v`）；XML `dataField@showDataAs` + `baseField/baseItem` 按 Excel 枚举写；面板值芯片加「值显示方式」子菜单；`importedSpec.ts` 对支持档放开判定第 1 条；`PivotRecalcIssue.showDataAs` 只对不支持档报。
+- 测试：% 总计/% 行/% 列/差异/差异百分比的纯函数对拍（手算期望矩阵）；空白格显示规则（0 vs 空白，按 Excel 对拍定）；XML 属性往返（parse 读回一致）。
+- 门禁：Excel/WPS 打开带 `% 总计` 的产物刷新后显示一致；`test-pivot-create.ts` 新用例全绿。
+- 估时 6-9 小时。
+
+### 7.7 PV2-7（P4b）：计算字段（受限求值器）
+
+- 方案：`calcField.ts` 白名单求值器（四则/括号/数值/字段引用/IF、ROUND、ABS 等 ≤10 个白名单函数；中文字段名引用；越界给原因）；compute 把计算字段展开成虚拟列再走既有聚合；XML 写 `cacheField@formula`（`sharedItems` 空白占位——计算字段无源值可扫，与 excelize 的 fallback 同口径）；面板入口（字段云「+ 计算字段」→ 公式输入 + 实时校验）；`importedSpec.ts` 放宽 `calculatedField`。
+- 测试：求值器单测（合法/非法/除零/引用缺失/嵌套）；fuzz 一轮非法输入（不抛未捕获异常）；与 Excel 产物对拍（含中文字段名公式）。
+- 门禁：`销售额*0.1` 类公式在 Excel 刷新后与 app 内逐格一致；非法公式给可读原因。
+- 估时 8-12 小时。
+
+### 7.8 PV2-8（P4c）：数值分组 + 日期分组（可裁剪）
+
+- 方案：`grouping.ts`（数值分箱 + 日期解析与分档，纯函数）；xml 新增 `fieldGroup/rangePr/groupItems` 写出器（源字段标 `fieldGroup`、追加分组 cacheField、`groupItems` 共享项——先对 POI/Excel 真实样本逐属性对照再动手）；model 里分组字段进 spec 的表示（建议派生字段名如「季度 (Q)」进 `rows`，`spec` 带分组描述）；日期列解析不了的降级给原因；F9 夹具 + Excel/WPS 产物对拍。
+- **降级路径（预先声明）**：三端对拍任一端弹「修复」或分组结果不一致且 1 个工作日内定位不到 → 整包摘除，降级「分组表仅透传」（回到既有不支持口径），代码留分支不并。
+- 门禁（任务书原话）：**Excel 与 app 分组结果对拍**（同一源、同一分组参数，分组标签与聚合值逐格一致，三端开验不弹修复）。
+- 估时 30-50 小时（3-5 天级）。
+
+### 7.9 PV2-9：收口
+
+- `docs/pivot-v2-report.md`（交付报告）、`src/help.ts` 帮助条目更新（含 §10 不支持清单）、README ×2、`DEVELOPMENT.md` 测试清单、守卫基线刷新（独立提交，§1.3 流程）、全量 Node 门禁 + e2e 失败清单比对、目验包（产物 + 清单：改档一致、页字段一致、分组对拍）。
+- 估时 4-6 小时。
+
+---
 
 ## 8. 风险表
 
-（待补。）
+| # | 风险 | 信号 | 缓解 | 回退 |
+|---|---|---|---|---|
+| 1 | **Excel 刷新后与 app 内不一致**（排序口径 `localeCompare` vs Excel、空白组求和 0 vs 空白、日期显示文本、缺失组合不展开） | 对拍门禁红 | `refreshOnLoad` 双写 + 文档写明「以 Excel 刷新后排布为准」（v1 既定文案口径）；对拍差异逐条回 compute 口径 | 判定表加严（对应结构进只读清单） |
+| 2 | **重写的 XML 触发 Excel 修复**（sharedItems 标志、location 偏移、styleInfo 丢失） | 对拍弹修复 | 复用 v1 已验证的组装函数（零复制）；`checkPivotPackage` + 三端开验；styleInfo 带回写 | PV2-4 单包摘除，导入表回到只读刷新（PV2-2）口径 |
+| 3 | **大表性能**（12 万格重算、保存链重扫 sharedItems、setValues 大矩阵） | 探针超 2 秒 | PV2-2 开工探针立预算；重算 settled 后一次执行；20 万格拦截沿用；保存链重扫只在轴字段集合变化时做 | 超预算回报协调者调预算或加进度提示 |
+| 4 | **`pageField@item` 语义踩坑**（P3） | 对拍选中项错位 | 开工探针：手写夹具 + Excel 产物对拍钉死语义再实现（◐ 待核项） | 语义钉死前不写 `@item`（保持「只写不算」不回退） |
+| 5 | **与 A/B-b 既有测试兼容**（792 用例、15.7c 系列、守卫、i18n 键对称） | 门禁红 | 新用例独立追加；几何改动（P3）涉及的旧断言同一提交内同步、语义不放松；守卫基线独立提交 | 每包独立提交可单独回退 |
+| 6 | **改档记录与 A 保真计划交互**（源表删除 → 改档表被剔除） | 确认框漏报/重复报 | 改档记录并入 `planPivotPreservation` 的 drop 报告；测试覆盖 T7/T8 变体 | — |
+| 7 | **撤销窗口不一致**（改档后撤销静态写入） | 指纹校验触发 | 与 B-b 同口径：保存时静默丢弃 + 保存报告；文档写明 | — |
+| 8 | **P3 几何改动外溢**（`estimatePivotLayout` 是共享面，F2 静态区多一行） | `test-pivot-create.ts` / e2e 红 | 独占改动窗口（§6.2）；旧断言同一提交同步；「先清更大区域」兼容旧会话 def | P3 单包回退，页字段回到「只写不算」 |
+| 9 | **PV2-8 分组写回被 Excel 拒收** | 对拍弹修复 | 独立分包放最后；真实样本逐属性对照；对拍先行 | 整包摘除降级「仅透传」（预先声明，§7.8） |
+| 10 | **与 0.1.11 发版 / 在途 worker 撞车** | — | 本分支只文档不动 main；实施分支均从实施时的 main 新开；`App.tsx`/i18n 冲突面在合并顺序里消化（§6.2） | — |
+
+---
 
 ## 9. 版本策略建议
 
-（待补。）
+| 版本 | 建议内容 | 依据 |
+|---|---|---|
+| **0.1.12** | PV2-1 ~ PV2-4（P1+P2：应用内刷新 + 字段面板） | 主人目验的两大差距（不能刷新、不能改字段）在此闭环；31-44 小时（3-5 天级）工作量，风险集中在 PV2-4（有单包回退） |
+| **0.1.13 候选** | PV2-5（P3 页字段筛选）+ PV2-6（值显示方式） | P3 是「随后」项；P4a 小且独立，搭车合适；合计 14-21 小时 |
+| **0.1.13+ 按分包节奏** | PV2-7（计算字段）→ PV2-8（分组，若拍板做）→ PV2-9 收口随最后一个功能包 | P4b 风险中、P4c 风险高且要对拍通道；不赶版本 |
+| 透视图 | 任何版本都不做（§10） | 主人拍板 |
 
-## 10. 明确不支持清单
+P3 若在 0.1.12 窗口内提前完成且门禁全绿，可并入 0.1.12（P3 不依赖 P4）。**节奏由主人拍板，本节仅建议。**
 
-（待补。）
+---
+
+## 10. 明确不支持清单（v2.0 交付时写进帮助与文档）
+
+- **透视图**：明确不做（主人拍板）。导入含透视图的文件沿用 A 的检测与提示（`pivotExtras` 文案），透视图本身不保真承诺。
+- 切片器、日程表（沿用 A 的检测 + 明示口径）。
+- 计算项（calculated items）。
+- 标签筛选、值筛选（字段下拉只做页字段选中，不做「大于/包含」类筛选）、自定义排序。
+- 表格布局 / 大纲布局的创建与静态区重排（只读透传）。
+- 外部数据源 / 数据模型透视的应用内计算（无 `worksheetSource`，只读透传）。
+- 大文件模式（sparse）下的创建 / 面板 / 刷新（转「汇总表」）。
+- 值字段 > 3 个；`product/stdDev/var` 等白名单外聚合。
+- 多列字段（≥2）的静态区重排（只读）。
+
+---
 
 ## 11. 待主人拍板
 
-（待补。）
+1. **P4c（数值/日期分组）做不做、什么时候做**：建议做但放最后、独立分包、对拍门禁不过整体摘除降级透传（§7.8）；若 0.1.13 时间紧，可先降级「仅透传」，把包留到下个窗口。
+2. **页字段画布下拉（Popover）做不做**（§5.4 可选增强）：面板内选择已覆盖功能，画布下拉只为「像 Excel」。
+3. **版本切分**（§9 建议）：P1+P2 → 0.1.12；P3+P4a → 0.1.13 候选。
+4. **Excel 目验通道**：PV2-3/PV2-4（改档一致）、PV2-5（页字段）、PV2-8（分组对拍）各需一轮三端目验，沿用 v1 目验包流程（清单 + 产物 + 回传），每轮 30-45 分钟；何时安排由主人定。
+5. **改档后保留用户原 `pivotTableStyleInfo`**：本文按「保留」设计（§2.3）；若主人希望统一成 SheetPi 默认样式，改动很小但要在文档里写明。
+6. **12 万格性能预算**（≤2 秒 / 次重算）：探针实测后若达不至此预算，是否放宽到 3-5 秒或加进度提示，由主人定。
+
