@@ -33,7 +33,7 @@ const EVENT_NAME = "sheetpi://assistant-api";
 
 /** 面板挂载期间暴露给桥的钩子（AgentSidebar 每次渲染刷新，卸载时清空） */
 export interface AgentApiBus {
-  send: ((text: string) => Promise<void>) | null;
+  send: ((text: string, apiId?: string) => Promise<void>) | null;
   /** 澄清卡的回答：与面板输入框同一条 answerAsk 路（Y1 免选项死锁的解法） */
   answerAsk: ((text: string) => void) | null;
   snapshot: (() => ApiSnapshotInput & { ready: boolean }) | null;
@@ -106,8 +106,6 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
 
   // 活动文档的实况账本：发号只在这里发生
   let track: ApiTrack = emptyTrack();
-  // POST 刚收下、还没在面板里看到对应 user 消息时，先记在这（见 buildEntries 的 attach）
-  let lastApi: { messageId: string; text: string } | null = null;
   // Y3：上一次 messages 应答的「记账口径」（会话 × live/持久层）——切换时要给 reset 信号
   let lastServed: { conversationId: string; live: boolean } | null = null;
 
@@ -174,9 +172,9 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
           return fail(409, { error: "busy", pendingConfirm: null, pendingAsk: null });
         }
         const messageId = crypto.randomUUID();
-        // 存 trim 后的文本：send() 先 trim 再上屏，流水里的 user 条目是去掉两端空白的（Y6）
-        lastApi = { messageId, text: text.trim() };
-        void opts.getBus()?.send?.(text);
+        // messageId 作为 apiId 章随消息入列并持久化（Y6/复验）：流水与持久层两条口径都能对账，
+        // 不再靠桥内存里的文本比对
+        void opts.getBus()?.send?.(text, messageId);
         return responder.ok(200, {
           ok: true,
           messageId,
@@ -197,8 +195,7 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
         if (usableLive) {
           const { track: next, reset } = mergeTranscript(track, live!);
           track = next;
-          const entries = buildEntries(track, live!, lastApi);
-          if (entries.some((e) => e.messageId)) lastApi = null;
+          const entries = buildEntries(track, live!);
           const cursor = entries.length ? entries[entries.length - 1].seq : track.nextSeq - 1;
           const switched = pathResetMark(lastServed, live!.conversationId, true);
           lastServed = { conversationId: live!.conversationId, live: true };
@@ -267,7 +264,11 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
 function entryFromStored(m: any, seq: number, ts: number): ApiEntry | null {
   const kind = String(m?.kind ?? "");
   const e = { seq, ts };
-  if (kind === "user") return { ...e, role: "user", text: String(m.text ?? "") };
+  if (kind === "user") {
+    const u: ApiEntry = { ...e, role: "user", text: String(m.text ?? "") };
+    if (m.apiId) u.messageId = String(m.apiId);
+    return u;
+  }
   if (kind === "assistant") return { ...e, role: "assistant", text: String(m.text ?? "") };
   if (kind === "status") return { ...e, role: "status", text: String(m.text ?? "") };
   if (kind === "tool") {

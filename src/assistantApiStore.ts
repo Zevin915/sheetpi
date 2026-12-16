@@ -30,7 +30,7 @@ export interface ApiEntry {
     error?: string;
     undoable?: boolean;
   };
-  /** 只挂在这条是「API 发进去的那条用户消息」时：POST /v1/message 返回的 messageId */
+  /** 只挂在这条是「API 发进去的那条用户消息」时：POST /v1/message 返回的 messageId（来源：面板消息上的 apiId 章） */
   messageId?: string;
 }
 
@@ -39,13 +39,11 @@ export interface ApiTrack {
   conversationId: string;
   /** 面板消息 id（数字）→ (seq, ts) */
   seqByItem: Record<number, { seq: number; ts: number }>;
-  /** 已经附带过 messageId 的条目（seq → messageId），重刷应答时不重复attach */
-  messageIds: Record<number, string>;
   nextSeq: number;
 }
 
 export function emptyTrack(): ApiTrack {
-  return { conversationId: "", seqByItem: {}, messageIds: {}, nextSeq: 1 };
+  return { conversationId: "", seqByItem: {}, nextSeq: 1 };
 }
 
 /** 桥从面板读到的实时快照（AgentSidebar 每次渲染刷新） */
@@ -81,12 +79,12 @@ export interface ApiSnapshotInput {
  */
 export function mergeTranscript(prev: ApiTrack, snap: ApiSnapshotInput): { track: ApiTrack; reset: boolean } {
   if (!snap.conversationId) {
-    return { track: { conversationId: prev.conversationId, seqByItem: { ...prev.seqByItem }, messageIds: { ...prev.messageIds }, nextSeq: prev.nextSeq }, reset: false };
+    return { track: { conversationId: prev.conversationId, seqByItem: { ...prev.seqByItem }, nextSeq: prev.nextSeq }, reset: false };
   }
   const switched = prev.conversationId !== "" && prev.conversationId !== snap.conversationId;
   const track: ApiTrack = switched
     ? { ...emptyTrack(), conversationId: snap.conversationId }
-    : { conversationId: snap.conversationId, seqByItem: { ...prev.seqByItem }, messageIds: { ...prev.messageIds }, nextSeq: prev.nextSeq };
+    : { conversationId: snap.conversationId, seqByItem: { ...prev.seqByItem }, nextSeq: prev.nextSeq };
   for (const m of snap.messages ?? []) {
     const id = Number(m?.id);
     if (!Number.isFinite(id) || track.seqByItem[id]) continue;
@@ -108,7 +106,12 @@ function tryParseResult(raw: unknown): any {
 /** 面板消息 → API 条目；认不出的 kind 返回 null（账本里也不会有它的号） */
 export function entryFor(msg: any, seq: number, ts: number): ApiEntry | null {
   const kind = String(msg?.kind ?? "");
-  if (kind === "user") return { seq, role: "user", text: String(msg.text ?? ""), ts };
+  if (kind === "user") {
+    const e: ApiEntry = { seq, role: "user", text: String(msg.text ?? ""), ts };
+    // API 发进去的消息盖了 apiId 章（随会话持久化）：实况/持久层两条口径都能对账
+    if (msg.apiId) e.messageId = String(msg.apiId);
+    return e;
+  }
   if (kind === "assistant") return { seq, role: "assistant", text: String(msg.text ?? ""), ts };
   if (kind === "status") return { seq, role: "status", text: String(msg.text ?? ""), ts };
   if (kind === "tool") {
@@ -146,11 +149,9 @@ export function entryFor(msg: any, seq: number, ts: number): ApiEntry | null {
 
 /**
  * 产出 GET /v1/messages 的应答数组：按面板当前顺序取账本里的号，正文现取。
- * attach: POST 时记下的 {messageId, text}——第一条还没挂 messageId、文本对得上的 user 条目
- * 挂上它（挂过就记进账本，之后每次重刷都带上）。对不上就不挂：面板用户插话抢了先，
- * messageId 不能乱安到别人头上，外部代理按返回顺序对齐即可。
+ * messageId 来自面板消息自己的 apiId 章（POST 时随消息入列并持久化），两条口径都能对上。
  */
-export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput, attach?: { messageId: string; text: string } | null): ApiEntry[] {
+export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput): ApiEntry[] {
   const entries: ApiEntry[] = [];
   for (const m of snap.messages ?? []) {
     const id = Number(m?.id);
@@ -158,13 +159,6 @@ export function buildEntries(track: ApiTrack, snap: ApiSnapshotInput, attach?: {
     if (!hit) continue;
     const e = entryFor(m, hit.seq, hit.ts);
     if (!e) continue;
-    const already = track.messageIds[e.seq];
-    if (already) e.messageId = already;
-    else if (attach && e.role === "user" && e.text === attach.text.trim()) {
-      // 两边都 trim：面板 send() 会先去掉文本两端空白（Y6），桥记下的原文带着空白就永远对不上
-      e.messageId = attach.messageId;
-      track.messageIds[e.seq] = attach.messageId;
-    }
     entries.push(e);
   }
   return entries.sort((a, b) => a.seq - b.seq);

@@ -80,7 +80,8 @@ INJECT_SCRIPT = r"""
       if (/请切换到第二个文档/.test(text)) return { choices: [{ message: { role: "assistant", content: "好的，正在切换。" } }] };
       // Y1：免选项澄清卡——模型问一个 options:[] 的问题，外部代理用自由文本回答
       if (/问问我/.test(text)) {
-        return { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] } }) } }] }] };
+        const askCall = { id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] }) } };
+        return { choices: [{ message: { role: "assistant", content: null, tool_calls: [askCall] } }] };
       }
       // Y7：模拟模型故障——send 的 catch 会把失败写进流水（status 条目）与错误态
       if (/模型故障/.test(text)) { throw new Error("mock-model-down"); }
@@ -131,10 +132,12 @@ INJECT_SCRIPT = r"""
     await sleep(1800);   // 会话切换 + 落盘防抖
     report({ type: "result", phase: "doc-switched", value: "ok" });
     // 阶段 6（Y2）：doc2 上的写流程走完 → doc2 自己的 A1 == 123（不是 doc1 那本的延续）
+    // 不用 wb.getName() 当门：doc 显示名（addDoc 的 uniqueName）≠ 快照内部名（wb.getName()）。
+    // doc2 的 A1 起始为空，==123 只可能是它自己那轮写入，不需要再核对名字。
     const phase6 = await until(() => {
       try {
         const wb = S.api.getActiveWorkbook();
-        if (!wb || wb.getName() !== "api-e2e-2.xlsx") return null;
+        if (!wb || !(S.docs() || []).some((d) => d.name === "api-e2e-2.xlsx" && d.loaded)) return null;
         return wb.getActiveSheet().getRange("A1").getValue() === 123 ? "ok" : null;
       } catch (e) { return null; }
     }, 240000);
@@ -232,6 +235,10 @@ def main():
         cfg_file.unlink()
     try:
         INJECT_JS.write_text(INJECT_SCRIPT)
+        syntax = subprocess.run(["node", "--check", str(INJECT_JS)], capture_output=True, text=True)
+        check(syntax.returncode == 0, f"注入脚本 JS 语法自检（{syntax.stderr.strip().splitlines()[:1]}）")
+        if syntax.returncode != 0:
+            print(syntax.stderr); return
         if TEST_OUT.exists():
             TEST_OUT.unlink()
 
@@ -337,7 +344,7 @@ def main():
                              and (m.get("receipt") or {}).get("args", {}).get("task") == "write-range" for m in msgs)
             reply_ok = any(m.get("role") == "assistant" and "已完成" in (m.get("text") or "") for m in msgs)
             no_pending = not b.get("pendingConfirm")
-            return b if (user_ok and receipt_ok and reply_ok and no_pending) else None
+            return b if (user_ok and receipt_ok and reply_ok and no_pending and b.get("busy") is False) else None
 
         done = poll(write_done, 60)
         check(done is not None, "确认后：回执完成 + 收尾回复 + 确认卡消失（全在 messages 里可观察到）")
@@ -370,7 +377,7 @@ def main():
             cancelled = any(m.get("role") == "tool" and ("取消" in str((m.get("receipt") or {}).get("result") or "")
                              or receipt_dict(m).get("cancelled") is True) for m in msgs)
             reply = any(m.get("role") == "assistant" and "已取消" in (m.get("text") or "") for m in msgs)
-            return b if (cancelled and reply and not b.get("pendingConfirm")) else None
+            return b if (cancelled and reply and not b.get("pendingConfirm") and b.get("busy") is False) else None
 
         check(poll(cancel_done, 60) is not None, "取消后：cancelled 回执 + 已取消回复 + 卡片消失")
         phase2 = wait_test_line("result", "cancel-bold", 60)
@@ -391,7 +398,7 @@ def main():
             msgs = b.get("messages") or []
             receipt = any(m.get("role") == "tool" and receipt_dict(m).get("written", 0) >= 1
                           and (m.get("receipt") or {}).get("args", {}).get("params", {}).get("range") == "C4" for m in msgs)
-            return b if (receipt and not b.get("pendingConfirm")) else None
+            return b if (receipt and not b.get("pendingConfirm") and b.get("busy") is False) else None
 
         check(poll(ok_confirm_done, 60) is not None, "英文 OK 确认后：C4 回执完成 + 卡片消失")
         phase3 = wait_test_line("result", "ok-confirm", 60)
@@ -412,7 +419,7 @@ def main():
                 return None
             msgs = b.get("messages") or []
             chosen = any(m.get("role") == "tool" and receipt_dict(m).get("chosen") == "用近三年口径" for m in msgs)
-            return b if (chosen and not b.get("pendingAsk")) else None
+            return b if (chosen and not b.get("pendingAsk") and b.get("busy") is False) else None
 
         check(poll(ask_done, 60) is not None, "回答送达：回执 chosen=回答原文 + 澄清卡消失")
 
@@ -443,7 +450,7 @@ def main():
                 return None
             msgs = b.get("messages") or []
             chosen = any(m.get("role") == "tool" and receipt_dict(m).get("chosen") == "口径 B" for m in msgs)
-            return b if (chosen and not b.get("lastError") and not b.get("pendingAsk")) else None
+            return b if (chosen and not b.get("lastError") and not b.get("pendingAsk") and b.get("busy") is False) else None
 
         check(poll(recovered, 60) is not None, "下一轮成功后 lastError 清空（恢复可判读）")
 
@@ -464,7 +471,7 @@ def main():
             old_kept = any(m.get("messageId") == sent.get("messageId") for m in msgs)
             user_new = any(m.get("role") == "user" and "面板关后再来一条" in (m.get("text") or "") and m.get("messageId") == sent7.get("messageId") for m in msgs)
             reply = any(m.get("role") == "assistant" and "好的。" in (m.get("text") or "") for m in msgs)
-            return b if (old_kept and user_new and reply) else None
+            return b if (old_kept and user_new and reply and b.get("busy") is False) else None
 
         check(poll(reopened_ok, 60) is not None, "关面板后的第一条消息完整落账：旧消息未丢、新消息带 messageId、回复到位")
 

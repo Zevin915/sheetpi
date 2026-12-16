@@ -110,17 +110,14 @@ function testEntryMapping() {
   const e3 = buildEntries(t3, snap({ messages: [{ id: 1, kind: "tool", name: "x", args: {}, error: "boom" }] }));
   assert(e3[0].receipt?.error === "boom" && e3[0].receipt?.result === undefined, "失败回执带 error、不带 result");
 
-  // messageId 附加：文本对得上才挂，且挂过就记牢（重刷仍在）；两端空白不碍事（Y6）
-  const t4 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] })).track;
-  const snap4 = snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123" }] });
-  const first = buildEntries(t4, snap4, { messageId: "api-1", text: "在 A1 写入 123" });
-  assert(first[0].messageId === "api-1", "POST 对应的 user 条目挂上 messageId");
-  const again = buildEntries(t4, snap4, null);
-  assert(again[0].messageId === "api-1", "重刷应答 messageId 不丢（记账在账本里）");
-  // Y6：面板 send() 先 trim——桥记的原文带空白也要挂得上
-  const t6 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "前后空白" }] })).track;
-  const first6 = buildEntries(t6, snap({ messages: [{ id: 1, kind: "user", text: "前后空白" }] }), { messageId: "api-6", text: "\n\n  前后空白  \n\n" });
-  assert(first6[0].messageId === "api-6", "带两端空白的原文也挂上 messageId（send 会 trim）");
+  // messageId 来自消息自己的 apiId 章（POST 随消息入列、随会话持久化）：实况/持久层都天然带
+  const t4 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123", apiId: "api-1" }] })).track;
+  const first = buildEntries(t4, snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123", apiId: "api-1" }] }));
+  assert(first[0].messageId === "api-1", "带 apiId 章的 user 条目挂上 messageId");
+  const again = buildEntries(t4, snap({ messages: [{ id: 1, kind: "user", text: "在 A1 写入 123", apiId: "api-1" }] }));
+  assert(again[0].messageId === "api-1", "重刷应答 messageId 不丢（章在消息上，不在账本里）");
+  const plain = buildEntries(mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "手打的" }] })).track, snap({ messages: [{ id: 1, kind: "user", text: "手打的" }] }));
+  assert(plain[0].messageId === undefined, "面板手打的 user 消息不带 messageId");
   const mismatch = buildEntries(mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] })).track, snap({ messages: [{ id: 1, kind: "user", text: "别的话" }] }), { messageId: "api-2", text: "在 A1 写入 123" });
   assert(mismatch[0].messageId === undefined, "文本对不上不乱挂 messageId（面板用户插话抢先的情况）");
 
@@ -192,7 +189,7 @@ function testPickConversationForDoc() {
 function testWiring() {
   const sidebar = src("../src/AgentSidebar.tsx");
   assert(sidebar.includes("apiBus?: AgentApiBus"), "侧栏有 apiBus prop");
-  assert(/apiBus\.send = \(text: string\) => sendRef\.current\(text\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（与面板同一条发送链路）");
+  assert(/apiBus\.send = \(text: string, apiId\?: string\) => sendRef\.current\(text, undefined, false, apiId\)/.test(sidebar), "侧栏把 sendRef 挂到桥上（messageId 作为 apiId 章随消息入列）");
   assert(sidebar.includes("bus.send = null; bus.answerAsk = null; bus.snapshot = null;"), "侧栏卸载时清空桥钩子（防旧闭包继续发消息/答卡）");
   assert(/ready: connected \|\| !!\(window as any\).__SHEETPI__\?\.agentMock/.test(sidebar), "快照的 ready 口径与 send() 的放行条件一致");
   // Y2：会话真实按文档 id 归属——切换换会话、忙时顺延、归属跟着会话走
@@ -226,6 +223,8 @@ function testWiring() {
   assert(bridge.includes("pathResetMark(lastServed, storedConvId, false)"), "持久层应答同样算口径切换");
   assert(bridge.includes("let lastServed: { conversationId: string; live: boolean } | null = null;"), "桥记住上一次的记账口径");
   assert(bridge.includes("const usableLive = !!live && !!live.conversationId"), "会话未恢复完（空 convId）不当作 live 口径");
+  // messageId 在持久层口径同样挂账（lastApi 跨面板开关存活，按文本对上第一条未挂账的 user 条目）
+  assert(bridge.includes("if (m.apiId) u.messageId = String(m.apiId);"), "stored 路径映射消息上的 apiId 章（messageId 跨口径一致）");
   // B1：恢复完成前不发消息——快照带 settled，桥排队等待
   const apiStore = src("../src/assistantApiStore.ts");
   assert(sidebar.includes("settled: historyReady"), "快照暴露 settled（恢复未完成时为 false）");

@@ -108,7 +108,7 @@ interface Props {
 }
 
 type UIMessage =
-  | { id: number; kind: "user"; text: string }
+  | { id: number; kind: "user"; text: string; /** 助手本地 API 的 messageId（apiBus.send 带入）：流水/持久层里都能对账 */ apiId?: string }
   | { id: number; kind: "assistant"; text: string }
   | { id: number; kind: "tool"; name: string; args: any; result?: string; error?: string; undoable?: boolean }
   | { id: number; kind: "status"; text: string }
@@ -411,7 +411,7 @@ export function AgentSidebar(props: Props) {
   const handleHeardRef = useRef<(mode: "auto" | "wake" | "mic" | "realtime", text: string) => void>(() => {});
   /** 最新一轮渲染的 send。等了一段时间之后（比如等 AI 收尾）再发消息必须用它：
    *  旧闭包里的 busy 还是旧值，会在 send() 开头的忙碌检查处被静默挡掉 */
-  const sendRef = useRef<(text?: string, images?: string[]) => Promise<void>>(async () => {});
+  const sendRef = useRef<(text?: string, images?: string[], viaVoice?: boolean, apiTag?: string) => Promise<void>>(async () => {});
   const micTimerRef = useRef<number | null>(null);
   const lastSpokenRef = useRef("");
   const [wakeMode, setWakeMode] = useState(false);
@@ -1023,7 +1023,7 @@ export function AgentSidebar(props: Props) {
   // state 是新的）；卸载时清空，防止面板关掉后桥还拿着旧的 send 往一个已卸载的组件里塞消息。
   // ready 的口径与 send() 自己的放行条件一致：连得上（或挂着 agentMock）才收外部消息。
   if (apiBus) {
-    apiBus.send = (text: string) => sendRef.current(text);
+    apiBus.send = (text: string, apiId?: string) => sendRef.current(text, undefined, false, apiId);
     // 澄清卡的回答与面板输入框同一条路（answerAsk）：非空文本就是回答，空串按「跳过」
     // （与 Enter 路径 v || { skipped: true } 一致）。免选项的卡外部代理也能答，不再死锁（Y1）
     apiBus.answerAsk = (text: string) => { const v = text.trim(); answerAsk(v || { skipped: true }); };
@@ -1681,7 +1681,7 @@ export function AgentSidebar(props: Props) {
     return false;
   }
 
-  async function send(textOverride?: string, imagesOverride?: string[], viaVoice = false) {
+  async function send(textOverride?: string, imagesOverride?: string[], viaVoice = false, apiTag?: string) {
     const text = (textOverride ?? input).trim();
     if (!text) return;
     // 等待确认/选项时 busy 仍为 true，必须先处理“确认/取消/序号/选项名”
@@ -1751,7 +1751,7 @@ export function AgentSidebar(props: Props) {
     if (autoCompact && historyRef.current.length > 8 && estimateTokens(historyRef.current) > 1_000_000 * (compactPercent / 100)) {
       await compactHistory();
     }
-    add({ id: nextId(), kind: "user", text });
+    add(apiTag ? { id: nextId(), kind: "user", text, apiId: apiTag } : { id: nextId(), kind: "user", text });
     // L2 动态上下文：放在本轮 user 末尾，保持 system 前缀稳定（缓存友好）
     const env = (() => {
       try {
