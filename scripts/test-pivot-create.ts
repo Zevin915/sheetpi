@@ -2289,6 +2289,85 @@ function testPivotStoreAndRefreshCore(): void {
   assert(hostMatchesPivotHeader(snap, { ...def, header: next.def.header }) === false, "刷新后指纹与旧静态区不一致（列标签 Q2→Q3，需重写后才一致）");
 }
 
+/** PV2-1（提示条「刷新」）纯函数口径：会话表改源 → 重算 → 静态区变化 → 撤销回原（表头指纹口径）+ 多张表全部刷新。
+ *  说明：refreshPivot 的 Univer 写入链路进不了 Node（动态 import univer 带 CSS），全链路接线由 e2e 15.7c6 覆盖；
+ *  这里验证的是刷新链路的纯函数核心（computeRefreshedPivot + 会话登记 + 撤销联动的指纹契约）。 */
+function testNoticeRefreshAll(): void {
+  console.log("== PV2-1: 提示条刷新（会话表重算 / 撤销口径 / 多表全部刷新） ==");
+  resetPivotDefsForTests();
+
+  // 场景 1：单张会话表——改源两处（一处数值、一处列项）→ 刷新重算 → 静态区变化；撤销回旧静态区后定义按指纹丢弃
+  const spec1 = renderTestSpec({ name: "PivotTable1" });
+  const render1 = renderPivotFromGrid(spec1, renderGrid, zhOpts).render;
+  const def1: PivotSessionDef = {
+    spec: spec1,
+    header: pivotHeaderSignature(render1),
+    headerRows: render1.headerRows,
+    rows: render1.rows,
+    cols: render1.cols,
+    hostSheetId: "sheet2",
+  };
+  const snapOld = createdPivotSnapshot(spec1, renderGrid, render1); // 刷新前的静态区（= 撤销一步之后的状态）
+  registerPivotDef("u-pv21", def1);
+  assert(getPivotDefs("u-pv21").length === 1, "PV2-1 刷新：会话表已登记");
+
+  const grid1b = renderGrid.map((r) => r.slice()) as PivotGrid;
+  grid1b[1][3] = 1000; // 数值改：东区/甲/Q1 100 → 1000
+  for (const row of grid1b.slice(1) as any[][]) if (row[2] === "Q2") row[2] = "Q3"; // 列项改：Q2 → Q3（表头随新源变化）
+  const next1 = computeRefreshedPivot(def1, grid1b, zhOpts);
+  assert(next1.render.cells.some((c) => c.v === 1000), "PV2-1 刷新：静态区按新源重算（数值 1000 出现）");
+  assert(next1.render.cells.some((c) => c.v === "Q3") && !next1.render.cells.some((c) => c.v === "Q2"), "PV2-1 刷新：列项随新源更新（Q3 出现、Q2 消失）");
+  assert(JSON.stringify(next1.def.header) !== JSON.stringify(def1.header), "PV2-1 刷新：会话定义表头指纹更新");
+  assert(next1.def.rows === next1.render.rows && next1.def.cols === next1.render.cols, "PV2-1 刷新：会话定义尺寸随新渲染更新");
+
+  // 重绘后（writePivotRenderToSheet 的值写回）宿主表与新指纹一致 → 保存时定义照常写入（与创建同一条校验）
+  const snapRefreshed = createdPivotSnapshot(next1.spec, grid1b, next1.render);
+  assert(hostMatchesPivotHeader(snapRefreshed, next1.def), "PV2-1 刷新：重绘后宿主表与新指纹一致（保存时定义写入）");
+  // 撤销一步 = 静态区回到刷新前（旧 render）：新指纹不再匹配 → 保存时按 host-header-mismatch 丢弃定义、静态值保持旧值
+  assert(hostMatchesPivotHeader(snapOld, next1.def) === false, "PV2-1 撤销：撤销回旧静态区后新指纹不匹配（保存时定义丢弃）");
+  assert(hostMatchesPivotHeader(snapOld, def1), "PV2-1 撤销：旧静态区与旧定义仍一致（撤销后文件不写新定义）");
+
+  // 场景 2：多张表全部刷新——两张会话表（不同宿主/名）各自改源，逐张走同一条重算链路
+  //（refreshPivot 不带 name 时遍历该工作簿全部 defs；提示条按钮与 AI 执行器都走这条路径）
+  resetPivotDefsForTests();
+  const gridEast = renderGrid.map((r) => r.slice()) as PivotGrid;
+  for (const row of gridEast.slice(1) as any[][]) {
+    if (row[0] === "东区") row[0] = "东南区"; // 表 A 的源：区域改名（数据区标签变）
+    if (row[2] === "Q2") row[2] = "Q3"; // 表 A 的源：列项改名（表头指纹随之变化）
+  }
+  const gridWest = renderGrid.map((r) => r.slice()) as PivotGrid;
+  gridWest[5][3] = 800; // 表 B 的源：西区/甲/Q2 80 → 800（纯数值）
+  const specA = renderTestSpec({ name: "PivotTable1", source: { sheet: "明细A", ref: "A1:D6" }, host: { sheet: "透视A", cell: "A1" } });
+  const specB = renderTestSpec({ name: "PivotTable2", source: { sheet: "明细B", ref: "A1:D6" }, host: { sheet: "透视B", cell: "A1" } });
+  const renderA = renderPivotFromGrid(specA, renderGrid, zhOpts).render;
+  const renderB = renderPivotFromGrid(specB, renderGrid, zhOpts).render;
+  registerPivotDef("u-multi", { spec: specA, header: pivotHeaderSignature(renderA), headerRows: renderA.headerRows, rows: renderA.rows, cols: renderA.cols, hostSheetId: "sheet2" });
+  registerPivotDef("u-multi", { spec: specB, header: pivotHeaderSignature(renderB), headerRows: renderB.headerRows, rows: renderB.rows, cols: renderB.cols, hostSheetId: "sheet3" });
+  assert(getPivotDefs("u-multi").length === 2, "PV2-1 全部刷新：两张会话表并存");
+
+  const nextA = computeRefreshedPivot(getPivotDefs("u-multi")[0], gridEast, zhOpts);
+  const nextB = computeRefreshedPivot(getPivotDefs("u-multi")[1], gridWest, zhOpts);
+  assert(nextA.render.cells.some((c) => c.v === "东南区") && !nextA.render.cells.some((c) => c.v === "东区"), "PV2-1 全部刷新：表 A 按自己的源重算（东南区出现、东区消失）");
+  assert(nextA.render.cells.some((c) => c.v === "Q3") && !nextA.render.cells.some((c) => c.v === "Q2"), "PV2-1 全部刷新：表 A 列项随新源更新（Q3 出现、Q2 消失）");
+  assert(nextB.render.cells.some((c) => c.v === 800), "PV2-1 全部刷新：表 B 按自己的源重算（800 出现）");
+  assert(JSON.stringify(nextA.def.header) !== JSON.stringify(pivotHeaderSignature(renderA)), "PV2-1 全部刷新：表 A 指纹更新");
+  assert(JSON.stringify(nextB.def.header) === JSON.stringify(pivotHeaderSignature(renderB)), "PV2-1 全部刷新：表 B 纯数值变化、表头指纹不变");
+
+  registerPivotDef("u-multi", nextA.def);
+  registerPivotDef("u-multi", nextB.def);
+  const after = getPivotDefs("u-multi");
+  assert(
+    after.length === 2 &&
+      after.every((d) =>
+        d.spec.name === "PivotTable1"
+          ? JSON.stringify(d.header) === JSON.stringify(nextA.def.header)
+          : JSON.stringify(d.header) === JSON.stringify(nextB.def.header),
+      ),
+    "PV2-1 全部刷新：注册表逐张更新、仍为两张",
+  );
+  resetPivotDefsForTests();
+}
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -2313,6 +2392,7 @@ async function main(): Promise<void> {
   await testIndentRoundTrip();
   await testCreatedPivotSaveAndUndo();
   testPivotStoreAndRefreshCore();
+  testNoticeRefreshAll();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

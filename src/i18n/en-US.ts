@@ -401,7 +401,7 @@ export const enUS: MessageTree = {
     },
     notice: {
       largeFile: "Large file: {cells} cells ({rows} rows × {cols} columns). Running in memory mode — sorting, summarizing and charting the whole sheet may be slow; open the read-only SQLite window to page through it.",
-      pivotDetail: "⚠ Found {n} pivot tables{sheets}: SheetPi shows static results only. Saving without edits keeps the pivot parts; saving or exporting after edits keeps them and refreshes when opened in Excel / WPS.",
+      pivotDetail: "⚠ Found {n} pivot tables{sheets}: SheetPi shows static results only. Saving without edits keeps the pivot parts; saving or exporting after edits keeps them and refreshes when opened in Excel / WPS. After editing the data, click Refresh to recalculate the pivot tables created in this session from the current source data.",
       pivotExtras: "This file contains pivot charts / slicers / timelines — saving changes keeps the pivot tables, but these extras aren't guaranteed to be preserved.",
       sparseMode: "Sparse mode: {rows} rows × {cols} columns. Only the viewport is loaded; cell values can be edited and saved, but formulas, styles and merges aren't written back yet.",
     },
@@ -2349,12 +2349,16 @@ export const enUS: MessageTree = {
       sourceSheetMissing: "Pivot table source worksheet not found: {sheet}",
       unsupportedImported: "In-app recalculation is not supported: imported pivot table structure (row/column/value fields and aggregations) is not parsed yet (see PB-2 parser interface requirement)",
     },
+    refreshBtn: "Refresh",
+    refreshTip: "Refresh all: recalculate the pivot tables created in this session from the current source data (imported pivot tables are kept as-is)",
     rowLabels: "Row Labels",
     sheetName: "Pivot Table",
     sheetNameN: "Pivot Table_{n}",
     sparseFallback: "Pivot tables are not supported in large-file (sparse) mode yet — opening the Summary table instead",
     toast: {
       created: "Pivot table created: new sheet \"{name}\" ({rows} rows × {cols} columns)",
+      refreshSparse: "Pivot table refresh isn't supported in large-file (sparse) mode",
+      refreshed: "Refreshed {n} pivot table(s) from the current data",
     },
     task: {
       blankField: "Field name cannot be empty",

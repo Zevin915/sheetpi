@@ -396,7 +396,7 @@ export const zhCN = {
     },
     notice: {
       largeFile: "大文件：{cells} 个单元格（{rows} 行 × {cols} 列）。当前为内存模式，全表排序/汇总/图表可能变慢；可打开 SQLite 只读窗口分页查看。",
-      pivotDetail: "⚠ 检测到 {n} 个数据透视表{sheets}：SheetPi 内显示的是静态结果；未编辑保存会原样保留透视部件，编辑后保存/导出会保留并在 Excel / WPS 打开时自动刷新。",
+      pivotDetail: "⚠ 检测到 {n} 个数据透视表{sheets}：SheetPi 内显示的是静态结果；未编辑保存会原样保留透视部件，编辑后保存/导出会保留并在 Excel / WPS 打开时自动刷新。数据改动后可点「刷新」按当前源数据重算本会话创建的透视表。",
       pivotExtras: "这个文件含透视图 / 切片器 / 日程表，保存改动后透视表会保留，但这些附件不保证保留。",
       sparseMode: "稀疏模式：{rows} 行 × {cols} 列。只加载当前视口；可编辑单元格值并保存，公式/样式/合并暂不写回。",
     },
@@ -2344,12 +2344,16 @@ export const zhCN = {
       sourceSheetMissing: "透视表源工作表不存在：{sheet}",
       unsupportedImported: "不支持应用内重算：导入透视表的结构解析尚未提供行/列/值字段与聚合方式（见 PB-2 解析器接口需求）",
     },
+    refreshBtn: "刷新",
+    refreshTip: "全部刷新：按当前源数据重算本会话创建的透视表（导入透视表保持原样）",
     rowLabels: "行标签",
     sheetName: "数据透视表",
     sheetNameN: "数据透视表_{n}",
     sparseFallback: "大文件（稀疏）模式暂不支持创建透视表，已为你打开汇总表",
     toast: {
       created: "已创建透视表：新工作表「{name}」（{rows} 行 × {cols} 列）",
+      refreshSparse: "大文件（稀疏）模式暂不支持刷新透视表",
+      refreshed: "已按当前数据刷新 {n} 张透视表",
     },
     task: {
       blankField: "字段名不能为空",

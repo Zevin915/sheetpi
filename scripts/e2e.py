@@ -1094,6 +1094,102 @@ try:
     else:
         check(False, f"透视共存用例异常: {r}")
 
+    # 15.7c6 提示条「刷新」（透视 v2 PV2-1，语义=全部刷新）：F1 加载 → pivot-create 建会话表 → 改源两格
+    #   → 点提示条「刷新」→ 会话表静态区值变（导入表保持原样）→ 提示里说明导入表不支持 → 撤销一步回旧值 → 重做恢复
+    r = evalexpr(r"""(async () => {
+      const S = window.__SHEETPI__;
+      let fb;
+      try { fb = await fetch('/test-assets/pivot/F1.xlsx'); } catch (e) { return { missing: true, err: String(e) }; }
+      if (!fb.ok) return { missing: true, status: fb.status };
+      const buf = await fb.arrayBuffer();
+      const snap = await S.xlsxToSnapshot(buf);
+      await S.loadSnapshot(snap, '透视刷新.xlsx', null);
+      await new Promise(r => setTimeout(r, 900));
+      const noticeText = document.querySelector('.pivot-notice')?.textContent ?? '';
+      const noticeBtns = [...(document.querySelector('.pivot-notice')?.querySelectorAll('button') ?? [])];
+      const hasRefreshBtn = noticeBtns.some(b => (b.getAttribute('class') || '').includes('pivot-refresh-btn'));
+      const closeBtnFirst = noticeBtns.length > 0 && !(noticeBtns[0].getAttribute('class') || '').includes('pivot-refresh-btn');
+      const created = await S.runTask('pivot-create', {
+        sheet: '订单明细', rows: ['区域'], cols: ['季度'],
+        values: [{ field: '销售额', agg: 'sum' }], name: 'PivotTableRefresh',
+      });
+      await new Promise(r => setTimeout(r, 400));
+      const wb = S.api.getActiveWorkbook();
+      wb.setActiveSheet?.(wb.getSheetByName(created.sheet));
+      const ps = S.api.getActiveWorkbook().getActiveSheet();
+      const g = (a1) => String(ps.getRange(a1).getDisplayValue() ?? '');
+      const before = { f6: g('F6') };
+      const hostSheet = wb.getSheetByName('透视表');
+      const gh = (a1) => String(hostSheet.getRange(a1).getDisplayValue() ?? '');
+      const importedBefore = { b4: gh('B4'), b7: gh('B7') };
+      // 改源两格：订单明细 D2/D3（源区域 A1:D121 的销售额列前两行）
+      const ws = wb.getSheetByName('订单明细');
+      const d2raw = Number(ws.getRange('D2').getValue() ?? 0);
+      const d3raw = Number(ws.getRange('D3').getValue() ?? 0);
+      ws.getRange(1, 3, 1, 1).setValue(12345);
+      ws.getRange(2, 3, 1, 1).setValue(23456);
+      await new Promise(r => setTimeout(r, 300));
+      // 点提示条「刷新」
+      const refreshBtn = noticeBtns.find(b => (b.getAttribute('class') || '').includes('pivot-refresh-btn'));
+      refreshBtn?.click();
+      let toastText = '';
+      for (let i = 0; i < 12; i++) {
+        await new Promise(r => setTimeout(r, 250));
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('已按当前数据刷新')) { toastText = tt; break; }
+      }
+      const after = { f6: g('F6'), b4: gh('B4'), b7: gh('B7') };
+      const expectedTotal = 622739 + (12345 - d2raw) + (23456 - d3raw);
+      // 撤销一步 → 回旧值；重做 → 恢复新值
+      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const undone = { f6: g('F6') };
+      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
+      await new Promise(r => setTimeout(r, 600));
+      const redone = { f6: g('F6') };
+      const doc = S.docs().find(d => d.name === '透视刷新.xlsx');
+      if (doc) {
+        const p = S.closeDoc(doc.key);
+        await new Promise(r => setTimeout(r, 400));
+        const discard = [...document.querySelectorAll('.modal-actions button')].find(b => b.textContent === '不保存');
+        discard?.click();
+        await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
+      }
+      return { missing: false, noticeText, hasRefreshBtn, closeBtnFirst, created: created.created,
+               before, after, expectedTotal, toastText, undone, redone, importedBefore };
+    })()""")
+    if isinstance(r, dict) and r.get("missing"):
+        check(False, f"提示条刷新用例需要先生成夹具 public/test-assets/pivot/F1.xlsx（{r}）")
+    elif isinstance(r, dict):
+        check("1 个数据透视表" in str(r.get("noticeText")), f"提示条刷新：F1 导入提示条出现: {str(r.get('noticeText'))[:60]!r}")
+        check("刷新" in str(r.get("noticeText")), f"提示条刷新：提示条措辞带刷新指引: {str(r.get('noticeText'))[-60:]!r}")
+        check(bool(r.get("hasRefreshBtn")), "提示条刷新：「刷新」按钮出现")
+        check(bool(r.get("closeBtnFirst")), "提示条刷新：关闭按钮仍是 DOM 第一位")
+        check(r.get("created") == "PivotTableRefresh", f"提示条刷新：pivot-create 回执名称（{r.get('created')}）")
+        b = r.get("before") or {}
+        check(b.get("f6") == "622739", f"提示条刷新：刷新前总计 622739（{b.get('f6')}）")
+        a = r.get("after") or {}
+        try:
+            totalOk = abs(float(a.get("f6") or 0) - float(r.get("expectedTotal") or 0)) < 1e-6
+        except Exception:
+            totalOk = False
+        check(totalOk, f"提示条刷新：刷新后总计={a.get('f6')}（期望 {r.get('expectedTotal')}）")
+        ib = r.get("importedBefore") or {}
+        check(a.get("b4") == ib.get("b4") and a.get("b7") == ib.get("b7"), f"提示条刷新：导入透视表静态区保持原样（{ib.get('b4')}/{ib.get('b7')} → {a.get('b4')}/{a.get('b7')}）")
+        tt = str(r.get("toastText") or "")
+        check("已按当前数据刷新 1 张透视表" in tt, f"提示条刷新：toast 报刷新数量（{tt[:80]!r}）")
+        check("PivotTable1" in tt and "不支持应用内重算" in tt, f"提示条刷新：toast 说明导入表不支持（{tt[-100:]!r}）")
+        u = r.get("undone") or {}
+        check(u.get("f6") == "622739", f"提示条刷新：撤销一步回旧总计 622739（{u.get('f6')}）")
+        rd = r.get("redone") or {}
+        try:
+            redoOk = abs(float(rd.get("f6") or 0) - float(r.get("expectedTotal") or 0)) < 1e-6
+        except Exception:
+            redoOk = False
+        check(redoOk, f"提示条刷新：重做恢复新总计（{rd.get('f6')}，期望 {r.get('expectedTotal')}）")
+    else:
+        check(False, f"提示条刷新用例异常: {r}")
+
     # 15.7d 大文件提示
     r = evalexpr("""(async () => {
       const S = window.__SHEETPI__;

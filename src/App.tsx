@@ -91,8 +91,8 @@ import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/S
 import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
-import { parsePivotsFromRaw, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, getPivotDefs, getPivotDefsForSnapshot, registerPivotDef } from "./pivot/pivotStore";
+import { parsePivotsFromRaw, pivotListFromRaw, type ParsedPivot } from "./pivot/parse";
+import { clearPivotDefs, consumePivotSaveOutput, getPivotDefs, getPivotDefsForSnapshot, refreshPivot, registerPivotDef } from "./pivot/pivotStore";
 
 export default function App() {
   // i18n：组件里用 tr / trf（本文件有大量局部变量叫 t，不能直接用 t 这个名字）
@@ -1808,6 +1808,30 @@ export default function App() {
     });
   };
   const closePivotInfo = () => setPivotInfo(null);
+  /** 提示条「刷新」（透视 v2 PV2-1，已裁决策＝全部刷新）：本会话创建的透视表走 refreshPivot 既有链路
+   *  重算静态区（pivotStore → compute/render，一个撤销批次，静态值可撤销）；导入透视表本包不做应用内刷新
+   *  （PV2-2），保持原样并在提示里说明（沿用 unsupported-imported 口径文案）。 */
+  const onPivotNoticeRefresh = async () => {
+    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    if (!doc) return;
+    if (doc.sparse) { showToast(tr("pivot.toast.refreshSparse")); return; }
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
+      const importedNames = pivotListFromRaw(raw).map((p) => p.name).filter(Boolean);
+      const res = await refreshPivot({ unitId, importedNames });
+      if (res.refreshed.length) {
+        dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
+      }
+      const parts: string[] = [];
+      if (res.refreshed.length) parts.push(trf("pivot.toast.refreshed", { n: res.refreshed.length }));
+      for (const u of res.unsupported.slice(0, 3)) parts.push(u.name ? `${u.name}：${u.reason}` : u.reason);
+      showToast(parts.length ? parts.join("\n") : (res.reason ?? tr("pivot.refresh.noneCreated")));
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
   /** 本次保存包含会话内创建的透视表：保存成功后用输出文件重新提取的透视元数据收尾，并清掉对应的会话定义 */
   const applyCreatedPivotSaveResult = (key: string, snapForSave: any, extra: Partial<Doc>) => {
     const defs: any[] = Array.isArray(snapForSave?.__pivotDefs) ? snapForSave.__pivotDefs : [];
@@ -4206,7 +4230,20 @@ export default function App() {
       {pivotNotice && (
         <div className="pivot-notice">
           <span>{trf("app.notice.pivotDetail", { n: pivotNotice.count, sheets: pivotNotice.sheets.length ? trf("app.label.sheetsInParens", { list: pivotNotice.sheets.join(tr("common.listSeparator")) }) : "" })}{(pivotNotice.extras?.length ?? 0) > 0 ? ` ${tr("app.notice.pivotExtras")}` : ""}</span>
+          {/* 关闭按钮必须保持 DOM 第一位（e2e 15.7c 依赖）：靠 order:2 排到最右；新按钮放它后面、同样 order:1（与「查看」同排） */}
           <button onClick={() => setPivotNotice(null)} title={tr("app.tip.closeNotice")} style={{ order: 2 }}>×</button>
+          {has("summary") && !activeDocIsSparse() && (
+            <button
+              className="pivot-refresh-btn"
+              title={tr("pivot.refreshTip")}
+              aria-label={tr("pivot.refreshTip")}
+              onClick={() => void onPivotNoticeRefresh()}
+              style={{
+                order: 1, fontSize: 11.5, lineHeight: 1.3, padding: "3px 9px", border: "1px solid rgba(138,75,0,0.3)",
+                borderRadius: 6, background: "transparent", color: "inherit", cursor: "pointer", whiteSpace: "nowrap",
+              }}
+            >{tr("pivot.refreshBtn")}</button>
+          )}
           <button
             className="pivot-view-btn"
             onClick={openPivotInfo}
