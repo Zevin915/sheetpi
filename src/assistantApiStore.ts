@@ -54,6 +54,8 @@ export interface ApiSnapshotInput {
   conversationId: string;
   /** 管线是否在跑（busy=true 时普通新消息会被拒 409） */
   busy: boolean;
+  /** Y7：当前错误态（send 开始清空、模型调用失败置上）；空串 = 最近一轮没出错 */
+  error?: string;
   /** 面板消息列表（UIMessage 结构：kind = user/assistant/tool/status/web） */
   messages: any[];
   /** 确认卡挂着时的内容；没有则 null */

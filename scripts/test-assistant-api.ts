@@ -126,6 +126,11 @@ function testEntryMapping() {
   // since 过滤由调用方做（filter seq > since）——这里只保证 seq 可比
   const since2 = entries.filter((e) => e.seq > 2);
   assert(since2.length === 2, "since 语义成立（seq > since）");
+
+  // Y7：模型调用失败的一轮在流水里是 status 条目（带本地化错误文案），API 可判读
+  let t7 = mergeTranscript(emptyTrack(), snap({ messages: [{ id: 1, kind: "user", text: "hi" }, { id: 2, kind: "status", text: "这轮没跑完：DeepSeek API 502" }] })).track;
+  const e7 = buildEntries(t7, snap({ messages: [{ id: 1, kind: "user", text: "hi" }, { id: 2, kind: "status", text: "这轮没跑完：DeepSeek API 502" }] }));
+  assert(e7.length === 2 && e7[1].role === "status" && e7[1].text.includes("502"), "失败轮的 status 条目进流水（role=status 带错误文案）");
 }
 
 /* ---------- 确认卡可见性 ---------- */
@@ -196,6 +201,10 @@ function testWiring() {
   assert(bridge.includes("askAnswered: true"), "澄清卡回答回 askAnswered:true（可判读的确定性回执）");
   assert(bridge.includes('error: "doc_not_active"'), "docId 不是活动文档时回 409（不越文档操作）");
   assert(bridge.includes('error: "busy"'), "管线忙时普通消息回 409（不丢消息）");
+  // Y7：失败轮对 API 可见——快照带 error、应答带 lastError，流水里 status 条目留痕
+  assert(sidebar.includes("error: error || \"\""), "快照带当前错误态（send 开始清空、失败置上）");
+  assert(sidebar.includes('kind: "status", text: tf("agent.roundFailed"'), "失败轮在流水里加 status 条目（面板与 API 都看得到）");
+  assert(bridge.includes("lastError: live.error || null"), "messages 应答带 lastError 字段");
   assert(bridge.includes('if (!isTauri) return () => {}'), "浏览器 dev 页无桥（no-op）");
   assert(sidebar.includes("apiBus.answerAsk = (text: string)"), "侧栏把 answerAsk 挂到桥上（免选项也能答）");
   assert(sidebar.includes("answerAsk(v || { skipped: true })"), "空文本按「跳过」语义（与面板 Enter 路径一致）");

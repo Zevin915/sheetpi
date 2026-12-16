@@ -1019,6 +1019,8 @@ export function AgentSidebar(props: Props) {
       conversationId: convId,
       busy: busyRef.current,
       ready: connected || !!(window as any).__SHEETPI__?.agentMock,
+      // Y7：当前错误态（send 开始时清空、失败时置上）——API 靠它区分「模型挂了」和「模型没话说」
+      error: error || "",
       messages,
       pendingConfirm: pending ? { name: pending.name, args: pending.args, note: pending.note } : null,
       pendingAsk: pendingAsk ? { question: pendingAsk.question, options: pendingAsk.options } : null,
@@ -1935,8 +1937,12 @@ export function AgentSidebar(props: Props) {
       add({ id: nextId(), kind: "status", text: tf("sb.toolRoundsLimit", { n: Math.max(4, Math.min(999, Number(maxToolRounds) || 30)) }) });
     } catch (e: any) {
       if (e?.name !== "AbortError") {
-        setError(e?.message ?? String(e));
-        logEvent({ type: "ai.error", actor: "ai", action: "request", detail: String(e?.message ?? e).slice(0, 120) });
+        const msg = String(e?.message ?? e);
+        setError(msg);
+        // Y7：失败的一轮也要在对话里留痕（面板看得到来龙去脉，API 也能从流水里判读「模型挂了」），
+        // 否则用户消息进去了、回复没有，外部代理分不清「模型没话说」和「这轮根本没跑成」
+        add({ id: nextId(), kind: "status", text: tf("agent.roundFailed", { msg: msg.slice(0, 160) }) });
+        logEvent({ type: "ai.error", actor: "ai", action: "request", detail: msg.slice(0, 120) });
       }
     } finally {
       setBusy(false);

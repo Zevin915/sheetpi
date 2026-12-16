@@ -185,6 +185,8 @@ export function installAssistantApi(opts: AssistantApiOptions): () => void {
             docName: doc?.name ?? "",
             conversationId: live.conversationId,
             busy: live.busy,
+            // Y7：最近一轮的失败原因（成功轮为空串 → null）；配合流水里的 status 条目一起看
+            lastError: live.error || null,
             pendingConfirm: pendingConfirmView(live.pendingConfirm),
             pendingAsk: live.pendingAsk,
             cursor,

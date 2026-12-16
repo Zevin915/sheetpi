@@ -78,6 +78,8 @@ INJECT_SCRIPT = r"""
       if (/问问我/.test(text)) {
         return { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "call-ask", type: "function", function: { name: "ask_user", arguments: JSON.stringify({ question: "用哪个口径？", options: [] } }) } }] }] };
       }
+      // Y7：模拟模型故障——send 的 catch 会把失败写进流水（status 条目）与错误态
+      if (/模型故障/.test(text)) { throw new Error("mock-model-down"); }
       const call = /加粗/.test(text)
         ? { id: "call-bold", type: "function", function: { name: "task", arguments: JSON.stringify({ task: "format-style", params: { range: "B2:C3", style: { bold: true } } }) } }
         : /C4/.test(text)
@@ -376,6 +378,37 @@ def main():
             return b if (chosen and not b.get("pendingAsk")) else None
 
         check(poll(ask_done, 60) is not None, "回答送达：回执 chosen=回答原文 + 澄清卡消失")
+
+        # 8d) Y7：模型抛错对 API 可见（lastError + 流水 status 条目），下一轮恢复
+        st, sent5 = http("POST", "/v1/message", {"text": "模拟一次模型故障"}, token=cfg["token"])
+        check(st == 200, "模型故障那条 POST 仍 200（入队即回）")
+
+        def fail_round():
+            b = get_msgs()
+            if not b or not b.get("lastError"):
+                return None
+            msgs = b.get("messages") or []
+            status = any(m.get("role") == "status" and "mock-model-down" in (m.get("text") or "") for m in msgs)
+            busy_gone = b.get("busy") is False
+            return b if (status and busy_gone) else None
+
+        check(poll(fail_round, 60) is not None, "模型抛错：lastError 可见 + 流水有 status 条目 + busy 回落")
+        st, sent6 = http("POST", "/v1/message", {"text": "再问问我口径"}, token=cfg["token"])
+        check(st == 200, "故障后下一条 POST 正常收下")
+        ask2 = poll(lambda: (get_msgs() or {}).get("pendingAsk"), 30)
+        check(ask2 is not None, "故障后澄清卡照常挂起")
+        st, answered2 = http("POST", "/v1/message", {"text": "口径 B"}, token=cfg["token"])
+        check(st == 200 and answered2.get("askAnswered") is True, "故障后回答照常收下")
+
+        def recovered():
+            b = get_msgs()
+            if not b:
+                return None
+            msgs = b.get("messages") or []
+            chosen = any(m.get("role") == "tool" and receipt_dict(m).get("chosen") == "口径 B" for m in msgs)
+            return b if (chosen and not b.get("lastError") and not b.get("pendingAsk")) else None
+
+        check(poll(recovered, 60) is not None, "下一轮成功后 lastError 清空（恢复可判读）")
 
         # 9) 参数校验负例（不碰模型）
         st, body = http("POST", "/v1/message", {}, token=cfg["token"])
