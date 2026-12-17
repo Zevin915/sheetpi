@@ -11,7 +11,23 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPivotPackage } from "../src/pivot/packageCheck";
 import {
+  buildDateBuckets,
+  dateBucketKey,
+  dateBucketStartIso,
+  numericBinIndexOf,
+  numericBinLabels,
+} from "../src/pivot/grouping";
+import {
+  checkCalcFields,
+  evaluateCalcColumns,
+  findCalcRefCycle,
+  isCalcFormulaSupported,
+  parseCalcFormula,
+} from "../src/pivot/calcField";
+import {
   buildPivotList,
+  parseA1Span,
+  parseCacheDefinition,
   parseCacheDefinitionDetail,
   parsePivotsFromRaw,
   parsePivotsFromSnapshot,
@@ -22,8 +38,10 @@ import {
   type PivotRawLike,
 } from "../src/pivot/parse";
 import {
+  canonicalDateLabel,
   cellRef,
   columnName,
+  dateLabelCandidates,
   defaultValueCaption,
   formatRangeRef,
   parseCellRef,
@@ -31,9 +49,11 @@ import {
   pivotError,
   pivotFieldNames,
   pivotHeaderRowCount,
+  pivotLabelMatchesItem,
   pivotLocationOffsets,
   rangeRefFromSize,
   validatePivotSpec,
+  type PivotDateOrder,
   type PivotGrid,
   type PivotSharedItems,
   type PivotSpec,
@@ -53,10 +73,12 @@ import {
   pivotValueFieldCapabilities,
   pivotValuesEqual,
   type PivotComputedValue,
+  type PivotComputeResult,
 } from "../src/pivot/compute";
 import {
   PIVOT_INDENT_PX,
   PIVOT_RENDER_COLORS,
+  pivotAreaSignature,
   pivotHeaderSignature,
   renderCellAt,
   renderPivot,
@@ -64,18 +86,33 @@ import {
   type PivotRenderStyle,
 } from "../src/pivot/render";
 import {
+  applyPivotRespec,
   attachCreatedPivots,
   clearPivotDefs,
   computeRefreshedPivot,
   consumePivotSaveOutput,
+  dropReplacedImportedTables,
   getPivotDefs,
   hostMatchesPivotHeader,
   pivotGridFromSnapshot,
+  readPivotSourceGrid,
+  refreshPivot,
   registerPivotDef,
   resetPivotDefsForTests,
+  shiftHostCellForPageFields,
   type PivotSessionDef,
 } from "../src/pivot/pivotStore";
 import { detectPivotTables, extractPivotParts, snapshotToXlsx, xlsxToSnapshot } from "../src/convert";
+import {
+  convertImportedPivot,
+  importedSpecIssueText,
+  judgeImportedRefreshable,
+  resolvePageFieldSelection,
+  type ImportedSpecContext,
+  type ImportedSpecConversion,
+} from "../src/pivot/importedSpec";
+import { pivotAxisLabels } from "../src/pivot/compute";
+import { pivotPageFieldDisplayText } from "../src/pivot/render";
 
 let ok = 0;
 let fail = 0;
@@ -1448,10 +1485,17 @@ function testPivotParserRecalcSupport(): void {
   );
   const pctPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: pctTable }))[0];
   assert(pctPivot && pctPivot.values[0].showDataAs === "percentOfTotal", "showDataAs 原值被解析");
-  assert(pctPivot && !pctPivot.recalc.supported, "showDataAs 非 normal：不支持应用内重算");
-  const pctReason = pctPivot?.recalc.reasons.find((r) => r.kind === "showDataAs");
+  assert(pctPivot && pctPivot.recalc.supported === true, "showDataAs=percentOfTotal：常用档，支持应用内重算（PV2-6 放宽）");
+  // 不支持档仍报 issue（蓝本 §4「PivotRecalcIssue.showDataAs 只对不支持档报」）
+  const unsupportedSdaTable = PARSE_TABLE_XML.replace(
+    'name="求和项:金额" fld="1" subtotal="sum"',
+    'name="求和项:金额" fld="1" subtotal="sum" showDataAs="percentDiff"',
+  );
+  const unsupportedSda = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: unsupportedSdaTable }))[0];
+  assert(unsupportedSda && !unsupportedSda.recalc.supported, "showDataAs=percentDiff（不支持档）：不支持应用内重算");
+  const pctReason = unsupportedSda?.recalc.reasons.find((r) => r.kind === "showDataAs");
   assert(
-    !!pctReason && pctReason.field === "求和项:金额" && pctReason.detail === "percentOfTotal",
+    !!pctReason && pctReason.field === "求和项:金额" && pctReason.detail === "percentDiff",
     "showDataAs：原因带标题 / 值",
   );
   const explicitNormalTable = PARSE_TABLE_XML.replace(
@@ -1461,7 +1505,7 @@ function testPivotParserRecalcSupport(): void {
   const explicitNormal = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: explicitNormalTable }))[0];
   assert(explicitNormal?.recalc.supported === true, "showDataAs=normal 仍支持应用内重算");
 
-  // 计算字段
+  // 计算字段（PV2-7 判定第 1 条放宽：白名单内公式不再判只读；白名单外维持）
   const calcCache = PARSE_CACHE_XML.replace(
     PARSE_AMOUNT_FIELD,
     `<cacheField name="金额" numFmtId="0" formula="类别*2"><sharedItems containsNumber="1" count="0"/></cacheField>`,
@@ -1472,11 +1516,20 @@ function testPivotParserRecalcSupport(): void {
     "cache 解析：计算字段 formula",
   );
   const calcPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: calcCache }))[0];
-  assert(calcPivot && !calcPivot.recalc.supported, "计算字段：不支持应用内重算");
-  const calcReason = calcPivot?.recalc.reasons.find((r) => r.kind === "calculatedField");
+  assert(calcPivot && calcPivot.recalc.supported && (calcPivot.calcFields ?? []).length === 1 &&
+      calcPivot.calcFields?.[0]?.formula === "类别*2" && calcPivot.calcFields?.[0]?.index === 1,
+    "计算字段：白名单内公式支持应用内重算并带 calcFields（PV2-7）");
+  assert(!calcPivot?.recalc.reasons.some((r) => r.kind === "calculatedField"), "计算字段：白名单内不再给原因");
+  const calcBadCache = PARSE_CACHE_XML.replace(
+    PARSE_AMOUNT_FIELD,
+    `<cacheField name="金额" numFmtId="0" formula="SUM(类别)*2"><sharedItems containsNumber="1" count="0"/></cacheField>`,
+  );
+  const calcBadPivot = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: calcBadCache }))[0];
+  assert(calcBadPivot && !calcBadPivot.recalc.supported, "计算字段：白名单外（聚合函数）不支持应用内重算");
+  const calcReason = calcBadPivot?.recalc.reasons.find((r) => r.kind === "calculatedField");
   assert(
-    !!calcReason && calcReason.field === "金额" && calcReason.detail === "类别*2",
-    "计算字段：原因带字段 / 公式",
+    !!calcReason && calcReason.field === "金额" && calcReason.detail === "SUM(类别)*2",
+    "计算字段：白名单外原因带字段 / 公式",
   );
 
   // 不支持的聚合方式（product 等 PivotAgg 以外的 subtotal）
@@ -1508,22 +1561,32 @@ function testPivotParserRecalcSupport(): void {
     "外部数据源：不支持应用内重算",
   );
 
-  // 多种限制同时存在：原因全部列出
-  const combo = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCache, tableXml: pctTable }))[0];
+  // 多种限制同时存在：原因全部列出（PV2-6 起 percentOfTotal 不再是限制，换成 percentDiff）
+  const unsupportedSdaTable2 = PARSE_TABLE_XML.replace(
+    'name="求和项:金额" fld="1" subtotal="sum"',
+    'name="求和项:金额" fld="1" subtotal="sum" showDataAs="percentDiff"',
+  );
+  const combo = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCache, tableXml: unsupportedSdaTable2 }))[0];
   assert(
     combo && !combo.recalc.supported && combo.recalc.reasons.length === 2 &&
       combo.recalc.reasons.some((r) => r.kind === "groupedField") &&
       combo.recalc.reasons.some((r) => r.kind === "showDataAs"),
-    "多重限制：原因全部列出（分组 + showDataAs）",
+    "多重限制：原因全部列出（分组 + showDataAs 不支持档）",
   );
 
-  // pivot-list 数据来源也带出重算限制
+  // pivot-list 数据来源也带出重算限制（PV2-7：白名单内计算字段 → 可重算；白名单外 → calculatedField 原因）
   const listItems = pivotListFromRaw(makeMinimalPivotRaw({ cacheXml: calcCache }));
   assert(
     listItems.length === 1 && listItems[0].name === "PivotTable1" && listItems[0].hostSheet === "透视" &&
       listItems[0].sourceSheet === "明细" && listItems[0].sourceRef === "A1:C4" &&
-      !listItems[0].recalc.supported && listItems[0].recalc.reasons[0]?.kind === "calculatedField",
-    "pivot-list：带出源区域与重算限制原因",
+      listItems[0].recalc.supported,
+    "pivot-list：带出源区域与重算口径（白名单内计算字段可重算）",
+  );
+  const listBadItems = pivotListFromRaw(makeMinimalPivotRaw({ cacheXml: calcBadCache }));
+  assert(
+    listBadItems.length === 1 && !listBadItems[0].recalc.supported &&
+      listBadItems[0].recalc.reasons[0]?.kind === "calculatedField",
+    "pivot-list：白名单外计算字段仍带重算限制原因",
   );
 }
 // ---------- PB-3：聚合引擎 / 紧凑布局渲染 / 缩进映射 / 撤销联动 / 保存 ----------
@@ -2289,6 +2352,3254 @@ function testPivotStoreAndRefreshCore(): void {
   assert(hostMatchesPivotHeader(snap, { ...def, header: next.def.header }) === false, "刷新后指纹与旧静态区不一致（列标签 Q2→Q3，需重写后才一致）");
 }
 
+/** PV2-1（提示条「刷新」）纯函数口径：会话表改源 → 重算 → 静态区变化 → 撤销回原（表头指纹口径）+ 多张表全部刷新。
+ *  说明：refreshPivot 的 Univer 写入链路进不了 Node（动态 import univer 带 CSS），全链路接线由 e2e 15.7c6 覆盖；
+ *  这里验证的是刷新链路的纯函数核心（computeRefreshedPivot + 会话登记 + 撤销联动的指纹契约）。 */
+function testNoticeRefreshAll(): void {
+  console.log("== PV2-1: 提示条刷新（会话表重算 / 撤销口径 / 多表全部刷新） ==");
+  resetPivotDefsForTests();
+
+  // 场景 1：单张会话表——改源两处（一处数值、一处列项）→ 刷新重算 → 静态区变化；撤销回旧静态区后定义按指纹丢弃
+  const spec1 = renderTestSpec({ name: "PivotTable1" });
+  const render1 = renderPivotFromGrid(spec1, renderGrid, zhOpts).render;
+  const def1: PivotSessionDef = {
+    spec: spec1,
+    header: pivotHeaderSignature(render1),
+    headerRows: render1.headerRows,
+    rows: render1.rows,
+    cols: render1.cols,
+    hostSheetId: "sheet2",
+  };
+  const snapOld = createdPivotSnapshot(spec1, renderGrid, render1); // 刷新前的静态区（= 撤销一步之后的状态）
+  registerPivotDef("u-pv21", def1);
+  assert(getPivotDefs("u-pv21").length === 1, "PV2-1 刷新：会话表已登记");
+
+  const grid1b = renderGrid.map((r) => r.slice()) as PivotGrid;
+  grid1b[1][3] = 1000; // 数值改：东区/甲/Q1 100 → 1000
+  for (const row of grid1b.slice(1) as any[][]) if (row[2] === "Q2") row[2] = "Q3"; // 列项改：Q2 → Q3（表头随新源变化）
+  const next1 = computeRefreshedPivot(def1, grid1b, zhOpts);
+  assert(next1.render.cells.some((c) => c.v === 1000), "PV2-1 刷新：静态区按新源重算（数值 1000 出现）");
+  assert(next1.render.cells.some((c) => c.v === "Q3") && !next1.render.cells.some((c) => c.v === "Q2"), "PV2-1 刷新：列项随新源更新（Q3 出现、Q2 消失）");
+  assert(JSON.stringify(next1.def.header) !== JSON.stringify(def1.header), "PV2-1 刷新：会话定义表头指纹更新");
+  assert(next1.def.rows === next1.render.rows && next1.def.cols === next1.render.cols, "PV2-1 刷新：会话定义尺寸随新渲染更新");
+
+  // 重绘后（writePivotRenderToSheet 的值写回）宿主表与新指纹一致 → 保存时定义照常写入（与创建同一条校验）
+  const snapRefreshed = createdPivotSnapshot(next1.spec, grid1b, next1.render);
+  assert(hostMatchesPivotHeader(snapRefreshed, next1.def), "PV2-1 刷新：重绘后宿主表与新指纹一致（保存时定义写入）");
+  // 撤销一步 = 静态区回到刷新前（旧 render）：新指纹不再匹配 → 保存时按 host-header-mismatch 丢弃定义、静态值保持旧值
+  assert(hostMatchesPivotHeader(snapOld, next1.def) === false, "PV2-1 撤销：撤销回旧静态区后新指纹不匹配（保存时定义丢弃）");
+  assert(hostMatchesPivotHeader(snapOld, def1), "PV2-1 撤销：旧静态区与旧定义仍一致（撤销后文件不写新定义）");
+
+  // 场景 2：多张表全部刷新——两张会话表（不同宿主/名）各自改源，逐张走同一条重算链路
+  //（refreshPivot 不带 name 时遍历该工作簿全部 defs；提示条按钮与 AI 执行器都走这条路径）
+  resetPivotDefsForTests();
+  const gridEast = renderGrid.map((r) => r.slice()) as PivotGrid;
+  for (const row of gridEast.slice(1) as any[][]) {
+    if (row[0] === "东区") row[0] = "东南区"; // 表 A 的源：区域改名（数据区标签变）
+    if (row[2] === "Q2") row[2] = "Q3"; // 表 A 的源：列项改名（表头指纹随之变化）
+  }
+  const gridWest = renderGrid.map((r) => r.slice()) as PivotGrid;
+  gridWest[5][3] = 800; // 表 B 的源：西区/甲/Q2 80 → 800（纯数值）
+  const specA = renderTestSpec({ name: "PivotTable1", source: { sheet: "明细A", ref: "A1:D6" }, host: { sheet: "透视A", cell: "A1" } });
+  const specB = renderTestSpec({ name: "PivotTable2", source: { sheet: "明细B", ref: "A1:D6" }, host: { sheet: "透视B", cell: "A1" } });
+  const renderA = renderPivotFromGrid(specA, renderGrid, zhOpts).render;
+  const renderB = renderPivotFromGrid(specB, renderGrid, zhOpts).render;
+  registerPivotDef("u-multi", { spec: specA, header: pivotHeaderSignature(renderA), headerRows: renderA.headerRows, rows: renderA.rows, cols: renderA.cols, hostSheetId: "sheet2" });
+  registerPivotDef("u-multi", { spec: specB, header: pivotHeaderSignature(renderB), headerRows: renderB.headerRows, rows: renderB.rows, cols: renderB.cols, hostSheetId: "sheet3" });
+  assert(getPivotDefs("u-multi").length === 2, "PV2-1 全部刷新：两张会话表并存");
+
+  const nextA = computeRefreshedPivot(getPivotDefs("u-multi")[0], gridEast, zhOpts);
+  const nextB = computeRefreshedPivot(getPivotDefs("u-multi")[1], gridWest, zhOpts);
+  assert(nextA.render.cells.some((c) => c.v === "东南区") && !nextA.render.cells.some((c) => c.v === "东区"), "PV2-1 全部刷新：表 A 按自己的源重算（东南区出现、东区消失）");
+  assert(nextA.render.cells.some((c) => c.v === "Q3") && !nextA.render.cells.some((c) => c.v === "Q2"), "PV2-1 全部刷新：表 A 列项随新源更新（Q3 出现、Q2 消失）");
+  assert(nextB.render.cells.some((c) => c.v === 800), "PV2-1 全部刷新：表 B 按自己的源重算（800 出现）");
+  assert(JSON.stringify(nextA.def.header) !== JSON.stringify(pivotHeaderSignature(renderA)), "PV2-1 全部刷新：表 A 指纹更新");
+  assert(JSON.stringify(nextB.def.header) === JSON.stringify(pivotHeaderSignature(renderB)), "PV2-1 全部刷新：表 B 纯数值变化、表头指纹不变");
+
+  registerPivotDef("u-multi", nextA.def);
+  registerPivotDef("u-multi", nextB.def);
+  const after = getPivotDefs("u-multi");
+  assert(
+    after.length === 2 &&
+      after.every((d) =>
+        d.spec.name === "PivotTable1"
+          ? JSON.stringify(d.header) === JSON.stringify(nextA.def.header)
+          : JSON.stringify(d.header) === JSON.stringify(nextB.def.header),
+      ),
+    "PV2-1 全部刷新：注册表逐张更新、仍为两张",
+  );
+  resetPivotDefsForTests();
+}
+
+function testImportedSpecConverter(): void {
+  console.log("== PV2-2: 导入表转换判定（蓝本 §2.1 判定表 12 条，逐条正/反例） ==");
+  const kindsOf = (res: ImportedSpecConversion): string => (res.ok ? "可转换" : res.issues.map((i) => `r${i.rule}:${i.kind}${i.field ? "/" + i.field : ""}`).join(", "));
+  const verdict = (p: ParsedPivot, ok: boolean, wantIssue: string | null, label: string, ctx: ImportedSpecContext = {}): ImportedSpecConversion => {
+    const res = convertImportedPivot(p, ctx);
+    assert(res.ok === ok, `${label}：判定=${kindsOf(res)}（期望 ${ok ? "可转换" : `含 ${wantIssue}`}`);
+    if (!ok && !res.ok && wantIssue) {
+      assert(res.issues.some((i) => `${i.rule}:${i.kind}` === wantIssue), `${label}：原因含 ${wantIssue}`);
+    }
+    return res;
+  };
+  const parsed = (tableXml?: string, cacheXml?: string): ParsedPivot => parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml, cacheXml }))[0];
+
+  // 基线（正例）：单行字段 + 求和值字段，全表默认档
+  const base = parsed();
+  const baseRes = verdict(base, true, null, "判定表基线");
+  assert(baseRes.ok && baseRes.spec.host.cell === "A3" && baseRes.spec.host.sheet === "透视", "判定表基线：host（透视!A3）");
+  assert(baseRes.ok && baseRes.spec.source.sheet === "明细" && baseRes.spec.source.ref === "A1:C4", "判定表基线：源区域");
+  assert(baseRes.ok && baseRes.spec.rows.length === 1 && baseRes.spec.rows[0] === "类别", "判定表基线：行字段=类别");
+  assert(baseRes.ok && baseRes.spec.values.length === 1 && baseRes.spec.values[0].agg === "sum" && baseRes.spec.values[0].caption === "求和项:金额", "判定表基线：值字段 sum/标题保留");
+
+  // 第 1 条：PB-2 五类透传（分组 / showDataAs / 计算字段 / 白名单外聚合 / 外部源）
+  const groupedCache = PARSE_CACHE_XML.replace(
+    '<cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField>',
+    '<cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/><fieldGroup><rangePr groupInterval="10" startNum="0" endNum="100"/></fieldGroup><groupItems count="2"><s v="0-10"/><s v="10-100"/></groupItems></cacheField>',
+  );
+  verdict(parsed(undefined, groupedCache), false, "1:groupedField", "第 1 条：分组字段");
+  // PV2-6 放宽：支持档 showDataAs 不再判只读，改为「带进 spec」；不支持档（percentDiff）仍报
+  const sdaOk = convertImportedPivot(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"')), {});
+  assert(sdaOk.ok && sdaOk.spec.values[0]?.showDataAs === "percentOfTotal", "第 1 条放宽：percentOfTotal 可转换且档位带进 spec");
+  verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentDiff"')), false, "1:showDataAs", "第 1 条：不支持档仍只读");
+  verdict(parsed(undefined, PARSE_CACHE_XML.replace("<cacheField name=\"类别\"", "<cacheField name=\"类别\" formula=\"类别&amp;金额\"")), false, "1:calculatedField", "第 1 条：计算字段");
+  verdict(parsed(PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="product"')), false, "1:unsupportedAggregation", "第 1 条：白名单外聚合");
+  verdict(parsed(undefined, PARSE_CACHE_XML.replace('<worksheetSource ref="A1:C4" sheet="明细"/>', '<worksheetSource name="明细"/>')), false, "1:externalSource", "第 1 条：按表名取源（无 ref）");
+
+  // 第 2 条：非紧凑布局
+  verdict(parsed(PARSE_TABLE_XML.replace('dataCaption="值"', 'dataCaption="值" compact="0" compactData="0"')), false, "2:layout-not-compact", "第 2 条：非紧凑布局");
+  // （F3 式「只写 outline=1」不改 compact 缺省，仍是紧凑：已在夹具实测里覆盖）
+
+  // 第 3 条：小计在下方
+  verdict(parsed(PARSE_TABLE_XML.replace('<pivotField axis="axisRow" showAll="0">', '<pivotField axis="axisRow" subtotalTop="0" showAll="0">')), false, "3:subtotal-below", "第 3 条：小计在下方");
+
+  // 第 4 条：多列字段
+  verdict(parsed(PARSE_TABLE_XML.replace('<rowFields count="1"><field x="0"/></rowFields>', '<rowFields count="1"><field x="0"/></rowFields><colFields count="2"><field x="0"/><field x="1"/></colFields>')), false, "4:multi-col-fields", "第 4 条：多列字段");
+
+  // 第 5 条：值字段占位落位（行上出现 -2；列上 -2 不在末位）
+  verdict(parsed(PARSE_TABLE_XML.replace('<rowFields count="1"><field x="0"/></rowFields>', '<rowFields count="2"><field x="0"/><field x="-2"/></rowFields>')), false, "5:value-field-position", "第 5 条：值字段在行轴");
+  verdict(parsed(PARSE_TABLE_XML.replace('<colItems count="1"><i/></colItems>', '<colFields count="2"><field x="-2"/><field x="1"/></colFields><colItems count="1"><i/></colItems>')), false, "5:value-field-position", "第 5 条：-2 不在列轴末位");
+
+  // 第 6 条：隐藏项 / 自定义项序
+  verdict(parsed(PARSE_TABLE_XML.replace('<items count="1"><item t="default"/></items>', '<items count="3"><item x="0"/><item h="1" x="1"/><item t="default"/></items>')), false, "6:hidden-or-reordered-items", "第 6 条：字段里筛掉一项");
+  verdict(parsed(PARSE_TABLE_XML.replace('<items count="1"><item t="default"/></items>', '<items count="3"><item x="1"/><item x="0"/><item t="default"/></items>')), false, "6:hidden-or-reordered-items", "第 6 条：项序非恒等");
+
+  // 多行字段用的底表：3 个行字段 + 1 个值字段（cache 三字段：类别/金额/数量）
+  const MULTI_CACHE_XML = PARSE_CACHE_XML.replace(
+    "</cacheFields>",
+    '<cacheField name="数量" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields>',
+  ).replace('count="2"', 'count="3"');
+  const multiTable = (f0: string, f1: string, f2: string, f3: string): string =>
+    PARSE_TABLE_XML
+      .replace('count="2"', 'count="4"')
+      .replace('<pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField>', `<pivotField axis="axisRow" showAll="0" ${f0}><items count="1"><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0" ${f1}/><pivotField axis="axisRow" showAll="0" ${f2}/><pivotField axis="axisRow" showAll="0" ${f3}/>`)
+      .replace('<rowFields count="1"><field x="0"/></rowFields>', '<rowFields count="3"><field x="0"/><field x="1"/><field x="2"/></rowFields>')
+      .replace('<dataField name="求和项:金额" fld="1" subtotal="sum"/>', '<dataField name="求和项:金额" fld="1" subtotal="sum"/><dataField name="求和项:数量" fld="2" subtotal="sum"/>')
+      .replace('<dataFields count="1">', '<dataFields count="2">');
+  const multiParsed = (f0: string, f1: string, f2: string, f3: string): ParsedPivot =>
+    parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: multiTable(f0, f1, f2, f3), cacheXml: MULTI_CACHE_XML }))[0];
+
+  // 第 7 条：小计方式不是默认档（defaultSubtotal 关 + 具体勾选开）
+  verdict(multiParsed("", 'defaultSubtotal="0" sumSubtotal="1"', "", ""), false, "7:non-default-subtotal", "第 7 条：小计方式非默认档");
+  // 第 8 条：各字段小计开关不一致（外层两个字段一开一关）
+  verdict(multiParsed("", 'defaultSubtotal="0"', "", ""), false, "8:subtotal-switch-mixed", "第 8 条：小计开关不一致");
+  // 第 8/9 条正例：全开（真实 Excel 缺省形状）
+  const allOn = multiParsed("", "", "", "");
+  const allOnRes = verdict(allOn, true, null, "第 8/9 条：外层全开（正例）");
+  assert(allOnRes.ok && allOnRes.spec.rowSubtotals === true, "第 8/9 条正例：spec.rowSubtotals=true");
+  // 第 9 条：多级行且关闭小计（全关）
+  const allOff = multiParsed('defaultSubtotal="0"', 'defaultSubtotal="0"', 'defaultSubtotal="0"', 'defaultSubtotal="0"');
+  const allOffRes = verdict(allOff, false, "9:multi-row-no-subtotal", "第 9 条：多级行且关闭小计");
+  assert(!allOffRes.ok && allOffRes.issues.length === 1 && allOffRes.issues[0].kind === "multi-row-no-subtotal", "第 9 条：只有这一条原因（第 8 条不误报）");
+  // 第 9 条正例：单行字段关小计（F1 形态，不多级行）
+  // （F1 夹具实测里覆盖：defaultSubtotal="0" 单行字段可转换）
+  // 第 10 条：内层行字段分列显示
+  verdict(multiParsed("", 'compact="0"', "", ""), false, "10:inner-row-field-split", "第 10 条：内层行字段分列");
+
+  // 第 11 条：页字段（带选中项 / 多选编码 / ref 里含页字段行）
+  const pageTable = (pageFieldAttrs: string, pfAttrs: string, firstHeaderRow = "1"): string =>
+    PARSE_TABLE_XML
+      .replace('count="2"', 'count="3"')
+      .replace('<pivotField dataField="1" showAll="0"/>', '<pivotField dataField="1" showAll="0"/><pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField>')
+      .replace(`<pivotField axis="axisPage"`, `<pivotField ${pfAttrs} axis="axisPage"`)
+      .replace('<colItems count="1"><i/></colItems>', `<pageFields count="1"><pageField fld="2"${pageFieldAttrs}/></pageFields><colItems count="1"><i/></colItems>`)
+      .replace('firstHeaderRow="1"', `firstHeaderRow="${firstHeaderRow}"`);
+  verdict(parsed(pageTable(' item="1"', "")), false, "11:page-field-filtered", "第 11 条：页字段带选中项");
+  verdict(parsed(pageTable("", 'multipleItemSelectionAllowed="1"')), false, "11:page-field-filtered", "第 11 条：页字段多选编码");
+  verdict(parsed(pageTable("", "", "2")), false, "11:page-field-filtered", "第 11 条：ref 里含页字段行（firstHeaderRow>1）");
+
+  // 第 12 条：源可用（表存在 / ref 合法 / 值字段个数 / 表头对账）
+  const ctxFull: ImportedSpecContext = { sheetNames: ["明细", "透视"], sourceHeader: ["类别", "金额"] };
+  verdict(base, true, null, "第 12 条：源在、表头对得上（正例）", ctxFull);
+  verdict(base, false, "12:source-sheet-missing", "第 12 条：源表不在", { sheetNames: ["其他"], sourceHeader: ctxFull.sourceHeader });
+  verdict(base, false, "12:source-header-mismatch", "第 12 条：表头对不上", { sheetNames: ctxFull.sheetNames, sourceHeader: ["类别X", "金额"] });
+  verdict(parsed(undefined, PARSE_CACHE_XML.replace('ref="A1:C4"', 'ref="A1:C"')), false, "12:source-ref-invalid", "第 12 条：源区域引用非法");
+  const fourValues = PARSE_TABLE_XML
+    .replace('<dataFields count="1"><dataField name="求和项:金额" fld="1" subtotal="sum"/></dataFields>',
+      '<dataFields count="4"><dataField name="a" fld="1" subtotal="sum"/><dataField name="b" fld="1" subtotal="count"/><dataField name="c" fld="1" subtotal="avg"/><dataField name="d" fld="1" subtotal="max"/></dataFields>');
+  verdict(parsed(fourValues), false, "12:value-count-unsupported", "第 12 条：值字段 4 个");
+
+  // 值字段标题：dataField 无 name 时才补缺省标题（蓝本 §2.1：改过名的不能被界面语言冲掉）
+  const unnamed = parsed(PARSE_TABLE_XML.replace('name="求和项:金额" ', ""));
+  const unnamedRes = convertImportedPivot(unnamed, {});
+  assert(unnamedRes.ok && unnamedRes.spec.values[0].caption === defaultValueCaption("金额", "sum", "zh-CN"), "值字段标题：dataField 无 name 补缺省标题");
+  const enRes = convertImportedPivot(unnamed, { lang: "en-US" });
+  assert(enRes.ok && enRes.spec.values[0].caption === defaultValueCaption("金额", "sum", "en-US"), "值字段标题：缺省标题按界面语言");
+
+  // 原因文案（zh/en 各抽两条带参数的）
+  const hiddenIssue = { rule: 6 as const, kind: "hidden-or-reordered-items" as const, field: "区域" };
+  assert(importedSpecIssueText(hiddenIssue, "zh-CN").includes("区域") && importedSpecIssueText(hiddenIssue, "zh-CN").includes("筛掉"), "原因文案 zh：隐藏项带字段名");
+  assert(importedSpecIssueText(hiddenIssue, "en-US").includes("Region") === false && importedSpecIssueText(hiddenIssue, "en-US").length > 0, "原因文案 en：非空");
+  const colIssue = { rule: 4 as const, kind: "multi-col-fields" as const, detail: "2" };
+  assert(importedSpecIssueText(colIssue, "zh-CN").includes("2"), "原因文案 zh：多列字段带数量");
+
+  // pivot-list 口径（R23）：judgeImportedRefreshable 与转换判定同结论
+  assert(judgeImportedRefreshable(base).refreshable === true, "pivot-list 口径：基线可刷新");
+  assert(judgeImportedRefreshable(allOff).refreshable === false, "pivot-list 口径：关小计多级行不可刷新");
+  resetPivotDefsForTests();
+}
+
+interface ImportedFixtureExpectation {
+  name: string;
+  ok: boolean;
+  issues?: string[];
+  /** 可转换时的 spec 抽查 */
+  spec?: { rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: string; caption: string }[]; hostSheet: string; hostCell: string; sourceSheet: string; rowSubtotals: boolean };
+  /** 可转换时的页字段选中项抽查（PV2-5；键 = 字段名） */
+  filterSelections?: Record<string, string | string[] | null>;
+  /** 多选编码的语义抽查：filterSelections = 缓存共享项全集 − h="1" 隐藏项（共享项序） */
+  filterSelectionsMinusHidden?: { field: string; hiddenLabel: string };
+  /** 可转换且宿主表带静态区时：转换 → compute/render → 静态区逐格对拍 */
+  staticCheck?: boolean;
+  /** PV2-7：spec.calcFields 抽查（转换判定放宽后白名单内计算字段带进 spec） */
+  calc?: { name: string; formula: string }[];
+}
+
+async function testImportedSpecFixtures(): Promise<void> {
+  console.log("== PV2-2: 夹具转换实测（F1-F4 / a/ 五份 / F5 真实样本组 / POI 样本） ==");
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = join(repoRoot, "public", "test-assets", "pivot");
+  if (!existsSync(dir)) {
+    assert(false, "夹具目录 public/test-assets/pivot 存在（先跑 make-pivot-fixtures.ts 与 make-pivot-a-check.ts）");
+    return Promise.resolve();
+  }
+  const zhSum = "求和项:销售额";
+  const zhCount = "计数项:销售额";
+  const cases: { file: string; tables: ImportedFixtureExpectation[] }[] = [
+    { file: "F1.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    { file: "F1s.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    { file: "F2.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true, spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    { file: "F2s.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false, spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: false } }] },
+    {
+      file: "F3.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域", "产品"], cols: ["季度"], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }, { field: "销售额", agg: "count", caption: zhCount }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    { file: "F3s.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false }] },
+    {
+      file: "F4.xlsx", tables: [
+        { name: "PivotTable1", ok: true, staticCheck: true, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表1", hostCell: "A3", sourceSheet: "订单明细1", rowSubtotals: false } },
+        { name: "PivotTable2", ok: true, staticCheck: true, spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表2", hostCell: "A3", sourceSheet: "订单明细2", rowSubtotals: false } },
+      ],
+    },
+    {
+      file: "current/F1-current.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }],
+    },
+    { file: "current/F3-current.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "current/F4-current.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }, { name: "PivotTable2", ok: true, staticCheck: true }] },
+    { file: "a/A-T3-edited.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: false }] },
+    { file: "a/A-T5-src-renamed.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "a/A-T6-host-renamed.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "a/A-T8-drop-host.xlsx", tables: [{ name: "PivotTable2", ok: true, staticCheck: false }] },
+    { file: "a/A-T10-relocated.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    // F5 真实样本组（POI 形状生成）：三份可转换 + 六份只读，逐份给判定与原因
+    {
+      file: "f5/F5-two-values.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域"], cols: ["季度"], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum }, { field: "销售额", agg: "count", caption: zhCount }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    {
+      file: "f5/F5-page.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    {
+      // PV2-5：单选 @item 页字段放开（选中项转 filterSelections）；静态区照真实 Excel = Q1 过滤后的值
+      file: "f5/F5-page-selected.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        filterSelections: { 季度: "Q1" },
+        spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    {
+      // PV2-5：多选编码（multipleItemSelectionAllowed + 隐藏 Q2）→ filterSelections = 可见项清单（共享项序）
+      file: "f6/F6-page-multi.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        filterSelectionsMinusHidden: { field: "季度", hiddenLabel: "Q2" },
+        spec: { rows: ["产品"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: zhSum }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    { file: "f5/F5-two-rows-sub.xlsx", tables: [{ name: "PivotTable1", ok: true, staticCheck: true }] },
+    { file: "f5/F5-two-rows-nosub.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["9:multi-row-no-subtotal"] }] },
+    { file: "f5/F5-hidden-item.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items"] }] },
+    // PV2-6 放宽：percentOfTotal 是支持档——可转换、档位带进 spec、静态区（占比小数，生成器按带档 spec 渲染）逐格对拍
+    {
+      file: "f5/F5-showdataas.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: zhSum, showDataAs: "percentOfTotal" }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+      }],
+    },
+    { file: "f5/F5-group-numeric.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
+    { file: "f5/F5-group-date.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:groupedField"] }] },
+    // PV2-7：计算字段——白名单内可转换（带 spec.calcFields），白名单外（聚合函数）只读
+    {
+      file: "f5/F5-calc.xlsx", tables: [{
+        name: "PivotTable1", ok: true, staticCheck: true,
+        spec: { rows: ["区域"], cols: [], filters: [], values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }], hostSheet: "透视表", hostCell: "A3", sourceSheet: "订单明细", rowSubtotals: true },
+        calc: [{ name: "提成", formula: "销售额*0.1" }],
+      }],
+    },
+    { file: "f5/F5-calc-bad.xlsx", tables: [{ name: "PivotTable1", ok: false, issues: ["1:calculatedField"] }] },
+    // POI 真实样本：行/列各筛掉一项（蓝本 R1 的判定表补洞证据，行/列仍只读）；第二张按表名取源 + 页字段多选
+    // （PV2-5：页字段的隐藏项/项序改由第 11 条的选中项解析处理，多选不再触发 6/11 的只读判定）
+    {
+      file: "reference/ExcelPivotTableSample-apache-poi.xlsx", tables: [
+        { name: "PivotTable1", ok: false, issues: ["6:hidden-or-reordered-items", "6:hidden-or-reordered-items"] },
+        { name: "PivotTable1", ok: false, issues: ["1:externalSource", "12:source-ref-invalid"] },
+      ],
+    },
+  ];
+
+  const issueKinds = (res: ImportedSpecConversion): string[] => (res.ok ? [] : res.issues.map((i) => `${i.rule}:${i.kind}`));
+  const sameKinds = (got: string[], want: string[]): boolean => got.length === want.length && want.every((w) => got.includes(w));
+  for (const { file, tables } of cases) {
+    const p = join(dir, file);
+    if (!existsSync(p)) {
+      assert(false, `夹具存在 ${file}（先跑 make-pivot-fixtures.ts 与 make-pivot-a-check.ts）`);
+      continue;
+    }
+    const buf = readFileSync(p);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    const snap: any = await xlsxToSnapshot(ab);
+    const sheetNames: string[] = snap.sheets.map((s: any) => String(s.name));
+    const pivots = parsePivotsFromRaw(snap.__pivotRaw);
+    assert(pivots.length === tables.length, `${file}：解析出 ${tables.length} 张（实际 ${pivots.length}）`);
+    for (let i = 0; i < Math.min(pivots.length, tables.length); i++) {
+      const p = pivots[i];
+      const exp = tables[i];
+      const label = `${file}#${i + 1} ${exp.name}`;
+      // 表头行（源区域首行）——Node 侧从 cellData 读；refreshPivot 的浏览器链路从源网格读，同口径
+      let headerRow: string[] | null = null;
+      const srcSheet = snap.sheets.find((s: any) => s.name === p.source.sheet);
+      if (srcSheet && p.source.ref) {
+        const m = p.source.ref.match(/^[A-Za-z]+(\d+)/);
+        const row0 = m ? Number(m[1]) - 1 : 0;
+        const row = srcSheet.cellData?.[String(row0)] ?? {};
+        headerRow = Object.keys(row).map(Number).sort((a, b) => a - b).map((c) => String(row[String(c)]?.v ?? ""));
+      }
+      const res = convertImportedPivot(p, { sheetNames, sourceHeader: headerRow });
+      assert(res.ok === exp.ok, `${label}：判定=${res.ok ? "可转换" : issueKinds(res).join(",")}（期望 ${exp.ok ? "可转换" : (exp.issues ?? []).join(",")}）`);
+      if (!exp.ok && !res.ok) {
+        assert(sameKinds(issueKinds(res), exp.issues ?? []), `${label}：原因清单逐条一致（${issueKinds(res).join(",")}）`);
+      }
+      if (exp.ok && res.ok) {
+        const s = res.spec;
+        if (exp.spec) {
+          assert(JSON.stringify(s.rows) === JSON.stringify(exp.spec.rows), `${label}：行区 ${s.rows.join("/")}`);
+          assert(JSON.stringify(s.cols) === JSON.stringify(exp.spec.cols), `${label}：列区 ${s.cols.join("/")}`);
+          assert(JSON.stringify(s.filters) === JSON.stringify(exp.spec.filters), `${label}：筛选区 ${s.filters.join("/")}`);
+          assert(JSON.stringify(s.values.map((v) => ({ field: v.field, agg: v.agg, caption: v.caption, ...(v.showDataAs ? { showDataAs: v.showDataAs } : {}) }))) === JSON.stringify(exp.spec.values), `${label}：值区（聚合/标题/档位原样保留）`);
+          assert(s.host.sheet === exp.spec.hostSheet && s.host.cell === exp.spec.hostCell, `${label}：宿主 ${s.host.sheet}!${s.host.cell}`);
+          assert(s.source.sheet === exp.spec.sourceSheet, `${label}：源表 ${s.source.sheet}`);
+          assert(s.rowSubtotals === exp.spec.rowSubtotals, `${label}：rowSubtotals=${s.rowSubtotals}`);
+        }
+        // PV2-5：页字段选中项（单选 / 多选语义）
+        if (exp.filterSelections) {
+          assert(JSON.stringify(s.filterSelections ?? {}) === JSON.stringify(exp.filterSelections),
+            `${label}：filterSelections（${JSON.stringify(s.filterSelections)}）`);
+        }
+        if (exp.filterSelectionsMinusHidden) {
+          const { field, hiddenLabel } = exp.filterSelectionsMinusHidden;
+          const sel = s.filterSelections?.[field];
+          const fldIdx = p.filters.indexOf(field);
+          const info = p.filterFields[fldIdx];
+          const shared = p.cacheSharedItems?.[info?.index ?? -1] ?? [];
+          const xAt = (pos: number): number => (info?.itemsX && info.itemsX.length > 0 ? info.itemsX[pos] : pos);
+          const hiddenSet = new Set<number>();
+          (info?.itemsX ?? []).forEach((x2, pos) => { if (info?.itemsHidden?.[pos]) hiddenSet.add(x2); });
+          const want = shared.map((_it, x2) => x2).filter((x2) => !hiddenSet.has(x2)).map((x2) => {
+            const it = shared[x2];
+            return it.kind === "m" ? "(空白)" : it.value ?? "";
+          });
+          const labels = Array.isArray(sel) ? sel : null;
+          assert(Array.isArray(sel), `${label}：多选 → filterSelections.${field} 是数组（${JSON.stringify(sel)}）`);
+          assert(labels !== null && JSON.stringify(labels) === JSON.stringify(want),
+            `${label}：多选 = 共享项全集−隐藏（got ${JSON.stringify(labels)} want ${JSON.stringify(want)}）`);
+          assert(labels !== null && !labels.includes(hiddenLabel), `${label}：隐藏项 ${hiddenLabel} 不在选中清单里`);
+        }
+        if (exp.calc) {
+          assert(
+            JSON.stringify(s.calcFields ?? []) === JSON.stringify(exp.calc),
+            `${label}：spec.calcFields 带进 spec（${JSON.stringify(s.calcFields ?? [])}）`,
+          );
+        } else {
+          assert(!s.calcFields, `${label}：不带 calcFields 时 spec 也没有（${JSON.stringify(s.calcFields ?? null)}）`);
+        }
+        if (exp.staticCheck) {
+          // 转换 → 重算静态区 → 与夹具宿主表静态区逐格对拍（PB-3 对拍口径；源未改时刷新是同值重写）
+          const grid = pivotGridFromSnapshot(snap, s.source);
+          assert(!!grid, `${label}：源网格可抽取`);
+          if (grid) {
+            try {
+              const { render } = renderPivotFromGrid(s, grid, { lang: "zh-CN" });
+              const hostSheet = snap.sheets.find((x: any) => x.name === s.host.sheet);
+              const anchor = parseCellRef(s.host.cell);
+              assert(!!hostSheet, `${label}：宿主表 ${s.host.sheet} 在快照里`);
+              if (hostSheet) {
+                let checked = 0;
+                let mismatch: string | null = null;
+                for (const cell of render.cells) {
+                  if (cell.v === null) continue;
+                  const cd = hostSheet.cellData?.[String(anchor.row - 1 + cell.r)]?.[String(anchor.col - 1 + cell.c)];
+                  const got = cd?.v === undefined || cd?.v === null ? "" : String(cd.v);
+                  const want = String(cell.v);
+                  // F1-F4 手写夹具的行标签用前导空格近似缩进、app 渲染用样式缩进——标签列去掉前导空格再比
+                  if (got.replace(/^\s+/, "") !== want.replace(/^\s+/, "")) { mismatch = `(${cell.r},${cell.c}) got=${got} want=${want}`; break; }
+                  checked++;
+                }
+                assert(mismatch === null, `${label}：静态区逐格对拍一致${mismatch ? `（${mismatch}）` : ""}`);
+                assert(checked > 0, `${label}：静态区对拍 ${checked} 格`);
+              }
+            } catch (e: any) {
+              assert(false, `${label}：转换后可重算（${e?.message ?? String(e)}）`);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/* =====================================================================
+ * PV2-4：导入表改档摘旧接新（蓝本 §2.2 / §3.4 / §7.4）
+ * ===================================================================== */
+
+const b64decode = (b64: string): string => Buffer.from(b64, "base64").toString("utf8");
+const b64encodeUtf8 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
+
+/** 把一张导入表的改档（rows 换成 newRows）走完整的应用侧动作：转 spec → 渲染 → 画布写入 → 造 def。
+ *  与 applyPivotRespec 的浏览器路径同构（清旧区 = location 跨度、写新区、def 带新指纹/尺寸），只是不依赖 Univer。 */
+function respecImportedInSnapshot(
+  snap: any,
+  tableName: string,
+  newRows: string[],
+  opts: { patchPart?: (xml: string) => string } = {},
+): { def: PivotSessionDef; parsed: ParsedPivot } | null {
+  const raw = snap.__pivotRaw;
+  let parsed = parsePivotsFromRaw(raw).find((x) => x.name === tableName);
+  if (!parsed) return null;
+  if (opts.patchPart && parsed.partPath && raw.parts[parsed.partPath]) {
+    const parts = { ...raw.parts, [parsed.partPath]: b64encodeUtf8(opts.patchPart(b64decode(raw.parts[parsed.partPath]))) };
+    snap.__pivotRaw = { ...raw, parts };
+    parsed = parsePivotsFromRaw(snap.__pivotRaw).find((x) => x.name === tableName)!;
+  }
+  const converted = convertImportedPivot(parsed, { lang: "zh-CN" });
+  if (!converted.ok) return null;
+  const baseSpec = converted.spec;
+  const nextSpec: PivotSpec = { ...baseSpec, rows: [...newRows] };
+  const grid = pivotGridFromSnapshot(snap, baseSpec.source)!;
+  const { render } = renderPivotFromGrid(nextSpec, grid, { lang: "zh-CN" });
+  // 画布写入（applyPivotRespec 同构）：清旧区 = 原部件 location 跨度，再写新渲染
+  const anchor = parseCellRef(parsed.host.cell);
+  const span = parsed.locationRef ? parseA1Span(parsed.locationRef) : null;
+  const sheet = (Array.isArray(snap.sheets) ? snap.sheets : Object.values(snap.sheets)).find(
+    (s: any) => s.id === parsed!.hostSheetId || s.name === parsed!.hostSheet,
+  ) as any;
+  if (span && sheet) {
+    for (let r = span.row1 - 1; r <= span.row2 - 1; r++) {
+      const row = sheet.cellData[String(r)];
+      if (!row) continue;
+      for (let c = span.col1 - 1; c <= span.col2 - 1; c++) delete row[String(c)];
+    }
+  }
+  if (sheet) {
+    const hostRow0 = anchor.row - 1, hostCol0 = anchor.col - 1;
+    for (const cell of render.cells) {
+      const style = renderStyleToSnap(cell.style);
+      if (cell.v === null && !style) continue;
+      const row = (sheet.cellData[String(hostRow0 + cell.r)] ??= {});
+      const cc: any = {};
+      if (cell.v !== null && cell.v !== undefined) cc.v = cell.v;
+      if (style) cc.s = style;
+      if (Object.keys(cc).length) row[String(hostCol0 + cell.c)] = cc;
+    }
+  }
+  const def: PivotSessionDef = {
+    spec: nextSpec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    ...(parsed.hostSheetId ? { hostSheetId: String(parsed.hostSheetId) } : {}),
+    origin: "imported",
+    partPath: String(parsed.partPath ?? ""),
+    ...(parsed.styleInfo ? { styleTag: parsed.styleInfo } : {}),
+    ...(parsed.dataCaption ? { dataCaption: parsed.dataCaption } : {}),
+    area: pivotAreaSignature(render),
+  };
+  return { def, parsed };
+}
+
+async function testImportedRespecStripAttach(): Promise<void> {
+  console.log("== PV2-4: 导入表改档摘旧接新（dropReplacedImportedTables / 保存输出对账 / 共享缓存 / 失效透出） ==");
+  resetPivotDefsForTests();
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = join(repoRoot, "public", "test-assets", "pivot");
+  if (!existsSync(dir)) {
+    assert(false, "夹具目录存在（先跑 make-pivot-fixtures.ts / make-pivot-a-check.ts）");
+    return;
+  }
+  const loadSnap = async (file: string): Promise<any> => {
+    const buf = await readFile(join(dir, file));
+    return await xlsxToSnapshot(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
+  };
+
+  // ---- 1. dropReplacedImportedTables：无改档记录时输出与输入逐字段相同（同一引用），输入不被修改 ----
+  const snap0 = await loadSnap("F3.xlsx");
+  const raw0 = snap0.__pivotRaw;
+  const raw0Snapshot = JSON.stringify(raw0);
+  const resNone = dropReplacedImportedTables(snap0, raw0, []);
+  assert(resNone.raw === raw0 && resNone.replaced.length === 0 && resNone.failed.length === 0, "摘旧：无改档记录 → 原引用原样返回");
+  const sessionOnlyDef: PivotSessionDef = { spec: { name: "T", source: { sheet: "s", ref: "A1:B2" }, host: { sheet: "h", cell: "A1" }, filters: [], rows: [], cols: [], values: [{ field: "x", agg: "sum", caption: "x" }] } as PivotSpec, header: [], headerRows: 1, rows: 1, cols: 1 };
+  const resSession = dropReplacedImportedTables(snap0, raw0, [sessionOnlyDef]);
+  assert(resSession.raw === raw0 && resSession.replaced.length === 0, "摘旧：只有会话 def（origin 缺省）→ 原引用原样返回");
+  assert(JSON.stringify(raw0) === raw0Snapshot, "摘旧：入参 raw 未被修改（逐字段相同）");
+
+  // ---- 2. 预检 + 摘旧：改档 def 预检过 → 表部件/rels/关系/Override/tables 元数据摘掉，缓存不动 ----
+  const snap1 = await loadSnap("F3.xlsx");
+  const built1 = respecImportedInSnapshot(snap1, "PivotTable1", ["产品"]);
+  assert(!!built1, "改档构造：F3 转换 + 渲染 + 静态区写入成功");
+  if (!built1) return;
+  const def1 = built1.def;
+  snap1.__pivotDefs = [def1];
+  snap1.__pivotUnitId = "wb-pv24";
+  snap1.__pivotEdited = true;
+  const raw1Before = JSON.stringify(snap1.__pivotRaw);
+  const dropped = dropReplacedImportedTables(snap1, snap1.__pivotRaw, [def1]);
+  assert(dropped.failed.length === 0 && dropped.replaced.length === 1, "摘旧：预检通过，replaced=1");
+  assert(dropped.replaced[0]?.name === "PivotTable1" && dropped.replaced[0]?.partPath === "xl/pivotTables/pivotTable1.xml", "摘旧：replaced 带表名与部件路径");
+  const rawDropped: any = dropped.raw;
+  assert(rawDropped !== snap1.__pivotRaw, "摘旧：返回新对象（不可变）");
+  assert(!Object.keys(rawDropped.parts).some((p) => /pivottable/i.test(p)), "摘旧：parts 无表部件与 rels");
+  assert(rawDropped.relations.length === 0, "摘旧：relations 已摘");
+  assert(!rawDropped.contentTypes.some((t: string) => /pivotTable1/i.test(t)), "摘旧：contentTypes Override 已摘");
+  assert((rawDropped.tables ?? []).length === 0, "摘旧：tables 元数据已摘");
+  assert(JSON.stringify(rawDropped.caches) === JSON.stringify(snap1.__pivotRaw.caches) && rawDropped.workbookPivotCaches === snap1.__pivotRaw.workbookPivotCaches, "摘旧：缓存元数据不动（级联归 A 侧）");
+  assert(JSON.stringify(snap1.__pivotRaw) === raw1Before, "摘旧：入参 raw 未被修改");
+
+  // ---- 3. 预检不过：宿主表头指纹不符（撤销了静态区）→ 不摘旧表、failed 带原因 ----
+  const snap2 = await loadSnap("F3.xlsx");
+  const built2 = respecImportedInSnapshot(snap2, "PivotTable1", ["产品"]);
+  if (built2) {
+    // 撤销：宿主表静态区清空（表头没了）
+    const sheet2 = (Array.isArray(snap2.sheets) ? snap2.sheets : Object.values(snap2.sheets)).find((s: any) => s.id === "sheet2") as any;
+    sheet2.cellData = {};
+    const droppedFail = dropReplacedImportedTables(snap2, snap2.__pivotRaw, [built2.def]);
+    assert(droppedFail.replaced.length === 0 && droppedFail.failed.length === 1, "预检：撤销后不摘旧表");
+    assert(droppedFail.failed[0]?.reason === "host-header-mismatch" && droppedFail.failed[0]?.origin === "imported", "预检：原因 host-header-mismatch + origin=imported");
+    assert(droppedFail.raw === snap2.__pivotRaw, "预检：raw 原样（文件保留原表）");
+  }
+
+  // ---- 3b. 整区指纹补盲区：改档只动四区、表头区与原表相同（F3 去行字段即此形状）——
+  //      撤销回原布局后表头指纹一致，按整区比对判 area-mismatch，不摘旧表 ----
+  const snap2b = await loadSnap("F3.xlsx");
+  const built2b = respecImportedInSnapshot(snap2b, "PivotTable1", ["产品"]);
+  if (built2b) {
+    // 撤销 = 画布回到原表布局：把新布局的一个数据区格子改回原表的样子（改一个格即可让整区不符，表头仍一致）
+    const sheet2b = (Array.isArray(snap2b.sheets) ? snap2b.sheets : Object.values(snap2b.sheets)).find((s: any) => s.id === "sheet2") as any;
+    sheet2b.cellData["5"]["0"].v = "华东";
+    assert(hostMatchesPivotHeader(snap2b, built2b.def) === true, "整区盲区：撤销后表头指纹仍一致（复现盲区）");
+    const droppedArea = dropReplacedImportedTables(snap2b, snap2b.__pivotRaw, [built2b.def]);
+    assert(droppedArea.replaced.length === 0 && droppedArea.failed.length === 1 && droppedArea.failed[0]?.reason === "area-mismatch", `整区盲区：整区比对抓到撤销（${JSON.stringify(droppedArea.failed)}）`);
+    assert(droppedArea.raw === snap2b.__pivotRaw, "整区盲区：raw 原样");
+  }
+
+  // ---- 4. 摘旧接新保存链：输出部件按新 spec、带回写、整包自检过、回执无丢弃 ----
+  const out = await snapshotToXlsx({ ...snap1, __pivotRaw: dropped.raw });
+  const zip = await JSZip.loadAsync(out);
+  await checkPackage(zip, "摘旧接新：保存成品");
+  const ptPaths = Object.keys(zip.files).filter((p) => /^xl\/pivotTables\/pivotTable\d+\.xml$/i.test(p));
+  assert(ptPaths.length === 1 && ptPaths[0].toLowerCase() === "xl/pivottables/pivottable1.xml", `摘旧接新：旧部件摘除后新部件仍为 pivotTable1.xml（${ptPaths}）`);
+  const ptXml = (await readPart(zip, ptPaths[0])) ?? "";
+  assert(ptXml.includes('name="PivotTable1"') && ptXml.includes('dataCaption="值"'), "摘旧接新：新部件 name + dataCaption 带回写");
+  assert(ptXml.includes('<rowFields count="1"><field x="1"/></rowFields>'), `摘旧接新：rowFields=[产品]（${(ptXml.match(/<rowFields[^>]*>[\s\S]*?<\/rowFields>/) || [""])[0]}）`);
+  assert(ptXml.includes('<field x="2"/><field x="-2"/>'), "摘旧接新：colFields=[季度,-2]（值占位末位）");
+  assert(/PivotStyleLight16[^>]*showRowStripes="0"/.test(ptXml), "摘旧接新：pivotTableStyleInfo 带回写（F3 原样式）");
+  const locRef = (ptXml.match(/location ref="([^"]*)"/) ?? [])[1] ?? "";
+  assert(locRef === "A3:K10", `摘旧接新：location 按新渲染尺寸（${locRef}，产品单行 8 行 × 11 列）`);
+  const cdXml = (await readPart(zip, "xl/pivotCache/pivotCacheDefinition1.xml")) ?? "";
+  assert(cdXml.includes('saveData="0" refreshOnLoad="1"') && cdXml.includes('<worksheetSource ref="A1:D121" sheet="订单明细"/>'), "摘旧接新：新缓存 saveData=0 + refreshOnLoad=1 + worksheetSource");
+  const errors = await checkPivotPackage(zip);
+  assert(errors.length === 0, `摘旧接新：checkPivotPackage 零错误（${errors}）`);
+  const detected = await detectPivotTables(out);
+  assert(detected.count === 1 && detected.sheets.includes("透视表"), "摘旧接新：输出识别 1 张透视表");
+  const info = consumePivotSaveOutput("wb-pv24");
+  assert(!!info && info.count === 1 && !info.droppedDefs?.length, "摘旧接新：回执 count=1 且无 droppedDefs");
+  assert(info?.raw?.tables?.[0]?.name === "PivotTable1", "摘旧接新：回执 raw 提取到新部件");
+  // 静态区与 XML 同一布局：回读宿主表，新布局行标签 = 产品（旧「区域」列消失）
+  const reparsed: any = await xlsxToSnapshot(out);
+  const hostBack = (Array.isArray(reparsed.sheets) ? reparsed.sheets : Object.values(reparsed.sheets)).find((s: any) => s.name === "透视表") as any;
+  const gv = (r: number, c: number) => hostBack?.cellData?.[String(r)]?.[String(c)]?.v;
+  assert(gv(2, 0) === "求和项:销售额" && gv(3, 0) === "行标签", `摘旧接新：静态区表头（${gv(2, 0)} | ${gv(3, 0)}）`);
+  assert(gv(5, 0) === "产品A" && gv(4, 0) !== "东区", `摘旧接新：新布局行标签是产品（A6=${gv(5, 0)}，旧「东区」已不在）`);
+  assert(gv(10, 0) === undefined && gv(20, 0) === undefined, `摘旧接新：新区域（8 行）之外无残迹（A11=${gv(10, 0)} A21=${gv(20, 0)}）`);
+
+  // ---- 5. 带回写差异：改档 def 带原部件的自定义 dataCaption / 样式 → 输出原样（写出器缺省值不同） ----
+  const snap3 = await loadSnap("F3.xlsx");
+  const built3 = respecImportedInSnapshot(snap3, "PivotTable1", ["产品"], {
+    patchPart: (xml) =>
+      xml
+        .replace('dataCaption="值"', 'dataCaption="Values"')
+        .replace('<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0"',
+          '<pivotTableStyleInfo name="PivotStyleMedium9" showRowHeaders="1" showColHeaders="1" showRowStripes="1"'),
+  });
+  if (built3) {
+    assert(built3.def.dataCaption === "Values" && built3.def.styleTag?.name === "PivotStyleMedium9", "带回写：def 带上原部件的自定义 dataCaption / styleTag");
+    snap3.__pivotDefs = [built3.def];
+    snap3.__pivotUnitId = "wb-pv24b";
+    snap3.__pivotEdited = true;
+    const dropped3 = dropReplacedImportedTables(snap3, snap3.__pivotRaw, [built3.def]);
+    const out3 = await snapshotToXlsx({ ...snap3, __pivotRaw: dropped3.raw });
+    const zip3 = await JSZip.loadAsync(out3);
+    const pt3 = (await readPart(zip3, "xl/pivotTables/pivotTable1.xml")) ?? "";
+    assert(pt3.includes('dataCaption="Values"'), `带回写：dataCaption 原样（${(pt3.match(/dataCaption="[^"]*"/) ?? [""])[0]}）`);
+    assert(/PivotStyleMedium9[^>]*showRowStripes="1"/.test(pt3), "带回写：样式原样（Medium9 + 条纹）");
+    assert((await checkPivotPackage(zip3)).length === 0, "带回写：整包自检过");
+    consumePivotSaveOutput("wb-pv24b");
+  }
+
+  // ---- 6. 共享缓存：两张表共用一个缓存，只摘改档那张，另一张部件逐字节不变 ----
+  const sharedRaw: any = {
+    parts: {
+      "xl/pivotTables/pivotTable1.xml": b64encodeUtf8('<pivotTableDefinition xmlns="x" name="T1" cacheId="1"><location ref="A3:B6"/></pivotTableDefinition>'),
+      "xl/pivotTables/_rels/pivotTable1.xml.rels": b64encodeUtf8("<Relationships/>"),
+      "xl/pivotTables/pivotTable2.xml": b64encodeUtf8('<pivotTableDefinition xmlns="x" name="T2" cacheId="1"><location ref="A3:B6"/></pivotTableDefinition>'),
+      "xl/pivotTables/_rels/pivotTable2.xml.rels": b64encodeUtf8("<Relationships/>"),
+      "xl/pivotCache/pivotCacheDefinition1.xml": b64encodeUtf8('<pivotCacheDefinition xmlns="x" cacheId="1" saveData="0"/>'),
+    },
+    relations: [
+      { sheet: "透视表1", type: "pivotTable", target: "pivotTable1.xml" },
+      { sheet: "透视表2", type: "pivotTable", target: "pivotTable2.xml" },
+    ],
+    contentTypes: [
+      '<Override PartName="/xl/pivotTables/pivotTable1.xml" ContentType="ct"/>',
+      '<Override PartName="/xl/pivotTables/pivotTable2.xml" ContentType="ct"/>',
+      '<Override PartName="/xl/pivotCache/pivotCacheDefinition1.xml" ContentType="ct"/>',
+    ],
+    workbookPivotCaches: '<pivotCaches><pivotCache cacheId="1" r:id="rId1"/></pivotCaches>',
+    cacheRels: [{ id: "rId1", type: "cacheDef", target: "pivotCache/pivotCacheDefinition1.xml" }],
+    sheetIds: { "透视表1": "sheet1", "透视表2": "sheet2" },
+    caches: [{ cacheId: "1", path: "xl/pivotCache/pivotCacheDefinition1.xml", def: { saveData: "0", fieldNames: ["a"] } as any }],
+    tables: [
+      { name: "T1", path: "xl/pivotTables/pivotTable1.xml", cacheId: "1", locationRef: "A3:B6", hostSheet: "透视表1", hostSheetId: "sheet1" },
+      { name: "T2", path: "xl/pivotTables/pivotTable2.xml", cacheId: "1", locationRef: "A3:B6", hostSheet: "透视表2", hostSheetId: "sheet2" },
+    ],
+  };
+  // 最小但完整的改档 def：源网格 + 静态区都真实存在，让预检链（表在/指纹/源在/网格/可渲染）全过
+  const specShared: PivotSpec = {
+    name: "T1", source: { sheet: "数据", ref: "A1:B3" }, host: { sheet: "透视表1", cell: "A3" },
+    filters: [], rows: [], cols: [], values: [{ field: "x", agg: "sum", caption: "求和项:x" }],
+    layout: "compact", rowSubtotals: false, rowGrandTotals: true, colGrandTotals: true,
+  };
+  const gridShared: PivotGrid = [["a", "x"], [1, 2], [3, 4]];
+  const { render: renderShared } = renderPivotFromGrid(specShared, gridShared, { lang: "zh-CN" });
+  const sharedSnap = makeTestSnapshot(
+    [
+      { id: "sheet0", name: "数据", cells: gridToSnapCells(gridShared) },
+      {
+        id: "sheet1", name: "透视表1",
+        cells: renderShared.cells.filter((c) => c.v !== null).map((c) => ({ r: 2 + c.r, c: c.c, v: c.v })),
+      },
+      { id: "sheet2", name: "透视表2", cells: [{ r: 2, c: 0, v: "行标签" }] },
+    ],
+    {},
+  );
+  const sharedDef: PivotSessionDef = {
+    spec: specShared,
+    header: pivotHeaderSignature(renderShared),
+    headerRows: renderShared.headerRows,
+    rows: renderShared.rows,
+    cols: renderShared.cols,
+    hostSheetId: "sheet1",
+    origin: "imported",
+    partPath: "xl/pivotTables/pivotTable1.xml",
+  };
+  const resShared = dropReplacedImportedTables(sharedSnap, sharedRaw, [sharedDef]);
+  assert(resShared.failed.length === 0 && resShared.replaced.length === 1 && resShared.replaced[0]?.name === "T1", `共享缓存：只摘改档的 T1（failed=${JSON.stringify(resShared.failed)}）`);
+  const sharedDropped: any = resShared.raw;
+  assert(sharedDropped !== sharedRaw, "共享缓存：返回新对象");
+  assert(sharedDropped.parts["xl/pivotTables/pivotTable2.xml"] === sharedRaw.parts["xl/pivotTables/pivotTable2.xml"], "共享缓存：另一张表部件逐字节不变");
+  assert(sharedDropped.parts["xl/pivotTables/_rels/pivotTable2.xml.rels"] === sharedRaw.parts["xl/pivotTables/_rels/pivotTable2.xml.rels"], "共享缓存：另一张表的 rels 逐字节不变");
+  assert(sharedDropped.parts["xl/pivotCache/pivotCacheDefinition1.xml"] === sharedRaw.parts["xl/pivotCache/pivotCacheDefinition1.xml"], "共享缓存：共用缓存逐字节不变");
+  assert(sharedDropped.tables?.length === 1 && sharedDropped.tables[0].name === "T2", "共享缓存：tables 元数据只剩 T2");
+  assert(sharedDropped.contentTypes.length === 2 && sharedDropped.relations.length === 1, "共享缓存：接线只摘 T1 的两条");
+  assert(sharedDropped.relations[0]?.target === "pivotTable2.xml", "共享缓存：留下的关系指向 T2");
+
+  // ---- 7. 保存时定义被丢弃的透出（R17）：撤销 → 回执 droppedDefs（会话表与导入表两路） ----
+  // 会话表路径（origin 缺省）：静态区被撤销 → snapshotToXlsx 回执 droppedDefs
+  resetPivotDefsForTests();
+  const specS = renderTestSpec();
+  const { render: renderS } = renderPivotFromGrid(specS, renderGrid, zhOpts);
+  const snapUndoS = createdPivotSnapshot(specS, renderGrid, renderS, (s) => { s.sheets["sheet2"].cellData = {}; });
+  await snapshotToXlsx(snapUndoS);
+  const infoUndoS = consumePivotSaveOutput("wb-created");
+  assert(!!infoUndoS?.droppedDefs?.length && infoUndoS.droppedDefs[0]?.name === specS.name && infoUndoS.droppedDefs[0]?.reason === "host-header-mismatch", `透出：会话表撤销 → 回执 droppedDefs（${JSON.stringify(infoUndoS?.droppedDefs)}）`);
+  // 导入表路径（origin=imported）：改档后撤销 → 回执 droppedDefs 带 origin
+  const snapUndoI = await loadSnap("F3.xlsx");
+  const builtUndo = respecImportedInSnapshot(snapUndoI, "PivotTable1", ["产品"]);
+  if (builtUndo) {
+    const sheetU = (Array.isArray(snapUndoI.sheets) ? snapUndoI.sheets : Object.values(snapUndoI.sheets)).find((s: any) => s.id === "sheet2") as any;
+    sheetU.cellData = {};
+    snapUndoI.__pivotDefs = [builtUndo.def];
+    snapUndoI.__pivotUnitId = "wb-pv24undo";
+    snapUndoI.__pivotEdited = true;
+    const outUndoI = await snapshotToXlsx(snapUndoI);
+    const infoUndoI = consumePivotSaveOutput("wb-pv24undo");
+    assert(!!infoUndoI?.droppedDefs?.length && infoUndoI.droppedDefs[0]?.origin === "imported" && infoUndoI.droppedDefs[0]?.reason === "host-header-mismatch", `透出：导入表改档撤销 → 回执 droppedDefs.origin=imported（${JSON.stringify(infoUndoI?.droppedDefs)}）`);
+    const zipUndoI = await JSZip.loadAsync(outUndoI);
+    const ptUndo = (await readPart(zipUndoI, "xl/pivotTables/pivotTable1.xml")) ?? "";
+    assert(ptUndo.includes("<rowFields count=\"2\">"), "透出：撤销后输出保留原部件（rowFields 仍是两字段）");
+    assert((await checkPivotPackage(zipUndoI)).length === 0, "透出：保留原表路径整包自检过");
+    void outUndoI;
+  }
+
+  // ---- 8. F4 共享源对拍：只改档表 1，表 2 部件逐字节不变、缓存 2 原样 ----
+  const snapF4 = await loadSnap("F4.xlsx");
+  const rawF4: any = snapF4.__pivotRaw;
+  const builtF4 = respecImportedInSnapshot(snapF4, "PivotTable1", ["产品"]);
+  if (builtF4) {
+    snapF4.__pivotDefs = [builtF4.def];
+    snapF4.__pivotUnitId = "wb-pv24f4";
+    snapF4.__pivotEdited = true;
+    const droppedF4 = dropReplacedImportedTables(snapF4, rawF4, [builtF4.def]);
+    assert(droppedF4.replaced.length === 1, "F4：表 1 改档预检过");
+    const outF4 = await snapshotToXlsx({ ...snapF4, __pivotRaw: droppedF4.raw });
+    const zipF4 = await JSZip.loadAsync(outF4);
+    const pt2Out = (await readPart(zipF4, "xl/pivotTables/pivotTable2.xml")) ?? "";
+    assert(pt2Out === b64decode(rawF4.parts["xl/pivotTables/pivotTable2.xml"]), "F4：表 2 部件逐字节不变");
+    const cd2Out = (await readPart(zipF4, "xl/pivotCache/pivotCacheDefinition2.xml")) ?? "";
+    assert(!!cd2Out && cd2Out.includes('refreshOnLoad="1"') && cd2Out.includes('saveData="0"'), "F4：缓存 2 原样回注（只打 refreshOnLoad/saveData 补丁）");
+    assert((await checkPivotPackage(zipF4)).length === 0, "F4：整包自检过");
+    const detF4 = await detectPivotTables(outF4);
+    assert(detF4.count === 2, `F4：输出识别 2 张（改档表 1 新部件 + 原表 2）`);
+    consumePivotSaveOutput("wb-pv24f4");
+  }
+}
+
+/* =====================================================================
+ * PV2-5：页字段筛选生效（蓝本 §7.5 / R14 / §5.4；探针 scripts/probe-pv25-pagefield.ts 的语义落地）
+ * ===================================================================== */
+
+/** 确定性测试数据：总计 520；Q1=180（东130/西50）；Q2=280；空白季度=60 */
+const pv25Grid: PivotGrid = [
+  ["区域", "产品", "季度", "销售额"],
+  ["东区", "甲", "Q1", 100],
+  ["东区", "乙", "Q2", 200],
+  ["西区", "甲", "Q1", 50],
+  ["西区", "乙", "Q2", 80],
+  ["东区", "甲", "Q1", 30],
+  ["西区", "乙", null, 60],
+];
+
+function pv25Spec(filterSelections?: Record<string, string | string[] | null>): PivotSpec {
+  return {
+    name: "PivotTablePV25",
+    source: { sheet: "明细", ref: "A1:D7" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["季度"],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    ...(filterSelections !== undefined ? { filterSelections } : {}),
+    layout: "compact",
+    rowSubtotals: false,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+  };
+}
+
+function testPv25ComputeFilter(): void {
+  console.log("== PV2-5: compute 页字段过滤（单选/多选/全部/空白/未知项） ==");
+  const grandOf = (sel?: Record<string, string | string[] | null>): number => {
+    const r = computePivot(pv25Spec(sel), pv25Grid, zhOpts);
+    return typeof r.grandTotal.values[0] === "number" ? r.grandTotal.values[0] : -1;
+  };
+  assert(grandOf() === 520, "compute：无 filterSelections 键 = 全部（520）");
+  assert(grandOf({ 季度: null }) === 520, "compute：显式 null = 全部（520）");
+  assert(grandOf({ 季度: "Q1" }) === 180, "compute：单选 Q1 = 180");
+  assert(grandOf({ 季度: "Q2" }) === 280, "compute：单选 Q2 = 280");
+  assert(grandOf({ 季度: ["Q1", "Q2"] }) === 460, "compute：多选 [Q1,Q2] = 460（空白行排除）");
+  assert(grandOf({ 季度: "(空白)" }) === 60, "compute：选空白 = 60（m 键与轴单元空白一致）");
+  assert(grandOf({ 季度: "Q9" }) === 0, "compute：未知标签 = 全滤空（sum 0）");
+  const eastOnly = computePivot(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  const east = eastOnly.rows.find((r) => r.label === "东区");
+  assert(east && east.values[0] === 130, "compute：过滤后行值（东区 Q1 = 130）");
+  assert(eastOnly.dataRows === 3, "compute：dataRows = 过滤后的行数（3）");
+  // 能力校验仍在未过滤的源上（过滤不改变列是否数值列）
+  const caps = pivotValueFieldCapabilities(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  assert(caps[0].allowed && caps[0].numericField, "compute：能力校验按源列（过滤不影响）");
+  // 旧 spec（无 filterSelections 键）与 v1 行为逐位一致
+  const plain = computePivot(pv25Spec(), pv25Grid, zhOpts);
+  const baseline = computePivot({ ...pv25Spec(), filterSelections: undefined }, pv25Grid, zhOpts);
+  assert(JSON.stringify(plain.grandTotal.values) === JSON.stringify(baseline.grandTotal.values), "compute：undefined 键与旧 spec 等价");
+  resetPivotDefsForTests();
+}
+
+function testPv25Pv27FilterPlusCalc(): void {
+  console.log("== PV2-5×PV2-7 集成：页字段过滤 + 计算字段（虚拟列按原行号对位） ==");
+  // 过滤在聚合前（PV2-5）、虚拟列也在聚合前（PV2-7）：虚拟列按全量行求值，
+  // 过滤后聚合取值必须回原行号，否则「筛选+计算字段」组合整体错位（合并修复回归钉）。
+  const base = pv25Spec({ 季度: "Q1" });
+  const spec: PivotSpec = {
+    ...base,
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+    values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }],
+  };
+  const r = computePivot(spec, pv25Grid, zhOpts);
+  // Q1 = 东130/西50/东30 → 提成 10+5+3 = 18
+  assert(r.grandTotal.values[0] === 18, `compute：过滤+计算字段总计 18（实际 ${r.grandTotal.values[0]}）`);
+  const east = r.rows.find((x) => x.label === "东区");
+  assert(east && east.values[0] === 13, `compute：过滤+计算字段东区 13（实际 ${east?.values[0]}）`);
+  // 不过滤时全量 520 → 52（同 spec 换选中项只动过滤，不动虚拟列）
+  const rAll = computePivot({ ...spec, filterSelections: undefined }, pv25Grid, zhOpts);
+  assert(rAll.grandTotal.values[0] === 52, `compute：全量提成 52（实际 ${rAll.grandTotal.values[0]}）`);
+}
+
+function testPv25AxisLabels(): void {
+  console.log("== PV2-5: pivotAxisLabels（下拉选项，与 compute 同一套标签归一/排序） ==");
+  const labels = pivotAxisLabels(pv25Grid, 2, { lang: "zh-CN" });
+  assert(JSON.stringify(labels) === JSON.stringify(["Q1", "Q2", "(空白)"]), `axisLabels：Q1/Q2/空白升序（${JSON.stringify(labels)}）`);
+  const boolGrid: PivotGrid = [["v", "f"], ["x", true], ["y", false], ["z", true]];
+  assert(JSON.stringify(pivotAxisLabels(boolGrid, 1, { lang: "zh-CN" })) === JSON.stringify(["FALSE", "TRUE"]), "axisLabels：布尔归一 TRUE/FALSE");
+  assert(pivotAxisLabels([["a"], ["x"]], 0, { lang: "zh-CN" }).join(",") === "x", "axisLabels：单值列");
+  resetPivotDefsForTests();
+}
+
+function testPv25RenderPageCells(): void {
+  console.log("== PV-5: render 页字段行（ref 外、r=-2 横排） ==");
+  const { render } = renderPivotFromGrid(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  assert(render.pageCells.length === 2, `pageCells：一对（${render.pageCells.length}）`);
+  assert(render.pageCells[0].r === -2 && render.pageCells[0].c === 0 && render.pageCells[0].v === "季度", "pageCells：字段名格 (−2,0)=季度");
+  assert(render.pageCells[1].r === -2 && render.pageCells[1].c === 1 && render.pageCells[1].v === "Q1", "pageCells：当前值格 (−2,1)=Q1");
+  assert(render.rows === 4 && render.cells.every((c) => c.r >= 0), "pageCells：结果区几何不变（页行不在 cells 里）");
+  const { render: rAll } = renderPivotFromGrid(pv25Spec(null), pv25Grid, zhOpts);
+  assert(rAll.pageCells[1].v === "(全部)", "pageCells：无选中显示 (全部)");
+  const { render: rMulti } = renderPivotFromGrid(pv25Spec({ 季度: ["Q1", "Q2"] }), pv25Grid, zhOpts);
+  assert(rMulti.pageCells[1].v === "(多项)", "pageCells：多选显示 (多项)");
+  const { render: rNone } = renderPivotFromGrid({ ...pv25Spec(), filters: [] }, pv25Grid, zhOpts);
+  assert(rNone.pageCells.length === 0, "pageCells：无页字段的表不产页行");
+  assert(pivotPageFieldDisplayText(null, "(全部)", "(多项)") === "(全部)", "displayText：null → 全部");
+  assert(pivotPageFieldDisplayText(["a"], "(全部)", "(多项)") === "(多项)", "displayText：数组 → 多项");
+  assert(pivotPageFieldDisplayText("Q1", "(全部)", "(多项)") === "Q1", "displayText：单选 → 标签");
+  resetPivotDefsForTests();
+}
+
+function testPv25XmlWriteBack(): void {
+  console.log("== PV2-5: XML 写回 pageField@item / 多选编码 + 解析往返 ==");
+  // 单选：@item = 共享项下标（恒等项表下与 <items> 位置一致；共享项首现序 [Q1, Q2, m]）
+  const single = buildPivotParts(pv25Spec({ 季度: "Q1" }), pv25Grid, zhOpts);
+  assert(single.pivotTableXml.includes(`<pageField fld="2" item="0"/>`), `写回：单选 @item=0（${(single.pivotTableXml.match(/<pageField[^>]*\/>/) ?? [""])[0]}）`);
+  assert(single.pivotTableXml.includes(`<pivotField axis="axisPage" showAll="0">`), "写回：单选页字段不带 multipleItemSelectionAllowed");
+  assert(!single.pivotTableXml.includes(`h="1"`), "写回：单选无隐藏项");
+  const single2 = buildPivotParts(pv25Spec({ 季度: "Q2" }), pv25Grid, zhOpts);
+  assert(single2.pivotTableXml.includes(`<pageField fld="2" item="1"/>`), "写回：单选 Q2 @item=1");
+  // 空白选中：zh 文案经 blankLabel 选项匹配 m 项；en 文案走缺省兜底
+  const blankSel = buildPivotParts(pv25Spec({ 季度: "(空白)" }), pv25Grid, { blankLabel: "(空白)" });
+  assert(blankSel.pivotTableXml.includes(`<pageField fld="2" item="2"/>`), "写回：空白选中 item=2（m 项）");
+  const blankSelEn = buildPivotParts(pv25Spec({ 季度: "(Blank)" }), pv25Grid, { blankLabel: "(BlanK)".toLowerCase() });
+  assert(blankSelEn.pivotTableXml.includes(`item="2"`), "写回：en 空白文案缺省兜底也匹配 m 项");
+  // 多选：multipleItemSelectionAllowed + 隐藏 m 项（[Q1,Q2] 选中 → 只有 m 被隐藏）
+  const multi = buildPivotParts(pv25Spec({ 季度: ["Q1", "Q2"] }), pv25Grid, zhOpts);
+  assert(multi.pivotTableXml.includes(`<pivotField axis="axisPage" multipleItemSelectionAllowed="1" showAll="0">`), "写回：多选 pivotField@multipleItemSelectionAllowed=1");
+  assert(multi.pivotTableXml.includes(`<item h="1" x="2"/>`), "写回：多选隐藏未选中的 m 项（x=2）");
+  assert(multi.pivotTableXml.includes(`<pageField fld="2"/>`), "写回：多选 pageField 不带 item");
+  // 无选中：与 v1 金样板逐字节一致（未选页字段的表不变）
+  const none = buildPivotParts(pv25Spec(), pv25Grid, zhOpts);
+  assert(none.pivotTableXml.includes(`<pageFields count="1"><pageField fld="2"/></pageFields>`), "写回：无选中维持 v1 形态 <pageField fld=2/>");
+  // 选中标签不在共享项里 → 抛错（宁可不写，不把筛选静默放大成全部）
+  let threw = false;
+  try { buildPivotParts(pv25Spec({ 季度: "Q9" }), pv25Grid, zhOpts); } catch { threw = true; }
+  assert(threw, "写回：未知选中标签抛错（不静默丢筛选）");
+
+  // 解析往返：写 → 包成 raw → parse → resolvePageFieldSelection → 同一标签
+  const roundTrip = (sel: string | string[] | null): string | string[] | null | "convert-failed" => {
+    const parts = buildPivotParts(pv25Spec(sel === null ? undefined : { 季度: sel }), pv25Grid, zhOpts);
+    const raw: PivotRawLike = {
+      parts: {
+        "xl/pivotTables/pivotTable1.xml": b64utf8(parts.pivotTableXml),
+        "xl/pivotCache/pivotCacheDefinition1.xml": b64utf8(parts.cacheDefinitionXml),
+      },
+      relations: [{ sheet: "透视", type: RT_PIVOT_TABLE, target: "../pivotTables/pivotTable1.xml" }],
+      sheetIds: { 透视: "sheet2" },
+      caches: [{ cacheId: "1", path: "xl/pivotCache/pivotCacheDefinition1.xml" }],
+      tables: [{ name: "PivotTablePV25", path: "xl/pivotTables/pivotTable1.xml", cacheId: "1", hostSheet: "透视" }],
+    };
+    const parsed = parsePivotsFromRaw(raw)[0];
+    if (!parsed) return "convert-failed";
+    const conv = convertImportedPivot(parsed, { lang: "zh-CN" });
+    if (!conv.ok) return "convert-failed";
+    return conv.spec.filterSelections?.["季度"] ?? null;
+  };
+  assert(roundTrip("Q1") === "Q1", "往返：单选 Q1 写→读一致");
+  assert(roundTrip("Q2") === "Q2", "往返：单选 Q2 写→读一致");
+  assert(JSON.stringify(roundTrip(["Q1", "Q2"])) === JSON.stringify(["Q1", "Q2"]), "往返：多选 [Q1,Q2] 写→读一致");
+  assert(roundTrip(null) === null, "往返：无选中 → null（全部）");
+  resetPivotDefsForTests();
+}
+
+function testPv25ImportedSpecSynthetic(): void {
+  console.log("== PV2-5: importedSpec 选中项解析（乱序两层间接 / 单选带隐藏 / 多选全可见） ==");
+  // 底表：pivotFields 加到 3 个（行 / 值 / 页），缓存同步加第 3 个字段「页」（共享项 Q1/Q2/m）——
+  // 页字段 fld=2 要能在 cacheSharedItems 里找到共享项清单
+  const tableOf = (itemsXml: string, pageFieldAttrs: string, pfAttrs: string): string =>
+    PARSE_TABLE_XML
+      .replace('count="2"', 'count="3"')
+      .replace('<pivotField dataField="1" showAll="0"/>', `<pivotField dataField="1" showAll="0"/><pivotField ${pfAttrs} axis="axisPage" showAll="0">${itemsXml}</pivotField>`)
+      .replace('<colItems count="1"><i/></colItems>', `<pageFields count="1"><pageField fld="2"${pageFieldAttrs}/></pageFields><colItems count="1"><i/></colItems>`);
+  const parsedOf = (tableXml: string, cacheXml?: string): ParsedPivot => parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml, cacheXml }))[0];
+
+  // 乱序项表：@item 走两层间接（位置 0 → x=2 → m→(空白)？不对——x=2 是 m；探针 D1 口径）。
+  // 共享项 = [Q1, Q2, m]；项表 [x2, x0, x1] → 位置 0=x2=(空白)，位置 1=x0=Q1，位置 2=x1=Q2
+  const reordered = parsedOf(tableOf('<items count="4"><item x="2"/><item x="0"/><item x="1"/><item t="default"/></items>', ' item="0"', ""), PARSE_CACHE_XML_WITH_PAGE);
+  const convReordered = convertImportedPivot(reordered, {});
+  assert(convReordered.ok && convReordered.spec.filters[0] === "页",
+    `乱序底表的页字段是「页」（filters=${JSON.stringify(convReordered.ok ? convReordered.spec.filters : convReordered.issues)}）`);
+  const selReordered = resolvePageFieldSelection(reordered, reordered.filterFields[0], 0, "(空白)");
+  assert("sel" in selReordered && selReordered.sel === "(空白)", `乱序：item=0 → x=2 → m → (空白)（got ${JSON.stringify(selReordered)}）`);
+  const selReordered2 = (() => {
+    const t2 = parsedOf(tableOf('<items count="4"><item x="2"/><item x="0"/><item x="1"/><item t="default"/></items>', ' item="1"', ""), PARSE_CACHE_XML_WITH_PAGE);
+    return resolvePageFieldSelection(t2, t2.filterFields[0], 0, "(空白)");
+  })();
+  assert("sel" in selReordered2 && selReordered2.sel === "Q1", `乱序：item=1 → x=0 → Q1（got ${JSON.stringify(selReordered2)}）`);
+  const conv2 = convertImportedPivot(parsedOf(tableOf('<items count="4"><item x="2"/><item x="0"/><item x="1"/><item t="default"/></items>', ' item="1"', ""), PARSE_CACHE_XML_WITH_PAGE), {});
+  assert(conv2.ok && conv2.spec.filterSelections?.["页"] === "Q1", `乱序往返：spec.filterSelections.页 = Q1（${JSON.stringify(conv2.ok ? conv2.spec.filterSelections : conv2.issues)}）`);
+  // 乱序项表不再触发第 6 条（页字段的项序是选中项编码）
+  assert(conv2.ok && conv2.issues.length === 0, "乱序：页字段项序不触发 6:hidden-or-reordered-items");
+
+  // item 越界 / 单选带隐藏 → 第 11 条只读
+  const outOfRange = parsedOf(tableOf('<items count="2"><item x="0"/><item t="default"/></items>', ' item="5"', ""), PARSE_CACHE_XML_WITH_PAGE);
+  const convRange = convertImportedPivot(outOfRange, {});
+  assert(!convRange.ok && convRange.issues.some((i) => i.rule === 11 && i.kind === "page-field-filtered"), "越界：item=5 → 11:page-field-filtered");
+
+  const singleHidden = parsedOf(tableOf('<items count="3"><item x="0"/><item h="1" x="1"/><item t="default"/></items>', ' item="0"', ""), PARSE_CACHE_XML_WITH_PAGE);
+  const convSingleHidden = convertImportedPivot(singleHidden, {});
+  assert(!convSingleHidden.ok && convSingleHidden.issues.some((i) => i.rule === 11), "单选带隐藏项：保守只读（11）");
+
+  // 多选全可见 → 无选中键；多选部分隐藏 → 数组（共享项序）
+  const multiAll = parsedOf(tableOf('<items count="4"><item x="0"/><item x="1"/><item x="2"/><item t="default"/></items>', "", 'multipleItemSelectionAllowed="1"'), PARSE_CACHE_XML_WITH_PAGE);
+  const convMultiAll = convertImportedPivot(multiAll, {});
+  assert(convMultiAll.ok && convMultiAll.spec.filterSelections?.["页"] === undefined, "多选全可见：无选中（全部）");
+  const multiPart = parsedOf(tableOf('<items count="4"><item x="0"/><item h="1" x="1"/><item x="2"/><item t="default"/></items>', "", 'multipleItemSelectionAllowed="1"'), PARSE_CACHE_XML_WITH_PAGE);
+  const convMultiPart = convertImportedPivot(multiPart, {});
+  assert(convMultiPart.ok && JSON.stringify(convMultiPart.spec.filterSelections?.["页"]) === JSON.stringify(["Q1", "(空白)"]),
+    `多选部分隐藏：可见=全集−h项（${JSON.stringify(convMultiPart.ok ? convMultiPart.spec.filterSelections : convMultiPart.issues)}）`);
+  const convMulti2 = convertImportedPivot(parsedOf(tableOf('<items count="4"><item x="0"/><item h="1" x="2"/><item t="default"/></items>', "", 'multipleItemSelectionAllowed="1"'), PARSE_CACHE_XML_WITH_PAGE), {});
+  assert(convMulti2.ok && JSON.stringify(convMulti2.spec.filterSelections?.["页"]) === JSON.stringify(["Q1", "Q2"]), "多选隐藏乱序 x=2：两层间接定位 m");
+  resetPivotDefsForTests();
+}
+
+/** 页字段合成用例的三字段缓存：类别 / 金额 / 页（共享项 Q1、Q2、m） */
+const PARSE_CACHE_XML_WITH_PAGE = PARSE_CACHE_XML.replace(
+  "</cacheFields>",
+  '<cacheField name="页" numFmtId="0"><sharedItems count="3"><s v="Q1"/><s v="Q2"/><m/></sharedItems></cacheField></cacheFields>',
+);
+
+async function testPv25StoreAnchorsAndArea(): Promise<void> {
+  console.log("== PV2-5: 锚点迁移 / computeRefreshedPivot 整区指纹 / attach area 校验 ==");
+  assert(shiftHostCellForPageFields("A1") === "A3", "锚点：A1 → A3");
+  assert(shiftHostCellForPageFields("B2") === "B4", "锚点：B2 → B4");
+  assert(shiftHostCellForPageFields("AA10") === "AA12", "锚点：AA10 → AA12");
+
+  // 带生效选中项的 def 留整区指纹；无选中（会话表）不留
+  const defSel: PivotSessionDef = { spec: pv25Spec({ 季度: "Q1" }), header: [], headerRows: 1, rows: 1, cols: 1 };
+  const updSel = computeRefreshedPivot(defSel, pv25Grid, zhOpts);
+  assert(!!updSel.def.area && updSel.def.area.length > 0, "area：带选中项的会话 def 留整区指纹");
+  const defPlain: PivotSessionDef = { spec: pv25Spec(), header: [], headerRows: 1, rows: 1, cols: 1 };
+  const updPlain = computeRefreshedPivot(defPlain, pv25Grid, zhOpts);
+  assert(!updPlain.def.area, "area：无选中的会话 def 不留（与 v1 同形）");
+
+  // attach：带选中项的会话表保存 → pageField@item 写进输出；撤销数据区 → area-mismatch 丢弃
+  const spec = pv25Spec({ 季度: "Q1" });
+  const { render } = renderPivotFromGrid(spec, pv25Grid, zhOpts);
+  const anchor = parseCellRef(spec.host.cell);
+  const hostCells: SnapCellInput[] = [];
+  // 页字段行 + 空行（锚点上方两行）照 createPivotTable 的写法
+  for (const pc of render.pageCells) hostCells.push({ r: anchor.row - 1 + pc.r, c: anchor.col - 1 + pc.c, v: pc.v });
+  for (const cell of render.cells) if (cell.v !== null) hostCells.push({ r: anchor.row - 1 + cell.r, c: anchor.col - 1 + cell.c, v: cell.v });
+  const def: PivotSessionDef = {
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    area: pivotAreaSignature(render),
+    anchorLifted: true,
+    hostSheetId: "sheet2",
+  };
+  const srcRange = parseRangeRef(spec.source.ref);
+  const mkSnap = (mutate?: (s: any) => void): any => {
+    const snap = makeTestSnapshot(
+      [
+        { id: "sheet1", name: spec.source.sheet, cells: gridToSnapCells(pv25Grid, srcRange.start.row - 1, srcRange.start.col - 1) },
+        { id: "sheet2", name: spec.host.sheet, cells: hostCells },
+      ],
+      { id: "wb-pv25", name: "wb-pv25", __pivotDefs: [JSON.parse(JSON.stringify(def))], __pivotUnitId: "wb-pv25" },
+    );
+    mutate?.(snap);
+    return snap;
+  };
+  resetPivotDefsForTests();
+  const out = await snapshotToXlsx(mkSnap());
+  const zip = await JSZip.loadAsync(out);
+  const errors = await checkPivotPackage(zip);
+  assert(errors.length === 0, `PV2-5 保存：整包自检过（${errors.join(";")}）`);
+  const ptXml = (await readPart(zip, "xl/pivotTables/pivotTable1.xml")) ?? "";
+  assert(ptXml.includes('<pageField fld="2" item="0"/>'), `PV2-5 保存：输出 pageField@item=0（${(ptXml.match(/<pageField[^>]*\/>/) ?? [""])[0]}）`);
+  const loc = (ptXml.match(/<location[^>]*\/>/) ?? [""])[0];
+  assert(loc.includes('ref="A3:B6"'), `PV2-5 保存：location 在 A3 起、不含页字段行（${loc}）`);
+  const hostSheetOut = (await xlsxToSnapshot(out)).sheets.find((s: any) => s.name === "透视") as any;
+  assert(hostSheetOut?.cellData?.["0"]?.["0"]?.v === "季度" && hostSheetOut?.cellData?.["0"]?.["1"]?.v === "Q1", "PV2-5 保存：页字段行 A1/B1 在静态区里");
+  assert(hostSheetOut?.cellData?.["1"]?.["0"] === undefined, "PV2-5 保存：第 2 行空行");
+
+  // 撤销数据区（表头不变——页字段选中项只动数据）→ area-mismatch 丢弃，输出不带部件
+  const snapUndo = mkSnap((s: any) => {
+    // 数据区一格改掉（过滤后的值被撤销成别的数）——表头区逐位不变
+    s.sheets["sheet2"].cellData["5"]["1"] = { v: 999 };
+  });
+  const outUndo = await snapshotToXlsx(snapUndo);
+  const info = consumePivotSaveOutput("wb-pv25");
+  assert(!!info && (info.droppedDefs?.length ?? 0) === 1 && info.droppedDefs?.[0]?.reason === "area-mismatch",
+    `PV2-5 保存：撤销数据区 → area-mismatch 丢弃（${JSON.stringify(info?.droppedDefs)}）`);
+  const zipUndo = await JSZip.loadAsync(outUndo);
+  assert(!zipUndo.file("xl/pivotTables/pivotTable1.xml"), "PV2-5 保存：丢弃后输出无 pivotTable 部件");
+  resetPivotDefsForTests();
+}
+
+
+/* =====================================================================
+ * PV2-6：值显示方式常用档（compute 后处理 / render 数字格式 / XML 写回 / 导入放宽）
+ * ===================================================================== */
+
+/** PV2-6 的两套小源网格（自造假数据，手算期望全靠它们） */
+const SDA_GRID: PivotGrid = [
+  ["区域", "季度", "销售额"],
+  ["东区", "Q1", 100],
+  ["东区", "Q2", 160],
+  ["西区", "Q1", 220],
+  ["西区", "Q2", 230],
+];
+// 二级行（区域×产品，rowSubtotals 开）：东区小计 310 / 西区小计 470 / 总计 780；
+// 东区甲 150（Q1 100, Q2 50）、东区乙 160（Q1 空、Q2 160）、西区甲 240（Q1 240、Q2 空）、西区乙 230
+const SDA_GRID2: PivotGrid = [
+  ["区域", "产品", "季度", "销售额"],
+  ["东区", "甲", "Q1", 100],
+  ["东区", "乙", "Q2", 160],
+  ["西区", "甲", "Q1", 220],
+  ["西区", "乙", "Q2", 230],
+  ["东区", "甲", "Q2", 50],
+  ["西区", "甲", "Q1", 20],
+];
+
+function sdaSpec(overrides: Partial<PivotSpec> & { values?: PivotSpec["values"] }): PivotSpec {
+  return {
+    name: "T", source: { sheet: "S", ref: "A1:C5" }, host: { sheet: "H", cell: "A1" },
+    filters: [], rows: ["区域"], cols: ["季度"],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    layout: "compact", rowSubtotals: false, rowGrandTotals: true, colGrandTotals: true,
+    ...overrides,
+  } as PivotSpec;
+}
+
+async function testShowDataAsModes(): Promise<void> {
+  console.log("== PV2-6: 值显示方式常用档 ==");
+  const raw = computePivot(sdaSpec({}), SDA_GRID);
+  assert(JSON.stringify(raw.rows.map((r) => r.values)) === JSON.stringify([[100, 160, 260], [220, 230, 450]]), "基线：聚合值矩阵（东区 100/160/260，西区 220/230/450）");
+  assert(raw.grandTotal.values.every((v, i) => pivotValuesEqual(v, [320, 390, 710][i])), "基线：总计行 320/390/710");
+  assert(raw.rows.every((r) => r.displayValues === undefined) && raw.grandTotal.displayValues === undefined, "基线：无档位不给 displayValues");
+
+  // ---- percentOfTotal：分母=总计行的该格；总计行=1；聚合值保留 ----
+  const pctTotal = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfTotal" }] }), SDA_GRID);
+  const pctTotalWant = [[100 / 710, 160 / 710, 260 / 710], [220 / 710, 230 / 710, 450 / 710]];
+  assert(pctTotal.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, pctTotalWant[ri][ci]))), "总计百分比：每格 / 总计（手算 100/710 等）");
+  assert(pctTotal.grandTotal.displayValues!.every((v, ci) => pivotValuesEqual(v, [320 / 710, 390 / 710, 1][ci])), "总计百分比：总计行 = 列值 / 总计（320/710…、总计×总计=1）");
+  assert(pctTotal.rows[0].values[0] === 100, "总计百分比：聚合原始值保留在 values（100 不被改写）");
+
+  // ---- percentOfRow：分母=本行行总计；总计行自身也是 100% ----
+  const pctRow = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfRow" }] }), SDA_GRID);
+  const pctRowWant = [[100 / 260, 160 / 260, 1], [220 / 450, 230 / 450, 1]];
+  assert(pctRow.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, pctRowWant[ri][ci]))), "行百分比：每格 / 行总计（260 / 450）");
+  assert(pctRow.grandTotal.displayValues!.every((v, ci) => pivotValuesEqual(v, [320 / 710, 390 / 710, 1][ci])), "行百分比：总计行 = 列占比（320/710…）");
+
+  // ---- percentOfCol：分母=总计行的该格（列总计）；总计列=100% ----
+  const pctCol = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfCol" }] }), SDA_GRID);
+  const pctColWant = [[100 / 320, 160 / 390, 260 / 710], [220 / 320, 230 / 390, 450 / 710]];
+  assert(pctCol.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, pctColWant[ri][ci]))), "列百分比：每格 / 列总计（320 / 390 / 710）");
+  assert(pctCol.grandTotal.displayValues!.every((v) => pivotValuesEqual(v, 1)), "列百分比：总计行 100%");
+
+  // ---- difference（行轴基准）：沿基准字段替换标签找基准格；总计行空白；基准行自身=0 ----
+  const diffRow = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "区域", baseItem: "西区" }] }), SDA_GRID);
+  const diffRowWant = [[-120, -70, -190], [0, 0, 0]];
+  assert(diffRow.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, diffRowWant[ri][ci]))), "差异（基准区域=西区）：东区行 100-220 等、西区行 0");
+  assert(diffRow.grandTotal.displayValues!.every((v) => v === null), "差异：总计行空白（无路径可替换基准）");
+
+  // ---- difference（列轴基准）：换基准列；总计行也按列差可算 ----
+  const diffCol = computePivot(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "季度", baseItem: "Q1" }] }), SDA_GRID);
+  const diffColWant = [[0, 60, 160], [0, 10, 230]];
+  assert(diffCol.rows.every((r, ri) => r.displayValues!.every((v, ci) => pivotValuesEqual(v, diffColWant[ri][ci]))), "差异（基准季度=Q1）：Q2-Q1、总计-Q1");
+
+  // ---- 二级行 + 小计：小计行也按档算；差异档跨基准字段替换到兄弟子树 ----
+  const spec2base = sdaSpec({
+    source: { sheet: "S", ref: "A1:D7" },
+    rows: ["区域", "产品"], cols: ["季度"],
+    rowSubtotals: true,
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+  });
+  const two2 = computePivot({ ...spec2base, values: [{ ...spec2base.values[0], showDataAs: "percentOfTotal" }] }, SDA_GRID2);
+  assert(two2.dataRows === 6, "二级：网格 6 行数据");
+  const subEast = two2.rows.find((r) => r.kind === "subtotal" && r.path[0] === "东区");
+  const leafEastJia = two2.rows.find((r) => r.kind === "leaf" && r.path[1] === "甲" && r.path[0] === "东区");
+  assert(!!subEast && subEast.displayValues!.every((v, ci) => pivotValuesEqual(v, [100 / 780, 210 / 780, 310 / 780][ci])), "二级总计百分比：东区小计行 100/210/310 ÷ 780");
+  assert(!!leafEastJia && leafEastJia.values[1] === 50 && leafEastJia.displayValues![1] !== null && pivotValuesEqual(leafEastJia.displayValues![1], 50 / 780), "二级总计百分比：东区·甲叶行 Q2 50/780");
+  const leafEastYi = two2.rows.find((r) => r.kind === "leaf" && r.path[1] === "乙" && r.path[0] === "东区");
+  // 缺失组合的 sum 聚合按既有 compute 口径是 0（不是 null）→ 显示 0（0/780）
+  assert(!!leafEastYi && leafEastYi.values[0] === 0 && leafEastYi.displayValues![0] === 0, "二级：缺失组合（东区乙 Q1）sum=0 → 显示值 0");
+  // null 聚合值（avg 无数据）→ 显示值仍是 null（空白进空白）
+  const two2avg = computePivot({ ...spec2base, values: [{ field: "销售额", agg: "avg", caption: "平均值项:销售额", showDataAs: "percentOfTotal" }] }, SDA_GRID2);
+  const avgEastYi = two2avg.rows.find((r) => r.kind === "leaf" && r.path[1] === "乙" && r.path[0] === "东区");
+  assert(!!avgEastYi && avgEastYi.values[0] === null && avgEastYi.displayValues![0] === null, "二级：avg 无数据的格（null）显示值仍空白");
+  const two2diff = computePivot({ ...spec2base, values: [{ ...spec2base.values[0], showDataAs: "difference", baseField: "区域", baseItem: "西区" }] }, SDA_GRID2);
+  const subEastDiff = two2diff.rows.find((r) => r.kind === "subtotal" && r.path[0] === "东区");
+  const leafEastJiaDiff = two2diff.rows.find((r) => r.kind === "leaf" && r.path[1] === "甲" && r.path[0] === "东区");
+  assert(!!subEastDiff && subEastDiff.displayValues!.every((v, ci) => pivotValuesEqual(v, [100 - 240, 210 - 230, 310 - 470][ci])), "二级差异：东区小计 − 西区小计（-140/-20/-160）");
+  assert(!!leafEastJiaDiff && leafEastJiaDiff.displayValues![0] === 100 - 240 && leafEastJiaDiff.displayValues![1] === null, "二级差异：东区甲 Q1=100−240，Q2 基准（西区甲 Q2）空白 → 显示空白");
+
+  // ---- 除零 / 空矩阵边界 ----
+  const zeroGrid: PivotGrid = [["区域", "季度", "销售额"], ["东区", "Q1", 0], ["西区", "Q1", 0]];
+  const zero = computePivot(sdaSpec({ source: { sheet: "S", ref: "A1:C3" }, cols: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfTotal" }] }), zeroGrid);
+  assert(zero.rows.every((r) => r.displayValues!.every((v) => v === "#DIV/0!")), "除零：总计为 0 时显示 #DIV/0!（不静默算 0%）");
+  const blankGrid: PivotGrid = [["区域", "季度", "销售额"], ["东区", "Q1", null], ["西区", "Q1", null]];
+  const blank = computePivot(sdaSpec({ source: { sheet: "S", ref: "A1:C3" }, cols: [], values: [{ field: "销售额", agg: "count", caption: "计数项:销售额", showDataAs: "percentOfTotal" }] }), blankGrid);
+  assert(blank.rows.every((r) => r.displayValues!.every((v) => v === "#DIV/0!")), "空矩阵：计数全 0（0/0）→ #DIV/0!");
+  const noRows = computePivot(sdaSpec({ rows: [], cols: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfRow" }] }), SDA_GRID);
+  assert(noRows.rows.length === 1 && pivotValuesEqual(noRows.rows[0].displayValues![0], 1), "无行字段：行百分比单行=100%");
+
+  // ---- 多值字段：只对带档位条目做二次计算，无档位条目显示值=聚合值 ----
+  const multi = computePivot(sdaSpec({
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "销售额", agg: "count", caption: "计数项:销售额", showDataAs: "percentOfTotal" },
+    ],
+  }), SDA_GRID);
+  assert(multi.rows[0].values[0] === 100 && multi.rows[0].displayValues![0] === 100, "多值：无档位条目显示值=聚合值");
+  assert(multi.rows.every((r, ri) => pivotValuesEqual(r.displayValues![1], [2 / 8, 2 / 8][ri])), "多值：计数条目按计数总计（8）算百分比");
+
+  // ---- render：显示值进静态格 + 百分比档 numFmt=0.00%（差异/无档位不带） ----
+  const { renderPivot } = await import("../src/pivot/render");
+  const pctSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfTotal" }] });
+  const pctComputed = computePivot(pctSpec, SDA_GRID);
+  const pctRender = renderPivot(pctSpec, pctComputed);
+  const pctCell = pctRender.cells.find((c) => c.r === 2 && c.c === 1);
+  assert(!!pctCell && pivotValuesEqual(pctCell.v as number, 100 / 710) && pctCell.style?.numFmt === "0.00%", "render：百分比格=显示值 + numFmt 0.00%");
+  const pctHeaderCell = pctRender.cells.find((c) => c.r === 0 && c.c === 1);
+  assert(!!pctHeaderCell && pctHeaderCell.style?.numFmt === undefined, "render：表头不带 numFmt");
+  const diffRenderSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "区域", baseItem: "西区" }] });
+  const diffRender = renderPivot(diffRenderSpec, computePivot(diffRenderSpec, SDA_GRID));
+  const diffCell = diffRender.cells.find((c) => c.r === 2 && c.c === 1);
+  assert(!!diffCell && diffCell.style?.numFmt === undefined && diffCell.v === -120, "render：差异格不带 numFmt、值=−120");
+  const plainRender = renderPivot(sdaSpec({}), raw);
+  assert(plainRender.cells.every((c) => c.style?.numFmt === undefined), "render：无档位全部不带 numFmt");
+
+  // ---- validate：差异档必须带行/列基准字段与基准项 ----
+  let threw = false;
+  try {
+    validatePivotSpec(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference" }] }), SDA_GRID);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "validate：差异档缺基准字段被拦");
+  threw = false;
+  try {
+    validatePivotSpec(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "区域", baseItem: "" }] }), SDA_GRID);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "validate：差异档缺基准项被拦");
+  threw = false;
+  try {
+    validatePivotSpec(sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfGrandTotal" }] }), SDA_GRID);
+  } catch {
+    threw = true;
+  }
+  assert(threw, "validate：不在常用五档的档位被拦");
+
+  // ---- XML 写回：showDataAs / numFmtId=10（百分比档）/ difference 的 baseField/baseItem 下标 ----
+  const si = scanPivotSharedItems(sdaSpec({}), SDA_GRID);
+  const dataFieldOf = (spec: PivotSpec): string =>
+    (buildPivotTableDefinition(spec, scanPivotSharedItems(spec, SDA_GRID)).match(/<dataField [^>]*>/) ?? [""])[0];
+  const pctDf = dataFieldOf(pctSpec);
+  assert(pctDf.includes('showDataAs="percentOfTotal"') && pctDf.includes('numFmtId="10"') && pctDf.includes('baseField="0"') && pctDf.includes('baseItem="0"'), `XML：总计百分比 dataField（${pctDf}）`);
+  const colSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfCol" }] });
+  const colDf = dataFieldOf(colSpec);
+  assert(colDf.includes('showDataAs="percentOfCol"') && colDf.includes('numFmtId="10"'), `XML：列百分比 token=percentOfCol + numFmtId（${colDf}）`);
+  const rowColSpec = sdaSpec({ values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "percentOfRow" }] });
+  assert(dataFieldOf(rowColSpec).includes('showDataAs="percentOfRow"'), "XML：行百分比 token=percentOfRow");
+  const diffDf = dataFieldOf(diffRenderSpec);
+  assert(diffDf.includes('showDataAs="difference"') && diffDf.includes('baseField="0"') && diffDf.includes('baseItem="1"') && !diffDf.includes("numFmtId"), `XML：差异档 baseField=0（区域）baseItem=1（西区，sharedItems 首现序）、无 numFmtId（${diffDf}）`);
+  const plainDf = dataFieldOf(sdaSpec({}));
+  assert(!plainDf.includes("showDataAs") && !plainDf.includes("numFmtId"), "XML：无档位不写 showDataAs/numFmtId（形状与既有一致）");
+  // 同一源字段挂两个值字段（求和 + 占比）：numFmtId 各落各的 dataField（终审 R11 落点）
+  const dualSpec = sdaSpec({
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "销售额", agg: "sum", caption: "占比", showDataAs: "percentOfTotal" },
+    ],
+  });
+  const dualXml = buildPivotTableDefinition(dualSpec, scanPivotSharedItems(dualSpec, SDA_GRID));
+  const dualDfs = dualXml.match(/<dataField [^>]*>/g) ?? [];
+  assert(dualDfs.length === 2 && !dualDfs[0].includes("numFmtId") && dualDfs[1].includes('numFmtId="10"'), "XML：双值字段 numFmtId 只落占比那条 dataField");
+  assert(si.findIndex((s) => s.field === "区域") === 0 && si[0].items.map((i) => i.value).join(",") === "东区,西区", "前置：sharedItems 首现序（东区=0，西区=1）");
+
+  // ---- XML 往返：写出的部件经解析读回档位一致（showDataAs / baseField / baseItem 原值） ----
+  const parts = buildPivotParts(diffRenderSpec, SDA_GRID);
+  const rawLike = {
+    parts: {
+      "xl/pivotTables/pivotTable1.xml": Buffer.from(parts.pivotTableXml, "utf8").toString("base64"),
+      "xl/pivotCache/pivotCacheDefinition1.xml": Buffer.from(parts.cacheDefinitionXml, "utf8").toString("base64"),
+    },
+  };
+  const back = parsePivotsFromRaw(rawLike as never)[0];
+  assert(back?.values[0]?.showDataAs === "difference" && back?.values[0]?.baseField === "0" && back?.values[0]?.baseItem === "1", "往返：写出→解析 showDataAs/baseField/baseItem 一致");
+  const pctBack = parsePivotsFromRaw({
+    parts: {
+      "xl/pivotTables/pivotTable1.xml": Buffer.from(buildPivotParts(pctSpec, SDA_GRID).pivotTableXml, "utf8").toString("base64"),
+      "xl/pivotCache/pivotCacheDefinition1.xml": Buffer.from(buildPivotParts(pctSpec, SDA_GRID).cacheDefinitionXml, "utf8").toString("base64"),
+    },
+  } as never)[0];
+  assert(pctBack?.recalc.supported === true && pctBack?.values[0]?.showDataAs === "percentOfTotal", "往返：写出→解析 percentOfTotal 可刷新（刷新链路闭环）");
+
+  // ---- 导入转换：difference 基准项下标 → 标签（sharedItems 解析）；特殊值/越界判只读 ----
+  const diffCacheXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="2"><cacheField name="区域" numFmtId="0"><sharedItems count="2"><s v="东区"/><s v="西区"/></sharedItems></cacheField><cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
+  const diffTableXml = PARSE_TABLE_XML.replace(
+    '<pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField>',
+    '<pivotField axis="axisRow" showAll="0"><items count="2"><item x="0"/><item x="1"/><item t="default"/></items></pivotField>',
+  ).replace(
+    '<dataField name="求和项:金额" fld="1" subtotal="sum"/>',
+    '<dataField name="求和项:金额" fld="1" subtotal="sum" showDataAs="difference" baseField="0" baseItem="1"/>',
+  );
+  const diffParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: diffCacheXml, tableXml: diffTableXml }))[0];
+  assert(diffParsed?.recalc.supported === true, "导入：difference（基准可解）parse 判可刷新");
+  const diffConv = convertImportedPivot(diffParsed!, {});
+  assert(diffConv.ok && diffConv.spec.values[0]?.showDataAs === "difference" && diffConv.spec.values[0]?.baseField === "区域" && diffConv.spec.values[0]?.baseItem === "西区", "导入：difference baseField/baseItem 下标解析成字段名/项标签");
+  const specialTableXml = diffTableXml.replace('baseItem="1"', 'baseItem="1048832"');
+  const specialParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: diffCacheXml, tableXml: specialTableXml }))[0];
+  const specialConv = convertImportedPivot(specialParsed!, {});
+  assert(!specialConv.ok && specialConv.issues.some((i) => i.rule === 1 && i.kind === "showDataAs"), "导入：previous 特殊值 baseItem=1048832 判只读（未对拍不写，终审 R11 ◐）");
+  const pctOfTotalParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ tableXml: PARSE_TABLE_XML.replace('subtotal="sum"', 'subtotal="sum" showDataAs="percentOfTotal"') }))[0];
+  const pctConv = convertImportedPivot(pctOfTotalParsed, {});
+  assert(pctConv.ok && pctConv.spec.values[0]?.showDataAs === "percentOfTotal" && pctConv.spec.values[0]?.baseField === undefined && pctConv.spec.values[0]?.baseItem === undefined, "导入：percentOfTotal 带档位、不带基准键");
+
+  // ---- 保存链路（attachPivotPackage 接进 exceljs 工作簿 → 整包自检 → 部件属性在位） ----
+  const wb = new ExcelJS.Workbook();
+  const dataWs = wb.addWorksheet("明细");
+  SDA_GRID.forEach((row, r) => row.forEach((v, c) => (dataWs.getCell(r + 1, c + 1).value = v as ExcelJS.CellValue)));
+  wb.addWorksheet("透视");
+  const buf = await wb.xlsx.writeBuffer();
+  const zip = await JSZip.loadAsync(buf as ArrayBuffer);
+  const attachSpec = { ...pctSpec, source: { sheet: "明细", ref: "A1:C5" }, host: { sheet: "透视", cell: "A3" } };
+  await attachPivotPackage(zip, attachSpec, SDA_GRID);
+  const pkgErrors = await checkPivotPackage(zip);
+  assert(pkgErrors.length === 0, `保存链路：整包自检过（${pkgErrors.join(";")}）`);
+  const ptOut = (await readPart(zip, "xl/pivotTables/pivotTable1.xml")) ?? "";
+  const outDf = (ptOut.match(/<dataField [^>]*>/) ?? [""])[0];
+  assert(outDf.includes('showDataAs="percentOfTotal"') && outDf.includes('numFmtId="10"'), `保存链路：输出部件 dataField 带档位与数字格式（${outDf}）`);
+}
+
+
+/* =====================================================================
+ * PV2-7：计算字段受限求值器（蓝本 §7.7 / §12-R12）
+ * ===================================================================== */
+
+/** 求值辅助：公式 + 简单字段表 → 数值或错误码字符串（单测直接断结果） */
+function evalFormula(formula: string, cols: Record<string, unknown> = {}): number | string {
+  const fieldIndex = new Map<string, number>(Object.keys(cols).map((n, i) => [n, i] as const));
+  const row = Object.keys(cols).map((n) => cols[n] as any);
+  const out = evaluateCalcColumns([{ name: "结果", formula }], fieldIndex, [row], "zh-CN");
+  const v = out[0][0];
+  if (typeof v === "number") return v;
+  return (v as any)?.error ?? "null";
+}
+
+function testCalcFieldEvaluator(): void {
+  console.log("== PV2-7: 受限求值器（四则 / 括号 / 优先级 / 除零 / 白名单函数） ==");
+  const eq = (a: unknown, b: unknown, msg: string): void => assert(String(a) === String(b), `${msg}（实际 ${String(a)}，期望 ${String(b)}）`);
+
+  // 四则与优先级
+  eq(evalFormula("2+3*4"), 14, "求值：优先级 2+3*4=14");
+  eq(evalFormula("(2+3)*4"), 20, "求值：括号 (2+3)*4=20");
+  eq(evalFormula("10/4"), 2.5, "求值：除法 10/4=2.5");
+  eq(evalFormula("10-2-3"), 5, "求值：左结合 10-2-3=5");
+  eq(evalFormula("-5+3"), -2, "求值：一元负号 -5+3=-2");
+  eq(evalFormula("2*-3"), -6, "求值：一元负号参与乘法 2*-3=-6");
+  eq(evalFormula("1.5e2+.5"), 150.5, "求值：数值字面量 1.5e2 与 .5");
+  eq(evalFormula(" 2 * ( 3 + 1 ) "), 8, "求值：空白容忍");
+  // Excel 除零语义
+  eq(evalFormula("10/0"), "#DIV/0!", "求值：除零 → #DIV/0!（Excel 语义）");
+  eq(evalFormula("0/0"), "#DIV/0!", "求值：0/0 → #DIV/0!");
+  eq(evalFormula("1/(1/0)"), "#DIV/0!", "求值：错误传播 1/(1/0)");
+  // 白名单函数
+  eq(evalFormula("ABS(-5)"), 5, "求值：ABS(-5)=5");
+  eq(evalFormula("abs(3-10)"), 7, "求值：函数名大小写不敏感 abs");
+  eq(evalFormula("ROUND(2.675, 2)"), 2.68, "求值：ROUND(2.675,2)=2.68（Excel 远离零 + 浮点缓冲）");
+  eq(evalFormula("ROUND(-2.5, 0)"), -3, "求值：ROUND(-2.5,0)=-3（远离零）");
+  eq(evalFormula("ROUND(1234.5678, -2)"), 1200, "求值：ROUND 负位数 1234.5678→1200");
+  eq(evalFormula("IF(1>2, 10, 20)"), 20, "求值：IF 条件假取第二分支");
+  eq(evalFormula("IF(2>=2, 10, 20)"), 10, "求值：IF 条件真取第一分支");
+  eq(evalFormula("IF(销售额>100, 销售额, 0)", { 销售额: 200 }), 200, "求值：中文字段引用 + IF");
+  eq(evalFormula("IF(销售额>100, 销售额, 0)", { 销售额: 80 }), 0, "求值：中文引用条件假");
+  eq(evalFormula("IF(1, 5)", { }), 5, "求值：IF 两参形式（省略 else 按 0）");
+  eq(evalFormula("IF(0, 5)"), 0, "求值：IF 两参条件假 → 0");
+  eq(evalFormula("IF(1=1, ABS(-2), ROUND(9.99,0))"), 2, "求值：IF 嵌套函数");
+  eq(evalFormula("1<>2"), 1, "求值：<> 结果为 TRUE(1)");
+  eq(evalFormula("IF(3<=3, 1, 0)"), 1, "求值：<= 比较");
+  // Excel 计算字段对源数据的口径
+  eq(evalFormula("销售额*2", { 销售额: null }), 0, "求值：空白按 0（Excel 计算字段口径）");
+  eq(evalFormula("销售额*2", { 销售额: "文本" }), 0, "求值：文本按 0（Excel 计算字段口径）");
+  eq(evalFormula("销售额+1", { 销售额: true }), 2, "求值：布尔 TRUE 按 1");
+  eq(evalFormula("销售额*2", { 销售额: { error: "#REF!" } }), "#REF!", "求值：源格错误值原样传递");
+  eq(evalFormula("IF(销售额>0, 销售额, 1/0)", { 销售额: 5 }), 5, "求值：IF 只求值被选分支（未选分支除零不影响）");
+  eq(evalFormula("9E300*9E300"), "#NUM!", "求值：溢出 → #NUM!");
+
+  // 拒绝矩阵（超出白名单即拒并给原因）
+  assertThrows(() => parseCalcFormula("", "zh-CN"), /公式不能为空/, "拒绝：空公式");
+  assertThrows(() => parseCalcFormula("   ", "zh-CN"), /公式不能为空/, "拒绝：全空白公式");
+  assertThrows(() => parseCalcFormula("2+", "zh-CN"), /公式不完整|语法有误/, "拒绝：悬空运算符 2+");
+  assertThrows(() => parseCalcFormula("(2+3", "zh-CN"), /公式不完整/, "拒绝：缺右括号");
+  assertThrows(() => parseCalcFormula("2 3", "zh-CN"), /末尾有多余内容/, "拒绝：缺运算符 2 3");
+  assertThrows(() => parseCalcFormula("SUM(销售额)", "zh-CN"), /SUM 不在支持范围.*聚合/, "拒绝：聚合函数明示不支持");
+  assertThrows(() => parseCalcFormula("COUNTIF(A:A, 1)", "zh-CN"), /语法有误|不在支持范围/, "拒绝：带条件的聚合函数（冒号是非法记号）");
+  assertThrows(() => parseCalcFormula("LEFT(销售额,2)", "zh-CN"), /LEFT 不在支持范围/, "拒绝：文本函数明示不支持");
+  assertThrows(() => parseCalcFormula("销售额!A1", "zh-CN"), /语法有误|多余内容/, "拒绝：跨表引用 !");
+  assertThrows(() => parseCalcFormula("2^3", "zh-CN"), /语法有误/, "拒绝：幂运算 ^");
+  assertThrows(() => parseCalcFormula("50%", "zh-CN"), /语法有误/, "拒绝：百分号字面量");
+  assertThrows(() => parseCalcFormula("IF(1,2,3,4)", "zh-CN"), /IF 需要 3 个参数/, "拒绝：IF 参数个数");
+  assertThrows(() => parseCalcFormula("ROUND(1)", "zh-CN"), /ROUND 需要 2 个参数/, "拒绝：ROUND 参数个数");
+  assertThrows(() => parseCalcFormula("ABS()", "zh-CN"), /ABS 需要 1 个参数/, "拒绝：ABS 参数个数");
+  assertThrows(() => parseCalcFormula("\"销售额\"*2", "zh-CN"), /语法有误/, "拒绝：带引号的引用");
+  assert(isCalcFormulaSupported("=销售额*0.1"), "接受：前导 =（Excel UI 风格）剥掉后可解析");
+
+  // fuzz：任意字符串不产生非 Error 异常（蓝本 §7.7「fuzz 一轮非法输入」）
+  const chars = "0123456789.+*/()<>[], \t销售额中文SUMIFABROUNDifsalesamount-=%!&|:;?\"'{}[]#eE";
+  let seed = 20261217;
+  const rnd = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  let fuzzOk = 0;
+  let fuzzNonError: string | null = null;
+  for (let i = 0; i < 500; i++) {
+    const len = 1 + Math.floor(rnd() * 14);
+    let s = "";
+    for (let j = 0; j < len; j++) s += chars[Math.floor(rnd() * chars.length)];
+    try {
+      parseCalcFormula(s);
+      evaluateCalcColumns([{ name: "X", formula: s }], new Map([["销售额", 0]]), [["销售额", 1]], "zh-CN");
+      fuzzOk++;
+    } catch (e: unknown) {
+      if (!(e instanceof Error)) {
+        fuzzNonError = `input=${JSON.stringify(s)} got=${String(e)}`;
+        break;
+      }
+    }
+  }
+  assert(fuzzNonError === null, `fuzz 500 条非法/合法输入只抛 Error 不崩（正常解析 ${fuzzOk} 条）`);
+
+  // 定义校验：checkCalcFields（validatePivotSpec 与面板即时校验同一份）
+  const srcFields = ["区域", "销售额", "数量"];
+  assert(checkCalcFields([{ name: "提成", formula: "销售额*0.1" }], srcFields, "zh-CN") === null, "校验：合法计算字段通过");
+  assert(/名称不能为空/.test(checkCalcFields([{ name: "", formula: "1" }], srcFields, "zh-CN") ?? ""), "校验：空名称拒绝");
+  assert(/与现有字段重复/.test(checkCalcFields([{ name: "销售额", formula: "1" }], srcFields, "zh-CN") ?? ""), "校验：与源字段重名拒绝");
+  assert(/与现有字段重复/.test(checkCalcFields([
+    { name: "A", formula: "1" }, { name: "A", formula: "2" },
+  ], srcFields, "zh-CN") ?? ""), "校验：计算字段彼此重名拒绝");
+  assert(/不存在的字段/.test(checkCalcFields([{ name: "提成", formula: "成本*2" }], srcFields, "zh-CN") ?? ""), "校验：引用不可解拒绝并带字段名");
+  assert(/循环引用/.test(checkCalcFields([
+    { name: "A", formula: "B+1" }, { name: "B", formula: "A+1" },
+  ], srcFields, "zh-CN") ?? ""), "校验：循环引用拒绝");
+  assert(/循环引用/.test(checkCalcFields([{ name: "自指", formula: "自指+1" }], srcFields, "zh-CN") ?? ""), "校验：自引用拒绝");
+  assert(checkCalcFields([
+    { name: "利润", formula: "销售额-数量" },
+    { name: "提成", formula: "利润*0.1" },
+    { name: "回提成", formula: "提成+利润*0" },
+  ], srcFields, "zh-CN") === null, "校验：链式引用（前向引用也允许）通过");
+  const cycle = findCalcRefCycle([
+    { name: "A", formula: "B" }, { name: "B", formula: "C" }, { name: "C", formula: "A" },
+  ]);
+  assert(!!cycle && cycle.join("→") === "A→B→C→A", `findCalcRefCycle：环名按环序（${(cycle ?? []).join("→")}）`);
+  assert(findCalcRefCycle([{ name: "A", formula: "销售额" }]) === null, "findCalcRefCycle：无环返回 null");
+}
+
+function testCalcFieldValidateAndCompute(): void {
+  console.log("== PV2-7: spec 校验 + compute 虚拟列进聚合 ==");
+  const grid: PivotGrid = [
+    ["区域", "季度", "销售额", "数量"],
+    ["东区", "Q1", 100, 10],
+    ["东区", "Q2", 200, 0],
+    ["西区", "Q1", 50, 5],
+    ["西区", "Q2", null, null],
+  ];
+  const base = {
+    name: "PivotTableC", source: { sheet: "订单明细", ref: "A1:D5" }, host: { sheet: "数据透视表", cell: "A3" },
+    filters: [] as string[], rows: ["区域"], cols: [], layout: "compact" as const,
+    rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+  };
+
+  // validatePivotSpec：计算字段只能放值区
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["提成"], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }], calcFields: [{ name: "提成", formula: "销售额*0.1" }] } as PivotSpec, grid),
+    /计算字段「提成」只能放在值区/,
+    "validatePivotSpec：计算字段进行区拒绝",
+  );
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["区域"], values: [{ field: "销售额", agg: "sum", caption: "x" }], calcFields: [{ name: "销售额", formula: "1" }] } as PivotSpec, grid),
+    /与现有字段重复/,
+    "validatePivotSpec：计算字段与源字段重名拒绝",
+  );
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["区域"], values: [{ field: "销售额", agg: "sum", caption: "x" }], calcFields: [{ name: "A", formula: "SUM(销售额)" }] } as PivotSpec, grid),
+    /SUM 不在支持范围/,
+    "validatePivotSpec：白名单外公式拒绝",
+  );
+  assertThrows(
+    () => validatePivotSpec({ ...base, rows: ["区域"], values: [{ field: "提成", agg: "sum", caption: "x" }] } as PivotSpec, grid),
+    /值字段引用了不存在的字段/,
+    "validatePivotSpec：值字段引用未定义的计算字段拒绝",
+  );
+  const okSpec: PivotSpec = {
+    ...base,
+    values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }],
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+  } as PivotSpec;
+  validatePivotSpec(okSpec, grid); // 不抛
+  assert(true, "validatePivotSpec：值字段引用计算字段通过（网格列数不变量不受影响——R12）");
+
+  // compute：线性公式逐行求值再聚合（与 Excel 语义一致）
+  const sum = computePivot(okSpec, grid, zhOpts);
+  const bySum = (label: string) => sum.rows.find((r) => r.label === label);
+  assert(pivotValuesEqual(bySum("东区")?.values[0] as any, 30), "compute：提成（sum）东区 = (100+200)*0.1 = 30");
+  assert(pivotValuesEqual(bySum("西区")?.values[0] as any, 5), "compute：提成（sum）西区 = (50+空白0)*0.1 = 5");
+  assert(pivotValuesEqual(sum.grandTotal.values[0] as any, 35), "compute：总计行也按虚拟列聚合 = 35");
+  assert(pivotValuesEqual(sum.grandTotal.rowTotals[0] as any, 35), "compute：rowTotals 同口径");
+  const avgC = computePivot({ ...okSpec, values: [{ field: "提成", agg: "avg", caption: "平均项:提成" }] } as PivotSpec, grid, zhOpts);
+  assert(pivotValuesEqual(avgC.rows.find((r) => r.label === "东区")?.values[0] as any, 15), "compute：avg 按虚拟列 = (10+20)/2 = 15");
+  const cntC = computePivot({ ...okSpec, values: [{ field: "提成", agg: "count", caption: "计数项:提成" }] } as PivotSpec, grid, zhOpts);
+  assert(cntC.rows.find((r) => r.label === "西区")?.values[0] === 2, "compute：count 按虚拟列非空格计（空白→0 也算一格）");
+
+  // compute：除零错误按 Excel 语义传进聚合（sum → #DIV/0!，count 照常计数）
+  const divGrid: PivotGrid = [
+    ["区域", "季度", "销售额", "数量"],
+    ["东区", "Q1", 100, 10],
+    ["东区", "Q2", 200, 0],
+    ["西区", "Q1", 50, 5],
+    ["西区", "Q2", 40, 4],
+  ];
+  const divSpec: PivotSpec = {
+    ...base,
+    values: [{ field: "单价", agg: "sum", caption: "求和项:单价" }],
+    calcFields: [{ name: "单价", formula: "销售额/数量" }],
+  } as PivotSpec;
+  const div = computePivot(divSpec, divGrid, zhOpts);
+  assert(div.rows.find((r) => r.label === "东区")?.values[0] === "#DIV/0!", "compute：200/0 的行错误传给 sum（东区 → #DIV/0!）");
+  assert(pivotValuesEqual(div.rows.find((r) => r.label === "西区")?.values[0] as any, 10 + 10), "compute：西区 50/5+40/4=20（无错误行正常累加）");
+  assert(div.grandTotal.values[0] === "#DIV/0!", "compute：总计行含错误 → #DIV/0!");
+  assert(div.rows.find((r) => r.label === "东区")?.rowTotals[0] === "#DIV/0!", "compute：rowTotals 同样传错误");
+  const divCount = computePivot({ ...divSpec, values: [{ field: "单价", agg: "count", caption: "计数项:单价" }] } as PivotSpec, divGrid, zhOpts);
+  assert(divCount.grandTotal.values[0] === 4, "compute：count 对错误值格照常计数（4 行全非空）");
+
+  // compute：非线性公式逐行求值 ≠ 对聚合值求值（蓝本「逐行求值再聚合」的关键证据）
+  const ratioGrid: PivotGrid = [
+    ["区域", "销售额", "数量"],
+    ["东区", 100, 10],
+    ["东区", 300, 10],
+  ];
+  const ratioSpec: PivotSpec = {
+    ...base, source: { sheet: "订单明细", ref: "A1:C3" }, rows: ["区域"],
+    values: [{ field: "单价", agg: "sum", caption: "求和项:单价" }],
+    calcFields: [{ name: "单价", formula: "销售额/数量" }],
+  } as PivotSpec;
+  const ratio = computePivot(ratioSpec, ratioGrid, zhOpts);
+  assert(pivotValuesEqual(ratio.rows.find((r) => r.label === "东区")?.values[0] as any, 10 + 30), "compute：逐行求值 100/10+300/10=40（不是 400/20=20）");
+
+  // compute：能力校验感知计算字段（虚拟列含数值 → 全聚合可用）
+  const caps = pivotValueFieldCapabilities(okSpec, grid, zhOpts);
+  assert(caps.length === 1 && caps[0].allowed && caps[0].allowedAggs.length === 5, `caps：计算字段全聚合可用（${caps[0]?.allowedAggs}）`);
+  const badFormulaSpec: PivotSpec = { ...okSpec, calcFields: [{ name: "提成", formula: "MIN(销售额)" }] } as PivotSpec;
+  assertThrows(() => pivotValueFieldCapabilities(badFormulaSpec, grid, zhOpts), /MIN 不在支持范围/, "caps：白名单外公式在能力校验前被 validate 拦");
+
+  // compute：多计算字段链式引用（拓扑序）+ 列字段组合 + 多值字段混合源字段
+  const chainGrid: PivotGrid = [
+    ["区域", "季度", "销售额"],
+    ["东区", "Q1", 100],
+    ["东区", "Q2", 260],
+    ["西区", "Q1", 60],
+    ["西区", "Q2", 40],
+  ];
+  const chainSpec: PivotSpec = {
+    ...base, source: { sheet: "订单明细", ref: "A1:C5" }, cols: ["季度"],
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "提成取整", agg: "sum", caption: "求和项:提成取整" },
+    ],
+    calcFields: [
+      { name: "提成", formula: "销售额*0.1" },
+      { name: "提成取整", formula: "ROUND(提成, 0)" },
+    ],
+  } as PivotSpec;
+  const chain = computePivot(chainSpec, chainGrid, zhOpts);
+  const q1提成 = chain.rows.find((r) => r.label === "东区")?.values.find((_, i) => chain.columns[i]?.value.field === "提成取整" && chain.columns[i]?.colLabels[0] === "Q1");
+  assert(pivotValuesEqual(q1提成 as any, Math.round(100 * 0.1)), "compute：链式计算字段（提成→提成取整）按拓扑序求值 + 列组合");
+  const grand提成 = chain.grandTotal.values.find((_, i) => chain.columns[i]?.value.field === "提成取整" && chain.columns[i]?.isTotal);
+  assert(pivotValuesEqual(grand提成 as any, Math.round(460 * 0.1)), "compute：链式计算字段的总计 = ROUND(460*0.1) = 46");
+}
+
+async function testCalcFieldXmlWriteBack(): Promise<void> {
+  console.log("== PV2-7: XML 写回（cacheField@formula + dataField 引用 + 整包自检 + 往返） ==");
+  const toAb = (buf: any): ArrayBuffer => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+  const grid: PivotGrid = [
+    ["区域", "季度", "销售额"],
+    ["东区", "Q1", 100],
+    ["东区", "Q2", 200],
+    ["西区", "Q1", 50],
+    ["西区", "Q2", 110],
+  ];
+  const spec: PivotSpec = {
+    name: "PivotTableCalc", source: { sheet: "订单明细", ref: "A1:C5" }, host: { sheet: "数据透视表", cell: "A3" },
+    filters: [], rows: ["区域"], cols: ["季度"],
+    values: [{ field: "提成", agg: "sum", caption: "求和项:提成" }],
+    calcFields: [{ name: "提成", formula: "IF(销售额>100, 销售额, 销售额*0.1)" }],
+    layout: "compact", rowSubtotals: true, rowGrandTotals: true, colGrandTotals: true,
+  } as PivotSpec;
+
+  // 纯函数三部件
+  const parts = buildPivotParts(spec, grid);
+  assert(
+    parts.cacheDefinitionXml.includes(`<cacheField name="提成" numFmtId="0" formula="IF(销售额&gt;100, 销售额, 销售额*0.1)" databaseField="0"/>`),
+    `写回：cacheField 带 formula + databaseField="0"（XML 转义比较符）`,
+  );
+  assert(parts.cacheDefinitionXml.includes('<cacheFields count="4">'), "写回：cacheFields count = 源字段 3 + 计算字段 1");
+  assert(!/formula="[^"]*"/.test(parts.cacheRecordsXml ?? "") && (parts.cacheRecordsXml === undefined || !parts.cacheRecordsXml.includes("提成")),
+    "写回：saveData=0 不写 records；计算字段不进 records");
+  const ptXml = parts.pivotTableXml;
+  assert(ptXml.includes('<pivotFields count="4">'), "写回：pivotFields count 与 cacheFields 对齐（4）");
+  assert(/<pivotField dataField="1" showAll="0"\/>/.test(ptXml), "写回：计算字段的 pivotField 是 dataField 形状");
+  assert(ptXml.includes('<dataField name="求和项:提成" fld="3" subtotal="sum" baseField="0" baseItem="0"/>'),
+    "写回：dataField@fld 指向计算字段的下标（源字段数 3 → fld=3）");
+  assert(!ptXml.includes('axis="axisRow" showAll="0" dataField="1"') || !ptXml.includes('axis="axisRow" dataField="1"'), "写回：计算字段不占行轴");
+
+  // saveData=1：records 只含源字段
+  const partsSaved = buildPivotParts(spec, grid, { saveData: true });
+  const recXml = partsSaved.cacheRecordsXml ?? "";
+  assert(recXml.includes("<r>") && !recXml.includes("提成") && recXml.includes("<n v="), "写回：saveData=1 的 records 每行只含源字段格");
+  assert(recXml.match(/<r>/g)?.length === 4, "写回：records 行数 = 源数据行数（4）");
+
+  // 整包接线 + 自检
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("订单明细");
+  ws.addRow(grid[0]);
+  for (let r = 1; r < grid.length; r++) ws.addRow(grid[r] as any);
+  wb.addWorksheet("数据透视表");
+  const zip = await JSZip.loadAsync(toAb(await wb.xlsx.writeBuffer()));
+  await attachPivotPackage(zip, spec, grid);
+  const checkErrors = await checkPivotPackage(zip);
+  assert(checkErrors.length === 0, `写回：整包自检过（${checkErrors.join("; ")}）`);
+  const cdOut = (await zip.file("xl/pivotCache/pivotCacheDefinition1.xml")?.async("string")) ?? "";
+  assert(cdOut.includes('formula="IF(销售额&gt;100, 销售额, 销售额*0.1)"') && cdOut.includes('databaseField="0"'), "写回：接进工作簿的缓存部件含公式（转义在位）");
+
+  // openpyxl 之外的 schema 侧证：字段名指纹不含计算字段（parseCacheDefinition）
+  const baseMeta = parseCacheDefinition(cdOut);
+  assert(baseMeta.fieldNames.join("|") === "区域|季度|销售额", `写回：A 轻量解析的字段名指纹不含计算字段（${baseMeta.fieldNames}）`);
+  const det = parseCacheDefinitionDetail(cdOut);
+  assert(det.fieldNames.length === 4 && det.fields[3]?.formula === "IF(销售额>100, 销售额, 销售额*0.1)", "写回：详细解析读回 formula（XML 转义还原）");
+
+  // 往返：zip → 快照 → 解析 → 转换 → spec.calcFields / 值引用 → 重算一致
+  const outBuf = (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const snap: any = await xlsxToSnapshot(outBuf);
+  const raw = snap.__pivotRaw;
+  const parsed = parsePivotsFromRaw(raw).find((p) => p.name === "PivotTableCalc");
+  assert(!!parsed, "往返：解析出计算字段表");
+  assert((parsed?.calcFields ?? []).length === 1 && parsed?.calcFields?.[0]?.name === "提成" && parsed?.calcFields?.[0]?.index === 3,
+    "往返：ParsedPivot.calcFields 带下标与公式");
+  assert(parsed?.recalc.supported === true, "往返：白名单内公式不再判只读（判定第 1 条放宽）");
+  const converted = convertImportedPivot(parsed!, { sheetNames: snap.sheets.map((s: any) => String(s.name)) });
+  assert(converted.ok && (converted.spec.calcFields ?? []).length === 1 && converted.spec.values[0]?.field === "提成",
+    "往返：转换器带进 spec.calcFields 且值字段引用计算字段");
+  const headRow = ["区域", "季度", "销售额"];
+  const converted2 = convertImportedPivot(parsed!, { sourceHeader: headRow });
+  assert(converted2.ok, "往返：源表头对账只对源字段（计算字段排除在第 12 条外）");
+  if (converted.ok) {
+    const g2 = pivotGridFromSnapshot(snap, converted.spec.source);
+    assert(!!g2, "往返：源网格可抽取");
+    if (g2) {
+      const { render } = renderPivotFromGrid(converted.spec, g2, { lang: "zh-CN" });
+      // 行序：东区 < 西区；列序：Q1 < Q2；数据格 (headerRows, 2) = 东区 Q2 = IF(200>100, 200, 20) = 200
+      const val = render.cells.find((c) => c.r === render.headerRows && c.c === 2)?.v;
+      assert(pivotValuesEqual(val as any, 200), "往返：重算静态区 = IF(销售额>100, 销售额, …) = 200（东区 Q2）");
+    }
+  }
+
+  // 白名单外公式的表：parse 判只读 + 原因（写出器本身按 validate 拒绝白名单外公式——
+  // 所以这里直接把合法产物的缓存部件补丁成 SUM 公式，等价 Excel 写出的文件形态）
+  assert(!isCalcFormulaSupported("SUM(销售额)/2"), "白名单外：SUM 公式判不支持");
+  assertThrows(
+    () => validatePivotSpec({ ...spec, calcFields: [{ name: "提成", formula: "SUM(销售额)/2" }] } as PivotSpec, grid),
+    /SUM 不在支持范围/,
+    "白名单外：写出前 validatePivotSpec 拒绝（attach 不会把非法公式写进文件）",
+  );
+  const cdPatched = cdOut.replace('formula="IF(销售额&gt;100, 销售额, 销售额*0.1)"', 'formula="SUM(销售额)/2"');
+  assert(cdPatched !== cdOut, "白名单外：缓存部件补丁生效");
+  const zip2 = await JSZip.loadAsync(toAb(await wb.xlsx.writeBuffer()));
+  await attachPivotPackage(zip2, spec, grid);
+  zip2.file("xl/pivotCache/pivotCacheDefinition1.xml", cdPatched);
+  const out2 = (await zip2.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const snap2: any = await xlsxToSnapshot(out2);
+  const parsed2 = parsePivotsFromRaw(snap2.__pivotRaw).find((p) => p.name === "PivotTableCalc");
+  assert(parsed2?.recalc.supported === false && parsed2?.recalc.reasons.some((r) => r.kind === "calculatedField"),
+    "白名单外：recalc 判只读且带 calculatedField 原因");
+  const converted3 = convertImportedPivot(parsed2!, {});
+  assert(!converted3.ok && converted3.issues.some((i) => i.rule === 1 && i.kind === "calculatedField"),
+    "白名单外：转换判定只读（rule 1）");
+}
+
+function testCalcFieldImportedSpec(): void {
+  console.log("== PV2-7: 导入表判定放宽（轴上计算字段 / 白名单内进 spec） ==");
+  // 结构性拒绝 ①：计算字段放在行轴上（只能做值字段）
+  const mkParsed = (overrides: Partial<ParsedPivot>): ParsedPivot => ({
+    name: "PivotTable1",
+    hostSheet: "透视表",
+    host: { sheet: "透视表", cell: "A3" },
+    source: { sheet: "订单明细", ref: "A1:C120" },
+    hasWorksheetSource: true,
+    sourceFields: ["区域", "季度", "销售额"],
+    filters: [], cols: [], rows: [],
+    values: [],
+    filterFields: [], colFields: [], rowFields: [],
+    rowAxisIndexes: [], colAxisIndexes: [],
+    pageFieldItems: [],
+    layoutFlags: { compact: true, compactData: true, outline: false, outlineData: false, indent: 0 },
+    rowGrandTotals: true, colGrandTotals: true,
+    rowSubtotals: false, colSubtotals: false,
+    rowSubtotalTop: true, colSubtotalTop: true,
+    recalc: { supported: true, reasons: [] },
+    ...overrides,
+  } as ParsedPivot);
+
+  const axisParsed = mkParsed({
+    rows: ["提成"],
+    rowFields: [{ index: 3, name: "提成", compact: true, outline: true, subtotals: true, subtotalTop: true, calculated: true, formula: "销售额*0.1" }],
+    rowAxisIndexes: [3],
+    values: [{ field: "销售额", agg: "sum", rawSubtotal: "sum", caption: "求和项:销售额", showDataAs: "normal" }],
+    calcFields: [{ index: 3, name: "提成", formula: "销售额*0.1" }],
+  });
+  const axisRes = convertImportedPivot(axisParsed, {});
+  assert(!axisRes.ok && axisRes.issues.some((i) => i.rule === 1 && i.kind === "calculatedField"),
+    "导入判定：轴上的计算字段只读（rule 1 + 只能作为值字段）");
+
+  // 白名单内：转换带 spec.calcFields；表头对账排除计算字段
+  const calcParsed = mkParsed({
+    rows: ["区域"],
+    rowFields: [{ index: 0, name: "区域", compact: true, outline: true, subtotals: false, subtotalTop: true }],
+    values: [{ field: "提成", agg: "sum", rawSubtotal: "sum", caption: "求和项:提成", showDataAs: "normal" }],
+    sourceFields: ["区域", "季度", "销售额", "提成"],
+    calcFields: [{ index: 3, name: "提成", formula: "销售额*0.1" }],
+  });
+  const calcRes = convertImportedPivot(calcParsed, { sourceHeader: ["区域", "季度", "销售额"] });
+  assert(calcRes.ok, `导入判定：白名单内计算字段可转换（${calcRes.ok ? "" : calcRes.issues.map((i) => `${i.rule}:${i.kind}`).join(",")}）`);
+  assert(calcRes.ok && (calcRes.spec.calcFields ?? []).length === 1 && calcRes.spec.values[0]?.field === "提成",
+    "导入判定：spec.calcFields 与值引用都在");
+  const judged = judgeImportedRefreshable(calcParsed);
+  assert(judged.refreshable, "导入判定：pivot-list 口径（judgeImportedRefreshable）一致为可刷新");
+
+  // 引用不可解的计算字段：rule 1 原因（parse 收窄后由转换器补查兜底）
+  const badRefParsed = mkParsed({
+    values: [{ field: "提成", agg: "sum", rawSubtotal: "sum", caption: "求和项:提成", showDataAs: "normal" }],
+    sourceFields: ["区域", "季度", "销售额", "提成"],
+    calcFields: [{ index: 3, name: "提成", formula: "成本*2" }],
+  });
+  const badRefRes = convertImportedPivot(badRefParsed, {});
+  assert(!badRefRes.ok && badRefRes.issues.some((i) => i.rule === 1 && i.kind === "calculatedField"),
+    "导入判定：公式引用不可解的计算字段只读");
+}
+
+
+// ---------- PV2-8：数值 / 日期分组（compute 分桶 + 写回 fieldGroup/groupItems + 判定表联动） ----------
+
+async function testPivotGrouping(): Promise<void> {
+  console.log("== PV2-8: 分组（grouping 纯函数 / compute 分桶 / XML 写回） ==");
+  const groupSpec = (overrides: Partial<PivotSpec> = {}): PivotSpec =>
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:C11" },
+      rows: ["销售额"],
+      cols: [],
+      filters: [],
+      values: [{ field: "销售额", agg: "count", caption: "计数项:销售额" }],
+      ...overrides,
+    });
+  const numGrid: PivotGrid = [
+    ["区域", "销售额", "数量"],
+    ["东区", 250, 10], ["西区", 1300, 20], ["东区", 2700, 30], ["西区", 4100, 40],
+    ["东区", 5600, 50], ["西区", 7000, 60], ["东区", 8500, 70], ["西区", 9900, 80],
+    ["东区", -150, 90], ["西区", 10500, 100],
+  ];
+
+  // 8b-1 数值分桶边界：首项（=start）进首桶、尾项（=end）进末桶、越界进边界桶
+  const params = { start: 0, end: 10000, interval: 1000 };
+  assert(numericBinIndexOf(0, params) === 0, "数值分桶：起点进第 0 桶");
+  assert(numericBinIndexOf(10000, params) === 9, "数值分桶：上限进末桶（闭区间）");
+  assert(numericBinIndexOf(9999.5, params) === 9, "数值分桶：末桶上沿以内仍末桶");
+  assert(numericBinIndexOf(5000, params) === 5, "数值分桶：中值落对桶");
+  assert(numericBinIndexOf(-0.1, params) === -1, "数值分桶：<start 判下越界");
+  assert(numericBinIndexOf(10000.1, params) === -2, "数值分桶：>end 判上越界");
+  const labels = numericBinLabels(params);
+  assert(labels[0] === "0-1000" && labels[9] === "9000-10000", `数值分桶：桶标签首尾（${labels[0]}/${labels[9]}）`);
+  const labels2 = numericBinLabels({ start: 0, end: 10500, interval: 1000 });
+  assert(labels2.length === 11 && labels2[10] === "10000-10500", `数值分桶：非整除上限的末桶标签（${labels2[10]}）`);
+
+  // 8b-2 compute：桶序（不走标签升序）+ 空组 + 边界桶
+  const numSpec = groupSpec({ grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }] });
+  const numComputed = computePivot(numSpec, numGrid, { lang: "zh-CN" });
+  const numLabels = numComputed.rows.map((r) => r.label);
+  assert(
+    JSON.stringify(numLabels) === JSON.stringify(["<0", "0-1000", "1000-2000", "2000-3000", "3000-4000", "4000-5000", "5000-6000", "6000-7000", "7000-8000", "8000-9000", "9000-10000", ">10000"]),
+    `compute 数值分组：12 桶按桶序（${numLabels.slice(0, 3).join("|")}…）`,
+  );
+  const countOf = (label: string): unknown => numComputed.rows.find((r) => r.label === label)?.values[0];
+  assert(countOf("<0") === 1, "compute 数值分组：<0 边界桶计数 1");
+  assert(countOf("0-1000") === 1 && countOf("9000-10000") === 1, "compute 数值分组：首末桶各 1（首尾项）");
+  assert(countOf(">10000") === 1, "compute 数值分组：>10000 边界桶计数 1");
+  // 空组：只有 2500 与 10500 时中间桶全空，count=0
+  const sparseGrid: PivotGrid = [["销售额", "数量"], [2500, 5], [10500, 7]];
+  const sparseSpec = groupSpec({
+    source: { sheet: "明细", ref: "A1:B3" },
+    grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 11000, interval: 1000 }],
+  });
+  const sparseComputed = computePivot(sparseSpec, sparseGrid, { lang: "zh-CN" });
+  const sparseZero = sparseComputed.rows.filter((r) => r.values[0] === 0).length;
+  assert(sparseComputed.rows.length === 11, `compute 数值分组：空组保留 11 桶（11 个内桶，实际 ${sparseComputed.rows.length}）`);
+  assert(sparseZero === 9, `compute 数值分组：9 个空桶计 0（实际 ${sparseZero}）`);
+  assert(sparseComputed.grandTotal.values[0] === 2, "compute 数值分组：总计不受分桶影响");
+
+  // 8c-1 日期分桶：跨月同桶、空档月保留、季桶首日
+  assert(dateBucketKey({ y: 2026, m: 1, d: 31 }, "months") === "2026-01", "日期分桶：跨月边界（1/31 归 1 月）");
+  assert(dateBucketKey({ y: 2026, m: 2, d: 1 }, "months") === "2026-02", "日期分桶：2/1 归 2 月");
+  assert(dateBucketKey({ y: 2026, m: 4, d: 18 }, "quarters") === "2026-Q2", "日期分桶：4 月归 Q2");
+  const gapBuckets = buildDateBuckets([{ y: 2026, m: 1, d: 5 }, { y: 2026, m: 4, d: 18 }], "months");
+  assert(
+    !!gapBuckets && gapBuckets.length === 4 && gapBuckets.map((b) => b.label).join(",") === "2026-01,2026-02,2026-03,2026-04",
+    "日期分桶：空档月连续保留（1-4 月）",
+  );
+  assert(gapBuckets?.[1].iso === "2026-02-01" && gapBuckets?.[3].iso === "2026-04-01", "日期分桶：桶首日（<d v> 用）");
+  assert(dateBucketStartIso("2026-Q2", "quarters") === "2026-04-01", "日期分桶：季桶首日 = 季首月 1 日");
+
+  // 8c-2 compute 日期分组（月 / 季）
+  const dateGrid: PivotGrid = [
+    ["日期", "数量"],
+    ["2026-01-05", 100], ["2026-01-20", 200], ["2026-02-11", 300],
+    ["2026-03-02", 400], ["2026-03-31", 500], ["2026-04-18", 600],
+  ];
+  const monthSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B7" },
+    rows: ["日期"], cols: [],
+    values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+    grouping: [{ field: "日期", kind: "date", by: "months" }],
+  });
+  const monthComputed = computePivot(monthSpec, dateGrid, { lang: "zh-CN" });
+  assert(
+    JSON.stringify(monthComputed.rows.map((r) => r.label)) === JSON.stringify(["2026-01", "2026-02", "2026-03", "2026-04"]),
+    "compute 日期分组（月）：四个月桶按时间序",
+  );
+  const sumOf = (rows: { label: string; values: unknown[] }[], label: string): unknown => rows.find((r) => r.label === label)?.values[0];
+  assert(sumOf(monthComputed.rows, "2026-01") === 300, "compute 日期分组：跨月内同桶求和（1 月=300）");
+  assert(sumOf(monthComputed.rows, "2026-03") === 900, "compute 日期分组：3 月=900");
+  const quarterSpec: PivotSpec = { ...monthSpec, grouping: [{ field: "日期", kind: "date", by: "quarters" }] };
+  const quarterComputed = computePivot(quarterSpec, dateGrid, { lang: "zh-CN" });
+  assert(
+    quarterComputed.rows.length === 2 && sumOf(quarterComputed.rows, "2026-Q1") === 1500 && sumOf(quarterComputed.rows, "2026-Q2") === 600,
+    "compute 日期分组（季）：Q1=1500 / Q2=600",
+  );
+  const yearSpec: PivotSpec = { ...monthSpec, grouping: [{ field: "日期", kind: "date", by: "years" }] };
+  const yearComputed = computePivot(yearSpec, dateGrid, { lang: "zh-CN" });
+  assert(yearComputed.rows.length === 1 && sumOf(yearComputed.rows, "2026") === 2100, "compute 日期分组（年）：单桶 2100");
+  const badDateSpec: PivotSpec = { ...monthSpec, source: { sheet: "明细", ref: "A1:B2" } };
+  assertThrows(() => computePivot(badDateSpec, [["日期", "数量"], ["2026/1/5", 1]], { lang: "zh-CN" }), /不是日期值/, "compute 日期分组：非 ISO 值报错");
+
+  // 8b/8c-3 写回：fieldGroup / rangePr / groupItems 逐属性 + 轴下标重映射
+    const zip = makeMinimalXlsx(["明细", "透视"]);
+    const numSpecAttach = groupSpec({ grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }] });
+    const res = await attachPivotPackage(zip, numSpecAttach, numGrid);
+    const cd = res.parts.cacheDefinitionXml;
+    const pt = res.parts.pivotTableXml;
+    assert(cd.includes(`<cacheFields count="4">`), "写回数值分组：cacheFields count=3+1");
+    assert(cd.includes(`<cacheField name="销售额2" numFmtId="0"><sharedItems count="0" containsInteger="1" containsNumber="1" containsSemiMixedTypes="0" containsString="0"/>`), "写回数值分组：追加字段名 + sharedItems 标志（整数列）");
+    assert(cd.includes(`<fieldGroup par="3" base="1"><rangePr autoStart="1" autoEnd="1" groupBy="range" startNum="0" endNum="10000" groupInterval="1000"/>`), "写回数值分组：fieldGroup par/base + rangePr 逐属性");
+    assert(cd.includes(`<groupItems count="12"><s v="&lt;0"/><s v="0-1000"/>`), "写回数值分组：groupItems <s> 含边界桶（转义）");
+    assert(cd.includes(`<s v="&gt;10000"/></groupItems>`), "写回数值分组：末桶 >end");
+    assert(pt.includes(`<pivotFields count="4">`), "写回数值分组：pivotFields count=3+1");
+    assert(pt.includes(`<pivotField showAll="0"/><pivotField dataField="1" showAll="0"/><pivotField showAll="0"/>`), "写回数值分组：基字段退轴（值字段保留 dataField）");
+    assert(pt.includes(`<pivotField axis="axisRow" showAll="0"><items count="13">`), "写回数值分组：追加轴字段 items=桶数+default");
+    assert(pt.includes(`<rowFields count="1"><field x="3"/></rowFields>`), "写回数值分组：rowFields 指追加字段");
+    assert(pt.includes(`<location ref="A3:B16"`), "写回数值分组：location 按桶数（1+12+1=14 行）");
+    const pkgErrors = await checkPivotPackage(zip);
+    assert(pkgErrors.length === 0, `写回数值分组：整包校验零错误${pkgErrors.length ? `（${pkgErrors.join("；")}）` : ""}`);
+    const detail = parseCacheDefinitionDetail(cd);
+    assert(detail.fields.length === 4 && detail.fields[3]?.grouped === true && detail.fields[3]?.groupKind === "numeric" && detail.fields[3]?.groupBy === "range" && detail.fields[3]?.groupInterval === "1000", "写回数值分组：解析器读回 grouped/numeric/range/1000");
+    assert(detail.fields[1]?.grouped !== true, "写回数值分组：基字段不判 grouped");
+
+    // 8c 写回：月 / 季
+    const dateZip = makeMinimalXlsx(["明细", "透视"]);
+    const monthSpecAttach = baseSpec({
+      source: { sheet: "明细", ref: "A1:B7" },
+      rows: ["日期"], cols: [],
+      values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+      grouping: [{ field: "日期", kind: "date", by: "months" }],
+    });
+    const monthRes = await attachPivotPackage(dateZip, monthSpecAttach, dateGrid);
+    const mcd = monthRes.parts.cacheDefinitionXml;
+    const mpt = monthRes.parts.pivotTableXml;
+    assert(mcd.includes(`<cacheField name="日期2" numFmtId="0"><sharedItems count="0" containsNumber="1" containsSemiMixedTypes="0" containsString="0"/>`), "写回日期分组：追加字段 + sharedItems 标志");
+    assert(mcd.includes(`<fieldGroup par="2" base="0"><rangePr autoStart="1" autoEnd="1" groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-04-18T00:00:00" groupInterval="1"/>`), "写回日期分组：rangePr groupBy/startDate/endDate 逐属性");
+    assert(mcd.includes(`<groupItems count="4"><d v="2026-01-01T00:00:00"/><d v="2026-02-01T00:00:00"/><d v="2026-03-01T00:00:00"/><d v="2026-04-01T00:00:00"/></groupItems>`), "写回日期分组：groupItems <d> 逐桶首日");
+    assert(mpt.includes(`<rowFields count="1"><field x="2"/></rowFields>`), "写回日期分组：rowFields 指追加字段");
+    const monthPkgErrors = await checkPivotPackage(dateZip);
+    assert(monthPkgErrors.length === 0, `写回日期分组（月）：整包校验零错误${monthPkgErrors.length ? `（${monthPkgErrors.join("；")}）` : ""}`);
+    const monthDetail = parseCacheDefinitionDetail(mcd);
+    assert(monthDetail.fields[2]?.grouped === true && monthDetail.fields[2]?.groupKind === "date" && monthDetail.fields[2]?.groupBy === "months", "写回日期分组：解析器读回 grouped/date/months");
+
+    const quarterZip = makeMinimalXlsx(["明细", "透视"]);
+    const quarterSpecAttach: PivotSpec = { ...monthSpecAttach, grouping: [{ field: "日期", kind: "date", by: "quarters" }] };
+    const quarterRes = await attachPivotPackage(quarterZip, quarterSpecAttach, dateGrid);
+    const qcd = quarterRes.parts.cacheDefinitionXml;
+    assert(qcd.includes(`groupBy="quarters"`) && qcd.includes(`<groupItems count="2"><d v="2026-01-01T00:00:00"/><d v="2026-04-01T00:00:00"/></groupItems>`), "写回日期分组（季）：rangePr + 两个季桶");
+    assert((await checkPivotPackage(quarterZip)).length === 0, "写回日期分组（季）：整包校验零错误");
+
+    // 分组 + saveData=1 拒绝（records 未产出该形状，缺省 saveData=0 不受影响）
+    assertThrows(
+      () => buildCacheDefinition(numSpecAttach, numGrid, { saveData: true }),
+      /saveData=1/,
+      "写回分组：saveData=1 明确拒绝",
+    );
+
+    // 8b-5 列轴分组：colFields 指追加字段、追加 pivotField axis=axisCol、estimatePivotLayout 按桶数
+    const colGroupSpec = baseSpec({
+      source: { sheet: "明细", ref: "A1:C11" },
+      rows: ["区域"], cols: ["销售额"],
+      values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+      grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }],
+    });
+    const colZip = makeMinimalXlsx(["明细", "透视"]);
+    const colRes = await attachPivotPackage(colZip, colGroupSpec, numGrid);
+    const cpt = colRes.parts.pivotTableXml;
+    assert(cpt.includes(`<colFields count="1"><field x="3"/></colFields>`), `写回列轴分组：colFields 指追加字段（${(cpt.match(/<colFields[^>]*>[\s\S]*?<\/colFields>/) || [""])[0]}）`);
+    assert(cpt.includes(`<pivotField axis="axisCol" showAll="0"><items count="13">`), "写回列轴分组：追加 pivotField axis=axisCol + items");
+    assert(cpt.includes(`<rowFields count="1"><field x="0"/></rowFields>`), "写回列轴分组：rowFields 不受影响");
+    const colComputed = computePivot(colGroupSpec, numGrid, { lang: "zh-CN" });
+    assert(colComputed.columns.length === 13, `compute 列轴分组：12 桶 + 1 总计列（实际 ${colComputed.columns.length}）`);
+    assert((await checkPivotPackage(colZip)).length === 0, "写回列轴分组：整包校验零错误");
+
+    // 8b/8c-4 保存链路全链：def.grouping → attachCreatedPivots → 输出文件整包校验 + 解析器读回
+    resetPivotDefsForTests();
+    const specForAttach = groupSpec({ host: { sheet: "透视", cell: "A3" }, grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 10000, interval: 1000 }] });
+    const { render } = renderPivotFromGrid(specForAttach, numGrid, { lang: "zh-CN" });
+    // 快照带宿主表 + 静态区（表头指纹校验的前置；缺宿主表 attach 会 host-sheet-missing 跳过——假绿）
+    const numAnchor = { row: 2, col: 0 };
+    const hostCellData: Record<string, Record<string, { v: unknown }>> = {};
+    for (const cell of render.cells) {
+      const rowKey = String(numAnchor.row + cell.r);
+      (hostCellData[rowKey] ??= {})[String(numAnchor.col + cell.c)] = { v: cell.v };
+    }
+    const snapshot = {
+      sheets: [
+        { id: "s1", name: "明细", cellData: Object.fromEntries(numGrid.map((row, r) => [String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }]))])) },
+        { id: "s2", name: "透视", cellData: hostCellData },
+      ],
+    };
+    const def: PivotSessionDef = {
+      spec: specForAttach,
+      header: pivotHeaderSignature(render),
+      headerRows: render.headerRows,
+      rows: render.rows,
+      cols: render.cols,
+    };
+    // 干净工作簿直接走 attachCreatedPivots（预挂会让断言过的是预挂部件，回归抓不到）
+    const zip2 = makeMinimalXlsx(["明细", "透视"]);
+    const buffer2 = (await zip2.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const out = await attachCreatedPivots({ ...snapshot, __pivotDefs: [def] }, buffer2, {});
+    const outZip = await JSZip.loadAsync(out);
+    const attachErrors = await checkPivotPackage(outZip);
+    assert(attachErrors.length === 0, `保存链路：分组 def 写出整包校验零错误${attachErrors.length ? `（${attachErrors.join("；")}）` : ""}`);
+    const outCd = await outZip.file("xl/pivotCache/pivotCacheDefinition1.xml")!.async("string");
+    assert(outCd.includes(`groupBy="range"`) && outCd.includes(`name="销售额2"`), "保存链路：输出文件带 fieldGroup（range）");
+    const outDetail = parseCacheDefinitionDetail(outCd);
+    assert(outDetail.fields[3]?.grouped === true && outDetail.fields[3]?.groupKind === "numeric", "保存链路：输出文件解析器读回分组");
+    resetPivotDefsForTests();
+
+    // 8c-6 快照通道日期列换 ISO：cellData 用序列数（Univer 日期格原始值）时 attach 仍产出分组部件
+    //（e2e 15.8c2 抓过：快照网格日期列是序列数，分组 compute 只认 ISO → attach 抛「不是日期值」→ 部件没写出）
+    const serialOf = (y: number, m: number, d: number): number =>
+      Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+    const serialRows: [number, number][] = [
+      [serialOf(2026, 1, 5), 100], [serialOf(2026, 1, 20), 200], [serialOf(2026, 2, 11), 300],
+      [serialOf(2026, 3, 2), 400], [serialOf(2026, 3, 31), 500], [serialOf(2026, 4, 18), 600],
+    ];
+    const dateSnapshot = {
+      sheets: [{
+        id: "s1", name: "明细",
+        cellData: Object.fromEntries([["日期", "数量"], ...serialRows].map((row, r) => [
+          String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }])),
+        ])),
+      }],
+    };
+    const dateDefSpec = baseSpec({
+      source: { sheet: "明细", ref: "A1:B7" },
+      host: { sheet: "透视", cell: "A3" },
+      rows: ["日期"], cols: [],
+      values: [{ field: "数量", agg: "sum", caption: "求和项:数量" }],
+      grouping: [{ field: "日期", kind: "date", by: "months" }],
+    });
+    const { render: dateRender } = renderPivotFromGrid(dateDefSpec, dateGrid, { lang: "zh-CN" });
+    const dateAnchor = { row: 2, col: 0 };
+    const dateHostCells: Record<string, Record<string, { v: unknown }>> = {};
+    for (const cell of dateRender.cells) {
+      const rowKey = String(dateAnchor.row + cell.r);
+      (dateHostCells[rowKey] ??= {})[String(dateAnchor.col + cell.c)] = { v: cell.v };
+    }
+    (dateSnapshot.sheets as any[]).push({ id: "s2", name: "透视", cellData: dateHostCells });
+    const dateDef: PivotSessionDef = {
+      spec: dateDefSpec,
+      header: pivotHeaderSignature(dateRender),
+      headerRows: dateRender.headerRows,
+      rows: dateRender.rows,
+      cols: dateRender.cols,
+    };
+    const dateZip2 = makeMinimalXlsx(["明细", "透视"]);
+    const dateBuffer = (await dateZip2.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const dateOut = await attachCreatedPivots({ ...dateSnapshot, __pivotDefs: [dateDef] }, dateBuffer, {});
+    const dateOutZip = await JSZip.loadAsync(dateOut);
+    const dateOutErrors = await checkPivotPackage(dateOutZip);
+    assert(dateOutErrors.length === 0, `保存链路：快照序列数 + 日期分组整包校验零错误${dateOutErrors.length ? `（${dateOutErrors.join("；")}）` : ""}`);
+    const dateOutCd = await dateOutZip.file("xl/pivotCache/pivotCacheDefinition1.xml")!.async("string");
+    assert(dateOutCd.includes(`groupBy="months"`) && dateOutCd.includes(`<groupItems count="4"><d v="2026-01-01T00:00:00"/>`), "保存链路：序列数换 ISO 后 fieldGroup/groupItems <d> 正确");
+    const dateOutPt = await dateOutZip.file("xl/pivotTables/pivotTable1.xml")!.async("string");
+    assert(dateOutPt.includes(`<rowFields count="1"><field x="2"/></rowFields>`), "保存链路：序列数路径 rowFields 指追加字段");
+    resetPivotDefsForTests();
+
+    // 8-5 判定表联动：带分组的导入表维持只读，原因文案区分 数值/日期 分组
+    const reasonNum = importedSpecIssueText({ rule: 1, kind: "groupedField", field: "数量", groupKind: "numeric" }, "zh-CN");
+    const reasonDate = importedSpecIssueText({ rule: 1, kind: "groupedField", field: "日期", groupKind: "date" }, "zh-CN");
+    assert(reasonNum.includes("数值分组") && reasonNum.includes("数量"), `判定表联动：数值分组原因文案（${reasonNum}）`);
+    assert(reasonDate.includes("日期分组") && reasonDate.includes("日期"), `判定表联动：日期分组原因文案（${reasonDate}）`);
+    const reasonNumEn = importedSpecIssueText({ rule: 1, kind: "groupedField", field: "Qty", groupKind: "numeric" }, "en-US");
+    assert(reasonNumEn.toLowerCase().includes("numeric grouping"), "判定表联动：en 文案对称");
+}
+
+
+// ---------- Y2（验收 2026-12-17 补修）：日期列做页字段 / 差异档基准，保存后定义必在 ----------
+// 面板侧标签是显示文本（2026-01-05），保存链路的共享项来自快照序列数（46027）——
+// 写出器此前找不到选中项抛错 → attach-failed 静默丢定义。回归钉住「定义必在 + 下标指对」。
+
+async function testPv2Y2DateLabelBridge(): Promise<void> {
+  console.log("== Y2: 日期标签 ↔ 序列数桥（页字段 @item / 差异档 baseItem / 失效选中清洗） ==");
+  const serialOf = (y: number, m: number, d: number): number =>
+    Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  assert(serialOf(2026, 1, 5) === 46027, "Y2 前置：2026-01-05 的序列数 = 46027");
+
+  // A) 页字段选中日期：快照序列数网格 + 显示文本选中 → 部件写出且 @item 指对序列数共享项
+  const pageGrid: PivotGrid = [
+    ["区域", "销售额", "日期"],
+    ["东区", 120, serialOf(2026, 1, 5)],
+    ["东区", 130, serialOf(2026, 1, 5)],
+    ["西区", 230, serialOf(2026, 1, 20)],
+    ["东区", 165, serialOf(2026, 2, 4)],
+    ["西区", 205, serialOf(2026, 2, 4)],
+  ];
+  const pageSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:C6" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["日期"],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 日期: "2026-01-05" },
+  });
+  const { render: pageRender } = renderPivotFromGrid(pageSpec, pageGrid, { lang: "zh-CN" });
+  const pageAnchor = { row: 2, col: 0 };
+  const pageHostCells: Record<string, Record<string, { v: unknown }>> = {};
+  for (const cell of pageRender.cells) {
+    const rowKey = String(pageAnchor.row + cell.r);
+    (pageHostCells[rowKey] ??= {})[String(pageAnchor.col + cell.c)] = { v: cell.v };
+  }
+  // A) 页字段选中日期：快照序列数网格 + 显示文本选中 → 部件写出且 @item 指对日期共享项。
+  //    补修②（方案乙）：快照带日期格式（styles）时日期列写 <d> 规范 ISO + numFmtId=14；
+  //    无格式信息的快照保持序列数共享项（<n>），写出器的日期桥照样对认（R2 的保底路径）。
+  const mkPageSnapshot = (withStyles: boolean) => {
+    const srcCells: Record<string, Record<string, { v: unknown; s?: string }>> = {};
+    pageGrid.forEach((row, r) => {
+      srcCells[String(r)] = Object.fromEntries(
+        row.map((v, c) => [String(c), withStyles && c === 2 && r > 0 ? { v, s: "stDate" } : { v }]),
+      );
+    });
+    return {
+      sheets: [
+        { id: "s1", name: "明细", cellData: srcCells },
+        { id: "s2", name: "透视", cellData: pageHostCells },
+      ],
+      ...(withStyles ? { styles: { stDate: { n: { pattern: "yyyy-mm-dd" } } } } : {}),
+    };
+  };
+  const buildPageOut = async (withStyles: boolean) => {
+    const pageDef: PivotSessionDef = {
+      spec: pageSpec,
+      header: pivotHeaderSignature(pageRender),
+      headerRows: pageRender.headerRows,
+      rows: pageRender.rows,
+      cols: pageRender.cols,
+    };
+    const zip = makeMinimalXlsx(["明细", "透视"]);
+    const buffer = (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const out = await attachCreatedPivots({ ...mkPageSnapshot(withStyles), __pivotDefs: [pageDef] } as never, buffer, {});
+    return { outZip: await JSZip.loadAsync(out), out };
+  };
+
+  // A1) 带日期格式：共享项 <d> + numFmtId=14（Excel 日期语义，WPS 重建日期层级不再失配）
+  const { outZip: pageOutZipD } = await buildPageOut(true);
+  const pageErrorsD = await checkPivotPackage(pageOutZipD);
+  assert(pageErrorsD.length === 0, `Y2 页字段（日期列）：日期列共享项写出整包校验零错误${pageErrorsD.length ? `（${pageErrorsD.join("；")}）` : ""}`);
+  const pagePtD = await pageOutZipD.file("xl/pivotTables/pivotTable1.xml")!.async("string");
+  assert(pagePtD.includes(`<pageField fld="2" item="0"/>`), `Y2 页字段（日期列）：@item 指到 2026-01-05 共享项（${(pagePtD.match(/<pageField[^>]*\/>/) ?? [""])[0]}）`);
+  const pageCdD = await pageOutZipD.file("xl/pivotCache/pivotCacheDefinition1.xml")!.async("string");
+  assert(pageCdD.includes(`<cacheField name="日期" numFmtId="14">`), `Y2 页字段（日期列）：cacheField numFmtId=14（${(pageCdD.match(/<cacheField name="日期"[^>]*>/) ?? [""])[0]}）`);
+  assert(
+    pageCdD.includes('<sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="2026-01-05T00:00:00" maxDate="2026-02-04T00:00:00" count="3">'),
+    `Y2 页字段（日期列）：sharedItems 日期形状（${(pageCdD.match(/<sharedItems[^>]*count="3">/) ?? [""])[0]}）`,
+  );
+  assert(
+    pageCdD.includes(`<d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/><d v="2026-02-04T00:00:00"/>`),
+    "Y2 页字段（日期列）：共享项按规范 ISO 写 <d>（快照序列数 46027→2026-01-05）",
+  );
+  resetPivotDefsForTests();
+
+  // A2) 无格式信息：共享项仍是序列数（<n>），日期桥把显示文本选中项对认到序列数共享项（R2 保底）
+  const { outZip: pageOutZipN } = await buildPageOut(false);
+  const pagePtN = (await pageOutZipN.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+  assert(pagePtN.includes(`<pageField fld="2" item="0"/>`), `Y2 页字段（序列数保底）：@item 指到 46027 共享项——定义必须写出（${(pagePtN.match(/<pageField[^>]*\/>/) ?? ["无 pageField"])[0]}）`);
+  const pageCdN = (await pageOutZipN.file("xl/pivotCache/pivotCacheDefinition1.xml")?.async("string")) ?? "";
+  assert(pageCdN.includes(`containsNumber="1"`), "Y2 页字段（序列数保底）：无格式信息的日期列保持数值共享项");
+  resetPivotDefsForTests();
+
+  // B) 差异档基准字段=日期：baseItem 显示文本 → 共享项（序列数）下标
+  const diffGrid: PivotGrid = [
+    ["日期", "销售额"],
+    [serialOf(2026, 1, 5), 120],
+    [serialOf(2026, 1, 20), 230],
+    [serialOf(2026, 2, 4), 165],
+  ];
+  const diffSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["日期"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+  });
+  const diffZip = makeMinimalXlsx(["明细", "透视"]);
+  const diffRes = await attachPivotPackage(diffZip, diffSpec, diffGrid);
+  const diffPt = diffRes.parts.pivotTableXml;
+  assert(
+    diffPt.includes(`showDataAs="difference" baseField="0" baseItem="0"`),
+    `Y2 差异档：baseItem 指到日期首共享项（${(diffPt.match(/<dataField[^>]*\/>/) ?? [""])[0]}）`,
+  );
+  assert((await checkPivotPackage(diffZip)).length === 0, "Y2 差异档：整包校验零错误");
+  // B2) 补修②：日期列标注（dateCols）下基准项同样指对 <d> 共享项
+  const diffZipD = makeMinimalXlsx(["明细", "透视"]);
+  const diffResD = await attachPivotPackage(diffZipD, diffSpec, diffGrid, { dateCols: [0] });
+  const diffPtD = diffResD.parts.pivotTableXml;
+  assert(
+    diffPtD.includes(`showDataAs="difference" baseField="0" baseItem="0"`),
+    `Y2 差异档（日期列）：baseItem 指到 <d> 首共享项（${(diffPtD.match(/<dataField[^>]*\/>/) ?? [""])[0]}）`,
+  );
+  const diffCdD = diffResD.parts.cacheDefinitionXml;
+  assert(diffCdD.includes('<d v="2026-01-05T00:00:00"/>') && diffCdD.includes('numFmtId="14"'), "Y2 差异档（日期列）：行字段共享项写 <d> + numFmtId=14");
+  assert((await checkPivotPackage(diffZipD)).length === 0, "Y2 差异档（日期列）：整包校验零错误");
+
+  // C) 页字段选中项在源里消失：computeRefreshedPivot 清洗成「全部」，有效 / 部分有效选中不受影响
+  const qGrid: PivotGrid = [
+    ["区域", "季度", "销售额"],
+    ["东区", "Q1", 100], ["东区", "Q1", 120], ["东区", "Q9", 90], ["西区", "Q3", 80],
+  ];
+  const staleSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:C5" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["季度"],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 季度: "Q2" },
+  });
+  const staleDef: PivotSessionDef = {
+    spec: staleSpec,
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+  };
+  const staleNext = computeRefreshedPivot(staleDef, qGrid, { lang: "zh-CN" });
+  assert(staleNext.spec.filterSelections?.["季度"] === undefined, `Y2 清洗：失效选中重置为全部（${JSON.stringify(staleNext.spec.filterSelections)}）`);
+  const validSel = baseSpec({ ...staleSpec, filterSelections: { 季度: "Q1" } }) as PivotSpec;
+  const validNext = computeRefreshedPivot({ ...staleDef, spec: validSel }, qGrid, { lang: "zh-CN" });
+  assert(validNext.spec.filterSelections?.["季度"] === "Q1", "Y2 清洗：有效选中原样保留");
+  const multiSel = baseSpec({ ...staleSpec, filterSelections: { 季度: ["Q1", "Q2"] } }) as PivotSpec;
+  const multiNext = computeRefreshedPivot({ ...staleDef, spec: multiSel }, qGrid, { lang: "zh-CN" });
+  assert(
+    JSON.stringify(multiNext.spec.filterSelections?.["季度"]) === JSON.stringify(["Q1"]),
+    `Y2 清洗：多选保留仍存在的项（${JSON.stringify(multiNext.spec.filterSelections?.["季度"])}）`,
+  );
+  // C2) 补修②：日期列选中清洗按日期部件互认——ISO 选中项对显示文本标签（2026/1/5）不算失效
+  const dGrid: PivotGrid = [
+    ["区域", "日期", "销售额"],
+    ["东区", "2026/1/5", 120], ["东区", "2026/1/5", 130], ["西区", "2026-01-20", 230],
+  ];
+  const dSel = baseSpec({ ...staleSpec, source: { sheet: "明细", ref: "A1:C4" }, filters: ["日期"], filterSelections: { 日期: "2026-01-05" } }) as PivotSpec;
+  const dNext = computeRefreshedPivot({ ...staleDef, spec: dSel }, dGrid, { lang: "zh-CN" });
+  assert(dNext.spec.filterSelections?.["日期"] === "2026-01-05", `Y2 清洗（日期列）：ISO 选中项对显示文本标签保留（${JSON.stringify(dNext.spec.filterSelections)}）`);
+  const dGone = baseSpec({ ...dSel, filterSelections: { 日期: "2026-01-06" } }) as PivotSpec;
+  const dGoneNext = computeRefreshedPivot({ ...staleDef, spec: dGone }, dGrid, { lang: "zh-CN" });
+  assert(dGoneNext.spec.filterSelections?.["日期"] === undefined, `Y2 清洗（日期列）：真不存在的日期选中仍被重置（${JSON.stringify(dGoneNext.spec.filterSelections)}）`);
+}
+
+
+// ---------- Y3（验收 2026-12-17 补修）：改档后撤销再保存——整区指纹拦住「只动数据区」的改档 ----------
+// 分组增删、差异档换基准项等改档不改表头：撤销后表头指纹照样对得上，写出器会照着已撤销的
+// spec 写定义，产物「静态区是分组态、定义却是无分组」。respeced def 一律带整区指纹后，
+// 静态区与定义不一致（撤销态）时 attach 必须丢弃定义，产物回到纯静态值。
+
+async function testPv2Y3RespecAreaFingerprint(): Promise<void> {
+  console.log("== Y3: 改档 def 的整区指纹（撤销后保存不写出与静态区不一致的定义） ==");
+  const grid: PivotGrid = [
+    ["区域", "销售额"],
+    ["东区", 250], ["西区", 1300], ["东区", 2700], ["西区", 4100], ["东区", 5600],
+  ];
+  const groupedSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B6" },
+    host: { sheet: "透视", cell: "A1" },
+    rows: ["销售额"],
+    cols: [],
+    values: [{ field: "销售额", agg: "count", caption: "计数项:销售额" }],
+    grouping: [{ field: "销售额", kind: "numeric", start: 0, end: 6000, interval: 1000 }],
+  });
+  const leafSpec = { ...groupedSpec, grouping: undefined } as PivotSpec;
+  const groupedRendered = renderPivotFromGrid(groupedSpec, grid, { lang: "zh-CN" });
+  const leafRendered = renderPivotFromGrid(leafSpec, grid, { lang: "zh-CN" });
+  assert(groupedRendered.render.rows !== leafRendered.render.rows, "Y3 前置：分组态与叶行态行数不同");
+
+  // G-2 补牙（复验 2026-12-17）：respeced def 走 computeRefreshedPivot 这条真链路重算必须带整区
+  // 指纹——变异（pivotStore keepArea 去掉 def.respeced === true）在此必红，不再只测 attach 侧。
+  const respecSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B6" },
+    host: { sheet: "透视", cell: "A1" },
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+  });
+  const respecDef: PivotSessionDef = {
+    spec: respecSpec,
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+    respeced: true,
+  };
+  const respecNext = computeRefreshedPivot(respecDef, grid, { lang: "zh-CN" });
+  assert(
+    Array.isArray(respecNext.def.area) && respecNext.def.area.length > 0,
+    "Y3 牙：respeced def 重算后带整区指纹（keepArea 含 respeced；变异去掉即红）",
+  );
+  const plainNext = computeRefreshedPivot({ ...respecDef, respeced: undefined }, grid, { lang: "zh-CN" });
+  assert(
+    plainNext.def.area === undefined,
+    "Y3 牙：普通 def（无改档、无生效选中）重算不带整区指纹（对照组）",
+  );
+
+  const hostCellsOf = (rendered: ReturnType<typeof renderPivotFromGrid>): Record<string, Record<string, { v: unknown }>> => {
+    const cells: Record<string, Record<string, { v: unknown }>> = {};
+    for (const cell of rendered.render.cells) {
+      (cells[String(cell.r)] ??= {})[String(cell.c)] = { v: cell.v };
+    }
+    return cells;
+  };
+  const mkSnapshot = (cells: Record<string, Record<string, { v: unknown }>>) => ({
+    sheets: [
+      { id: "s1", name: "明细", cellData: Object.fromEntries(grid.map((row, r) => [String(r), Object.fromEntries(row.map((v, c) => [String(c), { v }]))])) },
+      { id: "s2", name: "透视", cellData: cells },
+    ],
+  });
+  // 撤销态：def = 第二次改档后（清除分组、respeced，整区指纹 = 叶行态），静态区 = 撤销回的分组态
+  const undoneDef: PivotSessionDef = {
+    spec: leafSpec,
+    header: pivotHeaderSignature(leafRendered.render),
+    headerRows: leafRendered.render.headerRows,
+    rows: leafRendered.render.rows,
+    cols: leafRendered.render.cols,
+    respeced: true,
+    area: pivotAreaSignature(leafRendered.render),
+  };
+  const badZip = makeMinimalXlsx(["明细", "透视"]);
+  const badBuffer = (await badZip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const badOut = await attachCreatedPivots({ ...mkSnapshot(hostCellsOf(groupedRendered)), __pivotDefs: [undoneDef] }, badBuffer, {});
+  const badZipOut = await JSZip.loadAsync(badOut);
+  const badTables = badZipOut.file(/xl\/pivotTables\/pivotTable\d+\.xml/) ?? [];
+  assert(badTables.length === 0, `Y3：撤销态保存不写出定义（静态区分组、定义无分组）——实际 ${badTables.length} 个部件`);
+  // 正向对照：静态区与 def 一致（未撤销）时定义必在
+  const goodZip = makeMinimalXlsx(["明细", "透视"]);
+  const goodBuffer = (await goodZip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  const goodOut = await attachCreatedPivots({ ...mkSnapshot(hostCellsOf(leafRendered)), __pivotDefs: [undoneDef] }, goodBuffer, {});
+  const goodZipOut = await JSZip.loadAsync(goodOut);
+  const goodTables = goodZipOut.file(/xl\/pivotTables\/pivotTable\d+\.xml/) ?? [];
+  assert(goodTables.length === 1, `Y3 正向：静态区与 def 一致时定义必在——实际 ${goodTables.length} 个部件`);
+  const goodErrors = await checkPivotPackage(goodZipOut);
+  assert(goodErrors.length === 0, `Y3 正向：整包校验零错误${goodErrors.length ? `（${goodErrors.join("；")}）` : ""}`);
+  resetPivotDefsForTests();
+}
+
+
+// ---------- 补修②（方案乙，复验 2026-12-17）：日期列规范化 ----------
+// 三条链路同一套 ISO 标签：写出 <d> + numFmtId=14（Excel/WPS 日期语义）、compute 匹配按
+// 日期部件互认（任意显示格式 ↔ ISO ↔ 序列数）、解析读回归一（<d> 剥尾巴、<n>+日期numFmt
+// 按序列数换算）。s10/s11 探针的 R1/R2 用例由此覆盖到纯函数层。
+
+async function testPv2DateNormalize(): Promise<void> {
+  console.log("== 补修②③: 日期列规范化（<d> 共享项 / 跨格式匹配 / 解析读回；补修③按列口径单解 + 反向钉） ==");
+  const serialOf = (y: number, m: number, d: number): number =>
+    Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+
+  // ---- A) 纯函数矩阵（s11 对齐 + 补修③反向钉）：显示文本 ↔ 序列数共享项按列口径单解 ----
+  const serial = String(serialOf(2026, 1, 5)); // 46027
+  const sameDay: [string, string][] = [
+    ["2026-01-05", "ISO"],
+    ["2026/1/5", "yyyy/m/d"],
+    ["2026/01/05", "yyyy/mm/dd"],
+    ["2026.1.5", "yyyy.m.d"],
+    ["2026年1月5日", "年月日"],
+    ["1/5/2026", "m/d/yyyy（缺省月在前口径：1 月 5 日）"],
+    ["1月5日", "无年短标签"],
+    ["2026-01-05 00:00", "带时间（零点 ≡ 日期）"],
+  ];
+  for (const [want, note] of sameDay) {
+    assert(pivotLabelMatchesItem(serial, want), `矩阵：序列数 ${serial} ↔ ${want}（${note}）应判同日`);
+    assert(pivotLabelMatchesItem(want, serial), `矩阵（反向）：${want} ↔ 序列数 ${serial}（${note}）`);
+  }
+  // 补修③ Z1 反向钉：镜像日期不互认（双候选「任一对上即同日」废除，改按列口径单解）
+  for (const [a, b] of [["5/1/2026", "1/5/2026"], ["3/2/2026", "2/3/2026"], ["11/12/2026", "12/11/2026"]] as [string, string][]) {
+    assert(!pivotLabelMatchesItem(a, b) && !pivotLabelMatchesItem(b, a), `矩阵：镜像日期 ${a} 与 ${b} 是两个日期（缺省 m/d 口径），不应互认`);
+  }
+  assert(!pivotLabelMatchesItem("5/1/2026", "2026-01-05"), "矩阵：m/d 口径下 5/1/2026 = 5 月 1 日，不等于 1 月 5 日的序列数");
+  assert(pivotLabelMatchesItem("5/1/2026", "2026-01-05", "dm"), "矩阵：dm 列口径下 5/1/2026 = 1 月 5 日（d/m/yyyy 列的读回）");
+  // 补修③ Z2 反向钉：无年数字短标签 / 规格文本不是日期，只认精确相等
+  for (const [a, b] of [["1.05", "1.5"], ["1.5", "1.05"], ["3-4", "3.4"], ["4-3", "3-4"], ["1.5", "1月5日"]] as [string, string][]) {
+    assert(!pivotLabelMatchesItem(a, b), `矩阵：非日期标签 ${a} 与 ${b} 不应做日期化互认`);
+  }
+  // 补修③ Z3 反向钉：时刻参与相等（没写 = 0 点；不同时刻不互认）
+  assert(!pivotLabelMatchesItem(serial + ".5", "2026-01-05"), "矩阵：带时刻的序列数（12:00）不等于无时刻的日期（≡ 0 点）");
+  assert(pivotLabelMatchesItem(serial + ".5", "2026-01-05 12:00") && pivotLabelMatchesItem(serial + ".5", "2026-01-05T12:00:00"), "矩阵：带时刻的序列数对同时刻的显示文本");
+  assert(!pivotLabelMatchesItem("2026-01-05 10:30", "2026-01-05 14:00"), "矩阵：同一天的两个时刻是两个不同的项（10:30 ≠ 14:00）");
+  assert(!pivotLabelMatchesItem("2026-01-05 10:30", "2026-01-05"), "矩阵：带时刻的标签不等于按日的标签");
+  assert(pivotLabelMatchesItem("2026-01-05T10:30:00", "2026-01-05 10:30"), "矩阵：ISO 时间戳共享项 ↔ 显示文本时刻");
+  assert(!pivotLabelMatchesItem(serial, "2026-01-06"), "矩阵：不同日期不匹配");
+  assert(pivotLabelMatchesItem("Q1", "Q1") && pivotLabelMatchesItem("120", "120") && pivotLabelMatchesItem("3-4", "3-4"), "矩阵：普通文本/数值精确相等不受影响");
+  assert(!pivotLabelMatchesItem("120", "46027") && !pivotLabelMatchesItem("46027", "120"), "矩阵：不同数值不互认");
+  assert(pivotLabelMatchesItem("2026-01-05T00:00:00", "2026/1/5"), "矩阵：ISO datetime 与短日期文本互认");
+  // 候选（补修③：歧义格式按口径给唯一解，不再双候选）
+  assert(JSON.stringify(dateLabelCandidates("1/5/2026")) === JSON.stringify([{ y: 2026, m: 1, d: 5 }]), "候选：1/5/2026 缺省 m/d 口径唯一解（1 月 5 日）");
+  assert(JSON.stringify(dateLabelCandidates("5/1/2026")) === JSON.stringify([{ y: 2026, m: 5, d: 1 }]), "候选：5/1/2026 缺省口径 = 5 月 1 日");
+  assert(JSON.stringify(dateLabelCandidates("5/1/2026", "dm")) === JSON.stringify([{ y: 2026, m: 1, d: 5 }]), "候选：dm 口径下 5/1/2026 = 1 月 5 日");
+  assert(JSON.stringify(dateLabelCandidates("13/5/2026")) === JSON.stringify([{ y: 2026, m: 5, d: 13 }]), "候选：13 只能作日（d/m/yyyy 唯一读法）");
+  assert(dateLabelCandidates("2026-13-01").length === 0 && dateLabelCandidates("2026").length === 0 && dateLabelCandidates("1.5").length === 0, "候选：非法/不完整文本无候选（1.5 不再是无年日期）");
+  assert(canonicalDateLabel(serialOf(2026, 1, 5)) === "2026-01-05", "规范：序列数 → ISO");
+  assert(canonicalDateLabel("2026-01-05T00:00:00") === "2026-01-05", "规范：ISO datetime 剥尾巴");
+  assert(canonicalDateLabel("2026年1月5日") === "2026-01-05", "规范：年在前的不歧义格式可规范");
+  assert(canonicalDateLabel("1/5/2026") === null, "规范：月/日在前的歧义格式不猜（返回 null）");
+  assert(canonicalDateLabel("abc") === null && canonicalDateLabel("") === null, "规范：非日期文本返回 null");
+
+  // ---- B) compute 跨格式匹配：ISO 选中项 / 基准项对显示文本网格（R1b/R1d 的纯函数层） ----
+  const dGrid: PivotGrid = [
+    ["日期", "销售额"],
+    ["2026/1/5", 120],
+    ["2026/1/5", 130],
+    ["2026-01-20", 230],
+    ["2026年2月4日", 165],
+  ];
+  const dSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B5" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["日期"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 日期: "2026-01-05" },
+  });
+  const filtered = computePivot(dSpec, dGrid, { lang: "zh-CN" });
+  assert(filtered.dataRows === 2 && filtered.grandTotal.values[0] === 250, `匹配：ISO 选中项筛出 2026/1/5 的两行（dataRows=${filtered.dataRows}，总计=${String(filtered.grandTotal.values[0])}）`);
+  const diffSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B5" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["日期"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+  });
+  const diffed = computePivot(diffSpec, dGrid, { lang: "zh-CN" });
+  const diffVals = diffed.rows.filter((r) => !r.isTotal).map((r) => r.displayValues?.[0] ?? null);
+  // 行序 = 标签升序（2026-01-20 / 2026/1/5 / 2026年2月4日），基准 = 2026/1/5 的聚合 250
+  assert(JSON.stringify(diffVals) === JSON.stringify([-20, 0, -85]), `匹配：差异档 ISO 基准项对显示文本行标签（${JSON.stringify(diffVals)}，应 -20/0/-85）`);
+  const serialGrid: PivotGrid = [["日期", "销售额"], [serialOf(2026, 1, 5), 120], [serialOf(2026, 1, 20), 230], [serialOf(2026, 2, 4), 165]];
+  const diffedSerial = computePivot({ ...diffSpec, source: { sheet: "明细", ref: "A1:B4" } }, serialGrid, { lang: "zh-CN" });
+  const serialVals = diffedSerial.rows.filter((r) => !r.isTotal).map((r) => r.displayValues?.[0] ?? null);
+  assert(JSON.stringify(serialVals) === JSON.stringify([0, 110, 45]), `匹配：差异档 ISO 基准项对序列数网格（${JSON.stringify(serialVals)}）`);
+  // ---- B') 补修③反向钉：镜像日期 / 时刻 / 非日期列的页字段过滤与差异基准（s12 同款场景，钉死不许回归） ----
+  const mirrorGrid: PivotGrid = [
+    ["日期", "区域", "销售额"],
+    ["1/5/2026", "东区", 120],
+    ["1/5/2026", "西区", 100],
+    ["5/1/2026", "东区", 200],
+    ["5/1/2026", "西区", 50],
+    ["2/11/2026", "南区", 310],
+  ];
+  const mirrorFilter = (sel: string): PivotComputeResult =>
+    computePivot(
+      baseSpec({
+        source: { sheet: "明细", ref: "A1:C6" },
+        host: { sheet: "透视", cell: "A3" },
+        filters: ["日期"],
+        rows: ["区域"],
+        cols: [],
+        values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+        filterSelections: { 日期: sel },
+      }),
+      mirrorGrid,
+      { lang: "zh-CN" },
+    );
+  const jan = mirrorFilter("1/5/2026");
+  assert(jan.dataRows === 2 && jan.grandTotal.values[0] === 220, `过滤：m/d 列选 1/5/2026 只筛 1 月 5 日的两行（总计=${String(jan.grandTotal.values[0])}，应 220）——镜像 5/1/2026 不许串进来（Z1）`);
+  const may = mirrorFilter("5/1/2026");
+  assert(may.dataRows === 2 && may.grandTotal.values[0] === 250, `过滤：选 5/1/2026 只筛 5 月 1 日的两行（总计=${String(may.grandTotal.values[0])}，应 250）`);
+  const isoBack = mirrorFilter("2026-05-01");
+  assert(isoBack.dataRows === 2 && isoBack.grandTotal.values[0] === 250, `过滤：读回 ISO 选中项按 m/d 口径只筛 5 月 1 日（总计=${String(isoBack.grandTotal.values[0])}，应 250）——不得把镜像 1/5/2026 也筛进来`);
+  const ctrl = mirrorFilter("2/11/2026");
+  assert(ctrl.grandTotal.values[0] === 310, `过滤：对照（无镜像的 2/11/2026）= 310`);
+  const mirrorDiff = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:C6" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: [],
+      rows: ["日期"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+      rowSubtotals: false,
+      rowGrandTotals: false,
+      colGrandTotals: false,
+    }),
+    mirrorGrid,
+    { lang: "zh-CN" },
+  );
+  const mirrorDiffVals: Record<string, unknown> = {};
+  for (const r of mirrorDiff.rows.filter((r) => !r.isTotal)) mirrorDiffVals[r.label] = r.displayValues?.[0] ?? null;
+  assert(mirrorDiffVals["1/5/2026"] === 0 && mirrorDiffVals["5/1/2026"] === 30 && mirrorDiffVals["2/11/2026"] === 90, `差异档：ISO 基准 = 1 月 5 日（220）——${JSON.stringify(mirrorDiffVals)}，应 1/5=0、5/1=30、2/11=90（基准不许取到镜像日期）`);
+  const dtGrid: PivotGrid = [
+    ["时间", "区域", "销售额"],
+    ["2026-01-05 10:30", "东区", 120],
+    ["2026-01-05 10:30", "西区", 100],
+    ["2026-01-05 14:00", "东区", 200],
+    ["2026-01-06 09:00", "西区", 50],
+  ];
+  const dtFiltered = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:C5" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["时间"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 时间: "2026-01-05 10:30" },
+    }),
+    dtGrid,
+    { lang: "zh-CN" },
+  );
+  assert(dtFiltered.dataRows === 2 && dtFiltered.grandTotal.values[0] === 220, `过滤：日期时间列选 10:30 只筛 10:30 的两行（总计=${String(dtFiltered.grandTotal.values[0])}，应 220）——同一天 14:00（200）不许串进来（Z3）`);
+  const plainNumGrid: PivotGrid = [["系数", "销售额"], [1.5, 10], [1.5, 20], [1.05, 300]];
+  const plainNum = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["系数"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 系数: "1.5" },
+    }),
+    plainNumGrid,
+    { lang: "zh-CN" },
+  );
+  assert(plainNum.grandTotal.values[0] === 30, `过滤：数值列选 1.5 只筛 1.5 的两行（总计=${String(plainNum.grandTotal.values[0])}，应 30）——1.05 不许日期化互认（Z2）`);
+  const plainTextGrid: PivotGrid = [["规格", "销售额"], ["3-4", 10], ["3-4", 20], ["3.4", 300]];
+  const plainText = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["规格"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 规格: "3-4" },
+    }),
+    plainTextGrid,
+    { lang: "zh-CN" },
+  );
+  assert(plainText.grandTotal.values[0] === 30, `过滤：文本规格列选 3-4 只筛 3-4 的两行（总计=${String(plainText.grandTotal.values[0])}，应 30）`);
+  // 整列定口径（§12.6-2）：列里出现 13/5/2026 → 全列按 d/m 读，ISO 选中项对得上 5/1/2026（= 1 月 5 日）
+  const dmScanGrid: PivotGrid = [["日期", "销售额"], ["5/1/2026", 100], ["13/5/2026", 40]];
+  const dmScan = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B3" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "2026-01-05" },
+    }),
+    dmScanGrid,
+    { lang: "zh-CN" },
+  );
+  assert(dmScan.grandTotal.values[0] === 100, `过滤：列内出现 >12 的位 → 全列按 d/m 读（总计=${String(dmScan.grandTotal.values[0])}，应 100 = 5/1/2026 那行）`);
+
+  // ---- C) 写出器：<d> 共享项 / numFmtId=14 / 混合列回退 / saveData=1 的 records 下标 ----
+  const serialSpec = { ...diffSpec, source: { sheet: "明细", ref: "A1:B4" } } as PivotSpec;
+  const partsD = buildPivotParts(serialSpec, serialGrid, { dateCols: [0] });
+  assert(partsD.sharedItems[0]?.isDate === true && partsD.sharedItems[0]?.items.every((i) => i.kind === "d"), "写出：dateCols 列扫描成 d 共享项");
+  assert(
+    partsD.cacheDefinitionXml.includes('<cacheField name="日期" numFmtId="14">') &&
+      partsD.cacheDefinitionXml.includes('<d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/><d v="2026-02-04T00:00:00"/>'),
+    "写出：日期列 cacheField numFmtId=14 + <d> ISO 共享项",
+  );
+  assert(
+    partsD.pivotTableXml.includes('<pageField fld="0"/>') === false && partsD.pivotTableXml.includes('baseField="0" baseItem="0"'),
+    "写出：差异档 baseItem 指到 <d> 首共享项",
+  );
+  const partsR = buildPivotParts({ ...serialSpec, filterSelections: undefined } as PivotSpec, serialGrid, { saveData: true, dateCols: [0] });
+  assert(
+    partsR.cacheRecordsXml?.includes('<r><x v="0"/><n v="120"/></r>') &&
+      partsR.cacheRecordsXml?.includes('<r><x v="1"/><n v="230"/></r>') &&
+      partsR.cacheRecordsXml?.includes('<r><x v="2"/><n v="165"/></r>'),
+    "写出：saveData=1 时日期轴格按 <d> 共享项下标写 <x>（records 与 definition 一致）",
+  );
+  const mixedGrid: PivotGrid = [["日期", "销售额"], [serialOf(2026, 1, 5), 120], ["待定", 130]];
+  const partsMixed = buildPivotParts({ ...serialSpec, source: { sheet: "明细", ref: "A1:B3" }, filterSelections: undefined } as PivotSpec, mixedGrid, { dateCols: [0] });
+  assert(
+    partsMixed.sharedItems[0]?.isDate === undefined && partsMixed.sharedItems[0]?.items.some((i) => i.kind === "n") && partsMixed.sharedItems[0]?.items.some((i) => i.kind === "s"),
+    `写出：日期列混入转不了的值按普通列扫（${JSON.stringify(partsMixed.sharedItems[0]?.items)}）`,
+  );
+  const blankGrid: PivotGrid = [["日期", "销售额"], [serialOf(2026, 1, 5), 120], [null, 130]];
+  const partsBlank = buildPivotParts({ ...serialSpec, source: { sheet: "明细", ref: "A1:B3" }, filterSelections: undefined } as PivotSpec, blankGrid, { dateCols: [0] });
+  assert(partsBlank.sharedItems[0]?.containsBlank === true && partsBlank.sharedItems[0]?.items.some((i) => i.kind === "m"), "写出：日期列空白格写 <m/> 并标 containsBlank");
+
+  // ---- C') 补修③反向钉：日期时间 <d> 保时刻（Z3）、镜像日期写回按列口径取对共享项（Z1）、非日期列不日期化（Z2） ----
+  const dtStampGrid: PivotGrid = [
+    ["时间", "销售额"],
+    ["2026-01-05T10:30:00", 120],
+    ["2026-01-05T14:00:00", 200],
+    ["2026-01-06T09:00:00", 50],
+  ];
+  const dtParts = buildPivotParts(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: [],
+      rows: ["时间"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    }),
+    dtStampGrid,
+    { dateCols: [0] },
+  );
+  const dtItemVals = dtParts.sharedItems[0]?.items.map((i) => i.value);
+  assert(
+    dtParts.sharedItems[0]?.isDate === true && JSON.stringify(dtItemVals) === JSON.stringify(["2026-01-05T10:30:00", "2026-01-05T14:00:00", "2026-01-06T09:00:00"]),
+    `写出：日期时间列三个时刻是三个 <d> 共享项（时刻保留）——${JSON.stringify(dtItemVals)}`,
+  );
+  assert(
+    dtParts.cacheDefinitionXml.includes('<d v="2026-01-05T10:30:00"/>') && !dtParts.cacheDefinitionXml.includes("10:30:00T00:00:00"),
+    "写出：带时刻的 <d> 不追加 T00:00:00 尾巴",
+  );
+  assert(dtParts.location.ref === "A3:B7", `写出：三个时刻的行字段 location 覆盖静态区 5 行（${dtParts.location.ref}，应 A3:B7）——按日截断会少一行（Z3）`);
+  const dtPageSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["时间"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 时间: "2026-01-05 10:30" },
+  });
+  const dtPartsPage = buildPivotParts(dtPageSpec, dtStampGrid, { dateCols: [0] });
+  assert(dtPartsPage.pivotTableXml.includes('<pageField fld="0" item="0"/>'), `写出：日期时间页字段选中 10:30 → @item 指到它的共享项（${(dtPartsPage.pivotTableXml.match(/<pageField [^>]*\/>/) ?? [""])[0]}）`);
+  const dtPartsRecords = buildPivotParts({ ...dtPageSpec, filterSelections: undefined } as PivotSpec, dtStampGrid, {
+    saveData: true,
+    dateCols: [0],
+  });
+  assert(
+    dtPartsRecords.cacheRecordsXml?.includes('<r><x v="0"/><n v="120"/></r>') &&
+      dtPartsRecords.cacheRecordsXml?.includes('<r><x v="1"/><n v="200"/></r>') &&
+      dtPartsRecords.cacheRecordsXml?.includes('<r><x v="2"/><n v="50"/></r>'),
+    "写出：saveData=1 时三个时刻各指各的 <d> 下标（不并成同一个）",
+  );
+  // 镜像日期写回：共享项是 ISO（typed 快照形状），选中标签是显示文本——按 dateOrders 的列口径取共享项
+  const mirrorIsoGrid: PivotGrid = [["日期", "销售额"], ["2026-01-05", 120], ["2026-05-01", 200]];
+  const mirrorPartsBase = baseSpec({
+    source: { sheet: "明细", ref: "A1:B3" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["日期"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 日期: "5/1/2026" },
+  });
+  const mirrorDm = buildPivotParts(mirrorPartsBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "dm" } });
+  assert(mirrorDm.pivotTableXml.includes('<pageField fld="0" item="0"/>'), "写出：d/m/yyyy 列（dateOrders dm）选中 5/1/2026 = 1 月 5 日 → @item=0（不取镜像 2026-05-01）");
+  const mirrorMd = buildPivotParts(mirrorPartsBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "md" } });
+  assert(mirrorMd.pivotTableXml.includes('<pageField fld="0" item="1"/>'), "写出：m/d/yyyy 列（dateOrders md）选中 5/1/2026 = 5 月 1 日 → @item=1");
+  const mirrorDiffBase = baseSpec({
+    source: { sheet: "明细", ref: "A1:B3" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["日期"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "5/1/2026" }],
+  });
+  const mirrorDiffDm = buildPivotParts(mirrorDiffBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "dm" } });
+  assert(mirrorDiffDm.pivotTableXml.includes('baseItem="0"'), "写出：dm 口径下差异基准 5/1/2026（=1 月 5 日）→ baseItem=0");
+  const mirrorDiffMd = buildPivotParts(mirrorDiffBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "md" } });
+  assert(mirrorDiffMd.pivotTableXml.includes('baseItem="1"'), "写出：md 口径下差异基准 5/1/2026（=5 月 1 日）→ baseItem=1");
+  // 非日期列（无 dateCols 标注）写出侧保持精确相等：镜像形状的文本列不日期化互认
+  const specTextGrid: PivotGrid = [["规格", "销售额"], ["2/3/2026", 10], ["3/2/2026", 20]];
+  const specTextParts = buildPivotParts(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B3" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["规格"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 规格: "3/2/2026" },
+    }),
+    specTextGrid,
+    {},
+  );
+  assert(specTextParts.pivotTableXml.includes('<pageField fld="0" item="1"/>'), "写出：非日期列选中 3/2/2026 精确命中自己的共享项（item=1）——桥不启用，不取镜像 2/3/2026");
+
+  // ---- D) 解析读回：<d> 剥尾巴；legacy <n> + 日期 numFmtId 按序列数换算；普通数值列不动 ----
+  const dateCacheXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="3"><cacheField name="日期" numFmtId="14"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="2026-01-05T00:00:00" maxDate="2026-01-20T00:00:00" count="2"><d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/></sharedItems></cacheField><cacheField name="区域" numFmtId="0"><sharedItems count="1"><s v="东区"/></sharedItems></cacheField><cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
+  const dateParsed = parseCacheDefinitionDetail(dateCacheXml);
+  assert(
+    dateParsed.fields[0]?.sharedItems?.every((it) => it.kind === "d") &&
+      dateParsed.fields[0]?.sharedItems?.[0]?.value === "2026-01-05" &&
+      dateParsed.fields[0]?.sharedItemValues?.[1] === "2026-01-20",
+    `解析：<d> 共享项剥成规范 ISO（${JSON.stringify(dateParsed.fields[0]?.sharedItems)}）`,
+  );
+  const legacyCacheXml = dateCacheXml.replace(
+    '<d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/>',
+    '<n v="46027"/><n v="46042"/>',
+  );
+  const legacyParsed = parseCacheDefinitionDetail(legacyCacheXml);  assert(
+    legacyParsed.fields[0]?.sharedItems?.every((it) => it.kind === "d") && legacyParsed.fields[0]?.sharedItems?.[0]?.value === "2026-01-05",
+    `解析：legacy <n> + numFmtId=14 按序列数换算成 ISO（${JSON.stringify(legacyParsed.fields[0]?.sharedItems)}）`,
+  );
+  const numericParsed = parseCacheDefinitionDetail(
+    legacyCacheXml.replace('name="日期" numFmtId="14"', 'name="日期" numFmtId="0"'),
+  );
+  assert(
+    numericParsed.fields[0]?.sharedItems?.every((it) => it.kind === "n") && numericParsed.fields[0]?.sharedItems?.[0]?.value === "46027",
+    "解析：numFmtId=0 的数值共享项不换算（普通数值列不受影响）",
+  );
+  const legacyFracCacheXml = dateCacheXml.replace(
+    '<d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/>',
+    '<n v="46027.4375"/><n v="46042"/>',
+  );
+  const legacyFracParsed = parseCacheDefinitionDetail(legacyFracCacheXml);
+  assert(
+    legacyFracParsed.fields[0]?.sharedItems?.[0]?.kind === "d" && legacyFracParsed.fields[0]?.sharedItems?.[0]?.value === "2026-01-05T10:30:00",
+    `解析：legacy 带小数序列数换算保留时刻（${JSON.stringify(legacyFracParsed.fields[0]?.sharedItems?.[0])}，应 2026-01-05T10:30:00）——按日截断会把同一天两个时刻并成一个（Z3）`,
+  );
+
+  // ---- E) 读回链路端到端：日期页字段 → spec.filterSelections = ISO；日期差异档基准项 = ISO ----
+  const pageTableXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" cacheId="1" dataCaption="值" rowGrandTotals="1" colGrandTotals="1"><location ref="A3:B5" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="1"/></rowFields><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="求和项:金额" fld="2" subtotal="sum"/></dataFields><pageFields count="1"><pageField fld="0" item="1"/></pageFields></pivotTableDefinition>`;
+  const pageParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: dateCacheXml, tableXml: pageTableXml }))[0];
+  const pageConv = convertImportedPivot(pageParsed!, {});
+  assert(
+    pageConv.ok && pageConv.spec.filters[0] === "日期" && pageConv.spec.filterSelections?.["日期"] === "2026-01-20",
+    `读回：日期页字段选中项解析成规范 ISO（${JSON.stringify(pageConv.ok ? pageConv.spec.filterSelections : pageConv.issues)}）——R1a/R1b 的根`,
+  );
+  const diffTableXml = pageTableXml
+    .replace('<pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField>', '<pivotField showAll="0"/>')
+    .replace('<dataField name="求和项:金额" fld="2" subtotal="sum"/>', '<dataField name="求和项:金额" fld="2" subtotal="sum" showDataAs="difference" baseField="0" baseItem="0"/>')
+    .replace('<rowFields count="1"><field x="1"/></rowFields>', '<rowFields count="1"><field x="0"/></rowFields>')
+    .replace('<pageFields count="1"><pageField fld="0" item="1"/></pageFields>', "");
+  const legacyDiffParsed = parsePivotsFromRaw(makeMinimalPivotRaw({ cacheXml: legacyCacheXml, tableXml: diffTableXml }))[0];
+  const legacyDiffConv = convertImportedPivot(legacyDiffParsed!, {});
+  assert(
+    legacyDiffConv.ok && legacyDiffConv.spec.values[0]?.baseField === "日期" && legacyDiffConv.spec.values[0]?.baseItem === "2026-01-05",
+    `读回：legacy <n>+14 的差异档基准项解析成 ISO（${JSON.stringify(legacyDiffConv.ok ? legacyDiffConv.spec.values[0] : legacyDiffConv.issues)}）——R1d 的根`,
+  );
+}
+
+
+// ---------- 补修④（终验 §14.6）：列口径进 compute（Z5）+ 保存链路真钉（G-3） ----------
+// s14 A1/A2/B1/C1 与 s15 E1a/E1b 收编成产品套件断言：
+//  - compute 的页字段过滤 / 差异档基准吃 options.dateOrders（读源按列格式回报的口径，
+//    A1/A2 的 d/m 列场景）；兜底 columnDateOrder 扫整列 + 尾部时刻放开（B1/C1 不传口径）；
+//  - 选中清洗（sanitize）按列口径：镜像行不再互认，死选中按 J6 回 (全部)；
+//  - readPivotSourceGrid 按列格式探测口径（假工作簿桩，E1 场景的应用内来源）；
+//  - G-3（终验 §14.2 M3f）：带小数序列数的日期时间列走 attachCreatedPivots 真链路——
+//    typedSnapshotGrid 的换算回退成按日截断时这里必须红（共享项并值 + 页字段定义被丢）。
+
+async function testPv2Fix4ColumnOrder(): Promise<void> {
+  console.log("== 补修④: 列口径进 compute（Z5）+ 保存链路真钉（G-3） ==");
+  const zh = { lang: "zh-CN" as const, blankLabel: "(空白)" };
+  type Row = [string, string, number];
+  const totalOf = (rows: Row[], sel: string, field = "日期", dateOrders?: Record<number, PivotDateOrder>): { total: unknown; labels: string[] } => {
+    const spec: PivotSpec = {
+      ...baseSpec({
+        source: { sheet: "明细", ref: `A1:C${rows.length + 1}` },
+        host: { sheet: "透视表", cell: "A1" },
+        filters: [field],
+        rows: ["区域"],
+        cols: [],
+        values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+        filterSelections: { [field]: sel },
+      }),
+    };
+    const res = computePivot(spec, [[field, "区域", "销售额"], ...rows], { ...zh, ...(dateOrders ? { dateOrders } : {}) });
+    return { total: res.grandTotal.values[0], labels: res.rows.map((r) => r.label) };
+  };
+
+  // ---- A) d/m 列 + 读源回报的列口径（§14.6-1 主修；s14 A1/A2 收编） ----
+  // d/m/yyyy 列：05/01/2026 = 1 月 5 日……（日都在 1..12，列里没有 >12 的位，标签证据给不出口径）
+  const dmRows: Row[] = [["05/01/2026", "东区", 100], ["05/02/2026", "东区", 200], ["05/03/2026", "西区", 300]];
+  let a = totalOf(dmRows, "2026-01-05", "日期", { 0: "dm" });
+  assert(
+    a.total === 100 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 A1：d/m 列（读源回报 dm）读回 ISO 选中项 2026-01-05 → 只筛 05/01/2026 那行（东区 100，实际 ${JSON.stringify(a)}）——缺省 md 筛成无行`,
+  );
+  const dmMirror: Row[] = [...dmRows, ["01/05/2026", "南区", 999]];
+  a = totalOf(dmMirror, "2026-01-05", "日期", { 0: "dm" });
+  assert(
+    a.total === 100 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 A2：同上 + 镜像行 01/05/2026（dm = 5 月 1 日，南区 999）→ 仍 东区 100，不静默取镜像（实际 ${JSON.stringify(a)}）`,
+  );
+  // A3 对照：标签证据（13/05/2026）也能定口径（不传 dateOrders）
+  a = totalOf([...dmMirror, ["13/05/2026", "北区", 40]], "2026-01-05");
+  assert(a.total === 100 && a.labels.length === 1, `Z5 A3 对照：列里有 13/05/2026 → 兜底证据定 dm，ISO 选中项筛出 东区 100（实际 ${JSON.stringify(a)}）`);
+  // A4 对照：m/d 列 + 无证据 → 缺省口径（md）原样保留
+  a = totalOf([["1/5/2026", "东区", 120], ["5/1/2026", "东区", 200]], "2026-01-05");
+  assert(a.total === 120, `Z5 A4 对照：m/d 列无证据走缺省口径，ISO 选中项 → 东区 120（实际 ${JSON.stringify(a)}）`);
+
+  // ---- B) 兜底扫整列（§14.6-2；s14 B1 收编）：>12 证据在第 41 个数据行 ----
+  const late: Row[] = [];
+  for (let i = 0; i < 40; i++) late.push(i === 0 ? ["01/05/2026", "南区", 999] : ["05/01/2026", "东区", 1]);
+  late.push(["13/05/2026", "北区", 40]);
+  a = totalOf(late, "2026-01-05");
+  assert(
+    a.total === 39 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 B1：>12 证据在第 41 个数据行 → 兜底扫整列定 dm，ISO 选中项筛出 东区 39（只扫前 40 个会缺省 md 取到镜像 999，实际 ${JSON.stringify(a)}）`,
+  );
+
+  // ---- C) 兜底证据的尾部时刻放开（§14.6-2；s14 C1 收编） ----
+  const dmDt: Row[] = [["5/1/2026 10:00", "东区", 100], ["13/5/2026 10:00", "西区", 40]];
+  a = totalOf(dmDt, "2026-01-05T10:00:00", "日期");
+  assert(
+    a.total === 100 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 C1：d/m/yyyy hh:mm 列（13 的时刻标签给证据）→ ISO 时刻选中项筛出 东区 100（时刻尾巴不挡证据，实际 ${JSON.stringify(a)}）`,
+  );
+
+  // ---- D) 差异档基准按列口径（compute 第二处调用点）：dm 列 ISO 基准项不取镜像 ----
+  const diffGrid: PivotGrid = [["日期", "销售额"], ["05/01/2026", 100], ["01/05/2026", 999], ["05/02/2026", 200]];
+  const diffRes = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: [],
+      rows: ["日期"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+    }),
+    diffGrid,
+    { ...zh, dateOrders: { 0: "dm" } },
+  );
+  const dRow = (lbl: string): unknown => diffRes.rows.find((r) => r.label === lbl)?.displayValues?.[0];
+  assert(
+    dRow("05/01/2026") === 0 && dRow("01/05/2026") === 899,
+    `Z5 差异档：dm 口径下基准 2026-01-05 = 05/01/2026 行（差 0）、镜像行差 899（实际 ${JSON.stringify(diffRes.rows.map((r) => [r.label, r.displayValues?.[0]]))}）——缺省 md 会拿镜像行当基准`,
+  );
+
+  // ---- E) 选中清洗按列口径（pivotStore 第三处调用点）：镜像不互认、死选中按 J6 回 (全部) ----
+  const mkSanDef = (sel: string): PivotSessionDef => ({
+    spec: baseSpec({
+      source: { sheet: "明细", ref: "A1:C4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: sel },
+    }),
+    header: [],
+    headerRows: 1,
+    rows: 3,
+    cols: 2,
+  });
+  const sanGrid: PivotGrid = [["区域", "日期", "销售额"], ["东区", "05/01/2026", 100], ["东区", "05/02/2026", 200], ["西区", "05/03/2026", 300]];
+  const sanKeep = computeRefreshedPivot(mkSanDef("2026-01-05"), sanGrid, { lang: "zh-CN", dateOrders: { 1: "dm" } });
+  assert(
+    sanKeep.spec.filterSelections?.["日期"] === "2026-01-05",
+    `Z5 清洗：dm 口径下 ISO 选中项 2026-01-05 在源里存活（实际 ${JSON.stringify(sanKeep.spec.filterSelections)}）——缺省 md 会被误清洗成 (全部)`,
+  );
+  const mirGrid: PivotGrid = [["区域", "日期", "销售额"], ["南区", "01/05/2026", 999], ["东区", "05/02/2026", 200], ["西区", "05/03/2026", 300]];
+  const sanDrop = computeRefreshedPivot(mkSanDef("2026-01-05"), mirGrid, { lang: "zh-CN", dateOrders: { 1: "dm" } });
+  assert(
+    sanDrop.spec.filterSelections?.["日期"] === undefined,
+    `Z5 清洗：源里只剩镜像标签（dm = 5 月 1 日）→ 选中项按 J6 清洗回 (全部)（实际 ${JSON.stringify(sanDrop.spec.filterSelections)}），不静默保留死选中`,
+  );
+
+  // ---- F) 读源按列格式探测口径 + E1 场景的 Node 收编（s15 E1a/E1b 的应用内机制） ----
+  const serialOf = (y: number, m: number, d: number): number => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  const dmyDisp = (serial: number): string => {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Math.round(serial * 86400000) / 86400000) * 86400000);
+    return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+  };
+  // 假工作簿桩：getValues 返回序列数、getDisplayValues 返回 d/m/yyyy 显示文本、单格 getNumberFormat 报列格式
+  const mkFakeWb = (fmt: string | null, datey: boolean, withMirror: boolean) => {
+    const rows: unknown[][] = [["日期", "区域", "销售额"], [serialOf(2026, 1, 5), "东区", 100], [serialOf(2026, 2, 5), "东区", 200], [serialOf(2026, 3, 5), "西区", 300]];
+    if (withMirror) rows.splice(4, 0, [serialOf(2026, 5, 1), "南区", 999]);
+    return {
+      getSheetByName: (name: string) =>
+        name === "明细"
+          ? {
+              getSheetName: () => "明细",
+              getRange: (r: number, c: number, h: number, w: number) => ({
+                getValues: () => rows.slice(r, r + h).map((row) => row.slice(c, c + w)),
+                getDisplayValues: () =>
+                  rows.slice(r, r + h).map((row) =>
+                    row.slice(c, c + w).map((v, i) => (c + i === 0 && datey && typeof v === "number" ? dmyDisp(v as number) : v === null ? "" : String(v))),
+                  ),
+                getNumberFormat: () => (fmt && c === 0 ? fmt : "General"),
+              }),
+            }
+          : null,
+    };
+  };
+  const withFmt = readPivotSourceGrid(mkFakeWb("d/m/yyyy", true, false) as never, { sheet: "明细", ref: "A1:C4" }, "zh-CN");
+  assert(
+    JSON.stringify(withFmt.dateOrders) === '{"0":"dm"}' && withFmt.grid[1]?.[0] === "5/1/2026",
+    `读源探测：d/m/yyyy 格式列回报 dm 口径（${JSON.stringify(withFmt.dateOrders)}）、日期格仍换显示文本（${String(withFmt.grid[1]?.[0])}）——应用内刷新的 Z5 主修来源`,
+  );
+  const noFmt = readPivotSourceGrid(mkFakeWb(null, false, false) as never, { sheet: "明细", ref: "A1:C4" }, "zh-CN");
+  assert(
+    JSON.stringify(noFmt.dateOrders) === "{}",
+    `读源探测：无格式 / 非日期列不回报口径（${JSON.stringify(noFmt.dateOrders)}）——Y2 无格式序列数保底不受影响`,
+  );
+  const mkE1Def = (ref = "A1:C4"): PivotSessionDef => ({
+    spec: baseSpec({
+      source: { sheet: "明细", ref },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "2026-01-05" },
+    }),
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+  });
+  const e1b = computeRefreshedPivot(mkE1Def(), withFmt.grid, { lang: "zh-CN", dateOrders: withFmt.dateOrders });
+  const e1bRow = e1b.computed.rows.map((r) => [r.label, r.values[0]]);
+  assert(
+    e1b.spec.filterSelections?.["日期"] === "2026-01-05" && e1b.computed.grandTotal.values[0] === 100 && JSON.stringify(e1bRow) === JSON.stringify([["东区", 100]]),
+    `Z5 E1b（Node）：d/m/yyyy 小表读回 ISO 选中项 → 刷新 东区 100 / 总计 100（实际 ${JSON.stringify({ sel: e1b.spec.filterSelections?.["日期"], rows: e1bRow, total: e1b.computed.grandTotal.values[0] })}）——缺省 md 会总计 0 + 残留`,
+  );
+  const withMirror = readPivotSourceGrid(mkFakeWb("d/m/yyyy", true, true) as never, { sheet: "明细", ref: "A1:C5" }, "zh-CN");
+  const e1a = computeRefreshedPivot(mkE1Def("A1:C5"), withMirror.grid, { lang: "zh-CN", dateOrders: withMirror.dateOrders });
+  const e1aRow = e1a.computed.rows.map((r) => [r.label, r.values[0]]);
+  assert(
+    e1a.computed.grandTotal.values[0] === 100 && JSON.stringify(e1aRow) === JSON.stringify([["东区", 100]]),
+    `Z5 E1a（Node）：同上 + 镜像行 1/5/2026（dm = 5 月 1 日，南区 999）→ 刷新仍 东区 100 / 总计 100（实际 ${JSON.stringify({ rows: e1aRow, total: e1a.computed.grandTotal.values[0] })}）——缺省 md 静默取到镜像行`,
+  );
+
+  // ---- G) G-3 真钉：带小数序列数的日期时间列走 attachCreatedPivots 真链路（终验 M3f 应当变红） ----
+  // 1 月 5 日两个时刻（10:30 / 14:00）+ 1 月 6 日 09:00——快照 cellData 放小数序列数 + hh:mm 格式，
+  // 会话网格用 ISO 时间戳渲染（真实应用里静态区来自读源标签，这里同构）。
+  resetPivotDefsForTests();
+  const dtStamps = ["2026-01-05T10:30:00", "2026-01-05T14:00:00", "2026-01-06T09:00:00"];
+  const dtSerials = [serialOf(2026, 1, 5) + 10.5 / 24, serialOf(2026, 1, 5) + 14 / 24, serialOf(2026, 1, 6) + 9 / 24];
+  const dtIsoGrid: PivotGrid = [["时间", "销售额"], [dtStamps[0], 120], [dtStamps[1], 200], [dtStamps[2], 50]];
+  const mkDtSnapshot = (render: ReturnType<typeof renderPivotFromGrid>["render"]) => ({
+    sheets: [
+      {
+        id: "s1",
+        name: "明细",
+        cellData: Object.fromEntries(
+          [["时间", "销售额"], ...dtSerials.map((s, i) => [s, 120 + (i === 1 ? 80 : i === 2 ? -70 : 0)])].map((row, r) => [
+            String(r),
+            Object.fromEntries((row as unknown[]).map((v, c) => [String(c), c === 0 && r > 0 ? { v, s: "stDT" } : { v }])),
+          ]),
+        ),
+      },
+      {
+        id: "s2",
+        name: "透视",
+        cellData: (() => {
+          const host: Record<string, Record<string, { v: unknown }>> = {};
+          const anchor = { row: 2, col: 0 };
+          for (const cell of render.cells) {
+            const rowKey = String(anchor.row + cell.r);
+            (host[rowKey] ??= {})[String(anchor.col + cell.c)] = { v: cell.v };
+          }
+          return host;
+        })(),
+      },
+    ],
+    styles: { stDT: { n: { pattern: "yyyy-mm-dd hh:mm" } } },
+  });
+  const mkDtZip = async (): Promise<ArrayBuffer> => {
+    const zip = makeMinimalXlsx(["明细", "透视"]);
+    return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  };
+  const mkDtDef = (spec: PivotSpec, render: ReturnType<typeof renderPivotFromGrid>["render"]): PivotSessionDef => ({
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+  });
+  // G-3a) 行字段：三个时刻是三个 <d> 共享项、location 覆盖静态区 5 行
+  const dtRowSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["时间"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+  });
+  const dtRowRender = renderPivotFromGrid(dtRowSpec, dtIsoGrid, { lang: "zh-CN" }).render;
+  const dtRowOut = await attachCreatedPivots({ ...mkDtSnapshot(dtRowRender), __pivotDefs: [mkDtDef(dtRowSpec, dtRowRender)] } as never, await mkDtZip(), {});
+  const dtRowZip = await JSZip.loadAsync(dtRowOut);
+  const g3aErrors = await checkPivotPackage(dtRowZip);
+  assert(g3aErrors.length === 0, `G-3a：小数序列数（hh:mm 格式）行字段写出整包校验零错误${g3aErrors.length ? `（${g3aErrors.join("；")}）` : ""}`);
+  const g3aCd = (await dtRowZip.file("xl/pivotCache/pivotCacheDefinition1.xml")?.async("string")) ?? "";
+  assert(
+    g3aCd.includes('<d v="2026-01-05T10:30:00"/>') && g3aCd.includes('<d v="2026-01-05T14:00:00"/>') && g3aCd.includes('<d v="2026-01-06T09:00:00"/>'),
+    `G-3a：小数序列数换算保时刻——三个 <d> 共享项都在（${(g3aCd.match(/<sharedItems[^>]*>/) ?? [""])[0]}…）——按日截断会把 10:30/14:00 并成一个（Z3/M3f）`,
+  );
+  const g3aPt = (await dtRowZip.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+  assert(
+    /ref="A3:B7"/.test(g3aPt),
+    `G-3a：location 覆盖静态区 5 行（${(g3aPt.match(/<location[^>]*\/>/) ?? ["缺 pivotTable 部件"])[0]}）——并值少一行时这里红`,
+  );
+  // G-3b) 页字段：选中 10:30 → 定义必须写出且 @item 指到它的 <d>（截断时共享项里没有 10:30，整个定义被丢弃）
+  const dtPageSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["时间"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 时间: "2026-01-05 10:30" },
+  });
+  const dtPageRender = renderPivotFromGrid(dtPageSpec, dtIsoGrid, { lang: "zh-CN" }).render;
+  const dtPageOut = await attachCreatedPivots({ ...mkDtSnapshot(dtPageRender), __pivotDefs: [mkDtDef(dtPageSpec, dtPageRender)] } as never, await mkDtZip(), {});
+  const dtPageZip = await JSZip.loadAsync(dtPageOut);
+  const g3bPt = (await dtPageZip.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+  assert(
+    g3bPt.includes('<pageField fld="0" item="0"/>'),
+    `G-3b：页字段选中 2026-01-05 10:30 → 定义写出且 @item=0 指到它的 <d>（${(g3bPt.match(/<pageField[^>]*\/>/) ?? ["定义被丢弃/无 pageField"])[0]}）——按日截断时选中项不在共享项里，整个定义被丢（M3f）`,
+  );
+  resetPivotDefsForTests();
+}
+
+
+// ---------- 补修⑤（终验 §16）：G-4 三条接线钉 + Z7 保存链路 location 全链路 ----------
+// G-4（终验 §16.2，M4a/M4b/M4c 在补修④上存活）：refreshPivot 两分支与 applyPivotRespec 的
+// 「读源 → 递口径」三行接线没有回归钉——readGrid 注入口按设计回空口径，测试递不进去。
+// 补修⑤让注入口能显式回 { grid, dateOrders }（normalizeGridRead 归一；裸网格仍视为不带），
+// 导入分支用带 d/m/yyyy 格式列的假工作簿走真实读源探测。三条钉走真实调用链：
+// 拿掉任一处接线（M4b / M4c / M4a），这里必须红。
+// Z7（终验 §16.3）：保存链路重算 location 的两处 renderPivotFromGrid 带上 typed 网格的
+// dateOrders——d/m 无证据列做页字段时，显示文本选中项按缺省 m/d 读一行都对不上，
+// location 比静态区少一行（A3:B4 对 A3:B5，WPS 打开弹「替换目标单元格内容」确认框）。
+// s15 E1b 的 location 断言产品化：走 attachCreatedPivots 全链路（快照 serial+样式 → typed 网格 → XML）。
+
+async function testPv2Fix5WiringPins(): Promise<void> {
+  console.log("== 补修⑤: G-4 接线钉（refreshPivot 两分支 / applyPivotRespec）+ Z7 location 全链路 ==");
+  const serialOf = (y: number, m: number, d: number): number => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  const dmyDisp = (serial: number): string => {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Math.round(serial * 86400000) / 86400000) * 86400000);
+    return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+  };
+  // d/m 无证据小表（s15 E1b 同款）：5/1、5/2、5/3 月的 5 日各一行，日都不超过 12，列里无 >12 证据
+  const dmLabelGrid: PivotGrid = [["日期", "区域", "销售额"], ["5/1/2026", "东区", 100], ["5/2/2026", "东区", 200], ["5/3/2026", "西区", 300]];
+  const mkDmSerialRows = (): unknown[][] => [
+    ["日期", "区域", "销售额"],
+    [serialOf(2026, 1, 5), "东区", 100],
+    [serialOf(2026, 2, 5), "东区", 200],
+    [serialOf(2026, 3, 5), "西区", 300],
+  ];
+  const mkDmSourceSheet = () => ({
+    getSheetName: () => "明细",
+    getRange: (r: number, c: number, h: number, w: number) => {
+      const rows = mkDmSerialRows();
+      return {
+        getValues: () => rows.slice(r, r + h).map((row) => row.slice(c, c + w)),
+        getDisplayValues: () =>
+          rows.slice(r, r + h).map((row) =>
+            row.slice(c, c + w).map((v, i) => (c + i === 0 && typeof v === "number" ? dmyDisp(v as number) : v === null ? "" : String(v))),
+          ),
+        getNumberFormat: () => (c === 0 ? "d/m/yyyy" : "General"),
+      };
+    },
+  });
+  /** 宿主表桩：writePivotRenderToSheet 的 setValues 矩阵全部捕获，断言写进静态区的值 */
+  const mkHostCapture = () => {
+    const written: unknown[][][] = [];
+    const sheet = () => ({
+      getSheetName: () => "透视",
+      getSheetId: () => "sh-host5",
+      getRange: () => ({
+        setValues: (m: unknown[][]) => { written.push(m); },
+        getValues: () => [] as unknown[][],
+        getNumberFormat: () => "General",
+      }),
+      setColumnWidth: () => {},
+    });
+    return {
+      written,
+      wb: {
+        getId: () => "unit-fix5",
+        getSheetBySheetId: (id: string) => (id === "sh-host5" ? sheet() : null),
+        getSheetByName: (name: string) => (name === "透视" ? sheet() : name === "明细" ? mkDmSourceSheet() : null),
+      },
+    };
+  };
+  // writePivotRenderToSheet 写的是 { v, t?, s? } 单元格对象，取值要比对 .v
+  const cellV = (x: unknown): unknown => (x !== null && x !== undefined && typeof x === "object" && "v" in (x as Record<string, unknown>) ? (x as Record<string, unknown>).v : x);
+  const hasRow = (written: unknown[][][], a: string, b: number): boolean =>
+    written.some((m) => m.some((row) => cellV(row[0]) === a && cellV(row[1]) === b));
+  const mkDef5 = (): PivotSessionDef => ({
+    spec: baseSpec({
+      source: { sheet: "明细", ref: "A1:C4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "2026-01-05" },
+    }),
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+  });
+
+  // ---- H) G-4 会话分支接线钉（M4b 应当变红）：refreshPivot 的 readGrid 注入口带回口径 ----
+  resetPivotDefsForTests();
+  {
+    const cap = mkHostCapture();
+    registerPivotDef("unit-fix5", mkDef5());
+    const r = await refreshPivot({
+      workbook: cap.wb,
+      unitId: "unit-fix5",
+      lang: "zh-CN",
+      readGrid: () => ({ grid: dmLabelGrid, dateOrders: { 0: "dm" } }),
+    });
+    assert(
+      r.ok && r.refreshed[0]?.rows === 3 && hasRow(cap.written, "东区", 100) && hasRow(cap.written, "总计", 100),
+      `G-4 会话分支（M4b）：refreshPivot 读源注入口带回 dm 口径 → ISO 选中项筛出 东区 100 / 总计 100 写进静态区（实际 ok=${r.ok} rows=${r.refreshed[0]?.rows}）——拿掉这条接线（computeRefreshedPivot 不带口径）死选中被清洗，这里红`,
+    );
+  }
+  {
+    // 对照：注入口回裸网格（不带口径）＝真实读源拿不到格式时的原行为——缺省 md，死选中按 J6 清洗
+    const cap = mkHostCapture();
+    registerPivotDef("unit-fix5", mkDef5());
+    const r = await refreshPivot({ workbook: cap.wb, unitId: "unit-fix5", lang: "zh-CN", readGrid: () => dmLabelGrid });
+    assert(
+      r.ok && r.refreshed[0]?.rows === 4,
+      `G-4 对照：readGrid 回裸网格（normalizeGridRead 视为不带口径）→ 缺省 md、死选中清洗回 (全部)，全表 4 行（实际 ok=${r.ok} rows=${r.refreshed[0]?.rows}）——注入口兼容裸网格的旧形状`,
+    );
+  }
+
+  // ---- I) G-4 改档应用接线钉（M4c 应当变红）：applyPivotRespec 的注入口带回口径 ----
+  resetPivotDefsForTests();
+  {
+    const cap = mkHostCapture();
+    registerPivotDef("unit-fix5", mkDef5());
+    const r = await applyPivotRespec({
+      workbook: cap.wb,
+      unitId: "unit-fix5",
+      name: mkDef5().spec.name,
+      nextSpec: mkDef5().spec,
+      lang: "zh-CN",
+      readGrid: () => ({ grid: dmLabelGrid, dateOrders: { 0: "dm" } }),
+    });
+    assert(
+      r.ok && r.rows === 3 && hasRow(cap.written, "东区", 100) && hasRow(cap.written, "总计", 100),
+      `G-4 改档应用（M4c）：applyPivotRespec 读源注入口带回 dm 口径 → 应用后 东区 100 / 总计 100（实际 ok=${r.ok} rows=${r.rows}）——拿掉这条接线这里红`,
+    );
+  }
+
+  // ---- J) G-4 导入分支接线钉（M4a 应当变红）：真实读源探测经假工作簿回报口径 ----
+  // 导入表部件的缓存共享项是 ISO（SheetPi 重载后读到的形状），当前工作簿源列是 d/m/yyyy 显示文本：
+  // 判定表过 → 选中项解析成 ISO → 读源探测回 dm → 筛出 东区 100。M4a（导入分支 render 不带口径）下
+  // 选中项按缺省 md 读不到行、被清洗回 (全部) → 全表 4 行 / 总计 600，这里红。
+  resetPivotDefsForTests();
+  {
+    const impCacheXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="3"><cacheField name="日期" numFmtId="14"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="2026-01-05T00:00:00" maxDate="2026-02-05T00:00:00" count="2"><d v="2026-01-05T00:00:00"/><d v="2026-02-05T00:00:00"/></sharedItems></cacheField><cacheField name="区域" numFmtId="0"><sharedItems count="1"><s v="东区"/></sharedItems></cacheField><cacheField name="销售额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
+    const impTableXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" cacheId="1" dataCaption="值" rowGrandTotals="1" colGrandTotals="1"><location ref="A3:B5" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="1"/></rowFields><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="求和项:销售额" fld="2" subtotal="sum"/></dataFields><pageFields count="1"><pageField fld="0" item="0"/></pageFields></pivotTableDefinition>`;
+    const cap = mkHostCapture();
+    const r = await refreshPivot({
+      workbook: cap.wb,
+      unitId: "unit-fix5",
+      lang: "zh-CN",
+      importedRaw: makeMinimalPivotRaw({ cacheXml: impCacheXml, tableXml: impTableXml }),
+    });
+    assert(
+      r.ok && r.refreshed[0]?.rows === 3 && hasRow(cap.written, "东区", 100) && hasRow(cap.written, "总计", 100),
+      `G-4 导入分支（M4a）：导入表选中 ISO 2026-01-05、d/m/yyyy 源列探测回 dm → 刷新 东区 100 / 总计 100 写进静态区（实际 ok=${r.ok} rows=${r.refreshed[0]?.rows} unsupported=${JSON.stringify(r.unsupported)}）——拿掉导入分支的口径递交这里红`,
+    );
+  }
+
+  // ---- K) Z7 全链路：d/m 页字段快照走 attachCreatedPivots，location 必须覆盖静态区 ----
+  // 静态区按应用内真实形状（读源显示文本网格 + dm 口径）＝ 表头 + 东区 100 + 总计 100，A3:B5；
+  // 快照源列是 serial + d/m/yyyy 样式（typedSnapshotGrid 换 ISO 并回报 dm）。保存时重算不带口径
+  // （Z7/M-补修⑤前）选中项按 md 读 → 一行都对不上 → location 退成 A3:B4，这里红。
+  {
+    const specZ7 = baseSpec({
+      source: { sheet: "明细", ref: "A1:C4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "5/1/2026" },
+    });
+    const staticRender = renderPivotFromGrid(specZ7, dmLabelGrid, { lang: "zh-CN", dateOrders: { 0: "dm" } }).render;
+    assert(
+      staticRender.rows === 3,
+      `Z7 前置：应用内静态区（dm 口径）＝ 表头 + 东区 100 + 总计 100 共 3 行（实际 ${staticRender.rows} 行）`,
+    );
+    const mkZ7Snapshot = (render: ReturnType<typeof renderPivotFromGrid>["render"]) => ({
+      sheets: [
+        {
+          id: "s1",
+          name: "明细",
+          cellData: Object.fromEntries(
+            mkDmSerialRows().map((row, r) => [
+              String(r),
+              Object.fromEntries((row as unknown[]).map((v, c) => [String(c), c === 0 && r > 0 ? { v, s: "stDM" } : { v }])),
+            ]),
+          ),
+        },
+        {
+          id: "s2",
+          name: "透视",
+          cellData: (() => {
+            const host: Record<string, Record<string, { v: unknown }>> = {};
+            const anchor = { row: 2, col: 0 };
+            for (const cell of render.cells) {
+              const rowKey = String(anchor.row + cell.r);
+              (host[rowKey] ??= {})[String(anchor.col + cell.c)] = { v: cell.v };
+            }
+            return host;
+          })(),
+        },
+      ],
+      styles: { stDM: { n: { pattern: "d/m/yyyy" } } },
+    });
+    const mkZ7Def = (render: ReturnType<typeof renderPivotFromGrid>["render"]): PivotSessionDef => ({
+      spec: specZ7,
+      header: pivotHeaderSignature(render),
+      headerRows: render.headerRows,
+      rows: render.rows,
+      cols: render.cols,
+    });
+    const zipZ7 = makeMinimalXlsx(["明细", "透视"]);
+    const bufZ7 = (await zipZ7.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const outZ7 = await attachCreatedPivots(
+      { ...mkZ7Snapshot(staticRender), __pivotDefs: [mkZ7Def(staticRender)] } as never,
+      bufZ7,
+      {},
+    );
+    const z7Zip = await JSZip.loadAsync(outZ7);
+    const z7Errors = await checkPivotPackage(z7Zip);
+    assert(z7Errors.length === 0, `Z7：d/m 页字段表写出整包校验零错误${z7Errors.length ? `（${z7Errors.join("；")}）` : ""}`);
+    const z7Pt = (await z7Zip.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+    const z7Loc = (z7Pt.match(/<location ref="([^"]*)"/) ?? ["", ""])[1];
+    assert(
+      z7Loc === "A3:B5",
+      `Z7（s15 E1b 产品化）：保存链路重算 location 带列口径 → 覆盖静态区 A3:B5（实际 ${z7Loc || "缺 location"}）——不带口径时选中项按 md 读一行都对不上，location 退成 A3:B4，WPS 打开弹替换确认框`,
+    );
+    assert(
+      z7Pt.includes('<pageField fld="0" item="0"/>'),
+      `Z7 同件：页字段选中 5/1/2026（dm = 1 月 5 日）→ @item=0 指到它的共享项（${(z7Pt.match(/<pageField[^>]*\/>/) ?? ["无 pageField"])[0]}）`,
+    );
+    resetPivotDefsForTests();
+  }
+}
+
+
+// ---------- Y8（验收 2026-12-17 补修）：XML 字段空间三段式的回归用例 ----------
+// 验收变异 M2（cacheDefinition 的 appendedIdx 去掉 + calcFields.length）与 M3（pivotTable 的
+// axisIdx 改回 sharedItems.length + ord）在产品四套与自检器下全绿——此处按验收探针 B 的
+// 12 格矩阵（计算字段 0/1/2 × 分组 无/行数值/列日期/行+列）+ 全叠加变体钉住：
+// fieldGroup@par/@base、rowFields/colFields 的 x、dataField@fld、cacheFields/pivotFields count、
+// pageField@fld/@item、整包校验。
+
+async function testPv27Pv28FieldSpace(): Promise<void> {
+  console.log("== Y8: 字段空间三段式（计算字段 × 分组的 12 格矩阵 + 全叠加） ==");
+  const fsGrid: PivotGrid = [
+    ["季度", "区域", "销售额", "数量", "日期"],
+    ["Q1", "东区", 30, 1, "2026-01-05"],
+    ["Q1", "东区", 79, 2, "2026-01-20"],
+    ["Q2", "东区", 120, 3, "2026-02-11"],
+    ["Q2", "西区", 45, 1, "2026-02-25"],
+    ["Q3", "西区", 200, 4, "2026-03-02"],
+    ["Q3", "南区", 15, 5, "2026-03-18"],
+    ["Q4", "南区", 160, 2, "2026-04-07"],
+    ["Q4", "北区", 98, 3, "2026-04-22"],
+    ["Q1", "北区", 260, 6, "2026-05-09"],
+  ];
+  const SRC = 5; // 源字段数；计算字段追加在 5+序，分组追加字段在 5+计算字段数+序
+  const srcIdxOf = (name: string): number => ["季度", "区域", "销售额", "数量", "日期"].indexOf(name);
+  const fsBase = (over: Partial<PivotSpec>): PivotSpec => ({
+    name: "P",
+    source: { sheet: "明细", ref: "A1:E10" },
+    host: { sheet: "透视", cell: "A1" },
+    filters: [],
+    rows: ["区域"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    layout: "compact",
+    rowSubtotals: true,
+    rowGrandTotals: true,
+    colGrandTotals: true,
+    ...over,
+  });
+  const CALC_ALL = [
+    { name: "提成", formula: "销售额*0.1" },
+    { name: "提成2", formula: "提成+数量" },
+  ];
+
+  let cells = 0;
+  for (let c = 0; c <= 2; c++) {
+    for (const g of ["none", "rowNum", "colDate", "both"] as const) {
+      const calc = CALC_ALL.slice(0, c);
+      const grouping: NonNullable<PivotSpec["grouping"]> = [
+        ...(g === "rowNum" || g === "both" ? [{ field: "销售额", kind: "numeric" as const, start: 0, end: 200, interval: 100 }] : []),
+        ...(g === "colDate" || g === "both" ? [{ field: "日期", kind: "date" as const, by: "months" as const }] : []),
+      ];
+      const spec = fsBase({
+        filters: ["季度"],
+        filterSelections: { 季度: "Q1" },
+        rows: g === "rowNum" || g === "both" ? ["区域", "销售额"] : ["区域"],
+        cols: g === "colDate" || g === "both" ? ["日期"] : [],
+        values: [
+          ...(c > 0 ? [{ field: "提成", agg: "sum" as const, caption: "求和项:提成" }] : []),
+          { field: "销售额", agg: "sum" as const, caption: "求和项:销售额" },
+          ...(c > 1 ? [{ field: "提成2", agg: "avg" as const, caption: "平均值项:提成2" }] : []),
+        ],
+        ...(c ? { calcFields: calc } : {}),
+        ...(grouping.length ? { grouping } : {}),
+      });
+      const label = `Y8 c${c}-${g}`;
+      const zip = makeMinimalXlsx(["明细", "透视"]);
+      const res = await attachPivotPackage(zip, spec, fsGrid);
+      const cd = res.parts.cacheDefinitionXml;
+      const pt = res.parts.pivotTableXml;
+      const total = SRC + c + grouping.length;
+      assert(cd.includes(`<cacheFields count="${total}">`), `${label}：cacheFields count=${total}（源+计算+分组追加）`);
+      assert(pt.includes(`<pivotFields count="${total}">`), `${label}：pivotFields count=${total}`);
+      assert(pt.includes(`<pageField fld="0" item="0"/>`), `${label}：pageField fld=0 item=0（Q1）`);
+      grouping.forEach((gf, ord) => {
+        const appended = SRC + c + ord;
+        const fieldIdx = srcIdxOf(gf.field);
+        assert(cd.includes(`<fieldGroup par="${appended}" base="${fieldIdx}">`), `${label}：fieldGroup par=${appended}（源${SRC}+计算${c}+序${ord}）base=${fieldIdx}`);
+        assert(cd.includes(`<cacheField name="${gf.field}2" `), `${label}：追加字段 ${gf.field}2 在位（下标 ${appended}）`);
+        const isRow = spec.rows.includes(gf.field);
+        const axisXml = (pt.match(isRow ? /<rowFields[^>]*>[\s\S]*?<\/rowFields>/ : /<colFields[^>]*>[\s\S]*?<\/colFields>/) ?? [""])[0];
+        assert(axisXml.includes(`<field x="${appended}"/>`), `${label}：${isRow ? "rowFields" : "colFields"} x 指追加轴字段 ${appended}（${axisXml.slice(0, 60)}…）`);
+        const axisFieldXml = pt.includes(`<pivotField axis="${isRow ? "axisRow" : "axisCol"}" showAll="0"><items count=`);
+        assert(axisFieldXml, `${label}：追加 pivotField 在 ${isRow ? "axisRow" : "axisCol"} 上带 items`);
+      });
+      for (const v of spec.values) {
+        const fld = v.field === "提成" ? SRC : v.field === "提成2" ? SRC + 1 : srcIdxOf(v.field);
+        assert(pt.includes(`<dataField name="${v.caption}" fld="${fld}"`), `${label}：${v.caption} fld=${fld}`);
+      }
+      const errors = await checkPivotPackage(zip);
+      assert(errors.length === 0, `${label}：整包校验零错误${errors.length ? `（${errors.join("；")}）` : ""}`);
+      cells++;
+    }
+  }
+  assert(cells === 12, `Y8：12 格矩阵全跑（实际 ${cells}）`);
+
+  // 全叠加：筛选 + 计算字段 + 日期分组（列轴）+ 多值字段（colFields 的 -2 占位）
+  const allIn = fsBase({
+    filters: ["季度"],
+    filterSelections: { 季度: "Q1" },
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+    grouping: [{ field: "日期", kind: "date", by: "months" }],
+    rows: ["区域"],
+    cols: ["日期"],
+    values: [
+      { field: "提成", agg: "sum", caption: "求和项:提成" },
+      { field: "销售额", agg: "count", caption: "计数项:销售额" },
+    ],
+  });
+  const allZip = makeMinimalXlsx(["明细", "透视"]);
+  const allRes = await attachPivotPackage(allZip, allIn, fsGrid);
+  const allCd = allRes.parts.cacheDefinitionXml;
+  const allPt = allRes.parts.pivotTableXml;
+  assert(allCd.includes(`<cacheFields count="7">`) && allPt.includes(`<pivotFields count="7">`), "Y8 all-in：源5+计算1+分组1 ⇒ count=7");
+  assert(allCd.includes(`<fieldGroup par="6" base="4">`), "Y8 all-in：fieldGroup par=6（5+1+0）base=4（日期）");
+  const allCol = (allPt.match(/<colFields[^>]*>[\s\S]*?<\/colFields>/) ?? [""])[0];
+  assert(allCol.includes(`<field x="6"/>`) && allCol.includes(`<field x="-2"/>`), `Y8 all-in：colFields 指追加字段 6 + 值占位 -2（${allCol}）`);
+  assert(allPt.includes(`<dataField name="求和项:提成" fld="5"`) && allPt.includes(`<dataField name="计数项:销售额" fld="2"`), "Y8 all-in：dataField fld=5（计算）/2（源）");
+  assert((await checkPivotPackage(allZip)).length === 0, "Y8 all-in：整包校验零错误");
+}
+
+
 async function main(): Promise<void> {
   console.log("== PB-0: 模型与辅助函数 ==");
   testModel();
@@ -2313,6 +5624,37 @@ async function main(): Promise<void> {
   await testIndentRoundTrip();
   await testCreatedPivotSaveAndUndo();
   testPivotStoreAndRefreshCore();
+  testNoticeRefreshAll();
+
+  console.log("== PV2-2: 导入表转换判定与夹具实测 ==");
+  testImportedSpecConverter();
+  await testImportedSpecFixtures();
+
+  console.log("== PV2-4: 导入表改档摘旧接新 ==");
+  await testImportedRespecStripAttach();
+  await testPivotGrouping();
+  await testPv2Y2DateLabelBridge();
+  await testPv2Y3RespecAreaFingerprint();
+  await testPv2DateNormalize();
+  await testPv2Fix4ColumnOrder();
+  await testPv2Fix5WiringPins();
+  await testPv27Pv28FieldSpace();
+
+  console.log("== PV2-5: 页字段筛选生效 ==");
+  testPv25ComputeFilter();
+  testPv25Pv27FilterPlusCalc();
+  testPv25AxisLabels();
+  testPv25RenderPageCells();
+  testPv25XmlWriteBack();
+  testPv25ImportedSpecSynthetic();
+  await testPv25StoreAnchorsAndArea();
+  console.log("== PV2-7: 计算字段受限求值器 ==");
+  testCalcFieldEvaluator();
+  testCalcFieldValidateAndCompute();
+  await testCalcFieldXmlWriteBack();
+  testCalcFieldImportedSpec();
+  console.log("== PV2-6: 值显示方式常用档 ==");
+  await testShowDataAsModes();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

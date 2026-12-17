@@ -4,7 +4,8 @@
 // PB-2：在 A 的轻量解析之上补全行/列/页/值字段与顺序、聚合、值字段标题、布局标志、总计/小计开关，
 // 并给出「是否支持应用内重算」的判定；数据来源是 snapshot.__pivotRaw 里的部件（不改保存主链路）。
 
-import type { PivotAgg, PivotHostRef, PivotSourceRef } from "./model";
+import { excelSerialToIsoStamp, normalizeShowDataAs, type PivotAgg, type PivotHostRef, type PivotSourceRef } from "./model";
+import { isCalcFormulaSupported } from "./calcField";
 
 /** 提取起始标签上的全部属性（含命名空间属性 r:id）。 */
 export function attrs(tag: string): Record<string, string> {
@@ -56,7 +57,9 @@ export interface CacheDefMeta {
   hasWorksheetSource: boolean; // false = 外部数据源 / 数据模型，不打 refreshOnLoad 补丁（§4.2.2）
   sourceSheet?: string;        // worksheetSource sheet（表名）
   sourceRef?: string;          // worksheetSource ref（A1 区域）
-  fieldNames: string[];        // cacheField name 序列（字段名指纹）
+  /** cacheField name 序列（字段名指纹）；PV2-7 起不含计算字段（cacheField@formula）——
+   *  指纹要对齐源表头，计算字段不是源列 */
+  fieldNames: string[];
 }
 
 /** 解析 pivotCacheDefinition：根属性 + worksheetSource + 字段名序列。 */
@@ -65,7 +68,11 @@ export function parseCacheDefinition(xml: string): CacheDefMeta {
   const wsTag = xml.match(/<worksheetSource\b[^>]*\/?>/)?.[0] ?? "";
   const wsAttrs = wsTag ? attrs(wsTag) : {};
   const fieldNames: string[] = [];
-  for (const m of xml.matchAll(/<cacheField\b[^>]*\bname="([^"]*)"[^>]*\/?>/g)) fieldNames.push(xmlUnescape(m[1]));
+  for (const m of xml.matchAll(/<cacheField\b[^>]*\bname="([^"]*)"[^>]*\/?>/g)) {
+    // PV2-7：带 formula 的 cacheField 是计算字段（databaseField="0"），不属于源列指纹
+    if (/\bformula="/.test(m[0])) continue;
+    fieldNames.push(xmlUnescape(m[1]));
+  }
   return {
     saveData: root.saveData ?? "1",
     refreshOnLoad: root.refreshOnLoad,
@@ -185,11 +192,19 @@ function tagBlock(xml: string, tag: string): string | null {
 
 export type PivotFieldGroupKind = "date" | "numeric" | "other";
 
+/** sharedItems 里的单项（PV2-5 页字段选中项解析用；m 无 value） */
+export interface PivotSharedItemLite {
+  kind: "s" | "n" | "b" | "e" | "m" | "d";
+  value?: string;
+}
+
 export interface PivotCacheFieldDetail {
   /** 源字段名（cacheField name） */
   name: string;
   /** cacheField@formula；非空表示计算字段 */
   formula?: string;
+  /** cacheField@numFmtId 原文（补修②：日期列识别用——内置 14..22 是日期/时间格式） */
+  numFmtId?: string;
   /** 是否带分组（fieldGroup / rangePr / groupItems） */
   grouped: boolean;
   /** 分组类型：日期分组 / 数值分组 / 其他 */
@@ -198,6 +213,12 @@ export interface PivotCacheFieldDetail {
   groupBy?: string;
   /** rangePr@groupInterval 原值 */
   groupInterval?: string;
+  /** sharedItems 的值清单（PV2-5；count=0 占位 / 数值字段无清单时省略。
+   *  补修②起日期列的项已归一：kind "d" + 规范 ISO 日期（YYYY-MM-DD）——
+   *  ①文件里的 <d v> 剥掉 T00:00:00；②数值共享项 + 日期 numFmtId（14..22）的按序列数换算） */
+  sharedItems?: PivotSharedItemLite[];
+  /** sharedItems 里的项值（首现序；与 sharedItems 同一套日期归一，m/e 无值不进。PV2-6 差异档基准项下标→标签用） */
+  sharedItemValues?: string[];
 }
 
 export interface CacheDefDetail extends CacheDefMeta {
@@ -249,13 +270,54 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
       }
     }
 
+    // sharedItems 的值清单（PV2-5 页字段选中项解析用；s/n/b/e/d 取 v，m 无值；count=0 占位时为空清单）
+    const siBlock = tagBlock(block, "sharedItems");
+    const sharedItems: PivotSharedItemLite[] = [];
+    if (siBlock) {
+      for (const im of siBlock.matchAll(/<(s|n|b|e|m|d)\b([^>]*?)\/>/g)) {
+        const ia = attrs(`<x ${im[2]}>`);
+        sharedItems.push(ia.v !== undefined ? { kind: im[1] as PivotSharedItemLite["kind"], value: xmlUnescape(ia.v) } : { kind: im[1] as PivotSharedItemLite["kind"] });
+      }
+    }
+    // 补修②（方案乙）：日期共享项归一成「kind d + 规范 ISO 日期」——
+    // ①文件里的 <d v="…T00:00:00"/> 剥掉零点尾巴；②日期 numFmtId（内置 14..22）下的纯数值
+    // 共享项（旧版 SheetPi / WPS 另存形状）按序列数换算。页字段选中项、下拉标签、差异档基准项
+    // 三条读回链路因此拿到同一套 ISO 标签（R1a/R1b/R1d），显示格式变体不再各认各的（R2）。
+    const nfNum = a.numFmtId !== undefined ? Number(a.numFmtId) : NaN;
+    const dateFmt = Number.isInteger(nfNum) && nfNum >= 14 && nfNum <= 22;
+    if (sharedItems.length) {
+      const valueItems = sharedItems.filter((it) => it.kind !== "m");
+      const numericOnly = valueItems.length > 0 && valueItems.every((it) => it.kind === "n");
+      for (const it of sharedItems) {
+        if (it.kind === "d" && it.value !== undefined) {
+          it.value = it.value.replace(/T00:00:00$/, "");
+        } else if (dateFmt && numericOnly && it.kind === "n" && it.value !== undefined) {
+          // 补修③：带小数的序列数换算成带时刻的 ISO（9-fix 保真口径；整数序列数仍是纯日期）
+          const iso = excelSerialToIsoStamp(Number(it.value));
+          if (iso) {
+            it.kind = "d";
+            it.value = iso;
+          }
+        }
+      }
+    }
+    // sharedItems 里的项值（首现序；PV2-6 差异档基准项下标 → 标签的解析依据）：与 sharedItems 同一套日期归一，m/e 无值不进
+    let sharedItemValues: string[] | undefined;
+    {
+      const vals = sharedItems.filter((it) => (it.kind === "s" || it.kind === "n" || it.kind === "d" || it.kind === "b") && it.value !== undefined).map((it) => it.value as string);
+      if (vals.length) sharedItemValues = vals;
+    }
+
     fields.push({
       name,
       ...(formula !== undefined ? { formula } : {}),
+      ...(a.numFmtId !== undefined ? { numFmtId: a.numFmtId } : {}),
       grouped: hasGrouping,
       ...(groupKind !== undefined ? { groupKind } : {}),
       ...(groupBy !== undefined ? { groupBy } : {}),
       ...(groupInterval !== undefined ? { groupInterval } : {}),
+      ...(sharedItems.length ? { sharedItems } : {}),
+      ...(sharedItemValues !== undefined ? { sharedItemValues } : {}),
     });
     ordinal++;
   }
@@ -299,11 +361,33 @@ export interface PivotFieldDetail {
   outline: boolean;
   /** 该字段是否显示分类汇总（defaultSubtotal 或具体 *Subtotal 任一为真） */
   subtotals: boolean;
+  /** 具体小计勾选（*Subtotal="1" 的属性名；v2 判定表第 7 条用，缺省空） */
+  specificSubtotals?: string[];
   /** pivotField@subtotalTop，缺省 true（小计在上方） */
   subtotalTop: boolean;
   showAll?: boolean;
+  /** pivotField@multipleItemSelectionAllowed（页字段多选；v2 判定表第 11 条用） */
+  multipleItemSelection?: boolean;
+  /** <items> 里 h="1" 的条目数（用户筛掉的项；v2 判定表第 6 条用，缺省 0） */
+  hiddenItemCount?: number;
+  /** <item x> 序列非恒等序（手工排序 / 按值排序；v2 判定表第 6 条用，恒等序或缺 items 时省略） */
+  itemsReordered?: boolean;
+  /** <items> 的 x 序列（PV2-5 页字段选中项两层间接用；缺 items 时省略） */
+  itemsX?: number[];
+  /** 与 itemsX 对齐的 h="1" 隐藏标志（PV2-5；全 false 时省略） */
+  itemsHidden?: boolean[];
   /** pivotField@formula，非空表示计算字段（少见；通常计算字段在 cacheField 上） */
   formula?: string;
+}
+
+/** <pivotTableStyleInfo> 属性（v2 PV2-2 顺手解析，PV2-4 带回写用） */
+export interface PivotTableStyleInfo {
+  name?: string;
+  showRowHeaders: boolean;
+  showColHeaders: boolean;
+  showRowStripes: boolean;
+  showColStripes: boolean;
+  showLastColumn: boolean;
 }
 
 export interface PivotTableDetail {
@@ -319,7 +403,11 @@ export interface PivotTableDetail {
   rowFieldIndexes: number[];
   colFieldIndexes: number[];
   pageFieldIndexes: number[];
+  /** 页字段选中项（<pageField item="n">；无选中 / 无 item 属性为 null；与 pageFieldIndexes 同序） */
+  pageFieldItems: (number | null)[];
   dataFields: PivotDataFieldDetail[];
+  /** <pivotTableStyleInfo>（缺失为 undefined） */
+  styleInfo?: PivotTableStyleInfo;
 }
 
 const SUBTOTAL_ATTRS = [
@@ -342,6 +430,35 @@ function parseFieldSubtotals(a: Record<string, string>): boolean {
   return SUBTOTAL_ATTRS.some((k) => xmlBool(a[k], false));
 }
 
+/** 具体小计勾选：*Subtotal="1" 的属性名清单（v2 判定表第 7 条：小计方式不是默认档） */
+function parseFieldSpecificSubtotals(a: Record<string, string>): string[] {
+  return SUBTOTAL_ATTRS.filter((k) => xmlBool(a[k], false));
+}
+
+/** 解析 pivotField 块里的 <items>：h="1" 隐藏项个数 + <item x> 是否恒等序 + x/h 序列（PV2-5 页字段选中项解析用） */
+function parsePivotFieldItems(block: string): { hiddenCount: number; identityOrder: boolean; itemsX: number[]; itemsHidden: boolean[] } {
+  const itemsBlock = block.match(/<items\b[^>]*>[\s\S]*?<\/items>/)?.[0] ?? null;
+  if (!itemsBlock) return { hiddenCount: 0, identityOrder: true, itemsX: [], itemsHidden: [] };
+  let hiddenCount = 0;
+  let expect = 0;
+  let identity = true;
+  const itemsX: number[] = [];
+  const itemsHidden: boolean[] = [];
+  for (const m of itemsBlock.matchAll(/<item\b[^>]*?\/?>/g)) {
+    const a = attrs(m[0]);
+    const hidden = xmlBool(a.h, false);
+    if (hidden) hiddenCount++;
+    if (a.x !== undefined) {
+      const x = parseInt(a.x, 10);
+      itemsX.push(x);
+      itemsHidden.push(hidden);
+      if (!Number.isInteger(x) || x !== expect) identity = false;
+      else expect++;
+    }
+  }
+  return { hiddenCount, identityOrder: identity, itemsX, itemsHidden };
+}
+
 function parseFieldIndexes(xml: string, tag: string): { present: boolean; indexes: number[] } {
   const block = tagBlock(xml, tag);
   if (block === null) return { present: false, indexes: [] };
@@ -355,17 +472,21 @@ function parseFieldIndexes(xml: string, tag: string): { present: boolean; indexe
   return { present: true, indexes };
 }
 
-function parsePageFieldIndexes(xml: string): { present: boolean; indexes: number[] } {
+function parsePageFieldIndexes(xml: string): { present: boolean; indexes: number[]; items: (number | null)[] } {
   const block = tagBlock(xml, "pageFields");
-  if (block === null) return { present: false, indexes: [] };
+  if (block === null) return { present: false, indexes: [], items: [] };
   const indexes: number[] = [];
+  const items: (number | null)[] = [];
   for (const m of block.matchAll(/<pageField\b[^>]*?\/?>/g)) {
     const a = attrs(m[0]);
     if (a.fld === undefined) continue;
     const fld = parseInt(a.fld, 10);
-    if (Number.isInteger(fld)) indexes.push(fld);
+    if (!Number.isInteger(fld)) continue;
+    indexes.push(fld);
+    const item = a.item !== undefined ? parseInt(a.item, 10) : NaN;
+    items.push(Number.isInteger(item) ? item : null);
   }
-  return { present: true, indexes };
+  return { present: true, indexes, items };
 }
 
 function parseDataFields(xml: string): PivotDataFieldDetail[] {
@@ -411,9 +532,14 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
 
   const pivotFields: PivotFieldDetail[] = [];
   let pfIndex = 0;
-  for (const m of xml.matchAll(/<pivotField\b[^>]*>/g)) {
-    const a = attrs(m[0]);
+  // 整段匹配 pivotField（自闭合或成对标签）：items 隐藏项 / 项序要从块内读（v2 PV2-2）
+  for (const m of xml.matchAll(/<pivotField\b[^>]*\/>|<pivotField\b[^>]*>[\s\S]*?<\/pivotField>/g)) {
+    const block = m[0];
+    const a = attrs(block.match(/^<pivotField\b[^>]*>/)?.[0] ?? "");
     const formula = a.formula !== undefined && a.formula.trim() !== "" ? xmlUnescape(a.formula) : undefined;
+    const specificSubtotals = parseFieldSpecificSubtotals(a);
+    const items = parsePivotFieldItems(block);
+    const multipleItemSelection = xmlBool(a.multipleItemSelectionAllowed, false);
     pivotFields.push({
       index: pfIndex++,
       ...(a.name !== undefined ? { name: xmlUnescape(a.name) } : {}),
@@ -422,8 +548,14 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
       compact: xmlBool(a.compact, true),
       outline: xmlBool(a.outline, true),
       subtotals: parseFieldSubtotals(a),
+      ...(specificSubtotals.length ? { specificSubtotals } : {}),
       subtotalTop: xmlBool(a.subtotalTop, true),
       ...(a.showAll !== undefined ? { showAll: xmlBool(a.showAll, true) } : {}),
+      ...(multipleItemSelection ? { multipleItemSelection } : {}),
+      ...(items.hiddenCount > 0 ? { hiddenItemCount: items.hiddenCount } : {}),
+      ...(items.identityOrder ? {} : { itemsReordered: true }),
+      ...(items.itemsX.length ? { itemsX: [...items.itemsX] } : {}),
+      ...(items.itemsHidden.some(Boolean) ? { itemsHidden: [...items.itemsHidden] } : {}),
       ...(formula !== undefined ? { formula } : {}),
     });
   }
@@ -436,6 +568,23 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
   const rowFieldIndexes = rowBlock.present ? rowBlock.indexes : byAxis("row");
   const colFieldIndexes = colBlock.present ? colBlock.indexes : byAxis("col");
   const pageFieldIndexes = pageBlock.present ? pageBlock.indexes : byAxis("page");
+  const pageFieldItems = pageBlock.present
+    ? pageBlock.items
+    : pageFieldIndexes.map(() => null);
+  const styleMatch = xml.match(/<pivotTableStyleInfo\b[^>]*\/?>/)?.[0];
+  const styleInfo = styleMatch
+    ? (() => {
+        const a = attrs(styleMatch);
+        return {
+          ...(a.name !== undefined ? { name: xmlUnescape(a.name) } : {}),
+          showRowHeaders: xmlBool(a.showRowHeaders, true),
+          showColHeaders: xmlBool(a.showColHeaders, true),
+          showRowStripes: xmlBool(a.showRowStripes, false),
+          showColStripes: xmlBool(a.showColStripes, false),
+          showLastColumn: xmlBool(a.showLastColumn, true),
+        };
+      })()
+    : undefined;
 
   return {
     ...(root.name !== undefined ? { name: xmlUnescape(root.name) } : {}),
@@ -450,7 +599,9 @@ export function parsePivotTableDetail(xml: string): PivotTableDetail {
     rowFieldIndexes,
     colFieldIndexes,
     pageFieldIndexes,
+    pageFieldItems,
     dataFields: parseDataFields(xml),
+    ...(styleInfo !== undefined ? { styleInfo } : {}),
   };
 }
 
@@ -490,8 +641,20 @@ export interface ParsedPivotField {
   outline: boolean;
   /** 分类汇总开关（defaultSubtotal 或具体 *Subtotal） */
   subtotals: boolean;
+  /** 具体小计勾选（*Subtotal="1" 属性名；缺省空数组） */
+  specificSubtotals?: string[];
   /** 小计在顶部（subtotalTop，缺省 true） */
   subtotalTop: boolean;
+  /** pivotField@multipleItemSelectionAllowed（页字段多选） */
+  multipleItemSelection?: boolean;
+  /** <items> 里 h="1" 的条目数（缺省 0） */
+  hiddenItemCount?: number;
+  /** <item x> 序列非恒等序（手工排序 / 按值排序）时为 true；恒等序或缺 items 时省略 */
+  itemsReordered?: boolean;
+  /** <items> 的 x 序列（PV2-5 页字段选中项两层间接用；缺 items 时省略） */
+  itemsX?: number[];
+  /** 与 itemsX 对齐的 h="1" 隐藏标志（PV2-5；全 false 时省略） */
+  itemsHidden?: boolean[];
   /** 字段带分组（日期 / 数值等） */
   grouped: boolean;
   groupKind?: PivotFieldGroupKind;
@@ -541,6 +704,22 @@ export interface ParsedPivot {
   filterFields: ParsedPivotField[];
   colFields: ParsedPivotField[];
   rowFields: ParsedPivotField[];
+  /** 轴上的原始字段下标（保留值字段占位 -2；rows/cols 是去掉占位后的字段名。v2 判定表第 5 条用） */
+  rowAxisIndexes: number[];
+  colAxisIndexes: number[];
+  /** 页字段选中项（<pageField item>；无选中为 null；与 filters 同序。v2 判定表第 11 条用） */
+  pageFieldItems: (number | null)[];
+  /** 各缓存字段的 sharedItems 值清单（与 sourceFields 同序；无清单为 undefined。PV2-5 页字段选中项解析用） */
+  cacheSharedItems: (PivotSharedItemLite[] | undefined)[];
+  /**
+   * 计算字段（PV2-7，蓝本 §7.7）：带 cacheField@formula 的字段（下标在 cacheFields 空间里）。
+   * 公式在受限求值器白名单内的不再进 recalc 原因，转换器（importedSpec）按它带进 spec.calcFields。
+   */
+  calcFields?: { index: number; name: string; formula: string }[];
+  /** 每个 cacheField 的 sharedItems 项值（首现序，与 sourceFields 同序；PV2-6 差异档基准项解析用） */
+  cacheFieldItems?: string[][];
+  /** <pivotTableStyleInfo>（PV2-4 带回写用；缺失为 undefined） */
+  styleInfo?: PivotTableStyleInfo;
   /** 布局标志（根 compact/compactData/outline/outlineData/indent） */
   layoutFlags: PivotLayoutFlags;
   /** 总计 / 分类汇总开关 */
@@ -596,7 +775,13 @@ function buildParsedPivot(
       compact: pf ? pf.compact : true,
       outline: pf ? pf.outline : true,
       subtotals: pf ? pf.subtotals : true,
+      ...(pf?.specificSubtotals?.length ? { specificSubtotals: [...pf.specificSubtotals] } : {}),
       subtotalTop: pf ? pf.subtotalTop : true,
+      ...(pf?.multipleItemSelection ? { multipleItemSelection: true } : {}),
+      ...(pf?.hiddenItemCount ? { hiddenItemCount: pf.hiddenItemCount } : {}),
+      ...(pf?.itemsReordered ? { itemsReordered: true } : {}),
+      ...(pf?.itemsX?.length ? { itemsX: [...pf.itemsX] } : {}),
+      ...(pf?.itemsHidden?.some(Boolean) ? { itemsHidden: [...pf.itemsHidden] } : {}),
       grouped: !!cf?.grouped,
       ...(cf?.groupKind !== undefined ? { groupKind: cf.groupKind } : {}),
       calculated: !!formula,
@@ -616,6 +801,16 @@ function buildParsedPivot(
   const rowFields = resolveZone(table.rowFieldIndexes);
   const colFields = resolveZone(table.colFieldIndexes);
   const filterFields = resolveZone(table.pageFieldIndexes);
+
+  // PV2-7：带公式（cacheField@formula）的字段清单（计算字段；下标在 cacheFields 空间）
+  const calcFields = cacheFields
+    .map((cf, idx) => ({ cf, idx }))
+    .filter((x) => !!x.cf.formula)
+    .map((x) => ({
+      index: x.idx,
+      name: x.cf.name || fieldNameAt(x.idx),
+      formula: String(x.cf.formula),
+    }));
 
   const values: ParsedPivotValue[] = table.dataFields.map((df) => {
     const idx = df.fld !== undefined ? parseInt(df.fld, 10) : NaN;
@@ -644,7 +839,12 @@ function buildParsedPivot(
   if (cache) {
     cacheFields.forEach((cf, idx) => {
       const name = cf.name || fieldNameAt(idx);
-      if (cf.formula) pushIssue({ kind: "calculatedField", field: name, detail: cf.formula });
+      // PV2-7 判定第 1 条放宽（蓝本 §7.7「importedSpec 放宽 calculatedField」）：
+      // 公式在受限求值器白名单内的计算字段不再判只读（转换器带进 spec 逐行求值）；
+      // 白名单外（聚合 / 文本函数等）维持既有口径并给原因。
+      if (cf.formula && !isCalcFormulaSupported(cf.formula)) {
+        pushIssue({ kind: "calculatedField", field: name, detail: cf.formula });
+      }
       if (cf.grouped) {
         const detail = cf.groupBy ?? cf.groupKind ?? "grouped";
         pushIssue({
@@ -664,7 +864,10 @@ function buildParsedPivot(
   }
   for (const v of values) {
     const label = v.caption || v.field || "—";
-    if (v.showDataAs.toLowerCase() !== "normal") {
+    // PV2-6 放宽（蓝本 §4 联动效应）：常用五档（normal / percentOfTotal / percentOfRow /
+    // percentOfCol / difference）应用内可算，不再报 issue；只有不支持档（percentDiff /
+    // runTotal / index / parent 系等）仍报。difference 的基准可解性由 importedSpec 的转换判定补查。
+    if (normalizeShowDataAs(v.showDataAs) === null) {
       pushIssue({ kind: "showDataAs", field: label, detail: v.showDataAs });
     }
     if (v.agg === null) {
@@ -708,6 +911,16 @@ function buildParsedPivot(
     filterFields,
     colFields,
     rowFields,
+    rowAxisIndexes: [...table.rowFieldIndexes],
+    colAxisIndexes: [...table.colFieldIndexes],
+    pageFieldItems: [...(table.pageFieldItems ?? [])],
+    cacheSharedItems: sourceFields.map((_n, idx2) => {
+      const cf = idx2 >= 0 && idx2 < cacheFields.length ? cacheFields[idx2] : undefined;
+      return cf?.sharedItems ? [...cf.sharedItems] : undefined;
+    }),
+    ...(calcFields.length ? { calcFields: calcFields.map((c) => ({ ...c })) } : {}),
+    ...(cacheFields.some((cf) => cf.sharedItemValues?.length) ? { cacheFieldItems: cacheFields.map((cf) => cf.sharedItemValues ?? []) } : {}),
+    ...(table.styleInfo !== undefined ? { styleInfo: { ...table.styleInfo } } : {}),
     layoutFlags: table.layoutFlags,
     rowGrandTotals: table.rowGrandTotals,
     colGrandTotals: table.colGrandTotals,

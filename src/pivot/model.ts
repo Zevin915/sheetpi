@@ -5,6 +5,7 @@
 
 import type { Agg } from "../summary";
 import type { Lang } from "../i18n";
+import { checkCalcFields } from "./calcField";
 
 /** 聚合方式：复用 src/summary.ts 导出的 Agg（不改 summary.ts） */
 export type PivotAgg = Agg;
@@ -32,6 +33,81 @@ export interface PivotValueSpec {
   agg: PivotAgg;
   /** 值字段标题，例如「求和项:销售额」/ "Sum of 销售额" */
   caption: string;
+  /**
+   * 值显示方式（透视 v2 PV2-6，蓝本 §4/§7.6 常用五档）：缺省 / "normal" = 无计算。
+   * compute 在聚合结果矩阵上二次计算显示值（聚合值保留、displayValues 另出）；
+   * XML 侧写 dataField@showDataAs + 百分比档的 numFmtId（终审 R11）。
+   */
+  showDataAs?: PivotShowDataAs;
+  /** difference 档的基准字段名（必须是行/列字段） */
+  baseField?: string;
+  /** difference 档的基准项标签（源字段值；写出时按 sharedItems 首现序解析成下标） */
+  baseItem?: string;
+}
+
+/**
+ * 页字段选中项（透视 v2 PV2-5，蓝本 §7.5）：键 = spec.filters 里的字段名。
+ *  - undefined / null = （全部），不过滤；
+ *  - string = 单选（选中项的显示标签；写回 XML 时落 pageField@item）；
+ *  - string[] = 多选（选中项标签清单；写回 multipleItemSelectionAllowed="1" + 隐藏其余项）。
+ * 旧 spec 无该字段 = 全部，向后兼容。匹配规则与 compute 的轴单元标签一致
+ * （数值 String(v)、布尔 TRUE/FALSE、空白取 pivot.blankLabel 文案）。
+ */
+export type PivotFilterSelection = string | string[] | null;
+
+/** 计算字段定义（透视 v2 PV2-7，蓝本 §7.7）：名称 + 受限公式（写进 cacheField@name / @formula） */
+export interface PivotCalcFieldSpec {
+  /** 计算字段名（不得与源字段或其他计算字段重名；公式引用字段名用它） */
+  name: string;
+  /** 公式（不含前导 =；语法与白名单见 src/pivot/calcField.ts） */
+  formula: string;
+}
+
+/**
+ * 值显示方式常用档（PV2-6 圈定，蓝本 §7.6）：token 与 OOXML ST_ShowDataAs 一致
+ * （% of 列的 XML token 是 percentOfCol）。percentDiff / runTotal / index /
+ * parent 系等冷门档不在常用档内——不支持的原因在 UI 下拉里明示（不静默错算），
+ * 导入侧也只对这五个 token 放宽判定表第 1 条。
+ */
+export type PivotShowDataAs = "normal" | "percentOfTotal" | "percentOfRow" | "percentOfCol" | "difference";
+
+export const PIVOT_SHOW_DATA_AS: readonly PivotShowDataAs[] = [
+  "normal",
+  "percentOfTotal",
+  "percentOfRow",
+  "percentOfCol",
+  "difference",
+];
+
+/** OOXML dataField@showDataAs 原值 → 支持档的规范 token；不支持 / 非法返回 null */
+export function normalizeShowDataAs(raw: string | undefined): PivotShowDataAs | null {
+  if (raw === undefined) return "normal";
+  const s = String(raw).trim();
+  if (s === "") return "normal";
+  const hit = PIVOT_SHOW_DATA_AS.find((m) => m.toLowerCase() === s.toLowerCase());
+  return hit ?? null;
+}
+
+/** 百分比档（总计/行/列）显示用的数字格式；render 与 XML numFmtId=10（内置 0.00%）共用口径 */
+export const PIVOT_PERCENT_NUMFMT = "0.00%";
+
+/**
+ * 字段分组（透视 v2 PV2-8，蓝本 §7.8；8a 探针闸门 PASS 后落地）：
+ * 会话创建的透视表可以把行/列轴上的数值字段按起点/步长/上限分桶、日期字段按年/季/月分档。
+ * spec.rows/cols 仍引用源字段名；写出时按 Excel 惯例追加 cacheField（名 = 原名+"2"），
+ * 轴下标改指追加字段（grouping.ts 是分桶的唯一口径）。
+ */
+export interface PivotGroupSpec {
+  field: string;
+  kind: "numeric" | "date";
+  /** numeric：起点下限（含） */
+  start?: number;
+  /** numeric：终点上限（含） */
+  end?: number;
+  /** numeric：步长（> 0） */
+  interval?: number;
+  /** date：分档（days/months/quarters/years；UI 提供 年/季/月） */
+  by?: "days" | "months" | "quarters" | "years";
 }
 
 export interface PivotSpec {
@@ -43,10 +119,20 @@ export interface PivotSpec {
   rows: string[];
   cols: string[];
   values: PivotValueSpec[];
+  /** 页字段选中项（PV2-5）；缺省 = 全部。只对 filters 里出现的字段生效 */
+  filterSelections?: Record<string, PivotFilterSelection>;
+  /**
+   * 计算字段（PV2-7）：只做值字段（不能进行/列/筛选区）；compute 内部逐行求值成虚拟列再走
+   * 既有聚合——虚拟列不进源网格，「网格列数 = 源区域列数」的硬不变量不受影响（终审 R12，
+   * 写出器按「源字段 + 计算字段」追加 cacheField@formula）。
+   */
+  calcFields?: PivotCalcFieldSpec[];
   layout: PivotLayout;
   rowSubtotals: boolean;
   rowGrandTotals: boolean;
   colGrandTotals: boolean;
+  /** 字段分组（PV2-8；只对行/列轴上的字段生效，写出时追加 cacheField） */
+  grouping?: PivotGroupSpec[];
 }
 
 /** 可写入 pivotCacheDefinition 的单元格值：文本 / 数值 / 布尔 / 空白 / 错误值 */
@@ -74,11 +160,11 @@ export type PivotGrid = PivotCellValue[][];
 
 // ---------- 共享项（sharedItems）模型 ----------
 
-export type PivotSharedItemKind = "s" | "n" | "b" | "e" | "m";
+export type PivotSharedItemKind = "s" | "n" | "b" | "e" | "m" | "d";
 
 export interface PivotSharedItem {
   kind: PivotSharedItemKind;
-  /** m（空白）没有 value；其余为规范化后的字符串值 */
+  /** m（空白）没有 value；d 为规范 ISO 日期（YYYY-MM-DD）；其余为规范化后的字符串值 */
   value?: string;
 }
 
@@ -94,9 +180,252 @@ export interface PivotSharedItems {
   containsMixedTypes?: boolean;
   containsNumber?: boolean;
   containsInteger?: boolean;
+  /** 补修②（方案乙）：日期列——items 全为 <d> 规范 ISO，cacheField 写 numFmtId=14 */
+  isDate?: boolean;
+  containsDate?: boolean;
+  containsNonDate?: boolean;
+  /** <d> 语义的 min/max（ISO 日期；写出时补 T00:00:00） */
+  minDate?: string;
+  maxDate?: string;
   count: number;
   /** true：按源列扫描（行/列/筛选字段）；false：excelize 同款的空白占位（<m/>） */
   scanned: boolean;
+}
+
+/**
+ * 共享项的显示标签（PV2-5）：页字段下拉选项、filterSelections 匹配、pageField@item
+ * 写回/解析共用同一套归一——与 compute 的轴单元标签一致（布尔大写 TRUE/FALSE，
+ * XML 里的小写 true/false 在这里归一；空白取 pivot.blankLabel 文案）。
+ * kind "d"（补修②）= 日期共享项：规范 ISO 日期就是标签（文件里带 T00:00:00 的剥成日期）。
+ */
+export function pivotSharedItemText(item: { kind: PivotSharedItemKind | "d"; value?: string }, blankLabel: string): string {
+  switch (item.kind) {
+    case "m":
+      return blankLabel;
+    case "b":
+      return (item.value ?? "").toLowerCase() === "true" ? "TRUE" : "FALSE";
+    case "d":
+      return (item.value ?? "").replace(/T00:00:00$/, "");
+    default:
+      return item.value ?? "";
+  }
+}
+
+/** spec 是否带着生效中的页字段选中项（PV2-5：compute 过滤 / area 指纹 / @item 写回的判据） */
+export function pivotFilterSelectionActive(spec: Pick<PivotSpec, "filters" | "filterSelections">): boolean {
+  return (spec.filters ?? []).some((f) => {
+    const s = spec.filterSelections?.[f];
+    if (s === undefined || s === null) return false;
+    return !Array.isArray(s) || s.length > 0;
+  });
+}
+
+// ---------- 日期列规范化（补修②方案乙，2026-12-17）----------
+// 同一个日期格在三条链路里各说各话是 R1/R2 的根因：面板与刷新读源取显示文本（2026-01-05、
+// 2026/1/5、1/5/2026…），保存的共享项曾是序列数（46027）。方案乙定死一套规范形：
+//   写出 <d v="ISO T00:00:00"/> + cacheField numFmtId=14（Excel 日期语义，WPS 同认）；
+//   内部匹配键 = ISO 日期（YYYY-MM-DD，日粒度）；任何链路的标签先过 dateLabelCandidates
+//   归一到日期部件再比，显示格式变体不再各认各的。
+
+/**
+ * 日期部件（补修③起含时刻）：y 缺省 = 标签里没写年，按「月日相同即同日」对认（m月d日 式短标签）；
+ * hh/mm/ss 缺省 = 标签没写时刻，按 0 点参与比较（日期 ≡ 当日 00:00，12:00 ≠ 无时刻的日期）。
+ */
+export interface PivotDateParts {
+  y?: number;
+  m: number;
+  d: number;
+  hh?: number;
+  mm?: number;
+  ss?: number;
+}
+
+/** 月/日在前的列读序（补修③：按列口径解析，不再双候选任对——1/5/2026 在 md 列是 1 月 5 日、在 dm 列是 5 月 1 日） */
+export type PivotDateOrder = "md" | "dm";
+
+/** 尾部时刻（空格/T + hh:mm[:ss]，可带 AM/PM；AM/PM 信息不参与比较，与补修②一致） */
+const TIME_TAIL_RX = /[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(?:AM|PM))?$/;
+
+/** 校验月日合法（1..12 / 1..31；不做真实日历回查，2 月 30 按部件可比即可），时刻合法（0..23 / 0..59） */
+function plausibleParts(p: PivotDateParts): boolean {
+  const dateOk = p.m >= 1 && p.m <= 12 && p.d >= 1 && p.d <= 31 && (p.y === undefined || (p.y >= 1900 && p.y <= 9999));
+  const timeOk =
+    (p.hh === undefined || (p.hh >= 0 && p.hh <= 23)) &&
+    (p.mm === undefined || (p.mm >= 0 && p.mm <= 59)) &&
+    (p.ss === undefined || (p.ss >= 0 && p.ss <= 59));
+  return dateOk && timeOk;
+}
+
+/**
+ * 显示文本日期 → 日期部件候选（补修③：歧义不再给双候选）。认：YYYY-M-D、YYYY-M（日补 1，分隔符 - / . 年月日）、
+ * M/D/YYYY 与 D/M/YYYY（两位都在 1..12 时按 order 读——缺省月在前，dm 按日在先；某位 > 12 时唯一读法）、
+ * M月D日（无年）；尾部时刻（空格/T + hh:mm[:ss]）进部件参与比较。不认识返回空数组。
+ * 无年数字短标签（1/5、3-4）不再认——那是数值 / 规格列的标签形状，不是日期（Z2）。
+ */
+export function dateLabelCandidates(label: string, order: PivotDateOrder = "md"): PivotDateParts[] {
+  let t = String(label).trim();
+  if (!t) return [];
+  let hh: number | undefined;
+  let mi: number | undefined;
+  let ss: number | undefined;
+  const tm = TIME_TAIL_RX.exec(t);
+  if (tm) {
+    const candHh = Number(tm[1]);
+    const candMi = Number(tm[2]);
+    const candSs = tm[3] !== undefined ? Number(tm[3]) : 0;
+    if (candHh <= 23 && candMi <= 59 && candSs <= 59) {
+      hh = candHh;
+      mi = candMi;
+      ss = candSs;
+    }
+    // 时刻非法时不剥尾巴：整串交给日期解析（多半解析不出，候选为空）
+    t = t.slice(0, tm.index).trim();
+    if (!t) return [];
+  }
+  const time = hh === undefined ? {} : { hh, mm: mi, ss };
+  const out: PivotDateParts[] = [];
+  const push = (p: PivotDateParts): void => {
+    const full = { ...p, ...time };
+    if (plausibleParts(full) && !out.some((q) => q.y === full.y && q.m === full.m && q.d === full.d)) out.push(full);
+  };
+  // 年在前：YYYY-M-D / YYYY-M（分隔符 - / . 或 年…月…日）
+  let m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})(?:\s*[-/.月]\s*(\d{1,2}))?\s*日?$/.exec(t);
+  if (m) {
+    push({ y: Number(m[1]), m: Number(m[2]), d: m[3] ? Number(m[3]) : 1 });
+    return out;
+  }
+  // 月/日/年 与 日/月/年：两位都 ≤12 时歧义，按列口径（order）读唯一解——同列内显示口径一致，
+  // 双候选「任一对上即同日」会把镜像日期并成一天（Z1，终验 §12.4）；某位 > 12 时读法唯一不受口径影响
+  m = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})$/.exec(t);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const y = Number(m[3]);
+    if (a > 12 && b <= 12) push({ y, m: b, d: a });
+    else if (b > 12 && a <= 12) push({ y, m: a, d: b });
+    else if (order === "dm") push({ y, m: b, d: a });
+    else push({ y, m: a, d: b });
+    return out;
+  }
+  // 无年短标签：只认 M月D日（数字短标签 1/5 属于数值/规格列，不做日期化——Z2）
+  m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/.exec(t);
+  if (m) {
+    push({ m: Number(m[1]), d: Number(m[2]) });
+    return out;
+  }
+  return out;
+}
+
+/** 同一个日期：月日相等，年一侧没写或相等；时刻按「没写 = 0 点」参与相等（12:00 ≠ 无时刻的日期） */
+export function sameDateParts(a: PivotDateParts, b: PivotDateParts): boolean {
+  return (
+    a.m === b.m &&
+    a.d === b.d &&
+    (a.y === undefined || b.y === undefined || a.y === b.y) &&
+    (a.hh ?? 0) === (b.hh ?? 0) &&
+    (a.mm ?? 0) === (b.mm ?? 0) &&
+    (a.ss ?? 0) === (b.ss ?? 0)
+  );
+}
+
+/** 标签 → 日期部件候选；纯数字按 Excel 序列数（带时刻精度）再试一轮 */
+function labelToDateParts(text: string, order: PivotDateOrder): PivotDateParts[] {
+  const direct = dateLabelCandidates(text, order);
+  if (direct.length > 0) return direct;
+  const n = Number(text);
+  if (text.trim() !== "" && Number.isFinite(n)) {
+    const iso = excelSerialToIsoStamp(n);
+    if (iso) return dateLabelCandidates(iso, order);
+  }
+  return [];
+}
+
+/**
+ * 形状门（补修③，终验 §12.6-4）：一侧是规范形（纯数字序列数 / ISO 日期时间 / 年在前的不歧义格式）
+ * 才允许在「未标注为日期列」的字段上开日期桥——这是 Y2「无格式序列数保底」路径的依据；
+ * 月/日在前的歧义显示文本不是规范形，不因它把非日期列日期化（Z2）。
+ */
+export function isCanonicalDateKey(text: string): boolean {
+  const t = String(text).trim();
+  if (!t) return false;
+  const n = Number(t);
+  if (Number.isFinite(n)) return true;
+  if (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$/.test(t)) return true;
+  return dateLabelToIso(t) !== null;
+}
+
+/** 显示文本日期 → ISO（YYYY-MM-DD）；认 YYYY-M-D 与 YYYY-M（日补 1），分隔符 - / . 年月日。不认识返回 null */
+export function dateLabelToIso(label: string): string | null {
+  const m = /^\s*(\d{4})\s*[-/.年]\s*(\d{1,2})(?:\s*[-/.月]\s*(\d{1,2}))?\s*日?\s*$/.exec(label);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = m[3] ? Number(m[3]) : 1;
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const utc = Date.UTC(y, mo - 1, d);
+  if (Number.isNaN(utc)) return null;
+  const dt = new Date(utc);
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+/** Excel 1900 日期系统的序列数 → ISO（YYYY-MM-DD，截到日）；越界 / 非有限返回 null */
+export function excelSerialToIso(serial: number): string | null {
+  const stamp = excelSerialToIsoStamp(serial);
+  return stamp ? stamp.slice(0, 10) : null;
+}
+
+/**
+ * Excel 1900 日期系统的序列数 → ISO 日期时间戳（补修③）：整数序列数 = YYYY-MM-DD（日期格），
+ * 带小数 = YYYY-MM-DDThh:mm:ss（日期时间格，时刻保留——按日截断会把同一天的两个时刻并成一个值，Z3）。
+ * 秒级取整抵消小数序列数的浮点噪声（0.583333 → 14:00:00）。越界 / 非有限返回 null。
+ */
+export function excelSerialToIsoStamp(serial: number): string | null {
+  if (!Number.isFinite(serial)) return null;
+  const ms = Math.round(serial * 86400000);
+  const day = Math.floor(ms / 86400000);
+  const d = new Date(Date.UTC(1899, 11, 30) + day * 86400000);
+  const y = d.getUTCFullYear();
+  if (y < 1900 || y > 9999) return null;
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  const base = `${y}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const secOfDay = Math.round((ms - day * 86400000) / 1000);
+  if (secOfDay === 0) return base;
+  const hh = Math.floor(secOfDay / 3600);
+  const mi = Math.floor((secOfDay % 3600) / 60);
+  const ss = secOfDay % 60;
+  return `${base}T${pad(hh)}:${pad(mi)}:${pad(ss)}`;
+}
+
+/**
+ * 选中 / 基准项标签与共享项文本的对认（补修③口径）：
+ * ① 先精确相等；② 歧义格式只按 order 给出的列口径解析唯一解（md 缺省月在前 / dm 日在前），
+ * 镜像日期不再互认（Z1）；③ 时刻按「没写 = 0 点」参与相等（Z3：10:30 ≠ 14:00，12:00 ≠ 无时刻的日期）；
+ * ④ 无年数字短标签（1.5 / 3-4）不是日期，只认精确相等（Z2）。
+ */
+export function pivotLabelMatchesItem(label: string, want: string, order: PivotDateOrder = "md"): boolean {
+  if (label === want) return true;
+  const a = labelToDateParts(label, order);
+  if (a.length === 0) return false;
+  const b = labelToDateParts(want, order);
+  return a.some((pa) => b.some((pb) => sameDateParts(pa, pb)));
+}
+
+/**
+ * 日期列单元格值 → 规范标签（写出器/记录的共享项归一入口，补修③起保留时刻）：
+ * 数值 = Excel 序列数（整数 → YYYY-MM-DD，带小数 → YYYY-MM-DDThh:mm:ss）；
+ * 文本认 ISO（可带 T 时刻尾巴）与年在前的不歧义格式；
+ * 月/日在前的歧义格式（m/d/yyyy）返回 null（不猜）——这类值只应出现在匹配侧，不应进共享项。
+ */
+export function canonicalDateLabel(v: unknown): string | null {
+  if (typeof v === "number") return excelSerialToIsoStamp(v);
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t) return null;
+  // 零点尾巴剥成纯日期（≡ 补修②口径）；带非零时刻的 ISO 时间戳原样保留（Z3：时刻不丢）
+  const isoish = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?$/.exec(t);
+  if (isoish) return isoish[2] && isoish[2] !== "00:00:00" ? `${isoish[1]}T${isoish[2]}` : isoish[1];
+  return dateLabelToIso(t);
 }
 
 // ---------- 写出结果模型 ----------
@@ -340,11 +669,24 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
 
   const zones: PivotZone[] = ["filters", "rows", "cols"];
   const zoneOf = new Map<string, PivotZone>();
+  // 计算字段（PV2-7）：名称唯一且不撞源字段、公式过受限求值器（白名单/引用/循环）；
+  // 校验文案走 checkCalcFields 的 i18n（面板即时校验与这里同一份口径）
+  const rawCalcFields = (spec as { calcFields?: unknown }).calcFields;
+  if (rawCalcFields !== undefined && !Array.isArray(rawCalcFields)) {
+    throw new Error("calcFields 必须是数组");
+  }
+  const calcFields = (rawCalcFields as PivotCalcFieldSpec[] | undefined) ?? [];
+  // 文案固定 zh-CN：与 validatePivotSpec 其余错误文案同一族（面板即时校验走自己的 lang 调 checkCalcFields）
+  const calcErr = calcFields.length ? checkCalcFields(calcFields, fields, "zh-CN") : null;
+  if (calcErr) throw new Error(calcErr);
+  const calcNames = new Set<string>(calcFields.map((c) => c.name));
   const checkZone = (zone: PivotZone, list: unknown): void => {
     if (!Array.isArray(list)) throw new Error(`${zone} 必须是字段名数组`);
     const seen = new Set<string>();
     for (const item of list) {
       if (typeof item !== "string") throw new Error(`${zone} 里的字段名必须是字符串`);
+      // 计算字段先判（它不在源表头 fieldIndex 里；报「只能放值区」而不是「字段不存在」）
+      if (calcNames.has(item)) throw new Error(`计算字段「${item}」只能放在值区（不支持行 / 列 / 筛选）`);
       if (!fieldIndex.has(item)) throw new Error(`${zone} 引用了不存在的字段：${item}`);
       if (seen.has(item)) throw new Error(`${zone} 里的字段重复：${item}`);
       seen.add(item);
@@ -360,17 +702,58 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
   }
   if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
   for (const v of spec.values) {
-    if (!v || typeof v.field !== "string" || !fieldIndex.has(v.field)) {
+    if (!v || typeof v.field !== "string" || (!fieldIndex.has(v.field) && !calcNames.has(v.field))) {
       throw new Error(`值字段引用了不存在的字段：${v?.field}`);
     }
     if (!PIVOT_AGGS.includes(v.agg)) throw new Error(`不支持的聚合方式：${String(v.agg)}`);
     if (typeof v.caption !== "string" || !v.caption.trim()) {
       throw new Error(`值字段 ${v.field} 的标题不能为空`);
     }
+    if (v.showDataAs !== undefined && !PIVOT_SHOW_DATA_AS.includes(v.showDataAs)) {
+      throw new Error(`不支持的值显示方式：${String(v.showDataAs)}`);
+    }
+    if (v.showDataAs === "difference") {
+      // 「差异」档必须有基准字段与基准项，且基准字段在行/列轴上（差异沿轴找基准格）
+      if (typeof v.baseField !== "string" || !fieldIndex.has(v.baseField) || (!spec.rows.includes(v.baseField) && !spec.cols.includes(v.baseField))) {
+        throw new Error(`值字段 ${v.field} 的差异档基准字段必须是行/列字段（收到：${String(v.baseField)}）`);
+      }
+      if (typeof v.baseItem !== "string" || v.baseItem.trim() === "") {
+        throw new Error(`值字段 ${v.field} 的差异档缺少基准项`);
+      }
+    }
   }
 
   for (const key of ["rowSubtotals", "rowGrandTotals", "colGrandTotals"] as const) {
     if (typeof spec[key] !== "boolean") throw new Error(`${key} 必须是布尔值`);
+  }
+
+  // PV2-8 字段分组：只在行/列轴上的字段、参数自洽、不重复
+  if (spec.grouping !== undefined) {
+    if (!Array.isArray(spec.grouping)) throw new Error("grouping 必须是数组");
+    const groupedSeen = new Set<string>();
+    for (const g of spec.grouping) {
+      if (!g || typeof g !== "object") throw new Error("grouping 条目必须是对象");
+      if (typeof g.field !== "string" || !fieldIndex.has(g.field)) {
+        throw new Error(`分组引用了不存在的字段：${g?.field}`);
+      }
+      if (groupedSeen.has(g.field)) throw new Error(`字段重复分组：${g.field}`);
+      groupedSeen.add(g.field);
+      if (!spec.rows.includes(g.field) && !spec.cols.includes(g.field)) {
+        throw new Error(`分组字段必须在行或列轴上：${g.field}`);
+      }
+      if (spec.filters.includes(g.field)) throw new Error(`分组字段不能同时在筛选区：${g.field}`);
+      if (g.kind !== "numeric" && g.kind !== "date") throw new Error(`分组类型必须是 numeric 或 date：${String(g.kind)}`);
+      if (g.kind === "numeric") {
+        if (typeof g.start !== "number" || !Number.isFinite(g.start)) throw new Error(`字段 ${g.field} 的数值分组起点必须是有限数`);
+        if (typeof g.end !== "number" || !Number.isFinite(g.end)) throw new Error(`字段 ${g.field} 的数值分组上限必须是有限数`);
+        if (typeof g.interval !== "number" || !Number.isFinite(g.interval) || g.interval <= 0) {
+          throw new Error(`字段 ${g.field} 的数值分组步长必须大于 0`);
+        }
+        if (g.end < g.start) throw new Error(`字段 ${g.field} 的数值分组上限（${g.end}）不能小于起点（${g.start}）`);
+      } else if (!g.by || !["days", "months", "quarters", "years"].includes(g.by)) {
+        throw new Error(`字段 ${g.field} 的日期分组档位不合法：${String(g.by)}`);
+      }
+    }
   }
 
   return { fields, fieldIndex, sourceRange, hostCell, headerRows: pivotHeaderRowCount(spec) };
