@@ -4,7 +4,7 @@
 // PB-2：在 A 的轻量解析之上补全行/列/页/值字段与顺序、聚合、值字段标题、布局标志、总计/小计开关，
 // 并给出「是否支持应用内重算」的判定；数据来源是 snapshot.__pivotRaw 里的部件（不改保存主链路）。
 
-import { excelSerialToIso, normalizeShowDataAs, type PivotAgg, type PivotHostRef, type PivotSourceRef } from "./model";
+import { excelSerialToIsoStamp, normalizeShowDataAs, type PivotAgg, type PivotHostRef, type PivotSourceRef } from "./model";
 import { isCalcFormulaSupported } from "./calcField";
 
 /** 提取起始标签上的全部属性（含命名空间属性 r:id）。 */
@@ -292,7 +292,8 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
         if (it.kind === "d" && it.value !== undefined) {
           it.value = it.value.replace(/T00:00:00$/, "");
         } else if (dateFmt && numericOnly && it.kind === "n" && it.value !== undefined) {
-          const iso = excelSerialToIso(Number(it.value));
+          // 补修③：带小数的序列数换算成带时刻的 ISO（9-fix 保真口径；整数序列数仍是纯日期）
+          const iso = excelSerialToIsoStamp(Number(it.value));
           if (iso) {
             it.kind = "d";
             it.value = iso;

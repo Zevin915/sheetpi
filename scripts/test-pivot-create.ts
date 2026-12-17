@@ -72,6 +72,7 @@ import {
   pivotValueFieldCapabilities,
   pivotValuesEqual,
   type PivotComputedValue,
+  type PivotComputeResult,
 } from "../src/pivot/compute";
 import {
   PIVOT_INDENT_PX,
@@ -4584,11 +4585,11 @@ async function testPv2Y3RespecAreaFingerprint(): Promise<void> {
 // 按序列数换算）。s10/s11 探针的 R1/R2 用例由此覆盖到纯函数层。
 
 async function testPv2DateNormalize(): Promise<void> {
-  console.log("== 补修②: 日期列规范化（<d> 共享项 / 跨格式匹配 / 解析读回） ==");
+  console.log("== 补修②③: 日期列规范化（<d> 共享项 / 跨格式匹配 / 解析读回；补修③按列口径单解 + 反向钉） ==");
   const serialOf = (y: number, m: number, d: number): number =>
     Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
 
-  // ---- A) 纯函数矩阵（s11 对齐 + 扩展）：显示文本任意格式 ↔ 序列数共享项 ----
+  // ---- A) 纯函数矩阵（s11 对齐 + 补修③反向钉）：显示文本 ↔ 序列数共享项按列口径单解 ----
   const serial = String(serialOf(2026, 1, 5)); // 46027
   const sameDay: [string, string][] = [
     ["2026-01-05", "ISO"],
@@ -4596,24 +4597,40 @@ async function testPv2DateNormalize(): Promise<void> {
     ["2026/01/05", "yyyy/mm/dd"],
     ["2026.1.5", "yyyy.m.d"],
     ["2026年1月5日", "年月日"],
-    ["1/5/2026", "m/d/yyyy"],
-    ["5/1/2026", "d/m/yyyy"],
+    ["1/5/2026", "m/d/yyyy（缺省月在前口径：1 月 5 日）"],
     ["1月5日", "无年短标签"],
-    ["2026-01-05 00:00", "带时间"],
+    ["2026-01-05 00:00", "带时间（零点 ≡ 日期）"],
   ];
   for (const [want, note] of sameDay) {
     assert(pivotLabelMatchesItem(serial, want), `矩阵：序列数 ${serial} ↔ ${want}（${note}）应判同日`);
     assert(pivotLabelMatchesItem(want, serial), `矩阵（反向）：${want} ↔ 序列数 ${serial}（${note}）`);
   }
-  assert(pivotLabelMatchesItem(serial + ".5", "2026-01-05"), "矩阵：带小时的序列数按日粒度对上");
+  // 补修③ Z1 反向钉：镜像日期不互认（双候选「任一对上即同日」废除，改按列口径单解）
+  for (const [a, b] of [["5/1/2026", "1/5/2026"], ["3/2/2026", "2/3/2026"], ["11/12/2026", "12/11/2026"]] as [string, string][]) {
+    assert(!pivotLabelMatchesItem(a, b) && !pivotLabelMatchesItem(b, a), `矩阵：镜像日期 ${a} 与 ${b} 是两个日期（缺省 m/d 口径），不应互认`);
+  }
+  assert(!pivotLabelMatchesItem("5/1/2026", "2026-01-05"), "矩阵：m/d 口径下 5/1/2026 = 5 月 1 日，不等于 1 月 5 日的序列数");
+  assert(pivotLabelMatchesItem("5/1/2026", "2026-01-05", "dm"), "矩阵：dm 列口径下 5/1/2026 = 1 月 5 日（d/m/yyyy 列的读回）");
+  // 补修③ Z2 反向钉：无年数字短标签 / 规格文本不是日期，只认精确相等
+  for (const [a, b] of [["1.05", "1.5"], ["1.5", "1.05"], ["3-4", "3.4"], ["4-3", "3-4"], ["1.5", "1月5日"]] as [string, string][]) {
+    assert(!pivotLabelMatchesItem(a, b), `矩阵：非日期标签 ${a} 与 ${b} 不应做日期化互认`);
+  }
+  // 补修③ Z3 反向钉：时刻参与相等（没写 = 0 点；不同时刻不互认）
+  assert(!pivotLabelMatchesItem(serial + ".5", "2026-01-05"), "矩阵：带时刻的序列数（12:00）不等于无时刻的日期（≡ 0 点）");
+  assert(pivotLabelMatchesItem(serial + ".5", "2026-01-05 12:00") && pivotLabelMatchesItem(serial + ".5", "2026-01-05T12:00:00"), "矩阵：带时刻的序列数对同时刻的显示文本");
+  assert(!pivotLabelMatchesItem("2026-01-05 10:30", "2026-01-05 14:00"), "矩阵：同一天的两个时刻是两个不同的项（10:30 ≠ 14:00）");
+  assert(!pivotLabelMatchesItem("2026-01-05 10:30", "2026-01-05"), "矩阵：带时刻的标签不等于按日的标签");
+  assert(pivotLabelMatchesItem("2026-01-05T10:30:00", "2026-01-05 10:30"), "矩阵：ISO 时间戳共享项 ↔ 显示文本时刻");
   assert(!pivotLabelMatchesItem(serial, "2026-01-06"), "矩阵：不同日期不匹配");
-  assert(pivotLabelMatchesItem("Q1", "Q1") && pivotLabelMatchesItem("120", "120"), "矩阵：普通文本/数值精确相等不受影响");
+  assert(pivotLabelMatchesItem("Q1", "Q1") && pivotLabelMatchesItem("120", "120") && pivotLabelMatchesItem("3-4", "3-4"), "矩阵：普通文本/数值精确相等不受影响");
   assert(!pivotLabelMatchesItem("120", "46027") && !pivotLabelMatchesItem("46027", "120"), "矩阵：不同数值不互认");
   assert(pivotLabelMatchesItem("2026-01-05T00:00:00", "2026/1/5"), "矩阵：ISO datetime 与短日期文本互认");
-  const cands = dateLabelCandidates("1/5/2026");
-  assert(cands.some((c) => c.y === 2026 && c.m === 1 && c.d === 5) && cands.some((c) => c.y === 2026 && c.m === 5 && c.d === 1), "候选：m/d/yyyy 歧义给两个候选");
+  // 候选（补修③：歧义格式按口径给唯一解，不再双候选）
+  assert(JSON.stringify(dateLabelCandidates("1/5/2026")) === JSON.stringify([{ y: 2026, m: 1, d: 5 }]), "候选：1/5/2026 缺省 m/d 口径唯一解（1 月 5 日）");
+  assert(JSON.stringify(dateLabelCandidates("5/1/2026")) === JSON.stringify([{ y: 2026, m: 5, d: 1 }]), "候选：5/1/2026 缺省口径 = 5 月 1 日");
+  assert(JSON.stringify(dateLabelCandidates("5/1/2026", "dm")) === JSON.stringify([{ y: 2026, m: 1, d: 5 }]), "候选：dm 口径下 5/1/2026 = 1 月 5 日");
   assert(JSON.stringify(dateLabelCandidates("13/5/2026")) === JSON.stringify([{ y: 2026, m: 5, d: 13 }]), "候选：13 只能作日（d/m/yyyy 唯一读法）");
-  assert(dateLabelCandidates("2026-13-01").length === 0 && dateLabelCandidates("2026").length === 0, "候选：非法/不完整文本无候选");
+  assert(dateLabelCandidates("2026-13-01").length === 0 && dateLabelCandidates("2026").length === 0 && dateLabelCandidates("1.5").length === 0, "候选：非法/不完整文本无候选（1.5 不再是无年日期）");
   assert(canonicalDateLabel(serialOf(2026, 1, 5)) === "2026-01-05", "规范：序列数 → ISO");
   assert(canonicalDateLabel("2026-01-05T00:00:00") === "2026-01-05", "规范：ISO datetime 剥尾巴");
   assert(canonicalDateLabel("2026年1月5日") === "2026-01-05", "规范：年在前的不歧义格式可规范");
@@ -4655,6 +4672,122 @@ async function testPv2DateNormalize(): Promise<void> {
   const diffedSerial = computePivot({ ...diffSpec, source: { sheet: "明细", ref: "A1:B4" } }, serialGrid, { lang: "zh-CN" });
   const serialVals = diffedSerial.rows.filter((r) => !r.isTotal).map((r) => r.displayValues?.[0] ?? null);
   assert(JSON.stringify(serialVals) === JSON.stringify([0, 110, 45]), `匹配：差异档 ISO 基准项对序列数网格（${JSON.stringify(serialVals)}）`);
+  // ---- B') 补修③反向钉：镜像日期 / 时刻 / 非日期列的页字段过滤与差异基准（s12 同款场景，钉死不许回归） ----
+  const mirrorGrid: PivotGrid = [
+    ["日期", "区域", "销售额"],
+    ["1/5/2026", "东区", 120],
+    ["1/5/2026", "西区", 100],
+    ["5/1/2026", "东区", 200],
+    ["5/1/2026", "西区", 50],
+    ["2/11/2026", "南区", 310],
+  ];
+  const mirrorFilter = (sel: string): PivotComputeResult =>
+    computePivot(
+      baseSpec({
+        source: { sheet: "明细", ref: "A1:C6" },
+        host: { sheet: "透视", cell: "A3" },
+        filters: ["日期"],
+        rows: ["区域"],
+        cols: [],
+        values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+        filterSelections: { 日期: sel },
+      }),
+      mirrorGrid,
+      { lang: "zh-CN" },
+    );
+  const jan = mirrorFilter("1/5/2026");
+  assert(jan.dataRows === 2 && jan.grandTotal.values[0] === 220, `过滤：m/d 列选 1/5/2026 只筛 1 月 5 日的两行（总计=${String(jan.grandTotal.values[0])}，应 220）——镜像 5/1/2026 不许串进来（Z1）`);
+  const may = mirrorFilter("5/1/2026");
+  assert(may.dataRows === 2 && may.grandTotal.values[0] === 250, `过滤：选 5/1/2026 只筛 5 月 1 日的两行（总计=${String(may.grandTotal.values[0])}，应 250）`);
+  const isoBack = mirrorFilter("2026-05-01");
+  assert(isoBack.dataRows === 2 && isoBack.grandTotal.values[0] === 250, `过滤：读回 ISO 选中项按 m/d 口径只筛 5 月 1 日（总计=${String(isoBack.grandTotal.values[0])}，应 250）——不得把镜像 1/5/2026 也筛进来`);
+  const ctrl = mirrorFilter("2/11/2026");
+  assert(ctrl.grandTotal.values[0] === 310, `过滤：对照（无镜像的 2/11/2026）= 310`);
+  const mirrorDiff = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:C6" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: [],
+      rows: ["日期"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+      rowSubtotals: false,
+      rowGrandTotals: false,
+      colGrandTotals: false,
+    }),
+    mirrorGrid,
+    { lang: "zh-CN" },
+  );
+  const mirrorDiffVals: Record<string, unknown> = {};
+  for (const r of mirrorDiff.rows.filter((r) => !r.isTotal)) mirrorDiffVals[r.label] = r.displayValues?.[0] ?? null;
+  assert(mirrorDiffVals["1/5/2026"] === 0 && mirrorDiffVals["5/1/2026"] === 30 && mirrorDiffVals["2/11/2026"] === 90, `差异档：ISO 基准 = 1 月 5 日（220）——${JSON.stringify(mirrorDiffVals)}，应 1/5=0、5/1=30、2/11=90（基准不许取到镜像日期）`);
+  const dtGrid: PivotGrid = [
+    ["时间", "区域", "销售额"],
+    ["2026-01-05 10:30", "东区", 120],
+    ["2026-01-05 10:30", "西区", 100],
+    ["2026-01-05 14:00", "东区", 200],
+    ["2026-01-06 09:00", "西区", 50],
+  ];
+  const dtFiltered = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:C5" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["时间"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 时间: "2026-01-05 10:30" },
+    }),
+    dtGrid,
+    { lang: "zh-CN" },
+  );
+  assert(dtFiltered.dataRows === 2 && dtFiltered.grandTotal.values[0] === 220, `过滤：日期时间列选 10:30 只筛 10:30 的两行（总计=${String(dtFiltered.grandTotal.values[0])}，应 220）——同一天 14:00（200）不许串进来（Z3）`);
+  const plainNumGrid: PivotGrid = [["系数", "销售额"], [1.5, 10], [1.5, 20], [1.05, 300]];
+  const plainNum = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["系数"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 系数: "1.5" },
+    }),
+    plainNumGrid,
+    { lang: "zh-CN" },
+  );
+  assert(plainNum.grandTotal.values[0] === 30, `过滤：数值列选 1.5 只筛 1.5 的两行（总计=${String(plainNum.grandTotal.values[0])}，应 30）——1.05 不许日期化互认（Z2）`);
+  const plainTextGrid: PivotGrid = [["规格", "销售额"], ["3-4", 10], ["3-4", 20], ["3.4", 300]];
+  const plainText = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["规格"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 规格: "3-4" },
+    }),
+    plainTextGrid,
+    { lang: "zh-CN" },
+  );
+  assert(plainText.grandTotal.values[0] === 30, `过滤：文本规格列选 3-4 只筛 3-4 的两行（总计=${String(plainText.grandTotal.values[0])}，应 30）`);
+  // 整列定口径（§12.6-2）：列里出现 13/5/2026 → 全列按 d/m 读，ISO 选中项对得上 5/1/2026（= 1 月 5 日）
+  const dmScanGrid: PivotGrid = [["日期", "销售额"], ["5/1/2026", 100], ["13/5/2026", 40]];
+  const dmScan = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B3" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "2026-01-05" },
+    }),
+    dmScanGrid,
+    { lang: "zh-CN" },
+  );
+  assert(dmScan.grandTotal.values[0] === 100, `过滤：列内出现 >12 的位 → 全列按 d/m 读（总计=${String(dmScan.grandTotal.values[0])}，应 100 = 5/1/2026 那行）`);
 
   // ---- C) 写出器：<d> 共享项 / numFmtId=14 / 混合列回退 / saveData=1 的 records 下标 ----
   const serialSpec = { ...diffSpec, source: { sheet: "明细", ref: "A1:B4" } } as PivotSpec;
@@ -4686,6 +4819,100 @@ async function testPv2DateNormalize(): Promise<void> {
   const partsBlank = buildPivotParts({ ...serialSpec, source: { sheet: "明细", ref: "A1:B3" }, filterSelections: undefined } as PivotSpec, blankGrid, { dateCols: [0] });
   assert(partsBlank.sharedItems[0]?.containsBlank === true && partsBlank.sharedItems[0]?.items.some((i) => i.kind === "m"), "写出：日期列空白格写 <m/> 并标 containsBlank");
 
+  // ---- C') 补修③反向钉：日期时间 <d> 保时刻（Z3）、镜像日期写回按列口径取对共享项（Z1）、非日期列不日期化（Z2） ----
+  const dtStampGrid: PivotGrid = [
+    ["时间", "销售额"],
+    ["2026-01-05T10:30:00", 120],
+    ["2026-01-05T14:00:00", 200],
+    ["2026-01-06T09:00:00", 50],
+  ];
+  const dtParts = buildPivotParts(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: [],
+      rows: ["时间"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    }),
+    dtStampGrid,
+    { dateCols: [0] },
+  );
+  const dtItemVals = dtParts.sharedItems[0]?.items.map((i) => i.value);
+  assert(
+    dtParts.sharedItems[0]?.isDate === true && JSON.stringify(dtItemVals) === JSON.stringify(["2026-01-05T10:30:00", "2026-01-05T14:00:00", "2026-01-06T09:00:00"]),
+    `写出：日期时间列三个时刻是三个 <d> 共享项（时刻保留）——${JSON.stringify(dtItemVals)}`,
+  );
+  assert(
+    dtParts.cacheDefinitionXml.includes('<d v="2026-01-05T10:30:00"/>') && !dtParts.cacheDefinitionXml.includes("10:30:00T00:00:00"),
+    "写出：带时刻的 <d> 不追加 T00:00:00 尾巴",
+  );
+  assert(dtParts.location.ref === "A3:B7", `写出：三个时刻的行字段 location 覆盖静态区 5 行（${dtParts.location.ref}，应 A3:B7）——按日截断会少一行（Z3）`);
+  const dtPageSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["时间"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 时间: "2026-01-05 10:30" },
+  });
+  const dtPartsPage = buildPivotParts(dtPageSpec, dtStampGrid, { dateCols: [0] });
+  assert(dtPartsPage.pivotTableXml.includes('<pageField fld="0" item="0"/>'), `写出：日期时间页字段选中 10:30 → @item 指到它的共享项（${(dtPartsPage.pivotTableXml.match(/<pageField [^>]*\/>/) ?? [""])[0]}）`);
+  const dtPartsRecords = buildPivotParts({ ...dtPageSpec, filterSelections: undefined } as PivotSpec, dtStampGrid, {
+    saveData: true,
+    dateCols: [0],
+  });
+  assert(
+    dtPartsRecords.cacheRecordsXml?.includes('<r><x v="0"/><n v="120"/></r>') &&
+      dtPartsRecords.cacheRecordsXml?.includes('<r><x v="1"/><n v="200"/></r>') &&
+      dtPartsRecords.cacheRecordsXml?.includes('<r><x v="2"/><n v="50"/></r>'),
+    "写出：saveData=1 时三个时刻各指各的 <d> 下标（不并成同一个）",
+  );
+  // 镜像日期写回：共享项是 ISO（typed 快照形状），选中标签是显示文本——按 dateOrders 的列口径取共享项
+  const mirrorIsoGrid: PivotGrid = [["日期", "销售额"], ["2026-01-05", 120], ["2026-05-01", 200]];
+  const mirrorPartsBase = baseSpec({
+    source: { sheet: "明细", ref: "A1:B3" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["日期"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 日期: "5/1/2026" },
+  });
+  const mirrorDm = buildPivotParts(mirrorPartsBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "dm" } });
+  assert(mirrorDm.pivotTableXml.includes('<pageField fld="0" item="0"/>'), "写出：d/m/yyyy 列（dateOrders dm）选中 5/1/2026 = 1 月 5 日 → @item=0（不取镜像 2026-05-01）");
+  const mirrorMd = buildPivotParts(mirrorPartsBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "md" } });
+  assert(mirrorMd.pivotTableXml.includes('<pageField fld="0" item="1"/>'), "写出：m/d/yyyy 列（dateOrders md）选中 5/1/2026 = 5 月 1 日 → @item=1");
+  const mirrorDiffBase = baseSpec({
+    source: { sheet: "明细", ref: "A1:B3" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["日期"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "5/1/2026" }],
+  });
+  const mirrorDiffDm = buildPivotParts(mirrorDiffBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "dm" } });
+  assert(mirrorDiffDm.pivotTableXml.includes('baseItem="0"'), "写出：dm 口径下差异基准 5/1/2026（=1 月 5 日）→ baseItem=0");
+  const mirrorDiffMd = buildPivotParts(mirrorDiffBase, mirrorIsoGrid, { dateCols: [0], dateOrders: { 0: "md" } });
+  assert(mirrorDiffMd.pivotTableXml.includes('baseItem="1"'), "写出：md 口径下差异基准 5/1/2026（=5 月 1 日）→ baseItem=1");
+  // 非日期列（无 dateCols 标注）写出侧保持精确相等：镜像形状的文本列不日期化互认
+  const specTextGrid: PivotGrid = [["规格", "销售额"], ["2/3/2026", 10], ["3/2/2026", 20]];
+  const specTextParts = buildPivotParts(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B3" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["规格"],
+      rows: [],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 规格: "3/2/2026" },
+    }),
+    specTextGrid,
+    {},
+  );
+  assert(specTextParts.pivotTableXml.includes('<pageField fld="0" item="1"/>'), "写出：非日期列选中 3/2/2026 精确命中自己的共享项（item=1）——桥不启用，不取镜像 2/3/2026");
+
   // ---- D) 解析读回：<d> 剥尾巴；legacy <n> + 日期 numFmtId 按序列数换算；普通数值列不动 ----
   const dateCacheXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="3"><cacheField name="日期" numFmtId="14"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="2026-01-05T00:00:00" maxDate="2026-01-20T00:00:00" count="2"><d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/></sharedItems></cacheField><cacheField name="区域" numFmtId="0"><sharedItems count="1"><s v="东区"/></sharedItems></cacheField><cacheField name="金额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
@@ -4700,8 +4927,7 @@ async function testPv2DateNormalize(): Promise<void> {
     '<d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/>',
     '<n v="46027"/><n v="46042"/>',
   );
-  const legacyParsed = parseCacheDefinitionDetail(legacyCacheXml);
-  assert(
+  const legacyParsed = parseCacheDefinitionDetail(legacyCacheXml);  assert(
     legacyParsed.fields[0]?.sharedItems?.every((it) => it.kind === "d") && legacyParsed.fields[0]?.sharedItems?.[0]?.value === "2026-01-05",
     `解析：legacy <n> + numFmtId=14 按序列数换算成 ISO（${JSON.stringify(legacyParsed.fields[0]?.sharedItems)}）`,
   );
@@ -4711,6 +4937,15 @@ async function testPv2DateNormalize(): Promise<void> {
   assert(
     numericParsed.fields[0]?.sharedItems?.every((it) => it.kind === "n") && numericParsed.fields[0]?.sharedItems?.[0]?.value === "46027",
     "解析：numFmtId=0 的数值共享项不换算（普通数值列不受影响）",
+  );
+  const legacyFracCacheXml = dateCacheXml.replace(
+    '<d v="2026-01-05T00:00:00"/><d v="2026-01-20T00:00:00"/>',
+    '<n v="46027.4375"/><n v="46042"/>',
+  );
+  const legacyFracParsed = parseCacheDefinitionDetail(legacyFracCacheXml);
+  assert(
+    legacyFracParsed.fields[0]?.sharedItems?.[0]?.kind === "d" && legacyFracParsed.fields[0]?.sharedItems?.[0]?.value === "2026-01-05T10:30:00",
+    `解析：legacy 带小数序列数换算保留时刻（${JSON.stringify(legacyFracParsed.fields[0]?.sharedItems?.[0])}，应 2026-01-05T10:30:00）——按日截断会把同一天两个时刻并成一个（Z3）`,
   );
 
   // ---- E) 读回链路端到端：日期页字段 → spec.filterSelections = ISO；日期差异档基准项 = ISO ----

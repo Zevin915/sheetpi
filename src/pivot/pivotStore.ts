@@ -12,6 +12,7 @@
 import JSZip from "jszip";
 import { getLang, tIn, type Lang } from "../i18n";
 import {
+  excelSerialToIsoStamp,
   isPivotErrorCell,
   parseCellRef,
   parseRangeRef,
@@ -21,13 +22,14 @@ import {
   rangeRefFromSize,
   cellRef,
   type PivotCellValue,
+  type PivotDateOrder,
   type PivotFilterSelection,
   type PivotGrid,
   type PivotSpec,
 } from "./model";
 import { parseA1Span, parsePivotsFromRaw, type ParsedPivot, type PivotRawLike, type PivotTableStyleInfo } from "./parse";
 import { convertImportedPivot, importedSpecIssueTexts, type ImportedSpecIssue } from "./importedSpec";
-import { pivotAxisLabels, type PivotComputeResult } from "./compute";
+import { columnDateOrder, pivotAxisLabels, type PivotComputeResult } from "./compute";
 import {
   pivotAreaSignature,
   pivotHeaderSignature,
@@ -280,11 +282,34 @@ function snapshotCellNumFmt(snapshot: any, cell: any): string | undefined {
 }
 
 /**
+ * 列格式的月/日读序（补修③，终验 §12.6-5「带列口径」）：格式裸串里第一个日期部件字母——
+ * d 在先 = dm（d/m/yyyy 的 5/1/2026 是 1 月 5 日），m 在先 = md，y 在先 / 认不出 = undefined
+ * （年在前本身无歧义，解析不依赖口径）。
+ */
+function dateOrderOfPattern(fmt: unknown): PivotDateOrder | undefined {
+  if (fmt === null || fmt === undefined) return undefined;
+  const bare = String(fmt)
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/"[^"]*"/g, "")
+    .replace(/\\./g, "");
+  const ch = bare.match(/[ymd]/i)?.[0]?.toLowerCase();
+  if (ch === "d") return "dm";
+  if (ch === "m") return "md";
+  return undefined;
+}
+
+/**
  * 补修②（方案乙）：快照源网格的日期列判定——与 readPivotSourceGridTyped 同一规则
  * （≥80% 非空数值格带日期格式），格式读自快照 styles；分组日期字段的列并进去（原 PV2-8c 语义）。
  * 保存链路据此把日期列换 ISO，并让写出器写 <d> 共享项 + cacheField numFmtId=14。
+ * 补修③：同时回传每列的月/日读序——写出器把选中/基准标签按列口径解析（d/m/yyyy 列不取镜像日期）。
  */
-function snapshotDateCols(snapshot: any, sheet: SnapshotSheetLike, grid: PivotGrid, spec: PivotSpec): number[] {
+function snapshotDateCols(
+  snapshot: any,
+  sheet: SnapshotSheetLike,
+  grid: PivotGrid,
+  spec: PivotSpec,
+): { cols: number[]; orders: Record<number, PivotDateOrder> } {
   const header = grid[0] ?? [];
   const out = new Set<number>(
     (spec.grouping ?? [])
@@ -292,30 +317,39 @@ function snapshotDateCols(snapshot: any, sheet: SnapshotSheetLike, grid: PivotGr
       .map((g) => header.indexOf(g.field))
       .filter((i) => i >= 0),
   );
+  const orders: Record<number, PivotDateOrder> = {};
   // 已由分组覆盖的列不再重复扫；其余列按格式判（每列扫最多 40 个数据格，与 typed 读源同阈值）
   let range: { start: { row: number; col: number }; end: { row: number; col: number } };
   try {
     range = parseRangeRef(sourceRefOf(spec));
   } catch {
-    return [...out];
+    return { cols: [...out], orders };
   }
   const scanRows = Math.min(grid.length - 1, 40);
   const cellAt = (r: number, c: number): any => sheetCellData(sheet, range.start.row - 1 + r, range.start.col - 1 + c);
   for (let c = 0; c < header.length; c++) {
-    if (out.has(c)) continue;
+    const grouped = out.has(c);
     let fmtHits = 0;
     let nonEmpty = 0;
+    let order: PivotDateOrder | undefined;
     for (let r = 1; r <= scanRows; r++) {
       const cell = cellAt(r, c);
       const v = cell?.v;
       if (v === null || v === undefined || v === "") continue;
       nonEmpty++;
       if (typeof v !== "number" || !Number.isFinite(v)) continue;
-      if (looksLikeDateFormat(snapshotCellNumFmt(snapshot, cell))) fmtHits++;
+      const fmt = snapshotCellNumFmt(snapshot, cell);
+      if (looksLikeDateFormat(fmt)) {
+        fmtHits++;
+        order ??= dateOrderOfPattern(fmt);
+      }
     }
-    if (nonEmpty > 0 && fmtHits / nonEmpty >= 0.8) out.add(c);
+    if (nonEmpty > 0 && fmtHits / nonEmpty >= 0.8) {
+      if (!grouped) out.add(c);
+      if (order) orders[c] = order;
+    }
   }
-  return [...out];
+  return { cols: [...out], orders };
 }
 
 /** spec.source.ref 的安全读取（snapshotDateCols 内部解析用） */
@@ -325,23 +359,25 @@ function sourceRefOf(spec: PivotSpec): string {
 
 /** PV2-8c：快照通道的日期列换 ISO（保存链路的网格来自快照原始值——Univer 日期格是序列数；
  *  分组 compute 只认 ISO 日期）。补修②起日期列判定扩到「格式像日期的列」并回传列号，
- *  写出器对这些列写 <d> 共享项 + numFmtId=14（方案乙）；只动日期列，其余格零变化。 */
-function typedSnapshotGrid(snapshot: any, spec: PivotSpec): { grid: PivotGrid; dateCols: number[] } | null {
+ *  写出器对这些列写 <d> 共享项 + numFmtId=14（方案乙）；只动日期列，其余格零变化。
+ *  补修③：数值格转 ISO 时间戳——带小数的序列数保留时刻（按日截断会把同一天的两个时刻
+ *  并成一个共享项，静态区行数对不上 location，终验 Z3），并回传各列月/日读序。 */
+function typedSnapshotGrid(snapshot: any, spec: PivotSpec): { grid: PivotGrid; dateCols: number[]; dateOrders: Record<number, PivotDateOrder> } | null {
   const sheet = findSnapshotSheet(snapshot, spec.source?.sheet ?? "");
   const grid = pivotGridFromSnapshot(snapshot, spec.source);
   if (!grid) return null;
-  const dateCols = snapshotDateCols(snapshot, sheet ?? {}, grid, spec);
-  if (!dateCols.length) return { grid, dateCols };
+  const { cols: dateCols, orders: dateOrders } = snapshotDateCols(snapshot, sheet ?? {}, grid, spec);
+  if (!dateCols.length) return { grid, dateCols, dateOrders };
   for (let r = 1; r < grid.length; r++) {
     const row = grid[r];
     for (const c of dateCols) {
       const v = row[c];
       if (typeof v === "number" && Number.isFinite(v)) {
-        row[c] = excelSerialToIsoDate(v) ?? v;
+        row[c] = excelSerialToIsoStamp(v) ?? v;
       }
     }
   }
-  return { grid, dateCols };
+  return { grid, dateCols, dateOrders };
 }
 
 /**
@@ -416,8 +452,10 @@ export async function attachCreatedPivots(
         locationRef: locRef,
         // PV2-5：写出器按界面语言的空白文案匹配「(空白)」选中项的 m 共享项
         blankLabel: tIn(getLang(), "pivot.blankLabel"),
-        // 补修②（方案乙）：日期列标注——共享项写 <d> 规范 ISO + numFmtId=14
+        // 补修②（方案乙）：日期列标注——共享项写 <d> 规范 ISO + numFmtId=14；
+      // 补修③：选中/基准标签按列口径解析（d/m/yyyy 列不取镜像日期）
         dateCols: typedGrid.dateCols,
+        ...(Object.keys(typedGrid.dateOrders).length ? { dateOrders: typedGrid.dateOrders } : {}),
         ...(def.dataCaption ? { dataCaption: def.dataCaption } : {}),
         ...(def.styleTag ? { styleInfo: def.styleTag } : {}),
       });
@@ -963,9 +1001,13 @@ function sanitizeStalePageSelections(spec: PivotSpec, grid: PivotGrid, lang: Lan
   const header = grid[0] ?? [];
   const next: Record<string, PivotFilterSelection> = {};
   let changed = false;
-  // 补修②：日期列的选中标签按日期部件互认（读回的 ISO 选中项对得上显示文本/序列数标签，
-  // 文件重开再刷新不再被当成「源里已不存在」而误清洗）
-  const selAlive = (sel: string, labels: string[]): boolean => labels.some((l) => pivotLabelMatchesItem(l, sel));
+  // 补修②：日期列的选中标签按日期部件对认（读回的 ISO 选中项对得上显示文本/序列数标签，
+  // 文件重开再刷新不再被当成「源里已不存在」而误清洗）；补修③：月/日在前的列按整列口径单解——
+  // 选中 1/5/2026 后源里只剩 5/1/2026 的行时，镜像不再互认，按 J6 回 (全部)。
+  const selAlive = (sel: string, labels: string[]): boolean => {
+    const order = columnDateOrder(labels);
+    return labels.some((l) => pivotLabelMatchesItem(l, sel, order));
+  };
   for (const f of spec.filters) {
     const sel = sels[f];
     if (sel === undefined || sel === null) continue;

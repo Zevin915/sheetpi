@@ -227,34 +227,66 @@ export function pivotFilterSelectionActive(spec: Pick<PivotSpec, "filters" | "fi
 //   内部匹配键 = ISO 日期（YYYY-MM-DD，日粒度）；任何链路的标签先过 dateLabelCandidates
 //   归一到日期部件再比，显示格式变体不再各认各的。
 
-/** 日期部件（y 缺省 = 标签里没写年，按「月日相同即同日」对认——m月d日 式短标签） */
+/**
+ * 日期部件（补修③起含时刻）：y 缺省 = 标签里没写年，按「月日相同即同日」对认（m月d日 式短标签）；
+ * hh/mm/ss 缺省 = 标签没写时刻，按 0 点参与比较（日期 ≡ 当日 00:00，12:00 ≠ 无时刻的日期）。
+ */
 export interface PivotDateParts {
   y?: number;
   m: number;
   d: number;
+  hh?: number;
+  mm?: number;
+  ss?: number;
 }
 
-const TIME_TAIL_RX = /(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)+(?:\s*(?:AM|PM))?$/i;
+/** 月/日在前的列读序（补修③：按列口径解析，不再双候选任对——1/5/2026 在 md 列是 1 月 5 日、在 dm 列是 5 月 1 日） */
+export type PivotDateOrder = "md" | "dm";
 
-/** 校验月日合法（1..12 / 1..31；不做真实日历回查，2 月 30 按部件可比即可） */
+/** 尾部时刻（空格/T + hh:mm[:ss]，可带 AM/PM；AM/PM 信息不参与比较，与补修②一致） */
+const TIME_TAIL_RX = /[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(?:AM|PM))?$/;
+
+/** 校验月日合法（1..12 / 1..31；不做真实日历回查，2 月 30 按部件可比即可），时刻合法（0..23 / 0..59） */
 function plausibleParts(p: PivotDateParts): boolean {
-  return p.m >= 1 && p.m <= 12 && p.d >= 1 && p.d <= 31 && (p.y === undefined || (p.y >= 1900 && p.y <= 9999));
+  const dateOk = p.m >= 1 && p.m <= 12 && p.d >= 1 && p.d <= 31 && (p.y === undefined || (p.y >= 1900 && p.y <= 9999));
+  const timeOk =
+    (p.hh === undefined || (p.hh >= 0 && p.hh <= 23)) &&
+    (p.mm === undefined || (p.mm >= 0 && p.mm <= 59)) &&
+    (p.ss === undefined || (p.ss >= 0 && p.ss <= 59));
+  return dateOk && timeOk;
 }
 
 /**
- * 显示文本日期 → 日期部件候选。认：YYYY-M-D、YYYY-M（日补 1，分隔符 - / . 年月日）、
- * M/D/YYYY 与 D/M/YYYY（两位都在 1..12 时两种读法都给候选，匹配时任一对上即同日）、
- * M月D日（无年）、YYYY-MM-DDThh:mm:ss；尾部时间（空格/T + hh:mm[:ss]）一律剥掉。
- * 不认识返回空数组。补修②（s11 矩阵）：m/d/yyyy、d/m/yyyy、带时间、无年短标签都能归一。
+ * 显示文本日期 → 日期部件候选（补修③：歧义不再给双候选）。认：YYYY-M-D、YYYY-M（日补 1，分隔符 - / . 年月日）、
+ * M/D/YYYY 与 D/M/YYYY（两位都在 1..12 时按 order 读——缺省月在前，dm 按日在先；某位 > 12 时唯一读法）、
+ * M月D日（无年）；尾部时刻（空格/T + hh:mm[:ss]）进部件参与比较。不认识返回空数组。
+ * 无年数字短标签（1/5、3-4）不再认——那是数值 / 规格列的标签形状，不是日期（Z2）。
  */
-export function dateLabelCandidates(label: string): PivotDateParts[] {
+export function dateLabelCandidates(label: string, order: PivotDateOrder = "md"): PivotDateParts[] {
   let t = String(label).trim();
   if (!t) return [];
-  t = t.replace(TIME_TAIL_RX, "").trim();
-  if (!t) return [];
+  let hh: number | undefined;
+  let mi: number | undefined;
+  let ss: number | undefined;
+  const tm = TIME_TAIL_RX.exec(t);
+  if (tm) {
+    const candHh = Number(tm[1]);
+    const candMi = Number(tm[2]);
+    const candSs = tm[3] !== undefined ? Number(tm[3]) : 0;
+    if (candHh <= 23 && candMi <= 59 && candSs <= 59) {
+      hh = candHh;
+      mi = candMi;
+      ss = candSs;
+    }
+    // 时刻非法时不剥尾巴：整串交给日期解析（多半解析不出，候选为空）
+    t = t.slice(0, tm.index).trim();
+    if (!t) return [];
+  }
+  const time = hh === undefined ? {} : { hh, mm: mi, ss };
   const out: PivotDateParts[] = [];
   const push = (p: PivotDateParts): void => {
-    if (plausibleParts(p) && !out.some((q) => q.y === p.y && q.m === p.m && q.d === p.d)) out.push(p);
+    const full = { ...p, ...time };
+    if (plausibleParts(full) && !out.some((q) => q.y === full.y && q.m === full.m && q.d === full.d)) out.push(full);
   };
   // 年在前：YYYY-M-D / YYYY-M（分隔符 - / . 或 年…月…日）
   let m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})(?:\s*[-/.月]\s*(\d{1,2}))?\s*日?$/.exec(t);
@@ -262,7 +294,8 @@ export function dateLabelCandidates(label: string): PivotDateParts[] {
     push({ y: Number(m[1]), m: Number(m[2]), d: m[3] ? Number(m[3]) : 1 });
     return out;
   }
-  // 月/日/年 与 日/月/年：两位都 ≤12 时歧义，两种读法都作候选（同列内显示口径一致，匹配宁全勿漏）
+  // 月/日/年 与 日/月/年：两位都 ≤12 时歧义，按列口径（order）读唯一解——同列内显示口径一致，
+  // 双候选「任一对上即同日」会把镜像日期并成一天（Z1，终验 §12.4）；某位 > 12 时读法唯一不受口径影响
   m = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})$/.exec(t);
   if (m) {
     const a = Number(m[1]);
@@ -270,14 +303,12 @@ export function dateLabelCandidates(label: string): PivotDateParts[] {
     const y = Number(m[3]);
     if (a > 12 && b <= 12) push({ y, m: b, d: a });
     else if (b > 12 && a <= 12) push({ y, m: a, d: b });
-    else {
-      push({ y, m: a, d: b });
-      push({ y, m: b, d: a });
-    }
+    else if (order === "dm") push({ y, m: b, d: a });
+    else push({ y, m: a, d: b });
     return out;
   }
-  // 无年短标签：M月D日 / M/D
-  m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/.exec(t) || /^(\d{1,2})\s*[-/.]\s*(\d{1,2})$/.exec(t);
+  // 无年短标签：只认 M月D日（数字短标签 1/5 属于数值/规格列，不做日期化——Z2）
+  m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/.exec(t);
   if (m) {
     push({ m: Number(m[1]), d: Number(m[2]) });
     return out;
@@ -285,21 +316,42 @@ export function dateLabelCandidates(label: string): PivotDateParts[] {
   return out;
 }
 
-/** 同一个日期：月日相等，且（任一侧没写年 或 两侧年相等） */
+/** 同一个日期：月日相等，年一侧没写或相等；时刻按「没写 = 0 点」参与相等（12:00 ≠ 无时刻的日期） */
 export function sameDateParts(a: PivotDateParts, b: PivotDateParts): boolean {
-  return a.m === b.m && a.d === b.d && (a.y === undefined || b.y === undefined || a.y === b.y);
+  return (
+    a.m === b.m &&
+    a.d === b.d &&
+    (a.y === undefined || b.y === undefined || a.y === b.y) &&
+    (a.hh ?? 0) === (b.hh ?? 0) &&
+    (a.mm ?? 0) === (b.mm ?? 0) &&
+    (a.ss ?? 0) === (b.ss ?? 0)
+  );
 }
 
-/** 标签 → 日期部件候选；纯数字按 Excel 序列数（截到日）再试一轮 */
-function labelToDateParts(text: string): PivotDateParts[] {
-  const direct = dateLabelCandidates(text);
+/** 标签 → 日期部件候选；纯数字按 Excel 序列数（带时刻精度）再试一轮 */
+function labelToDateParts(text: string, order: PivotDateOrder): PivotDateParts[] {
+  const direct = dateLabelCandidates(text, order);
   if (direct.length > 0) return direct;
   const n = Number(text);
   if (text.trim() !== "" && Number.isFinite(n)) {
-    const iso = excelSerialToIso(n);
-    if (iso) return dateLabelCandidates(iso);
+    const iso = excelSerialToIsoStamp(n);
+    if (iso) return dateLabelCandidates(iso, order);
   }
   return [];
+}
+
+/**
+ * 形状门（补修③，终验 §12.6-4）：一侧是规范形（纯数字序列数 / ISO 日期时间 / 年在前的不歧义格式）
+ * 才允许在「未标注为日期列」的字段上开日期桥——这是 Y2「无格式序列数保底」路径的依据；
+ * 月/日在前的歧义显示文本不是规范形，不因它把非日期列日期化（Z2）。
+ */
+export function isCanonicalDateKey(text: string): boolean {
+  const t = String(text).trim();
+  if (!t) return false;
+  const n = Number(t);
+  if (Number.isFinite(n)) return true;
+  if (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$/.test(t)) return true;
+  return dateLabelToIso(t) !== null;
 }
 
 /** 显示文本日期 → ISO（YYYY-MM-DD）；认 YYYY-M-D 与 YYYY-M（日补 1），分隔符 - / . 年月日。不认识返回 null */
@@ -319,36 +371,60 @@ export function dateLabelToIso(label: string): string | null {
 
 /** Excel 1900 日期系统的序列数 → ISO（YYYY-MM-DD，截到日）；越界 / 非有限返回 null */
 export function excelSerialToIso(serial: number): string | null {
-  if (!Number.isFinite(serial)) return null;
-  const ms = Math.round(serial * 86400000);
-  const date = new Date(Date.UTC(1899, 11, 30) + Math.floor(ms / 86400000) * 86400000);
-  const y = date.getUTCFullYear();
-  if (y < 1900 || y > 9999) return null;
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return `${y}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+  const stamp = excelSerialToIsoStamp(serial);
+  return stamp ? stamp.slice(0, 10) : null;
 }
 
-/** 选中 / 基准项标签与共享项文本的对认：先精确相等，再按日期部件互认（显示文本任意格式 ↔ 序列数） */
-export function pivotLabelMatchesItem(label: string, want: string): boolean {
+/**
+ * Excel 1900 日期系统的序列数 → ISO 日期时间戳（补修③）：整数序列数 = YYYY-MM-DD（日期格），
+ * 带小数 = YYYY-MM-DDThh:mm:ss（日期时间格，时刻保留——按日截断会把同一天的两个时刻并成一个值，Z3）。
+ * 秒级取整抵消小数序列数的浮点噪声（0.583333 → 14:00:00）。越界 / 非有限返回 null。
+ */
+export function excelSerialToIsoStamp(serial: number): string | null {
+  if (!Number.isFinite(serial)) return null;
+  const ms = Math.round(serial * 86400000);
+  const day = Math.floor(ms / 86400000);
+  const d = new Date(Date.UTC(1899, 11, 30) + day * 86400000);
+  const y = d.getUTCFullYear();
+  if (y < 1900 || y > 9999) return null;
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  const base = `${y}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const secOfDay = Math.round((ms - day * 86400000) / 1000);
+  if (secOfDay === 0) return base;
+  const hh = Math.floor(secOfDay / 3600);
+  const mi = Math.floor((secOfDay % 3600) / 60);
+  const ss = secOfDay % 60;
+  return `${base}T${pad(hh)}:${pad(mi)}:${pad(ss)}`;
+}
+
+/**
+ * 选中 / 基准项标签与共享项文本的对认（补修③口径）：
+ * ① 先精确相等；② 歧义格式只按 order 给出的列口径解析唯一解（md 缺省月在前 / dm 日在前），
+ * 镜像日期不再互认（Z1）；③ 时刻按「没写 = 0 点」参与相等（Z3：10:30 ≠ 14:00，12:00 ≠ 无时刻的日期）；
+ * ④ 无年数字短标签（1.5 / 3-4）不是日期，只认精确相等（Z2）。
+ */
+export function pivotLabelMatchesItem(label: string, want: string, order: PivotDateOrder = "md"): boolean {
   if (label === want) return true;
-  const a = labelToDateParts(label);
+  const a = labelToDateParts(label, order);
   if (a.length === 0) return false;
-  const b = labelToDateParts(want);
+  const b = labelToDateParts(want, order);
   return a.some((pa) => b.some((pb) => sameDateParts(pa, pb)));
 }
 
 /**
- * 日期列单元格值 → 规范 ISO 标签（写出器/记录的共享项归一入口）：
- * 数值 = Excel 序列数；文本认 ISO（含 T00:00:00 尾巴）与年在前的不歧义格式；
+ * 日期列单元格值 → 规范标签（写出器/记录的共享项归一入口，补修③起保留时刻）：
+ * 数值 = Excel 序列数（整数 → YYYY-MM-DD，带小数 → YYYY-MM-DDThh:mm:ss）；
+ * 文本认 ISO（可带 T 时刻尾巴）与年在前的不歧义格式；
  * 月/日在前的歧义格式（m/d/yyyy）返回 null（不猜）——这类值只应出现在匹配侧，不应进共享项。
  */
 export function canonicalDateLabel(v: unknown): string | null {
-  if (typeof v === "number") return excelSerialToIso(v);
+  if (typeof v === "number") return excelSerialToIsoStamp(v);
   if (typeof v !== "string") return null;
   const t = v.trim();
   if (!t) return null;
-  const isoish = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00)?$/.exec(t);
-  if (isoish) return isoish[1];
+  // 零点尾巴剥成纯日期（≡ 补修②口径）；带非零时刻的 ISO 时间戳原样保留（Z3：时刻不丢）
+  const isoish = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?$/.exec(t);
+  if (isoish) return isoish[2] && isoish[2] !== "00:00:00" ? `${isoish[1]}T${isoish[2]}` : isoish[1];
   return dateLabelToIso(t);
 }
 

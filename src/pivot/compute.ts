@@ -20,6 +20,7 @@ import {
   validatePivotSpec,
   type PivotAgg,
   type PivotCellValue,
+  type PivotDateOrder,
   type PivotFilterSelection,
   type PivotGrid,
   type PivotShowDataAs,
@@ -408,12 +409,32 @@ function filterSelectionActive(sel: PivotFilterSelection | undefined): sel is st
  * 页字段选中项的行匹配（PV2-5，蓝本 §7.5「compute 先过滤数据行」）：
  * 选中的是轴单元的显示标签——字符串单选 / 数组多选按「包含」匹配；空白项与轴单元的
  * 空白键一致（比较 blankLabel 文案）。selection 为 null / undefined / 空数组时不过滤。
- * 补修②（方案乙）：日期列的标签先按日期部件互认再比——读回的 ISO 选中项（2026-01-05）
- * 对得上显示文本/序列数格（2026/1/5、46027），刷新不再「筛选后无行」（R1b/R1c）。
+ * 补修③：两边同源同列，精确相等优先；日期桥只在选中项是读回的 ISO / 序列数形状时才需要，
+ * 且月/日在前的歧义标签按列口径（order）解析唯一解——镜像日期不再互认（终验 Z1/Z2/Z3）。
  */
-function rowMatchesSelection(cell: AxisCell, sel: string | string[]): boolean {
-  if (Array.isArray(sel)) return sel.some((s) => pivotLabelMatchesItem(cell.label, s));
-  return pivotLabelMatchesItem(cell.label, sel);
+function rowMatchesSelection(cell: AxisCell, sel: string | string[], order: PivotDateOrder = "md"): boolean {
+  if (Array.isArray(sel)) return sel.some((s) => pivotLabelMatchesItem(cell.label, s, order));
+  return pivotLabelMatchesItem(cell.label, sel, order);
+}
+
+/**
+ * 列的月/日读序（补修③，终验 §12.6-2「按整列定口径」）：扫文本标签里的 a/b/yyyy 形状，
+ * 出现「第一位 > 12」→ 日在先（dm），「第二位 > 12」→ 月在先（md）；都没有返回 undefined
+ * （调用方缺省 md）。只在列上下文拿不到格式信息时做兜底——数值格的口径由写出侧按列格式标注。
+ */
+export function columnDateOrder(values: PivotCellValue[]): PivotDateOrder | undefined {
+  const rx = /^\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})\s*$/;
+  for (let i = 0; i < Math.min(values.length, 40); i++) {
+    const v = values[i];
+    if (typeof v !== "string") continue;
+    const m = rx.exec(v);
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a > 12 && b <= 12) return "dm";
+    if (b > 12 && a <= 12) return "md";
+  }
+  return undefined;
 }
 
 /** 校验值字段能力：非数值列只能计数，否则抛出带原因的错误。 */
@@ -440,8 +461,13 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   if (bad?.reason) throw new Error(bad.reason);
 
   // ---- 页字段过滤（PV2-5）：按 filterSelections 的标签匹配先筛数据行，再进聚合 ----
+  // 补修③：每个筛选字段先按整列定月/日读序（同列显示口径一致），匹配不再双候选互认
   const selEntries = spec.filters
-    .map((f) => ({ field: f, sel: spec.filterSelections?.[f] }))
+    .map((f) => {
+      const col = validated.fieldIndex.get(f)!;
+      const order = columnDateOrder(dataRows.map((row) => (col < row.length ? row[col] : undefined)));
+      return { field: f, sel: spec.filterSelections?.[f], order };
+    })
     .filter((e) => filterSelectionActive(e.sel));
   let effectiveRows = dataRows;
   // PV2-5×PV2-7 集成：虚拟列（calcColMap）按**全量** dataRows 的行下标对位，过滤后
@@ -454,7 +480,7 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       const ok = selEntries.every((e) => {
         const col = validated.fieldIndex.get(e.field)!;
         const cell = axisCell(col < row.length ? row[col] : undefined, blankLabel, `筛选字段「${e.field}」`);
-        return rowMatchesSelection(cell, e.sel as string | string[]);
+        return rowMatchesSelection(cell, e.sel as string | string[], e.order);
       });
       if (ok) kept.push(i);
       return ok;
@@ -731,6 +757,8 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       mode: PivotShowDataAs | null;
       /** difference：基准项标签 */
       baseItem: string;
+      /** difference：基准字段的月/日读序（补修③：按列口径解析，读回 ISO 基准项不再取到镜像日期） */
+      baseOrder?: PivotDateOrder;
       rowLevel: number;
       colPos: number;
       baseCol?: number;
@@ -738,11 +766,15 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
     if (mode === "difference") {
       plan.rowLevel = vs.baseField !== undefined ? spec.rows.indexOf(vs.baseField) : -1;
       plan.colPos = vs.baseField !== undefined ? spec.cols.indexOf(vs.baseField) : -1;
+      const bfCol = vs.baseField !== undefined ? validated.fieldIndex.get(vs.baseField) : undefined;
+      if (bfCol !== undefined) {
+        plan.baseOrder = columnDateOrder(dataRows.map((row) => (bfCol < row.length ? row[bfCol] : undefined)));
+      }
       if (plan.colPos >= 0) {
         // 基准列：同一值字段的非总计列里找列标签 = 基准项的那一列（值显示方式按条目独立计算）；
-        // 补修②：基准项是日期时按日期部件互认（读回 ISO 标签对得上显示文本列标签，R1d）
+        // 精确命中优先，桥只在基准项是读回的 ISO / 序列数形状时才用（补修③：按列口径，单解）
         const ci = columns.findIndex(
-          (col) => !col.isTotal && col.valueIndex === vi && pivotLabelMatchesItem(col.colLabels[plan.colPos] ?? "", vs.baseItem ?? ""),
+          (col) => !col.isTotal && col.valueIndex === vi && pivotLabelMatchesItem(col.colLabels[plan.colPos] ?? "", vs.baseItem ?? "", plan.baseOrder),
         );
         if (ci >= 0) plan.baseCol = ci;
       }
@@ -772,8 +804,8 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
             return ratio(v, row.rowTotals[col.valueIndex]);
           case "difference": {
             // 沿基准字段找基准格：行轴按「该层标签替换为基准项」找行键；列轴直接换基准列。
-            // 补修②：基准项是日期时按日期部件互认（levelKeyMaps 的标签是源格显示口径，读回的
-            // 基准项是 ISO——2026-01-05T00:00:00/46027 都要对得上行标签，R1d）
+            // 精确命中（m.has）优先；桥只在基准项是读回的 ISO / 序列数形状时才走，且按列口径单解
+            // （补修③：显示文本行的读序来自基准字段所在源列，镜像日期不再取到基准）
             if (plan.rowLevel >= 0 && prefix.length > plan.rowLevel) {
               const m = levelKeyMaps.get(plan.rowLevel);
               let baseKey: string | undefined;
@@ -781,7 +813,7 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
                 if (m.has(plan.baseItem)) baseKey = m.get(plan.baseItem) || undefined;
                 else {
                   for (const [lbl, key] of m) {
-                    if (key && pivotLabelMatchesItem(lbl, plan.baseItem)) {
+                    if (key && pivotLabelMatchesItem(lbl, plan.baseItem, plan.baseOrder)) {
                       baseKey = key;
                       break;
                     }

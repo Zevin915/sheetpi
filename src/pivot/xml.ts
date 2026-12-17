@@ -14,6 +14,7 @@
 import JSZip from "jszip";
 import {
   canonicalDateLabel,
+  isCanonicalDateKey,
   isPivotErrorCell,
   parseCellRef,
   parseRangeRef,
@@ -27,6 +28,7 @@ import {
   type PivotAgg,
   type PivotBuiltParts,
   type PivotCellValue,
+  type PivotDateOrder,
   type PivotGrid,
   type PivotLocation,
   type PivotSharedItem,
@@ -78,6 +80,9 @@ export interface PivotWriteOptions {
   blankLabel?: string;
   /** 日期列下标（补修②方案乙：这些列的共享项写 <d> 规范 ISO + cacheField numFmtId=14；由调用方按源格式标注） */
   dateCols?: readonly number[];
+  /** 日期列的月/日读序（补修③：选中/基准标签按列口径解析——d/m/yyyy 列的 5/1/2026 是 1 月 5 日；缺省月在前。
+   *  只对 dateCols 里的列生效；非日期列的匹配保持精确相等，不做日期化（终验 Z2） */
+  dateOrders?: Readonly<Record<number, PivotDateOrder>>;
 }
 
 // ---------- XML 基础工具 ----------
@@ -284,8 +289,10 @@ function sharedItemsXml(si: PivotSharedItems): string {
   attrs += boolAttr("containsMixedTypes", si.containsMixedTypes);
   attrs += boolAttr("containsNumber", si.containsNumber);
   attrs += boolAttr("containsInteger", si.containsInteger);
-  if (si.minDate) attrs += ` minDate="${escAttr(si.minDate)}T00:00:00"`;
-  if (si.maxDate) attrs += ` maxDate="${escAttr(si.maxDate)}T00:00:00"`;
+  // 日期时间共享项自带 T 时刻尾巴（补修③ Z3：保时刻），只有纯日期才补 T00:00:00
+  const stampSuffix = (v: string): string => (v.includes("T") ? "" : "T00:00:00");
+  if (si.minDate) attrs += ` minDate="${escAttr(si.minDate)}${stampSuffix(si.minDate)}"`;
+  if (si.maxDate) attrs += ` maxDate="${escAttr(si.maxDate)}${stampSuffix(si.maxDate)}"`;
   attrs += ` count="${si.count}"`;
   const items = si.items
     .map((item) => {
@@ -297,7 +304,7 @@ function sharedItemsXml(si: PivotSharedItems): string {
         case "n":
           return `<n v="${escAttr(item.value ?? "")}"/>`;
         case "d":
-          return `<d v="${escAttr(item.value ?? "")}T00:00:00"/>`;
+          return `<d v="${escAttr(item.value ?? "")}${stampSuffix(item.value ?? "")}"/>`;
         case "b":
           return `<b v="${escAttr(item.value ?? "")}"/>`;
         case "e":
@@ -584,19 +591,31 @@ function pivotTableDefinitionXml(
   const isBlankText = (s: string): boolean => s === blankLabel || s === "(空白)" || s === "(Blank)";
   const selOf = (field: string): string | string[] | null | undefined => spec.filterSelections?.[field];
   // Y2（验收 2026-12-17）：面板侧的选中/基准标签是浏览器读源的显示文本（日期列如 2026-01-05），
-  // 保存链路的共享项文本来自快照原始值（同一个格是序列数 46027）——按日期桥对认，别再各说各话。
-  const labelMatchesSel = (label: string, sel: string | string[]): boolean =>
-    Array.isArray(sel) ? sel.some((s) => pivotLabelMatchesItem(label, s)) : pivotLabelMatchesItem(label, sel);
+  // 保存链路的共享项文本来自快照原始值（同一个格是序列数 46027）——日期列按日期桥对认，别再各说各话。
+  // 补修③（终验 §12.6-1/3/4）：桥只在共享项是日期形状（isDate）的列上启用，月/日在前的标签按
+  // 列口径（dateOrders）解析唯一解，不再双候选任对（镜像日期写回会取错共享项，Z1）；
+  // 非日期列保持精确相等（1.5/3-4 不做日期化，Z2）。
+  const dateOrderOf = (fieldIdx: number): PivotDateOrder | undefined =>
+    sharedItems[fieldIdx]?.isDate ? options.dateOrders?.[fieldIdx] : undefined;
+  const itemTextMatches = (fieldIdx: number, itemText: string, want: string): boolean => {
+    if (itemText === want) return true;
+    // 日期列：桥 + 列口径单解；非日期列：只有一侧是规范形（ISO / 序列数 / 年在前）才开桥
+    if (sharedItems[fieldIdx]?.isDate) return pivotLabelMatchesItem(itemText, want, dateOrderOf(fieldIdx));
+    return (isCanonicalDateKey(itemText) || isCanonicalDateKey(want)) && pivotLabelMatchesItem(itemText, want);
+  };
+  const labelMatchesSel = (fieldIdx: number, label: string, sel: string | string[]): boolean =>
+    Array.isArray(sel) ? sel.some((s) => itemTextMatches(fieldIdx, label, s)) : itemTextMatches(fieldIdx, label, sel);
   /** 选中标签 → 共享项下标（恒等项表下 @item == 共享项下标，探针 A4 已钉）；找不到返回 -1 */
   const sharedIndexOfLabel = (field: string, want: string): number => {
-    const items = sharedItems[idx(field)]?.items ?? [];
+    const fieldIdx = idx(field);
+    const items = sharedItems[fieldIdx]?.items ?? [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (it.kind === "m") {
         if (isBlankText(want)) return i;
         continue;
       }
-      if (pivotLabelMatchesItem(pivotSharedItemText(it, blankLabel), want)) return i;
+      if (itemTextMatches(fieldIdx, pivotSharedItemText(it, blankLabel), want)) return i;
     }
     return -1;
   };
@@ -622,10 +641,11 @@ function pivotTableDefinitionXml(
         if (Array.isArray(sel)) {
           // 多选（PV2-5）：multipleItemSelectionAllowed="1"，没选中的共享项打 h="1"（Excel 同款编码，探针 C2 已钉）
           const hidden = new Set<number>();
-          const items = sharedItems[idx(name)]?.items ?? [];
+          const fieldIdx = idx(name);
+          const items = sharedItems[fieldIdx]?.items ?? [];
           items.forEach((it, i) => {
             const label = it.kind === "m" ? blankLabel : pivotSharedItemText(it, blankLabel);
-            if (!labelMatchesSel(label, sel)) hidden.add(i);
+            if (!labelMatchesSel(fieldIdx, label, sel)) hidden.add(i);
           });
           return `<pivotField axis="axisPage" multipleItemSelectionAllowed="1"${dataAttr} showAll="0">${itemsXml(name, true, hidden)}</pivotField>`;
         }
@@ -703,11 +723,12 @@ function pivotTableDefinitionXml(
         baseFieldAttr = String(bfIdx);
         const items = sharedItems[bfIdx]?.items ?? [];
         const want = String(v.baseItem ?? "");
-        // Y2：基准项同样走日期桥——基准字段是日期列时，面板给的基准项是显示文本、共享项是序列数
+        // Y2：基准项同样走日期桥——基准字段是日期列时，面板给的基准项是显示文本、共享项是序列数。
+        // 补修③：桥只在 isDate 的列上走，且按列口径单解（baseItem 取到镜像日期的共享项 = Z1）
         const at = items.findIndex((it) => {
           if (it.kind === "m") return false;
           const txt = String(pivotSharedItemText(it, blankLabel) ?? "");
-          return txt === want || pivotLabelMatchesItem(txt, want);
+          return itemTextMatches(bfIdx, txt, want);
         });
         if (at < 0) {
           throw new Error(`值字段「${v.caption}」差异档的基准项「${v.baseItem ?? ""}」在字段「${bf}」的共享项里找不到`);
