@@ -1,0 +1,373 @@
+# 透视 v2 全量独立验收（verify-20261217-pivot-v2）
+
+> 验收对象：`hz915/pv2-9` @ `376607c`（四分支集成终态；验收分支 `hz915/pv2-accept` 从同一提交开出）。
+> 验收者：没写过这些代码的独立 worker；**只读验收 + 探针，未改产品代码**；不 push、不动 main。
+> 蓝本：`docs/plan-20261216-pivot-interactive.md`；交付报告：`docs/pv2-report.md`。
+> 数据全部是脚本自造的通用假数据（12 行 × 6 列：季度 / 区域 / 产品 / 销售额 / 数量 / 日期），期望值由 Python 手算的独立 oracle 给出，
+> 保存产物用 ElementTree + openpyxl 另起一套解析判读——不认产品解析器 / 自检器的结论。
+
+## 0. 结论
+
+| 项 | 结果 |
+|---|---|
+| 阻断 | **0** |
+| 应修 | **8 条**（中 4：Y1–Y4；低 4：Y5–Y8） |
+| 建议 | 7 条（J1–J7） |
+| 门禁 | Node 27 套全绿、数字与交付报告逐项一致；tsc 0 错；e2e 两跑都是 **680 ok / 11 FAIL**，失败清单逐条相同且就是既有抖动清单 |
+| 三处集成语义点 | 实现都对（独立复验通过）；但「XML 字段空间三段式」**没有任何回归用例钉住**——把修复回退掉，产品套件照样全绿（Y8） |
+| 五条主路径 | 应用内行为全部正确；②③④⑤ 的保存写回正确。问题集中在**保存链路的丢弃透出**与**几条交叉路径**（见 §6） |
+| WPS macOS 实开 | **未完成**：WPS 是前台应用且后台 `open` 不生效，切标签 / 读表需要前台驱动（`--restore-window`，须主人授权），见 §7 |
+
+**判定：暂不建议直接并 main。** 没有数据损坏、崩溃或修复弹窗类的阻断，也没有发现对 main 既有功能的回归（e2e 失败清单与既有抖动一致）；
+但 Y1–Y4 是这次要并进来的新功能自身主路径上的用户可见缺陷，都是小修。**建议补修 Y1–Y4、补上 Y8 的回归用例后复验再并**；
+若协调者裁定带问题并入，这批问题不会损坏既有文件与 main 既有行为，可作为跟修项——但 Y2 会让「日期列做页字段」的用户保存后静默丢掉透视表，不建议带出。
+
+## 1. 范围与方法
+
+- **worktree**：`/Users/hz/orca/workspaces/sheetpi/pv2-accept`，`git status` 起始干净；夹具四套按 `sheetpi-e2e-probe-gotchas` 先生成（`make-test-xlsx` / `make-big-xlsx` / `make-pivot-fixtures` 26 文件 / `make-pivot-a-check`）。
+- **dev server**：独立端口 5271；e2e 先跑一遍预热（首跑在 444 ok 处按已知现象崩掉：vite 日志 `dependency optimized: sql.js … reloading`），再跑两遍正式。
+- **独立判读**：`audit-tools/probes/pv2-accept/`（随本报告入库，不进门禁）——
+  - Node 纯函数探针 A / B：随机 600 例对拍独立 oracle；XML 全矩阵产件后用另一套解析核对 11 条判据；
+  - 浏览器探针（无头 Chrome + CDP，自造数据、真实点 UI、保存抓字节）：五条主路径 + 对抗场景共 13 个脚本；
+  - 变异核对：`git archive` 导出副本、各回退一处集成修复，看产品套件与本项目探针谁会红。
+- **没有做的**：WPS / Excel 实开（见 §7）；桌面版（Tauri）保存路径的实跑（只有代码级推断，已标注）。
+
+## 2. 门禁复跑
+
+| 门禁 | 本次实测 | 交付报告 | 结论 |
+|---|---|---|---|
+| `test-pivot-create` | 1473 / 0 | 1473 / 0 | ✅ |
+| `test-chart-wizards` | 214 / 0 | 214 / 0 | ✅ |
+| `test-regress-assistant` | 269 / 0 | 269 / 0 | ✅ |
+| `test-pivot` / `test-pivot-package` / `test-pivot-getpivotdata` / `test-confirm-undo` | 61 / 57 / 49 / 61，全 0 失败 | 同 | ✅ |
+| `test-i18n` / `test-i18n-live` / `test-ai-prompt-guard` | 22 / 7 / 8，全 0 失败 | 同 | ✅ |
+| `test-regressions` / `test-batch-ops` / `test-feature-toggles` / `test-assistant-api` | 121 / 182 / 38 / 94 | 同 | ✅ |
+| `test-voice` / `test-voice-lang` / `test-search` / `test-sheets-panel` | 182 / 15 / 73 / 30 | 同 | ✅ |
+| `test-companion` / `test-companion-prefs` / `test-qa-p1` | 105 / 35 / 102 | 同 | ✅ |
+| `test-regress-files-summary` / `test-regress-readrange` / `test-regress-markdown` / `test-char2text` / `test-daily` / `test-convert` | 112 / 59 / 47 / 31 / 46 / 退出 0 | 同 | ✅ |
+| `tsc --noEmit` | 0 错 | 0 错 | ✅ |
+| `vite build` | 通过（1.92s） | 过 | ✅ |
+| `cargo test` | 61 passed / 0 failed / 2 ignored | 61 / 0 / 2 | ✅ |
+| e2e 正式第 1 跑 | 680 ok / 11 FAIL | 680 / 11 | ✅ |
+| e2e 正式第 2 跑 | 680 ok / 11 FAIL | — | ✅ 两跑 FAIL 清单 md5 相同（`3e1c067d…`） |
+
+e2e 的 11 条 FAIL：底部求和 pill ×3、关闭最后一个标签名称稳定、隐藏标记、批量取消隐藏、批量删除确认弹窗、批量删除、隐藏行已展开、定位后留出上下文行、页面写回表格——与既有尾段抖动清单逐条一致，无透视段失败。
+
+## 3. 集成语义点复验（PV2-9 报告的三处）
+
+### 3.1 虚拟列 × 页字段过滤的原行号对位 ✅（且有回归钉住）
+
+- 自己的复现：`probe-a-filter-calc.ts`。数据里**被过滤掉的行放在前面、值与保留行完全不同**（错位取行必错），再加 600 例随机
+  （行数 3–42、Q1–Q4 + 空白、负数与小数、单选 / 多选 / 全部、三种公式含非线性 `销售额/数量` 与 `IF(销售额>200,…)`、五种聚合），
+  逐区域 + 总计对拍独立 oracle：**3201 通过 / 0 失败**。另验空过滤（sum 0 / count 0 / 其余 null，不回退到未过滤虚拟列）、双页字段、源列与虚拟列并存。
+- 变异 M1（把 `compute.ts` 的 `vs.calc[effectiveIdx ? effectiveIdx[r] : r]` 改回 `vs.calc[r]`）：产品 `test-pivot-create` **1471 / 2 FAIL**（`testPv25Pv27FilterPlusCalc` 抓到），本探针 1031 FAIL。→ 结论与回归都在。
+
+### 3.2 XML 分组 × 计算字段的字段空间三段式 ✅ 实现 / ❌ 门禁缺口（Y8）
+
+- 自己的复现：`probe-b-fieldspace.ts` 产出 **计算字段 0/1/2 × 分组 无 / 行数值 / 列日期 / 行+列 的 12 格全矩阵** + 6 个对抗变体；
+  `probe-b-check.py` 用 ElementTree 另起一套解析 + openpyxl 对象模型核对 11 条判据（个数与 `@count`、三段顺序、计算字段 `formula`/`databaseField="0"`、
+  `fieldGroup@par`=自身下标 / `@base`=源字段、追加 `pivotField` 的 axis 与 items=桶数+default、基字段退轴、`rowFields`/`colFields` 的 x 指到对应 axis、
+  `pageFields@fld/@item`、`dataFields@fld`、名字不重复、差异档 `baseField` 必须在轴上、四处接线）。
+- 结果：**12 格矩阵全部通过**；`筛选+计算字段+日期分组+多值`、`计算字段×值显示方式` 也通过——字段空间「源 → 计算 → 分组追加」实现正确
+  （例：源 6 + 提成 + 销售额2 ⇒ `fieldGroup par="7" base="3"`、`rowFields x=7`、`dataField fld=6/3`、`pageField fld=0 item=0`）。
+- 变异 M2（`xml.ts` cacheDefinition 的 `appendedIdx` 去掉 `+ calcFields.length`）与 M3（pivotTable 的 `axisIdx` 改回 `sharedItems.length + ord`）：
+  产品四套**全绿**（1473 / 0、214 / 0、61 / 0、57 / 0），`checkPivotPackage` 自检 17/17 个文件 **0 错误**，仓内 e2e 也没有一段同时带计算字段与分组；
+  本探针判读分别报 23 / 33 处不符。→ PV2-9 接手点第 1 条「都带回归或门禁钉住」对这一处不成立（Y8）。
+
+### 3.3 PV2-6 断言翻正重建 ✅（一处类型注解丢失，建议级）
+
+- 取 `pv2-4 → pv2-6` 在 `test-pivot-create.ts` 上的 diff：6 个带删除行的 hunk（5 处断言翻正 + 1 处期望类型扩展），逐行核对 HEAD：
+  - `percentOfTotal` 可刷新 / `percentDiff` 报原因 ✅；多重限制换成 `percentDiff` ✅；判定第 1 条放宽正反例 ✅；
+    F5-showdataas 夹具期望=可转换 + 档位 + 静态区对拍 ✅；值区断言带 `showDataAs` ✅（HEAD `test-pivot-create.ts:2706`）。
+  - `test-chart-wizards.ts`：`const built` 撞名改名 `builtSda`，断言原样 ✅。`make-pivot-fixtures.ts` 的 F5-showdataas 翻正（`numFmtId="10"`）✅。
+  - 丢失的只有一行类型注解：`ImportedFixtureExpectation.spec.values` 没带上 `showDataAs?: string`（pv2-6 加过）；`scripts/` 不在 `tsc` 范围内，运行无影响（J5）。
+
+## 4. 五条主路径端到端抽查
+
+每条都是真实点 UI（无头 Chrome + CDP）、自造数据、独立 oracle；括号内是探针与检查数（日志在 `temp/verify-pv2/logs/`）。
+
+### ① 提示条刷新 ✅（`s1_notice_refresh.py`，13 ok）
+
+- 提示条只对导入透视表出现，所以先建两张会话表保存、把产物当导入文件打开，再新建一张会话表（同时走 PV2-2 导入分支与 PV2-1 会话分支）。
+- 改源两格（D2 120→220、D11 205→305）→ 点提示条「刷新」→ toast「已按当前数据刷新 3 张透视表」→ 三张表静态区 = 改源后的独立 oracle
+  （导入表 1：东区 Q1 265 / Q4 305 / 总计 1715；导入表 2：甲 720、乙 590）→ 撤销栈 3→4（**一次刷新 = 一步撤销**）→ 撤销一步三张表同时回旧值、源改动仍在
+  → 重做恢复；刷新后文档标脏。
+
+### ② 字段面板改档 ✅（`s2_panel_respec.py`，25 ok / 1 FAIL=Y5）
+
+- 选区在表外无工具条、表内出现（带表名与 刷新 / 字段面板 / 查看）→ 面板四区回填当前 spec → 菜单把「季度」从列区换到行区：**草稿期画布不动**、预览已重算
+  → 应用：toast「已更新透视表（17 行 × 2 列）」、面板关闭，静态区 = 独立 oracle 的两级行布局（旧列区 C–F 清干净）。
+- 重开面板回填新四区；做草稿后「取消」→ 画布不动。第二次改档（挪回列区）→ 回原布局；撤销两步逐格回初始；重做两步回第二次改档。
+- 保存解包：恰 1 个部件，独立判读 11 条判据全过，`location ref="A1:F6"` 与静态区尺寸一致，产物静态区（openpyxl 读）= oracle；
+  openpyxl 读回 `rowFields=[1]` / `colFields=[0]` / `dataFields.fld=3`，缓存 `saveData="0" refreshOnLoad="1"`。
+- ⚠️ 另一文档验「改档 → 撤销 → 保存」：文件不含透视部件、静态值原样保留（符合「撤销后丢弃定义」的口径），**但「定义未写入」toast 从未显示**（Y5）。
+
+### ③ 页字段筛选 ✅（`s3_page_filter.py`，18 ok）
+
+- 带页字段建表：页行 A1/B1 = 季度 / (全部)，第 2 行空，结果区从 A3 起。选页值格 B1 → 工具条出下拉（(全部) / Q1 / Q2 / Q3 / Q4）。
+- 选 Q1 即应用：总计 1515→395（东区 165、西区 230，无南区行）、页值格 = Q1 → 撤销一步回 (全部) 与 1515 → 重做回 Q1。
+- 面板筛选区下拉选 Q2 → 草稿画布不动、预览已重算 → 应用 → 435、页值格 = Q2；下拉回 (全部) → 1515。
+- 保存解包：`pageField fld="0" item="0"`（→Q1）、`location ref="A3:B6"`（不含页行）、页行在产物里位于 ref 上方两行横排；openpyxl 读回 `pageFields=[(0,0)]`。
+
+### ④ 分组 ✅ 应用内与写回；WPS 实开未完成（`s4_grouping.py`，31 ok）
+
+- 数值分组：行=销售额，菜单「数值分组…」→ 起点 0 / 步长 100 / 上限 300 → 草稿画布不动 → 应用：`0-100 6/360、100-200 3/410、200-300 2/435、>300 1/310、总计 12/1515`
+  = 独立 oracle（floor 归桶）→ 撤销回 12 个叶行 → 重做 → 重开面板显示摘要「数值分组：0 ~ 300，步长 100」→ 清除分组 → 应用回叶行（清除生效）。
+- 日期分组：菜单给 按年 / 按季 / 按月；按季预览 `2026-Q1 830…`；改按月 → 应用 `2026-01 165 / 02 310 / 03 355 / 04 255 / 05 225 / 06 205` = oracle；撤销 / 重做 / 清除同上。
+- 保存解包（独立判读 + openpyxl）：数值——`cacheField 销售额2`、`fieldGroup par="6" base="3"`、
+  `rangePr groupBy="range" startNum="0" endNum="300" groupInterval="100"`、`groupItems` 4 个 `<s>`、`rowFields x=6`、`location A1:C7`；
+  日期——`日期2`、`par="6" base="5"`、`groupBy="months" startDate="2026-01-01T00:00:00" endDate="2026-06-28T00:00:00" groupInterval="1"`、6 个 `<d>`、`location A1:B8`。产物静态区与 Oracle 一致。
+- ❌ **WPS 打开刷新对拍未完成**：见 §7。产件已备好（`temp/verify-pv2/out/browser/s4-group-numeric.xlsx` / `s4-group-date.xlsx`）。
+
+### ⑤ 计算字段 ✅（`s5_calc_field.py`，25 ok）
+
+- 即时校验：`=SUM(销售额)` →「函数 SUM 不在支持范围（仅支持 IF / ROUND / ABS…）」且保存置灰；`=销售额*` / 未知字段 / 与源字段重名 / 空名称各有明确提示。
+- 合法公式（带前导 `=` 也接受）：字段云出现 fx 芯片，菜单只有「作为值」（不给行 / 列 / 筛选）→ 加入值区 → 草稿画布不动、预览出提成 →
+  应用：`东区 545 / 54.5、南区 405 / 40.5、西区 565 / 56.5、总计 1515 / 151.5` = 逐行求值再聚合的 oracle → 撤销回单值布局 → 重做。
+- 链式引用 `提成2 = 提成 + 数量` 可保存并应用（平均值 13.3 ≠ 对聚合值求值）；删除被引用的计算字段 → 连带删值条目、应用置灰。
+- 保存写回：`<cacheField name="提成" … formula="销售额*0.1" databaseField="0"/>`（不带前导 `=`），`dataField fld=6/7`，`pivotFields` 与 `cacheFields` 同为 8；
+  openpyxl 读回 `formulas=[('提成','销售额*0.1'),('提成2','提成+数量')]`。重载产物 → `pivot-list` 判可刷新 → 改源 → 提示条刷新 → 提成列按新源重算（1615 / 161.5）。
+
+## 5. 对抗场景
+
+| # | 场景 | 结果 | 探针 |
+|---|---|---|---|
+| A-1 | **虚拟列 × 页字段筛选 × 数值分组**三包叠加：行=销售额(分组 0/100/300) 筛选=季度(Q1) 值=求和(提成)+计数(销售额) | ✅ 静态区 = oracle（0-100 4.5/1、100-200 12/1、200-300 23/1、总计 39.5/3；`>300` 是全量源定义的空桶行，Excel 同款）；改源后单表刷新仍对；保存字段空间 源6+提成+销售额2 全对 | `s6a_stack3` 10 ok |
+| A-2 | **计算字段 × 值显示方式**：提成挂 总计百分比 + 平均值挂 差异（基准 区域/东区） | ✅ 35.97% / 26.73% / 37.29% / 100%，差异 0 / 2.6 / 3.225；百分比格 `0.00%`；`dataField … showDataAs="percentOfTotal" numFmtId="10"` 与 `showDataAs="difference" baseField="1" baseItem="0"` | `s6_cross_stack` 8 ok |
+| A-3 | **多表共存**：导入 2 张 + 会话 2 张；过户 1 张导入 + 改档 1 张会话 → 全部刷新 → 保存 | ✅ 4 张齐全、各在各的宿主表、4 个缓存；**未动的导入表表部件与缓存部件逐字节不变**；4 张独立判读全过 ⚠️ Y6 | `s7_multi_imported` 19 ok / 1 FAIL |
+| A-4 | **导入表改档后再次改档**：(a) 同会话两次；(b) 两次后撤销两步再保存；(c) 改档→保存→再改档→保存；(d) 首次改档就加页字段 | ✅ (a) 保存 = 第二次结构，旧部件摘除、新部件另起编号（pivotTable1 → pivotTable3），未动的表逐字节不变 ✅ (b) 原表部件逐字节不变 + toast「改档已失效」 ✅ (c) 保存后表回到导入身份、仍给字段面板、第二次结构与静态区正确 ❌ (d) Y1 | `s7b_imported_twice` |
+| A-5 | **撤销链深混合**：面板换区 → 加页字段（锚点迁移）→ 改源 → 单表刷新 → 加计算字段 → 加数值分组，6 步异构操作 | ✅ 每步恰好一个撤销步；撤销 7 步逐步回放（含建表那步工作表被移除）；重做 7 步逐步回放；末态保存独立判读全过、产物静态区 = 应用内 ⚠️ 另一文档 Y3 | `s8_undo_chain` 20 ok / 1 FAIL |
+| M | 杂项取证（读码得出的可疑交叉点） | ❌ Y2 / Y4 / Y7、⚠️ J1 / J3 / J6 | `s9_misc`、`s9b_misc_extra` |
+
+## 6. 问题清单
+
+每条给：现象 → 证据 → 根因位置 → 修法方向（只指方向，未改代码）。探针里对应一行标着【发现 Yx】的 `FAIL`，修复后应翻绿。
+
+### 应修·中（新功能主路径上的用户可见缺陷）
+
+**Y1 导入表「首次改档就加页字段」→ 应用失败，报引擎原始错误**
+- 现象：导入透视表（无页字段）→ 字段面板把某字段放进筛选区（选不选中都一样）→ 应用 → toast「Range is out of bounds. Max rows: 1000, Max columns: 26, Given range: {startRow:-2,…}」，表不变、面板不关。
+  改档保存之后（表回到导入身份）再加页字段同样失败。绕行：先应用一处别的改动（过户成会话 def），第二次再加页字段。
+- 证据：`s7b_imported_twice.py` (d)(e)；最小复现见 §5 A-4。
+- 根因：`src/pivot/pivotStore.ts:1319-1333` 按 `importedOrigin` 合成基座 def 时 `spec: options.nextSpec` 用的是**新** spec，
+  于是 `:1367` 的 `oldHadPageFields` 读到新 spec（有页字段）→ `:1369` 判定不需要迁移 → 锚点仍在 A1，`:1392` 却按「旧表带页字段」给 `clearTopRows: 2`
+  → `src/pivot/pivotStore.ts:528-532` 清区从第 −2 行开始。会话 def 路径（def.spec 是旧 spec）不受影响，所以 e2e 15.8b2（导入表原本就带页字段）没抓到。
+- 方向：基座 def 的「旧」属性取自被改档的那张表（`prepareImportedPivotEdit` 手里已有 `parsed.filters`），不要取 `nextSpec`；迁移时一并处理 Y7。
+
+**Y2 日期列做页字段筛选 / 差异档基准字段：应用内可用，保存后透视表定义丢失且无提示**
+- 现象：页字段选日期 `2026-01-05` → 应用内静态区正确（东区 120 / 总计 120）→ 保存产物 **0 个透视部件**（只剩静态值）；差异档基准字段=日期同理；
+  页字段选中项后来在源里被改名 → 刷新 → 保存，同样 0 个部件。三种情形全程只看得到「已下载 xxx.xlsx」。
+- 证据：`s9_misc.py` M2 / M3 / M6（M2 源格：浏览器 `getValue()` = `'2026-01-05'`，快照 `cell.v` = `46027`）。
+- 根因：面板 / 刷新用浏览器读源，日期样式的数值格取**显示文本**（`pivotStore.ts:626-629`）；保存链路用快照原始值（`:184-222`，序列数），
+  只有「日期分组」会转 ISO（`:267-285`）。于是 `filterSelections` / `baseItem` 里的显示文本在写出器里找不到
+  （`src/pivot/xml.ts:596-600`、`:626-631` 抛错）→ `attachCreatedPivots` 记 `attach-failed` 后丢弃（`pivotStore.ts:363-365`）。
+- 方向：保存链路与面板用同一套类型化读源（或把日期列的标签统一成 ISO / 序列数可解析的形式）；找不到选中项时至少透出原因（依赖 Y5）。
+
+**Y3 改档后撤销再保存：只动数据区的改档拦不住，写出的定义与静态区不一致**
+- 现象：行=销售额 的会话表 → 应用数值分组 → 应用清除分组 → 撤销一步（静态区回到分组态）→ 保存：toast「已保存，透视表已保留」，
+  产物里**静态区是分组态**（`0-100 360 …`），**透视部件却不带 fieldGroup**（定义 = 已清除分组的那版）。按 `refreshOnLoad="1"` 与该定义，Excel / WPS 打开刷新后应变成 12 个叶行，与界面所见不同（推断，未实开）。
+- 证据：`s8_undo_chain.py` 第二段；产物 `temp/verify-pv2/out/browser/f-b-undo-then-save.xlsx`。
+- 根因：会话 def 只在「导入改档」或「带页字段选中项」时留整区指纹（`pivotStore.ts:901`）；`attachCreatedPivots` 只比对表头
+  （`:322`，整区比对 `:328` 仅在带 `area` 时做）。分组增删、差异档换基准项等改档表头不变，撤销后表头指纹照样对得上。
+- 方向：经 `applyPivotRespec` 更新过的 def 一律带整区指纹（与 PV2-4 对导入改档表的处理一致）；丢弃后要能被用户看到（Y5）。
+
+**Y4 字段菜单「清除该字段」连带清空计算字段、页字段选中项与分组**
+- 现象：草稿里有页字段选中（产品=甲）、计算字段、数值分组 → 对一个**不在任何区**的字段（日期）点「清除该字段」→
+  页字段下拉回到 (全部)、计算字段清单变空（值区的提成条目显示成「第7列」）、分组被清。没有计算字段时「应用」不拦截，应用后表的页字段筛选被静默丢掉。
+- 证据：`s9_misc.py` M1；`s9b_misc_extra.py` M1b。
+- 根因：`src/modals/PivotZoneEditor.tsx:142-149` 的 `clearField` 返回的新 cfg 没带 `...p`，PV2-5/7/8 后加的 `filterSelections` / `calcFields` / `grouping` 三个可选键被整体丢掉（PV2-3 时的遗留，其余操作都是 `{ ...p, … }`）。
+- 方向：`clearField` 改成 `{ ...p, filters, rows, cols, values }`。
+
+### 应修·低
+
+**Y5 「定义未写入」toast 从不显示（保存链路丢弃透视定义时没有任何提示）**
+- 现象：会话表改档 → 撤销 → 保存；或 Y2 的三种情形。文件里没有透视表，界面只报「已下载 xxx.xlsx」。变更观察器逐次采样保存全程的 toast，只有「已下载」。
+- 证据：`s2_panel_respec.py` 第二段（`MutationObserver` 采样）；`s9_misc.py` M2 / M3 / M6。
+- 根因：`src/App.tsx:2200-2212` 的 `applyCreatedPivotSaveResult` 调 `showToast(dropDef)` 之后，同一个同步块里紧接着又调一次 `showToast`（下载分支 `:2400-2410` 的「已下载」，写回已有文件分支 `:2370` 的「已保存」）；`showToast` 是单槽（`:706-709`），前一条从未渲染。
+  写回分支为代码级推断（浏览器里只实测了下载分支）。
+- 方向：把丢弃原因并进保存结果的那条 toast（或做队列）；`attach-failed:` 带上原因文本而不是统一文案。导入改档的「改档已失效」在确认框之前弹，能闪现到被「已下载」顶掉为止，同样受后半段影响。
+
+**Y6 过户表在「全部刷新」时被多报一条「不支持应用内刷新」**
+- 现象：导入表改档（过户）后点提示条「刷新」→ toast 第一行「已按当前数据刷新 4 张透视表」，第二行「Acc Imported2：不支持应用内刷新：未能读取该导入透视表的结构」——这张表实际已按会话表刷新成功。不改档时没有这条。
+- 证据：`s7_multi_imported.py`；隔离复现（同数据三组：不改档 ✅ / 改会话表 ✅ / 改导入表 ❌）。
+- 根因：`src/pivot/pivotStore.ts:1221-1230` 的收尾循环对 `importedNames` 里没在导入分支处理过的名字一律报不支持，没排除「已在会话 defs 里」的过户表；同时 `res.ok` 因此为 false，AI 的 `pivot_op refresh` 的回执也会带上这条 unsupported（代码级推断，未实跑）。
+- 方向：收尾循环跳过 `sessionNames`。
+
+**Y7 改档加页字段时旧表头第 2 行残留在新表上方**
+- 现象：行=区域 列=季度 的会话表（6 列）→ 面板加页字段 → 锚点 A1→A3，页行写在第 1 行，**第 2 行 C–F 残留 `Q2 Q3 Q4 总计`**（原表头第 2 行），并随保存写进文件（`location A3:F8` 上方一行脏数据）。
+- 证据：`s9b_misc_extra.py` M7；保存产物回读确认。导入表触发了迁移的路径（Y1 修复后）同样会有。
+- 根因：`pivotStore.ts:1369-1394` 迁移时只从**新**锚点起清旧区，页行条带（`:553-563`）宽度只有页字段的两列，原锚点起第 1–2 行、第 3 列以远的旧表头没人清。
+- 方向：迁移前先按旧锚点清掉旧区域（`def.rows × def.cols`），再写页行与新区。
+
+**Y8 门禁缺口：XML 字段空间三段式没有回归用例**
+- 见 §3.2：变异 M2 / M3 在产品套件与自检器下全绿。`probe-b-fieldspace.ts` + `probe-b-check.py` 的 12 格矩阵可直接改成 `test-pivot-create.ts` 的一组断言
+  （至少：计算字段 + 分组并存时 `fieldGroup@par`、`rowFields/colFields` 的 x、`dataField@fld`、`cacheFields/pivotFields count`）。
+
+### 建议
+
+- **J1 已分组字段做差异档基准字段**：基准项下拉给的是源列原值（`20 / 45 / 75 …`）而不是桶标签（`PivotZoneEditor.tsx:188`）→ 应用内差异列**全空白**，
+  写出 `baseField="3" baseItem="7"`——`baseField` 指向已退轴的源字段（`xml.ts:622-632`），应为追加的分组字段下标 + 桶序。建议基准字段下拉里隐藏已分组字段，或补齐桶标签口径。证据 `s9_misc.py` M4。
+- **J2 分组追加字段重名不校验**：计算字段叫「销售额2」而「销售额」已分组（或源表本来就有「销售额2」列）时，写出两个同名 `cacheField`，自检 0 错误。
+  证据 `probe-b-check.py` 的 `dup-name` / `dup-name-src`（I9）。建议生成追加名时跳过已占用的名字。
+- **J3 分组表保存后同一会话即只读**（已知边界，帮助文案口径一致）：保存后会话 def 清空，表按导入表判定 `groupedField` → 工具条只剩 刷新 / 查看，
+  改源再刷新提示「字段「销售额2」带数值分组（range）」，AI 的 `pivot-refresh` 回 `ok:false`。刚建表的用户容易困惑，建议文案里点明「保存后需重建」。证据 `s9_misc.py` M5。
+- **J4 删除被其他公式引用的计算字段**：引用它的公式在清单里不标错，只有一条通用警示「当前配置无法生成透视表」，要打开编辑器才看得到具体原因（`PivotFieldPanel.tsx:89-96` 只在编辑器打开时校验）。
+- **J5 测试类型注解丢失**：见 §3.3。
+- **J6 页字段选中项在源里消失后的应用内状态**：刷新后页值格仍显示旧标签「Q2」、下拉当前值为空、表只剩「总计 0」，没有提示。建议回退成 (全部) 并提示。
+- **J7 WPS / Excel 实开未做**：见 §7；PV2-9 的 8 项对拍矩阵本次未能独立复现。
+
+## 7. 未完成项：WPS macOS 实开
+
+- 任务要求分组「保存 → WPS 打开刷新分组一致」。尝试：`open -g -a wpsoffice <自造文件>` 两次（退出码 0），用 `orca computer` 读窗口——WPS 只有一个窗口、前后四次截图逐字节相同（标签数不变），
+  文件没有打开成新标签；`hotkey Ctrl+Tab` 被拒：`background_unavailable — this app is in front and the target window is not its key window`；
+  「访问标签页」按钮后台点击 `suspected_noop`；标签栏不进 AX 树，无法按元素定位到我的标签。
+- 需要前台才能继续（`--restore-window` 会把 WPS 顶到前台、接管键盘指针），按 computer-use 规则不能自行添加，须主人授权。
+- 已做到的替代证据：两份分组产物过了独立判读（`fieldGroup` / `rangePr` / `groupItems` / 轴下标 / 接线）与 openpyxl 对象模型读回，形状与 8a 探针定稿一致。
+  **「WPS 打开不弹修复、刷新后分组一致」这一条仍是 PV2-9 的自述，没有第二双眼睛看过。**
+- 留给手点的文件（全在 `temp/verify-pv2/out/browser/`）：`s4-group-numeric.xlsx`、`s4-group-date.xlsx`；建议一并开一下 Y1–Y3 的产物看 Excel / WPS 的表现：
+  `f-b-undo-then-save.xlsx`（静态区分组、定义无分组）、`m4-grouped-diff.xlsx`（`baseField` 指向退轴字段）；另有 `temp/verify-pv2/out/b/` 里的 `b-dup-name.xlsx` / `b-dup-name-src.xlsx`（同名 cacheField）、`b-diff-grouped.xlsx`。
+- 副作用说明：那两次 `open -g` 没有在 WPS 里留下任何可见变化（前后窗口截图逐字节相同，标签数不变）。不排除 WPS 在下次被激活时补开；若看到 `pvacc-wps-group-numeric.xlsx` 或 `s4-group-numeric.xlsx` 标签，是本次留下的自造文件，关掉不保存即可。本次没有点过、改过 WPS 里任何已有的标签。
+
+## 8. 复跑
+
+```sh
+node node_modules/vite/bin/vite.js --port 5271 --strictPort --host 127.0.0.1 &
+export SHEETPI_URL=http://127.0.0.1:5271/
+audit-tools/probes/pv2-accept/run-all.sh     # 说明见同目录 README.md；标【发现 Yx】的 FAIL 是本报告的问题，修复后应翻绿
+```
+
+| 探针 | 本次结果 | 其中的 FAIL |
+|---|---|---|
+| 探针 A（过滤 × 计算字段） | 3201 / 0 | — |
+| 探针 B（字段空间独立判读，18 件） | 685 / 4 | `diff-grouped` ×2（J1）、`dup-name` ×1、`dup-name-src` ×1（J2）；12 格矩阵全过 |
+| s0 冒烟 | 2 / 0 | — |
+| s1 提示条刷新 | 13 / 0 | — |
+| s2 字段面板 | 25 / 1 | Y5 |
+| s3 页字段 | 18 / 0 | — |
+| s4 分组 | 31 / 0 | — |
+| s5 计算字段 | 25 / 0 | — |
+| s6 计算字段×值显示方式 | 8 / 0 | — |
+| s6a 虚拟列×筛选×分组 | 10 / 0 | — |
+| s7 多表共存 | 19 / 1 | Y6 |
+| s7b 导入表二次改档 | 24 / 2 | Y1 ×2 |
+| s8 撤销链 | 20 / 1 | Y3 |
+| s9 杂项 | 11 / 6 | Y2 ×2、Y4、J1、J6、Y2+Y5 |
+| s9b 补充 | 2 / 2 | Y4、Y7 |
+
+---
+
+*验收完成于 2026-12-17。无阻断；应修 8 条（Y1–Y4 为中）；WPS 实开因前台限制未完成；不动 main。*
+
+---
+
+## 9. 补修（分支 `hz915/pv2-fix` / `hz915/pv2-9-fix`，基于 pv2-9 @376607c，2026-12-17）
+
+按本报告 Y1–Y8 逐条修复，每条独立提交；验收探针（audit-tools/probes/pv2-accept/，未改动一字）里
+标【发现 Yx】的 FAIL 全部翻绿。验收原文（§0–§8）保持原样放在上方。
+
+### 9.0 提交清单
+
+| # | 提交 | 内容 |
+|---|---|---|
+| Y4 | `1464529` | `PivotZoneEditor.pivotCfgOps.clearField` 改为 `{ ...p, filters, rows, cols, values }`，不再丢 `filterSelections / calcFields / grouping` |
+| Y1 | `a597142` | `ImportedOriginInfo` 新增 `baseSpec`（原表 convertImportedPivot 产物，App.tsx `prepareImportedPivotEdit` 登记时带上）；`applyPivotRespec` 合成基座 def 用它，不再拿 `nextSpec` 冒充旧表 |
+| Y7 | `c5073ff` | `applyPivotRespec` 锚点迁移分支：迁移前按旧锚点清掉旧区域（def.rows × def.cols），页行条带只盖两列的残留清干净 |
+| Y2 | `06013aa` | ①model.ts 新增 `dateLabelToIso / excelSerialToIso / pivotLabelMatchesItem`（显示文本 ↔ 序列数按日粒度互认）；②xml.ts 写出器三处下标查找（pageField@item、多选隐藏项、差异档 baseItem）走同一对认；③`computeRefreshedPivot` 重算前清洗页字段选中项（标签在源里消失→重置为「全部」，多选保留仍存项） |
+| Y3 | `62e28ed` | `PivotSessionDef` 新增 `respeced`，`applyPivotRespec` 置真；`computeRefreshedPivot` 的 keepArea 加 `def.respeced`，选中项被清洗时显式清掉残留旧整区指纹 |
+| Y5 | `ede1173` | `applyCreatedPivotSaveResult` 不再直接 toast，丢弃原因随回执返回（`dropMessages`）；`attach-failed / self-check-failed` 带引擎原因（新 i18n 键 `pivot.pv2.dropDefReason`，zh/en 对称）；摘旧预检的「改档已失效」攒进 `dropNotes` 并进收尾 toast，确认框取消/静默中止路径在 abort 处单独弹；新 `composeSaveToast` 组装（showToast 单槽） |
+| Y6 | `972b089` | `refreshPivot` 收尾循环跳过 `sessionNames`（过户表已在会话分支刷新成功，不再多报 unsupported-imported） |
+| Y8 | `87bb650` | `scripts/test-pivot-create.ts` 新增 `testPv27Pv28FieldSpace`：计算字段 0/1/2 × 分组（无/行数值/列日期/行+列）12 格矩阵 + 筛选+计算字段+日期分组+多值全叠加格，逐格断言 cacheFields/pivotFields count、fieldGroup@par/@base、追加 cacheField、rowFields/colFields x、追加 pivotField axis+items、dataField@fld、pageField@fld/@item、整包校验零错误 |
+
+回归用例（同在 test-pivot-create.ts，共 +139 断言）：
+- Y2 `testPv2Y2DateLabelBridge`：快照序列数网格 + 日期页字段选中 → 部件写出且 `@item` 指对序列数共享项（「定义必在」）；差异档基准字段=日期 → baseItem 下标指对；失效/有效/部分有效选中三态清洗。
+- Y3 `testPv2Y3RespecAreaFingerprint`：撤销态（静态区分组、def=叶行态+respeced）保存 → 部件数 0；静态区与 def 一致时定义必在 + 整包零错误。
+- Y8 见上；**变异核对**（git archive 副本）：M2（appendedIdx 去掉 `+ calcFields.length`）与 M3（axisIdx 改回 `sharedItems.length + ord`）各自令本套件报 **12 FAIL**（修复前四套全绿）——验收 §3.2 的门禁缺口由此钉住。
+
+### 9.1 门禁终态（全部实测）
+
+| 门禁 | 结果 |
+|---|---|
+| `tsc --noEmit` | 0 错 |
+| `test-pivot-create` | **1612 通过 / 0 失败**（基线 1473 + 新增 139） |
+| `test-pivot` / `test-pivot-package` / `test-pivot-getpivotdata` | 61 / 57 / 49，全 0 失败（= 基线） |
+| `test-chart-wizards` | 214 ok / 0 FAIL（= 基线） |
+| `test-regress-assistant` | 269 ok / 0 FAIL（= 基线） |
+| `test-confirm-undo` | 61 passed / 0 failed（= 基线） |
+| `test-i18n` / `test-i18n-live` / `test-ai-prompt-guard` | 22 / 7 / 8，全 0 失败（= 基线，守卫基线未刷） |
+| `test-regressions` / `test-batch-ops` / `test-feature-toggles` / `test-assistant-api` | 121 / 182 / 38 / 94（= 基线） |
+| `test-voice` / `test-voice-lang` / `test-search` / `test-sheets-panel` | 182 / 15 / 73 / 30（= 基线） |
+| `test-companion` / `test-companion-prefs` / `test-qa-p1` | 105 / 35 / 102（= 基线） |
+| `test-regress-files-summary` / `test-regress-readrange` / `test-regress-markdown` / `test-char2text` / `test-daily` / `test-convert` | 112 / 59 / 47 / 31 / 46 / 退出 0（= 基线） |
+| `vite build` | 通过（1.5s） |
+| e2e 正式两跑 | 都是 **680 ok / 11 FAIL**，FAIL 清单 md5 两跑一致（`ad2f7a74…`），失败清单与既有尾段抖动逐条相同，无透视段失败 |
+| `cargo test` | 未跑（本轮零 Rust 改动；pv2-9 基线 61/0/2） |
+
+### 9.2 验收探针复跑（探针一字未改）
+
+| 探针 | 验收基线 | 本次 | 【发现 Yx】翻绿 |
+|---|---|---|---|
+| 探针 A（过滤 × 计算字段） | 3201 / 0 | 3201 / 0 | — |
+| 探针 B（字段空间独立判读，18 件） | 685 / 4 | 685 / 4（同 4 条 = J1×2 + J2×2，建议级） | — |
+| s0 冒烟 | 2 / 0 | 2 / 0 | — |
+| s1 提示条刷新 | 13 / 0 | 13 / 0 | — |
+| s2 字段面板 | 25 / 1（Y5） | **26 / 0** | Y5 ✓ |
+| s3 页字段 | 18 / 0 | 18 / 0 | — |
+| s4 分组 | 31 / 0 | 31 / 0（首跑 CDP 断连环境抖动，复跑全绿） | — |
+| s5 计算字段 | 25 / 0 | 25 / 0 | — |
+| s6 计算字段×值显示方式 | 8 / 0 | 8 / 0 | — |
+| s6a 虚拟列×筛选×分组 | 10 / 0 | 10 / 0 | — |
+| s7 多表共存 | 19 / 1（Y6） | **20 / 0** | Y6 ✓ |
+| s7b 导入表二次改档 | 24 / 2（Y1×2） | **25 ok / 1 FAIL**（见下） | Y1 ✓（两条「已更新透视表…」） |
+| s8 撤销链 | 20 / 1（Y3） | **21 / 0** | Y3 ✓ |
+| s9 杂项 | 11 / 6（Y2×2、Y4、J1、J6、Y2+Y5） | **16 / 1**（唯一 FAIL = J1，建议级） | Y2 ✓×2、Y4 ✓、Y5 ✓；**J6 顺带翻绿**（选中项清洗使页值格回「(全部)」，未额外做提示） |
+| s9b 补充 | 2 / 2（Y4、Y7） | **4 / 0** | Y4 ✓、Y7 ✓ |
+
+两条说明：
+- **s7b 剩下的一条 FAIL 是探针的旧前提断言，不是产品问题**：「(d) 失败后表未被改动（静态区 = 原值）」按 Y1 的 bug 行为写死「首次改档加页字段必然失败」；修复后 (d) 应用**成功**（另一条断言 `d1.applied` 正是【发现 Y1】、已翻绿），表自然被改写为新区——两条互斥，修后必翻这条。未改探针原文。
+- s4 首跑在 CDP WebSocket 断连（`Connection to remote host was lost`，环境抖动）；复跑 31/0。同批 s5–s7b 未受影响。
+
+### 9.3 WPS macOS 实开补验（restore_window 经主人授权；只碰 5 个自造文件）
+
+做法：`open -a wpsoffice <文件>` + orca computer（AX 树 / 坐标点击 / `screencapture -x` 全屏核实）。
+WPS 的浮动弹窗（「希望替换掉…目标单元格的内容吗?」「此工作簿已引用其他表格数据…」）是 list-windows
+不列出的独立窗口：坐标点击报 `window_not_focused` 时错误信息会透露覆盖点的真实 window id，
+对该 id 跑 `get-app-state` 拿弹窗 AX 树再点按钮。
+
+| 产物 | 结果 |
+|---|---|
+| `s4-group-numeric.xlsx` | ✅ 打开无修复弹窗；WPS 识别为真透视表（分析页签激活、字段面板显示追加字段「销售额2」在行区）；桶 0-119 6/360、120-219 4/615、220-310 2/540、总计 12/1515 与文件静态区一致。**强验证**：改源 D2 120→999 后点分析「刷新」→ 桶重算 0-119 6/360、120-219 **3/495**、220-319 2/540、新桶 **920-999 1/999**、总计 12/**2394** —— 数值分组在 WPS 打开/刷新/重算全程一致 |
+| `s4-group-date.xlsx` | ✅ 无修复弹窗；月桶 1月~6月 = 165/310/355/255/225/205、总计 1515（= oracle）；字段面板「日期2」在行区。**强验证**：改源 F2 2026-01-05→2026-07-05 后刷新 → 1月 **45**、新增 **7月 120** 桶、总计仍 1515 |
+| `m2-date-page.xlsx`（Y2 产物） | ✅ 定义存活：打开无修复弹窗、识别为透视表（名 Acc M2、字段面板 日期 在筛选器区、区域在行区）。磁盘文件 `pageField fld="5" item="0"`（→ 共享项 `<n v="46027">`= 2026-01-05）核对无误。⚠️ **新发现（建议级，见 9.4-①）**：WPS 的 open-refresh 弹一次「替换目标单元格内容」确认；确认后页字段选中显示 (全部)、总计 1515 —— 选中项未保持 |
+| `m3-date-diff.xlsx`（Y2 产物） | ✅ 定义存活：日期行标签按日期渲染（2026/1/5 … 2026/6/28）、透视表名 Acc M3。⚠️ 同 9.4-①：**差异列全 #N/A**（文件里 `showDataAs="difference" baseField="5" baseItem="0"` 核对无误） |
+| `m7-respec-page.xlsx`（Y7 产物） | ✅ 全对：页行「产品 / (全部)」在第 1 行、**第 2 行整行空**（点选 A2 后 AX 公式栏读数为空，蓝 S 角标是输入法浮层非单元格内容）、新表锚 A3 起（求和项:销售额 / 列标签 / Q1–Q4 / 总计）、数值逐格 = oracle（东区 165/80/95/205=545、西区 230/45/160/130=565、南区 −/310/5/20/75=405、总计 395/435/275/410/1515）；字段面板 产品→筛选器、区域→行、季度→列 |
+
+### 9.4 补修期间的新发现（建议级，不在 Y1–Y8 范围、未改动）
+
+1. **日期列共享项写成数值序列数，WPS 重建日期层级后索引引用失配**：写出器对日期列产出
+   `<n v="46027"/>` 型共享项（`containsNumber="1"`、cacheField `numFmtId="0"`）。Excel 语义可接受
+   （@item/baseItem 按下标引用成立），但 WPS 打开刷新时按日期层级重建字段，页字段选中回退「全部」
+   （m2）、差异档 baseItem 解析失败整列 #N/A（m3）。方向：日期列共享项改写 `<d v="…T00:00:00"/>`
+   + `containsDate` + `numFmtId="14"`（Excel 样本同款），预计同时修好两处；涉及写出器形状变更，
+   需要同步动 probe-b 判读与既有断言（多处断言 `containsNumber="1"`），建议单开一轮。
+2. **WPS open-refresh 的「替换目标单元格内容」确认框**（m2 触发，s4 两件未触发）：一次性人工确认，
+   非修复弹窗；疑与 m2/m3 的 location ref 和 WPS 重算尺寸差异有关，随 9.4-1 一并观察。
+3. `scripts/test-pivot-create.ts` 的 `testPv25XmlWriteBack` 里遗留一行调试输出（`console.log("DBG roundTrip …")`，
+   pv2-6 断言翻正重建时带入），不影响结果；顺手清可随下一轮。
+
+### 9.5 给复验的核对点清单
+
+1. 门禁数字按 §9.1 复跑；test-pivot-create 应得 1612/0（比验收基线多的 139 条全部来自 Y2/Y3/Y8 新回归）。
+2. 探针复跑按 §9.2 对照；**只看【发现 Yx】行**——s7b 的「(d) 失败后表未被改动」FAIL 属探针旧前提（9.2 说明一），
+   s9 的 J1 / 探针 B 的 J1×2 + J2×2 属建议级未修项，预期保持 FAIL。
+3. Y2 的「定义必在」回归：`test-pivot-create.ts` 搜 `testPv2Y2DateLabelBridge`（快照序列数 + 日期页字段 →
+   部件数 1、@item 指对）；想验证有牙可对 `src/pivot/model.ts` 的 `pivotLabelMatchesItem` 做变异（改成恒 false），
+   该用例与 Y8 矩阵应同时红。
+4. Y3 的回归：`testPv2Y3RespecAreaFingerprint`（撤销态保存部件数 0 / 一致态必在）；变异点
+   `src/pivot/pivotStore.ts` 的 `keepArea` 去掉 `def.respeced === true` 即红。
+5. Y8 变异核对已在补修时做过：M2/M3 各 12 FAIL（见 §9.0）；复验可抽查任一。
+6. WPS 实开可按 §9.3 抽查；5 个自造文件里 s4 两件的**源数据被我改过且未保存**（D2=999、F2=2026-07-05，
+   就在 WPS 内存里）——复验重开文件前先关掉不保存，或以磁盘文件为准重新打开。
+7. 分支：`hz915/pv2-fix` 与 `hz915/pv2-9-fix` 同点推进（fix 分支由协调者建、9-fix 为本次工作分支），
+   全部提交在 `87bb650`（Y8）为头；未 push、未动 main。
+
+*补修完成于 2026-12-17。Y1–Y8 全部修复、验收探针【发现 Yx】全翻绿、门禁全绿、WPS 补验完成（2 组分组件强验证 + Y2/Y7 产物实开）；新发现 3 条建议级（§9.4）未动。*
