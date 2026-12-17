@@ -85,7 +85,7 @@ Node 27 套逐套（Windows）：`test-pivot-create 1727/0`、`test-chart-wizard
 2. 对每个透视表调用 `PivotTable.RefreshTable()`（WPS 真实重算/刷新）；
 3. 逐格核对刷新后的值、表头、页字段当前页、数字格式与字段列表；
 4. 用 WPS `ExportAsFixedFormat` 把刷新后的透视表页经 WPS 渲染导出 PDF → PNG，入库作为**WPS 渲染的视觉证据**。
-自造产物副本放 `temp/verify-pv2/win-wps/`（gitignored），**未碰主人真实文件**。
+自造产物副本放 `temp/verify-pv2/win-wps/`（gitignored），**未碰主人真实文件**。像素级 GUI 目检已在第二轮（主人桌面会话在线后）补做，见 §3.4。
 
 **结果：33 ok / 0 FAIL**（`temp/verify-pv2/win-gates/logs/wps-verify.log`）；所有产物 WPS 打开与刷新后一致，无修复/报错；Z7 产物以默认 `DisplayAlerts`（不抑制弹窗）打开耗时 0.09s 正常返回，无替换确认框阻塞。
 
@@ -109,9 +109,27 @@ Node 27 套逐套（Windows）：`test-pivot-create 1727/0`、`test-chart-wizard
 - WPS GUI 受限留证：`docs/pv2-win-wps-assets/wps-gui-window-stuck-loading.png`。
 - SheetPi 应用 UI 截图（headless Chrome 真实点 UI，共 12 张）：`docs/pv2-win-app-assets/app-01-notice-modified.png`、`app-01-notice-refreshed.png`、`app-01-notice-undo.png`、`app-02-panel-draft.png`、`app-02-panel-applied.png`、`app-03-page-Q1.png`、`app-04-sda-panel.png`、`app-04-sda-applied.png`、`app-05-calc-panel.png`、`app-05-calc-applied.png`、`app-06-group-draft.png`、`app-06-group-applied.png`。
 
+### 3.4 像素级 WPS GUI 目检补做（第二轮，主人桌面会话在线后，2026-12-17）
+
+- 环境：主人 RDP 桌面会话恢复在线（`qwinsta`: `rdp-tcp#0` 运行中），WPS GUI 窗口正常渲染。操作方式：`wps.exe /prometheus /et <自造副本>` 打开真实窗口；页签点击被任务管理器（主人已有前台窗口，未动它）挡住、orca `--restore-window` 报 `window_not_focused`，改用 COM `GetActiveObject('KET.Application')` 附着到**这个可见实例**切换工作表；orca 窗口截图即真实 WPS GUI 像素（非 COM 导出）。注意：后台窗口切页签不重绘，首批截图出现陈旧帧/黑帧，改用「最小化→还原（置前+强制重绘）+ `RedrawWindow`」后 17 张全部为真实渲染帧。
+- 七项逐项（判定全部 ok；每项截图路径见下，均为 `docs/pv2-win-wps-assets/gui-*.png`）：
+
+| # | 场景 | WPS GUI 实测（像素级） | 判定 | 截图 |
+|---|---|---|---|---|
+| 1 | 提示条刷新 | `07-refresh-multi`：源表 Sheet1 D2=220 在位；透视表1 东区 Q1 265 / 总计 1615（= SheetPi 刷新后），4 张表逐格一致；WPS 行序 东/西/南（SheetPi 东/南/西，既有行序差异）。SheetPi 侧「改源→刷新→值变→撤销」截图见 §3.2 表 1 行（app-01-*） | ok | `gui-07-refresh-multi-src.png`、`gui-07-refresh-multi-sheet-pivot1..4.png` |
+| 2 | 字段面板改档 | `08-respec-session` 矩阵逐格 = SheetPi（东区 165/80/95/205/545 … 总计 1515）；`11-respec-out`（季度列→行 + 值区加数量求和）18 行×3 列：Q1 395/9、东区165/5、西区230/4 … 总计 1515/32 逐格一致；字段窗格 行=季度+区域、值=求和项:销售额+求和项:数量 | ok | `gui-08-respec-session-pivot.png`、`gui-11-respec-out-pivot.png` |
+| 3 | 页字段筛选 | `01-page-Q1`：页字段行 季度/Q1，东区 260 / 西区 220 / 总计 480；字段窗格 筛选器=季度、行=区域、值=求和项:销售额；分析/设计页签出现（WPS 识别为透视表） | ok | `gui-01-page-Q1-pivot.png` |
+| 4 | 值显示方式 | `02-sda-percent`：24.53%/33.02%/57.55%、20.75%/21.70%/42.45%、45.28%/54.72%/100.00% 逐格一致，0.00% 数字格式生效；`06-diff-date`：2026/1/5=-30、2026/2/11=60 一致；基准项 2026/5/1 与总计 WPS 显示空白（WPS 对差异档基准项/总计的既有展示语义，SheetPi 静态区记 0；另以 m3-date-diff / a2-calc-sda 复核 WPS 对基准项一律空白）、行序 WPS 1/5,5/1,2/11 | ok（展示差异既有） | `gui-02-sda-percent-pivot.png`、`gui-06-diff-date-pivot.png` |
+| 5 | 计算字段 | `03-calc`：东区 260/26、350/35，西区 220/22、230/23，总计 480/48、580/58，总计列 610/61、450/45、1060/106 逐格一致；字段窗格 值=求和项:销售额+求和项:提成（计算字段「提成」被识别；总计列头 WPS 写「求和项:××汇总」，既有表头命名口径差异） | ok | `gui-03-calc-pivot.png` |
+| 6 | 数值/日期分组 | `05-group-date`：1月300 / 2月300 / 3月900 / 4月600 / 总计 2100 逐月一致（行=分组字段「日期2」被识别）；`04-group-numeric`：总计 11 守恒，WPS 从数据最小值重建桶 → 30-79:4、80-129:5、130-179:1、180-200:1（各桶计数与其自身边界自洽；SheetPi 0 起点桶 0-50:1/50-100:5/100-150:3/150-200:2）＝既有建议级挂账「数值分组桶边界」 | ok（桶边界既有挂账） | `gui-04-group-numeric-pivot.png`、`gui-05-group-date-pivot.png` |
+| 7 | 导入表刷新与改档写回 | `07` 两张导入表打开刷新后 = SheetPi（东区 Q1 265 / 总计 1615；按产品 甲315/乙330/丙405）；`09`：改档写回的导入表（层级 Q1 395/39.5、东区165/16.5、西区230/23 … 总计 1515/151.5，值区 销售额+提成，字段窗格识别「提成」）逐格一致；未改档的第二张导入表 甲620/乙490/丙405/总计 1515 一致 | ok | `gui-07-refresh-multi-sheet-*.png`、`gui-09-imported-respec-sheet-pivot1.png`、`gui-09-imported-respec-sheet-pivot2.png` |
+| 附 | Z7（d/m 页字段无弹框） | `10-dm-nomirror`：默认告警（不抑制弹窗）下打开，**无替换/修复确认框**——打开帧即源表 Sheet1（日期列 d/m/yyyy 渲染 5/1/2026、5/2/2026、5/3/2026，东区 100/200、西区 300）；透视表页 页字段行 日期/2026/1/5、东区 100 / 总计 100，镜像行 999 不在 | ok | `gui-10-dm-nomirror-open.png`、`gui-10-dm-nomirror-pivot.png` |
+
+- 结论：**7/7 ok（含 Z7 附加项），无新增阻断/应修**；确认的仅有文档已挂账的既有 WPS 口径差异：数值分组桶边界、WPS 行序、差异档基准项/总计空白展示、计算字段总计列头「汇总」命名。所有截图均为 WPS GUI 窗口的真实渲染像素；未碰主人真实文件（全部为 `temp/verify-pv2/win-wps/` 自造副本），检查完已关闭我开的 WPS 实例。
+
 ## 4. 结论与挂账
 
 - 合并：`hz915/pv2-merge-main` 基于 GitHub main `19441d4`，merge commit `f37bea86`，零冲突；产品代码未动；未 push/未发版。
 - 门禁：Windows 复跑与呱呱终态数字一致（tsc 0、`test-pivot-create` 1727/0、Node 27 套全绿、vite build 过、e2e 两跑 680/11 同单无透视 FAIL、probe s10 38/0、s12 44/0、s13 29/0、s15 18/2、s16 7/0、mutate_fix4 15/15 红、mutate_fix5 仅 M5b/M5h 无钉），仅 probe A 通过计数为 3202 vs 报告 3201（0 失败）。
 - WPS：GUI 窗口因本机断开的 RDP 会话无法出画面，已用 WPS 自己的 COM 引擎实开 + RefreshTable + WPS 导出渲染完成 33/0 核对；确认的既有差异仅为文档已挂账的「数值分组桶边界」与「WPS 行序/差异档基准项空白展示」，无新增阻断/应修问题。
-- 遗留：本机无 push、无 release；WPS 像素级 GUI 目检待在已连接桌面的会话补做（如需）。测试环境适配提交 `41b56f8b` 如需保持与 Mac 完全一致，可只 cherry-pick `f37bea86` + `6a4a6acd` 的产品/文档内容（产品代码不受该提交影响）。
+- 遗留：本机无 push、无 release。WPS 像素级 GUI 目检已在第二轮补做完成（§3.4，7/7 ok，17 张 `gui-*.png` 截图）。测试环境适配提交 `41b56f8b` 如需保持与 Mac 完全一致，可只 cherry-pick `f37bea86` + `6a4a6acd` 的产品/文档内容（产品代码不受该提交影响）。
