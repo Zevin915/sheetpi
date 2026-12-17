@@ -46,6 +46,12 @@ export interface PivotComputeOptions {
   blankLabel?: string;
   /** 覆盖总计标签文案 */
   grandTotalLabel?: string;
+  /**
+   * 源列下标 → 月/日读序（补修④，终验 §14.6-1）：读源按列的数字格式回报（与写出侧
+   * dateOrderOfPattern 同一口径），页字段过滤 / 差异档基准用它解析歧义标签，不再靠
+   * columnDateOrder 的标签证据缺省猜口径。拿不到（列没有格式或调用方没传）才走兜底扫描。
+   */
+  dateOrders?: Record<number, PivotDateOrder>;
 }
 
 export interface PivotValueCapability {
@@ -418,13 +424,16 @@ function rowMatchesSelection(cell: AxisCell, sel: string | string[], order: Pivo
 }
 
 /**
- * 列的月/日读序（补修③，终验 §12.6-2「按整列定口径」）：扫文本标签里的 a/b/yyyy 形状，
- * 出现「第一位 > 12」→ 日在先（dm），「第二位 > 12」→ 月在先（md）；都没有返回 undefined
- * （调用方缺省 md）。只在列上下文拿不到格式信息时做兜底——数值格的口径由写出侧按列格式标注。
+ * 列的月/日读序（补修③，终验 §12.6-2「按整列定口径」；补修④按 §14.6-2 放宽兜底）：
+ * 扫文本标签里的 a/b/yyyy 形状（尾部允许带时刻——日期时间列的标签也提供证据），出现
+ * 「第一位 > 12」→ 日在先（dm），「第二位 > 12」→ 月在先（md）；都没有返回 undefined
+ * （调用方有 PivotComputeOptions.dateOrders 时优先用列口径，没有才缺省 md）。
+ * 补修④起扫整列不再只看前 40 个标签（证据在第 41 行之后的 d/m 列照样定口径）——
+ * 数值格的口径由读源按列格式回报（dateOrders），这里只是拿不到格式信息时的兜底。
  */
 export function columnDateOrder(values: PivotCellValue[]): PivotDateOrder | undefined {
-  const rx = /^\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})\s*$/;
-  for (let i = 0; i < Math.min(values.length, 40); i++) {
+  const rx = /^\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})(?:[ T]\d{1,2}:\d{2}.*)?$/;
+  for (let i = 0; i < values.length; i++) {
     const v = values[i];
     if (typeof v !== "string") continue;
     const m = rx.exec(v);
@@ -461,11 +470,13 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   if (bad?.reason) throw new Error(bad.reason);
 
   // ---- 页字段过滤（PV2-5）：按 filterSelections 的标签匹配先筛数据行，再进聚合 ----
-  // 补修③：每个筛选字段先按整列定月/日读序（同列显示口径一致），匹配不再双候选互认
+  // 补修③：每个筛选字段先按整列定月/日读序（同列显示口径一致），匹配不再双候选互认；
+  // 补修④（终验 §14.6-1）：读源按列格式回报的口径（options.dateOrders）优先——应用内刷新
+  // 这条路 d/m/yyyy 列不再落到缺省 md 上（读回的 ISO 选中项不取镜像日期、不筛成空）。
   const selEntries = spec.filters
     .map((f) => {
       const col = validated.fieldIndex.get(f)!;
-      const order = columnDateOrder(dataRows.map((row) => (col < row.length ? row[col] : undefined)));
+      const order = options.dateOrders?.[col] ?? columnDateOrder(dataRows.map((row) => (col < row.length ? row[col] : undefined)));
       return { field: f, sel: spec.filterSelections?.[f], order };
     })
     .filter((e) => filterSelectionActive(e.sel));
@@ -768,7 +779,8 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       plan.colPos = vs.baseField !== undefined ? spec.cols.indexOf(vs.baseField) : -1;
       const bfCol = vs.baseField !== undefined ? validated.fieldIndex.get(vs.baseField) : undefined;
       if (bfCol !== undefined) {
-        plan.baseOrder = columnDateOrder(dataRows.map((row) => (bfCol < row.length ? row[bfCol] : undefined)));
+        // 补修④：读源回报的列口径优先，columnDateOrder 只作兜底（§14.6-1，三处调用点之二）
+        plan.baseOrder = options.dateOrders?.[bfCol] ?? columnDateOrder(dataRows.map((row) => (bfCol < row.length ? row[bfCol] : undefined)));
       }
       if (plan.colPos >= 0) {
         // 基准列：同一值字段的非总计列里找列标签 = 基准项的那一列（值显示方式按条目独立计算）；

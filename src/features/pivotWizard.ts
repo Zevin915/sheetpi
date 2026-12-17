@@ -343,7 +343,7 @@ export async function onOpenPivotWith(ctx: PivotWizardCtx) {
     const startCol = range.getColumn();
     const ref = rangeRefFromSize({ col: startCol + 1, row: startRow + 1 }, width, height);
     const sheetName = String(sheet.getSheetName?.() ?? "");
-    const grid = readPivotSourceGrid(wb, { sheet: sheetName, ref }, getLang());
+    const grid = readPivotSourceGrid(wb, { sheet: sheetName, ref }, getLang()).grid;
     const fields = pivotFieldNames(grid);
     setPivotFieldsState(fields);
     setPivotFieldTypes(pivotFieldNumFlags(grid));

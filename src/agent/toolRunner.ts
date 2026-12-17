@@ -882,7 +882,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const tP = resolveTarget({ sheet: args.sheet, range: args.range, useSelection: false, useDataRange: true }, cctx());
       const srcName = String(tP.sheet.getSheetName?.() ?? "");
       const source = { sheet: srcName, ref: `${colLetter(tP.bounds.c1)}${tP.bounds.r1 + 1}:${colLetter(tP.bounds.c2)}${tP.bounds.r2 + 1}` };
-      const gridP = readPivotSourceGrid(wb, source, lang);
+      const gridP = readPivotSourceGrid(wb, source, lang).grid;
       if (!Array.isArray(gridP) || gridP.length < 2) throw new Error(ti("pivot.task.needTwoRows"));
       // 字段 → 源区域表头里的字段名（照 summary_op：getMeta 的列信息按列名/字母/数字找，落不到源区域里就报错）
       const metaP = getMeta();

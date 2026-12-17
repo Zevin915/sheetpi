@@ -113,6 +113,9 @@ export interface PivotRenderResult {
 export interface PivotRenderOptions {
   /** 仅用于 renderPivotFromGrid 的 compute 文案 */
   lang?: PivotComputeOptions["lang"];
+  /** 源列下标 → 月/日读序（补修④，终验 §14.6-1）：读源按列格式回报，转交 compute——
+   *  应用内刷新 / 改档这条路上页字段与差异档基准按列口径解析，不再缺省猜 md。 */
+  dateOrders?: PivotComputeOptions["dateOrders"];
 }
 
 /** 表头区指纹（用于保存时撤销联动校验）：表头行全部单元格的值 */
@@ -359,7 +362,7 @@ export function renderPivotFromGrid(
   rawGrid: PivotGrid,
   options: PivotRenderOptions = {},
 ): { computed: PivotComputeResult; render: PivotRenderResult } {
-  const computed = computePivot(spec, rawGrid, { lang: options.lang });
+  const computed = computePivot(spec, rawGrid, { lang: options.lang, ...(options.dateOrders ? { dateOrders: options.dateOrders } : {}) });
   const render = renderPivot(spec, computed);
   return { computed, render };
 }
