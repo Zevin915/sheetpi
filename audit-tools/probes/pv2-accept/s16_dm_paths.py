@@ -7,6 +7,7 @@
   P 面板预览：读源显示东区 100，面板里的实时预览应与之一致
   A 改档应用（applyPivotRespec）：区域 行→列，筛选仍是 1 月 5 日 → 只有东区一列、总计 100
   R 会话分支刷新：改源 100→150 后点工具条「刷新」→ 总计 150，仍只有东区
+  P2 改档过户后再开字段面板（会话表、ISO 选中项）：预览应与画布一致（150）
   S 再保存：location 覆盖静态区
 
 用法：/usr/bin/python3 audit-tools/probes/pv2-accept/s16_dm_paths.py
@@ -100,7 +101,14 @@ try:
       await sleep(500);
       const gRefresh = gridOf(ps, 0, 0, 8, 5);
       await sleep(2600);
-      return out({ before, came, pv, a, gRespec, names, t: t.slice(0, 30), gRefresh, b64: await saveAny() });
+      // P2：改档过户后这张表是会话表了（选中项是 ISO 2026-01-05），再开一次面板看预览
+      await reselect(ps, 2, 0);
+      await openPanel();
+      const pv2 = previewText();
+      closePanel(); await sleep(400);
+      const panelClosed = !panel();
+      await sleep(2600);
+      return out({ before, came, pv, a, gRespec, names, t: t.slice(0, 30), gRefresh, pv2, panelClosed, b64: await saveAny() });
     """)
     L.check(nonempty(r["before"], 2)[2:] == [["东区", "100"], ["总计", "100"]], f"前置：重载后画布 = 东区 100 / 总计 100（{nonempty(r['before'], 2)}）")
     pv = r["pv"]
@@ -113,6 +121,7 @@ try:
     hdr2 = [x for x in g2 if x[0] == "行标签"]
     cols_ok2 = bool(hdr2) and "东区" in hdr2[0] and "南区" not in hdr2[0]
     L.check("已按当前数据刷新" in r["t"] and cols_ok2 and total_of(g2, "总计") == "150", f"R 改源（1 月 5 日东区 100→150）→ 工具条「刷新」：应只有东区一列、总计 150，实际 {g2}（toast {r['t']!r}） —— {Z5}：refreshPivot 会话分支这条调用点没带口径")
+    L.check(r["panelClosed"] and "999" not in r["pv2"] and "150" in r["pv2"], f"P2 改档过户后再开字段面板（会话表，选中项 ISO 2026-01-05）：预览应与画布一致（总计 150、不含镜像行 999），实际预览文本 {r['pv2'][:90]!r}（面板已关={r['panelClosed']}） —— {Z8}：会话表的面板数据没带口径")
     okb = base64.b64decode(r["b64"]) if r["b64"] else b""
     pvs = X.pivots_of(X.parts_of(okb)) if okb else []
     L.check(len(pvs) == 1, f"S 再保存：透视部件 {len(pvs)} 个（应为 1）")
