@@ -13,6 +13,7 @@
 // buildCacheRecords）不碰 IO；attachPivotPackage 接收已加载的 JSZip 工作簿，就地追加。
 import JSZip from "jszip";
 import {
+  canonicalDateLabel,
   isPivotErrorCell,
   parseCellRef,
   parseRangeRef,
@@ -75,6 +76,8 @@ export interface PivotWriteOptions {
   cacheId?: number;
   /** 空白标签文案（PV2-5：页字段选中「空白」项时匹配 sharedItems 的 m 项用）；缺省认 zh「(空白)」/ en「(Blank)」 */
   blankLabel?: string;
+  /** 日期列下标（补修②方案乙：这些列的共享项写 <d> 规范 ISO + cacheField numFmtId=14；由调用方按源格式标注） */
+  dateCols?: readonly number[];
 }
 
 // ---------- XML 基础工具 ----------
@@ -153,7 +156,54 @@ function fallbackSharedItems(field: string): PivotSharedItems {
   };
 }
 
-function scanColumn(field: string, values: PivotCellValue[]): PivotSharedItems {
+/** 日期列的格 → 规范 ISO 标签（<d> 共享项）；转不了的格返回 null（整列回退普通扫描） */
+function dateItemOf(cell: PivotCellValue): PivotSharedItem | null {
+  if (cell === null || cell === undefined || cell === "") return { kind: "m" };
+  const iso = canonicalDateLabel(cell);
+  return iso ? { kind: "d", value: iso } : null;
+}
+
+function scanColumn(field: string, values: PivotCellValue[], isDateCol = false): PivotSharedItems {
+  if (isDateCol) {
+    const dateItems: PivotSharedItem[] = [];
+    const dateSeen = new Set<string>();
+    let allDate = true;
+    for (const v of values) {
+      const it = dateItemOf(v);
+      if (!it) {
+        allDate = false;
+        break;
+      }
+      const key = itemKey(it.kind, it.value);
+      if (dateSeen.has(key)) continue;
+      dateSeen.add(key);
+      dateItems.push(it);
+    }
+    if (allDate && dateItems.length > 0) {
+      const hasBlank = dateItems.some((i) => i.kind === "m");
+      const dates = dateItems.filter((i) => i.kind === "d").map((i) => i.value as string).sort();
+      // Excel 同款形状：纯日期列 containsSemiMixedTypes/containsNonDate/containsString 全 0 + containsDate=1 + min/max
+      return {
+        field,
+        items: dateItems,
+        containsSemiMixedTypes: false,
+        containsNonDate: false,
+        containsDate: true,
+        containsString: false,
+        ...(hasBlank ? { containsBlank: true } : {}),
+        isDate: true,
+        minDate: dates[0],
+        maxDate: dates[dates.length - 1],
+        count: dateItems.length,
+        scanned: true,
+      };
+    }
+    // 日期列里混着转不了的值：按普通列扫（保持旧行为，宁可序列数也不丢数据）
+  }
+  return scanNormalColumn(field, values);
+}
+
+function scanNormalColumn(field: string, values: PivotCellValue[]): PivotSharedItems {
   const items: PivotSharedItem[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < values.length; i++) {
@@ -204,30 +254,38 @@ function scanColumn(field: string, values: PivotCellValue[]): PivotSharedItems {
   return result;
 }
 
-function scanWithValidated(spec: PivotSpec, grid: PivotGrid, validated: ValidatedPivot): PivotSharedItems[] {
+function scanWithValidated(spec: PivotSpec, grid: PivotGrid, validated: ValidatedPivot, dateCols?: ReadonlySet<number>): PivotSharedItems[] {
   const axis = new Set<string>([...spec.filters, ...spec.rows, ...spec.cols]);
   const dataRows = grid.slice(1);
   return validated.fields.map((field, colIdx) => {
     if (!axis.has(field)) return fallbackSharedItems(field);
     const values = dataRows.map((row) => (colIdx < row.length ? row[colIdx] : undefined));
-    return scanColumn(field, values);
+    return scanColumn(field, values, dateCols?.has(colIdx) ?? false);
   });
 }
 
-/** 扫描源网格（行/列/筛选字段按列扫 sharedItems，其余字段给 excelize 同款空白占位） */
-export function scanPivotSharedItems(spec: PivotSpec, grid: PivotGrid): PivotSharedItems[] {
+/** 扫描源网格（行/列/筛选字段按列扫 sharedItems，其余字段给 excelize 同款空白占位；
+ *  dateCols（补修②）：调用方标注的日期列下标——这些列写 <d> 规范 ISO 共享项） */
+export function scanPivotSharedItems(spec: PivotSpec, grid: PivotGrid, options: { dateCols?: readonly number[] } = {}): PivotSharedItems[] {
   const validated = validatePivotSpec(spec, grid);
-  return scanWithValidated(spec, grid, validated);
+  const dateCols = options.dateCols ? new Set(options.dateCols) : undefined;
+  return scanWithValidated(spec, grid, validated, dateCols);
 }
 
 function sharedItemsXml(si: PivotSharedItems): string {
+  // 属性序对齐 Excel 日期列形状（make-pivot-fixtures 夹具同款）：containsNonDate/containsDate
+  // 排在 containsString 前；其余列不含这两个属性，既有形状不变
   let attrs = "";
   attrs += boolAttr("containsSemiMixedTypes", si.containsSemiMixedTypes);
+  attrs += boolAttr("containsNonDate", si.containsNonDate);
+  attrs += boolAttr("containsDate", si.containsDate);
   attrs += boolAttr("containsString", si.containsString);
   attrs += boolAttr("containsBlank", si.containsBlank);
   attrs += boolAttr("containsMixedTypes", si.containsMixedTypes);
   attrs += boolAttr("containsNumber", si.containsNumber);
   attrs += boolAttr("containsInteger", si.containsInteger);
+  if (si.minDate) attrs += ` minDate="${escAttr(si.minDate)}T00:00:00"`;
+  if (si.maxDate) attrs += ` maxDate="${escAttr(si.maxDate)}T00:00:00"`;
   attrs += ` count="${si.count}"`;
   const items = si.items
     .map((item) => {
@@ -238,6 +296,8 @@ function sharedItemsXml(si: PivotSharedItems): string {
           return `<s v="${escAttr(item.value ?? "")}"/>`;
         case "n":
           return `<n v="${escAttr(item.value ?? "")}"/>`;
+        case "d":
+          return `<d v="${escAttr(item.value ?? "")}T00:00:00"/>`;
         case "b":
           return `<b v="${escAttr(item.value ?? "")}"/>`;
         case "e":
@@ -271,10 +331,11 @@ function cacheDefinitionXml(
     `minRefreshableVersion="3"`,
   ];
   const calcFields = Array.isArray(spec.calcFields) ? spec.calcFields : [];
+  // 补修②（方案乙）：日期列的 cacheField 写 numFmtId=14（内置短日期）——WPS/Excel 重建日期层级的依据
   const cacheFields = validated.fields
     .map(
       (name, i) =>
-        `<cacheField name="${escAttr(name)}" numFmtId="0">${sharedItemsXml(sharedItems[i])}</cacheField>`,
+        `<cacheField name="${escAttr(name)}" numFmtId="${sharedItems[i]?.isDate ? 14 : 0}">${sharedItemsXml(sharedItems[i])}</cacheField>`,
     )
     .join("");
   // PV2-7：计算字段 = 追加 cacheField@formula + databaseField="0"（openpyxl CT_CacheField schema 同款；
@@ -329,6 +390,20 @@ function cacheRecordsXml(validated: ValidatedPivot, grid: PivotGrid, sharedItems
     .map((row, r) => {
       const cells = validated.fields
         .map((field, c) => {
+          const si = sharedItems[c];
+          // 日期列（补修②）：格值归一到 ISO 日期后按 <d> 共享项查下标；转不了按原分类（会以「共享项未找到」显式失败）
+          if (si?.isDate) {
+            const raw = c < row.length ? row[c] : undefined;
+            if (raw === null || raw === undefined || raw === "") {
+              const idx = lookups[c]?.get(itemKey("m", undefined));
+              if (idx === undefined) throw new Error(`字段「${field}」第 ${r + 2} 行的共享项未找到`);
+              return `<x v="${idx}"/>`;
+            }
+            const iso = canonicalDateLabel(raw);
+            const idx = iso ? lookups[c]?.get(itemKey("d", iso)) : undefined;
+            if (idx === undefined) throw new Error(`字段「${field}」第 ${r + 2} 行的共享项未找到`);
+            return `<x v="${idx}"/>`;
+          }
           const raw = c < row.length ? row[c] : undefined;
           const classified = classifyCell(raw, `字段「${field}」第 ${r + 2} 行`);
           const lookup = lookups[c];
@@ -699,7 +774,7 @@ function assertNoGroupingRecords(spec: PivotSpec, options: PivotWriteOptions): v
 export function buildCacheDefinition(spec: PivotSpec, grid: PivotGrid, options: PivotWriteOptions = {}): string {
   assertNoGroupingRecords(spec, options);
   const validated = validatePivotSpec(spec, grid);
-  const sharedItems = scanWithValidated(spec, grid, validated);
+  const sharedItems = scanWithValidated(spec, grid, validated, optDateCols(options));
   return cacheDefinitionXml(spec, validated, sharedItems, options, resolveGrouping(spec, grid));
 }
 
@@ -718,7 +793,7 @@ export function buildPivotTableDefinition(
 export function buildCacheRecords(spec: PivotSpec, grid: PivotGrid): string {
   assertNoGroupingRecords(spec, { saveData: true });
   const validated = validatePivotSpec(spec, grid);
-  const sharedItems = scanWithValidated(spec, grid, validated);
+  const sharedItems = scanWithValidated(spec, grid, validated, optDateCols({}));
   return cacheRecordsXml(validated, grid, sharedItems);
 }
 
@@ -730,7 +805,7 @@ export function buildPivotParts(
 ): PivotBuiltParts {
   assertNoGroupingRecords(spec, options);
   const validated = validatePivotSpec(spec, grid);
-  const sharedItems = scanWithValidated(spec, grid, validated);
+  const sharedItems = scanWithValidated(spec, grid, validated, optDateCols(options));
   const groups = resolveGrouping(spec, grid);
   const cacheDefinitionXmlText = cacheDefinitionXml(spec, validated, sharedItems, options, groups);
   const recordsXmlText = options.saveData === true ? cacheRecordsXml(validated, grid, sharedItems) : undefined;
@@ -745,6 +820,11 @@ export function buildPivotParts(
     location,
     headerRows: validated.headerRows,
   };
+}
+
+/** options.dateCols → 扫描用的下标集合（补修②：日期列写 <d> 共享项的入口） */
+function optDateCols(options: PivotWriteOptions): ReadonlySet<number> | undefined {
+  return options.dateCols && options.dateCols.length ? new Set(options.dateCols) : undefined;
 }
 
 // ---------- 六处接线：写进已有工作簿 zip ----------
@@ -979,7 +1059,7 @@ export async function attachPivotPackage(
 ): Promise<PivotWiringResult> {
   assertNoGroupingRecords(spec, options);
   const validated = validatePivotSpec(spec, grid);
-  const sharedItems = scanWithValidated(spec, grid, validated);
+  const sharedItems = scanWithValidated(spec, grid, validated, optDateCols(options));
   const groups = resolveGrouping(spec, grid);
 
   const wbXmlOrig = await readZipText(zip, "xl/workbook.xml");

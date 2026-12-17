@@ -16,6 +16,7 @@ import { evaluateCalcColumns } from "./calcField";
 import {
   PIVOT_AGGS,
   isPivotErrorCell,
+  pivotLabelMatchesItem,
   validatePivotSpec,
   type PivotAgg,
   type PivotCellValue,
@@ -403,9 +404,16 @@ function filterSelectionActive(sel: PivotFilterSelection | undefined): sel is st
   return true;
 }
 
+/**
+ * 页字段选中项的行匹配（PV2-5，蓝本 §7.5「compute 先过滤数据行」）：
+ * 选中的是轴单元的显示标签——字符串单选 / 数组多选按「包含」匹配；空白项与轴单元的
+ * 空白键一致（比较 blankLabel 文案）。selection 为 null / undefined / 空数组时不过滤。
+ * 补修②（方案乙）：日期列的标签先按日期部件互认再比——读回的 ISO 选中项（2026-01-05）
+ * 对得上显示文本/序列数格（2026/1/5、46027），刷新不再「筛选后无行」（R1b/R1c）。
+ */
 function rowMatchesSelection(cell: AxisCell, sel: string | string[]): boolean {
-  if (Array.isArray(sel)) return sel.includes(cell.label);
-  return sel === cell.label;
+  if (Array.isArray(sel)) return sel.some((s) => pivotLabelMatchesItem(cell.label, s));
+  return pivotLabelMatchesItem(cell.label, sel);
 }
 
 /** 校验值字段能力：非数值列只能计数，否则抛出带原因的错误。 */
@@ -731,9 +739,10 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       plan.rowLevel = vs.baseField !== undefined ? spec.rows.indexOf(vs.baseField) : -1;
       plan.colPos = vs.baseField !== undefined ? spec.cols.indexOf(vs.baseField) : -1;
       if (plan.colPos >= 0) {
-        // 基准列：同一值字段的非总计列里找列标签 = 基准项的那一列（值显示方式按条目独立计算）
+        // 基准列：同一值字段的非总计列里找列标签 = 基准项的那一列（值显示方式按条目独立计算）；
+        // 补修②：基准项是日期时按日期部件互认（读回 ISO 标签对得上显示文本列标签，R1d）
         const ci = columns.findIndex(
-          (col) => !col.isTotal && col.valueIndex === vi && col.colLabels[plan.colPos] === vs.baseItem,
+          (col) => !col.isTotal && col.valueIndex === vi && pivotLabelMatchesItem(col.colLabels[plan.colPos] ?? "", vs.baseItem ?? ""),
         );
         if (ci >= 0) plan.baseCol = ci;
       }
@@ -762,9 +771,23 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
           case "percentOfRow":
             return ratio(v, row.rowTotals[col.valueIndex]);
           case "difference": {
-            // 沿基准字段找基准格：行轴按「该层标签替换为基准项」找行键；列轴直接换基准列
+            // 沿基准字段找基准格：行轴按「该层标签替换为基准项」找行键；列轴直接换基准列。
+            // 补修②：基准项是日期时按日期部件互认（levelKeyMaps 的标签是源格显示口径，读回的
+            // 基准项是 ISO——2026-01-05T00:00:00/46027 都要对得上行标签，R1d）
             if (plan.rowLevel >= 0 && prefix.length > plan.rowLevel) {
-              const baseKey = levelKeyMaps.get(plan.rowLevel)?.get(plan.baseItem);
+              const m = levelKeyMaps.get(plan.rowLevel);
+              let baseKey: string | undefined;
+              if (m) {
+                if (m.has(plan.baseItem)) baseKey = m.get(plan.baseItem) || undefined;
+                else {
+                  for (const [lbl, key] of m) {
+                    if (key && pivotLabelMatchesItem(lbl, plan.baseItem)) {
+                      baseKey = key;
+                      break;
+                    }
+                  }
+                }
+              }
               if (baseKey) {
                 const newPrefix = prefix.slice();
                 newPrefix[plan.rowLevel] = { ...prefix[plan.rowLevel], key: baseKey };

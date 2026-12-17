@@ -17,6 +17,7 @@ import {
   parseRangeRef,
   pivotError,
   pivotFilterSelectionActive,
+  pivotLabelMatchesItem,
   rangeRefFromSize,
   cellRef,
   type PivotCellValue,
@@ -267,26 +268,80 @@ function pivotCellsMatchSnapshot(snapshot: any, def: PivotSessionDef, cells: Piv
   return true;
 }
 
+/** 快照样式里的数字格式（cellData 的 s → snapshot.styles 条目的 n.pattern / numberFormat.pattern） */
+function snapshotCellNumFmt(snapshot: any, cell: any): string | undefined {
+  const s = cell?.s;
+  if (s === undefined || s === null || s === "") return undefined;
+  const styles = snapshot?.styles;
+  if (!styles) return undefined;
+  const st = typeof s === "number" ? styles[s] ?? (styles as any[])[s] : styles[String(s)];
+  if (!st || typeof st !== "object") return undefined;
+  return st.n?.pattern ?? st.numberFormat?.pattern ?? undefined;
+}
+
+/**
+ * 补修②（方案乙）：快照源网格的日期列判定——与 readPivotSourceGridTyped 同一规则
+ * （≥80% 非空数值格带日期格式），格式读自快照 styles；分组日期字段的列并进去（原 PV2-8c 语义）。
+ * 保存链路据此把日期列换 ISO，并让写出器写 <d> 共享项 + cacheField numFmtId=14。
+ */
+function snapshotDateCols(snapshot: any, sheet: SnapshotSheetLike, grid: PivotGrid, spec: PivotSpec): number[] {
+  const header = grid[0] ?? [];
+  const out = new Set<number>(
+    (spec.grouping ?? [])
+      .filter((g) => g.kind === "date")
+      .map((g) => header.indexOf(g.field))
+      .filter((i) => i >= 0),
+  );
+  // 已由分组覆盖的列不再重复扫；其余列按格式判（每列扫最多 40 个数据格，与 typed 读源同阈值）
+  let range: { start: { row: number; col: number }; end: { row: number; col: number } };
+  try {
+    range = parseRangeRef(sourceRefOf(spec));
+  } catch {
+    return [...out];
+  }
+  const scanRows = Math.min(grid.length - 1, 40);
+  const cellAt = (r: number, c: number): any => sheetCellData(sheet, range.start.row - 1 + r, range.start.col - 1 + c);
+  for (let c = 0; c < header.length; c++) {
+    if (out.has(c)) continue;
+    let fmtHits = 0;
+    let nonEmpty = 0;
+    for (let r = 1; r <= scanRows; r++) {
+      const cell = cellAt(r, c);
+      const v = cell?.v;
+      if (v === null || v === undefined || v === "") continue;
+      nonEmpty++;
+      if (typeof v !== "number" || !Number.isFinite(v)) continue;
+      if (looksLikeDateFormat(snapshotCellNumFmt(snapshot, cell))) fmtHits++;
+    }
+    if (nonEmpty > 0 && fmtHits / nonEmpty >= 0.8) out.add(c);
+  }
+  return [...out];
+}
+
+/** spec.source.ref 的安全读取（snapshotDateCols 内部解析用） */
+function sourceRefOf(spec: PivotSpec): string {
+  return typeof spec.source?.ref === "string" ? spec.source.ref : "";
+}
+
 /** PV2-8c：快照通道的日期列换 ISO（保存链路的网格来自快照原始值——Univer 日期格是序列数；
- *  分组 compute 只认 ISO 日期。只动分组涉及的列，其余格零变化。） */
-function typedSnapshotGrid(snapshot: any, spec: PivotSpec): PivotGrid | null {
+ *  分组 compute 只认 ISO 日期）。补修②起日期列判定扩到「格式像日期的列」并回传列号，
+ *  写出器对这些列写 <d> 共享项 + numFmtId=14（方案乙）；只动日期列，其余格零变化。 */
+function typedSnapshotGrid(snapshot: any, spec: PivotSpec): { grid: PivotGrid; dateCols: number[] } | null {
+  const sheet = findSnapshotSheet(snapshot, spec.source?.sheet ?? "");
   const grid = pivotGridFromSnapshot(snapshot, spec.source);
   if (!grid) return null;
-  const dateFields = (spec.grouping ?? []).filter((g) => g.kind === "date").map((g) => g.field);
-  if (!dateFields.length) return grid;
-  const header = grid[0] ?? [];
-  const colSet = new Set(dateFields.map((f) => header.indexOf(f)).filter((i) => i >= 0));
-  if (!colSet.size) return grid;
+  const dateCols = snapshotDateCols(snapshot, sheet ?? {}, grid, spec);
+  if (!dateCols.length) return { grid, dateCols };
   for (let r = 1; r < grid.length; r++) {
     const row = grid[r];
-    for (let c = 0; c < row.length; c++) {
+    for (const c of dateCols) {
       const v = row[c];
-      if (colSet.has(c) && typeof v === "number" && Number.isFinite(v)) {
+      if (typeof v === "number" && Number.isFinite(v)) {
         row[c] = excelSerialToIsoDate(v) ?? v;
       }
     }
   }
-  return grid;
+  return { grid, dateCols };
 }
 
 /**
@@ -344,23 +399,25 @@ export async function attachCreatedPivots(
       onDrop?.(def, "source-sheet-missing");
       continue;
     }
-    const grid = typedSnapshotGrid(snapshot, spec);
-    if (!grid) {
+    const typedGrid = typedSnapshotGrid(snapshot, spec);
+    if (!typedGrid) {
       onDrop?.(def, "source-grid-unavailable");
       continue;
     }
     const specForAttach: PivotSpec = { ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } };
     try {
       // 按实际组合数（而非 sharedItems 笛卡尔积估算）给出与静态区一致的 location ref
-      const { render } = renderPivotFromGrid(specForAttach, grid);
+      const { render } = renderPivotFromGrid(specForAttach, typedGrid.grid);
       const locRef = rangeRefFromSize(parseCellRef(specForAttach.host.cell), render.cols, render.rows);
       zip ??= await JSZip.loadAsync(buffer);
       // PV2-4 带回写（蓝本 §2.3 已裁决策 §11-5）：导入表改档的 def 带上原部件的样式与 dataCaption，
       // 写出器原样透传——用户在 Excel 里换的样式、改的「值」标题不被重排冲掉；会话表走缺省。
-      await attachPivotPackage(zip, specForAttach, grid, {
+      await attachPivotPackage(zip, specForAttach, typedGrid.grid, {
         locationRef: locRef,
         // PV2-5：写出器按界面语言的空白文案匹配「(空白)」选中项的 m 共享项
         blankLabel: tIn(getLang(), "pivot.blankLabel"),
+        // 补修②（方案乙）：日期列标注——共享项写 <d> 规范 ISO + numFmtId=14
+        dateCols: typedGrid.dateCols,
         ...(def.dataCaption ? { dataCaption: def.dataCaption } : {}),
         ...(def.styleTag ? { styleInfo: def.styleTag } : {}),
       });
@@ -439,13 +496,13 @@ export function dropReplacedImportedTables(
       failed.push({ name, reason: "source-sheet-missing", origin: def.origin });
       continue;
     }
-    const grid = typedSnapshotGrid(snapshot, spec);
-    if (!grid) {
+    const typedGrid = typedSnapshotGrid(snapshot, spec);
+    if (!typedGrid) {
       failed.push({ name, reason: "source-grid-unavailable", origin: def.origin });
       continue;
     }
     try {
-      renderPivotFromGrid({ ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } }, grid);
+      renderPivotFromGrid({ ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } }, typedGrid.grid);
     } catch (e: any) {
       failed.push({ name, reason: `render-failed:${e?.message ?? String(e)}`, origin: def.origin });
       continue;
@@ -906,20 +963,23 @@ function sanitizeStalePageSelections(spec: PivotSpec, grid: PivotGrid, lang: Lan
   const header = grid[0] ?? [];
   const next: Record<string, PivotFilterSelection> = {};
   let changed = false;
+  // 补修②：日期列的选中标签按日期部件互认（读回的 ISO 选中项对得上显示文本/序列数标签，
+  // 文件重开再刷新不再被当成「源里已不存在」而误清洗）
+  const selAlive = (sel: string, labels: string[]): boolean => labels.some((l) => pivotLabelMatchesItem(l, sel));
   for (const f of spec.filters) {
     const sel = sels[f];
     if (sel === undefined || sel === null) continue;
     const colIdx = header.indexOf(f);
     const labels = colIdx >= 0 ? pivotAxisLabels(grid, colIdx, { lang }) : [];
     if (Array.isArray(sel)) {
-      const kept = sel.filter((s) => labels.includes(s));
+      const kept = sel.filter((s) => selAlive(s, labels));
       if (kept.length === sel.length) {
         next[f] = sel;
         continue;
       }
       changed = true;
       if (kept.length) next[f] = kept;
-    } else if (labels.includes(sel)) {
+    } else if (selAlive(sel, labels)) {
       next[f] = sel;
     } else {
       changed = true;

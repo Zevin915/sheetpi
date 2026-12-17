@@ -160,11 +160,11 @@ export type PivotGrid = PivotCellValue[][];
 
 // ---------- 共享项（sharedItems）模型 ----------
 
-export type PivotSharedItemKind = "s" | "n" | "b" | "e" | "m";
+export type PivotSharedItemKind = "s" | "n" | "b" | "e" | "m" | "d";
 
 export interface PivotSharedItem {
   kind: PivotSharedItemKind;
-  /** m（空白）没有 value；其余为规范化后的字符串值 */
+  /** m（空白）没有 value；d 为规范 ISO 日期（YYYY-MM-DD）；其余为规范化后的字符串值 */
   value?: string;
 }
 
@@ -180,6 +180,13 @@ export interface PivotSharedItems {
   containsMixedTypes?: boolean;
   containsNumber?: boolean;
   containsInteger?: boolean;
+  /** 补修②（方案乙）：日期列——items 全为 <d> 规范 ISO，cacheField 写 numFmtId=14 */
+  isDate?: boolean;
+  containsDate?: boolean;
+  containsNonDate?: boolean;
+  /** <d> 语义的 min/max（ISO 日期；写出时补 T00:00:00） */
+  minDate?: string;
+  maxDate?: string;
   count: number;
   /** true：按源列扫描（行/列/筛选字段）；false：excelize 同款的空白占位（<m/>） */
   scanned: boolean;
@@ -189,7 +196,7 @@ export interface PivotSharedItems {
  * 共享项的显示标签（PV2-5）：页字段下拉选项、filterSelections 匹配、pageField@item
  * 写回/解析共用同一套归一——与 compute 的轴单元标签一致（布尔大写 TRUE/FALSE，
  * XML 里的小写 true/false 在这里归一；空白取 pivot.blankLabel 文案）。
- * kind 接受解析侧的 "d"（日期共享项，与 s 同为文本标签）。
+ * kind "d"（补修②）= 日期共享项：规范 ISO 日期就是标签（文件里带 T00:00:00 的剥成日期）。
  */
 export function pivotSharedItemText(item: { kind: PivotSharedItemKind | "d"; value?: string }, blankLabel: string): string {
   switch (item.kind) {
@@ -197,6 +204,8 @@ export function pivotSharedItemText(item: { kind: PivotSharedItemKind | "d"; val
       return blankLabel;
     case "b":
       return (item.value ?? "").toLowerCase() === "true" ? "TRUE" : "FALSE";
+    case "d":
+      return (item.value ?? "").replace(/T00:00:00$/, "");
     default:
       return item.value ?? "";
   }
@@ -211,10 +220,87 @@ export function pivotFilterSelectionActive(spec: Pick<PivotSpec, "filters" | "fi
   });
 }
 
-// ---------- Y2（验收 2026-12-17）：日期标签 ↔ Excel 序列数的对认桥 ----------
-// 面板 / 草稿侧的选中与基准标签来自浏览器读源的显示文本（如 2026-01-05），保存链路的
-// 共享项来自快照原始值——同一个日期格在两边分别是文本与序列数（46027）。写出器按
-// 标签在共享项里找下标，找不到现在会抛错丢定义；两端要按「日」粒度互认。
+// ---------- 日期列规范化（补修②方案乙，2026-12-17）----------
+// 同一个日期格在三条链路里各说各话是 R1/R2 的根因：面板与刷新读源取显示文本（2026-01-05、
+// 2026/1/5、1/5/2026…），保存的共享项曾是序列数（46027）。方案乙定死一套规范形：
+//   写出 <d v="ISO T00:00:00"/> + cacheField numFmtId=14（Excel 日期语义，WPS 同认）；
+//   内部匹配键 = ISO 日期（YYYY-MM-DD，日粒度）；任何链路的标签先过 dateLabelCandidates
+//   归一到日期部件再比，显示格式变体不再各认各的。
+
+/** 日期部件（y 缺省 = 标签里没写年，按「月日相同即同日」对认——m月d日 式短标签） */
+export interface PivotDateParts {
+  y?: number;
+  m: number;
+  d: number;
+}
+
+const TIME_TAIL_RX = /(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)+(?:\s*(?:AM|PM))?$/i;
+
+/** 校验月日合法（1..12 / 1..31；不做真实日历回查，2 月 30 按部件可比即可） */
+function plausibleParts(p: PivotDateParts): boolean {
+  return p.m >= 1 && p.m <= 12 && p.d >= 1 && p.d <= 31 && (p.y === undefined || (p.y >= 1900 && p.y <= 9999));
+}
+
+/**
+ * 显示文本日期 → 日期部件候选。认：YYYY-M-D、YYYY-M（日补 1，分隔符 - / . 年月日）、
+ * M/D/YYYY 与 D/M/YYYY（两位都在 1..12 时两种读法都给候选，匹配时任一对上即同日）、
+ * M月D日（无年）、YYYY-MM-DDThh:mm:ss；尾部时间（空格/T + hh:mm[:ss]）一律剥掉。
+ * 不认识返回空数组。补修②（s11 矩阵）：m/d/yyyy、d/m/yyyy、带时间、无年短标签都能归一。
+ */
+export function dateLabelCandidates(label: string): PivotDateParts[] {
+  let t = String(label).trim();
+  if (!t) return [];
+  t = t.replace(TIME_TAIL_RX, "").trim();
+  if (!t) return [];
+  const out: PivotDateParts[] = [];
+  const push = (p: PivotDateParts): void => {
+    if (plausibleParts(p) && !out.some((q) => q.y === p.y && q.m === p.m && q.d === p.d)) out.push(p);
+  };
+  // 年在前：YYYY-M-D / YYYY-M（分隔符 - / . 或 年…月…日）
+  let m = /^(\d{4})\s*[-/.年]\s*(\d{1,2})(?:\s*[-/.月]\s*(\d{1,2}))?\s*日?$/.exec(t);
+  if (m) {
+    push({ y: Number(m[1]), m: Number(m[2]), d: m[3] ? Number(m[3]) : 1 });
+    return out;
+  }
+  // 月/日/年 与 日/月/年：两位都 ≤12 时歧义，两种读法都作候选（同列内显示口径一致，匹配宁全勿漏）
+  m = /^(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})$/.exec(t);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const y = Number(m[3]);
+    if (a > 12 && b <= 12) push({ y, m: b, d: a });
+    else if (b > 12 && a <= 12) push({ y, m: a, d: b });
+    else {
+      push({ y, m: a, d: b });
+      push({ y, m: b, d: a });
+    }
+    return out;
+  }
+  // 无年短标签：M月D日 / M/D
+  m = /^(\d{1,2})\s*月\s*(\d{1,2})\s*日?$/.exec(t) || /^(\d{1,2})\s*[-/.]\s*(\d{1,2})$/.exec(t);
+  if (m) {
+    push({ m: Number(m[1]), d: Number(m[2]) });
+    return out;
+  }
+  return out;
+}
+
+/** 同一个日期：月日相等，且（任一侧没写年 或 两侧年相等） */
+export function sameDateParts(a: PivotDateParts, b: PivotDateParts): boolean {
+  return a.m === b.m && a.d === b.d && (a.y === undefined || b.y === undefined || a.y === b.y);
+}
+
+/** 标签 → 日期部件候选；纯数字按 Excel 序列数（截到日）再试一轮 */
+function labelToDateParts(text: string): PivotDateParts[] {
+  const direct = dateLabelCandidates(text);
+  if (direct.length > 0) return direct;
+  const n = Number(text);
+  if (text.trim() !== "" && Number.isFinite(n)) {
+    const iso = excelSerialToIso(n);
+    if (iso) return dateLabelCandidates(iso);
+  }
+  return [];
+}
 
 /** 显示文本日期 → ISO（YYYY-MM-DD）；认 YYYY-M-D 与 YYYY-M（日补 1），分隔符 - / . 年月日。不认识返回 null */
 export function dateLabelToIso(label: string): string | null {
@@ -242,18 +328,28 @@ export function excelSerialToIso(serial: number): string | null {
   return `${y}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 }
 
-/** 选中 / 基准项标签与共享项文本的对认：先精确相等，再日期桥（显示文本 ↔ 序列数 / 异格式日期文本） */
+/** 选中 / 基准项标签与共享项文本的对认：先精确相等，再按日期部件互认（显示文本任意格式 ↔ 序列数） */
 export function pivotLabelMatchesItem(label: string, want: string): boolean {
   if (label === want) return true;
-  const a = dateLabelToIso(label);
-  const b = dateLabelToIso(want);
-  if (a && b) return a === b;
-  const num = Number(label);
-  if (Number.isFinite(num)) {
-    const iso = excelSerialToIso(num);
-    return iso !== null && iso === want.trim();
-  }
-  return false;
+  const a = labelToDateParts(label);
+  if (a.length === 0) return false;
+  const b = labelToDateParts(want);
+  return a.some((pa) => b.some((pb) => sameDateParts(pa, pb)));
+}
+
+/**
+ * 日期列单元格值 → 规范 ISO 标签（写出器/记录的共享项归一入口）：
+ * 数值 = Excel 序列数；文本认 ISO（含 T00:00:00 尾巴）与年在前的不歧义格式；
+ * 月/日在前的歧义格式（m/d/yyyy）返回 null（不猜）——这类值只应出现在匹配侧，不应进共享项。
+ */
+export function canonicalDateLabel(v: unknown): string | null {
+  if (typeof v === "number") return excelSerialToIso(v);
+  if (typeof v !== "string") return null;
+  const t = v.trim();
+  if (!t) return null;
+  const isoish = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00)?$/.exec(t);
+  if (isoish) return isoish[1];
+  return dateLabelToIso(t);
 }
 
 // ---------- 写出结果模型 ----------

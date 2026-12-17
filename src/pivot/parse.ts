@@ -4,7 +4,7 @@
 // PB-2：在 A 的轻量解析之上补全行/列/页/值字段与顺序、聚合、值字段标题、布局标志、总计/小计开关，
 // 并给出「是否支持应用内重算」的判定；数据来源是 snapshot.__pivotRaw 里的部件（不改保存主链路）。
 
-import { normalizeShowDataAs, type PivotAgg, type PivotHostRef, type PivotSourceRef } from "./model";
+import { excelSerialToIso, normalizeShowDataAs, type PivotAgg, type PivotHostRef, type PivotSourceRef } from "./model";
 import { isCalcFormulaSupported } from "./calcField";
 
 /** 提取起始标签上的全部属性（含命名空间属性 r:id）。 */
@@ -203,6 +203,8 @@ export interface PivotCacheFieldDetail {
   name: string;
   /** cacheField@formula；非空表示计算字段 */
   formula?: string;
+  /** cacheField@numFmtId 原文（补修②：日期列识别用——内置 14..22 是日期/时间格式） */
+  numFmtId?: string;
   /** 是否带分组（fieldGroup / rangePr / groupItems） */
   grouped: boolean;
   /** 分组类型：日期分组 / 数值分组 / 其他 */
@@ -211,9 +213,11 @@ export interface PivotCacheFieldDetail {
   groupBy?: string;
   /** rangePr@groupInterval 原值 */
   groupInterval?: string;
-  /** sharedItems 的值清单（PV2-5；count=0 占位 / 数值字段无清单时省略） */
+  /** sharedItems 的值清单（PV2-5；count=0 占位 / 数值字段无清单时省略。
+   *  补修②起日期列的项已归一：kind "d" + 规范 ISO 日期（YYYY-MM-DD）——
+   *  ①文件里的 <d v> 剥掉 T00:00:00；②数值共享项 + 日期 numFmtId（14..22）的按序列数换算） */
   sharedItems?: PivotSharedItemLite[];
-  /** sharedItems 里的项值（首现序；s/n/d/b 取 v 原文，m 无值不进。PV2-6 差异档基准项下标→标签用） */
+  /** sharedItems 里的项值（首现序；与 sharedItems 同一套日期归一，m/e 无值不进。PV2-6 差异档基准项下标→标签用） */
   sharedItemValues?: string[];
 }
 
@@ -275,7 +279,28 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
         sharedItems.push(ia.v !== undefined ? { kind: im[1] as PivotSharedItemLite["kind"], value: xmlUnescape(ia.v) } : { kind: im[1] as PivotSharedItemLite["kind"] });
       }
     }
-    // sharedItems 里的项值（首现序；PV2-6 差异档基准项下标 → 标签的解析依据）：s/n/d/b 取 v 原文，m/e 无值不进
+    // 补修②（方案乙）：日期共享项归一成「kind d + 规范 ISO 日期」——
+    // ①文件里的 <d v="…T00:00:00"/> 剥掉零点尾巴；②日期 numFmtId（内置 14..22）下的纯数值
+    // 共享项（旧版 SheetPi / WPS 另存形状）按序列数换算。页字段选中项、下拉标签、差异档基准项
+    // 三条读回链路因此拿到同一套 ISO 标签（R1a/R1b/R1d），显示格式变体不再各认各的（R2）。
+    const nfNum = a.numFmtId !== undefined ? Number(a.numFmtId) : NaN;
+    const dateFmt = Number.isInteger(nfNum) && nfNum >= 14 && nfNum <= 22;
+    if (sharedItems.length) {
+      const valueItems = sharedItems.filter((it) => it.kind !== "m");
+      const numericOnly = valueItems.length > 0 && valueItems.every((it) => it.kind === "n");
+      for (const it of sharedItems) {
+        if (it.kind === "d" && it.value !== undefined) {
+          it.value = it.value.replace(/T00:00:00$/, "");
+        } else if (dateFmt && numericOnly && it.kind === "n" && it.value !== undefined) {
+          const iso = excelSerialToIso(Number(it.value));
+          if (iso) {
+            it.kind = "d";
+            it.value = iso;
+          }
+        }
+      }
+    }
+    // sharedItems 里的项值（首现序；PV2-6 差异档基准项下标 → 标签的解析依据）：与 sharedItems 同一套日期归一，m/e 无值不进
     let sharedItemValues: string[] | undefined;
     {
       const vals = sharedItems.filter((it) => (it.kind === "s" || it.kind === "n" || it.kind === "d" || it.kind === "b") && it.value !== undefined).map((it) => it.value as string);
@@ -285,6 +310,7 @@ export function parseCacheDefinitionDetail(xml: string): CacheDefDetail {
     fields.push({
       name,
       ...(formula !== undefined ? { formula } : {}),
+      ...(a.numFmtId !== undefined ? { numFmtId: a.numFmtId } : {}),
       grouped: hasGrouping,
       ...(groupKind !== undefined ? { groupKind } : {}),
       ...(groupBy !== undefined ? { groupBy } : {}),
