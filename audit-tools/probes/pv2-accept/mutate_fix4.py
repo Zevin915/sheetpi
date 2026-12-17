@@ -78,8 +78,12 @@ for name, rel, old, new, note in MUTS:
     d = os.path.join(BASE, name)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    subprocess.run(f"git -C {ROOT} archive HEAD | tar -x -C {d}", shell=True, check=True)
-    os.symlink(os.path.join(ROOT, "node_modules"), os.path.join(d, "node_modules"))
+    subprocess.run(f"git -C {ROOT.replace(chr(92), '/')} archive HEAD | tar -x -C {d.replace(chr(92), '/')}", shell=True, check=True)
+    try:
+        os.symlink(os.path.join(ROOT, "node_modules"), os.path.join(d, "node_modules"))
+    except OSError:
+        # Windows without symlink privilege: directory junction
+        subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(d, "node_modules"), os.path.join(ROOT, "node_modules")], check=True, capture_output=True)
     # 夹具不入库（public/test-assets/ 整个目录）：从 worktree 拷过来，否则套件一上来就报「夹具目录存在」并中途抛错
     shutil.copytree(os.path.join(ROOT, "public/test-assets"), os.path.join(d, "public/test-assets"))
     p = os.path.join(d, rel)

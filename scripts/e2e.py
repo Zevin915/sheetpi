@@ -37,11 +37,19 @@ port = _sock.getsockname()[1]
 _sock.close()
 profile = tempfile.mkdtemp(prefix="sheetpi-e2e-")
 _allow_audio = os.environ.get("SHEETPI_ALLOW_AUDIO") == "1"      # 只有需要听声音的人工调试才设；脚本本身永远不要设
-chrome = subprocess.Popen([
+_chrome_cands = [
+    os.environ.get("SHEETPI_CHROME"),
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+]
+_chrome_bin = next((c for c in _chrome_cands if c and os.path.exists(c)), _chrome_cands[1])
+chrome = subprocess.Popen([
+    _chrome_bin,
     "--headless=new", "--no-sandbox", "--disable-gpu", *([] if _allow_audio else ["--mute-audio"]),
     "--window-size=1440,900", f"--remote-debugging-port={port}",
-    "--no-first-run", f"--user-data-dir={profile}", "about:blank",
+    "--no-first-run", "--remote-allow-origins=*", f"--user-data-dir={profile}", "about:blank",
 ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     info = None

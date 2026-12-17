@@ -16,7 +16,23 @@ import time
 import urllib.request
 from websocket import create_connection
 
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+def _find_chrome():
+    env = os.environ.get("SHEETPI_CHROME")
+    if env:
+        return env
+    cands = [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+    ]
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    return cands[0]
+
+
+CHROME = _find_chrome()
 URL = os.environ.get("SHEETPI_URL", "http://127.0.0.1:5271/")
 
 OK = []
@@ -197,7 +213,7 @@ class Rig:
         self.chrome = subprocess.Popen([
             CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--mute-audio",
             f"--window-size={width},{height}", f"--remote-debugging-port={self.port}",
-            "--no-first-run", f"--user-data-dir={self.profile}", "about:blank",
+            "--no-first-run", "--remote-allow-origins=*", f"--user-data-dir={self.profile}", "about:blank",
         ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         info = None
         for _ in range(40):
