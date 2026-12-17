@@ -95,7 +95,7 @@ import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type Pr
 import { parsePivotsFromRaw, pivotListFromRaw, parseA1Span, type ParsedPivot } from "./pivot/parse";
 import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, readPivotSourceGridTyped, refreshPivot, registerPivotDef, applyPivotRespec, type ImportedOriginInfo } from "./pivot/pivotStore";
 import { convertImportedPivot, importedSpecIssueTexts, resolvePageFieldSelection } from "./pivot/importedSpec";
-import { parseCellRef, pivotFieldNames, pivotSharedItemText, type PivotGrid, type PivotSpec } from "./pivot/model";
+import { parseCellRef, pivotFieldNames, pivotSharedItemText, type PivotDateOrder, type PivotGrid, type PivotSpec } from "./pivot/model";
 import { pivotAxisLabels } from "./pivot/compute";
 
 export default function App() {
@@ -1859,7 +1859,7 @@ export default function App() {
   /** PV2-5：导入表（未过户）的编辑准备——判定表 + 源解析 + 表头对账 + importedOrigin 登记。
    *  字段面板与选中工具条的页字段下拉共用；全部通过返回准备数据，任一不过 toast 后返回 null。 */
   const prepareImportedPivotEdit = (defName: string, defs: { spec?: { name?: string } }[]): {
-    parsed: ParsedPivot; spec: PivotSpec; grid: PivotGrid; typedGrid: PivotGrid; dateFields: boolean[]; importedOrigin: ImportedOriginInfo; srcName: string; unitId: string;
+    parsed: ParsedPivot; spec: PivotSpec; grid: PivotGrid; typedGrid: PivotGrid; dateFields: boolean[]; dateOrders: Record<number, PivotDateOrder>; importedOrigin: ImportedOriginInfo; srcName: string; unitId: string;
   } | null => {
     const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
     if (!doc || doc.sparse) { showToast(tr("pivot.toast.refreshSparse")); return null; }
@@ -1893,8 +1893,10 @@ export default function App() {
         return null;
       }
       const srcName = String(srcSheet.getSheetName?.() ?? parsed.source.sheet);
-      // 补修④：读源按列回报月/日读序（dateOrders 在 applyPivotRespec 里用；面板预览暂走兜底）
-      const grid = readPivotSourceGrid(wb, { sheet: srcName, ref: parsed.source.ref }, lang).grid;
+      // 补修④：读源按列回报月/日读序；补修⑤（Z8）：dateOrders 带进面板预览（不再只留在应用链路）
+      const importedSrc = readPivotSourceGrid(wb, { sheet: srcName, ref: parsed.source.ref }, lang);
+      const grid = importedSrc.grid;
+      const importedDateOrders = importedSrc.dateOrders;
       // PV2-8c：类型化网格与日期列标记（改档加日期分组的预览/应用同通道；已有分组的导入表进不了这里）
       let typedGrid: PivotGrid = grid;
       let dateFields: boolean[] = (grid[0] ?? []).map(() => false);
@@ -1925,6 +1927,7 @@ export default function App() {
         grid,
         typedGrid,
         dateFields,
+        dateOrders: importedDateOrders,
         srcName,
         unitId,
         importedOrigin: {
@@ -1963,13 +1966,17 @@ export default function App() {
           grid: prepared.grid,
           typedGrid: prepared.typedGrid,
           dateFields: prepared.dateFields,
+          dateOrders: prepared.dateOrders,
           sourceLine: `${prepared.srcName}!${prepared.parsed.source.ref}`,
           unitId: prepared.unitId,
           importedOrigin: prepared.importedOrigin,
         });
         return;
       }
-      const grid = readPivotSourceGrid(wb, def.spec.source).grid;
+      // 补修⑤（Z8）：会话表同样把读源列口径带进面板预览
+      const sessionSrc = readPivotSourceGrid(wb, def.spec.source);
+      const grid = sessionSrc.grid;
+      const sessionDateOrders = sessionSrc.dateOrders;
       const fields = pivotFieldNames(grid);
       // PV2-7：计算字段不在源表头里（spec.calcFields），字段缺失检查放行它们
       const calcNames = (def.spec.calcFields ?? []).map((c) => c.name);
@@ -1996,6 +2003,7 @@ export default function App() {
         grid,
         typedGrid,
         dateFields,
+        dateOrders: sessionDateOrders,
         sourceLine: `${def.spec.source.sheet}!${def.spec.source.ref}`,
         unitId,
       });

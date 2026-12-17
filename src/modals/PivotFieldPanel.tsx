@@ -12,7 +12,7 @@
 // 只能加入值区（点选，不做拖放——R10）。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT, getLang, type Lang } from "../i18n";
-import type { PivotGrid, PivotSpec } from "../pivot/model";
+import type { PivotDateOrder, PivotGrid, PivotSpec } from "../pivot/model";
 import { checkCalcFields } from "../pivot/calcField";
 import { applyCfgToSpec, cfgFromSpec, pivotCombinedFields, type PivotCfg } from "../features/pivotWizard";
 import { applyPivotRespec, type ImportedOriginInfo } from "../pivot/pivotStore";
@@ -33,6 +33,8 @@ export interface PivotFieldPanelData {
   typedGrid?: PivotGrid;
   /** PV2-8c：日期列标记（typedGrid 的 dateCols；字段菜单的「日期分组」档位入口按它放行） */
   dateFields?: boolean[];
+  /** 补修⑤（终验 §16.3 Z8）：读源按列格式回报的月/日读序——预览与应用 / 静态区同口径 */
+  dateOrders?: Record<number, PivotDateOrder>;
   /** 源区域展示串（"订单明细!A1:D121"） */
   sourceLine: string;
   unitId: string;
@@ -81,9 +83,10 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
     () => applyCfgToSpec(data.baseSpec, deferredCfg, data.fields, lang),
     [data.baseSpec, data.fields, deferredCfg, lang],
   );
-  // PV2-8c：草稿带日期分组时预览走类型化网格（与应用通道一致，ISO 桶标签才对得上）
+  // PV2-8c：草稿带日期分组时预览走类型化网格（与应用通道一致，ISO 桶标签才对得上）；
+  // 补修⑤（Z8）：预览带读源列口径，d/m 列 + ISO 选中项不再读到缺省 m/d 的镜像行上
   const previewGrid = deferredCfg.grouping?.some((g) => g.kind === "date") && data.typedGrid ? data.typedGrid : data.grid;
-  const st = usePivotDraftState(spec, previewGrid, deferredCfg);
+  const st = usePivotDraftState(spec, previewGrid, deferredCfg, data.dateOrders);
 
   // 计算字段编辑器的即时校验：候补清单过 checkCalcFields（与 validatePivotSpec 同一份口径）
   const calcError = useMemo(() => {

@@ -34,7 +34,8 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
     [pivotCfg, pivotFieldsState, pivotSource, lang],
   );
   const grid: PivotGrid | null = pivotSource?.grid ?? null;
-  const st = usePivotDraftState(spec, grid, pivotCfg);
+  // 补修⑤（终验 §16.3 Z8）：创建弹窗预览也带读源列口径（与应用后写进表的静态区一致）
+  const st = usePivotDraftState(spec, grid, pivotCfg, pivotSource?.dateOrders);
 
   const closeModal = () => { setFieldMenu(null); setShowPivot(false); };
 

@@ -11,7 +11,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { AGG_LABEL } from "../summary";
 import { Popover } from "../ui/Popover";
 import { useT, getLang, type MessageKey } from "../i18n";
-import { PIVOT_AGGS, PIVOT_PERCENT_NUMFMT, validatePivotSpec, type PivotAgg, type PivotGrid, type PivotShowDataAs, type PivotSpec } from "../pivot/model";
+import { PIVOT_AGGS, PIVOT_PERCENT_NUMFMT, validatePivotSpec, type PivotAgg, type PivotDateOrder, type PivotGrid, type PivotShowDataAs, type PivotSpec } from "../pivot/model";
 import { pivotAxisLabels, pivotDistinctLabels, pivotValueFieldCapabilities, type PivotComputeResult, type PivotValueCapability } from "../pivot/compute";
 import { PIVOT_RENDER_COLORS, renderPivotFromGrid, type PivotRenderCell, type PivotRenderResult } from "../pivot/render";
 import { defaultNumericGroupParams, type PivotDateGroupBy } from "../pivot/grouping";
@@ -44,11 +44,14 @@ export interface PivotDraftState {
 /**
  * 求值草稿：spec 不合法（字段/区域对不上）时显式标出，别让用户对着空预览猜。
  * 与抽取前 PivotModal 的四个 useMemo 逐条等价，只是搬进一个 hook。
+ * 补修⑤（终验 §16.3 Z8）：预览带上读源按列格式回报的月/日读序（dateOrders）——
+ * d/m 列 + ISO 选中项时预览不再落到缺省 m/d 的镜像行上，与应用 / 建表的静态区同口径。
  */
 export function usePivotDraftState(
   spec: PivotSpec | null,
   grid: PivotGrid | null,
   cfg: PivotCfg,
+  dateOrders?: Record<number, PivotDateOrder>,
 ): PivotDraftState {
   const lang = getLang();
   return useMemo(() => {
@@ -56,7 +59,11 @@ export function usePivotDraftState(
       ? (() => { try { return pivotValueFieldCapabilities(spec, grid, { lang }); } catch { return null; } })()
       : null;
     const preview = spec && grid
-      ? (() => { try { return renderPivotFromGrid(spec, grid, { lang }); } catch { return null; } })()
+      ? (() => {
+          try {
+            return renderPivotFromGrid(spec, grid, { lang, ...(dateOrders && Object.keys(dateOrders).length ? { dateOrders } : {}) });
+          } catch { return null; }
+        })()
       : null;
     const specInvalid = spec && grid
       ? (() => { try { validatePivotSpec(spec, grid); return false; } catch { return true; } })()
@@ -84,7 +91,7 @@ export function usePivotDraftState(
       previewGrid = { grid: gridOut, rows, cols, render };
     }
     return { caps, badCaps, preview, previewGrid, specInvalid, noValue, tooManyValues, blocked };
-  }, [spec, grid, cfg, lang]);
+  }, [spec, grid, cfg, lang, dateOrders]);
 }
 
 /** cfg 的四区操作（PivotZoneEditor 与 PivotFieldMenu 共用；setCfg 是受控更新入口） */

@@ -443,7 +443,13 @@ export async function attachCreatedPivots(
     const specForAttach: PivotSpec = { ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } };
     try {
       // 按实际组合数（而非 sharedItems 笛卡尔积估算）给出与静态区一致的 location ref
-      const { render } = renderPivotFromGrid(specForAttach, typedGrid.grid);
+      // 补修⑤（终验 §16.3 Z7）：重算带上 typed 网格的列口径——d/m 无证据列做页字段时，
+      // 显示文本选中项按缺省 m/d 读会一行都对不上，location 比静态区少一行（WPS 打开弹替换确认框）
+      const { render } = renderPivotFromGrid(
+        specForAttach,
+        typedGrid.grid,
+        { ...(Object.keys(typedGrid.dateOrders).length ? { dateOrders: typedGrid.dateOrders } : {}) },
+      );
       const locRef = rangeRefFromSize(parseCellRef(specForAttach.host.cell), render.cols, render.rows);
       zip ??= await JSZip.loadAsync(buffer);
       // PV2-4 带回写（蓝本 §2.3 已裁决策 §11-5）：导入表改档的 def 带上原部件的样式与 dataCaption，
@@ -540,7 +546,12 @@ export function dropReplacedImportedTables(
       continue;
     }
     try {
-      renderPivotFromGrid({ ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } }, typedGrid.grid);
+      // 补修⑤（终验 §16.3 Z7）：预检重算与 attachCreatedPivots 同口径带列口径
+      renderPivotFromGrid(
+        { ...spec, host: { ...spec.host, sheet: String(hostSheet.name) } },
+        typedGrid.grid,
+        { ...(Object.keys(typedGrid.dateOrders).length ? { dateOrders: typedGrid.dateOrders } : {}) },
+      );
     } catch (e: any) {
       failed.push({ name, reason: `render-failed:${e?.message ?? String(e)}`, origin: def.origin });
       continue;
@@ -1257,8 +1268,21 @@ export interface RefreshPivotOptions {
   importedTables?: { name?: string }[];
   /** 导入透视表的原始部件（PV2-2）：给了才对导入表跑转换判定，可转换的按 spec 走 compute/render 应用内刷新 */
   importedRaw?: PivotRawLike | null;
-  /** 读源网格的覆写（测试用）；默认从工作簿源表读 */
-  readGrid?: (spec: PivotSpec) => PivotGrid;
+  /** 读源网格的覆写（测试用）；默认从工作簿源表读。补修⑤（G-4）：可回 { grid, dateOrders }
+   *  显式带上读源按列格式回报的月/日读序——接线钉要求这条注入口能传口径（裸网格仍视为不带）。 */
+  readGrid?: (spec: PivotSpec) => PivotGrid | { grid: PivotGrid; dateOrders?: Record<number, PivotDateOrder> };
+}
+
+/**
+ * 补修⑤（G-4）：readGrid 注入口返回值归一——裸网格视为不带口径，{ grid, dateOrders } 带口径。
+ * 归一后的口径走与真实读源（readPivotSourceGrid）相同的递交链进 computeRefreshedPivot / render。
+ */
+function normalizeGridRead(
+  read: PivotGrid | { grid: PivotGrid; dateOrders?: Record<number, PivotDateOrder> },
+): { grid: PivotGrid; dateOrders: Record<number, PivotDateOrder> } {
+  return Array.isArray(read)
+    ? { grid: read, dateOrders: {} }
+    : { grid: read.grid, dateOrders: read.dateOrders ?? {} };
 }
 
 /**
@@ -1272,9 +1296,13 @@ export interface RefreshPivotOptions {
  */
 export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<RefreshPivotResult> {
   const lang = options.lang ?? getLang();
-  const { getAPI } = await import("../univer");
-  const { beginSheetpiUndoGroup } = await import("../appHelpers");
-  const wb = options.workbook ?? (getAPI() as any).getActiveWorkbook?.();
+  // 补修⑤（G-4）：注入 workbook 的调用方（测试桩）不拉 Univer 单例——univer / appHelpers
+  // 带 CSS 静态导入，Node 套件加载不了；应用内不带 workbook，两条 import 照旧（撤销分组语义不变）。
+  const getAPI = options.workbook ? null : (await import("../univer")).getAPI;
+  const beginSheetpiUndoGroup = options.workbook
+    ? (): { dispose: () => void } => ({ dispose: () => {} })
+    : (await import("../appHelpers")).beginSheetpiUndoGroup;
+  const wb = options.workbook ?? (getAPI as any)?.()?.getActiveWorkbook?.();
   if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
   const unitId = options.unitId ?? String(wb.getId?.() ?? "");
   const defs = getPivotDefs(unitId);
@@ -1326,9 +1354,10 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
       let dateOrders: Record<number, PivotDateOrder> = {};
       try {
         // PV2-8c：日期分组的 def 走类型化读源（日期列保留 ISO 日期），其余 def 原通道不变；
-        // 补修④：两种读源都按列格式回报月/日读序，随 computeRefreshedPivot 进三处匹配点
+        // 补修④：两种读源都按列格式回报月/日读序，随 computeRefreshedPivot 进三处匹配点。
+        // 补修⑤（G-4）：readGrid 注入口经 normalizeGridRead 归一后可显式带回读源口径
         const read = options.readGrid
-          ? { grid: options.readGrid(def.spec), dateOrders: {} }
+          ? normalizeGridRead(options.readGrid(def.spec))
           : (def.spec.grouping?.some((g) => g.kind === "date")
             ? readPivotSourceGridTyped(wb, def.spec.source, lang)
             : readPivotSourceGrid(wb, def.spec.source, lang));
@@ -1511,8 +1540,9 @@ export interface ApplyPivotRespecOptions {
   unitId?: string;
   workbook?: any;
   lang?: Lang;
-  /** 读源网格的覆写（测试用）；默认从工作簿源表读 */
-  readGrid?: (spec: PivotSpec) => PivotGrid;
+  /** 读源网格的覆写（测试用）；默认从工作簿源表读。补修⑤（G-4）：可回 { grid, dateOrders }
+   *  显式带上读源按列格式回报的月/日读序（与 refreshPivot 的注入口同形状，normalizeGridRead 归一）。 */
+  readGrid?: (spec: PivotSpec) => PivotGrid | { grid: PivotGrid; dateOrders?: Record<number, PivotDateOrder> };
   /** PV2-4：导入表第一次改档时带（def 还不存在，按它创建 origin="imported" 的会话 def） */
   importedOrigin?: ImportedOriginInfo;
 }
@@ -1544,9 +1574,12 @@ const respecBusy = new Set<string>();
 export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promise<ApplyPivotRespecResult> {
   const lang = options.lang ?? getLang();
   const name = options.name;
-  const { getAPI } = await import("../univer");
-  const { beginSheetpiUndoGroup } = await import("../appHelpers");
-  const wb = options.workbook ?? (getAPI() as any).getActiveWorkbook?.();
+  // 补修⑤（G-4）：与 refreshPivot 同口径——注入 workbook 时不拉 Univer 单例（Node 套件可走）
+  const getAPI = options.workbook ? null : (await import("../univer")).getAPI;
+  const beginSheetpiUndoGroup = options.workbook
+    ? (): { dispose: () => void } => ({ dispose: () => {} })
+    : (await import("../appHelpers")).beginSheetpiUndoGroup;
+  const wb = options.workbook ?? (getAPI as any)?.()?.getActiveWorkbook?.();
   if (!wb) throw new Error(tIn(lang, "pivot.err.noWorkbook"));
   const unitId = options.unitId ?? String(wb.getId?.() ?? "");
   // PV2-4：导入表第一次改档——def 还不存在，按 importedOrigin 合成基座 def（清旧区跨度=location 与上次刷新取大）
@@ -1591,9 +1624,10 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
     let dateOrders: Record<number, PivotDateOrder> = {};
     try {
       // PV2-8c：日期分组 spec 走类型化读源（与面板预览同一条通道），其余原通道不变；
-      // 补修④：两种读源都按列格式回报月/日读序，改档重算的三处匹配点用真口径
+      // 补修④：两种读源都按列格式回报月/日读序，改档重算的三处匹配点用真口径。
+      // 补修⑤（G-4）：readGrid 注入口经 normalizeGridRead 归一后可显式带回读源口径
       const read = options.readGrid
-        ? { grid: options.readGrid(options.nextSpec), dateOrders: {} }
+        ? normalizeGridRead(options.readGrid(options.nextSpec))
         : (options.nextSpec.grouping?.some((g) => g.kind === "date")
           ? readPivotSourceGridTyped(wb, options.nextSpec.source, lang)
           : readPivotSourceGrid(wb, options.nextSpec.source, lang));

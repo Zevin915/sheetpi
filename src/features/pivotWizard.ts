@@ -11,6 +11,7 @@ import {
   pivotFieldNames,
   rangeRefFromSize,
   type PivotAgg,
+  type PivotDateOrder,
   type PivotGrid,
   type PivotShowDataAs,
   type PivotSpec,
@@ -59,11 +60,13 @@ export function nextPivotValueId(): string {
   return `pv${pivotValueSeq}`;
 }
 
-/** 打开弹窗时从选区读到的源：工作表名 + A1 区域（含表头行）+ 源网格 */
+/** 打开弹窗时从选区读到的源：工作表名 + A1 区域（含表头行）+ 源网格。
+ *  补修⑤（终验 §16.3 Z8）：dateOrders 是读源按列格式回报的月/日读序——预览与应用同口径。 */
 export interface PivotSourceState {
   sheet: string;
   ref: string;
   grid: PivotGrid;
+  dateOrders?: Record<number, PivotDateOrder>;
 }
 
 /** v1 限制源区域不超过 20 万格（规划 §5.6），超出提示改用汇总表 */
@@ -343,11 +346,13 @@ export async function onOpenPivotWith(ctx: PivotWizardCtx) {
     const startCol = range.getColumn();
     const ref = rangeRefFromSize({ col: startCol + 1, row: startRow + 1 }, width, height);
     const sheetName = String(sheet.getSheetName?.() ?? "");
-    const grid = readPivotSourceGrid(wb, { sheet: sheetName, ref }, getLang()).grid;
+    // 补修⑤（Z8）：读源连列口径一起带回，预览与建表后的静态区一致
+    const src = readPivotSourceGrid(wb, { sheet: sheetName, ref }, getLang());
+    const grid = src.grid;
     const fields = pivotFieldNames(grid);
     setPivotFieldsState(fields);
     setPivotFieldTypes(pivotFieldNumFlags(grid));
-    setPivotSource({ sheet: sheetName, ref, grid });
+    setPivotSource({ sheet: sheetName, ref, grid, ...(Object.keys(src.dateOrders).length ? { dateOrders: src.dateOrders } : {}) });
     setPivotCfg({ filters: [], rows: [], cols: [], values: [] });
     setShowPivot(true);
   } catch (e: any) {
