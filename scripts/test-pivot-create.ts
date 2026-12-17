@@ -53,6 +53,7 @@ import {
   pivotLocationOffsets,
   rangeRefFromSize,
   validatePivotSpec,
+  type PivotDateOrder,
   type PivotGrid,
   type PivotSharedItems,
   type PivotSpec,
@@ -93,6 +94,7 @@ import {
   getPivotDefs,
   hostMatchesPivotHeader,
   pivotGridFromSnapshot,
+  readPivotSourceGrid,
   registerPivotDef,
   resetPivotDefsForTests,
   shiftHostCellForPageFields,
@@ -4971,6 +4973,281 @@ async function testPv2DateNormalize(): Promise<void> {
 }
 
 
+// ---------- 补修④（终验 §14.6）：列口径进 compute（Z5）+ 保存链路真钉（G-3） ----------
+// s14 A1/A2/B1/C1 与 s15 E1a/E1b 收编成产品套件断言：
+//  - compute 的页字段过滤 / 差异档基准吃 options.dateOrders（读源按列格式回报的口径，
+//    A1/A2 的 d/m 列场景）；兜底 columnDateOrder 扫整列 + 尾部时刻放开（B1/C1 不传口径）；
+//  - 选中清洗（sanitize）按列口径：镜像行不再互认，死选中按 J6 回 (全部)；
+//  - readPivotSourceGrid 按列格式探测口径（假工作簿桩，E1 场景的应用内来源）；
+//  - G-3（终验 §14.2 M3f）：带小数序列数的日期时间列走 attachCreatedPivots 真链路——
+//    typedSnapshotGrid 的换算回退成按日截断时这里必须红（共享项并值 + 页字段定义被丢）。
+
+async function testPv2Fix4ColumnOrder(): Promise<void> {
+  console.log("== 补修④: 列口径进 compute（Z5）+ 保存链路真钉（G-3） ==");
+  const zh = { lang: "zh-CN" as const, blankLabel: "(空白)" };
+  type Row = [string, string, number];
+  const totalOf = (rows: Row[], sel: string, field = "日期", dateOrders?: Record<number, PivotDateOrder>): { total: unknown; labels: string[] } => {
+    const spec: PivotSpec = {
+      ...baseSpec({
+        source: { sheet: "明细", ref: `A1:C${rows.length + 1}` },
+        host: { sheet: "透视表", cell: "A1" },
+        filters: [field],
+        rows: ["区域"],
+        cols: [],
+        values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+        filterSelections: { [field]: sel },
+      }),
+    };
+    const res = computePivot(spec, [[field, "区域", "销售额"], ...rows], { ...zh, ...(dateOrders ? { dateOrders } : {}) });
+    return { total: res.grandTotal.values[0], labels: res.rows.map((r) => r.label) };
+  };
+
+  // ---- A) d/m 列 + 读源回报的列口径（§14.6-1 主修；s14 A1/A2 收编） ----
+  // d/m/yyyy 列：05/01/2026 = 1 月 5 日……（日都在 1..12，列里没有 >12 的位，标签证据给不出口径）
+  const dmRows: Row[] = [["05/01/2026", "东区", 100], ["05/02/2026", "东区", 200], ["05/03/2026", "西区", 300]];
+  let a = totalOf(dmRows, "2026-01-05", "日期", { 0: "dm" });
+  assert(
+    a.total === 100 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 A1：d/m 列（读源回报 dm）读回 ISO 选中项 2026-01-05 → 只筛 05/01/2026 那行（东区 100，实际 ${JSON.stringify(a)}）——缺省 md 筛成无行`,
+  );
+  const dmMirror: Row[] = [...dmRows, ["01/05/2026", "南区", 999]];
+  a = totalOf(dmMirror, "2026-01-05", "日期", { 0: "dm" });
+  assert(
+    a.total === 100 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 A2：同上 + 镜像行 01/05/2026（dm = 5 月 1 日，南区 999）→ 仍 东区 100，不静默取镜像（实际 ${JSON.stringify(a)}）`,
+  );
+  // A3 对照：标签证据（13/05/2026）也能定口径（不传 dateOrders）
+  a = totalOf([...dmMirror, ["13/05/2026", "北区", 40]], "2026-01-05");
+  assert(a.total === 100 && a.labels.length === 1, `Z5 A3 对照：列里有 13/05/2026 → 兜底证据定 dm，ISO 选中项筛出 东区 100（实际 ${JSON.stringify(a)}）`);
+  // A4 对照：m/d 列 + 无证据 → 缺省口径（md）原样保留
+  a = totalOf([["1/5/2026", "东区", 120], ["5/1/2026", "东区", 200]], "2026-01-05");
+  assert(a.total === 120, `Z5 A4 对照：m/d 列无证据走缺省口径，ISO 选中项 → 东区 120（实际 ${JSON.stringify(a)}）`);
+
+  // ---- B) 兜底扫整列（§14.6-2；s14 B1 收编）：>12 证据在第 41 个数据行 ----
+  const late: Row[] = [];
+  for (let i = 0; i < 40; i++) late.push(i === 0 ? ["01/05/2026", "南区", 999] : ["05/01/2026", "东区", 1]);
+  late.push(["13/05/2026", "北区", 40]);
+  a = totalOf(late, "2026-01-05");
+  assert(
+    a.total === 39 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 B1：>12 证据在第 41 个数据行 → 兜底扫整列定 dm，ISO 选中项筛出 东区 39（只扫前 40 个会缺省 md 取到镜像 999，实际 ${JSON.stringify(a)}）`,
+  );
+
+  // ---- C) 兜底证据的尾部时刻放开（§14.6-2；s14 C1 收编） ----
+  const dmDt: Row[] = [["5/1/2026 10:00", "东区", 100], ["13/5/2026 10:00", "西区", 40]];
+  a = totalOf(dmDt, "2026-01-05T10:00:00", "日期");
+  assert(
+    a.total === 100 && a.labels.length === 1 && a.labels[0] === "东区",
+    `Z5 C1：d/m/yyyy hh:mm 列（13 的时刻标签给证据）→ ISO 时刻选中项筛出 东区 100（时刻尾巴不挡证据，实际 ${JSON.stringify(a)}）`,
+  );
+
+  // ---- D) 差异档基准按列口径（compute 第二处调用点）：dm 列 ISO 基准项不取镜像 ----
+  const diffGrid: PivotGrid = [["日期", "销售额"], ["05/01/2026", 100], ["01/05/2026", 999], ["05/02/2026", 200]];
+  const diffRes = computePivot(
+    baseSpec({
+      source: { sheet: "明细", ref: "A1:B4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: [],
+      rows: ["日期"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额", showDataAs: "difference", baseField: "日期", baseItem: "2026-01-05" }],
+    }),
+    diffGrid,
+    { ...zh, dateOrders: { 0: "dm" } },
+  );
+  const dRow = (lbl: string): unknown => diffRes.rows.find((r) => r.label === lbl)?.displayValues?.[0];
+  assert(
+    dRow("05/01/2026") === 0 && dRow("01/05/2026") === 899,
+    `Z5 差异档：dm 口径下基准 2026-01-05 = 05/01/2026 行（差 0）、镜像行差 899（实际 ${JSON.stringify(diffRes.rows.map((r) => [r.label, r.displayValues?.[0]]))}）——缺省 md 会拿镜像行当基准`,
+  );
+
+  // ---- E) 选中清洗按列口径（pivotStore 第三处调用点）：镜像不互认、死选中按 J6 回 (全部) ----
+  const mkSanDef = (sel: string): PivotSessionDef => ({
+    spec: baseSpec({
+      source: { sheet: "明细", ref: "A1:C4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: sel },
+    }),
+    header: [],
+    headerRows: 1,
+    rows: 3,
+    cols: 2,
+  });
+  const sanGrid: PivotGrid = [["区域", "日期", "销售额"], ["东区", "05/01/2026", 100], ["东区", "05/02/2026", 200], ["西区", "05/03/2026", 300]];
+  const sanKeep = computeRefreshedPivot(mkSanDef("2026-01-05"), sanGrid, { lang: "zh-CN", dateOrders: { 1: "dm" } });
+  assert(
+    sanKeep.spec.filterSelections?.["日期"] === "2026-01-05",
+    `Z5 清洗：dm 口径下 ISO 选中项 2026-01-05 在源里存活（实际 ${JSON.stringify(sanKeep.spec.filterSelections)}）——缺省 md 会被误清洗成 (全部)`,
+  );
+  const mirGrid: PivotGrid = [["区域", "日期", "销售额"], ["南区", "01/05/2026", 999], ["东区", "05/02/2026", 200], ["西区", "05/03/2026", 300]];
+  const sanDrop = computeRefreshedPivot(mkSanDef("2026-01-05"), mirGrid, { lang: "zh-CN", dateOrders: { 1: "dm" } });
+  assert(
+    sanDrop.spec.filterSelections?.["日期"] === undefined,
+    `Z5 清洗：源里只剩镜像标签（dm = 5 月 1 日）→ 选中项按 J6 清洗回 (全部)（实际 ${JSON.stringify(sanDrop.spec.filterSelections)}），不静默保留死选中`,
+  );
+
+  // ---- F) 读源按列格式探测口径 + E1 场景的 Node 收编（s15 E1a/E1b 的应用内机制） ----
+  const serialOf = (y: number, m: number, d: number): number => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  const dmyDisp = (serial: number): string => {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Math.round(serial * 86400000) / 86400000) * 86400000);
+    return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+  };
+  // 假工作簿桩：getValues 返回序列数、getDisplayValues 返回 d/m/yyyy 显示文本、单格 getNumberFormat 报列格式
+  const mkFakeWb = (fmt: string | null, datey: boolean, withMirror: boolean) => {
+    const rows: unknown[][] = [["日期", "区域", "销售额"], [serialOf(2026, 1, 5), "东区", 100], [serialOf(2026, 2, 5), "东区", 200], [serialOf(2026, 3, 5), "西区", 300]];
+    if (withMirror) rows.splice(4, 0, [serialOf(2026, 5, 1), "南区", 999]);
+    return {
+      getSheetByName: (name: string) =>
+        name === "明细"
+          ? {
+              getSheetName: () => "明细",
+              getRange: (r: number, c: number, h: number, w: number) => ({
+                getValues: () => rows.slice(r, r + h).map((row) => row.slice(c, c + w)),
+                getDisplayValues: () =>
+                  rows.slice(r, r + h).map((row) =>
+                    row.slice(c, c + w).map((v, i) => (c + i === 0 && datey && typeof v === "number" ? dmyDisp(v as number) : v === null ? "" : String(v))),
+                  ),
+                getNumberFormat: () => (fmt && c === 0 ? fmt : "General"),
+              }),
+            }
+          : null,
+    };
+  };
+  const withFmt = readPivotSourceGrid(mkFakeWb("d/m/yyyy", true, false) as never, { sheet: "明细", ref: "A1:C4" }, "zh-CN");
+  assert(
+    JSON.stringify(withFmt.dateOrders) === '{"0":"dm"}' && withFmt.grid[1]?.[0] === "5/1/2026",
+    `读源探测：d/m/yyyy 格式列回报 dm 口径（${JSON.stringify(withFmt.dateOrders)}）、日期格仍换显示文本（${String(withFmt.grid[1]?.[0])}）——应用内刷新的 Z5 主修来源`,
+  );
+  const noFmt = readPivotSourceGrid(mkFakeWb(null, false, false) as never, { sheet: "明细", ref: "A1:C4" }, "zh-CN");
+  assert(
+    JSON.stringify(noFmt.dateOrders) === "{}",
+    `读源探测：无格式 / 非日期列不回报口径（${JSON.stringify(noFmt.dateOrders)}）——Y2 无格式序列数保底不受影响`,
+  );
+  const mkE1Def = (ref = "A1:C4"): PivotSessionDef => ({
+    spec: baseSpec({
+      source: { sheet: "明细", ref },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "2026-01-05" },
+    }),
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+  });
+  const e1b = computeRefreshedPivot(mkE1Def(), withFmt.grid, { lang: "zh-CN", dateOrders: withFmt.dateOrders });
+  const e1bRow = e1b.computed.rows.map((r) => [r.label, r.values[0]]);
+  assert(
+    e1b.spec.filterSelections?.["日期"] === "2026-01-05" && e1b.computed.grandTotal.values[0] === 100 && JSON.stringify(e1bRow) === JSON.stringify([["东区", 100]]),
+    `Z5 E1b（Node）：d/m/yyyy 小表读回 ISO 选中项 → 刷新 东区 100 / 总计 100（实际 ${JSON.stringify({ sel: e1b.spec.filterSelections?.["日期"], rows: e1bRow, total: e1b.computed.grandTotal.values[0] })}）——缺省 md 会总计 0 + 残留`,
+  );
+  const withMirror = readPivotSourceGrid(mkFakeWb("d/m/yyyy", true, true) as never, { sheet: "明细", ref: "A1:C5" }, "zh-CN");
+  const e1a = computeRefreshedPivot(mkE1Def("A1:C5"), withMirror.grid, { lang: "zh-CN", dateOrders: withMirror.dateOrders });
+  const e1aRow = e1a.computed.rows.map((r) => [r.label, r.values[0]]);
+  assert(
+    e1a.computed.grandTotal.values[0] === 100 && JSON.stringify(e1aRow) === JSON.stringify([["东区", 100]]),
+    `Z5 E1a（Node）：同上 + 镜像行 1/5/2026（dm = 5 月 1 日，南区 999）→ 刷新仍 东区 100 / 总计 100（实际 ${JSON.stringify({ rows: e1aRow, total: e1a.computed.grandTotal.values[0] })}）——缺省 md 静默取到镜像行`,
+  );
+
+  // ---- G) G-3 真钉：带小数序列数的日期时间列走 attachCreatedPivots 真链路（终验 M3f 应当变红） ----
+  // 1 月 5 日两个时刻（10:30 / 14:00）+ 1 月 6 日 09:00——快照 cellData 放小数序列数 + hh:mm 格式，
+  // 会话网格用 ISO 时间戳渲染（真实应用里静态区来自读源标签，这里同构）。
+  resetPivotDefsForTests();
+  const dtStamps = ["2026-01-05T10:30:00", "2026-01-05T14:00:00", "2026-01-06T09:00:00"];
+  const dtSerials = [serialOf(2026, 1, 5) + 10.5 / 24, serialOf(2026, 1, 5) + 14 / 24, serialOf(2026, 1, 6) + 9 / 24];
+  const dtIsoGrid: PivotGrid = [["时间", "销售额"], [dtStamps[0], 120], [dtStamps[1], 200], [dtStamps[2], 50]];
+  const mkDtSnapshot = (render: ReturnType<typeof renderPivotFromGrid>["render"]) => ({
+    sheets: [
+      {
+        id: "s1",
+        name: "明细",
+        cellData: Object.fromEntries(
+          [["时间", "销售额"], ...dtSerials.map((s, i) => [s, 120 + (i === 1 ? 80 : i === 2 ? -70 : 0)])].map((row, r) => [
+            String(r),
+            Object.fromEntries((row as unknown[]).map((v, c) => [String(c), c === 0 && r > 0 ? { v, s: "stDT" } : { v }])),
+          ]),
+        ),
+      },
+      {
+        id: "s2",
+        name: "透视",
+        cellData: (() => {
+          const host: Record<string, Record<string, { v: unknown }>> = {};
+          const anchor = { row: 2, col: 0 };
+          for (const cell of render.cells) {
+            const rowKey = String(anchor.row + cell.r);
+            (host[rowKey] ??= {})[String(anchor.col + cell.c)] = { v: cell.v };
+          }
+          return host;
+        })(),
+      },
+    ],
+    styles: { stDT: { n: { pattern: "yyyy-mm-dd hh:mm" } } },
+  });
+  const mkDtZip = async (): Promise<ArrayBuffer> => {
+    const zip = makeMinimalXlsx(["明细", "透视"]);
+    return (await zip.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+  };
+  const mkDtDef = (spec: PivotSpec, render: ReturnType<typeof renderPivotFromGrid>["render"]): PivotSessionDef => ({
+    spec,
+    header: pivotHeaderSignature(render),
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+  });
+  // G-3a) 行字段：三个时刻是三个 <d> 共享项、location 覆盖静态区 5 行
+  const dtRowSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: [],
+    rows: ["时间"],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+  });
+  const dtRowRender = renderPivotFromGrid(dtRowSpec, dtIsoGrid, { lang: "zh-CN" }).render;
+  const dtRowOut = await attachCreatedPivots({ ...mkDtSnapshot(dtRowRender), __pivotDefs: [mkDtDef(dtRowSpec, dtRowRender)] } as never, await mkDtZip(), {});
+  const dtRowZip = await JSZip.loadAsync(dtRowOut);
+  const g3aErrors = await checkPivotPackage(dtRowZip);
+  assert(g3aErrors.length === 0, `G-3a：小数序列数（hh:mm 格式）行字段写出整包校验零错误${g3aErrors.length ? `（${g3aErrors.join("；")}）` : ""}`);
+  const g3aCd = (await dtRowZip.file("xl/pivotCache/pivotCacheDefinition1.xml")?.async("string")) ?? "";
+  assert(
+    g3aCd.includes('<d v="2026-01-05T10:30:00"/>') && g3aCd.includes('<d v="2026-01-05T14:00:00"/>') && g3aCd.includes('<d v="2026-01-06T09:00:00"/>'),
+    `G-3a：小数序列数换算保时刻——三个 <d> 共享项都在（${(g3aCd.match(/<sharedItems[^>]*>/) ?? [""])[0]}…）——按日截断会把 10:30/14:00 并成一个（Z3/M3f）`,
+  );
+  const g3aPt = (await dtRowZip.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+  assert(
+    /ref="A3:B7"/.test(g3aPt),
+    `G-3a：location 覆盖静态区 5 行（${(g3aPt.match(/<location[^>]*\/>/) ?? ["缺 pivotTable 部件"])[0]}）——并值少一行时这里红`,
+  );
+  // G-3b) 页字段：选中 10:30 → 定义必须写出且 @item 指到它的 <d>（截断时共享项里没有 10:30，整个定义被丢弃）
+  const dtPageSpec = baseSpec({
+    source: { sheet: "明细", ref: "A1:B4" },
+    host: { sheet: "透视", cell: "A3" },
+    filters: ["时间"],
+    rows: [],
+    cols: [],
+    values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+    filterSelections: { 时间: "2026-01-05 10:30" },
+  });
+  const dtPageRender = renderPivotFromGrid(dtPageSpec, dtIsoGrid, { lang: "zh-CN" }).render;
+  const dtPageOut = await attachCreatedPivots({ ...mkDtSnapshot(dtPageRender), __pivotDefs: [mkDtDef(dtPageSpec, dtPageRender)] } as never, await mkDtZip(), {});
+  const dtPageZip = await JSZip.loadAsync(dtPageOut);
+  const g3bPt = (await dtPageZip.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+  assert(
+    g3bPt.includes('<pageField fld="0" item="0"/>'),
+    `G-3b：页字段选中 2026-01-05 10:30 → 定义写出且 @item=0 指到它的 <d>（${(g3bPt.match(/<pageField[^>]*\/>/) ?? ["定义被丢弃/无 pageField"])[0]}）——按日截断时选中项不在共享项里，整个定义被丢（M3f）`,
+  );
+  resetPivotDefsForTests();
+}
+
+
 // ---------- Y8（验收 2026-12-17 补修）：XML 字段空间三段式的回归用例 ----------
 // 验收变异 M2（cacheDefinition 的 appendedIdx 去掉 + calcFields.length）与 M3（pivotTable 的
 // axisIdx 改回 sharedItems.length + ord）在产品四套与自检器下全绿——此处按验收探针 B 的
@@ -5127,6 +5404,7 @@ async function main(): Promise<void> {
   await testPv2Y2DateLabelBridge();
   await testPv2Y3RespecAreaFingerprint();
   await testPv2DateNormalize();
+  await testPv2Fix4ColumnOrder();
   await testPv27Pv28FieldSpace();
 
   console.log("== PV2-5: 页字段筛选生效 ==");
