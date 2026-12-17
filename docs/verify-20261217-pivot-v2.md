@@ -1321,3 +1321,102 @@ s15 的 E1a / E1b 断言在循环里逐标签各计一条，§16.6-4 的「16 / 
 ---
 
 *补修⑤完成于 2026-12-17。§16.6 的四条修法逐条落地：Z7 两处保存链路重算带列口径（WPS 实开不再弹替换确认框）、G-4 读源注入口可带口径且三条接线钉入库（M4a/M4b/M4c 变红）、Z8 面板与创建弹窗预览带口径（s16 P 翻绿）、s15 的 location 用例产品化并加精确值条。门禁全绿：tsc/vite/cargo 过、27 套件 0 FAIL（test-pivot-create 1727/0）、e2e 680/11 同基线、探针 s10/s12/s13 不回退且 s15/s16 只余建议行、mutate_fix4 十五条全红。待终验⑥按 §17.6 复核。*
+
+## 18. 补修⑤终验复核（分支 `hz915/pv2-final-verify5`，2026-12-17）
+
+> 对象：`hz915/pv2-9-fix5` @ `0c2ab13`（`154c434` 产品修复 + `d5f6f0a` 套件 / 探针入库 + `0c2ab13` 报告 §17 与 WPS 截图）。终验分支从同一提交开出：产品代码一字未动；本轮 `s16_dm_paths.py` 加一条 P2（改档过户后的会话表面板预览），新增 `mutate_fix5.py`（补修⑤新线八条变异），README 同步；报告追加本节。检查由未写过这些代码的独立验收者完成，数据全部自造。
+
+### 18.0 结论
+
+- **任务四项核对点全部通过，没有新的阻断 / 应修问题；判定：可并 main。**
+  - ① 探针不回退：s10 **38 / 0**、s12 **44 / 0**、s13 **29 / 0**；s15 **18 / 2**（FAIL 恰是 Z4、J8 两条建议行，无 Z5 / Z7 行）、s16 **7 / 0**（补修方报的 6 / 0 + 本轮新增 P2）、s14 7 / 4（余 Z6·潜伏建议行）；s2 26 / 0、s9 16 / 1、s7b 25 / 1 同基线。`mutate_fix4.py` 十五条**全红**（M4a / M4b / M4c 分别被三条新接线钉各咬 1 条；M3f 仍由 G-3 钉咬住）。
+  - ② 门禁抽样：tsc **0 错**；27 套 Node 套件全部 exit=0 / 0 FAIL，`test-pivot-create` **1727 / 0**（1719 + 8），其余 26 套逐套与第五轮基线相同；vite build 通过；e2e 预热在 444 ok 按已知冷启动崩（`Illegal invocation`），正式两跑都是 **680 ok / 11 FAIL**，失败清单 md5 `ad2f7a74` 与第五轮两跑逐行相同，透视段 FAIL 0 条。
+  - ③ Z7 / G-4 / Z8 修法与回归钉抽查：Z7 两处保存链路重算（`attachCreatedPivots` 主链 + `dropReplacedImportedTables` 预检）都带 `dateOrders`；G-4 读源注入口经 `normalizeGridRead` 可回口径，三条接线钉把 M4a / M4b / M4c 杀掉；Z8 四条预览链路（导入面板 / 会话面板 / 草稿 hook / 创建弹窗）代码都接到口径，导入面板与会话面板由 s16 P / P2 咬住（M5d / M5e / M5f 在浏览器探针下变红）。仅两条无牙观察（均建议级、不阻断）：创建弹窗源状态（M5h）与摘旧预检重算（M5b）没有回归钉。
+  - ④ WPS 实开 E1b 产物（补修方报的 Z7 场景）：无替换确认框；我用 `--restore-window` 点开「数据透视表」页签读数 **页字段 2026/1/5、东区 100 / 总计 100**，镜像行 999 不在（与 SheetPi 读源一致）；产物与我们 run-all 重新生成的一件透视部件逐字节相同。
+  - 遗留申报（s15 18 / 2 vs 口径 16 / 2）核对成立：见 §18.2。
+- **剩余均为建议级**：Z8 创建弹窗源口径与摘旧预检重算无回归钉（M5h / M5b 存活）；既有挂账不变（Z4、Z6·潜伏、J8、J1 / J2、数值分组桶边界、WPS 行序差异、写出侧序列数保底路径缺省口径、typed 全链真实日期值比较未整体切换）。
+- WPS 里留着我开的 `r6-a-dm-nomirror.xlsx` 标签（关标签的 `Cmd+W --restore-window` 被 Orca 以 `window_not_focused` 拒了，未再重试），以及补修方遗留的 f5 / r5-a / r4-* 标签，都是自造副本、未改动，请自行关闭。
+
+### 18.1 核对点逐项
+
+| # | 核对点（任务 ①–④） | 实测 | 结论 |
+|---|---|---|---|
+| ① | s10 / s12 / s13 不回退 | **38 / 0、44 / 0、29 / 0**（run-all 全量） | ✅ |
+| ① | s15 应无 Z5 / Z7 行，仅剩建议行 | **18 ok / 2 FAIL**；FAIL = `E2 保存 … 1/5/2026 9:00 下午`（【建议 Z4】）、`E3 重载 → 源里选中日期消失 → 刷新`（【建议 J8】）| ✅ |
+| ① | s16 6 / 0 | **7 / 0**：补修方 6 条 + 本轮 P2（改档过户后会话表面板预览 = 150、不含 999） | ✅ |
+| ① | `mutate_fix4.py` 十五条全红 | **15 / 15 exit=1**：M3a 20、M3b 7、M3c 4、M3d 4、M3e 4、M3f 3、M4a 1、M4b 1、M4c 1、M4d 4、M4e 8、M4f 1、M4g 5、M4h 4、M4i 2 条 FAIL（assert 抛即止，FAIL 行数是下界） | ✅ |
+| ② | tsc | **0 错**（exit 0） | ✅ |
+| ② | `test-pivot-create` 1727 / 0 | **1727 通过 / 0 失败**（1719 + `testPv2Fix5WiringPins` 8 条） | ✅ |
+| ② | 其余 26 套 / vite build | 27 套全部 exit=0；除 `test-pivot-create` 外 26 套的 ok 数与收尾行与第五轮逐套相同（diff 仅时间戳）；vite build exit 0 | ✅ |
+| ② | e2e 基线 | 预热 exit=1（444 ok / 0 FAIL，已知冷启动 `Illegal invocation`）；正式两跑各 6m17s：**680 ok / 11 FAIL**；失败清单 md5 `ad2f7a74` 与第五轮 run1 / run2 相同；含「透视 / pivot」的 FAIL 0 条 | ✅ |
+| ③ | Z7 修法（两处保存链路） | `attachCreatedPivots` 与 `dropReplacedImportedTables` 两处 `renderPivotFromGrid` 都带 `typedGrid.dateOrders`；主链被 `testPv2Fix5WiringPins` K 段（整包校验 0 错 / `location A3:B5` / `pageField@item=0` / 前置静态区 3 行）与 s15 E1a / E1b 精确值断言钉住；M5a / M5g 在套件变红 | ✅ |
+| ③ | G-4 三接线钉 | `refreshPivot` 两分支与 `applyPivotRespec` 的 `readGrid` 注入口经 `normalizeGridRead` 归一；注入口回 `{ grid, dateOrders }` 的三条钉（会话 / 改档 / 导入）分别咬死 M4b / M4c / M4a；原生 `readPivotSourceGrid` / typed 读源链路被 s15、s16 真实界面钉住 | ✅ |
+| ③ | Z8 修法（预览带口径） | `App.tsx` 导入 `importedDateOrders` / 会话 `sessionDateOrders` → `PivotFieldPanelData.dateOrders` → `PivotFieldPanel` → `usePivotDraftState(..., data.dateOrders)`；`pivotWizard.onOpenPivotWith` 把 `src.dateOrders` 放进 `PivotSourceState`，`PivotModal` 传 `pivotSource?.dateOrders`；hook 把口径传 `renderPivotFromGrid`。s16 P / P2 绿；变异 M5d / M5e / M5f 被 s16 咬住（§18.3） | ✅（M5h 见建议） |
+| ④ | WPS 一件核对 | E1b 产物（自造副本 `r6-a-dm-nomirror.xlsx`）实开：无替换确认框；点开透视页签：页字段 **2026/1/5**、**东区 100 / 总计 100**，无镜像 999（§18.4） | ✅ |
+| — | s15 计数口径 | 20 条断言：E1a / E1b 循环各 7 条 = 14，E2 3 条，E3 3 条；18 ok / 2 FAIL 与计数口径一致（§18.2） | ✅ |
+| — | 卫生 / 合规 | 产品代码未改（`git diff 0c2ab13 -- src scripts` 为空；仅探针 / README / 报告 / 自造截图）；`temp/verify-pv2/` 无跟踪文件；未 push；main 仍 `19441d4` | ✅ |
+
+本轮探针全量（`run-all.sh`，空机，`SHEETPI_URL=http://127.0.0.1:5282/`，由我们自己的 dev server 预热后跑）：
+
+| 探针 | 本轮 | 基线 / 说明 |
+|---|---|---|
+| 探针 A / B | 3201 / 0、685 / 4 | B 4 条 = J1×2 + J2×2，同 §17.3 |
+| s11 / s12 / s14 | 15 / 0、44 / 0、7 / 4 | s14 余 4 条 = Z6·潜伏（建议） |
+| s0 / s1 / s2 / s3 | 2 / 0、13 / 0、26 / 0、18 / 0 | — |
+| s4 / s5 / s6 / s6a | 31 / 0、25 / 0、8 / 0、10 / 0 | — |
+| s7 / s7b / s8 | 20 / 0、25 / 1、21 / 0 | s7b 1 条 = Y1 前提行（保持 FAIL） |
+| s9 / s9b | 16 / 1、4 / 0 | s9 1 条 = J1 |
+| s10 / s13 / s15 / s16 | 38 / 0、29 / 0、18 / 2、7 / 0 | s15 余 Z4 + J8；s16 含本轮 P2 |
+
+### 18.2 s15 计数口径（18 / 2 与 16 / 2 的差异）：核对成立
+
+- s15 目前共 **20 条断言**：E1a / E1b 的循环体里每个标签 7 条（前置显示文本、应用内筛选、`pageField@item`、location 自洽、location 精确值 `A3:B5`、重载下拉选中项、重载改源刷新），×2 = 14；E2（12 小时制）3 条；E3（导入分支失效选中项）3 条。
+- 本轮实测 **18 ok / 2 FAIL**，两条 FAIL 恰是【建议 Z4】与【建议 J8】。§16.6-4 写的「16 / 2」是按「每条断言只计一次」估的：补修⑤新增的「location 精确值」写在 E1a / E1b 循环里、按标签计 2 条，加上 Z7 翻绿那条，正好比预估多 2 条 ok。**接受补修方的说明**，口径一致。
+
+### 18.3 Z7 / G-4 / Z8 修法抽查与变异（含 `mutate_fix5.py` 八条）
+
+**A. `mutate_fix4.py`（十五条，fix5 @ `0c2ab13` 上重跑）：全红。**
+
+重点看三条新钉与老 G-3 钉（完整 summary 在 `temp/verify-pv2/logs6/mut-fix4/summary.txt`）：
+
+| 变异 | 回退 | 结果 |
+|---|---|---|
+| M4a / M4b / M4c | `refreshPivot` 导入 / 会话分支 / `applyPivotRespec` 不带口径 | 各 **1 条 FAIL**：`G-4 导入分支` / `G-4 会话分支` / `G-4 改档应用` —— 三条接线钉生效 |
+| M3f | `typedSnapshotGrid` 日期时间换算退回按日截断 | **3 条 FAIL**：G-3a ×2 + G-3b ×1 —— G-3 钉仍咬住 |
+| 其余 11 条 | M3a–M3e、M4d–M4i | 全 exit=1（FAIL 数 4–20），无回退 |
+
+**B. `mutate_fix5.py`（补修⑤新线八条）：套件 / 浏览器探针两级。**
+
+| 变异 | Node 套件 | 浏览器探针 s16 | 判定 |
+|---|---|---|---|
+| M5a `attachCreatedPivots` 重算不带口径 | **exit 1（1 FAIL：Z7 location A3:B5 实际 A3:B4）** | — | 有牙（Z7 主修被钉） |
+| M5b `dropReplacedImportedTables` 预检重算不带口径 | exit 0（存活） | — | 预检只用于捕获 render 异常，退掉口径不改成功路径结果（等价变异）；但该处口径没有回归钉 |
+| M5c `normalizeGridRead` 丢掉口径 | **exit 1（2 FAIL：G-4 会话 / 改档）** | — | 有牙 |
+| M5d `usePivotDraftState` 不带口径 | exit 0（UI 层，Node 套件覆盖不到） | **exit 1，5 ok / 2 FAIL**：P（导入面板预览 999）+ P2（会话面板预览 999） | 有牙（s16 P / P2 抓） |
+| M5e 导入面板数据不带口径 | exit 0 | **exit 1，6 ok / 1 FAIL**：P（预览 999） | 有牙（s16 P 抓） |
+| M5f 会话面板数据不带口径 | exit 0 | **exit 1，6 ok / 1 FAIL**：P2（会话表预览 999） | 有牙（本轮新增 P2 抓） |
+| M5g `typedSnapshotGrid` 不回报口径 | **exit 1（2 FAIL：Z7 location 缺 / pageField 缺）** | — | 有牙 |
+| M5h 创建弹窗源状态不带口径 | exit 0（存活） | **exit 0，7 ok / 0 FAIL** | **无回归钉**：创建弹窗预览通路无套件 / 探针覆盖（建议级） |
+
+- 结论：Z7 主链与 G-4 三条接线**真有牙**；Z8 的面板两条通路（导入 / 会话）已被 s16 咬住；仅创建弹窗源状态（M5h）与摘旧预检（M5b）无钉——Z8 本身是建议级，两条都不阻断。
+- 判据说明：Node 套件的 assert 一抛即中止，表里的 FAIL 行数是下界；变异副本为 `git archive HEAD` + 拷夹具（`public/test-assets`），产品套件、探针与夹具都是独立自造数据。
+
+### 18.4 WPS 实开核对（Z7 验收点 + 数值读数）
+
+- **产物**：`temp/verify-pv2/out/browser/s15-dm-nomirror.xlsx`（本轮 run-all 生成的 E1b 产物）——`location ref="A3:B5"`、`pageField fld="0" item="0"`、静态区 `日期/5/1/2026`、`行标签/求和项:销售额`、`东区/100`、`总计/100`。其透视部件（`pivotTable` + `pivotCacheDefinition`）md5 `4d866e8bfcc6` 与补修方 fix5 worktree 里的同名产物、以及我下面打开的副本逐字节相同。
+- **打开**：把副本 `temp/verify-pv2/wps-final-r6/r6-a-dm-nomirror.xlsx`（只改了 `activeTab` / `tabSelected`，让透视页签为活动页；透视部件未动）用 `open -g -a wpsoffice` 后台打开，窗口 `r6-a-dm-nomirror.xlsx` 是单一标准窗口，`orca computer get-app-state` 的 AX 树里没有「确定 / 取消 / 替换」等对话框元素，**替换确认框没有再出现**。
+- **读数**：经主人授权用 `orca computer click --window-id 389960 --restore-window` 点窗口底部「数据透视表」页签后截屏（OCR 判读）：页行 `日期 / 2026/1/5`，`行标签 / 求和项:销售额`，`东区 / 100`，`总计 / 100`；镜像行 999 不在。截图入库 `docs/verify-20261217-pivot-v2-assets/fix5-wps-dm-nomirror-pivot.png`（`temp/verify-pv2/shots/r6-wps-dm-nomirror-pivot.png` 同图）。之前补修方入库的 `fix5-wps-dm-nomirror-no-dialog.png` 打开时停在源表页签（只见 5/1、5/2、5/3 三行），本图补上了透视页签的数值读数。
+- **对照**：第五轮终验同一场景（fix4 产物，`location A3:B4`）一打开就弹替换确认框（§16.3 / §16.5）；本轮 fix5 产物（`A3:B5`）实开无框且数值一致，Z7 收口确认。
+
+### 18.5 遗留与挂账
+
+- **建议级（本轮新增观察）**：
+  1. **Z8 创建弹窗源状态无回归钉**：`pivotWizard.ts` 把 `src.dateOrders` 放进 `PivotSourceState` 这一步没有套件断言，也没有探针走「创建弹窗里选 d/m 列页字段看预览」（M5h 套件与 s16 全绿）；若以后有人动这条预览链路不会被发现。面板两条通路已有 s16 P / P2，创建弹窗可留给后续补钉。
+  2. **摘旧预检口径无回归钉**：`dropReplacedImportedTables` 的预检 render 不带口径时套件仍绿（M5b）；它是纯预检、成功路径行为等价，不阻断。
+  3. **WPS 标签残留**：`r6-a-dm-nomirror.xlsx`（我开的）以及 f5 / r5-a / r4-*（补修方开过）仍在 WPS 里，都是自造副本未改动；`Cmd+W --restore-window` 被拒未再强关，请自行关闭。
+- **挂账不变（建议级）**：J1、J2、数值分组桶边界、WPS 行序差异、Z4（月份名 / 两位年 / 上午·下午）、Z6·潜伏、J8、写出侧序列数保底路径的缺省 m/d 口径、typed 全链按真实日期值比较未整体切换；cargo check 本轮未复跑（不在门禁抽样范围，补修方报过通过）。
+- **交付**：分支 `hz915/pv2-final-verify5`（基于 `hz915/pv2-9-fix5` @ `0c2ab13`），未 push、未动 main、未改产品代码；报告 §18、探针 `s16_dm_paths.py` 的 P2 与 `mutate_fix5.py` 入库；`run-all.sh` 无需改（s16 已在其中，P2 在 s16 内）。
+
+---
+
+*补修⑤终验复核完成于 2026-12-17。验收口径四条全过：探针不回退（s10 38/0、s12 44/0、s13 29/0；s15 18/2 仅余 Z4+J8，s16 7/0 含新增 P2）、`mutate_fix4` 十五条全红（M4a/b/c 三接线钉生效、M3f 仍红）、门禁基线一致（tsc 0 错、`test-pivot-create` 1727/0、e2e 两跑 680/11 同单、无透视 FAIL）、WPS 实开 E1b 产物无确认框且页字段 2026/1/5 + 东区 100 / 总计 100 一致；Z7 / G-4 / Z8 修法抽查通过，仅 Z8 创建弹窗与摘旧预检无回归钉（建议级）。**结论：可并 main。***
