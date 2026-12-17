@@ -1,0 +1,56 @@
+# 透视 v2 独立验收探针（2026-12-17）
+
+验收报告：`docs/verify-20261217-pivot-v2.md`。这些探针不进任何门禁、不改产品代码，只打印与计数；
+数据全部是脚本自造的通用假数据。期望值来自独立 oracle（Python 手算），保存产物用
+ElementTree + openpyxl 另起一套解析判读，不认产品解析器 / 自检器的结论。
+
+## 跑法
+
+```sh
+# 1) 起 dev server（端口自选，先让 e2e 预热一遍避免冷启动重载）
+node node_modules/vite/bin/vite.js --port 5271 --strictPort --host 127.0.0.1 &
+export SHEETPI_URL=http://127.0.0.1:5271/
+# 2) 全量（在 worktree 根目录；s1 的产物 s1-imported-source.xlsx 供 s7 / s7b 使用）
+audit-tools/probes/pv2-accept/run-all.sh
+# 单跑
+node node_modules/tsx/dist/cli.mjs audit-tools/probes/pv2-accept/probe-a-filter-calc.ts
+node node_modules/tsx/dist/cli.mjs audit-tools/probes/pv2-accept/probe-b-fieldspace.ts && python3 audit-tools/probes/pv2-accept/probe-b-check.py
+/usr/bin/python3 audit-tools/probes/pv2-accept/s3_page_filter.py     # CDP 脚本用 /usr/bin/python3
+```
+
+约定：标着【发现 Yx / R1 / R2】的 `FAIL` 行是验收发现——修复后应翻绿，可直接当回归用例的底稿；
+其余 `FAIL` 是环境问题（dev server 没起 / 没预热 / 端口不对 / s1 产物缺失）。
+例外：`s7b_imported_twice.py` 的「(d) 失败后表未被改动」是按 Y1 修复前的 bug 行为写的前提断言，
+Y1 修好后应用成功、表被改写，这条必然 FAIL（与同一段里的【发现 Y1】那条互斥）——不算问题。
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| `probe-a-filter-calc.ts` | 集成语义点①：页字段过滤 × 计算字段虚拟列原行号对位。600 例随机对拍独立 oracle + 定向最小复现（错位取行必错的数据）|
+| `probe-b-fieldspace.ts` / `probe-b-check.py` | 集成语义点②：XML 字段空间三段式（源 + 计算 + 分组）的全矩阵产件与独立判读（I1~I11），外加差异档 / 重名对抗变体 |
+| `pvlib.py` / `xlsxutil.py` | 浏览器探针库（无头 Chrome + CDP、自造数据、保存抓字节）与独立判读工具 |
+| `s0_smoke.py` | 探针库自检 |
+| `s1_notice_refresh.py` | 主路径①提示条刷新（导入分支 + 会话分支、一个撤销批次）|
+| `s2_panel_respec.py` | 主路径②字段面板改档（草稿不动画布、取消、二次改档、撤销两步、保存解包；撤销后保存的定义丢弃）|
+| `s3_page_filter.py` | 主路径③页字段筛选（画布下拉 + 面板下拉、撤销 / 重做、pageField@item）|
+| `s4_grouping.py` | 主路径④数值 / 日期分组（产件留给 WPS 对拍）|
+| `s5_calc_field.py` | 主路径⑤计算字段（即时校验、链式引用、删除连带、保存写回、重载刷新）|
+| `s6_cross_stack.py` | 对抗：计算字段 × 值显示方式 |
+| `s6a_stack3.py` | 对抗：虚拟列 × 页字段筛选 × 数值分组三包叠加 |
+| `s7_multi_imported.py` | 对抗：导入 2 张 + 会话 2 张多表共存（过户、全部刷新、保存）|
+| `s7b_imported_twice.py` | 对抗：导入表连续两次改档（同会话 / 撤销后保存 / 跨保存）|
+| `s8_undo_chain.py` | 对抗：6 步异构操作的撤销链逐步回放；撤销后保存的定义与静态区不一致 |
+| `s10_reverify.py` | 最终复验（补修后）：修复成功路径的正向核对（Y1 导入多列表首次改档加页字段、Y4 清除语义、J6 选中清洗、Y3 数据区改档撤销后保存）+ Y2 残留取证（日期列 × 六种显示格式的页字段、ISO 日期页字段 / 差异基准的保存→重载→再刷新）|
+| `s11_date_bridge.ts` | 最终复验（纯函数）：Y2 日期桥对九种日期显示格式的对认（序列数共享项 ↔ 显示文本）|
+| `s9_misc.py` / `s9b_misc_extra.py` | 对抗杂项：「清除该字段」、日期列做页字段 / 差异基准、已分组字段做差异基准、分组表保存后只读、页字段选中项消失、改档加页字段的表头残留 |
+
+## 变异核对（证明回归用例有没有牙）
+
+在 `git archive HEAD` 导出的副本里各回退一处集成修复，跑 `test-pivot-create / test-chart-wizards / test-pivot / test-pivot-package`：
+
+| 变异 | 回退的修复 | 产品套件 | 本探针 |
+|---|---|---|---|
+| M1 `compute.ts`：`vs.calc[effectiveIdx ? effectiveIdx[r] : r]` → `vs.calc[r]` | 虚拟列 × 过滤原行号对位 | 1471 / **2 FAIL**（testPv25Pv27FilterPlusCalc 抓到）| 探针 A 1031 FAIL |
+| M2 `xml.ts`：`appendedIdx = validated.fields.length + calcFields.length + ordinal` → 去掉 `+ calcFields.length` | cacheDefinition 分组字段跳过计算字段 | **全绿**（1473/0，自检 0 错）| 探针 B 判读 23 处不符 |
+| M3 `xml.ts`：`return ord !== undefined ? fields.length + ord : idx(field)` → `sharedItems.length + ord` | pivotTable 轴下标含计算字段 | **全绿** | 探针 B 判读 33 处不符 |

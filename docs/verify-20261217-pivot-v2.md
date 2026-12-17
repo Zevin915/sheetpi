@@ -371,3 +371,93 @@ WPS 的浮动弹窗（「希望替换掉…目标单元格的内容吗?」「此
    全部提交在 `87bb650`（Y8）为头；未 push、未动 main。
 
 *补修完成于 2026-12-17。Y1–Y8 全部修复、验收探针【发现 Yx】全翻绿、门禁全绿、WPS 补验完成（2 组分组件强验证 + Y2/Y7 产物实开）；新发现 3 条建议级（§9.4）未动。*
+
+---
+
+## 10. 补修②：日期列规范化（方案乙，分支 `hz915/pv2-9-fix2`，基于 pv2-9-fix @0e14f11，2026-12-17）
+
+按终验 §10.4 的裁定走方案乙：同一个日期格在面板/保存/解析三条链路各说各话是 R1/R2/N-1 的
+共同根因，定死一套规范形——**写出 `<d v="ISO T00:00:00"/>` + cacheField numFmtId=14**
+（Excel 日期语义，WPS 重建日期层级同认），**内部匹配键 = ISO 日期（日粒度）**，任何链路的
+标签先归一到日期部件再比。
+
+### 10.1 实现（提交 `d87ac75`，一份提交含全部六文件）
+
+| 链路 | 改动 |
+|---|---|
+| 写出（保存写回） | `xml.ts`：`scanColumn` 日期列写 `<d>` 规范 ISO + Excel 同款形状（containsNonDate/containsDate/containsString 全 0 + minDate/maxDate）；cacheField numFmtId=14；records 按 `<d>` 共享项下标写 `<x>`；混合列（有转不了的值）回退普通扫描；`PivotWriteOptions.dateCols` 由调用方标注。`pivotStore.ts`：`typedSnapshotGrid` 扩到「快照 styles 判日期列」（≥80% 非空数值格带日期格式，与 typed 读源同阈值；分组日期列并入）并回传列号，attach 与摘旧预检同传 |
+| 面板/匹配（compute） | `compute.ts`：页字段过滤 `rowMatchesSelection`、差异档行基准（levelKeyMaps）、列基准三处匹配走 `pivotLabelMatchesItem`——读回的 ISO 选中/基准对显示文本与序列数格都成立（R1b/R1c/R1d 的解）；`pivotStore.ts` 的选中项清洗 `sanitizeStalePageSelections` 同走日期部件互认（ISO 选中项不再被误清洗） |
+| 解析（读回） | `parse.ts`：`<d v>` 剥 `T00:00:00` 成规范 ISO；**legacy `<n v>` + numFmtId 14..22（内置日期格式）按序列数换算 ISO**（旧版 SheetPi/WPS 另存形状兼容）；numFmtId 入模型。页字段下拉选项、选中项解析（resolvePageFieldSelection）、差异档基准项（cacheFieldItems）三条读回链路拿到同一套标签（R1a 的解） |
+| 纯函数（model.ts） | `dateLabelCandidates`：YYYY-M-D / YYYY-M、**M/D/YYYY ↔ D/M/YYYY 歧义双候选**（两位都 ≤12 时两种读法都认）、M月D日（无年）、尾部时间剥离（空格/T + hh:mm[:ss]）；`sameDateParts`（月日相等 + 年相等或任一侧无年）；`canonicalDateLabel`（写出归一，月日在前的歧义格式**不猜**、返回 null）；`pivotLabelMatchesItem` 改按部件互认（序列数双向）；sharedItems 模型加 `isDate/containsDate/containsNonDate/minDate/maxDate`，kind 扩 `"d"`；`pivotSharedItemText` 对 d 剥尾巴 |
+
+面板侧候选标签**不改**：下拉照旧显示源格式文本（s10 E1 六种格式的页值格断言依赖这一点），
+规范化只发生在匹配与写出的键上。无格式信息的快照（老测试/无样式源）保持 `<n>` 序列数共享项，
+写出器的日期桥照样对认——R2 的保底路径，行为不回退。
+
+### 10.2 Y3 假牙换真牙（终验 G-2）
+
+`testPv2Y3RespecAreaFingerprint` 增补 `computeRefreshedPivot` 真链路断言：respeced def（无选中、
+无 imported）重算后**必须带整区指纹**（`keepArea` 含 `def.respeced === true` 的直接证据），
+对照组断言普通 def 不带。变异核对（git archive 副本）：keepArea 去掉 `def.respeced === true`
+→ 该两条当场红（1612 基线断言不受影响，变异只红新牙）。
+
+### 10.3 门禁终态（全部实测）
+
+| 门禁 | 结果 |
+|---|---|
+| `tsc --noEmit` | 0 错 |
+| `test-pivot-create` | **1668 通过 / 0 失败**（基线 1612 + 新增 56：Y2-A 日期列形状 + 序列数保底腿、Y3 真牙 + 日期清洗三态、`testPv2DateNormalize` 全套；顺手清了 testPv25XmlWriteBack 遗留 DBG 行，终验 §10.7-3） |
+| 其余 Node 套件 | 与 §9.1 逐项同：61/57/49/214/269/61/22/7/8/121/182/38/94/182/15/73/30/105/35/102/112/59/47/31/46，全 0 失败 |
+| `vite build` | 通过（2.9s） |
+| e2e 正式两跑 | 都是 **680 ok / 11 FAIL**，FAIL 清单 md5 两跑一致（`21f449e3…`，与既有尾段抖动逐条相同，无透视段失败）；预热跑在 444 ok 崩（已知 vite reload 现象） |
+
+**变异核对（git archive 副本各回退一处，test-pivot-create 应红）**：
+- M-②a 桥退回「只认精确相等」→ Y2 序列数保底腿 2 FAIL；
+- M-②b 写出器日期分支短路 → 6 FAIL（numFmtId/形状/`<d>`/差异档）；
+- M-②c 解析日期归一短路 → 3 FAIL（`<d>` 剥尾、legacy `<n>`+14 换算、差异档基准项）；
+- M-②d compute 过滤退回全等 → 匹配断言 1 FAIL；
+- M-Y3 keepArea 去掉 respeced → Y3 真牙 1 FAIL。
+
+### 10.4 验收探针复跑（探针未改动一字，随分支入库 audit-tools/probes/pv2-accept/）
+
+| 探针 | 验收基线 | 本次 | 说明 |
+|---|---|---|---|
+| 探针 A | 3201 / 0 | **3201 / 0** | — |
+| 探针 B（18 件独立判读） | 685 / 4 | **685 / 4** | 同 4 条 = J1×2 + J2×2，建议级 |
+| s0 / s1 / s2 / s3 | 2 / 13 / 26 / 18 | **全 0 FAIL** | s2 26/0 |
+| s4 / s5 / s6 / s6a | 31 / 25 / 8 / 10 | **全 0 FAIL** | — |
+| s7 / s7b / s8 | 20 / 25+1 / 21 | **同基线** | s7b 唯一 FAIL = 旧前提断言（§9.2 说明一） |
+| s9 / s9b | 16+1 / 4 | **同基线** | s9 唯一 FAIL = J1，建议级 |
+| **s10 最终复验** | 34 / 9（R1×4 + R2×5） | **38 / 0，exit 0** | **R1 清零、R2 清零**；E1 六种日期格式定义全部写出；E2 页字段 ISO 全链路（location A3:B5、下拉选中 2026-01-05、刷新后东区 220）；E3 差异档全链路；38 = 43 − 5（R2 丢弃时才跑的 5 条 toast 兜底断言不再触发） |
+| **s11 日期桥矩阵** | 7 / 8 | **15 / 0** | 8 条 R2 格式（yyyy/m/d、m/d/yyyy、d/m/yyyy、无年、带时间…）全对认；反向（显示文本 ↔ 序列数）同绿 |
+
+### 10.5 WPS macOS 实开抽验（restore_window 经授权；两件自造产物，截图在 temp/verify-pv2/shots/）
+
+产物即 s10 E1/E3 的保存产物（`<d>` + numFmtId=14 形状），拷为 `temp/verify-pv2/wps-fix2/` 下
+`f2-date-page-ditems.xlsx` / `f2-date-diff-ditems.xlsx`，`open -a wpsoffice` 打开（refreshOnLoad=1，
+打开即刷新）：
+
+| 产物 | 结果 |
+|---|---|
+| `f2-date-page-ditems.xlsx` | ✅ **页字段选中保持**：页行「日期 / 2026/1/5」，点 B1 公式栏读数 `2026/1/5`（状态栏序列数 46027）；静态区 东区 120 / 总计 120（= 保存时筛选态，未回退「全部」/1515）。无修复弹窗，**「替换目标单元格内容」确认框没有再出现**（R1c 修复后 location 不再偏小）。WPS 识别为真透视表（字段面板：筛选器=日期、行=区域、值=求和项:销售额；分析/设计页签激活）。截图 `fix2-wps-page-keep-pivot.png` / `fix2-wps-page-keep-B1.png` |
+| `f2-date-diff-ditems.xlsx` | ✅ **差异列有值**：日期行按日期渲染（2026/1/5 … 2026/6/28），差异列 0 / −75 / 110 / −40 / −75 / 190 / −25 / 40 / −100 / 85 / 10 / −45——与 s10 E3 的 openpyxl oracle **逐格一致**，不再整列 #N/A。无修复弹窗。截图 `fix2-wps-diff-values.png` |
+
+§9.4-1（N-1）与 §10.7-2（替换确认框）两条建议级发现随本轮一并收口。
+
+### 10.6 给终验的核对点清单（终验 worker 用 s10/s11/s2/s9 复核）
+
+1. **门禁**：tsc 0；`test-pivot-create` 1668/0（比 §9.1 的 1612 多 56 条，全在 Y2-A/Y3/testPv2DateNormalize）；
+   其余套件数字照 §10.3；e2e 两跑 680 ok / 11 FAIL 且 FAIL 清单 md5 一致、无透视段失败。
+2. **s10 应 38/0**（比验收基线 34/9 少的 5 条 = R2 丢弃路径的 toast 兜底断言，定义写出后不触发）；
+   **s11 应 15/0**；s2 26/0；s9 16/1（唯一 FAIL = J1 建议级，预期保持）。
+   s7b 的「(d) 失败后表未被改动」FAIL 属探针旧前提（§9.2 说明一），预期保持。
+3. **写侧日期形状**：`test-pivot-create.ts` 搜 `Y2 页字段（日期列）`——`<d v="2026-01-05T00:00:00"/>`、
+   `numFmtId="14"`、containsDate 形状、@item 指对；`Y2 页字段（序列数保底）` 是无样式快照的
+   `<n>` 保底腿。变异验证任选 §10.3 五条。
+4. **读侧归一**：parse 对 `<d>` 剥 `T00:00:00`、legacy `<n>` + numFmtId 14..22 按序列数换 ISO、
+   numFmtId=0 数值列不动（`testPv2DateNormalize` D/E 段）。
+5. **WPS 抽验**：照 §10.5 重开两件（temp/verify-pv2/wps-fix2/）；注意它们是探针产物副本，
+   磁盘即 `<d>` 形状。页字段选中应保持 2026/1/5（总计 120），差异列应有值（oracle 同 §10.5 表）。
+6. 分支 `hz915/pv2-9-fix2` 单提交 `d87ac75`（+探针与截图入库提交）；未 push、未动 main、未跑真实 LLM。
+
+*补修②完成于 2026-12-17。R1/R2/N-1（含 §10.7-2 确认框）全部收口：s10 38/0、s11 15/0、WPS 两件实开选中保持/差异列有值；门禁全绿、e2e 基线一致；建议级 J1/J2 与数值分组桶边界维持挂账。*
