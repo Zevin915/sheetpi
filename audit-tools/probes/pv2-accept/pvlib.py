@@ -101,7 +101,8 @@ JS_COMMON = r"""
   const waitPageSel = async (n = 40) => { for (let i = 0; i < n; i++) { const el = bar()?.querySelector('select.pivot-page-select'); if (el) return el; await sleep(150); } return null; };
   const panel = () => document.querySelector('.pivot-field-panel');
   // 重新选中表内某格（先点远处再点目标，保证选区真的变化），等工具条
-  const reselect = async (sheet, r, c) => { sheet.setActiveRange(sheet.getRange(40, 10, 1, 1)); await sleep(250); sheet.setActiveRange(sheet.getRange(r, c, 1, 1)); return waitBar(); };
+  // 机器忙时旧工具条可能还没撤下：先等它消失（最多 1 s）再点目标，免得面板开在上一张表上
+  const reselect = async (sheet, r, c) => { sheet.setActiveRange(sheet.getRange(40, 10, 1, 1)); await sleep(250); for (let i = 0; i < 20 && bar(); i++) await sleep(50); sheet.setActiveRange(sheet.getRange(r, c, 1, 1)); return waitBar(); };
   const openPanel = async () => { if (!bar()) return null; barBtn('字段面板')?.click(); for (let i = 0; i < 40 && !panel(); i++) await sleep(150); return panel(); };
   const closePanel = () => { const b = panel()?.querySelector('.pivot-panel-close'); b?.click(); };
   const chipEl = (name) => [...(panel()?.querySelectorAll('.field-chip-btn') ?? [])].find(b => b.getAttribute('data-calc-field') === name || [...b.childNodes].some(n => n.nodeType === 3 && n.textContent === name));

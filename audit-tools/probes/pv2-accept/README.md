@@ -20,6 +20,9 @@ node node_modules/tsx/dist/cli.mjs audit-tools/probes/pv2-accept/probe-b-fieldsp
 
 约定：标着【发现 Yx / R1 / R2】的 `FAIL` 行是验收发现——修复后应翻绿，可直接当回归用例的底稿；
 其余 `FAIL` 是环境问题（dev server 没起 / 没预热 / 端口不对 / s1 产物缺失）。
+终验（补修②）新增：`s12` / `s13` 里标着【发现 Z1 / Z2 / Z3】的 `FAIL` 行是补修②新引入的回归（修复后应翻绿）；
+`s12` 的 `INFO:` 行是不计分的覆盖面观察（【建议 Z4】）。`s12` 的对照跑法：
+`PV_ROOT=<git archive 导出的旧分支树根> node node_modules/tsx/dist/cli.mjs audit-tools/probes/pv2-accept/s12_date_pairing.ts`。
 例外：`s7b_imported_twice.py` 的「(d) 失败后表未被改动」是按 Y1 修复前的 bug 行为写的前提断言，
 Y1 修好后应用成功、表被改写，这条必然 FAIL（与同一段里的【发现 Y1】那条互斥）——不算问题。
 
@@ -44,6 +47,13 @@ Y1 修好后应用成功、表被改写，这条必然 FAIL（与同一段里的
 | `s10_reverify.py` | 最终复验（补修后）：修复成功路径的正向核对（Y1 导入多列表首次改档加页字段、Y4 清除语义、J6 选中清洗、Y3 数据区改档撤销后保存）+ Y2 残留取证（日期列 × 六种显示格式的页字段、ISO 日期页字段 / 差异基准的保存→重载→再刷新）|
 | `s11_date_bridge.ts` | 最终复验（纯函数）：Y2 日期桥对九种日期显示格式的对认（序列数共享项 ↔ 显示文本）|
 | `s9_misc.py` / `s9b_misc_extra.py` | 对抗杂项：「清除该字段」、日期列做页字段 / 差异基准、已分组字段做差异基准、分组表保存后只读、页字段选中项消失、改档加页字段的表头残留 |
+| `s12_date_pairing.ts` | 终验（补修②，纯函数）：日期标签「按部件互认」的边界——镜像日期（m/d/yyyy 口径的 1/5 与 5/1）、带时刻的日期时间、非日期列的 `1.5`/`1.05`、`3-4`/`3.4` 不应互认；对照 `PV_ROOT=<别的树根>` 可跑（9-fix 上全绿 = 回归是补修②引入的）|
+| `mutate_fix2.py` | 终验（补修②）变异抽查脚本：`git archive` 导出副本（带夹具）各回退一处补修②的修复，跑 `test-pivot-create`，结果写 `temp/verify-pv2/logs/mut/summary.txt` |
+| `s13_date_pairing.py` | 终验（补修②，浏览器端到端）：m/d/yyyy 日期列做页字段 / 差异档基准的镜像日期串线（应用内、保存的 `pageField@item` / `dataField@baseItem`、重载再刷新），日期时间列按日截断（`<d>` 丢时刻）；`S13_SKIP_SAVE=1` 只跑应用内段 |
+
+驱动细节：`pvlib` 的 `reselect` 会先等上一张表的工具条撤下再点目标——机器忙时旧工具条可能还在，
+不等的话字段面板会开在上一张表上（2026-12-17 终验实测，s7 因此出过一次 16 / 4 的假失败）。
+跑探针期间别在同一台机器上起第二个 dev server 或跑编译。
 
 ## 变异核对（证明回归用例有没有牙）
 
