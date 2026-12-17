@@ -24,6 +24,7 @@ OUT = "temp/verify-pv2/out/browser"
 EPOCH = L.EPOCH
 Z5 = "【发现 Z5】无证据的 d/m 列在应用内刷新这条路上没有口径（缺省按 m/d 读）"
 J8 = "【建议 J8】导入分支刷新不清洗失效的页字段选中项（会话分支按 J6 回 (全部)）"
+Z7 = "【发现 Z7】保存时重算 location 没带列口径"
 Z4 = "【建议 Z4】候选集还没收的显示格式（12 小时制的 上午/下午）"
 _check0 = L.check
 
@@ -140,6 +141,17 @@ def page_item_date(okb, field):
     return ((items[it][1] or "").replace("T00:00:00", "") if 0 <= it < len(items) else f"{pg} / {items}"), len(pvs)
 
 
+def location_ref(okb):
+    pvs = X.pivots_of(X.parts_of(okb))
+    if len(pvs) != 1:
+        return None
+    return (re.search(r'<location ref="([^"]*)"', pvs[0]["txml"]) or ["", None])[1]
+
+
+def static_rows(okb, sheet="数据透视表"):
+    return len([x for x in X.sheet_values(okb, sheet, 8, 2) if any(x)])
+
+
 def reloaded_refresh(rig, src_edit_js):
     """（已加载文件的浏览器）读画布下拉选中项 → 改源 → 提示条刷新"""
     return rig.run(JS_HELPERS + r"""
@@ -202,6 +214,12 @@ for tag, rows, exp_reload, note in (
     open(path, "wb").write(okb)
     got, n = page_item_date(okb, "日期")
     check(n == 1 and got == "2026-01-05", f"{tag} 保存：透视部件 {n} 个，pageField@item 应指向 2026-01-05（写出侧按列格式 d/m/yyyy 定口径）；实际 {got}")
+    loc, nrow = location_ref(okb), static_rows(okb)
+    why = "对到镜像行上" if tag == "E1a" else "一行都对不上"
+    check(loc == "A3:B%d" % (nrow + 1), f"{tag} 保存：location 应覆盖静态区 A3:B{nrow + 1}（页行在 ref 上方，结果区从第 3 行起共 {nrow - 1} 行），实际 {loc} —— {Z7}：保存链路用 ISO 时间戳网格重算时没带列口径，显示文本的选中标签按缺省 m/d 读，{why}，location 按错的行数算")
+    # 补修⑤第 16 条：location 精确值。上一条按「静态区实测行数」自洽比对——静态区与 location
+    # 同时算错（同一处口径错）时它会放过；这条钉住绝对值 A3:B5（结果区 3 行：表头 + 东区 100 + 总计 100）
+    check(loc == "A3:B5", f"{tag} 保存：location 精确值应为 A3:B5（结果区固定 3 行），实际 {loc} —— 静态区与 location 同时算错的自洽场景上一条查不到，这条红")
     if n == 1 and got == "2026-01-05":
         rg = loaded(path, "复核-dm重载.xlsx")
         try:

@@ -86,6 +86,7 @@ import {
   type PivotRenderStyle,
 } from "../src/pivot/render";
 import {
+  applyPivotRespec,
   attachCreatedPivots,
   clearPivotDefs,
   computeRefreshedPivot,
@@ -95,6 +96,7 @@ import {
   hostMatchesPivotHeader,
   pivotGridFromSnapshot,
   readPivotSourceGrid,
+  refreshPivot,
   registerPivotDef,
   resetPivotDefsForTests,
   shiftHostCellForPageFields,
@@ -5248,6 +5250,236 @@ async function testPv2Fix4ColumnOrder(): Promise<void> {
 }
 
 
+// ---------- 补修⑤（终验 §16）：G-4 三条接线钉 + Z7 保存链路 location 全链路 ----------
+// G-4（终验 §16.2，M4a/M4b/M4c 在补修④上存活）：refreshPivot 两分支与 applyPivotRespec 的
+// 「读源 → 递口径」三行接线没有回归钉——readGrid 注入口按设计回空口径，测试递不进去。
+// 补修⑤让注入口能显式回 { grid, dateOrders }（normalizeGridRead 归一；裸网格仍视为不带），
+// 导入分支用带 d/m/yyyy 格式列的假工作簿走真实读源探测。三条钉走真实调用链：
+// 拿掉任一处接线（M4b / M4c / M4a），这里必须红。
+// Z7（终验 §16.3）：保存链路重算 location 的两处 renderPivotFromGrid 带上 typed 网格的
+// dateOrders——d/m 无证据列做页字段时，显示文本选中项按缺省 m/d 读一行都对不上，
+// location 比静态区少一行（A3:B4 对 A3:B5，WPS 打开弹「替换目标单元格内容」确认框）。
+// s15 E1b 的 location 断言产品化：走 attachCreatedPivots 全链路（快照 serial+样式 → typed 网格 → XML）。
+
+async function testPv2Fix5WiringPins(): Promise<void> {
+  console.log("== 补修⑤: G-4 接线钉（refreshPivot 两分支 / applyPivotRespec）+ Z7 location 全链路 ==");
+  const serialOf = (y: number, m: number, d: number): number => Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000);
+  const dmyDisp = (serial: number): string => {
+    const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(Math.round(serial * 86400000) / 86400000) * 86400000);
+    return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+  };
+  // d/m 无证据小表（s15 E1b 同款）：5/1、5/2、5/3 月的 5 日各一行，日都不超过 12，列里无 >12 证据
+  const dmLabelGrid: PivotGrid = [["日期", "区域", "销售额"], ["5/1/2026", "东区", 100], ["5/2/2026", "东区", 200], ["5/3/2026", "西区", 300]];
+  const mkDmSerialRows = (): unknown[][] => [
+    ["日期", "区域", "销售额"],
+    [serialOf(2026, 1, 5), "东区", 100],
+    [serialOf(2026, 2, 5), "东区", 200],
+    [serialOf(2026, 3, 5), "西区", 300],
+  ];
+  const mkDmSourceSheet = () => ({
+    getSheetName: () => "明细",
+    getRange: (r: number, c: number, h: number, w: number) => {
+      const rows = mkDmSerialRows();
+      return {
+        getValues: () => rows.slice(r, r + h).map((row) => row.slice(c, c + w)),
+        getDisplayValues: () =>
+          rows.slice(r, r + h).map((row) =>
+            row.slice(c, c + w).map((v, i) => (c + i === 0 && typeof v === "number" ? dmyDisp(v as number) : v === null ? "" : String(v))),
+          ),
+        getNumberFormat: () => (c === 0 ? "d/m/yyyy" : "General"),
+      };
+    },
+  });
+  /** 宿主表桩：writePivotRenderToSheet 的 setValues 矩阵全部捕获，断言写进静态区的值 */
+  const mkHostCapture = () => {
+    const written: unknown[][][] = [];
+    const sheet = () => ({
+      getSheetName: () => "透视",
+      getSheetId: () => "sh-host5",
+      getRange: () => ({
+        setValues: (m: unknown[][]) => { written.push(m); },
+        getValues: () => [] as unknown[][],
+        getNumberFormat: () => "General",
+      }),
+      setColumnWidth: () => {},
+    });
+    return {
+      written,
+      wb: {
+        getId: () => "unit-fix5",
+        getSheetBySheetId: (id: string) => (id === "sh-host5" ? sheet() : null),
+        getSheetByName: (name: string) => (name === "透视" ? sheet() : name === "明细" ? mkDmSourceSheet() : null),
+      },
+    };
+  };
+  // writePivotRenderToSheet 写的是 { v, t?, s? } 单元格对象，取值要比对 .v
+  const cellV = (x: unknown): unknown => (x !== null && x !== undefined && typeof x === "object" && "v" in (x as Record<string, unknown>) ? (x as Record<string, unknown>).v : x);
+  const hasRow = (written: unknown[][][], a: string, b: number): boolean =>
+    written.some((m) => m.some((row) => cellV(row[0]) === a && cellV(row[1]) === b));
+  const mkDef5 = (): PivotSessionDef => ({
+    spec: baseSpec({
+      source: { sheet: "明细", ref: "A1:C4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "2026-01-05" },
+    }),
+    header: [],
+    headerRows: 1,
+    rows: 4,
+    cols: 2,
+  });
+
+  // ---- H) G-4 会话分支接线钉（M4b 应当变红）：refreshPivot 的 readGrid 注入口带回口径 ----
+  resetPivotDefsForTests();
+  {
+    const cap = mkHostCapture();
+    registerPivotDef("unit-fix5", mkDef5());
+    const r = await refreshPivot({
+      workbook: cap.wb,
+      unitId: "unit-fix5",
+      lang: "zh-CN",
+      readGrid: () => ({ grid: dmLabelGrid, dateOrders: { 0: "dm" } }),
+    });
+    assert(
+      r.ok && r.refreshed[0]?.rows === 3 && hasRow(cap.written, "东区", 100) && hasRow(cap.written, "总计", 100),
+      `G-4 会话分支（M4b）：refreshPivot 读源注入口带回 dm 口径 → ISO 选中项筛出 东区 100 / 总计 100 写进静态区（实际 ok=${r.ok} rows=${r.refreshed[0]?.rows}）——拿掉这条接线（computeRefreshedPivot 不带口径）死选中被清洗，这里红`,
+    );
+  }
+  {
+    // 对照：注入口回裸网格（不带口径）＝真实读源拿不到格式时的原行为——缺省 md，死选中按 J6 清洗
+    const cap = mkHostCapture();
+    registerPivotDef("unit-fix5", mkDef5());
+    const r = await refreshPivot({ workbook: cap.wb, unitId: "unit-fix5", lang: "zh-CN", readGrid: () => dmLabelGrid });
+    assert(
+      r.ok && r.refreshed[0]?.rows === 4,
+      `G-4 对照：readGrid 回裸网格（normalizeGridRead 视为不带口径）→ 缺省 md、死选中清洗回 (全部)，全表 4 行（实际 ok=${r.ok} rows=${r.refreshed[0]?.rows}）——注入口兼容裸网格的旧形状`,
+    );
+  }
+
+  // ---- I) G-4 改档应用接线钉（M4c 应当变红）：applyPivotRespec 的注入口带回口径 ----
+  resetPivotDefsForTests();
+  {
+    const cap = mkHostCapture();
+    registerPivotDef("unit-fix5", mkDef5());
+    const r = await applyPivotRespec({
+      workbook: cap.wb,
+      unitId: "unit-fix5",
+      name: mkDef5().spec.name,
+      nextSpec: mkDef5().spec,
+      lang: "zh-CN",
+      readGrid: () => ({ grid: dmLabelGrid, dateOrders: { 0: "dm" } }),
+    });
+    assert(
+      r.ok && r.rows === 3 && hasRow(cap.written, "东区", 100) && hasRow(cap.written, "总计", 100),
+      `G-4 改档应用（M4c）：applyPivotRespec 读源注入口带回 dm 口径 → 应用后 东区 100 / 总计 100（实际 ok=${r.ok} rows=${r.rows}）——拿掉这条接线这里红`,
+    );
+  }
+
+  // ---- J) G-4 导入分支接线钉（M4a 应当变红）：真实读源探测经假工作簿回报口径 ----
+  // 导入表部件的缓存共享项是 ISO（SheetPi 重载后读到的形状），当前工作簿源列是 d/m/yyyy 显示文本：
+  // 判定表过 → 选中项解析成 ISO → 读源探测回 dm → 筛出 东区 100。M4a（导入分支 render 不带口径）下
+  // 选中项按缺省 md 读不到行、被清洗回 (全部) → 全表 4 行 / 总计 600，这里红。
+  resetPivotDefsForTests();
+  {
+    const impCacheXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" saveData="0" refreshOnLoad="1"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="明细"/></cacheSource><cacheFields count="3"><cacheField name="日期" numFmtId="14"><sharedItems containsSemiMixedTypes="0" containsNonDate="0" containsDate="1" containsString="0" minDate="2026-01-05T00:00:00" maxDate="2026-02-05T00:00:00" count="2"><d v="2026-01-05T00:00:00"/><d v="2026-02-05T00:00:00"/></sharedItems></cacheField><cacheField name="区域" numFmtId="0"><sharedItems count="1"><s v="东区"/></sharedItems></cacheField><cacheField name="销售额" numFmtId="0"><sharedItems containsNumber="1" count="0"/></cacheField></cacheFields></pivotCacheDefinition>`;
+    const impTableXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="PivotTable1" cacheId="1" dataCaption="值" rowGrandTotals="1" colGrandTotals="1"><location ref="A3:B5" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields count="3"><pivotField axis="axisPage" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField axis="axisRow" showAll="0"><items count="1"><item t="default"/></items></pivotField><pivotField dataField="1" showAll="0"/></pivotFields><rowFields count="1"><field x="1"/></rowFields><colItems count="1"><i/></colItems><dataFields count="1"><dataField name="求和项:销售额" fld="2" subtotal="sum"/></dataFields><pageFields count="1"><pageField fld="0" item="0"/></pageFields></pivotTableDefinition>`;
+    const cap = mkHostCapture();
+    const r = await refreshPivot({
+      workbook: cap.wb,
+      unitId: "unit-fix5",
+      lang: "zh-CN",
+      importedRaw: makeMinimalPivotRaw({ cacheXml: impCacheXml, tableXml: impTableXml }),
+    });
+    assert(
+      r.ok && r.refreshed[0]?.rows === 3 && hasRow(cap.written, "东区", 100) && hasRow(cap.written, "总计", 100),
+      `G-4 导入分支（M4a）：导入表选中 ISO 2026-01-05、d/m/yyyy 源列探测回 dm → 刷新 东区 100 / 总计 100 写进静态区（实际 ok=${r.ok} rows=${r.refreshed[0]?.rows} unsupported=${JSON.stringify(r.unsupported)}）——拿掉导入分支的口径递交这里红`,
+    );
+  }
+
+  // ---- K) Z7 全链路：d/m 页字段快照走 attachCreatedPivots，location 必须覆盖静态区 ----
+  // 静态区按应用内真实形状（读源显示文本网格 + dm 口径）＝ 表头 + 东区 100 + 总计 100，A3:B5；
+  // 快照源列是 serial + d/m/yyyy 样式（typedSnapshotGrid 换 ISO 并回报 dm）。保存时重算不带口径
+  // （Z7/M-补修⑤前）选中项按 md 读 → 一行都对不上 → location 退成 A3:B4，这里红。
+  {
+    const specZ7 = baseSpec({
+      source: { sheet: "明细", ref: "A1:C4" },
+      host: { sheet: "透视", cell: "A3" },
+      filters: ["日期"],
+      rows: ["区域"],
+      cols: [],
+      values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }],
+      filterSelections: { 日期: "5/1/2026" },
+    });
+    const staticRender = renderPivotFromGrid(specZ7, dmLabelGrid, { lang: "zh-CN", dateOrders: { 0: "dm" } }).render;
+    assert(
+      staticRender.rows === 3,
+      `Z7 前置：应用内静态区（dm 口径）＝ 表头 + 东区 100 + 总计 100 共 3 行（实际 ${staticRender.rows} 行）`,
+    );
+    const mkZ7Snapshot = (render: ReturnType<typeof renderPivotFromGrid>["render"]) => ({
+      sheets: [
+        {
+          id: "s1",
+          name: "明细",
+          cellData: Object.fromEntries(
+            mkDmSerialRows().map((row, r) => [
+              String(r),
+              Object.fromEntries((row as unknown[]).map((v, c) => [String(c), c === 0 && r > 0 ? { v, s: "stDM" } : { v }])),
+            ]),
+          ),
+        },
+        {
+          id: "s2",
+          name: "透视",
+          cellData: (() => {
+            const host: Record<string, Record<string, { v: unknown }>> = {};
+            const anchor = { row: 2, col: 0 };
+            for (const cell of render.cells) {
+              const rowKey = String(anchor.row + cell.r);
+              (host[rowKey] ??= {})[String(anchor.col + cell.c)] = { v: cell.v };
+            }
+            return host;
+          })(),
+        },
+      ],
+      styles: { stDM: { n: { pattern: "d/m/yyyy" } } },
+    });
+    const mkZ7Def = (render: ReturnType<typeof renderPivotFromGrid>["render"]): PivotSessionDef => ({
+      spec: specZ7,
+      header: pivotHeaderSignature(render),
+      headerRows: render.headerRows,
+      rows: render.rows,
+      cols: render.cols,
+    });
+    const zipZ7 = makeMinimalXlsx(["明细", "透视"]);
+    const bufZ7 = (await zipZ7.generateAsync({ type: "arraybuffer" })) as ArrayBuffer;
+    const outZ7 = await attachCreatedPivots(
+      { ...mkZ7Snapshot(staticRender), __pivotDefs: [mkZ7Def(staticRender)] } as never,
+      bufZ7,
+      {},
+    );
+    const z7Zip = await JSZip.loadAsync(outZ7);
+    const z7Errors = await checkPivotPackage(z7Zip);
+    assert(z7Errors.length === 0, `Z7：d/m 页字段表写出整包校验零错误${z7Errors.length ? `（${z7Errors.join("；")}）` : ""}`);
+    const z7Pt = (await z7Zip.file("xl/pivotTables/pivotTable1.xml")?.async("string")) ?? "";
+    const z7Loc = (z7Pt.match(/<location ref="([^"]*)"/) ?? ["", ""])[1];
+    assert(
+      z7Loc === "A3:B5",
+      `Z7（s15 E1b 产品化）：保存链路重算 location 带列口径 → 覆盖静态区 A3:B5（实际 ${z7Loc || "缺 location"}）——不带口径时选中项按 md 读一行都对不上，location 退成 A3:B4，WPS 打开弹替换确认框`,
+    );
+    assert(
+      z7Pt.includes('<pageField fld="0" item="0"/>'),
+      `Z7 同件：页字段选中 5/1/2026（dm = 1 月 5 日）→ @item=0 指到它的共享项（${(z7Pt.match(/<pageField[^>]*\/>/) ?? ["无 pageField"])[0]}）`,
+    );
+    resetPivotDefsForTests();
+  }
+}
+
+
 // ---------- Y8（验收 2026-12-17 补修）：XML 字段空间三段式的回归用例 ----------
 // 验收变异 M2（cacheDefinition 的 appendedIdx 去掉 + calcFields.length）与 M3（pivotTable 的
 // axisIdx 改回 sharedItems.length + ord）在产品四套与自检器下全绿——此处按验收探针 B 的
@@ -5405,6 +5637,7 @@ async function main(): Promise<void> {
   await testPv2Y3RespecAreaFingerprint();
   await testPv2DateNormalize();
   await testPv2Fix4ColumnOrder();
+  await testPv2Fix5WiringPins();
   await testPv27Pv28FieldSpace();
 
   console.log("== PV2-5: 页字段筛选生效 ==");
