@@ -2672,3 +2672,179 @@ body.voice-open .nav-ball.big { display: none; }
   margin-bottom: 6px;
 }
 .pivot-preview-foot { display: flex; justify-content: flex-end; font-size: 11px; color: var(--text-3); margin-bottom: 8px; min-height: 14px; }
+
+/* 透视表 v2（PV2-3）：选中工具条 + 字段面板（非模态浮层，画布保持可交互） */
+.pivot-sel-bar {
+  position: fixed;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  font-size: 12px;
+  color: var(--text-1);
+}
+.pivot-sel-bar-name {
+  color: var(--text-2);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pivot-sel-bar-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 6px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.pivot-sel-bar-btn:hover { background: var(--surface-2); }
+.pivot-field-panel {
+  position: fixed;
+  top: 120px;
+  right: 16px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  z-index: 70;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--text-1);
+}
+.pivot-panel-head { display: flex; align-items: center; gap: 8px; }
+.pivot-panel-title { font-weight: 600; font-size: 13.5px; }
+.pivot-panel-name {
+  color: var(--text-3);
+  font-size: 12px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pivot-panel-close {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  color: var(--text-2);
+}
+.pivot-panel-hint { font-size: 11.5px; color: var(--text-3); margin: 4px 0 6px; line-height: 1.5; }
+.pivot-panel-source { font-size: 11.5px; color: var(--text-2); margin-bottom: 6px; }
+.pivot-panel-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* PV2-5：页字段下拉（选中工具条上的画布基础下拉 + 字段面板筛选区芯片内下拉） */
+.pivot-page-select {
+  font-size: 11.5px;
+  line-height: 1.3;
+  padding: 2px 4px;
+  border: 1px solid var(--border-1);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-1);
+  cursor: pointer;
+  max-width: 140px;
+}
+.pivot-filter-select {
+  font-size: 11px;
+  padding: 0 2px;
+  border: 1px solid var(--border-1);
+  border-radius: 4px;
+  background: var(--surface-1);
+  color: var(--text-1);
+  cursor: pointer;
+  max-width: 110px;
+  margin-left: 2px;
+}
+/* 计算字段管理（透视 v2 PV2-7）：字段面板内的「计算字段」块 */
+.pivot-calc-block {
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.pivot-calc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pivot-calc-title { font-weight: 600; font-size: 12.5px; }
+.pivot-calc-add {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-1);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.pivot-calc-add:hover { background: var(--hover, rgba(0, 0, 0, 0.04)); }
+.pivot-calc-empty { font-size: 11.5px; color: var(--text-3); margin: 6px 0; }
+.pivot-calc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+.pivot-calc-name { font-weight: 600; white-space: nowrap; }
+.pivot-calc-formula {
+  flex: 1;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.pivot-calc-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pivot-calc-btn.danger { color: #c0392b; }
+.pivot-calc-btn:hover { background: var(--hover, rgba(0, 0, 0, 0.04)); }
+.pivot-calc-editor {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--surface);
+}
+.pivot-calc-editor-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pivot-calc-editor-row label { width: 34px; color: var(--text-2); font-size: 11.5px; }
+.pivot-calc-input {
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  min-width: 0;
+}
+.pivot-calc-error { color: #c0392b; font-size: 11.5px; margin: 4px 0; }
+.pivot-calc-hint { color: var(--text-3); font-size: 11px; line-height: 1.5; margin: 4px 0 6px; }
+.pivot-calc-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 字段云里的计算字段芯片（fx 徽标） */
+.field-chip-btn.calc { border-style: dashed; }
+/* PV2-8 字段菜单「分组」区：数值参数表单 + 分组摘要 */
+.pivot-group-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.pivot-group-form label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+.pivot-group-form input { width: 96px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--border-2, #c9ced6); border-radius: 4px; background: var(--bg-1); color: var(--text-1); }
+.pivot-group-form .field-menu-btn.primary { background: var(--accent, #2f6fed); color: #fff; border: none; }
+.pivot-group-summary { display: block; padding: 2px 0 6px; font-size: 12px; color: var(--text-2); }

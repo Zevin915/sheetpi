@@ -8,8 +8,8 @@ import { chartRect, defaultChartSize, findFreeSpot, indexAt, intersects, resizeR
 import { buildChartAnchor, patchDrawingAnchors } from "../src/chartWrite";
 import { readFileSync } from "node:fs";
 import { xlsxToSnapshot, snapshotToXlsx } from "../src/convert";
-import { setLangPref } from "../src/i18n";
-import { buildPivotSpec, pivotFieldNumFlags } from "../src/features/pivotWizard";
+import { setLangPref, type Lang } from "../src/i18n";
+import { applyCfgToSpec, buildPivotSpec, cfgFromSpec, pivotFieldNumFlags } from "../src/features/pivotWizard";
 import { validatePivotSpec } from "../src/pivot/model";
 import { pivotValueFieldCapabilities } from "../src/pivot/compute";
 
@@ -566,7 +566,7 @@ function testPivotWizardSpec() {
   assert(flags[4] === false, "透视数值启发式：订单号（纯整数 / YYYYMM）不算数值列");
   assert(flags[0] === false && flags[1] === false && flags[2] === false && flags[5] === false, "透视数值启发式：区域 / 产品 / 季度 / 促销是文本列");
 
-  const cfg = { filters: [5], rows: [0, 1], cols: [2], values: [{ field: 3, agg: "sum" as const }, { field: 4, agg: "count" as const }] };
+  const cfg = { filters: [5], rows: [0, 1], cols: [2], values: [{ id: "v1", field: 3, agg: "sum" as const }, { id: "v2", field: 4, agg: "count" as const }] };
   const spec = buildPivotSpec(cfg, fields, { sheet: "订单明细", ref: "A1:F6" }, "PivotTable1");
   assert(spec.rows.join("|") === "区域|产品" && spec.cols[0] === "季度" && spec.filters[0] === "促销", "buildPivotSpec：下标按 pivotFieldsState 映射成字段名");
   assert(spec.values.map((v) => `${v.field}:${v.agg}:${v.caption}`).join(" / ") === "销售额:sum:求和项:销售额 / 订单号:count:计数项:订单号", `buildPivotSpec：值字段 caption 用 defaultValueCaption（实际 ${spec.values.map((v) => v.caption).join(" / ")}）`);
@@ -594,6 +594,197 @@ function testPivotWizardSpec() {
   assert(!badCap.allowed && !!badCap.reason && badCap.reason.includes("订单号"), `能力校验：文本列求和不允许并给带字段名的原因（实际 ${badCap.reason}）`);
 }
 
+/* ===== 透视 v2 PV2-3：字段面板的改档纯函数（applyCfgToSpec / cfgFromSpec / 值字段条目化） ===== */
+function testPivotApplyCfgToSpec() {
+  const fields = ["区域", "产品", "季度", "销售额"];
+  const grid: any[][] = [
+    fields,
+    ["东区", "甲", "Q1", 100],
+    ["东区", "乙", "Q2", 200],
+    ["西区", "甲", "Q1", 70],
+    ["西区", "乙", "Q2", 80],
+  ];
+  // base 模拟「导入后在 Excel 里改过」的表：自定义值标题 + 关掉两个总计（蓝本 R9：这些不能被面板冲掉）
+  const base: any = {
+    name: "PivotTableX",
+    source: { sheet: "订单明细", ref: "A1:D5" },
+    host: { sheet: "数据透视表", cell: "A3" },
+    filters: [],
+    rows: ["区域"],
+    cols: ["季度"],
+    values: [{ field: "销售额", agg: "sum", caption: "Summe von 销售额" }],
+    layout: "compact",
+    rowSubtotals: true,
+    rowGrandTotals: false,
+    colGrandTotals: false,
+  };
+
+  // 反解：spec → cfg（字段名 → 下标）
+  const cfg0 = cfgFromSpec(base, fields);
+  assert(cfg0.rows.join("|") === "0" && cfg0.cols.join("|") === "2" && cfg0.filters.length === 0, `cfgFromSpec：四区按源表头反解成下标（rows=${cfg0.rows} cols=${cfg0.cols}）`);
+  assert(cfg0.values.length === 1 && cfg0.values[0].field === 3 && cfg0.values[0].agg === "sum" && !!cfg0.values[0].id, "cfgFromSpec：值条目带 id（条目化）");
+
+  // 反解遇到源表头里没有的字段：直接抛错（判不可改档，App 侧拿这个原因提示）
+  let goneRejected = false;
+  try { cfgFromSpec({ ...base, rows: ["不在表头"], cols: ["季度"] }, fields); } catch (e: any) { goneRejected = String(e?.message ?? "").includes("不在表头"); }
+  assert(goneRejected, "cfgFromSpec：源表头找不到的字段抛错并带字段名");
+
+  // 改档 1：只换四区——季度从列区挪到行区，其余沿用 base
+  const cfg1 = { filters: [] as number[], rows: [0, 2], cols: [] as number[], values: cfg0.values };
+  const spec1 = applyCfgToSpec(base, cfg1, fields);
+  assert(spec1.rows.join("|") === "区域|季度" && spec1.cols.length === 0 && spec1.filters.length === 0, `applyCfgToSpec：只换四区（rows=${spec1.rows} cols=${spec1.cols}）`);
+  assert(spec1.name === "PivotTableX" && spec1.source.sheet === "订单明细" && spec1.source.ref === "A1:D5" && spec1.host.sheet === "数据透视表" && spec1.host.cell === "A3", "applyCfgToSpec：name/source/host 沿用 base");
+  assert(spec1.layout === "compact" && spec1.rowSubtotals === true && spec1.rowGrandTotals === false && spec1.colGrandTotals === false, "applyCfgToSpec：布局与总计/小计开关沿用 base（关掉的总计不被打开）");
+  assert(spec1.values[0]?.caption === "Summe von 销售额", `applyCfgToSpec：没改聚合的值标题沿用 base（实际 ${spec1.values[0]?.caption}）`);
+  // 改档结果过模型校验
+  let validated = true;
+  try { validatePivotSpec(spec1, grid); } catch { validated = false; }
+  assert(validated, "applyCfgToSpec：改档后的 spec 过 validatePivotSpec");
+
+  // 改档 2：换了聚合 → 标题按界面语言重生成
+  const cfg2 = { filters: [], rows: [0], cols: [2], values: [{ id: "w1", field: 3, agg: "count" as const }] };
+  const spec2 = applyCfgToSpec(base, cfg2, fields);
+  assert(spec2.values[0]?.agg === "count" && spec2.values[0]?.caption === "计数项:销售额", `applyCfgToSpec：改了聚合的值标题重生成（实际 ${spec2.values[0]?.caption}）`);
+
+  // 入参不被修改（纯函数；保存链路对「原地改」零容忍，蓝本 R4/风险 13 同口径）
+  assert(base.rows.join("|") === "区域" && base.cols.join("|") === "季度" && base.values[0].caption === "Summe von 销售额", "applyCfgToSpec：入参 base 未被修改");
+
+  // 值字段条目化（R6）：同一字段两条值记录（求和 + 计数），改档往返不丢
+  const cfg3 = { filters: [], rows: [0], cols: [2], values: [{ id: "a1", field: 3, agg: "sum" as const }, { id: "a2", field: 3, agg: "count" as const }] };
+  const spec3 = applyCfgToSpec(base, cfg3, fields);
+  assert(spec3.values.length === 2 && spec3.values[0].agg === "sum" && spec3.values[1].agg === "count", "值字段条目化：同一字段可挂两条值记录（求和 + 计数）");
+  assert(spec3.values[0].caption === "Summe von 销售额" && spec3.values[1].caption === "计数项:销售额", `值字段条目化：求和条目沿用原标题、计数条目新生成（${spec3.values[0].caption} / ${spec3.values[1].caption}）`);
+  let validated3 = true;
+  try { validatePivotSpec(spec3, grid); } catch { validated3 = false; }
+  assert(validated3, "值字段条目化：双值记录的 spec 过 validatePivotSpec");
+  const back3 = cfgFromSpec(spec3, fields);
+  assert(back3.values.length === 2 && back3.values[0].agg === "sum" && back3.values[1].agg === "count" && back3.values.every((v) => v.field === 3), "cfg↔spec 往返：双值条目反解不丢（不再按 field 去重）");
+
+  // 往返：cfg → spec → cfg 的四区一致
+  const back1 = cfgFromSpec(spec1, fields);
+  assert(back1.rows.join("|") === cfg1.rows.join("|") && back1.cols.join("|") === cfg1.cols.join("|"), "cfg↔spec 往返：四区一致");
+  // PV2-8 分组：cfg.grouping → spec.grouping（名字化）→ cfg 往返；字段退出轴时分组随之丢弃
+  const cfgG = { ...cfg1, rows: [3], grouping: [{ field: 3, kind: "numeric" as const, start: 0, end: 10000, interval: 1000 }] };
+  const specG = applyCfgToSpec(base, cfgG, fields, "zh-CN" as Lang);
+  assert(
+    Array.isArray(specG.grouping) && specG.grouping.length === 1 && specG.grouping[0].field === "销售额" &&
+      specG.grouping[0].kind === "numeric" && specG.grouping[0].start === 0 && specG.grouping[0].interval === 1000,
+    "分组映射：cfg.grouping → spec.grouping（字段名 + 参数）",
+  );
+  const backG = cfgFromSpec(specG, fields);
+  assert(
+    backG.grouping?.length === 1 && backG.grouping[0].field === 3 && backG.grouping[0].kind === "numeric" && backG.grouping[0].interval === 1000,
+    "分组映射：spec.grouping → cfg.grouping 往返不丢",
+  );
+  const cfgGOff = { ...cfgG, rows: [0], grouping: [{ field: 3, kind: "numeric" as const, start: 0, end: 100, interval: 10 }] };
+  const specGOff = applyCfgToSpec(base, cfgGOff, fields, "zh-CN" as Lang);
+  assert(!specGOff.grouping?.length, "分组映射：字段退出行/列轴后分组丢弃");
+  const cfgDate = { ...cfg1, rows: [3], grouping: [{ field: 3, kind: "date" as const, by: "months" as const }] };
+  const specDate = applyCfgToSpec(base, cfgDate, fields, "zh-CN" as Lang);
+  assert(specDate.grouping?.[0]?.by === "months" && specDate.grouping?.[0]?.kind === "date", "分组映射：日期档位（by）写入 spec");
+  // 清除分组：cfg.grouping 空 → spec.grouping 必须抹掉（不能从 base 透传——e2e 15.8c1 抓过这个 bug）
+  const specCleared = applyCfgToSpec(specG, { ...cfg1, rows: [3] }, fields, "zh-CN" as Lang);
+  assert(specCleared.grouping === undefined, "分组映射：清除分组后 spec.grouping 抹掉（不从 base 透传）");
+
+  // ---- PV2-5：页字段选中项的 cfg↔spec 往返 ----
+  const basePage: any = {
+    ...base,
+    filters: ["季度"],
+    filterSelections: { 季度: "Q1" },
+  };
+  const cfgP = cfgFromSpec(basePage, fields);
+  assert(cfgP.filters.join("|") === "2", `cfgFromSpec：页字段反解（filters=${cfgP.filters}）`);
+  assert(cfgP.filterSelections?.["2"] === "Q1", `cfgFromSpec：选中项换键到下标字符串（${JSON.stringify(cfgP.filterSelections)}）`);
+  const specP = applyCfgToSpec(basePage, cfgP, fields);
+  assert(specP.filterSelections?.["季度"] === "Q1", "applyCfgToSpec：选中项换键回字段名");
+  const cfgP2 = cfgFromSpec(specP, fields);
+  assert(cfgP2.filterSelections?.["2"] === "Q1", "cfg↔spec 往返：选中项不丢");
+  // 字段换区后旧选中作废（不在 filters 区的条目丢弃）
+  const cfgMoved = { ...cfgP, filters: [], filterSelections: { "2": "Q1" } };
+  const specMoved = applyCfgToSpec(basePage, cfgMoved, fields);
+  assert(specMoved.filterSelections === undefined, `applyCfgToSpec：字段移出筛选区后旧选中作废（${JSON.stringify(specMoved.filterSelections)}）`);
+  // 多选数组往返
+  const specMulti = applyCfgToSpec(basePage, { ...cfgP, filterSelections: { "2": ["Q1", "Q2"] } }, fields);
+  assert(JSON.stringify(specMulti.filterSelections?.["季度"]) === JSON.stringify(["Q1", "Q2"]), "applyCfgToSpec：多选数组原样映射");
+  const cfgMulti = cfgFromSpec(specMulti, fields);
+  assert(JSON.stringify(cfgMulti.filterSelections?.["2"]) === JSON.stringify(["Q1", "Q2"]), "cfgFromSpec：多选数组反解");
+  // 无选中的 base：applyCfgToSpec 不带键（与旧 spec 同形）
+  const specNoSel = applyCfgToSpec(base, { ...cfg0, filters: [2] }, fields);
+  assert(specNoSel.filterSelections === undefined, "applyCfgToSpec：无选中的 spec 不带 filterSelections 键");
+  // buildPivotSpec（创建弹窗）也带选中项
+  const specCreate = buildPivotSpec({ ...cfg0, filters: [2], filterSelections: { "2": "Q1" } }, fields, { sheet: "订单明细", ref: "A1:D5" }, "PivotTableCreate");
+  assert(specCreate.filterSelections?.["季度"] === "Q1" && specCreate.filters[0] === "季度", "buildPivotSpec：创建弹窗的选中项进 spec");
+  // ===== PV2-7：计算字段（cfg.calcFields ↔ spec.calcFields；值条目下标在组合字段表上） =====
+  // 草稿：加一个计算字段「提成」并把值条目指向它（下标 = 源字段数 4 + 0 = 4）
+  const cfgCalc = {
+    filters: [] as number[], rows: [0], cols: [] as number[],
+    values: [{ id: "c1", field: 4, agg: "sum" as const }],
+    calcFields: [{ name: "提成", formula: "销售额*0.1" }],
+  };
+  const specCalc = applyCfgToSpec(base, cfgCalc, fields);
+  assert(
+    (specCalc.calcFields ?? []).length === 1 && specCalc.calcFields?.[0]?.name === "提成" && specCalc.calcFields?.[0]?.formula === "销售额*0.1",
+    `PV2-7：cfg.calcFields 带进 spec（${JSON.stringify(specCalc.calcFields)}）`,
+  );
+  assert(specCalc.values[0]?.field === "提成" && specCalc.values[0]?.agg === "sum", "PV2-7：值条目下标 4 反解成计算字段名（组合字段表）");
+  assert(specCalc.rows.join("|") === "区域" && specCalc.rowGrandTotals === false, "PV2-7：其余沿用 base 不受影响");
+
+  // 反解：带计算字段的 spec → cfg（计算字段落在源字段数 + 序号）
+  const backCalc = cfgFromSpec(specCalc, fields, specCalc.calcFields ?? []);
+  assert((backCalc.calcFields ?? []).length === 1 && backCalc.calcFields?.[0]?.name === "提成", "PV2-7：cfgFromSpec 回填 calcFields");
+  assert(backCalc.values.length === 1 && backCalc.values[0].field === 4, "PV2-7：值条目反解回下标 4（源字段数 + 序号）");
+
+  // 草稿删除全部计算字段（空数组也要覆盖 base，不能让 ...base 把旧值带回来）
+  const cfgNoCalc = { ...cfgCalc, values: [{ id: "c2", field: 3, agg: "sum" as const }], calcFields: [] };
+  const specNoCalc = applyCfgToSpec(specCalc, cfgNoCalc, fields);
+  assert(!specNoCalc.calcFields, `PV2-7：calcFields 删光后 spec 不带（实际 ${JSON.stringify(specNoCalc.calcFields ?? null)}）`);
+  assert(specNoCalc.values[0]?.field === "销售额", "PV2-7：删光计算字段后值条目回到源字段");
+
+  // cfg 不带 calcFields（undefined，创建弹窗路径）：沿用 base 的 calcFields
+  const cfgLegacy = { filters: [] as number[], rows: [0], cols: [] as number[], values: [{ id: "c3", field: 4, agg: "sum" as const }] };
+  const specLegacy = applyCfgToSpec(specCalc, cfgLegacy, fields);
+  assert((specLegacy.calcFields ?? []).length === 1 && specLegacy.calcFields?.[0]?.name === "提成", "PV2-7：cfg 无 calcFields 时沿用 base（创建弹窗路径不丢）");
+
+  // buildPivotSpec：带 calcFields 的 cfg → spec（创建弹窗当前不带；带上时同口径）
+  const built = buildPivotSpec(cfgCalc, fields, { sheet: "订单明细", ref: "A1:D5" }, "PivotTableB", "zh-CN");
+  assert((built.calcFields ?? []).length === 1 && built.values[0]?.field === "提成", "PV2-7：buildPivotSpec 同样处理 calcFields");
+  const builtPlain = buildPivotSpec({ filters: [], rows: [0], cols: [], values: [{ id: "c4", field: 3, agg: "sum" }] }, fields, { sheet: "订单明细", ref: "A1:D5" }, "PivotTableB", "zh-CN");
+  assert(!builtPlain.calcFields, "PV2-7：buildPivotSpec 无 calcFields 的 cfg 不带（创建路径零变化）");
+
+  // 往返：cfg → spec → cfg 计算字段不丢
+  const backCalc2 = cfgFromSpec(specCalc, fields, specCalc.calcFields ?? []);
+  const specCalc2 = applyCfgToSpec(base, backCalc2, fields);
+  assert(
+    JSON.stringify(specCalc2.calcFields) === JSON.stringify(specCalc.calcFields) &&
+      specCalc2.values.map((v) => `${v.field}:${v.agg}`).join("|") === specCalc.values.map((v) => `${v.field}:${v.agg}`).join("|"),
+    "PV2-7：cfg↔spec 往返计算字段与值引用不丢",
+  );
+  // ===== PV2-6：值显示方式——cfg 带档位 → spec（字段名/项标签）→ cfg 往返 =====
+  const cfgSda = {
+    filters: [] as number[], rows: [0], cols: [2],
+    values: [
+      { id: "s1", field: 3, agg: "sum" as const, showDataAs: "percentOfTotal" as const },
+      { id: "s2", field: 3, agg: "sum" as const, showDataAs: "difference" as const, baseField: 0, baseItem: "西区" },
+    ],
+  };
+  const specSda = applyCfgToSpec(base, cfgSda, fields);
+  assert(specSda.values[0]?.showDataAs === "percentOfTotal" && specSda.values[0]?.baseField === undefined, "applyCfgToSpec：percent 档带档位、不带基准键");
+  assert(specSda.values[1]?.showDataAs === "difference" && specSda.values[1]?.baseField === "区域" && specSda.values[1]?.baseItem === "西区", `applyCfgToSpec：差异档基准字段下标 → 字段名（${specSda.values[1]?.baseField}）`);
+  let sdaValid = true;
+  try { validatePivotSpec(specSda, grid); } catch { sdaValid = false; }
+  assert(sdaValid, "applyCfgToSpec：带档位 spec 过 validatePivotSpec");
+  const backSda = cfgFromSpec(specSda, fields);
+  assert(backSda.values[0]?.showDataAs === "percentOfTotal" && backSda.values[0]?.baseField === undefined, "cfg↔spec 往返：percent 档不丢");
+  assert(backSda.values[1]?.showDataAs === "difference" && backSda.values[1]?.baseField === 0 && backSda.values[1]?.baseItem === "西区", "cfg↔spec 往返：差异档基准（下标 0 / 西区）不丢");
+  // cfg 没带档位（面板没动它）→ 沿用 base 的档位（含差异档的基准）
+  const baseWithSda = { ...base, values: [{ field: "销售额", agg: "sum", caption: "Summe von 销售额", showDataAs: "difference" as const, baseField: "区域", baseItem: "东区" }] };
+  const specKeepSda = applyCfgToSpec(baseWithSda, cfg1, fields);
+  assert(specKeepSda.values[0]?.showDataAs === "difference" && specKeepSda.values[0]?.baseField === "区域" && specKeepSda.values[0]?.baseItem === "东区", "applyCfgToSpec：cfg 无档位沿用 base 的档位与基准");
+  // buildPivotSpec（创建弹窗）也带档位
+  const builtSda = buildPivotSpec(cfgSda, fields, { sheet: "订单明细", ref: "A1:D5" }, "T1", "zh-CN");
+  assert(builtSda.values[1]?.showDataAs === "difference" && builtSda.values[1]?.baseField === "区域" && builtSda.values[1]?.baseItem === "西区", "buildPivotSpec：创建弹窗的档位映射一致");
+}
+
 async function main() {
   testDetectTitleRow();
   testBuildChartModelTitleRow();
@@ -604,6 +795,7 @@ async function main() {
   testPatchResizedAnchor();
   testChartGeometry();                       // 新增
   testPivotWizardSpec();                     // PB-4：透视创建向导纯函数
+  testPivotApplyCfgToSpec();                 // PV2-3：字段面板改档纯函数（applyCfgToSpec / cfgFromSpec / 条目化）
   testAggregateFuncs();
   testWarmPalette();
   await testChartAnchorRoundTrip();

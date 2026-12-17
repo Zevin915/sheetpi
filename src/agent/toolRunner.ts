@@ -20,7 +20,8 @@ import { FORMULA_NAMES } from "../formulaList";
 import { buildSummary } from "../summary";
 import { getLang } from "../i18n";
 import { createPivotTable, getPivotDefs, readPivotSourceGrid, refreshPivot } from "../pivot/pivotStore";
-import { pivotListFromRaw } from "../pivot/parse";
+import { buildPivotList, parsePivotsFromRaw, pivotListFromRaw } from "../pivot/parse";
+import { judgeImportedRefreshable } from "../pivot/importedSpec";
 import { defaultValueCaption, type PivotSpec } from "../pivot/model";
 import { capturePageToPng } from "../PageOverlay";
 import type { PageDoc } from "../pages";
@@ -881,7 +882,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const tP = resolveTarget({ sheet: args.sheet, range: args.range, useSelection: false, useDataRange: true }, cctx());
       const srcName = String(tP.sheet.getSheetName?.() ?? "");
       const source = { sheet: srcName, ref: `${colLetter(tP.bounds.c1)}${tP.bounds.r1 + 1}:${colLetter(tP.bounds.c2)}${tP.bounds.r2 + 1}` };
-      const gridP = readPivotSourceGrid(wb, source, lang);
+      const gridP = readPivotSourceGrid(wb, source, lang).grid;
       if (!Array.isArray(gridP) || gridP.length < 2) throw new Error(ti("pivot.task.needTwoRows"));
       // 字段 → 源区域表头里的字段名（照 summary_op：getMeta 的列信息按列名/字母/数字找，落不到源区域里就报错）
       const metaP = getMeta();
@@ -952,7 +953,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       };
     }
     if (action === "list") {
-      // 会话内创建的 + 导入的；origin 标出来源，导入的带 recalc（是否支持应用内重算）
+      // 会话内创建的 + 导入的；origin 标出来源，导入的带 recalc（是否支持应用内刷新）。
+      // PV2-2（蓝本 R23）：导入表的 recalc 改用转换器判定（12 条），与界面刷新入口同口径——
+      // 否则 AI 说「可重算」而界面说只读。
       const sessionP = getPivotDefs(unitIdP).map((d) => ({
         origin: "session",
         name: d.spec?.name ?? "",
@@ -966,7 +969,25 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         values: (d.spec?.values ?? []).map((v) => ({ field: v.field, agg: v.agg, caption: v.caption })),
         recalc: { supported: true, reasons: [] },
       }));
-      const importedP = rawP ? pivotListFromRaw(rawP).map((p) => ({ origin: "imported" as const, ...p })) : [];
+      // PV2-4（蓝本 §7.4）：导入表改档后「过户」成会话表——已在会话 defs 里的名字不再按导入表列出，
+      // 避免同一张表出现两行（会话行是改档后的新结构，导入行还是改档前的旧结构）。
+      const sessionNamesP = new Set(sessionP.map((s) => s.name).filter(Boolean));
+      const parsedImportedP = rawP ? parsePivotsFromRaw(rawP).filter((p) => !sessionNamesP.has(p.name)) : [];
+      const importedP = buildPivotList(parsedImportedP).map((item, i) => {
+        const judge = judgeImportedRefreshable(parsedImportedP[i]);
+        return {
+          origin: "imported" as const,
+          ...item,
+          recalc: {
+            supported: judge.refreshable,
+            reasons: judge.issues.map((iss) => ({
+              kind: iss.kind,
+              ...(iss.field !== undefined ? { field: iss.field } : {}),
+              ...(iss.detail !== undefined ? { detail: iss.detail } : {}),
+            })),
+          },
+        };
+      });
       const items = [...sessionP, ...importedP];
       return { count: items.length, pivots: items, ...(items.length ? {} : { note: ti("pivot.list.empty") }) };
     }
@@ -976,6 +997,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         name: args.name != null && String(args.name).trim() ? String(args.name).trim() : undefined,
         unitId: unitIdP,
         importedNames: importedNamesP,
+        importedRaw: rawP,
       });
       if (res.refreshed.length > 0) { mark(); invalidateMeta(); }
       return { ...res, undoable: res.refreshed.length > 0 };
