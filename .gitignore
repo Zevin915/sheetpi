@@ -23,3 +23,6 @@ temp/pv29-wps/
 
 # 透视 v2 验收/补修的日志与产物（run-all.sh 原地覆盖；截图证据放 docs/，不入库）
 temp/verify-pv2/
+
+# 补修④门禁并行跑的本地日志/产物
+temp/gates4/
