@@ -1387,7 +1387,12 @@ try:
         await new Promise(r => setTimeout(r, 260));
         return true;
       };
+      const panelBtn = async (text) => {
+        const target = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === text);
+        return target ?? null;
+      };
     """
+
 
     # 15.8a1 选中工具条 + 字段面板（PV2-3）：选区命中会话透视表浮现工具条 → 打开面板
     #   → 菜单把「季度」从列区挪到行区（草稿，画布不动）→ 应用 → 静态区重排 → 撤销回改前 → 重做
@@ -1427,15 +1432,24 @@ try:
       entry?.click();
       await new Promise(r => setTimeout(r, 500));
 """ + PV2_PANEL_JS + """
-      // ③ 实时生效：季度（chips[2]）从列区挪到行区 → 停约 1 秒自动应用到画布，面板保持打开
+      // 草稿：季度（chips[2]）从列区挪到行区——画布必须不动
       const okMove = chips.length >= 3 ? await pick(chips[2], '行字段') : false;
-      let liveApplied = false;
-      for (let i = 0; i < 16; i++) {
+      await new Promise(r => setTimeout(r, 400));
+      const draftCanvas = { a1: g('A1'), d5: g('D5') };
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewHasDraft = previewText.includes('Q1') && previewText.includes('东区');
+      // 应用
+      const applyBtn = await panelBtn('应用');
+      const applyOk = !!applyBtn && !applyBtn.disabled;
+      applyBtn?.click();
+      let appliedToast = '';
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A1') === '行标签') { liveApplied = true; break; }
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('已更新透视表')) { appliedToast = tt; break; }
       }
       await new Promise(r => setTimeout(r, 400));
-      const panelStillOpen = !!document.querySelector('.pivot-field-panel');
+      const panelClosed = !document.querySelector('.pivot-field-panel');
       const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a5: g('A5'), b5: g('B5'), a8: g('A8'), b8: g('B8') };
       // 撤销一步 → 回改前；重做 → 新布局
       try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
@@ -1488,7 +1502,7 @@ try:
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
       return { created: created.created, before, barName, barBtns, barOutGone, panelName, okMove,
-               liveApplied, panelStillOpen, after, undone, redone,
+               draftCanvas, previewHasDraft, applyOk, appliedToast, panelClosed, after, undone, redone,
                bytesLen, zipChecks };
     })()""")
     if isinstance(r, dict) and r.get("missing"):
@@ -1503,8 +1517,13 @@ try:
         check(bool(r.get("barOutGone")), "字段面板：选区移出后工具条消失")
         check(r.get("panelName") == "PivotTablePV2A", f"字段面板：面板打开并带表名（{r.get('panelName')}）")
         check(bool(r.get("okMove")), "字段面板：菜单把季度挪到行区成功")
-        check(bool(r.get("liveApplied")), "字段面板：改动停约 1 秒实时应用到画布（A1 变 行标签）")
-        check(bool(r.get("panelStillOpen")), "字段面板：实时应用后面板保持打开（③ 嵌入式侧栏，无草稿可丢）")
+        d = r.get("draftCanvas") or {}
+        check(d.get("a1") == "求和项:销售额" and d.get("d5") == "1060", f"字段面板：草稿期画布不动（{d}）")
+        check(bool(r.get("previewHasDraft")), "字段面板：草稿预览按新四区重算（含 Q1/东区）")
+        check(bool(r.get("applyOk")), "字段面板：应用按钮可点")
+        tt = str(r.get("appliedToast") or "")
+        check("已更新透视表" in tt and "「数据透视表」" in tt, f"字段面板：应用后 toast（{tt[:60]!r}）")
+        check(bool(r.get("panelClosed")), "字段面板：应用成功后面板关闭")
         a = r.get("after") or {}
         check(a.get("a1") == "行标签" and a.get("b1") == "求和项:销售额", f"字段面板：改档后表头（{a.get('a1')} | {a.get('b1')}）")
         check(a.get("a2") == "东区" and a.get("b2") == "610" and a.get("a5") == "西区" and a.get("b5") == "450", f"字段面板：改档后两级行小计（东区610/西区450：{a.get('a2')}·{a.get('b2')}/{a.get('a5')}·{a.get('b5')}）")
@@ -1526,7 +1545,7 @@ try:
     else:
         check(False, f"字段面板用例异常: {r}")
 
-    # 15.8d1 动态刷新（②）+ 嵌入式字段面板（③）：改源一格 → 不点刷新，停约 1.5 秒透视自动重算
+    # 15.8d1 动态刷新（②）：改源一格 → 不点刷新，停约 1.5 秒透视自动重算
     #   → 面板开成右侧边栏（.pivot-dock），实时改档、折叠/展开、Esc 关闭
     r = evalexpr(r"""(async () => {
       const S = window.__SHEETPI__;
@@ -1556,27 +1575,6 @@ try:
         await new Promise(r => setTimeout(r, 250));
         if (g('D5') === '1160') { autoRefreshed = true; break; }
       }
-      // ③ 字段面板开成右侧边栏
-      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
-      await new Promise(r => setTimeout(r, 1300));
-      [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板')?.click();
-      await new Promise(r => setTimeout(r, 500));
-      const dock = document.querySelector('.pivot-dock.pivot-field-panel');
-      const dockOpen = !!dock && dock.getAttribute('data-pivot') === 'PivotTablePV2D';
-      const dockHintLive = (dock?.querySelector('.pivot-panel-hint')?.textContent ?? '').includes('自动应用');
-      const noPreview = !dock?.querySelector('.pivot-live-preview');
-      const noApplyBtn = ![...(dock?.querySelectorAll('button') ?? [])].some(b => b.textContent === '应用');
-      // 折叠 → 细条 → 展开
-      [...(dock?.querySelectorAll('button') ?? [])].find(b => b.getAttribute('title') === '折叠面板')?.click();
-      await new Promise(r => setTimeout(r, 400));
-      const stripShown = !!document.querySelector('.pivot-dock-strip');
-      document.querySelector('.pivot-dock-strip .pivot-dock-strip-btn')?.click();
-      await new Promise(r => setTimeout(r, 400));
-      const dockBack = !!document.querySelector('.pivot-dock.pivot-field-panel');
-      // Esc 关闭
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      await new Promise(r => setTimeout(r, 400));
-      const dockGone = !document.querySelector('.pivot-dock');
       const doc = S.docs().find(d => d.name === '透视动态刷新.xlsx');
       if (doc) {
         const p = S.closeDoc(doc.key);
@@ -1585,19 +1583,12 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { created: created.created, beforeTotal, wbIdNow, listNames: (listNow.pivots ?? []).map(p => `${p.name}:${p.origin}`), autoRefreshed, afterTotal: g('D5'), dockOpen, dockHintLive, noPreview, noApplyBtn, stripShown, dockBack, dockGone };
+      return { created: created.created, beforeTotal, autoRefreshed, afterTotal: g('D5') };
     })()""")
     if isinstance(r, dict):
         check(r.get("created") == "PivotTablePV2D", f"动态刷新：会话表创建（{r.get('created')}）")
         check(r.get("beforeTotal") == "1060", f"动态刷新：改源前总计 1060（{r.get('beforeTotal')}）")
         check(bool(r.get("autoRefreshed")), f"动态刷新：改源停约 1.5 秒自动重算（D5 1060→1160，实际 {r.get('afterTotal')}）")
-        check(bool(r.get("dockOpen")), "字段面板：开成右侧边栏 .pivot-dock（带表名）")
-        check(bool(r.get("dockHintLive")), "字段面板：提示文案改实时口径")
-        check(bool(r.get("noPreview")), "字段面板：面板内预览区已删")
-        check(bool(r.get("noApplyBtn")), "字段面板：应用按钮已删")
-        check(bool(r.get("stripShown")), "字段面板：可折叠成细条")
-        check(bool(r.get("dockBack")), "字段面板：细条展开回来")
-        check(bool(r.get("dockGone")), "字段面板：Esc 关闭")
     else:
         check(False, f"动态刷新/侧栏用例异常: {r}")
 
@@ -1683,6 +1674,7 @@ try:
         check(False, f"画布排序/筛选用例异常: {r}")
 
 
+
     # 15.8a2 改档用例：四区回填 / 角色互换 / 取消与 Esc 丢弃草稿 / 改聚合（芯片下拉）→ 重排 → 撤销回原 → 再应用
     r = evalexpr(r"""(async () => {
       const S = window.__SHEETPI__;
@@ -1710,39 +1702,53 @@ try:
       // 回填：当前四区（区域=行、季度=列）在芯片徽标上可见
       const chipText = (i) => chips[i]?.textContent ?? '';
       const backfill = { rowOnCol0: chipText(0).includes('行') && !chipText(0).includes('列'), colOnChip2: chipText(2).includes('列') && !chipText(2).includes('行') };
-      // ③ 实时生效：角色互换（季度→行区、区域→列区）→ 停约 1 秒自动应用（一拍 = 一个撤销步骤）
+      // 角色互换草稿：季度→行区、区域→列区；画布不动
       const mv1 = await pick(chips[2], '行字段');
       const mv2 = await pick(chips[0], '列字段');
-      let swapped = false;
-      for (let i = 0; i < 16; i++) {
-        await new Promise(r => setTimeout(r, 250));
-        if (g('B2') === '东区') { swapped = true; break; }
-      }
-      // 同一面板里继续调：聚合改 max（第二拍，另一个撤销步骤）
+      await new Promise(r => setTimeout(r, 400));
+      const draftCanvas = { a1: g('A1'), d5: g('D5') };
+      // 取消：丢弃草稿
+      const cancelBtn = await panelBtn('取消');
+      cancelBtn?.click();
+      await new Promise(r => setTimeout(r, 400));
+      const panelClosedOnCancel = !document.querySelector('.pivot-field-panel');
+      const canvasAfterCancel = { a1: g('A1'), d5: g('D5') };
+      // 重开面板：四区仍是原配置（草稿已被丢弃）
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const entry2 = [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板');
+      entry2?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const chips2 = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.field-chip-btn') ?? [])];
+      const backfill2 = { rowOnCol0: (chips2[0]?.textContent ?? '').includes('行'), colOnChip2: (chips2[2]?.textContent ?? '').includes('列') };
+      // 在重开的面板里再做一次角色互换（季度→行、区域→列），并把值芯片的聚合下拉改成 max，一起应用
+      const mv3 = await pick(chips2[2], '行字段');
+      const mv4 = await pick(chips2[0], '列字段');
       const sel = document.querySelector('.pivot-field-panel .pivot-agg-select');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
       setter.call(sel, 'max');
       sel.dispatchEvent(new Event('change', { bubbles: true }));
-      let maxApplied = false;
-      for (let i = 0; i < 16; i++) {
-        await new Promise(r => setTimeout(r, 250));
-        if (g('A1') === '最大值项:销售额') { maxApplied = true; break; }
-      }
       await new Promise(r => setTimeout(r, 400));
+      const applyBtn = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用' && !b.disabled);
+      applyBtn?.click();
+      await new Promise(r => setTimeout(r, 800));
       const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), b3: g('B3'), c3: g('C3'), d3: g('D3'), d5: g('D5') };
-      // 撤销两步回原（两拍应用 = 两个撤销步骤），重做恢复
+      // 撤销回原 → 重做再应用
       try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
       await new Promise(r => setTimeout(r, 600));
-      const undone = { a1: g('A1'), b2: g('B2'), b3: g('B3') };
-      try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
-      await new Promise(r => setTimeout(r, 600));
-      const undone2 = { a1: g('A1'), b2: g('B2'), d5: g('D5') };
-      try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
-      await new Promise(r => setTimeout(r, 600));
+      const undone = { a1: g('A1'), b3: g('B3') };
       try { await S.api.redo(); } catch (e) { try { S.api.redo(); } catch (e2) {} }
       await new Promise(r => setTimeout(r, 600));
       const redone = { a1: g('A1'), b3: g('B3') };
-      // Esc 关面板：没有草稿可丢，画布保持已应用形态
+      // Esc 丢弃草稿：产品加进列区（草稿），Esc 关面板，画布不动
+      ps.setActiveRange(ps.getRange(0, 0, 1, 1));
+      await new Promise(r => setTimeout(r, 1300));
+      const entry3 = [...(document.querySelector('.pivot-sel-bar')?.querySelectorAll('button') ?? [])].find(b => b.textContent === '字段面板');
+      entry3?.click();
+      await new Promise(r => setTimeout(r, 500));
+      const chips3 = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.field-chip-btn') ?? [])];
+      const draftAdd = await pick(chips3[1], '列字段');
+      await new Promise(r => setTimeout(r, 300));
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       await new Promise(r => setTimeout(r, 400));
       const panelClosedOnEsc = !document.querySelector('.pivot-field-panel');
@@ -1755,30 +1761,35 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { created: created.created, backfill, mv1, mv2, swapped, maxApplied,
-               after, undone, undone2, redone, panelClosedOnEsc, canvasAfterEsc };
+      return { created: created.created, backfill, mv1, mv2, draftCanvas, panelClosedOnCancel, canvasAfterCancel,
+               backfill2, mv3, mv4, after, undone, redone, draftAdd, panelClosedOnEsc, canvasAfterEsc };
     })()""")
     if isinstance(r, dict):
         check(r.get("created") == "PivotTablePV2B", f"改档：会话表创建（{r.get('created')}）")
         bf = r.get("backfill") or {}
         check(bf.get("rowOnCol0") and bf.get("colOnChip2"), f"改档：面板四区按当前 spec 回填（{bf}）")
         check(bool(r.get("mv1")) and bool(r.get("mv2")), f"改档：角色互换两次菜单操作成功（{r.get('mv1')}/{r.get('mv2')}）")
-        check(bool(r.get("swapped")), "改档：互换停约 1 秒实时生效（B2=东区）")
-        check(bool(r.get("maxApplied")), "改档：聚合改 max 第二拍实时生效（A1=最大值项:销售额）")
+        d = r.get("draftCanvas") or {}
+        check(d.get("a1") == "求和项:销售额" and d.get("d5") == "1060", f"改档：互换草稿期画布不动（{d}）")
+        check(bool(r.get("panelClosedOnCancel")), "改档：取消关闭面板")
+        cc = r.get("canvasAfterCancel") or {}
+        check(cc.get("a1") == "求和项:销售额" and cc.get("d5") == "1060", f"改档：取消丢弃草稿、画布不变（{cc}）")
+        bf2 = r.get("backfill2") or {}
+        check(bf2.get("rowOnCol0") and bf2.get("colOnChip2"), f"改档：重开面板仍是原四区（草稿已丢弃）（{bf2}）")
+        check(bool(r.get("mv3")) and bool(r.get("mv4")), f"改档：重开面板后的互换操作成功（{r.get('mv3')}/{r.get('mv4')}）")
         a = r.get("after") or {}
         check(a.get("a1") == "最大值项:销售额" and a.get("b1") == "列标签", f"改档：互换+改聚合后值标题重生成（{a.get('a1')} | {a.get('b1')}）")
         check(a.get("a2") == "行标签" and a.get("b2") == "东区" and a.get("a3") == "Q1", f"改档：行列互换后表头（{a.get('a2')} | {a.get('b2')} / {a.get('a3')}）")
         check(a.get("b3") == "110" and a.get("c3") == "90" and a.get("d3") == "110", f"改档：Q1 行按最大值重排（东区110/西区90/总计110：{a.get('b3')}/{a.get('c3')}/{a.get('d3')}）")
         check(a.get("d5") == "200", f"改档：总计=200（{a.get('d5')}）")
         u = r.get("undone") or {}
-        check(u.get("a1") == "求和项:销售额" and u.get("b2") == "东区" and u.get("b3") == "260", f"改档：撤销一步回「互换+求和」（{u}）")
-        u2 = r.get("undone2") or {}
-        check(u2.get("a1") == "求和项:销售额" and u2.get("b2") == "Q1" and u2.get("d5") == "1060", f"改档：再撤销一步回原始布局（{u2}）")
+        check(u.get("a1") == "求和项:销售额" and u.get("b3") == "260", f"改档：撤销回原（{u}）")
         rd = r.get("redone") or {}
-        check(rd.get("a1") == "最大值项:销售额" and rd.get("b3") == "110", f"改档：重做两步恢复（{rd}）")
+        check(rd.get("a1") == "最大值项:销售额" and rd.get("b3") == "110", f"改档：重做再应用（{rd}）")
+        check(bool(r.get("draftAdd")), "改档：Esc 前的草稿操作成功")
         check(bool(r.get("panelClosedOnEsc")), "改档：Esc 关闭面板")
         ce = r.get("canvasAfterEsc") or {}
-        check(ce.get("a1") == "最大值项:销售额" and ce.get("d5") == "200", f"改档：Esc 关面板画布保持已应用形态（{ce}）")
+        check(ce.get("a1") == "最大值项:销售额" and ce.get("d5") == "200", f"改档：Esc 丢弃草稿、画布不变（{ce}）")
     else:
         check(False, f"改档用例异常: {r}")
 
@@ -1807,14 +1818,17 @@ try:
       entry?.click();
       await new Promise(r => setTimeout(r, 500));
 """ + PV2_PANEL_JS + """
-      // 同字段双聚合：销售额菜单里再点「计数」（条目化：追加一条，不替换）→ 停约 1 秒实时应用
+      // 同字段双聚合：销售额菜单里再点「计数」（条目化：追加一条，不替换）
       const addCount = await pick(chips[3], '计数');
-      let bothApplied = false;
-      for (let i = 0; i < 16; i++) {
-        await new Promise(r => setTimeout(r, 250));
-        if (g('B3') === '求和项:销售额' && g('C3') === '计数项:销售额') { bothApplied = true; break; }
-      }
+      await new Promise(r => setTimeout(r, 400));
+      const draftCanvas = { a1: g('A1'), d5: g('D5') };
       const valueTags = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.value-tag') ?? [])].map(x => x.textContent);
+      const previewText = document.querySelector('.pivot-field-panel .pivot-live-preview')?.textContent ?? '';
+      const previewBoth = previewText.includes('求和项:销售额') && previewText.includes('计数项:销售额');
+      const applyBtn = await panelBtn('应用');
+      const applyOk = !!applyBtn && !applyBtn.disabled;
+      applyBtn?.click();
+      await new Promise(r => setTimeout(r, 800));
       const after = { a1: g('A1'), b2: g('B2'), b3: g('B3'), c3: g('C3'), b4: g('B4'), c4: g('C4'), f4: g('F4'), g4: g('G4'), a6: g('A6'), f6: g('F6'), g6: g('G6') };
       try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
       await new Promise(r => setTimeout(r, 600));
@@ -1830,14 +1844,17 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { created: created.created, addCount, valueTags, bothApplied, after, undone, redone };
+      return { created: created.created, addCount, draftCanvas, valueTags, previewBoth, applyOk, after, undone, redone };
     })()""")
     if isinstance(r, dict):
         check(r.get("created") == "PivotTablePV2C", f"条目化：会话表创建（{r.get('created')}）")
         check(bool(r.get("addCount")), "条目化：菜单追加第二条值记录成功")
+        d = r.get("draftCanvas") or {}
+        check(d.get("a1") == "求和项:销售额" and d.get("d5") == "1060", f"条目化：草稿期画布不动（{d}）")
         vt = r.get("valueTags") or []
         check(len(vt) == 2 and all("销售额" in x for x in vt), f"条目化：值区两条芯片（{vt}）")
-        check(bool(r.get("bothApplied")), "条目化：停约 1 秒实时应用（B3/C3 两条值标题）")
+        check(bool(r.get("previewBoth")), "条目化：草稿预览含两条值标题（求和项 + 计数项）")
+        check(bool(r.get("applyOk")), "条目化：应用按钮可点")
         a = r.get("after") or {}
         check(a.get("a1") == "求和项:销售额" and a.get("b2") == "Q1", f"条目化：改档后列项行（{a.get('a1')} | {a.get('b2')}）")
         check(a.get("b3") == "求和项:销售额" and a.get("c3") == "计数项:销售额", f"条目化：值标题行两条（{a.get('b3')} | {a.get('c3')}）")
@@ -1885,16 +1902,23 @@ try:
       const zones = [...(panel?.querySelectorAll('.pivot-zone') ?? [])];
       const rowZone = zones.find(z => z.querySelector('.pivot-zone-label')?.textContent === '行');
       const rowChipTexts = [...(rowZone?.querySelectorAll('.assign-tag') ?? [])].map(c => (c.childNodes[0]?.textContent ?? ''));
-      // ③ 实时生效：行区去掉「区域」（芯片 ×）→ 停约 1 秒自动应用（导入表同时过户成会话表），面板保持打开
+      // 草稿：行区去掉「区域」（芯片 ×）——画布必须不动
       const quChip = [...(rowZone?.querySelectorAll('.assign-tag') ?? [])].find(c => (c.childNodes[0]?.textContent ?? '') === '区域');
       quChip?.querySelector('.tag-x')?.click();
-      let liveApplied = false;
-      for (let i = 0; i < 16; i++) {
+      await new Promise(r => setTimeout(r, 400));
+      const draftCanvas = { a3: g('A3'), a5: g('A5') };
+      // 应用
+      const applyBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用');
+      const applyOk = !!applyBtn && !applyBtn.disabled;
+      applyBtn?.click();
+      let appliedToast = '';
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A4') === '行标签' && g('A6') === '产品A') { liveApplied = true; break; }
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('已更新透视表')) { appliedToast = tt; break; }
       }
       await new Promise(r => setTimeout(r, 400));
-      const panelStillOpen = !!document.querySelector('.pivot-field-panel');
+      const panelClosed = !document.querySelector('.pivot-field-panel');
       const after = { a3: g('A3'), a4: g('A4'), a6: g('A6'), a10: g('A10'), a11: g('A11'), a21: g('A21') };
       // pivot-list 去重：改档过户后同一张表只列一次（origin=session），不再有 origin=imported 的旧行
       const list = await S.runTask('pivot-list', {});
@@ -1946,8 +1970,8 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { before, barName, barBtns, panelName, rowChipTexts, okMove: !!quChip, liveApplied,
-               panelStillOpen, after, listItems, bytesLen, zipChecks };
+      return { before, barName, barBtns, panelName, rowChipTexts, okMove: !!quChip, draftCanvas, applyOk,
+               appliedToast, panelClosed, after, listItems, bytesLen, zipChecks };
     })()""")
     if isinstance(r, dict) and r.get("missing"):
         check(False, f"摘旧接新用例需要先生成 F3 夹具 public/test-assets/pivot/F3.xlsx（{r}）")
@@ -1960,9 +1984,13 @@ try:
         check(r.get("panelName") == "PivotTable1", f"摘旧接新：面板过判定表打开（{r.get('panelName')}）")
         rc = r.get("rowChipTexts") or []
         check("区域" in rc and "产品" in rc, f"摘旧接新：面板行区按导入表结构回填（{rc}）")
-        check(bool(r.get("okMove")), "摘旧接新：行区「区域」芯片可移除")
-        check(bool(r.get("liveApplied")), "摘旧接新：停约 1 秒实时应用（A4=行标签 / A6=产品A）")
-        check(bool(r.get("panelStillOpen")), "摘旧接新：实时应用后面板保持打开")
+        check(bool(r.get("okMove")), "摘旧接新：行区「区域」芯片可移除（草稿）")
+        d = r.get("draftCanvas") or {}
+        check(d.get("a3") != "" and d.get("a3") == (b.get("a3") or ""), f"摘旧接新：草稿期画布不动（A3={d.get('a3')}）")
+        check(bool(r.get("applyOk")), "摘旧接新：应用按钮可点")
+        tt = str(r.get("appliedToast") or "")
+        check("已更新透视表" in tt, f"摘旧接新：应用后 toast（{tt[:60]!r}）")
+        check(bool(r.get("panelClosed")), "摘旧接新：应用成功后面板关闭")
         a = r.get("after") or {}
         check(a.get("a4") == "行标签" and a.get("a6") == "产品A", f"摘旧接新：改档后静态区按新布局（A4={a.get('a4')} A6={a.get('a6')}）")
         check(a.get("a10") != "" and a.get("a11") == "" and a.get("a21") == "", f"摘旧接新：旧区域行清干净无残迹（A10={a.get('a10')} A11={a.get('a11')} A21={a.get('a21')}）")
@@ -2007,11 +2035,12 @@ try:
       const panel = document.querySelector('.pivot-field-panel');
       const rowZone = [...(panel?.querySelectorAll('.pivot-zone') ?? [])].find(z => z.querySelector('.pivot-zone-label')?.textContent === '行');
       [...(rowZone?.querySelectorAll('.assign-tag') ?? [])].find(c => (c.childNodes[0]?.textContent ?? '') === '区域')?.querySelector('.tag-x')?.click();
-      // ③ 实时生效：停约 1 秒自动应用
+      await new Promise(r => setTimeout(r, 400));
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
       let applied = false;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A4') === '行标签' && g('A6') === '产品A') { applied = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { applied = true; break; }
       }
       await new Promise(r => setTimeout(r, 400));
       const afterApply = { a4: g('A4'), a6: g('A6') };
@@ -2086,6 +2115,7 @@ try:
         check(zc.get("checkErrors") == [], f"改档撤销：保留原表路径整包自检过（{zc.get('checkErrors')}）")
     else:
         check(False, f"改档撤销用例异常: {r}")
+
 
     # 15.8b1 会话表页字段（PV2-5）：带页字段创建（锚点下移到 A3、页行 A1/B1）→ 选页字段值格 B1
     #   → 工具条出原生下拉 → 选 Q1 即应用（一个撤销批次：B6 总计 1060→480）→ 撤销回 1060 → 重做
@@ -2415,11 +2445,15 @@ try:
       setter.call(sdaSel, 'percentOfTotal');
       sdaSel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise(r => setTimeout(r, 600));
-      // ③ 实时生效：选「总计的百分比」→ 停约 1 秒自动应用
-      let pctApplied = false;
-      for (let i = 0; i < 16; i++) {
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewHasPct = previewText.includes('%');
+      const draftCanvas = { b3: g('B3') };
+      const applyBtn = await panelBtn('应用');
+      const applyOk = !!applyBtn && !applyBtn.disabled;
+      applyBtn?.click();
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('B3') === '24.53%') { pctApplied = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) break;
       }
       await new Promise(r => setTimeout(r, 400));
       const afterPct = { b3: g('B3'), c3: g('C3'), d3: g('D3'), b4: g('B4'), d4: g('D4'), b5: g('B5'), d5: g('D5') };
@@ -2474,11 +2508,11 @@ try:
         baseItemSel.dispatchEvent(new Event('change', { bubbles: true }));
         await new Promise(r => setTimeout(r, 600));
       }
-      // ③ 实时生效：基准项选西区 → 停约 1 秒自动应用
-      let diffApplied = false;
-      for (let i = 0; i < 16; i++) {
+      const applyBtn2 = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用' && !b.disabled);
+      applyBtn2?.click();
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('B3') === '40') { diffApplied = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) break;
       }
       await new Promise(r => setTimeout(r, 400));
       const afterDiff = { b3: g('B3'), c3: g('C3'), d3: g('D3'), b4: g('B4'), d5: g('D5') };
@@ -2510,7 +2544,7 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { created: created.created, before, unsupportedOpt: unsupportedOpt?.textContent ?? '', pctApplied, diffApplied, afterPct, undone, redone, pctZip, baseDefaults, afterDiff, diffZip };
+      return { created: created.created, before, unsupportedOpt: unsupportedOpt?.textContent ?? '', previewHasPct, draftCanvas, applyOk, afterPct, undone, redone, pctZip, baseDefaults, afterDiff, diffZip };
     })()""")
     if isinstance(r, dict) and r.get("missing"):
         check(False, f"值显示方式用例异常: {r}")
@@ -2519,8 +2553,9 @@ try:
         b = r.get("before") or {}
         check(b.get("b3") == "260" and b.get("d3") == "610", f"值显示方式：改档前静态区原始值（B3={b.get('b3')} D3={b.get('d3')}）")
         check("不支持" in str(r.get("unsupportedOpt")), f"值显示方式：下拉里不支持档明示禁用项（{r.get('unsupportedOpt')}）")
-        check(bool(r.get("pctApplied")), "值显示方式：选 % 档停约 1 秒实时应用（B3=24.53%）")
-        check(bool(r.get("diffApplied")), "值显示方式：差异档选基准后实时应用（B3=40）")
+        check(bool(r.get("previewHasPct")), f"值显示方式：草稿预览出百分比（画布 B3={((r.get('draftCanvas') or {}).get('b3'))}）")
+        check(((r.get("draftCanvas") or {}).get("b3")) == "260", "值显示方式：草稿期画布不动")
+        check(bool(r.get("applyOk")), "值显示方式：应用按钮可点")
         a = r.get("afterPct") or {}
         check(a.get("b3") == "24.53%" and a.get("c3") == "33.02%" and a.get("d3") == "57.55%", f"值显示方式：静态区总计百分比（B3={a.get('b3')} C3={a.get('c3')} D3={a.get('d3')}）")
         check(a.get("b4") == "20.75%" and a.get("d4") == "42.45%", f"值显示方式：西区行百分比（B4={a.get('b4')} D4={a.get('d4')}）")
@@ -2672,14 +2707,19 @@ try:
       }
       const valueZone = [...(panel?.querySelectorAll('.pivot-zone') ?? [])].find(z => z.querySelector('.pivot-zone-label')?.textContent === '值');
       const valueChips = [...(valueZone?.querySelectorAll('.assign-tag') ?? [])].map(c => (c.childNodes[0]?.textContent ?? ''));
-      // ③ 实时生效：值区加入提成 → 停约 1 秒自动应用
-      let calcApplied = false;
-      for (let i = 0; i < 16; i++) {
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const draftCanvas = { a1: g('A1'), d5: g('D5') };
+      const applyBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用');
+      const applyOk = !!applyBtn && !applyBtn.disabled;
+      applyBtn?.click();
+      let appliedToast = '';
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('C4') === '26' && g('G6') === '106') { calcApplied = true; break; }
+        const tt = document.querySelector('.toast')?.textContent ?? '';
+        if (tt.includes('已更新透视表')) { appliedToast = tt; break; }
       }
       await new Promise(r => setTimeout(r, 400));
-      const panelStillOpen = !!document.querySelector('.pivot-field-panel');
+      const panelClosed = !document.querySelector('.pivot-field-panel');
       const after = { a4: g('A4'), b4: g('B4'), c4: g('C4'), g4: g('G4'), g6: g('G6'), a1: g('A1') };
       try { await S.api.undo(); } catch (e) { try { S.api.undo(); } catch (e2) {} }
       await new Promise(r => setTimeout(r, 600));
@@ -2729,7 +2769,8 @@ try:
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
       return { created: created.created, before, calcTitle, calcEmpty, errBad, saveDisabledBad, errGood, saveEnabled,
-               calcRowText, chipTitle, calcMenuButtons, valueChips, calcApplied, panelStillOpen,
+               calcRowText, chipTitle, calcMenuButtons, valueChips, previewHasBonus: previewText.includes('提成'),
+               previewHas26: previewText.includes('26'), draftCanvas, applyOk, appliedToast, panelClosed,
                after, undone, redone, bytesLen, zipChecks };
     })()""")
     if isinstance(r, dict) and r.get("missing"):
@@ -2752,8 +2793,13 @@ try:
               f"计算字段：芯片菜单只有值区角色（{mb}）")
         vc = r.get("valueChips") or []
         check("销售额" in vc and "提成" in vc, f"计算字段：点「求和」后值区两条芯片（{vc}）")
-        check(bool(r.get("calcApplied")), "计算字段：值区加入提成后停约 1 秒实时应用（C4=26 / G6=106）")
-        check(bool(r.get("panelStillOpen")), "计算字段：实时应用后面板保持打开")
+        check(bool(r.get("previewHasBonus")) and bool(r.get("previewHas26")), "计算字段：预览含提成列与 26（东区 Q1 = 260×0.1）")
+        d = r.get("draftCanvas") or {}
+        check(d.get("a1") == "求和项:销售额" and d.get("d5") == "1060", f"计算字段：草稿期画布不动（{d}）")
+        check(bool(r.get("applyOk")), "计算字段：应用按钮可点")
+        tt = str(r.get("appliedToast") or "")
+        check("已更新透视表" in tt, f"计算字段：应用后 toast（{tt[:60]!r}）")
+        check(bool(r.get("panelClosed")), "计算字段：应用成功后面板关闭")
         a = r.get("after") or {}
         check(a.get("a1") == "求和项:销售额" and a.get("a4") == "东区" and a.get("b4") == "260", f"计算字段：静态区源字段列不变（B4={a.get('b4')}）")
         check(a.get("c4") == "26" and a.get("g4") == "61" and a.get("g6") == "106",
@@ -2823,9 +2869,9 @@ try:
       const calcChip = panel?.querySelector('[data-calc-field="提成"]');
       const valueZone = [...(panel?.querySelectorAll('.pivot-zone') ?? [])].find(z => z.querySelector('.pivot-zone-label')?.textContent === '值');
       const valueChips = [...(valueZone?.querySelectorAll('.assign-tag') ?? [])].map(c => (c.childNodes[0]?.textContent ?? ''));
-      // ③：面板没有「取消」了——Esc 关闭（画布保持已应用形态）
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      await new Promise(r => setTimeout(r, 400));
+      const cancelBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '取消');
+      cancelBtn?.click();
+      await new Promise(r => setTimeout(r, 300));
       const panelClosed = !document.querySelector('.pivot-field-panel');
       const doc = S.docs().find(d => d.name === '导入计算字段.xlsx');
       if (doc) {
@@ -2896,7 +2942,7 @@ try:
         check(bool(r.get("hasCalcChip")), "计算字段导入链：字段云有 fx 芯片")
         vc = r.get("valueChips") or []
         check("提成" in vc, f"计算字段导入链：值区芯片回填（{vc}）")
-        check(bool(r.get("panelClosed")), "计算字段导入链：Esc 关面板")
+        check(bool(r.get("panelClosed")), "计算字段导入链：取消关面板")
         rc2 = r.get("recalc2") or []
         check(len(rc2) == 1 and rc2[0].startswith("false:") and "calculatedField" in rc2[0],
               f"计算字段导入链：白名单外 recalc=false + calculatedField（{rc2}）")
@@ -2955,11 +3001,15 @@ try:
       await new Promise(r => setTimeout(r, 300));
       pop = [...document.querySelectorAll('.popover')].pop();
       pop?.querySelector('[data-testid="pivot-group-apply"]')?.click();
-      // ③ 实时生效：分组落草稿后停约 1 秒自动应用（静态区按桶）
+      await new Promise(r => setTimeout(r, 400));
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewOk = previewText.includes('0-50') && previewText.includes('150-200') && !previewText.includes('东区');
+      // 应用 → 静态区按桶
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
       let applied = false;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A2') === '0-50' && g('A6') === '总计') { applied = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { applied = true; break; }
       }
       await new Promise(r => setTimeout(r, 400));
       const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), b3: g('B3'),
@@ -2983,11 +3033,12 @@ try:
       const pop2 = [...document.querySelectorAll('.popover')].pop();
       const summary = pop2?.querySelector('.pivot-group-summary')?.textContent ?? '';
       pop2?.querySelector('[data-testid="pivot-group-clear"]')?.click();
-      // ③ 实时生效：清分组停约 1 秒自动应用（回叶行）
+      await new Promise(r => setTimeout(r, 300));
+      [...(panel2?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
       let cleared = false;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A2') === '30' && g('A13') === '总计') { cleared = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { cleared = true; break; }
       }
       await new Promise(r => setTimeout(r, 400));
       const afterClear = { a2: g('A2'), a13: g('A13'), b13: g('B13') };
@@ -3011,11 +3062,12 @@ try:
       const reApplied = [setNum2('pivot-group-start', 0), setNum2('pivot-group-step', 50), setNum2('pivot-group-end', 200)];
       await new Promise(r => setTimeout(r, 300));
       [...document.querySelectorAll('.popover')].pop()?.querySelector('[data-testid="pivot-group-apply"]')?.click();
-      // ③ 实时生效：重新分组停约 1 秒自动应用
+      await new Promise(r => setTimeout(r, 400));
+      [...(panel3?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
       let reappliedToast = false;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A2') === '0-50') { reappliedToast = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { reappliedToast = true; break; }
       }
       await new Promise(r => setTimeout(r, 400));
       const afterReapply = { a2: g('A2'), b2: g('B2'), a6: g('A6') };
@@ -3066,7 +3118,7 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { created: created.created, before, okSet, applied, after, undone, redone,
+      return { created: created.created, before, okSet, previewOk, applied, after, undone, redone,
                summary, cleared, afterClear, reApplied, reappliedToast, afterReapply,
                bytesLen, zipChecks };
     })()""")
@@ -3078,7 +3130,8 @@ try:
         check(b.get("a1") == "行标签" and b.get("a2") == "30" and b.get("a12") == "200" and b.get("a13") == "总计", f"数值分组：改档前 11 叶行（A2={b.get('a2')} A13={b.get('a13')}）")
         okSet = r.get("okSet") or []
         check(all(okSet), f"数值分组：参数输入 0/50/200 注入（{okSet}）")
-        check(bool(r.get("applied")), "数值分组：分组实时应用（A2=0-50 / A6=总计）")
+        check(bool(r.get("previewOk")), "数值分组：草稿预览按桶（0-50…150-200，无东区）")
+        check(bool(r.get("applied")), "数值分组：应用成功 toast")
         a = r.get("after") or {}
         check(a.get("a1") == "行标签" and a.get("b1") == "计数项:销售额", f"数值分组：桶表头（{a.get('a1')} | {a.get('b1')}）")
         check(a.get("a2") == "0-50" and a.get("b2") == "1", f"数值分组：首桶 0-50 计 1（30；50 归下桶：{a.get('a2')}·{a.get('b2')}）")
@@ -3157,11 +3210,14 @@ try:
       const byQuarter = !!pop?.querySelector('[data-testid="pivot-group-quarters"]');
       const byYear = !!pop?.querySelector('[data-testid="pivot-group-years"]');
       byMonth?.click();
-      // ③ 实时生效：按月分组停约 1 秒自动应用（静态区按月桶）
+      await new Promise(r => setTimeout(r, 400));
+      const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
+      const previewOk = previewText.includes('2026-03') && !previewText.includes('2026-03-02');
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
       let applied = false;
-      for (let i = 0; i < 16; i++) {
+      for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
-        if (g('A2') === '2026-01') { applied = true; break; }
+        if ((document.querySelector('.toast')?.textContent ?? '').includes('已更新透视表')) { applied = true; break; }
       }
       await new Promise(r => setTimeout(r, 400));
       const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), b3: g('B3'),
@@ -3216,7 +3272,7 @@ try:
         discard?.click();
         await Promise.race([p, new Promise(r => setTimeout(r, 600))]);
       }
-      return { created: created.created, before, byMonth: !!byMonth, byQuarter, byYear, applied,
+      return { created: created.created, before, byMonth: !!byMonth, byQuarter, byYear, previewOk, applied,
                after, undone, bytesLen, zipChecks };
     })()""")
     if isinstance(r, dict) and r.get("missing"):
@@ -3226,6 +3282,7 @@ try:
         b = r.get("before") or {}
         check(b.get("a1") == "行标签" and b.get("a2") == "2026-01-05", f"日期分组：改档前日期叶行（{b}）")
         check(bool(r.get("byMonth")) and bool(r.get("byQuarter")) and bool(r.get("byYear")), "日期分组：菜单给 按年/按季/按月 三档")
+        check(bool(r.get("previewOk")), "日期分组：草稿预览按月桶（2026-01…2026-04）")
         check(bool(r.get("applied")), "日期分组：应用成功 toast")
         a = r.get("after") or {}
         check(a.get("a1") == "行标签" and a.get("b1") == "求和项:数量", f"日期分组：桶表头（{a.get('a1')} | {a.get('b1')}）")

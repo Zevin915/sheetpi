@@ -506,6 +506,8 @@ export default function App() {
   } | null>(null);
   /** ④2 值清单筛选弹层（工具条「筛选」点开；OK 走 onPivotBarLabelFilter 写回 spec.fieldFilters；点名固定在打开那一刻） */
   const [pivotLabelFilter, setPivotLabelFilter] = useState<{ pivot: string; field: string; options: string[]; selected: string[] | null; anchor: HTMLElement } | null>(null);
+  /** ② 动态刷新的防抖定时器（提前声明：手动刷新入口要先取消它，见 onPivotNoticeRefresh） */
+  const pivotAutoTimerRef = useRef<number | null>(null);
 
   const summaryColEstimate = useMemo(() => {
     if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
@@ -1841,6 +1843,11 @@ export default function App() {
    *  重算静态区（pivotStore → compute/render，一个撤销批次，静态值可撤销）；导入透视表自 PV2-2 起
    *  过转换判定（importedSpec 12 条）后同样应用内刷新，不可转换的保持原样并在提示里给出逐条原因。 */
   const onPivotNoticeRefresh = async () => {
+    // 手动刷新取代挂起的自动刷新：否则自动批排在手动批之后，Ctrl+Z 要撤两步
+    if (pivotAutoTimerRef.current !== null) {
+      window.clearTimeout(pivotAutoTimerRef.current);
+      pivotAutoTimerRef.current = null;
+    }
     const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
     if (!doc) return;
     if (doc.sparse) { showToast(tr("pivot.toast.refreshSparse")); return; }
@@ -2034,6 +2041,10 @@ export default function App() {
   /** 选中工具条「刷新」：只刷当前选中的这张（单张语义，与提示条的「全部刷新」区分）。
    *  PV2-4：目标可能是导入表——带上 raw 让 refreshPivot 的导入分支跑转换判定。 */
   const onPivotBarRefresh = async (defName: string) => {
+    if (pivotAutoTimerRef.current !== null) {
+      window.clearTimeout(pivotAutoTimerRef.current);
+      pivotAutoTimerRef.current = null;
+    }
     try {
       const wb = (getAPI() as any)?.getActiveWorkbook?.();
       const unitId = String(wb?.getId?.() ?? "");
@@ -2172,7 +2183,6 @@ export default function App() {
    *    静态区不再排队下一轮——宿主表与源表同表时会连环自激；
    *  - 稀疏大文件没有透视，直接跳过。
    * 成功静默（数字当场变，不弹提示）；失败只落状态栏一拍，手动入口（工具条/提示条）保持。 */
-  const pivotAutoTimerRef = useRef<number | null>(null);
   const pivotAutoBusyRef = useRef(false);
   const pivotAutoAttachedUnitRef = useRef<string | null>(null);
   const pivotAutoWriteRef = useRef(false);
@@ -4785,7 +4795,7 @@ export default function App() {
   return (
     // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
     // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (pivotPanel ? " pivot-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
       <div className="topbar titlebar">
         {has("fullscreenBtn") && (
@@ -4911,9 +4921,8 @@ export default function App() {
           location 时浮现。画布上方悬浮，非模态。会话表（含导入改档过户的）：刷新｜字段面板｜信息；
           导入表只在「可转换」时给编辑入口，不可转换的给 信息（只读视图 + 逐条原因）。
           PV2-5：选中页字段值格时，条上多一个该页字段的原生下拉（改选即应用，蓝本 §5.4 已裁口径）
-          ④（2026-12-18）：字段面板开成右侧边栏后画布仍可交互——面板开着也保留工具条，
-          行/列标签格上出现 排序/筛选（画布原生操作，走同一重算管线） */}
-      {pivotBar && !activeDocIsSparse() && has("summary") && (
+      {/* 面板浮窗开着时工具条隐藏（0.1.12 既有口径）；面板关掉后排序/筛选照常可用 */}
+      {pivotBar && !activeDocIsSparse() && has("summary") && !pivotPanel && (
         <div className="pivot-sel-bar" role="toolbar" aria-label={tr("pivot.pv2.toolbar")} data-pivot={pivotBar.name}>
           <span className="pivot-sel-bar-name">{pivotBar.name}</span>
           {pivotBar.page && (() => {

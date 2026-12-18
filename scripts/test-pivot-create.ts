@@ -5835,6 +5835,120 @@ async function testAutoRefreshTargetsAndNames(): Promise<void> {
   resetPivotDefsForTests();
 }
 
+/* ==================== 问题2 残留修复（2026-12-18 主人反馈）：包围盒清场 ==================== */
+
+/** 持久网格桩：setValues 真写进 2D 字典（null 删格）、getValues 读回——模拟真实工作表的先清后写 */
+function mkPersistentHost(name: string) {
+  const cells = new Map<string, unknown>();
+  const writes: { r: number; c: number; m: unknown[][] }[] = [];
+  const sheet = {
+    getSheetName: () => name,
+    getSheetId: () => `sh-${name}`,
+    getRange: (r: number, c: number, h: number, w: number) => ({
+      setValues: (m: unknown[][]) => {
+        writes.push({ r, c, m: m.map((row) => row.slice()) });
+        for (let i = 0; i < h; i++) {
+          for (let j = 0; j < w; j++) {
+            const cell = m[i]?.[j];
+            const key = `${r + i}:${c + j}`;
+            let v: unknown = cell;
+            if (cell !== null && typeof cell === "object" && "v" in (cell as Record<string, unknown>)) v = (cell as Record<string, unknown>).v;
+            if (v === null || v === undefined || v === "") cells.delete(key);
+            else cells.set(key, v);
+          }
+        }
+      },
+      getValues: () => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => cells.get(`${r + i}:${c + j}`) ?? null)),
+      getNumberFormat: () => "General",
+    }),
+    setColumnWidth: () => {},
+  };
+  return { sheet, cells, writes };
+}
+
+async function testResidueClearBoxes(): Promise<void> {
+  console.log("== 问题2 残留修复：包围盒清场（连续 N 次改布局无残留） ==");
+  resetPivotDefsForTests();
+  const unit = "unit-res";
+  const host = mkPersistentHost("透视");
+  const wb = {
+    getId: () => unit,
+    getSheetBySheetId: (id: string) => (id === "sh-透视" ? host.sheet : null),
+    getSheetByName: (name: string) => (name === "透视" ? host.sheet : null),
+  };
+  const spec0 = renderTestSpec({ name: "PivotTableRes", source: { sheet: "明细A", ref: "A1:D6" }, host: { sheet: "透视", cell: "A1" }, rows: ["区域"], cols: ["季度"] });
+  const render0 = renderPivotFromGrid(spec0, renderGrid, zhOpts).render;
+  registerPivotDef(unit, { spec: spec0, header: pivotHeaderSignature(render0), headerRows: render0.headerRows, rows: render0.rows, cols: render0.cols, hostSheetId: "sh-透视", written: { anchor: spec0.host.cell, rows: render0.rows, cols: render0.cols, topStrip: 0 } });
+  // 用带页字段条带的初表（更真实：written.topStrip=2）
+  registerPivotDef(unit, { ...getPivotDefs(unit)[0], written: { anchor: "A1", rows: render0.rows, cols: render0.cols, topStrip: 2 } });
+
+  // 连续 6 次改布局：更高 → 更矮 → 加页字段（锚点下移）→ 去页字段 → 更宽（双值）→ 更窄
+  const layouts: { label: string; rows: string[]; cols: string[]; filters: string[]; values: { field: string; agg: "sum" | "count"; caption: string }[] }[] = [
+    { label: "更高(双行字段)", rows: ["区域", "产品"], cols: ["季度"], filters: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }] },
+    { label: "更矮(单行字段)", rows: ["区域"], cols: ["季度"], filters: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }] },
+    { label: "加页字段(锚点下移)", rows: ["区域"], cols: [], filters: ["季度"], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }] },
+    { label: "去页字段", rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }] },
+    { label: "更宽(双值字段)", rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }, { field: "销售额", agg: "count", caption: "计数项:销售额" }] },
+    { label: "更窄(回单值)", rows: ["区域"], cols: [], filters: [], values: [{ field: "销售额", agg: "sum", caption: "求和项:销售额" }] },
+  ];
+  for (const [i, lay] of layouts.entries()) {
+    const cur = getPivotDefs(unit)[0];
+    const nextSpec: PivotSpec = {
+      ...cur.spec,
+      rows: lay.rows,
+      cols: lay.cols,
+      filters: lay.filters,
+      values: lay.values as never,
+      ...(lay.filters.length ? {} : { filterSelections: undefined }),
+    };
+    delete (nextSpec as Partial<PivotSpec>).filterSelections;
+    const r = await (async () => applyPivotRespec({ workbook: wb as never, unitId: unit, name: "PivotTableRes", nextSpec, lang: "zh-CN", readGrid: () => renderGrid }))();
+    assert(r.ok, `残留#${i + 1} ${lay.label}：应用成功（${r.reason ?? "ok"}）`);
+    const def = getPivotDefs(unit)[0];
+    const w = def.written!;
+    // 包围盒外（左右各留 3 列、下方留 12 行、上方留 4 行的包络）不允许有任何残格
+    const a = parseCellRef(w.anchor);
+    const tableR0 = a.row - 1;
+    const c0 = a.col - 1;
+    const strip = w.topStrip ?? 0;
+    const residue: string[] = [];
+    for (const [key, v] of host.cells.entries()) {
+      const [rr, cc] = key.split(":").map(Number);
+      const inBox = rr >= tableR0 - strip - 4 && rr < tableR0 + w.rows + 12 && cc >= c0 - 3 && cc < c0 + w.cols + 3;
+      const inWritten = rr >= tableR0 - strip && rr < tableR0 + w.rows && cc >= c0 && cc < c0 + w.cols;
+      if (!inWritten && inBox && v !== null && v !== undefined && v !== "") residue.push(`${key}=${String(v)}`);
+    }
+    assert(residue.length === 0, `残留#${i + 1} ${lay.label}：包围盒外无残格（${residue.slice(0, 5).join(", ") || "干净"}；written=${w.anchor} ${w.rows}x${w.cols} strip=${w.topStrip}）`);
+  }
+  resetPivotDefsForTests();
+
+  // ⑥ 页字段格带表头底色：写进静态区的页字段行带 s.bg（渲染+写出两路径同源）
+  resetPivotDefsForTests();
+  const host2 = mkPersistentHost("透视2");
+  const wb2 = {
+    getId: () => "unit-pc",
+    getSheetBySheetId: (id: string) => (id === "sh-透视2" ? host2.sheet : null),
+    getSheetByName: (name: string) => (name === "透视2" ? host2.sheet : null),
+  };
+  const specPC = renderTestSpec({ name: "PivotTablePC", source: { sheet: "明细A", ref: "A1:D6" }, host: { sheet: "透视2", cell: "A3" }, rows: ["区域"], cols: ["季度"], filters: ["产品"] });
+  const renderPC = renderPivotFromGrid(specPC, renderGrid, zhOpts).render;
+  assert(
+    renderPC.pageCells.length > 0 && renderPC.pageCells.every((pc) => pc.style?.bg === PIVOT_RENDER_COLORS.headerBg),
+    `⑥ 页字段格渲染带表头底色（${renderPC.pageCells.map((pc) => `${pc.role}:${pc.style?.bg ?? "无"}`).join(" / ")}）`,
+  );
+  registerPivotDef("unit-pc", { spec: specPC, header: pivotHeaderSignature(renderPC), headerRows: renderPC.headerRows, rows: renderPC.rows, cols: renderPC.cols, hostSheetId: "sh-透视2" });
+  const nextPC: PivotSpec = { ...specPC, rows: ["产品"], cols: [], filters: [], filterSelections: undefined };
+  delete (nextPC as Partial<PivotSpec>).filterSelections;
+  const rPC = await applyPivotRespec({ workbook: wb2 as never, unitId: "unit-pc", name: "PivotTablePC", nextSpec: nextPC, lang: "zh-CN", readGrid: () => renderGrid });
+  assert(rPC.ok, `⑥ 改档应用成功（${rPC.reason ?? "ok"}）`);
+  const stripWrite = host2.writes.find((w) => w.r === 0 && (w.m[0]?.[1] ?? null) !== null || (w.m[0]?.[0] ?? null) !== null);
+  assert(
+    !!stripWrite && stripWrite.m.some((row) => row.some((x) => x !== null && typeof x === "object" && "s" in (x as Record<string, unknown>) && !!(x as Record<string, unknown>).s)),
+    `⑥ 页字段行写出带样式（s.bg 表头底色随格写入）`,
+  );
+  resetPivotDefsForTests();
+}
+
 /* ==================== ④ 画布原生排序 / 项筛选（2026-12-18） ==================== */
 
 function testCanvasSortAndFilter(): void {
@@ -5986,6 +6100,9 @@ async function main(): Promise<void> {
 
   console.log("== ④ 画布原生排序 / 项筛选 ==");
   testCanvasSortAndFilter();
+
+  console.log("== 问题2 残留修复 / ⑥ 页字段底色 ==");
+  await testResidueClearBoxes();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

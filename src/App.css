@@ -1106,6 +1106,9 @@ body { background: var(--bg); }
 .assign-tag:hover { border-color: var(--danger); color: var(--danger-text); }
 .value-tag { cursor: default; background: var(--brand-soft); border-color: var(--brand); color: var(--brand-strong); }
 .value-tag:hover { color: var(--brand-strong); border-color: var(--brand); }
+/* 主人反馈（2026-12-18 问题3）：值芯片带聚合/值显示方式下拉，220px 上限会把尾部 × 裁掉
+   （主人看到「值字段没有 ×」）——值芯片放宽上限，× 恒可见 */
+.value-tag { max-width: min(480px, 100%); }
 .tag-agg { font-size: 10.5px; background: rgba(47,107,255,.15); border-radius: 4px; padding: 0 4px; }
 .tag-x { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 0 0 2px; font-size: 12px; }
 
@@ -2710,8 +2713,22 @@ body.voice-open .nav-ball.big { display: none; }
   white-space: nowrap;
 }
 .pivot-sel-bar-btn:hover { background: var(--surface-2); }
-/* ③（2026-12-18）：旧浮动面板样式已废——字段面板改为嵌入式右侧栏 .pivot-dock（见下方「透视字段面板改版」一节）。
-   .pivot-field-panel 类名保留在面板根上（e2e / 探针选择器兼容），不再带自己的样式。 */
+.pivot-field-panel {
+  position: fixed;
+  top: 120px;
+  right: 16px;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  z-index: 70;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+  padding: 12px 14px;
+  font-size: 12px;
+  color: var(--text-1);
+}
 .pivot-panel-head { display: flex; align-items: center; gap: 8px; }
 .pivot-panel-title { font-weight: 600; font-size: 13.5px; }
 .pivot-panel-name {
@@ -2734,70 +2751,6 @@ body.voice-open .nav-ball.big { display: none; }
 .pivot-panel-hint { font-size: 11.5px; color: var(--text-3); margin: 4px 0 6px; line-height: 1.5; }
 .pivot-panel-source { font-size: 11.5px; color: var(--text-2); margin-bottom: 6px; }
 .pivot-panel-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-
-/* ---------- 透视字段面板（③ 改版 2026-12-18）：嵌入式右侧边栏 ----------
- * 与画布左右分栏（面板右、画布左，沿 agent-open / meta-open 的 margin-right 模式）；
- * 宽度走 --pivot-dock-w（面板左缘把手拖动、记 localStorage）；窄窗回退覆盖模式（画布不被挤）；
- * 可折叠成右侧细条。面板内预览已删——画布上的透视就是实时预览（cfg 防抖 1s 自动应用）。 */
-.pivot-dock {
-  position: fixed; right: 0; bottom: 0; width: var(--pivot-dock-w, 400px); z-index: 70;
-  /* 顶部严格对齐第二行工具栏底部（与 agent-sidebar 同一条公式） */
-  top: calc(14px + var(--btn-size, 30px) + 1px + 10px + var(--btn-size, 30px) + 1px);
-  display: flex; flex-direction: column; min-height: 0;
-  overflow-y: auto;
-  background: var(--surface); border-left: 1px solid var(--border);
-  box-shadow: -12px 0 32px rgba(16, 20, 28, .05);
-  padding: 12px 14px 14px;
-  font-size: 12px; color: var(--text-1);
-}
-.app.pivot-open .grid-wrap,
-.app.pivot-open .formulabar,
-.app.pivot-open .large-file-notice,
-.app.pivot-open .pivot-notice { margin-right: var(--pivot-dock-w, 400px); }
-/* 窄窗覆盖模式：画布不再让位，面板临时浮在右侧（重阴影示浮层） */
-body.pivot-dock-overlay .app.pivot-open .grid-wrap,
-body.pivot-dock-overlay .app.pivot-open .formulabar,
-body.pivot-dock-overlay .app.pivot-open .large-file-notice,
-body.pivot-dock-overlay .app.pivot-open .pivot-notice { margin-right: 0; }
-.pivot-dock.pivot-dock-float { width: min(420px, calc(100vw - 24px)); box-shadow: -12px 0 32px rgba(16, 20, 28, .22); }
-/* 左缘拖宽把手：8px 命中区，中缝细线，悬停加重 */
-.pivot-dock-divider {
-  position: fixed; left: -4px; top: 0; bottom: 0; width: 8px;
-  cursor: col-resize; z-index: 71;
-}
-.pivot-dock-divider::after {
-  content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px;
-  background: transparent; transition: background .15s;
-}
-.pivot-dock-divider:hover::after, .pivot-dock-divider:active::after { background: var(--brand, #2f6bff); }
-/* 折叠态细条 */
-.pivot-dock.pivot-dock-strip {
-  width: 40px; padding: 10px 0; display: flex; flex-direction: column; align-items: center; gap: 8px;
-  overflow: visible;
-}
-body.pivot-dock-collapsed .app.pivot-open .grid-wrap,
-body.pivot-dock-collapsed .app.pivot-open .formulabar,
-body.pivot-dock-collapsed .app.pivot-open .large-file-notice,
-body.pivot-dock-collapsed .app.pivot-open .pivot-notice { margin-right: 40px; }
-.pivot-dock-strip-btn {
-  border: 1px solid var(--border); background: transparent; color: var(--text-2);
-  border-radius: 6px; width: 24px; height: 24px; font-size: 14px; line-height: 1;
-  cursor: pointer; display: grid; place-items: center; padding: 0;
-}
-.pivot-dock-strip-btn:hover { background: var(--surface-2); }
-.pivot-dock-strip-title {
-  writing-mode: vertical-rl; font-size: 11.5px; color: var(--text-2);
-  letter-spacing: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  max-height: calc(100vh - 260px);
-}
-/* 实时应用状态条（应用中一闪 / 失败原因 / 纯草稿态提示） */
-.pivot-dock-status { margin-top: 8px; }
-.pivot-dock-status-applying { font-size: 11px; color: var(--text-3); padding: 2px 0; }
-.pivot-dock-status-error {
-  border: 1px solid rgba(224, 184, 120, .45); background: rgba(224, 184, 120, .12); color: #e8c07a;
-  border-radius: 8px; padding: 5px 9px; font-size: 11.5px; margin-bottom: 4px;
-}
-.pivot-dock-status-note { font-size: 11px; color: var(--text-3); padding: 1px 0; }
 
 /* ④ 工具条上的行/列标签原生操作（升/降序 + 筛选）与值清单筛选弹层 */
 .pivot-bar-label-ops { display: inline-flex; align-items: center; gap: 4px; padding-left: 4px; border-left: 1px solid var(--border); }

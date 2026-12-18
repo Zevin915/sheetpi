@@ -93,6 +93,12 @@ export interface PivotSessionDef {
     /** 数据列的列标签（下标 = 数据列号；render 第 c 列（≥1）对应 colLabels[c-1]） */
     colLabels: string[][];
   };
+  /**
+   * 残留修复（2026-12-18 主人反馈问题2）：上次静态区写入的**完整包围盒**——锚点 + 行列数 +
+   * 页字段条带行数。重排/重算前先按它整片清干净再写新布局（新布局更小/更大/连续改 N 次
+   * 都无残留）；随每次创建/刷新/改档更新，旧会话恢复的老 def 没有它时退回 rows×cols@host。
+   */
+  written?: { anchor: string; rows: number; cols: number; topStrip?: number };
 }
 
 const defsByUnit = new Map<string, PivotSessionDef[]>();
@@ -648,12 +654,19 @@ export function writePivotRenderToSheet(
   row0: number,
   col0: number,
   render: PivotRenderResult,
-  options: { clearRows?: number; clearCols?: number; clearTopRows?: number; colNumFmts?: (string | undefined)[] | null; pageCells?: PivotRenderCell[] } = {},
+  options: { clearRows?: number; clearCols?: number; clearTopRows?: number; colNumFmts?: (string | undefined)[] | null; pageCells?: PivotRenderCell[]; extraClearBoxes?: { r0: number; c0: number; rows: number; cols: number }[] } = {},
 ): void {
   const clearTop = options.clearTopRows ?? 0;
   if (options.clearRows && options.clearCols) {
     const clearMatrix = Array.from({ length: options.clearRows + clearTop }, () => Array<any>(options.clearCols).fill(null));
     target.getRange(row0 - clearTop, col0, options.clearRows + clearTop, options.clearCols).setValues(clearMatrix);
+  }
+  // 残留修复（2026-12-18 问题2）：调用方给的旧透视包围盒清单——锚点可能因页字段迁移错位，
+  // 逐盒清空（写 null 连样式引用一并摘掉），新布局更小/更大/锚点移动都不留残迹。
+  for (const box of options.extraClearBoxes ?? []) {
+    if (!box.rows || !box.cols || box.rows <= 0 || box.cols <= 0) continue;
+    const clearMatrix = Array.from({ length: box.rows }, () => Array<any>(box.cols).fill(null));
+    target.getRange(box.r0, box.c0, box.rows, box.cols).setValues(clearMatrix);
   }
   const matrix: any[][] = Array.from({ length: render.rows }, () => Array<any>(render.cols).fill(null));
   for (const cell of render.cells) {
@@ -682,7 +695,10 @@ export function writePivotRenderToSheet(
     const strip: any[][] = Array.from({ length: 0 - minR }, () => Array<any>(maxC + 1).fill(null));
     for (const pc of pageCells) {
       if (pc.v === null || pc.v === undefined) continue;
-      strip[pc.r - minR][pc.c] = { v: pc.v, t: 1 };
+      // ⑥（2026-12-18）：页字段格带表头底色（渲染侧 render.pageCells 已带 style），
+      // 保存时随单元格样式进 xlsx，Excel/WPS 打开同款观感
+      const pcStyle = pivotStyleToUniver(pc.style);
+      strip[pc.r - minR][pc.c] = { v: pc.v, t: 1, ...(pcStyle ? { s: pcStyle } : {}) };
     }
     target.getRange(row0 + minR, col0, strip.length, maxC + 1).setValues(strip);
   }
@@ -1052,6 +1068,31 @@ export interface CreatePivotResult {
   unitId: string;
 }
 
+/**
+ * 残留修复（2026-12-18 主人反馈问题2）：重排/重算前要清掉的旧透视包围盒清单。
+ * def.written（上次写入的完整范围，含页字段条带）优先——它精确记录上次写了多大一片；
+ * 老会话恢复的 def 没有它时退回 rows×cols@host.cell + 页字段条带两行。两个来源都给
+ * （页字段迁移后锚点错位，只清一处会留另一处的残迹），重复盒由调用方逐盒清空天然幂等。
+ */
+function pivotClearBoxesOf(def: PivotSessionDef): { r0: number; c0: number; rows: number; cols: number }[] {
+  const boxes: { r0: number; c0: number; rows: number; cols: number }[] = [];
+  const hadStrip = (def.spec.filters?.length ?? 0) > 0;
+  try {
+    const anchor = parseCellRef(def.spec.host.cell);
+    if (def.rows && def.cols) {
+      boxes.push({ r0: anchor.row - 1 - (hadStrip ? 2 : 0), c0: anchor.col - 1, rows: def.rows + (hadStrip ? 2 : 0), cols: def.cols });
+    }
+  } catch { /* 非法锚点跳过（written 盒还在下面兜） */ }
+  const w = def.written;
+  if (w) {
+    try {
+      const wa = parseCellRef(w.anchor);
+      boxes.push({ r0: wa.row - 1 - (w.topStrip ?? 0), c0: wa.col - 1, rows: w.rows + (w.topStrip ?? 0), cols: w.cols });
+    } catch { /* 非法锚点跳过 */ }
+  }
+  return boxes;
+}
+
 /** 渲染结果 → 会话 def 的 layout 几何（④ 画布原生操作用；随每次渲染更新） */
 function pivotLayoutOf(render: PivotRenderResult, computed: PivotComputeResult): NonNullable<PivotSessionDef["layout"]> {
   return {
@@ -1149,6 +1190,8 @@ export async function createPivotTable(
     rows: render.rows,
     cols: render.cols,
     layout: pivotLayoutOf(render, computed),
+    // 残留修复：记录本次写入的完整包围盒（含页字段条带），下次重排前整片清干净
+    written: { anchor: spec.host.cell, rows: render.rows, cols: render.cols, topStrip: hasPageFields ? 2 : 0 },
     ...(hasPageFields ? { anchorLifted: true } : {}),
     // PV2-5：创建时带页字段选中项也留整区指纹（撤销识别与 attach 预检同口径）
     ...(pivotFilterSelectionActive(spec) ? { area: pivotAreaSignature(render) } : {}),
@@ -1245,6 +1288,8 @@ export function computeRefreshedPivot(
     rows: render.rows,
     cols: render.cols,
     layout: pivotLayoutOf(render, computed),
+    // 残留修复：写入包围盒随每次重算/改档更新（连续多次改布局逐次记账，不累积残迹）
+    written: { anchor: spec.host.cell, rows: render.rows, cols: render.cols, topStrip: (spec.filters?.length ?? 0) > 0 ? 2 : 0 },
     // 选中项被清洗掉时（Y2/M6）不能残留旧整区指纹：静态区已是「全部」形态，旧指纹必然对不上
     ...(keepArea ? { area: pivotAreaSignature(render) } : { area: undefined }),
   };
@@ -1500,10 +1545,10 @@ async function refreshPivotInner(options: RefreshPivotOptions = {}): Promise<Ref
         nextSpec.host.sheet = hostName;
         next.def.spec.host.sheet = hostName;
         const anchor = parseCellRef(nextSpec.host.cell);
-        // PV2-5：旧表带页字段行时清旧区向上多清两行（页字段行 + 空行一并覆盖）；新 spec 带页字段时写页字段行
+        // 残留修复（2026-12-18 问题2）：按上次写入的完整包围盒（written/rows×cols@host，含页字段
+        // 条带）逐盒清空再写新布局——新布局更小/更大/锚点迁移都不留残迹
         writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, next.render, {
-          ...(def.rows && def.cols ? { clearRows: def.rows, clearCols: def.cols } : {}),
-          ...((def.spec.filters?.length ?? 0) > 0 ? { clearTopRows: 2 } : {}),
+          extraClearBoxes: pivotClearBoxesOf(def),
           ...(next.render.pageCells.length ? { pageCells: next.render.pageCells } : {}),
         });
         next.def.hostSheetId = String(hostSheet.getSheetId?.() ?? def.hostSheetId ?? "");
@@ -1802,10 +1847,10 @@ export async function applyPivotRespec(options: ApplyPivotRespecOptions): Promis
     next.spec.host.sheet = hostName;
     next.def.spec.host.sheet = hostName;
     const anchor = parseCellRef(next.spec.host.cell);
-    // PV2-5：原表带页字段行时清旧区向上多清两行；新 spec 带页字段时把页字段行写进 ref 上方
+    // 残留修复（2026-12-18 问题2）：按上次写入的完整包围盒逐盒清空再写新布局（oldHadPageFields
+    // 的页字段条带两行也在 pivotClearBoxesOf 的盒子里）；连续多次改布局逐次记账，不累积残迹
     writePivotRenderToSheet(hostSheet, anchor.row - 1, anchor.col - 1, next.render, {
-      ...(def.rows && def.cols ? { clearRows: def.rows, clearCols: def.cols } : {}),
-      ...(oldHadPageFields ? { clearTopRows: 2 } : {}),
+      extraClearBoxes: pivotClearBoxesOf(def),
       ...(next.render.pageCells.length ? { pageCells: next.render.pageCells } : {}),
     });
     next.def.hostSheetId = String(hostSheet.getSheetId?.() ?? def.hostSheetId ?? "");
