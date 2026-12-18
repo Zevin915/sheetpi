@@ -165,12 +165,43 @@ export function visiblePivotGet(
     const resolvedColumn = columnMatch?.column ?? dataColumn;
     const rowPairs = columnMatch == null ? fieldPairs : fieldPairs.filter((_, index) => index !== columnMatch.index);
     let row: number | null;
-    if (rowPairs.length === 0) row = findRowlessPivotRow(reader, headerRow, startColumn, maxRow) ?? findGrandTotalRow(reader, headerRow, startColumn, maxRow);
-    else row = findTabularPivotRow(reader, headerRow, startColumn, resolvedColumn, maxRow, rowPairs) ?? findHierarchyPivotRow(reader, headerRow, startColumn, maxRow, rowPairs);
+    if (rowPairs.length === 0) {
+      // ⑤1（PB7-1 之一，2026-12-18）：裸查询（不带字段对）应返回该值字段的**总计值**。
+      // 值标题写在锚点左上角（单值/多值 + 列字段布局）时旧路径把数据列落回标签列，
+      // 读到「总计」文本。改为：总计列（表头带里的总计标签列）× 总计行的交点；
+      // 没有列总计列（无列字段）时保持旧路径（值标题列 × 总计行）。
+      const rowless = findRowlessPivotRow(reader, headerRow, startColumn, maxRow);
+      if (rowless != null) return reader.value(rowless, resolvedColumn);
+      const totalRow = findGrandTotalRow(reader, headerRow, startColumn, maxRow);
+      const totalCol = findBareTotalColumn(reader, headerRow, startColumn, maxColumn, maxRow, dataField);
+      if (totalRow != null && totalCol != null) return reader.value(totalRow, totalCol);
+      row = totalRow;
+    } else {
+      row = findTabularPivotRow(reader, headerRow, startColumn, resolvedColumn, maxRow, rowPairs) ?? findHierarchyPivotRow(reader, headerRow, startColumn, maxRow, rowPairs);
+    }
     if (row == null) return null;
     return reader.value(row, resolvedColumn);
   }
   return null;
+}
+
+/**
+ * ⑤1（PB7-1）：裸查询的总计列——表头带（首数据行之前的行）里，值标题命中的**最后一列**
+ * （标题按数据列重复写时，最后一列就是该字段的总计列，多值布局同款）或「总计 / Grand Total」
+ * 标签所在列（单值布局标题只在左上角、总计列由标签定位）。两者取靠右的那个；都没有 → null
+ * （调用方退回旧路径：值标题列 × 总计行）。
+ */
+function findBareTotalColumn(reader: PivotCellReaderLike, headerRow: number, startColumn: number, maxColumn: number, maxRow: number, dataField: string): number | null {
+  const firstDataRow = findFirstPivotDataRow(reader, headerRow, startColumn, maxRow, maxColumn);
+  const lastHeaderRow = firstDataRow != null && firstDataRow - 1 > headerRow ? firstDataRow - 1 : headerRow;
+  let out: number | null = null;
+  for (let row = headerRow; row <= lastHeaderRow; row++) {
+    for (let column = startColumn + 1; column <= maxColumn; column++) {
+      const text = reader.text(row, column);
+      if (isGrandTotalLabel(text) || samePivotDataField(text, dataField)) out = column;
+    }
+  }
+  return out;
 }
 
 function findPivotDataColumn(reader: PivotCellReaderLike, headerRow: number, startColumn: number, maxColumn: number, dataField: string): number | null {

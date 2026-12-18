@@ -42,7 +42,7 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
   return (
     <>
     <div className="modal-mask" onClick={closeModal}>
-      <div className="modal pivot-modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal pivot-modal pivot-modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">{t("pivot.modal.title")}</div>
         <div className="modal-hint">{t("pivot.modal.hint")}</div>
         {pivotSource && (
@@ -57,6 +57,7 @@ export function PivotModal({ ctx }: { ctx: PivotModalCtx }) {
           state={st}
           grid={grid}
           showPreview
+          split
           onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
         />
 

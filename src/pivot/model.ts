@@ -122,6 +122,18 @@ export interface PivotSpec {
   /** 页字段选中项（PV2-5）；缺省 = 全部。只对 filters 里出现的字段生效 */
   filterSelections?: Record<string, PivotFilterSelection>;
   /**
+   * 行/列字段的项筛选（④2，2026-12-18）：键 = 行/列轴上的字段名，值 = 选中项标签清单
+   * （勾选语义，与页字段同一套标签匹配口径）。缺省 / 空数组 = 不过滤；过滤在聚合前对
+   * 数据行生效（等价于 Excel 的手动筛选：筛掉的项不再出现在轴上）。写出时给轴字段的
+   * <items> 未选中项打 h="1"（Excel 同款编码）。
+   */
+  fieldFilters?: Record<string, string[]>;
+  /**
+   * 标签排序（④1，2026-12-18）：行/列字段按标签升/降序（缺省升序，即不写 sorts）。
+   * Excel 口径：pivotField@sortType="descending"；空白/错误值两种方向都排最后。
+   */
+  sorts?: PivotSortSpec[];
+  /**
    * 计算字段（PV2-7）：只做值字段（不能进行/列/筛选区）；compute 内部逐行求值成虚拟列再走
    * 既有聚合——虚拟列不进源网格，「网格列数 = 源区域列数」的硬不变量不受影响（终审 R12，
    * 写出器按「源字段 + 计算字段」追加 cacheField@formula）。
@@ -133,6 +145,12 @@ export interface PivotSpec {
   colGrandTotals: boolean;
   /** 字段分组（PV2-8；只对行/列轴上的字段生效，写出时追加 cacheField） */
   grouping?: PivotGroupSpec[];
+}
+
+/** 标签排序档（④1）：行/列字段 + 方向 */
+export interface PivotSortSpec {
+  field: string;
+  dir: "asc" | "desc";
 }
 
 /** 可写入 pivotCacheDefinition 的单元格值：文本 / 数值 / 布尔 / 空白 / 错误值 */
@@ -700,7 +718,7 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
   if (!Array.isArray(spec.values) || spec.values.length < 1) {
     throw new Error("值字段至少要有 1 个");
   }
-  if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
+  if (spec.values.length > 10) throw new Error("最多支持 10 个值字段");
   for (const v of spec.values) {
     if (!v || typeof v.field !== "string" || (!fieldIndex.has(v.field) && !calcNames.has(v.field))) {
       throw new Error(`值字段引用了不存在的字段：${v?.field}`);
@@ -752,6 +770,40 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
         if (g.end < g.start) throw new Error(`字段 ${g.field} 的数值分组上限（${g.end}）不能小于起点（${g.start}）`);
       } else if (!g.by || !["days", "months", "quarters", "years"].includes(g.by)) {
         throw new Error(`字段 ${g.field} 的日期分组档位不合法：${String(g.by)}`);
+      }
+    }
+  }
+
+  // ④1 标签排序：行/列轴上的字段、方向合法、不重复
+  if (spec.sorts !== undefined) {
+    if (!Array.isArray(spec.sorts)) throw new Error("sorts 必须是数组");
+    const sortSeen = new Set<string>();
+    for (const s of spec.sorts) {
+      if (!s || typeof s !== "object") throw new Error("sorts 条目必须是对象");
+      if (typeof s.field !== "string" || !fieldIndex.has(s.field)) {
+        throw new Error(`排序引用了不存在的字段：${s?.field}`);
+      }
+      if (!spec.rows.includes(s.field) && !spec.cols.includes(s.field)) {
+        throw new Error(`排序字段必须在行或列轴上：${s.field}`);
+      }
+      if (s.dir !== "asc" && s.dir !== "desc") throw new Error(`字段 ${s.field} 的排序方向必须是 asc 或 desc：${String(s.dir)}`);
+      if (sortSeen.has(s.field)) throw new Error(`字段重复排序：${s.field}`);
+      sortSeen.add(s.field);
+    }
+  }
+
+  // ④2 行/列项筛选：键都在行/列轴上、值是字符串数组
+  if (spec.fieldFilters !== undefined) {
+    if (!spec.fieldFilters || typeof spec.fieldFilters !== "object" || Array.isArray(spec.fieldFilters)) {
+      throw new Error("fieldFilters 必须是对象（字段名 → 选中项标签数组）");
+    }
+    for (const [field, sel] of Object.entries(spec.fieldFilters)) {
+      if (!fieldIndex.has(field)) throw new Error(`项筛选引用了不存在的字段：${field}`);
+      if (!spec.rows.includes(field) && !spec.cols.includes(field)) {
+        throw new Error(`项筛选字段必须在行或列轴上：${field}`);
+      }
+      if (!Array.isArray(sel) || sel.some((s) => typeof s !== "string")) {
+        throw new Error(`字段 ${field} 的项筛选必须是字符串数组`);
       }
     }
   }

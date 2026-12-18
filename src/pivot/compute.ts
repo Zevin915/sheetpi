@@ -261,26 +261,42 @@ function groupAxisCell(raw: PivotCellValue, plan: GroupAxisPlan, blankLabel: str
   return { kind: "n", value: bucketKey, num: idx, label: bucket.label, key: `g\u0000${bucket.key}` };
 }
 
-function compareAxis(a: AxisCell, b: AxisCell, lang: Lang): number {
+/**
+ * 轴单元比较（④1 起带方向）：数值 < 文本 < 布尔 < 错误 < 空白的类别序恒为升序
+ * （Excel 口径：降序只反「同类别内部」的次序，空白/错误仍排最后）；同类别内部按
+ * dir（+1 升 / -1 降）。
+ */
+function compareAxis(a: AxisCell, b: AxisCell, lang: Lang, dir: 1 | -1 = 1): number {
   const rank: Record<AxisKind, number> = { n: 0, s: 1, b: 2, e: 3, m: 4 };
   if (a.kind !== b.kind) return rank[a.kind] - rank[b.kind];
+  let d = 0;
   if (a.kind === "n") {
-    const d = (a.num ?? 0) - (b.num ?? 0);
-    if (d !== 0) return d;
+    d = (a.num ?? 0) - (b.num ?? 0);
   } else if (a.kind === "s" || a.kind === "e") {
-    const d = String(a.value ?? "").localeCompare(String(b.value ?? ""), lang, { numeric: true, sensitivity: "base" });
-    if (d !== 0) return d;
+    d = String(a.value ?? "").localeCompare(String(b.value ?? ""), lang, { numeric: true, sensitivity: "base" });
   } else if (a.kind === "b") {
-    const d = Number(a.value) - Number(b.value);
-    if (d !== 0) return d;
+    d = Number(a.value) - Number(b.value);
   }
-  return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  if (d !== 0) return d * dir;
+  const kd = a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+  return kd * dir;
 }
 
-function compareCombos(a: AxisCell[], b: AxisCell[], lang: Lang): number {
+/**
+ * 轴字段的方向表（④1）：spec.sorts 里 desc 的字段 → -1，其余 +1。
+ * key 按字段名（轴层对应 spec.rows / spec.cols 的位置）。
+ */
+function sortDirsOf(spec: PivotSpec): (field: string) => 1 | -1 {
+  const desc = new Set<string>(
+    (Array.isArray(spec.sorts) ? spec.sorts : []).filter((s) => s && s.dir === "desc").map((s) => s.field),
+  );
+  return (field: string): 1 | -1 => (desc.has(field) ? -1 : 1);
+}
+
+function compareCombos(a: AxisCell[], b: AxisCell[], lang: Lang, dirAt: (level: number) => 1 | -1 = () => 1): number {
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
-    const d = compareAxis(a[i], b[i], lang);
+    const d = compareAxis(a[i], b[i], lang, dirAt(i));
     if (d !== 0) return d;
   }
   return a.length - b.length;
@@ -480,21 +496,38 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       return { field: f, sel: spec.filterSelections?.[f], order };
     })
     .filter((e) => filterSelectionActive(e.sel));
+  // ④2 行/列字段的项筛选：键在行/列轴上、带非空选中清单的条目。过滤在聚合前对数据行生效
+  // （Excel 手动筛选同款：筛掉的项不再出现在轴上）；标签匹配与页字段同一套口径（含日期桥与列读序）。
+  const itemFilterEntries = [...spec.rows, ...spec.cols]
+    .map((field) => {
+      const col = validated.fieldIndex.get(field)!;
+      const sel = spec.fieldFilters?.[field];
+      const order = options.dateOrders?.[col] ?? columnDateOrder(dataRows.map((row) => (col < row.length ? row[col] : undefined)));
+      return { field, col, sel, order };
+    })
+    .filter((e) => Array.isArray(e.sel) && e.sel.length > 0);
   let effectiveRows = dataRows;
   // PV2-5×PV2-7 集成：虚拟列（calcColMap）按**全量** dataRows 的行下标对位，过滤后
   // effectiveRows[r] 的原行号是 effectiveIdx[r]——聚合循环取虚拟列值必须用原行号，
   // 否则「页字段筛选 + 计算字段」组合时求值结果整体错位。
   let effectiveIdx: number[] | null = null;
-  if (selEntries.length > 0) {
+  if (selEntries.length > 0 || itemFilterEntries.length > 0) {
     const kept: number[] = [];
     effectiveRows = dataRows.filter((row, i) => {
-      const ok = selEntries.every((e) => {
+      const pageOk = selEntries.every((e) => {
         const col = validated.fieldIndex.get(e.field)!;
         const cell = axisCell(col < row.length ? row[col] : undefined, blankLabel, `筛选字段「${e.field}」`);
         return rowMatchesSelection(cell, e.sel as string | string[], e.order);
       });
-      if (ok) kept.push(i);
-      return ok;
+      if (!pageOk) return false;
+      const itemOk = itemFilterEntries.every((e) => {
+        const raw = e.col < row.length ? row[e.col] : undefined;
+        const cell = axisCell(raw, blankLabel, `项筛选字段「${e.field}」`);
+        return (e.sel as string[]).some((s) => pivotLabelMatchesItem(cell.label, s, e.order));
+      });
+      if (!itemOk) return false;
+      kept.push(i);
+      return true;
     });
     effectiveIdx = kept;
   }
@@ -506,6 +539,10 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   };
   const rowIdx = spec.rows.map(idx);
   const colIdx = spec.cols.map(idx);
+  // ④1 标签排序方向：字段名 → 升/降（spec.sorts）
+  const sortDirOf = sortDirsOf(spec);
+  const rowDirAt = (level: number): 1 | -1 => sortDirOf(spec.rows[level] ?? "");
+  const colDirAt = (level: number): 1 | -1 => sortDirOf(spec.cols[level] ?? "");
   // PV2-7：值字段可以是源字段（源列下标）或计算字段（虚拟列）；虚拟列在聚合前逐行算好
   const valueSources: ({ src: number } | { calc: PivotCellValue[] })[] = spec.values.map((v) => {
     const calc = calcColMap.get(v.field);
@@ -617,7 +654,7 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
   }
 
   // ---- 列展开 ----
-  const sortedColCombos = [...colCombos.values()].sort((a, b) => compareCombos(a, b, lang));
+  const sortedColCombos = [...colCombos.values()].sort((a, b) => compareCombos(a, b, lang, colDirAt));
   const columns: PivotComputedColumn[] = [];
   const columnLookupKeys: string[] = [];
   const allColKey = pathKeyOf([]);
@@ -688,7 +725,9 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
       }
       g.combos.push(combo);
     }
-    const sorted = [...groups.values()].sort((a, b) => compareAxis(a.cell, b.cell, lang));
+    // ④1：本层字段的方向（spec.rows[level] 降序时反同类别内部的次序）
+    const dir = rowDirAt(level);
+    const sorted = [...groups.values()].sort((a, b) => compareAxis(a.cell, b.cell, lang, dir));
     return sorted.map((g) => {
       const nextPrefix = [...prefix, g.cell];
       return {
@@ -745,7 +784,7 @@ export function computePivot(spec: PivotSpec, rawGrid: PivotGrid, options: Pivot
     rows.push(r);
     rowEntries.push({ row: r, pKey: emptyKey, prefix: [] });
   } else {
-    const sortedCombos = [...rowCombos.values()].sort((a, b) => compareCombos(a, b, lang));
+    const sortedCombos = [...rowCombos.values()].sort((a, b) => compareCombos(a, b, lang, rowDirAt));
     visit(buildLevel(sortedCombos, 0, []), 0);
   }
 

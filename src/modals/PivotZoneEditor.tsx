@@ -6,7 +6,7 @@
 //    （React 里 portal 事件沿 React 树冒泡，放进 mask 会把菜单点击冒泡成「关闭弹窗」——沿用原摆放）。
 // 交互是点选，不做拖放（蓝本 R10）：字段云悬停/点开菜单选角色，区里用 ↑/↓/×。
 // 值字段以「条目」为单位（R6）：同一字段可多条值记录（不同聚合），key 用条目 id。
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { AGG_LABEL } from "../summary";
 import { Popover } from "../ui/Popover";
@@ -18,7 +18,7 @@ import { defaultNumericGroupParams, type PivotDateGroupBy } from "../pivot/group
 import { nextPivotValueId, type PivotCfg } from "../features/pivotWizard";
 
 /** 预览窗口：前 8 行 × 6 列（规划 §5.2.4） */
-export const PREVIEW_ROWS = 8;
+export const PREVIEW_ROWS = 12;
 export const PREVIEW_COLS = 6;
 
 export interface PivotPreviewGrid {
@@ -71,7 +71,7 @@ export function usePivotDraftState(
 
     const badCaps = (caps ?? []).filter((c) => !c.allowed);
     const noValue = cfg.values.length === 0;
-    const tooManyValues = cfg.values.length > 3;
+    const tooManyValues = cfg.values.length > 10;
     const blocked = noValue || tooManyValues || badCaps.length > 0 || specInvalid || !preview;
 
     // 预览网格：render.cells 是行优先扁平数组（含空白格），截前 8 行 × 6 列
@@ -173,6 +173,10 @@ export interface PivotZoneEditorProps {
   grid?: PivotGrid | null;
   /** 是否渲染预览块（字段面板与创建弹窗都渲染；留开关给后续窄面板用） */
   showPreview?: boolean;
+  /** 左右分栏（2026-12-18 主人反馈：左=四区/字段云，右=实时预览，类似图表弹窗的分栏） */
+  split?: boolean;
+  /** split 左栏尾部的附加内容（字段面板的计算字段块挂这里，不落在分栏容器外） */
+  extraLeft?: ReactNode;
   /** 点字段云芯片时上抛菜单锚点（菜单浮层由调用方持有状态并渲染 PivotFieldMenu） */
   onFieldMenu?: (anchor: HTMLElement, index: number) => void;
   /** 计算字段草稿（PV2-7，字段面板专用；跟随在源字段后面，字段云给 fx 徽标） */
@@ -180,7 +184,7 @@ export interface PivotZoneEditorProps {
 }
 
 /** 四区 + 字段云 + 警示条 + 预览（不含弹窗外壳、按钮与字段菜单；菜单归 PivotFieldMenu） */
-export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid, showPreview = true, onFieldMenu, calcFields }: PivotZoneEditorProps) {
+export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid, showPreview = true, split = false, extraLeft, onFieldMenu, calcFields }: PivotZoneEditorProps) {
   const { t, tf } = useT();
   const ops = useMemo(() => pivotCfgOps(onChange), [onChange]);
   const fieldName = (i: number) => fields[i] || tf("sumModal.colN", { n: i + 1 });
@@ -240,15 +244,15 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
     </div>
   );
 
-  return (
+  const zonesBlock = (
     <>
       {/* 四个投放区：筛选 / 列 / 行 / 值 */}
       <div className="pivot-zones">
-        <div className="pivot-zone pv-span2">
+        <div className="pivot-zone">
           <span className="pivot-zone-label">{t("pivot.info.filters")}</span>
           {renderZoneChips("filters")}
         </div>
-        <div className="pivot-zone pv-span2">
+        <div className="pivot-zone">
           <span className="pivot-zone-label">{t("pivot.info.columns")}</span>
           {renderZoneChips("cols")}
         </div>
@@ -368,8 +372,12 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
           </div>
         </div>
       </div>
+      </>
+  );
 
-      {state.badCaps.length > 0 && (
+  const warningsBlock = (
+      <>
+            {state.badCaps.length > 0 && (
         <div className="pivot-warning">
           {state.badCaps.map((c, i) => <div key={i}>{c.reason}</div>)}
         </div>
@@ -377,10 +385,12 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
       {state.tooManyValues && <div className="pivot-warning">{t("pivot.err.tooManyValues")}</div>}
       {state.specInvalid && <div className="pivot-warning">{t("pivot.modal.errSpec")}</div>}
       {sdaIncomplete && <div className="pivot-warning">{t("pivot.pv2.sdaNeedBase")}</div>}
+      </>
+  );
 
-      {/* 实时预览：前 8 行 × 6 列，与写入工作表的 render 同源 */}
-      {showPreview && (
+  const previewBlock = showPreview ? (
         <>
+          {/* 实时预览：前 8 行 × 6 列，与写入工作表的 render 同源 */}
           <div className="pivot-preview-title">
             {t("pivot.modal.previewTitle")}
             {state.previewGrid && (state.previewGrid.render.rows > PREVIEW_ROWS || state.previewGrid.render.cols > PREVIEW_COLS) && ` · ${t("pivot.modal.previewTrunc")}`}
@@ -423,10 +433,12 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
           <div className="pivot-preview-foot">
             <span>{state.noValue ? t("pivot.err.needValue") : state.preview?.render ? tf("pivot.modal.previewDims", { rows: state.preview.render.rows, cols: state.preview.render.cols }) : ""}</span>
           </div>
-        </>
-      )}
+      </>
+    ) : null;
 
-      {/* 字段云（照 SummaryModal / FieldMenu 的模式；菜单归 PivotFieldMenu，由调用方摆在浮层兄弟位置） */}
+  const cloudBlock = (
+      <>
+            {/* 字段云（照 SummaryModal / FieldMenu 的模式；菜单归 PivotFieldMenu，由调用方摆在浮层兄弟位置） */}
       <div className="field-cloud">
         <div className="field-cloud-title">{t("pivot.modal.fieldsTitle")}</div>
         <div className="field-cloud-chips">
@@ -483,6 +495,34 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
       </div>
     </>
   );
+
+  // ②/⑥（2026-12-18 主人反馈）：split = 左右分栏——左：四区/警示/字段云；右：实时预览
+  // （对齐图表弹窗 chart-config-layout 的分栏模式；窄窗口 CSS 回退上下排）
+  if (split) {
+    // 上下布局（2026-12-18 主人反馈）：预览在上（整幅宽度，宽表更好读），四区/字段云/计算字段在下
+    return (
+      <div className="pivot-split-layout">
+        <div className="pivot-split-top">
+          {previewBlock}
+        </div>
+        <div className="pivot-split-bottom">
+          {zonesBlock}
+          {warningsBlock}
+          {cloudBlock}
+          {extraLeft}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      {zonesBlock}
+      {warningsBlock}
+      {previewBlock}
+      {cloudBlock}
+    </>
+  );
+
 }
 
 export interface PivotFieldMenuProps {

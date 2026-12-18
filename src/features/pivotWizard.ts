@@ -259,6 +259,18 @@ export function applyCfgToSpec(
     // 分组显式覆盖 base（清空时必须抹掉 base.grouping——spread 会把它带回来，清除分组就不生效了）
     grouping: grouping.length ? grouping : undefined,
   };
+  // ④（2026-12-18）：画布原生排序/筛选落在 spec.sorts / spec.fieldFilters 上——面板改档
+  // 「只换四区」的约定要覆盖它们：只保留仍在行/列轴上的条目（字段退出轴随之失效，同分组的口径）
+  const axisNames = new Set<string>([...out.rows, ...out.cols]);
+  const sorts = (Array.isArray(base.sorts) ? base.sorts : []).filter((s) => axisNames.has(s.field));
+  if (sorts.length) out.sorts = sorts.map((s) => ({ ...s }));
+  else delete out.sorts;
+  const fieldFilters: Record<string, string[]> = {};
+  for (const [field, sel] of Object.entries(base.fieldFilters ?? {})) {
+    if (axisNames.has(field) && Array.isArray(sel) && sel.length) fieldFilters[field] = [...sel];
+  }
+  if (Object.keys(fieldFilters).length) out.fieldFilters = fieldFilters;
+  else delete out.fieldFilters;
   if (nextCalc && nextCalc.length) out.calcFields = nextCalc;
   else delete out.calcFields;
   return out;
@@ -365,7 +377,7 @@ export async function onBuildPivotWith(ctx: PivotWizardCtx) {
   const { dirtyRef, nextPivotName, pivotCfg, pivotFieldsState, pivotSource, setDirty, setShowPivot, setStatus, showToast } = ctx;
   if (!pivotSource || !pivotFieldsState) { showToast(t("chartWizard.selectHeaderArea")); return; }
   if (!pivotCfg.values.length) { showToast(t("pivot.err.needValue")); return; }
-  if (pivotCfg.values.length > 3) { showToast(t("pivot.err.tooManyValues")); return; }
+  if (pivotCfg.values.length > 10) { showToast(t("pivot.err.tooManyValues")); return; }
   try {
     const lang = getLang();
     const spec = buildPivotSpec(pivotCfg, pivotFieldsState, pivotSource, nextPivotName(), lang);

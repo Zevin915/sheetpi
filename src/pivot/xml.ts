@@ -541,7 +541,7 @@ function resolveFieldIndexMap(spec: PivotSpec, sharedItems: PivotSharedItems[]):
   }
   if (spec.layout !== "compact") throw new Error(`v1 只支持紧凑布局，收到：${String(spec.layout)}`);
   if (!spec.values.length) throw new Error("值字段至少要有 1 个");
-  if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
+  if (spec.values.length > 10) throw new Error("最多支持 10 个值字段");
   return { fields, fieldIndex };
 }
 
@@ -620,9 +620,28 @@ function pivotTableDefinitionXml(
     return -1;
   };
 
+  // ④1 标签排序：desc 字段写 pivotField@sortType="descending"（Excel 同名属性，刷新后保持次序）
+  const descSorted = new Set<string>(
+    (Array.isArray(spec.sorts) ? spec.sorts : []).filter((s) => s && s.dir === "desc").map((s) => s.field),
+  );
+  // ④2 行/列项筛选：轴字段的 <items> 给未选中共享项打 h="1"（与页字段多选同一套编码）
+  const axisHiddenOf = (name: string): Set<number> | undefined => {
+    const sel = spec.fieldFilters?.[name];
+    if (!Array.isArray(sel) || sel.length === 0) return undefined;
+    const hidden = new Set<number>();
+    const fieldIdx = idx(name);
+    const items = sharedItems[fieldIdx]?.items ?? [];
+    items.forEach((it, i) => {
+      const label = it.kind === "m" ? blankLabel : pivotSharedItemText(it, blankLabel);
+      if (!labelMatchesSel(fieldIdx, label, sel)) hidden.add(i);
+    });
+    return hidden.size > 0 ? hidden : undefined;
+  };
+
   const pivotFieldsXml = fields
     .map((name) => {
       const dataAttr = dataSet.has(name) ? ` dataField="1"` : "";
+      const sortAttr = descSorted.has(name) ? ` sortType="descending"` : "";
       // 分组字段的源 pivotField 退出轴（轴由追加字段顶上；本字段只剩 dataField 标记）
       if (groupedBase.has(name)) {
         return `<pivotField${dataAttr} showAll="0"/>`;
@@ -631,10 +650,10 @@ function pivotTableDefinitionXml(
         // 紧凑布局照 Excel 样本：行/列字段不带 compact/outline；行字段的默认小计由 rowSubtotals 控制
         const subtotal = spec.rowSubtotals;
         const defSubtotalAttr = subtotal ? "" : ` defaultSubtotal="0"`;
-        return `<pivotField axis="axisRow"${dataAttr} showAll="0"${defSubtotalAttr}>${itemsXml(name, subtotal)}</pivotField>`;
+        return `<pivotField axis="axisRow"${dataAttr}${sortAttr} showAll="0"${defSubtotalAttr}>${itemsXml(name, subtotal, axisHiddenOf(name))}</pivotField>`;
       }
       if (colSet.has(name)) {
-        return `<pivotField axis="axisCol"${dataAttr} showAll="0">${itemsXml(name, true)}</pivotField>`;
+        return `<pivotField axis="axisCol"${dataAttr}${sortAttr} showAll="0">${itemsXml(name, true, axisHiddenOf(name))}</pivotField>`;
       }
       if (filterSet.has(name)) {
         const sel = selOf(name);

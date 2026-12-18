@@ -314,17 +314,22 @@ export function renderPivot(spec: PivotSpec, computed: PivotComputeResult): Pivo
   };
 
   // ---------- 页字段行（PV2-5）：location.ref 外、结果区上方两行，一行横排 ----------
+  // ⑥（2026-12-18 主人反馈）：页字段格带表头底色（与「行标签/求和项」同一套表头样式），
+  // 字段名格加粗，静态区写出与保存的 xlsx 同款观感
+  const pageFieldStyle: PivotRenderStyle = { bold: true, bg: PIVOT_RENDER_COLORS.headerBg };
+  const pageValueStyle: PivotRenderStyle = { bg: PIVOT_RENDER_COLORS.headerBg };
   const pageCells: PivotRenderCell[] = [];
   if (spec.filters.length > 0) {
     const pageAll = computed.labels.pageAll;
     const pageMulti = computed.labels.pageMulti;
     spec.filters.forEach((f, i) => {
-      pageCells.push({ r: -2, c: 2 * i, v: f, role: "pageFieldName" });
+      pageCells.push({ r: -2, c: 2 * i, v: f, role: "pageFieldName", style: pageFieldStyle });
       pageCells.push({
         r: -2,
         c: 2 * i + 1,
         v: pivotPageFieldDisplayText(spec.filterSelections?.[f], pageAll, pageMulti),
         role: "pageFieldValue",
+        style: pageValueStyle,
       });
     });
   }

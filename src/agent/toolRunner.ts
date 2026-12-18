@@ -19,10 +19,13 @@ import { shiftFormula } from "../formula";
 import { FORMULA_NAMES } from "../formulaList";
 import { buildSummary } from "../summary";
 import { getLang } from "../i18n";
-import { createPivotTable, getPivotDefs, readPivotSourceGrid, refreshPivot } from "../pivot/pivotStore";
+import { createPivotTable, getPivotDefs, readPivotSourceGrid, refreshPivot, applyPivotRespec } from "../pivot/pivotStore";
 import { buildPivotList, parsePivotsFromRaw, pivotListFromRaw } from "../pivot/parse";
 import { judgeImportedRefreshable } from "../pivot/importedSpec";
-import { defaultValueCaption, type PivotSpec } from "../pivot/model";
+import { defaultValueCaption } from "../pivot/model";
+import { type PivotComputeResult } from "../pivot/compute";
+import { renderPivotFromGrid } from "../pivot/render";
+import { pivotFieldNames, pivotLabelMatchesItem, type PivotGrid, type PivotSpec } from "../pivot/model";
 import { capturePageToPng } from "../PageOverlay";
 import type { PageDoc } from "../pages";
 import type { AiPrefs } from "../aiPrefs";
@@ -912,7 +915,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       if (!rowsP.length && !colsP2.length) throw new Error(ti("pivot.task.needRowOrColField"));
       const valuesIn = Array.isArray(args.values) ? args.values : [];
       if (!valuesIn.length) throw new Error(ti("tr.needValueField"));
-      if (valuesIn.length > 3) throw new Error(ti("pivot.err.tooManyValues"));
+      if (valuesIn.length > 10) throw new Error(ti("pivot.err.tooManyValues"));
       const valuesP = valuesIn.map((v: any) => {
         const field = resolvePivotField(v && typeof v === "object" ? v.field : v);
         const agg = String((v && typeof v === "object" ? v.agg : "") || "sum");
@@ -1001,6 +1004,132 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       });
       if (res.refreshed.length > 0) { mark(); invalidateMeta(); }
       return { ...res, undoable: res.refreshed.length > 0 };
+    }
+    if (action === "fields") {
+      // ⑤2（2026-12-18）：task(pivot-fields)——改既有会话透视表的行/列/值/筛选区（意图级任务，
+      // 宿主组装透视操作；助手不直接写公式拼透视）。只换给明的区，没给的区沿用原 spec；
+      // 走 applyPivotRespec 同一管线（与②动态刷新/③实时面板/④画布操作共用，一个撤销批次）。
+      const langF = getLang();
+      const nameF = String(args.name ?? "").trim();
+      if (!nameF) throw new Error(ti("pivot.task.needName"));
+      if (docP?.sparse) throw new Error(ti("pivot.task.sparseBlocked"));
+      const defF = getPivotDefs(unitIdP).find((d) => d.spec?.name === nameF);
+      if (!defF) throw new Error(tf("pivot.refresh.notFound", { name: nameF }));
+      const next: PivotSpec = { ...defF.spec, filters: [...defF.spec.filters], rows: [...defF.spec.rows], cols: [...defF.spec.cols], values: defF.spec.values.map((v) => ({ ...v })) };
+      const gridF = readPivotSourceGrid(wb, next.source, langF).grid;
+      const headersF = pivotFieldNames(gridF);
+      const resolveF = (v: unknown): string => {
+        const text = String(v ?? "").trim();
+        if (!text) throw new Error(ti("pivot.task.blankField"));
+        const norm = text.replace(/\s+/g, "").toLowerCase();
+        const hit = headersF.find((h) => h === text) ?? headersF.find((h) => h.replace(/\s+/g, "").toLowerCase() === norm);
+        if (!hit) throw new Error(tf("tr.fieldNotFoundList", { field: text, list: headersF.slice(0, 20).join(ti("common.listSeparator")) }));
+        return hit;
+      };
+      if (Array.isArray(args.rows)) next.rows = args.rows.map(resolveF);
+      if (Array.isArray(args.cols)) next.cols = args.cols.map(resolveF);
+      if (Array.isArray(args.filters)) {
+        next.filters = args.filters.map(resolveF);
+        // 换筛选区：不在新筛选区的旧页字段选中作废
+        const selsF = { ...(next.filterSelections ?? {}) };
+        for (const f of Object.keys(selsF)) if (!next.filters.includes(f)) delete selsF[f];
+        if (Object.keys(selsF).length) next.filterSelections = selsF;
+        else delete next.filterSelections;
+      }
+      if (Array.isArray(args.values)) {
+        if (!args.values.length) throw new Error(ti("tr.needValueField"));
+        if (args.values.length > 10) throw new Error(ti("pivot.err.tooManyValues"));
+        next.values = args.values.map((v: unknown) => {
+          const obj = v && typeof v === "object" ? (v as Record<string, unknown>) : { field: v };
+          const field = resolveF(obj.field);
+          const agg = String(obj.agg || "sum");
+          return { field, agg, caption: defaultValueCaption(field, agg as never, langF) } as { field: string; agg: never; caption: string };
+        });
+      }
+      if (args.pageSelections && typeof args.pageSelections === "object" && !Array.isArray(args.pageSelections)) {
+        const selsP = { ...(next.filterSelections ?? {}) };
+        for (const [k, v] of Object.entries(args.pageSelections as Record<string, unknown>)) {
+          const field = resolveF(k);
+          if (v === null) delete selsP[field];
+          else selsP[field] = v as never;
+        }
+        if (Object.keys(selsP).length) next.filterSelections = selsP;
+        else delete next.filterSelections;
+      }
+      // ④：sorts/fieldFilters 引用的字段退出轴时随之失效（与面板改档同口径）
+      const axisF = new Set([...next.rows, ...next.cols]);
+      const sortsF = (next.sorts ?? []).filter((s) => axisF.has(s.field));
+      if (sortsF.length) next.sorts = sortsF;
+      else delete next.sorts;
+      const ffF = Object.fromEntries(Object.entries(next.fieldFilters ?? {}).filter(([f, sel]) => axisF.has(f) && Array.isArray(sel) && sel.length > 0));
+      if (Object.keys(ffF).length) next.fieldFilters = ffF as Record<string, string[]>;
+      else delete next.fieldFilters;
+      const rF = await applyPivotRespec({ unitId: unitIdP, name: nameF, nextSpec: next, lang: langF });
+      if (!rF.ok) throw new Error(rF.reason ?? ti("pivot.modal.errSpec"));
+      mark(); invalidateMeta();
+      return {
+        name: nameF,
+        sheet: rF.sheet,
+        tableRows: rF.rows,
+        tableCols: rF.cols,
+        filterFields: next.filters,
+        rowFields: next.rows,
+        colFields: next.cols,
+        values: next.values.map((v) => ({ field: v.field, agg: v.agg, caption: v.caption })),
+        undoable: true,
+      };
+    }
+    if (action === "data") {
+      // ⑤2：task(pivot-data)——按标签取透视结果（GETPIVOTDATA 同源语义；读的是按当前源重算后的值，
+      // 与②动态刷新一致）。dataField 用值字段标题或源字段名；rowItems/colItems 沿行/列字段顺序给
+      // 标签，缺省（不给）= 总计。字段面板、画布排序筛选改档后的结构在这里即时生效。
+      const langD = getLang();
+      const nameD = String(args.name ?? "").trim();
+      if (!nameD) throw new Error(ti("pivot.task.needName"));
+      const defD = getPivotDefs(unitIdP).find((d) => d.spec?.name === nameD);
+      if (!defD) throw new Error(tf("pivot.refresh.notFound", { name: nameD }));
+      const specD = defD.spec;
+      const gridD: PivotGrid = readPivotSourceGrid(wb, specD.source, langD).grid;
+      const computedD: PivotComputeResult = renderPivotFromGrid(specD, gridD, { lang: langD }).computed;
+      const dataFieldD = String(args.dataField ?? args.field ?? "").trim();
+      let valueIndexD = 0;
+      if (dataFieldD) {
+        valueIndexD = specD.values.findIndex((v) => v.field === dataFieldD || v.caption === dataFieldD);
+        if (valueIndexD < 0) {
+          throw new Error(tf("pivot.task.dataFieldNotFound", { field: dataFieldD, list: specD.values.map((v) => v.caption).join(ti("common.listSeparator")) }));
+        }
+      }
+      const rowItems = Array.isArray(args.rowItems) ? args.rowItems.map((s: unknown) => String(s).trim()).filter(Boolean) : [];
+      const colItems = Array.isArray(args.colItems) ? args.colItems.map((s: unknown) => String(s).trim()).filter(Boolean) : [];
+      const rowMatch = (path: string[]): boolean => {
+        if (rowItems.length === 0) return path.length === 0;
+        if (path.length !== rowItems.length) return false;
+        return rowItems.every((it: string, i: number) => path[i] === it || pivotLabelMatchesItem(path[i], it));
+      };
+      const colMatch = (labels: string[]): boolean => {
+        if (colItems.length === 0) return labels.length === 0;
+        if (labels.length !== colItems.length) return false;
+        return colItems.every((it: string, i: number) => labels[i] === it || pivotLabelMatchesItem(labels[i], it));
+      };
+      const colIdxD = computedD.columns.findIndex((c) => c.valueIndex === valueIndexD && colMatch(c.colLabels));
+      if (colIdxD < 0) throw new Error(tf("pivot.task.colItemNotFound", { items: colItems.join("/") || "总计", list: computedD.columns.map((c) => c.colLabels.join("/")).filter(Boolean).slice(0, 20).join(ti("common.listSeparator")) }));
+      let rowD: { path: string[]; values: (string | number | boolean | null)[]; kind: string } | null = null;
+      if (rowItems.length === 0) {
+        rowD = { path: [], values: computedD.grandTotal.values, kind: "grandTotal" };
+      } else {
+        const hit = computedD.rows.find((r) => (r.kind === "leaf" || r.kind === "subtotal") && rowMatch(r.path));
+        if (!hit) throw new Error(tf("pivot.task.rowItemNotFound", { items: rowItems.join("/"), list: computedD.rows.filter((r) => r.kind === "leaf").map((r) => r.path.join("/")).slice(0, 20).join(ti("common.listSeparator")) }));
+        rowD = { path: hit.path, values: hit.values, kind: hit.kind };
+      }
+      const value = rowD.values[colIdxD] ?? null;
+      return {
+        name: nameD,
+        dataField: specD.values[valueIndexD]?.caption ?? "",
+        rowPath: rowD.path,
+        colLabels: computedD.columns[colIdxD]?.colLabels ?? [],
+        value,
+        text: value === null ? "" : String(value),
+      };
     }
     throw new Error(tf("pivot.task.unknownAction", { action }));
   }

@@ -31,9 +31,11 @@ export const TASKS: TaskDef[] = [
   // 写
   { id: "describe", label: "描述统计", description: "对当前数据区生成「描述统计」表（非空/数值/文本/缺失/去重/最小/最大/求和/均值/中位数/众数）。一次完成，不要用公式逐项算。", params: "sheet? range?", examples: ["描述统计当前表格"], risk: "write" },
   { id: "summary", label: "汇总/透视", description: "按行/列字段分组，对值字段聚合，生成汇总表。字段用列名。", params: "rowFields[] colFields[] values[{field,agg}] unit? decimals? split? sheet? range?", examples: ["按区域汇总金额"], risk: "write" },
-  { id: "pivot-create", label: "创建透视表", description: "创建 Excel 可刷新的真透视表。和汇总的分工：summary 出静态汇总表、PIVOT 公式随数据实时重算、pivot-create 出真透视表。字段用列名；总是在新工作表创建（「数据透视表」「数据透视表_N」）；布局固定紧凑（行字段并成一列、内层标签缩进、外层带小计和行列总计），不提供布局参数。值字段 1-3 个；非数值列只能用 count。", params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?", examples: ["按区域和产品做张透视表，汇总金额"], risk: "write" },
+  { id: "pivot-create", label: "创建透视表", description: "创建 Excel 可刷新的真透视表。和汇总的分工：summary 出静态汇总表、PIVOT 公式随数据实时重算、pivot-create 出真透视表。字段用列名；总是在新工作表创建（「数据透视表」「数据透视表_N」）；布局固定紧凑（行字段并成一列、内层标签缩进、外层带小计和行列总计），不提供布局参数。值字段 10 个以内；非数值列只能用 count。", params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?", examples: ["按区域和产品做张透视表，汇总金额"], risk: "write" },
   { id: "pivot-list", label: "列出透视表", description: "列出当前工作簿的透视表：名称、宿主表、源区域，和筛选/列/行/值四个区的字段，以及是否支持应用内重算。", params: "无", examples: ["现在有哪些透视表"], risk: "read" },
   { id: "pivot-refresh", label: "刷新透视表", description: "按当前源数据重算透视表的静态区（本次会话里创建的透视表）。不支持应用内重算的透视表（导入的、带分组或计算字段的）会在返回里说明原因（unsupported-imported 等），不会改它的内容。", params: "name?（省略=刷新全部）", examples: ["刷新这张透视表"], risk: "write" },
+  { id: "pivot-fields", label: "改透视表字段", description: "改既有透视表的行/列/值/筛选区（本次会话创建的会话表）。只换给明的区，没给的区不动；值字段 10 个以内、非数值列只能用 count；应用后立即重排静态区（一个撤销步骤）。要改哪张表用 name（pivot-list 里有）。", params: "name rows[]? cols[]? filters[]? values[{field,agg}]? pageSelections{字段:值|null}?", examples: ["这张透视表把产品放到行上，值改成销售额求和", "透视表按季度筛选，只看 Q1"], risk: "write" },
+  { id: "pivot-data", label: "取透视结果", description: "按标签取透视表里算好的值（GETPIVOTDATA 同源语义，读当前重算结果；不改表）。dataField 用值字段标题或源字段名；rowItems/colItems 沿行/列字段顺序给标签，不给 = 总计。跨格引用请让用户在单元格里写 GETPIVOTDATA 公式，这个任务只做查询。", params: "name dataField? rowItems[]? colItems[]?", examples: ["东区在 Q1 的销售额合计是多少"], risk: "read" },
   { id: "filter-on", label: "开启筛选", description: "对选区（含表头）开启筛选。", params: "sheet? range?", examples: ["给这个表加筛选"], risk: "write" },
   { id: "filter-off", label: "取消筛选", description: "取消当前工作表的筛选。", params: "sheet?", examples: ["取消筛选"], risk: "write" },
   { id: "filter-set", label: "设置筛选条件", description: "只保留某列的指定值（可含空白）。", params: "column values[] blank? sheet?", examples: ["城市只看上海和北京"], risk: "write" },
@@ -162,7 +164,7 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "pivot-create": {
     label: "Create pivot table",
-    description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. 1-3 value fields; non-numeric columns allow count only.",
+    description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. Up to 10 value fields; non-numeric columns allow count only.",
     params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?",
     examples: ["Build a pivot table by region and product, summing amount"],
   },
@@ -177,6 +179,18 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     description: "Recalculate a pivot table's static area from the current source data (for pivot tables created in this session). Pivot tables that don't support in-app refresh (imported ones, or ones with grouping or calculated fields) explain why in the result (unsupported-imported etc.) and are left untouched.",
     params: "name? (default: refresh all)",
     examples: ["Refresh this pivot table"],
+  },
+  "pivot-fields": {
+    label: "Edit pivot fields",
+    description: "Edit the rows/columns/values/filters zones of an existing pivot table (session-created ones). Only the zones you pass are replaced; the others stay. Up to 10 value fields; non-numeric columns allow count only. Applying re-lays out the static area immediately (one undo step). Pass name to pick the table (see pivot-list).",
+    params: "name rows[]? cols[]? filters[]? values[{field,agg}]? pageSelections{field:value|null}?",
+    examples: ["Put Product on rows and sum Sales instead", "Filter the pivot to Q1 only"],
+  },
+  "pivot-data": {
+    label: "Get pivot value",
+    description: "Read a computed value from a pivot table by labels (same semantics as GETPIVOTDATA; reads the current recalculated result; does not modify anything). dataField takes the value caption or source field name; rowItems/colItems list labels along the row/column fields in order; omitted means grand total. For cross-cell references the user should write a GETPIVOTDATA formula in a cell — this task is for lookup only.",
+    params: "name dataField? rowItems[]? colItems[]?",
+    examples: ["What is the East region Q1 sales total?"],
   },
   "filter-on": {
     label: "Turn filter on",
