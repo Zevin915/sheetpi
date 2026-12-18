@@ -2444,7 +2444,7 @@ export const enUS: MessageTree = {
           innerRowFieldSplit: "Inner row field \"{field}\" is shown in separate columns",
           pageFieldFiltered: "The page field \"{field}\" has a selection that cannot be resolved",
           pageFieldFilteredRef: "The page-field row sits inside the result area; not supported yet",
-          valueCountUnsupported: "Value field count must be 1-3 (currently {n})",
+          valueCountUnsupported: "Value field count must be 1-10 (currently {n})",
           sourceRefInvalid: "Invalid source range reference: {ref}",
           sourceSheetMissing: "Source worksheet not found: {sheet}",
           sourceHeaderMismatch: "Source headers don't match the pivot table's fields (the source data may have changed)",
@@ -2474,7 +2474,7 @@ export const enUS: MessageTree = {
       blankField: "Field name cannot be empty",
       blankHeader: "Column {col} has no header name in the source range's first row; use a column name from the source range",
       create: {
-        description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. 1-3 value fields; non-numeric columns allow count only.",
+        description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. Up to 10 value fields; non-numeric columns allow count only.",
         example: "Build a pivot table by region and product, summing amount",
         label: "Create pivot table",
         params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?",

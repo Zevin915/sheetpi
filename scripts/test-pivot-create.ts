@@ -100,6 +100,7 @@ import {
   registerPivotDef,
   resetPivotDefsForTests,
   shiftHostCellForPageFields,
+  writePivotRenderToSheet,
   type PivotSessionDef,
 } from "../src/pivot/pivotStore";
 import { detectPivotTables, extractPivotParts, snapshotToXlsx, xlsxToSnapshot } from "../src/convert";
@@ -5635,6 +5636,61 @@ function mkNumfmtWb(opts: { raws: unknown[][]; vals?: unknown[][]; disp?: unknow
   };
 }
 
+/** wide50 防线②：浮点尾数格（0.7999999999999999）显示成 "0.8" 时不得被日期形状抢成文本——
+ *  修复前 "0.8" 命中「0月8日」形状、数值格换显示文本串，聚合整列少加（完成率 25.55→14.55）。 */
+function testFloatArtifactDisplayGuard(): void {
+  console.log("== wide50 防线②：浮点尾数显示文本不再被日期形状误抢 ==");
+  const ART1 = 0.7999999999999999;
+  const ART2 = 0.8999999999999999;
+  const raws: unknown[][] = [
+    ["区域", "季度", "销售额", "完成率"],
+    ["东区", "Q1", 100, ART1],
+    ["东区", "Q2", 200, ART2],
+    ["华南", "Q1", 300, ART1],
+    ["华南", "Q2", 400, ART2],
+  ];
+  const disp: unknown[][] = [
+    ["区域", "季度", "销售额", "完成率"],
+    ["东区", "Q1", "100", "0.8"],
+    ["东区", "Q2", "200", "0.9"],
+    ["华南", "Q1", "300", "0.8"],
+    ["华南", "Q2", "400", "0.9"],
+  ];
+  const wb = mkNumfmtWb({ raws, disp }) as never;
+  const src = readPivotSourceGrid(wb, { sheet: "明细", ref: "A1:D5" }, "zh-CN");
+  assert(
+    src.grid[1]?.[3] === ART1 && src.grid[2]?.[3] === ART2,
+    `读源：浮点尾数格保持原始数字（${JSON.stringify([src.grid[1]?.[3], src.grid[2]?.[3]])}），不再被 "0.8"/"0.9" 日期形状抢成文本`,
+  );
+  // 聚合闭合：完成率总和 = 2×(ART1+ART2)，修复前被换成文本只加到一半
+  const spec = baseSpec({
+    source: { sheet: "明细", ref: "A1:D5" },
+    filters: [],
+    rows: ["区域"],
+    cols: [],
+    values: [
+      { field: "销售额", agg: "sum", caption: "求和项:销售额" },
+      { field: "完成率", agg: "sum", caption: "求和项:完成率" },
+    ],
+  });
+  const out = computePivot(spec, src.grid, { lang: "zh-CN" });
+  const expected = ART1 * 2 + ART2 * 2;
+  const rateTotal = out.grandTotal?.values?.[1];
+  assert(
+    typeof rateTotal === "number" && Math.abs(rateTotal - expected) < 1e-9,
+    `聚合：完成率总计 ${rateTotal} ≈ ${expected}（修复前会丢到 ${(ART1 + ART2).toFixed(2)}）`,
+  );
+  // 真日期显示仍然换显示文本（y.m.d 形状 + 数值不等）
+  const raws2: unknown[][] = [["日期", "销售额"], [45009, 100]];
+  const disp2: unknown[][] = [["日期", "销售额"], ["2023/3/14", "100"]];
+  const wb2 = mkNumfmtWb({ raws: raws2, disp: disp2 }) as never;
+  const src2 = readPivotSourceGrid(wb2, { sheet: "明细", ref: "A1:B2" }, "zh-CN");
+  assert(
+    src2.grid[1]?.[0] === "2023/3/14",
+    `真日期显示仍换显示文本（${JSON.stringify(src2.grid[1]?.[0])}）`,
+  );
+}
+
 function testNumericColumnReadFix(): void {
   console.log("== ① 数值列误判修复：读源用原始值判型 ==");
   // 场景 1（主人文件形状）：销售额列 64 格原始数字 + #,##0.00 显示格式——getValues 给 "57,027.00"
@@ -5870,6 +5926,129 @@ function mkPersistentHost(name: string) {
     setColumnWidth: () => {},
   };
   return { sheet, cells, writes };
+}
+
+/** wide50 防线测试桩：有界宿主表（默认 1000×20，越界 getRange 直接 throw，同真实 FRange 口径）。
+ * _commandService 捕获扩容命令并真改列数（同真实命令效果），可断言命令 id 与参数。 */
+function mkBoundedHost(name: string, cols0 = 20, rows0 = 1000) {
+  let cols = cols0;
+  let rows = rows0;
+  const cells = new Map<string, unknown>();
+  const growCalls: { id: string; params: Record<string, unknown> }[] = [];
+  const ws = {
+    getMaxColumns: () => cols,
+    getMaxRows: () => rows,
+    setColumnCount: (n: number) => { cols = n; },
+    setRowCount: (n: number) => { rows = n; },
+    getSheetId: () => `sh-${name}`,
+    getRange: (r: number, c: number, h: number, w: number) => {
+      if (c + w > cols) throw new RangeError(`Range is out of bounds. Max columns: ${cols}, Given endColumn: ${c + w - 1}`);
+      if (r + h > rows) throw new RangeError(`Range is out of bounds. Max rows: ${rows}, Given endRow: ${r + h - 1}`);
+      return {
+        setValues: (m: unknown[][]) => {
+          for (let i = 0; i < h; i++) {
+            for (let j = 0; j < w; j++) {
+              const cell = m[i]?.[j];
+              const key = `${r + i}:${c + j}`;
+              let v: unknown = cell;
+              if (cell !== null && typeof cell === "object" && "v" in (cell as Record<string, unknown>)) v = (cell as Record<string, unknown>).v;
+              if (v === null || v === undefined || v === "") cells.delete(key);
+              else cells.set(key, v);
+            }
+          }
+        },
+        getValues: () => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => cells.get(`${r + i}:${c + j}`) ?? null)),
+      };
+    },
+    setColumnWidth: () => {},
+  };
+  const target = {
+    getSheetName: () => name,
+    getMaxColumns: () => cols,
+    getMaxRows: () => rows,
+    getSheetId: () => ws.getSheetId(),
+    getRange: ws.getRange,
+    setColumnWidth: () => {},
+    _workbook: { getId: () => "unit-wide" },
+    _worksheet: ws,
+    _commandService: {
+      syncExecuteCommand: (id: string, params: Record<string, unknown>) => {
+        if (id === "sheet.command.set-worksheet-column-count") { growCalls.push({ id, params }); ws.setColumnCount(Number(params.columnCount)); return true; }
+        if (id === "sheet.command.set-worksheet-row-count") { growCalls.push({ id, params }); ws.setRowCount(Number(params.rowCount)); return true; }
+        return false;
+      },
+    },
+  };
+  return { target, ws, cells, growCalls, colCount: () => cols };
+}
+
+/** wide50 防线：默认 20 列的新表装不下「10 值字段 × 3 列项」的布局——写前按跨度扩容，四条写链不炸 */
+function testWideSheetCapacity(): void {
+  // 10 数值列 × 4 区域 × 3 季度 的确定性源网格
+  const NUMS = ["销售额", "数量", "单价", "成本", "毛利", "折扣额", "运费", "完成率", "毛利率", "成本率"];
+  const AREAS = ["东区", "西区", "南区", "北区"];
+  const QUARTERS = ["Q1", "Q2", "Q3"];
+  const wideGrid: PivotGrid = [["区域", "渠道", "季度", ...NUMS]];
+  let seed = 0;
+  for (const a of AREAS) {
+    for (const q of QUARTERS) {
+      const row: unknown[] = [a, q === "Q1" ? "线上" : "线下", q];
+      for (let i = 0; i < NUMS.length; i++) { seed += 1; row.push(100 + (seed % 37) * (i + 1)); }
+      wideGrid.push(row as string[]);
+    }
+  }
+  const spec = renderTestSpec({
+    name: "PivotWideCap",
+    source: { sheet: "明细", ref: "A1:M13" },
+    host: { sheet: "透视", cell: "A1" },
+    rows: ["区域"],
+    cols: ["季度"],
+    values: NUMS.map((f) => ({ field: f, agg: "sum" as const, caption: `求和项:${f}` })) as never,
+  });
+  const { render } = renderPivotFromGrid(spec, wideGrid, zhOpts);
+  assert(render.cols > 20, `宽布局渲染跨度确实超默认 20 列（render.cols=${render.cols}）`);
+
+  // ① 有界桩（20 列）上直写宽渲染：修复前会 Range out of bounds，修复后先扩容再写成功
+  const host1 = mkBoundedHost("透视", 20, 1000);
+  writePivotRenderToSheet(host1.target, 0, 0, render);
+  assert(host1.colCount() >= render.cols, `写入成功且表已扩容（columnCount=${host1.colCount()} ≥ ${render.cols}）`);
+  const growCol = host1.growCalls.find((g) => g.id === "sheet.command.set-worksheet-column-count");
+  assert(!!growCol && Number(growCol.params.columnCount) >= render.cols, `扩容命令带对参数（${growCol?.params.columnCount}）`);
+  // 内容真落格：值标题行含 求和项:成本率，总计行数值可读
+  const all = host1.target.getRange(0, 0, render.rows, render.cols).getValues();
+  const flat = all.flat().map((x) => String(x ?? ""));
+  assert(flat.includes("求和项:成本率"), "宽布局内容真写进格（含末值标题 求和项:成本率）");
+  assert(flat.includes("总计"), "总计行存在");
+
+  // ② 窄渲染二次写不再扩容（幂等）
+  const nBefore = host1.growCalls.length;
+  const specNarrow = { ...spec, cols: [], values: [{ field: "销售额", agg: "sum" as const, caption: "求和项:销售额" }] as never };
+  const renderNarrow = renderPivotFromGrid(specNarrow, wideGrid, zhOpts).render;
+  writePivotRenderToSheet(host1.target, 0, 0, renderNarrow);
+  assert(host1.growCalls.length === nBefore, "改窄后二次写不再触发扩容");
+
+  // ③ 页字段条带也算进跨度（页字段锚点下移 + 横排宽度）
+  const specPage = renderTestSpec({
+    name: "PivotWideCap2",
+    source: { sheet: "明细", ref: "A1:M13" },
+    host: { sheet: "透视2", cell: "A1" },
+    rows: ["区域"],
+    cols: ["季度"],
+    filters: ["渠道"],
+    values: NUMS.map((f) => ({ field: f, agg: "sum" as const, caption: `求和项:${f}` })) as never,
+  });
+  const { render: renderPage } = renderPivotFromGrid(specPage, wideGrid, zhOpts);
+  const host2 = mkBoundedHost("透视2", 20, 1000);
+  writePivotRenderToSheet(host2.target, 2, 0, renderPage, {
+    pageCells: [{ r: -2, c: 0, v: "季度:(全部)", style: null as never }, { r: -2, c: Math.max(0, renderPage.cols - 1), v: "", style: null as never }],
+  });
+  assert(host2.colCount() >= 2 + renderPage.cols, `页字段锚点下移时跨度含行偏移（columnCount=${host2.colCount()}）`);
+
+  // ④ 兼容旧桩：没有容量 API 的宿主不炸、照常写（护栏静默跳过）
+  const hostLegacy = mkPersistentHost("透视3");
+  writePivotRenderToSheet(hostLegacy.sheet as never, 0, 0, render);
+  const legacyFlat = (hostLegacy.sheet.getRange(0, 0, render.rows, render.cols).getValues() as unknown[][]).flat().map((x) => String(x ?? ""));
+  assert(legacyFlat.includes("求和项:成本率"), "无容量 API 的旧宿主照常写入（向后兼容）");
 }
 
 async function testResidueClearBoxes(): Promise<void> {
@@ -6109,6 +6288,10 @@ async function main(): Promise<void> {
 
   console.log("== 问题2 残留修复 / ⑥ 页字段底色 ==");
   await testResidueClearBoxes();
+
+  console.log("== wide50 防线：宽布局写入自动扩容 ==");
+  testWideSheetCapacity();
+  testFloatArtifactDisplayGuard();
 
   console.log(`\n${ok} 通过 / ${fail} 失败`);
   if (fail > 0) process.exit(1);

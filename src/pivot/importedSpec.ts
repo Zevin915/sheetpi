@@ -29,7 +29,7 @@ export type ImportedSpecIssueKind =
   | "multi-row-no-subtotal"     // 第 9 条：多级行且关闭小计
   | "inner-row-field-split"     // 第 10 条：内层行字段分列显示
   | "page-field-filtered"       // 第 11 条：页字段带筛选（含 firstHeaderRow>1）
-  | "value-count-unsupported"   // 第 12 条：值字段个数不在 1-3
+  | "value-count-unsupported"   // 第 12 条：值字段个数不在 1-10
   | "source-ref-invalid"        // 第 12 条：源区域引用非法
   | "source-sheet-missing"      // 第 12 条：源工作表不存在
   | "source-header-mismatch";   // 第 12 条：源表头与字段名指纹不符

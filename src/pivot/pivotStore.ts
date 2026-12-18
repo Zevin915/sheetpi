@@ -649,6 +649,36 @@ function cellValueTypeFlag(v: PivotRenderValue): number | undefined {
  * options.clearTopRows（PV2-5）：清旧区时向上多清的行数——旧表带页字段行时传 2，把 ref 上方两行
  *   一并覆盖（蓝本 §7.5「清旧区把页字段行一并覆盖」）。
  */
+/** 深宽表防线（2026-12-18 wide50 应力测试发现）：新表默认 1000×20，而 10 值字段 × 多列项的
+ * 布局渲染跨度轻松超过 20 列——getRange 越界时 FRange 构造器直接 throw，建表/改档/刷新/导入重算
+ * 四条写链同炸（装机版复现：建了空「数据透视表」页签 + toast 报错）。
+ * 写入前统一保证容量：按本次写入的完整跨度扩表（走 sheet.command.set-worksheet-*-count，
+ * 可撤销且落在当前撤销批次里）；命令不可用时退回直接改模型（不进撤销，纯兜底）。 */
+function ensurePivotSheetCapacity(target: any, needCols: number, needRows: number): void {
+  try {
+    const curCols = Number(target?.getMaxColumns?.() ?? target?._worksheet?.getMaxColumns?.() ?? 0);
+    const curRows = Number(target?.getMaxRows?.() ?? target?._worksheet?.getMaxRows?.() ?? 0);
+    if (needCols <= curCols && needRows <= curRows) return;
+    const unitId = String(target?._workbook?.getId?.() ?? target?.getUnitId?.() ?? "");
+    const subUnitId = String(target?.getSheetId?.() ?? "");
+    const svc = target?._commandService ?? target?._worksheet?._commandService ?? null;
+    const tryGrow = (cmdId: string, params: Record<string, unknown>, direct: () => void): void => {
+      try {
+        if (svc?.syncExecuteCommand?.(cmdId, params)) return;
+      } catch { /* 命令不可用走兜底 */ }
+      try { direct(); } catch { /* 兜底也失败就按原逻辑继续 */ }
+    };
+    if (needCols > curCols && curCols > 0) {
+      tryGrow("sheet.command.set-worksheet-column-count", { unitId, subUnitId, columnCount: needCols },
+        () => (target._worksheet ?? target).setColumnCount(needCols));
+    }
+    if (needRows > curRows && curRows > 0) {
+      tryGrow("sheet.command.set-worksheet-row-count", { unitId, subUnitId, rowCount: needRows },
+        () => (target._worksheet ?? target).setRowCount(needRows));
+    }
+  } catch { /* 容量保证失败按原逻辑继续 */ }
+}
+
 export function writePivotRenderToSheet(
   target: any,
   row0: number,
@@ -656,6 +686,20 @@ export function writePivotRenderToSheet(
   render: PivotRenderResult,
   options: { clearRows?: number; clearCols?: number; clearTopRows?: number; colNumFmts?: (string | undefined)[] | null; pageCells?: PivotRenderCell[]; extraClearBoxes?: { r0: number; c0: number; rows: number; cols: number }[] } = {},
 ): void {
+  // 容量护栏（见 ensurePivotSheetCapacity）：本次写入的完整跨度 = 主矩阵 ∪ 页字段条带 ∪ 清场盒
+  const pageMaxC = options.pageCells?.length ? Math.max(...options.pageCells.map((c) => c.c)) + 1 : 0;
+  const spanCols = Math.max(
+    col0 + render.cols,
+    col0 + pageMaxC,
+    col0 + (options.clearCols ?? 0),
+    ...(options.extraClearBoxes ?? []).map((b) => b.c0 + b.cols),
+  );
+  const spanRows = Math.max(
+    row0 + render.rows,
+    row0 + (options.clearRows ?? 0) + (options.clearTopRows ?? 0),
+    ...(options.extraClearBoxes ?? []).map((b) => b.r0 + b.rows),
+  );
+  ensurePivotSheetCapacity(target, spanCols + 2, spanRows + 4);
   const clearTop = options.clearTopRows ?? 0;
   if (options.clearRows && options.clearCols) {
     const clearMatrix = Array.from({ length: options.clearRows + clearTop }, () => Array<any>(options.clearCols).fill(null));
@@ -731,8 +775,21 @@ function uniquePivotSheetName(wb: any, base: string, lang: Lang, useDefaultN: bo
 /** 疑似日期样显示文本（与读源 cellOf 的换显示判定同一形状）。
  *  ①（2026-12-18）收紧：首段限「4 位年」或「1–2 位月/日」，尾段全串锚定（$）——
  *  千分位 "57,027.00"、小数 "100.00"、百分比 "85.0%" 这类数字显示文本不再被当成
- *  m.d 形状换显示文本（它们本就是数字格，原始值是数字，不该被日期形状误抢）。 */
-const PIVOT_DATE_LIKE_RX = /^\s*(?:\d{4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2})?|\d{1,2}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{4})?|\d{1,2}\s*月\s*\d{1,2})(?:\s*日|\s*月)?\s*$/;
+ *  m.d 形状换显示文本（它们本就是数字格，原始值是数字，不该被日期形状误抢）。
+ *  wide50 防线（2026-12-18 二次收紧）：月限 1–12、日限 1–31（"0.9" 不再像「0月9日」），
+ *  d.m.y 欧式全式单独给分支；裸 "14.3"（无年）歧义过大不再命中。 */
+const PIVOT_DATE_LIKE_RX = /^\s*(?:\d{4}\s*[-/.年]\s*(?:0?[1-9]|1[0-2])(?:\s*[-/.月]\s*(?:0?[1-9]|[12]\d|3[01]))?|(?:0?[1-9]|1[0-2])\s*[-/.]\s*(?:0?[1-9]|[12]\d|3[01])(?:\s*[-/.]\s*\d{4})?|(?:[12]\d|3[01])\s*[-/.]\s*(?:0?[1-9]|1[0-2])\s*[-/.]\s*\d{4}|(?:0?[1-9]|1[0-2])\s*月\s*(?:0?[1-9]|[12]\d|3[01]))(?:\s*日|\s*月)?\s*$/;
+
+/** 显示文本是不是同一个数的另一种写法（截断尾数/千分位/百分号剥掉后数值相同）——
+ *  是则绝不按日期换显示文本（wide50 防线：0.8999999999999999 显示成 "0.9"，
+ *  旧判定把 "0.9" 当「0月9日」把数值格换成文本串，聚合整列少加）。 */
+function numericDisplayMatches(disp: string, base: number): boolean {
+  const parsed = normalizeNumericText(disp);
+  if (!parsed) return false;
+  const n = Number(parsed.value);
+  if (!Number.isFinite(n)) return false;
+  return Math.abs(n - base) <= Math.max(1e-9, Math.abs(base) * 1e-9);
+}
 
 /**
  * 读源列的月/日读序探测（补修④，终验 §14.6-1）：只看「有格子长得像日期」的列——
@@ -756,7 +813,7 @@ function probeColumnDateOrders(
       if (v === null || v === undefined || v === "") continue;
       const disp = matrices.display?.[r]?.[c];
       if (typeof v === "number") {
-        datey = !!disp && disp !== String(v) && PIVOT_DATE_LIKE_RX.test(disp);
+        datey = !!disp && disp !== String(v) && !numericDisplayMatches(disp, v) && PIVOT_DATE_LIKE_RX.test(disp);
       } else if (typeof v === "string") {
         datey = PIVOT_DATE_LIKE_RX.test(v);
       }
@@ -914,7 +971,9 @@ function pivotCellOf(
   if (typeof base === "number") {
     if (!Number.isFinite(base)) return null;
     if (opts.toDateIfDateCol) return (opts.toDateIfDateCol(base) ?? null) as PivotCellValue;
-    if (disp && disp !== String(base) && PIVOT_DATE_LIKE_RX.test(disp)) return disp;
+    // wide50 防线：显示文本只是同一个数的另一种写法（如 0.8999999999999999 → "0.9"）时，
+    // 绝不当日期换显示文本——那会把数值格变成文本串，值区聚合整列少加
+    if (disp && disp !== String(base) && !numericDisplayMatches(disp, base) && PIVOT_DATE_LIKE_RX.test(disp)) return disp;
     return base;
   }
   if (typeof base === "boolean") return base;
@@ -1167,7 +1226,16 @@ export async function createPivotTable(
   const token = beginSheetpiUndoGroup();
   let target: any;
   try {
-    target = wb.insertSheet?.(sheetName);
+    // wide50 防线（2026-12-18）：建表就按渲染跨度定容（默认 20 列装不下 10 值 × 多列项的布局，
+    // 静态区写入会越界）；写链入口的 ensurePivotSheetCapacity 是第二道保险（覆盖改档变宽等场景）
+    const birthCols = Math.max(20, anchor.col - 1 + render.cols + 8);
+    try {
+      target = wb.insertSheet?.(sheetName, { sheet: { columnCount: birthCols } });
+    } catch { /* 老宿主不认 options 时退回无参调用 */ }
+    if (!target) {
+      // 写链入口的 ensurePivotSheetCapacity 仍会兜底扩容
+      target = wb.insertSheet?.(sheetName);
+    }
     if (!target) throw new Error(tIn(lang, "pivot.err.sheetCreateFailed"));
     writePivotRenderToSheet(target, anchor.row - 1, anchor.col - 1, render, {
       ...(hasPageFields && render.pageCells.length ? { pageCells: render.pageCells } : {}),

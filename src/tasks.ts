@@ -164,7 +164,7 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "pivot-create": {
     label: "Create pivot table",
-    description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. 1-3 value fields; non-numeric columns allow count only.",
+    description: "Create a real, Excel-refreshable pivot table. Division of labor: summary builds a static summary sheet; the PIVOT formula recalculates live with the data; pivot-create builds a true pivot table. Fields are column names. It is always created on a new sheet (\"Pivot Table\" / \"Pivot Table_N\"); the layout is fixed to compact form (row fields merged into one column, inner labels indented, outer fields with subtotals and grand totals) and takes no layout parameters. Up to 10 value fields; non-numeric columns allow count only.",
     params: "range? sheet? rows[] cols[] filters? values[{field, agg}] name?",
     examples: ["Build a pivot table by region and product, summing amount"],
   },
@@ -182,7 +182,7 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "pivot-fields": {
     label: "Edit pivot fields",
-    description: "Edit the rows/columns/values/filters zones of an existing pivot table (session-created ones). Only the zones you pass are replaced; the others stay. 1-3 value fields; non-numeric columns allow count only. Applying re-lays out the static area immediately (one undo step). Pass name to pick the table (see pivot-list).",
+    description: "Edit the rows/columns/values/filters zones of an existing pivot table (session-created ones). Only the zones you pass are replaced; the others stay. Up to 10 value fields; non-numeric columns allow count only. Applying re-lays out the static area immediately (one undo step). Pass name to pick the table (see pivot-list).",
     params: "name rows[]? cols[]? filters[]? values[{field,agg}]? pageSelections{field:value|null}?",
     examples: ["Put Product on rows and sum Sales instead", "Filter the pivot to Q1 only"],
   },
