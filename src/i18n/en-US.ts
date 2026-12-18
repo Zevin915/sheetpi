@@ -2335,7 +2335,7 @@ export const enUS: MessageTree = {
       previewDims: "{rows} rows × {cols} columns total",
       previewEmpty: "The preview appears once you choose row / column / value fields",
       previewTitle: "Preview",
-      previewTrunc: "showing first 8 rows × 6 columns",
+      previewTrunc: "showing first 12 rows × 6 columns",
       title: "Pivot Table",
     },
     pv2: {

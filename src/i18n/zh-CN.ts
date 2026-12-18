@@ -2330,7 +2330,7 @@ export const zhCN = {
       previewDims: "共 {rows} 行 × {cols} 列",
       previewEmpty: "选择行 / 列 / 值字段后显示预览",
       previewTitle: "预览",
-      previewTrunc: "仅显示前 8 行 × 6 列",
+      previewTrunc: "仅显示前 12 行 × 6 列",
       title: "数据透视表",
     },
     pv2: {

@@ -18,7 +18,7 @@ import { defaultNumericGroupParams, type PivotDateGroupBy } from "../pivot/group
 import { nextPivotValueId, type PivotCfg } from "../features/pivotWizard";
 
 /** 预览窗口：前 8 行 × 6 列（规划 §5.2.4） */
-export const PREVIEW_ROWS = 8;
+export const PREVIEW_ROWS = 12;
 export const PREVIEW_COLS = 6;
 
 export interface PivotPreviewGrid {
