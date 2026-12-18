@@ -284,6 +284,12 @@ body {
   display: flex; align-items: center; justify-content: center;
   animation: fade 0.14s ease;
 }
+/* 主人反馈（2026-12-18）：助手侧栏打开时，所有弹窗（mask 居中区）整体左移让位，不盖住助手。
+   .modal-mask 是 fixed inset:0 的居中容器，加 margin-right 即把可居中区域收窄到助手左侧；
+   字段面板（浮窗）同理。侧栏宽 392px 与 .app.agent-open 的让位口径一致。 */
+.app.agent-open .modal-mask { margin-right: var(--agent-w, 392px); }
+.app.agent-open .pivot-field-panel { right: calc(16px + var(--agent-w, 392px)); }
+.app.agent-open .pivot-sel-bar { left: calc(50% - var(--agent-w, 392px) / 2); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .modal {
   width: 380px;
@@ -2599,6 +2605,15 @@ body.voice-open .nav-ball.big { display: none; }
 
 /* ================= 数据透视表创建弹窗（PB-4，只追加不改既有） ================= */
 .pivot-modal { width: min(760px, calc(100vw - 48px)); text-align: left; }
+.pivot-modal.pivot-modal-wide { width: min(1140px, calc(100vw - 48px)); }
+/* 主人反馈（2026-12-18）：透视弹窗/字段面板左右分栏——左=四区/字段云，右=实时预览（对齐图表弹窗分栏） */
+.pivot-split-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 44%); gap: 16px; align-items: start; }
+.pivot-split-left { min-width: 0; }
+.pivot-split-right { min-width: 0; }
+.pivot-split-right .pivot-live-preview { max-height: 420px; }
+@media (max-width: 1180px) {
+  .pivot-split-layout { grid-template-columns: 1fr; }
+}
 .pivot-source-line { font-size: 11.5px; color: var(--text-3); margin: -6px 0 8px; }
 .pivot-zones {
   display: grid;
@@ -2717,7 +2732,7 @@ body.voice-open .nav-ball.big { display: none; }
   position: fixed;
   top: 120px;
   right: 16px;
-  width: min(520px, calc(100vw - 32px));
+  width: min(920px, calc(100vw - 32px));
   max-height: calc(100vh - 150px);
   overflow-y: auto;
   z-index: 70;

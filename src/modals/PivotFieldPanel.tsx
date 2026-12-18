@@ -171,6 +171,53 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
     }
   };
 
+  const calcBlock = (
+    <div className="pivot-calc-block">
+      <div className="pivot-calc-head">
+        <span className="pivot-calc-title">{t("pivot.pv2.calcTitle")}</span>
+        {!calcEditor && (
+          <button className="pivot-calc-add" onClick={() => setCalcEditor({ mode: "add", index: -1, name: "", formula: "" })}>
+            {t("pivot.pv2.calcAdd")}
+          </button>
+        )}
+      </div>
+      {draftCalc.length === 0 && !calcEditor && <div className="pivot-calc-empty">{t("pivot.pv2.calcEmpty")}</div>}
+      {draftCalc.map((c, i) => (
+        <div className="pivot-calc-row" key={`${c.name}:${i}`} data-calc-row={c.name}>
+          <span className="pivot-calc-name">{c.name}</span>
+          <span className="pivot-calc-formula" title={c.formula}>{c.formula}</span>
+          <button className="pivot-calc-btn"
+            onClick={() => setCalcEditor({ mode: "edit", index: i, name: c.name, formula: c.formula })}>
+            {t("pivot.pv2.calcEdit")}
+          </button>
+          <button className="pivot-calc-btn danger" onClick={() => removeCalcField(i)}>{t("pivot.pv2.calcDelete")}</button>
+        </div>
+      ))}
+      {calcEditor && (
+        <div className="pivot-calc-editor">
+          <div className="pivot-calc-editor-row">
+            <label>{t("pivot.pv2.calcName")}</label>
+            <input className="pivot-calc-input" data-calc-input="name" value={calcEditor.name}
+              placeholder={t("pivot.pv2.calcNamePlaceholder")}
+              onChange={(e) => setCalcEditor({ ...calcEditor, name: e.target.value })} />
+          </div>
+          <div className="pivot-calc-editor-row">
+            <label>{t("pivot.pv2.calcFormula")}</label>
+            <input className="pivot-calc-input" data-calc-input="formula" value={calcEditor.formula}
+              placeholder={t("pivot.pv2.calcFormulaPlaceholder")}
+              onChange={(e) => setCalcEditor({ ...calcEditor, formula: e.target.value })} />
+          </div>
+          {calcError && <div className="pivot-calc-error">{calcError}</div>}
+          <div className="pivot-calc-hint">{t("pivot.pv2.calcHint")}</div>
+          <div className="pivot-calc-editor-actions">
+            <button onClick={() => setCalcEditor(null)}>{t("common.cancel")}</button>
+            <button className="primary" disabled={!!calcError} onClick={saveCalcField}>{t("pivot.pv2.calcSave")}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div ref={rootRef} className="pivot-field-panel" data-pivot={data.name}>
       <div className="pivot-panel-head">
@@ -190,6 +237,8 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
         state={st}
         grid={data.grid}
         showPreview
+        split
+        extraLeft={calcBlock}
         onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
         calcFields={draftCalc}
       />
@@ -212,52 +261,6 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
           calcCount={draftCalc.length}
         />
       )}
-
-      {/* 计算字段管理（PV2-7）：新建 / 编辑 / 删除 + 公式即时校验（不支持范围明示） */}
-      <div className="pivot-calc-block">
-        <div className="pivot-calc-head">
-          <span className="pivot-calc-title">{t("pivot.pv2.calcTitle")}</span>
-          {!calcEditor && (
-            <button className="pivot-calc-add" onClick={() => setCalcEditor({ mode: "add", index: -1, name: "", formula: "" })}>
-              {t("pivot.pv2.calcAdd")}
-            </button>
-          )}
-        </div>
-        {draftCalc.length === 0 && !calcEditor && <div className="pivot-calc-empty">{t("pivot.pv2.calcEmpty")}</div>}
-        {draftCalc.map((c, i) => (
-          <div className="pivot-calc-row" key={`${c.name}:${i}`} data-calc-row={c.name}>
-            <span className="pivot-calc-name">{c.name}</span>
-            <span className="pivot-calc-formula" title={c.formula}>{c.formula}</span>
-            <button className="pivot-calc-btn"
-              onClick={() => setCalcEditor({ mode: "edit", index: i, name: c.name, formula: c.formula })}>
-              {t("pivot.pv2.calcEdit")}
-            </button>
-            <button className="pivot-calc-btn danger" onClick={() => removeCalcField(i)}>{t("pivot.pv2.calcDelete")}</button>
-          </div>
-        ))}
-        {calcEditor && (
-          <div className="pivot-calc-editor">
-            <div className="pivot-calc-editor-row">
-              <label>{t("pivot.pv2.calcName")}</label>
-              <input className="pivot-calc-input" data-calc-input="name" value={calcEditor.name}
-                placeholder={t("pivot.pv2.calcNamePlaceholder")}
-                onChange={(e) => setCalcEditor({ ...calcEditor, name: e.target.value })} />
-            </div>
-            <div className="pivot-calc-editor-row">
-              <label>{t("pivot.pv2.calcFormula")}</label>
-              <input className="pivot-calc-input" data-calc-input="formula" value={calcEditor.formula}
-                placeholder={t("pivot.pv2.calcFormulaPlaceholder")}
-                onChange={(e) => setCalcEditor({ ...calcEditor, formula: e.target.value })} />
-            </div>
-            {calcError && <div className="pivot-calc-error">{calcError}</div>}
-            <div className="pivot-calc-hint">{t("pivot.pv2.calcHint")}</div>
-            <div className="pivot-calc-editor-actions">
-              <button onClick={() => setCalcEditor(null)}>{t("common.cancel")}</button>
-              <button className="primary" disabled={!!calcError} onClick={saveCalcField}>{t("pivot.pv2.calcSave")}</button>
-            </div>
-          </div>
-        )}
-      </div>
 
       <div className="pivot-panel-actions">
         <button onClick={onClose}>{t("common.cancel")}</button>
