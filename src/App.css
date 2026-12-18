@@ -2756,7 +2756,23 @@ body.voice-open .nav-ball.big { display: none; }
 .pivot-field-panel .pivot-panel-source { flex: none; }
 .pivot-field-panel .pivot-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .pivot-field-panel .pivot-split-top .pivot-live-preview { max-height: 42vh; }
-.pivot-field-panel .pivot-panel-actions { flex: none; margin-top: 10px; }
+.pivot-field-panel .pivot-panel-actions { flex: none; margin-top: 10px; display: flex; align-items: center; gap: 10px; }
+.pivot-field-panel .pivot-auto-apply { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); cursor: pointer; user-select: none; }
+.pivot-field-panel .pivot-auto-apply input { accent-color: var(--brand, #2f6bff); cursor: pointer; }
+.pivot-field-panel .pivot-panel-actions-btns { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; }
+.pp-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text-1); border-radius: 7px; padding: 5px 16px; font-size: 12px; cursor: pointer; }
+.pp-btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--text-3); }
+.pp-btn:disabled { opacity: .45; cursor: default; }
+.pp-btn-primary { background: var(--brand, #2f6bff); border-color: var(--brand, #2f6bff); color: #fff; }
+.pp-btn-primary:hover:not(:disabled) { background: var(--brand-strong, #1d4fd8); border-color: var(--brand-strong, #1d4fd8); color: #fff; }
+/* 计算字段：流式并排（标签 + +按钮 跟排） */
+.pivot-calc-title { font-weight: 600; font-size: 12.5px; margin-bottom: 6px; }
+.pivot-calc-flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pivot-calc-tag { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--brand); background: var(--brand-soft); color: var(--brand-strong); border-radius: 999px; padding: 3px 9px; font-size: 12px; max-width: 320px; }
+.pivot-calc-tag-name { font-weight: 600; }
+.pivot-calc-tag-formula { color: var(--text-2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.pivot-calc-tag-btn { border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 1px; font-size: 12px; }
+.pivot-calc-tag-btn.danger { color: #c0392b; }
 .pivot-panel-head { display: flex; align-items: center; gap: 8px; }
 .pivot-panel-title { font-weight: 600; font-size: 13.5px; }
 .pivot-panel-name {

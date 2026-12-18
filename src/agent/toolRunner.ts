@@ -915,7 +915,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       if (!rowsP.length && !colsP2.length) throw new Error(ti("pivot.task.needRowOrColField"));
       const valuesIn = Array.isArray(args.values) ? args.values : [];
       if (!valuesIn.length) throw new Error(ti("tr.needValueField"));
-      if (valuesIn.length > 3) throw new Error(ti("pivot.err.tooManyValues"));
+      if (valuesIn.length > 10) throw new Error(ti("pivot.err.tooManyValues"));
       const valuesP = valuesIn.map((v: any) => {
         const field = resolvePivotField(v && typeof v === "object" ? v.field : v);
         const agg = String((v && typeof v === "object" ? v.agg : "") || "sum");
@@ -1038,7 +1038,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       }
       if (Array.isArray(args.values)) {
         if (!args.values.length) throw new Error(ti("tr.needValueField"));
-        if (args.values.length > 3) throw new Error(ti("pivot.err.tooManyValues"));
+        if (args.values.length > 10) throw new Error(ti("pivot.err.tooManyValues"));
         next.values = args.values.map((v: unknown) => {
           const obj = v && typeof v === "object" ? (v as Record<string, unknown>) : { field: v };
           const field = resolveF(obj.field);

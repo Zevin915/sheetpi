@@ -718,7 +718,7 @@ export function validatePivotSpec(spec: PivotSpec, grid: PivotGrid): ValidatedPi
   if (!Array.isArray(spec.values) || spec.values.length < 1) {
     throw new Error("值字段至少要有 1 个");
   }
-  if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
+  if (spec.values.length > 10) throw new Error("最多支持 10 个值字段");
   for (const v of spec.values) {
     if (!v || typeof v.field !== "string" || (!fieldIndex.has(v.field) && !calcNames.has(v.field))) {
       throw new Error(`值字段引用了不存在的字段：${v?.field}`);

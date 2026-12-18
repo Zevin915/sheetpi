@@ -220,7 +220,7 @@ export function convertImportedPivot(parsed: ParsedPivot, ctx: ImportedSpecConte
   }
 
   // ---- 12. 源可用（需要快照上下文的检查放最后；ctx 缺的部分由调用方补齐） ----
-  if (parsed.values.length < 1 || parsed.values.length > 3) {
+  if (parsed.values.length < 1 || parsed.values.length > 10) {
     issues.push({ rule: 12, kind: "value-count-unsupported", detail: String(parsed.values.length) });
   }
   if (!parsed.source.ref || !isA1Ref(parsed.source.ref)) {

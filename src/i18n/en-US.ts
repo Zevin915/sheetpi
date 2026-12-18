@@ -2273,7 +2273,7 @@ export const enUS: MessageTree = {
       sourceSheetMissing: "Source worksheet not found: {sheet}",
       sourceRangeInvalid: "Invalid source range: {ref}",
       tooLarge: "The source range exceeds 200,000 cells; pivot creation is not supported yet — use Σ Summary instead",
-      tooManyValues: "At most 3 value fields are supported",
+      tooManyValues: "At most 10 value fields are supported",
     },
     grandTotal: "Grand Total",
     info: {
@@ -2351,6 +2351,7 @@ export const enUS: MessageTree = {
       pageAreaOccupied: "The two rows above the table already have content, so the page-field row doesn't fit; this apply had no effect",
       pageField: "Page field",
       panelHint: "Draft changes apply only when you click Apply (one undo step); closing discards them.",
+      panelHintShort: "Draft changes do not apply immediately; Apply re-lays out (one undo step); closing discards",
       panelHintLive: "Changes apply live to the sheet on the left (about 1 second after you stop; Ctrl+Z steps back one batch). Drag the edge to resize; collapse when you need the space.",
       panelTitle: "PivotTable Fields",
       panelCollapse: "Collapse panel",

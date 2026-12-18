@@ -64,6 +64,8 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
   const [fieldMenu, setFieldMenu] = useState<{ anchor: HTMLElement; index: number } | null>(null);
   const [calcEditor, setCalcEditor] = useState<CalcEditorState | null>(null);
   const [applying, setApplying] = useState(false);
+  /** 主人反馈（2026-12-18）：自动应用勾选——勾上后草稿变更 0.8s 去抖自动重排 */
+  const [autoApply, setAutoApply] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const draftCalc = cfg.calcFields ?? [];
@@ -149,9 +151,8 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
     if (calcEditor) setCalcEditor(null);
   };
 
-  const onApply = async () => {
-    if (applying) return;
-    setApplying(true);
+  // 应用（不退出）：重排静态区 + 更新会话记录；成功返回 true
+  const doApply = async (): Promise<boolean> => {
     try {
       // 用草稿的当前值（不是去抖后的）组装 spec；store 里会再过一次校验与重算
       const nextSpec = applyCfgToSpec(data.baseSpec, cfg, data.fields, lang);
@@ -159,22 +160,77 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
       const r = await withPivotWriteLock(() => applyPivotRespec({ unitId: data.unitId, name: data.name, nextSpec, lang, ...(data.importedOrigin ? { importedOrigin: data.importedOrigin } : {}) }));
       if (r.ok) {
         onDirty();
+        lastAppliedSigRef.current = JSON.stringify(cfg);
         showToast(tf("pivot.pv2.applied", { name: r.sheet ?? data.name, rows: r.rows ?? 0, cols: r.cols ?? 0 }));
-        onClose();
-      } else {
-        showToast(r.reason ?? t("pivot.modal.errSpec"));
+        return true;
       }
+      showToast(r.reason ?? t("pivot.modal.errSpec"));
+      return false;
     } catch (e: any) {
       showToast(e?.message ?? String(e));
+      return false;
+    }
+  };
+  const onApply = async () => {
+    if (applying) return;
+    setApplying(true);
+    try {
+      await doApply();  // 点「应用」：应用但不退出（主人反馈 2026-12-18）
     } finally {
       setApplying(false);
     }
   };
+  // 点「确定」：应用并退出
+  const onConfirm = async () => {
+    if (applying) return;
+    setApplying(true);
+    try {
+      const ok = await doApply();
+      if (ok) onClose();
+    } finally {
+      setApplying(false);
+    }
+  };
+  // 点「取消」：什么都不干直接退出（草稿丢弃，画布不动）
+  const onCancelDiscard = () => onClose();
+  // 「自动应用」勾选：cfg 变更 → 0.8s 去抖自动应用（与草稿预览去抖独立；内容未变则跳过）
+  const lastAppliedSigRef = useRef<string>("");
+  useEffect(() => {
+    if (!autoApply) return;
+    const t = window.setTimeout(() => {
+      const sig = JSON.stringify(cfg);
+      if (sig === lastAppliedSigRef.current) return;
+      if (cfg.values.length === 0 || cfg.values.length > 10) return;
+      void (async () => {
+        if (applying) return;
+        setApplying(true);
+        try {
+          await doApply();
+        } finally {
+          setApplying(false);
+        }
+      })();
+    }, 800);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg, autoApply]);
 
   const calcBlock = (
     <div className="pivot-calc-block">
-      <div className="pivot-calc-head">
-        <span className="pivot-calc-title">{t("pivot.pv2.calcTitle")}</span>
+      <div className="pivot-calc-title">{t("pivot.pv2.calcTitle")}</div>
+      {/* 主人反馈（2026-12-18）：计算字段与「+ 计算字段」并排流式排列——加一个，+ 按钮往后挪一位 */}
+      <div className="pivot-calc-flow">
+        {draftCalc.map((c, i) => (
+          <span className="pivot-calc-tag" key={`${c.name}:${i}`} data-calc-row={c.name}
+            title={`${c.name} = ${c.formula}`}>
+            <span className="pivot-calc-tag-name">{c.name}</span>
+            <span className="pivot-calc-tag-formula" title={c.formula}>{c.formula}</span>
+            <button className="pivot-calc-tag-btn" title="编辑"
+              onClick={() => setCalcEditor({ mode: "edit", index: i, name: c.name, formula: c.formula })}>✎</button>
+            <button className="pivot-calc-tag-btn danger" title="删除"
+              onClick={() => removeCalcField(i)}>×</button>
+          </span>
+        ))}
         {!calcEditor && (
           <button className="pivot-calc-add" onClick={() => setCalcEditor({ mode: "add", index: -1, name: "", formula: "" })}>
             {t("pivot.pv2.calcAdd")}
@@ -182,17 +238,6 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
         )}
       </div>
       {draftCalc.length === 0 && !calcEditor && <div className="pivot-calc-empty">{t("pivot.pv2.calcEmpty")}</div>}
-      {draftCalc.map((c, i) => (
-        <div className="pivot-calc-row" key={`${c.name}:${i}`} data-calc-row={c.name}>
-          <span className="pivot-calc-name">{c.name}</span>
-          <span className="pivot-calc-formula" title={c.formula}>{c.formula}</span>
-          <button className="pivot-calc-btn"
-            onClick={() => setCalcEditor({ mode: "edit", index: i, name: c.name, formula: c.formula })}>
-            {t("pivot.pv2.calcEdit")}
-          </button>
-          <button className="pivot-calc-btn danger" onClick={() => removeCalcField(i)}>{t("pivot.pv2.calcDelete")}</button>
-        </div>
-      ))}
       {calcEditor && (
         <div className="pivot-calc-editor">
           <div className="pivot-calc-editor-row">
@@ -226,8 +271,8 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
         <button className="pivot-panel-close" title={t("common.close")} aria-label={t("common.close")}
           onClick={onClose}>×</button>
       </div>
-      <div className="pivot-panel-hint">{t("pivot.pv2.panelHint")}</div>
-      <div className="pivot-panel-source">{data.sourceLine}</div>
+      {/* 主人反馈（2026-12-18）：三行提示并一行 */}
+      <div className="pivot-panel-hint">{data.sourceLine} · {t("pivot.pv2.panelHintShort")}</div>
 
       <div className="pivot-panel-body">
         <PivotZoneEditor
@@ -265,10 +310,19 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
       )}
 
       <div className="pivot-panel-actions">
-        <button onClick={onClose}>{t("common.cancel")}</button>
-        <button className="primary" disabled={st.blocked || applying} onClick={() => void onApply()}>
-          {t("pivot.pv2.apply")}
-        </button>
+        <label className="pivot-auto-apply" title="勾选后：调整停约 1 秒自动重排静态区">
+          <input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} />
+          自动应用
+        </label>
+        <span className="pivot-panel-actions-btns">
+          <button className="pp-btn" onClick={onCancelDiscard}>取消</button>
+          <button className="pp-btn pp-btn-primary" disabled={st.blocked || applying} onClick={() => void onConfirm()}>
+            确定
+          </button>
+          <button className="pp-btn" disabled={st.blocked || applying} onClick={() => void onApply()}>
+            应用
+          </button>
+        </span>
       </div>
     </div>
   );

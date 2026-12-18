@@ -2536,10 +2536,16 @@ function testImportedSpecConverter(): void {
   verdict(base, false, "12:source-sheet-missing", "第 12 条：源表不在", { sheetNames: ["其他"], sourceHeader: ctxFull.sourceHeader });
   verdict(base, false, "12:source-header-mismatch", "第 12 条：表头对不上", { sheetNames: ctxFull.sheetNames, sourceHeader: ["类别X", "金额"] });
   verdict(parsed(undefined, PARSE_CACHE_XML.replace('ref="A1:C4"', 'ref="A1:C"')), false, "12:source-ref-invalid", "第 12 条：源区域引用非法");
+  // 值字段上限 3 → 10（2026-12-18 主人反馈）：4 个值字段现在可转换
   const fourValues = PARSE_TABLE_XML
     .replace('<dataFields count="1"><dataField name="求和项:金额" fld="1" subtotal="sum"/></dataFields>',
       '<dataFields count="4"><dataField name="a" fld="1" subtotal="sum"/><dataField name="b" fld="1" subtotal="count"/><dataField name="c" fld="1" subtotal="avg"/><dataField name="d" fld="1" subtotal="max"/></dataFields>');
-  verdict(parsed(fourValues), false, "12:value-count-unsupported", "第 12 条：值字段 4 个");
+  verdict(parsed(fourValues), true, null, "第 12 条：值字段 4 个（上限已放宽到 10）");
+  // 超上限（11 个）仍判不可转换
+  const elevenValues = PARSE_TABLE_XML
+    .replace('<dataFields count="1"><dataField name="求和项:金额" fld="1" subtotal="sum"/></dataFields>',
+      '<dataFields count="11">' + '<dataField name="x" fld="1" subtotal="sum"/>'.repeat(11) + '</dataFields>');
+  verdict(parsed(elevenValues), false, "12:value-count-unsupported", "第 12 条：值字段 11 个超上限");
 
   // 值字段标题：dataField 无 name 时才补缺省标题（蓝本 §2.1：改过名的不能被界面语言冲掉）
   const unnamed = parsed(PARSE_TABLE_XML.replace('name="求和项:金额" ', ""));

@@ -541,7 +541,7 @@ function resolveFieldIndexMap(spec: PivotSpec, sharedItems: PivotSharedItems[]):
   }
   if (spec.layout !== "compact") throw new Error(`v1 只支持紧凑布局，收到：${String(spec.layout)}`);
   if (!spec.values.length) throw new Error("值字段至少要有 1 个");
-  if (spec.values.length > 3) throw new Error("v1 最多支持 3 个值字段");
+  if (spec.values.length > 10) throw new Error("最多支持 10 个值字段");
   return { fields, fieldIndex };
 }
 

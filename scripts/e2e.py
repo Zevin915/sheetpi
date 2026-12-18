@@ -1439,7 +1439,7 @@ try:
       const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
       const previewHasDraft = previewText.includes('Q1') && previewText.includes('东区');
       // 应用
-      const applyBtn = await panelBtn('应用');
+      const applyBtn = await panelBtn('确定');
       const applyOk = !!applyBtn && !applyBtn.disabled;
       applyBtn?.click();
       let appliedToast = '';
@@ -1729,7 +1729,7 @@ try:
       setter.call(sel, 'max');
       sel.dispatchEvent(new Event('change', { bubbles: true }));
       await new Promise(r => setTimeout(r, 400));
-      const applyBtn = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用' && !b.disabled);
+      const applyBtn = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定' && !b.disabled);
       applyBtn?.click();
       await new Promise(r => setTimeout(r, 800));
       const after = { a1: g('A1'), b1: g('B1'), a2: g('A2'), b2: g('B2'), a3: g('A3'), b3: g('B3'), c3: g('C3'), d3: g('D3'), d5: g('D5') };
@@ -1825,7 +1825,7 @@ try:
       const valueTags = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.value-tag') ?? [])].map(x => x.textContent);
       const previewText = document.querySelector('.pivot-field-panel .pivot-live-preview')?.textContent ?? '';
       const previewBoth = previewText.includes('求和项:销售额') && previewText.includes('计数项:销售额');
-      const applyBtn = await panelBtn('应用');
+      const applyBtn = await panelBtn('确定');
       const applyOk = !!applyBtn && !applyBtn.disabled;
       applyBtn?.click();
       await new Promise(r => setTimeout(r, 800));
@@ -1908,7 +1908,7 @@ try:
       await new Promise(r => setTimeout(r, 400));
       const draftCanvas = { a3: g('A3'), a5: g('A5') };
       // 应用
-      const applyBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用');
+      const applyBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定');
       const applyOk = !!applyBtn && !applyBtn.disabled;
       applyBtn?.click();
       let appliedToast = '';
@@ -2036,7 +2036,7 @@ try:
       const rowZone = [...(panel?.querySelectorAll('.pivot-zone') ?? [])].find(z => z.querySelector('.pivot-zone-label')?.textContent === '行');
       [...(rowZone?.querySelectorAll('.assign-tag') ?? [])].find(c => (c.childNodes[0]?.textContent ?? '') === '区域')?.querySelector('.tag-x')?.click();
       await new Promise(r => setTimeout(r, 400));
-      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定')?.click();
       let applied = false;
       for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
@@ -2448,7 +2448,7 @@ try:
       const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
       const previewHasPct = previewText.includes('%');
       const draftCanvas = { b3: g('B3') };
-      const applyBtn = await panelBtn('应用');
+      const applyBtn = await panelBtn('确定');
       const applyOk = !!applyBtn && !applyBtn.disabled;
       applyBtn?.click();
       for (let i = 0; i < 12; i++) {
@@ -2508,7 +2508,7 @@ try:
         baseItemSel.dispatchEvent(new Event('change', { bubbles: true }));
         await new Promise(r => setTimeout(r, 600));
       }
-      const applyBtn2 = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用' && !b.disabled);
+      const applyBtn2 = [...(document.querySelector('.pivot-field-panel')?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定' && !b.disabled);
       applyBtn2?.click();
       for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
@@ -2691,7 +2691,7 @@ try:
       editor?.querySelector('.pivot-calc-editor-actions button.primary')?.click();
       await new Promise(r => setTimeout(r, 300));
       const calcRow = panel?.querySelector('[data-calc-row="提成"]');
-      const calcRowText = calcRow?.querySelector('.pivot-calc-formula')?.textContent ?? '';
+      const calcRowText = calcRow?.querySelector('.pivot-calc-tag-formula')?.textContent ?? '';
       const calcChip = panel?.querySelector('[data-calc-field="提成"]');
       const chipTitle = calcChip?.getAttribute('title') ?? '';
       let calcMenuButtons = [];
@@ -2709,7 +2709,7 @@ try:
       const valueChips = [...(valueZone?.querySelectorAll('.assign-tag') ?? [])].map(c => (c.childNodes[0]?.textContent ?? ''));
       const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
       const draftCanvas = { a1: g('A1'), d5: g('D5') };
-      const applyBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用');
+      const applyBtn = [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定');
       const applyOk = !!applyBtn && !applyBtn.disabled;
       applyBtn?.click();
       let appliedToast = '';
@@ -2865,7 +2865,7 @@ try:
       const panel = document.querySelector('.pivot-field-panel');
       const panelName = panel?.getAttribute('data-pivot') ?? '';
       const calcRow = panel?.querySelector('[data-calc-row="提成"]');
-      const calcRowFormula = calcRow?.querySelector('.pivot-calc-formula')?.textContent ?? '';
+      const calcRowFormula = calcRow?.querySelector('.pivot-calc-tag-formula')?.textContent ?? '';
       const calcChip = panel?.querySelector('[data-calc-field="提成"]');
       const valueZone = [...(panel?.querySelectorAll('.pivot-zone') ?? [])].find(z => z.querySelector('.pivot-zone-label')?.textContent === '值');
       const valueChips = [...(valueZone?.querySelectorAll('.assign-tag') ?? [])].map(c => (c.childNodes[0]?.textContent ?? ''));
@@ -3005,7 +3005,7 @@ try:
       const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
       const previewOk = previewText.includes('0-50') && previewText.includes('150-200') && !previewText.includes('东区');
       // 应用 → 静态区按桶
-      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定')?.click();
       let applied = false;
       for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
@@ -3034,7 +3034,7 @@ try:
       const summary = pop2?.querySelector('.pivot-group-summary')?.textContent ?? '';
       pop2?.querySelector('[data-testid="pivot-group-clear"]')?.click();
       await new Promise(r => setTimeout(r, 300));
-      [...(panel2?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      [...(panel2?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定')?.click();
       let cleared = false;
       for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
@@ -3063,7 +3063,7 @@ try:
       await new Promise(r => setTimeout(r, 300));
       [...document.querySelectorAll('.popover')].pop()?.querySelector('[data-testid="pivot-group-apply"]')?.click();
       await new Promise(r => setTimeout(r, 400));
-      [...(panel3?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      [...(panel3?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定')?.click();
       let reappliedToast = false;
       for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));
@@ -3213,7 +3213,7 @@ try:
       await new Promise(r => setTimeout(r, 400));
       const previewText = panel?.querySelector('.pivot-live-preview')?.textContent ?? '';
       const previewOk = previewText.includes('2026-03') && !previewText.includes('2026-03-02');
-      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '应用')?.click();
+      [...(panel?.querySelectorAll('.pivot-panel-actions button') ?? [])].find(b => b.textContent === '确定')?.click();
       let applied = false;
       for (let i = 0; i < 12; i++) {
         await new Promise(r => setTimeout(r, 250));

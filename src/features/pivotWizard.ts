@@ -377,7 +377,7 @@ export async function onBuildPivotWith(ctx: PivotWizardCtx) {
   const { dirtyRef, nextPivotName, pivotCfg, pivotFieldsState, pivotSource, setDirty, setShowPivot, setStatus, showToast } = ctx;
   if (!pivotSource || !pivotFieldsState) { showToast(t("chartWizard.selectHeaderArea")); return; }
   if (!pivotCfg.values.length) { showToast(t("pivot.err.needValue")); return; }
-  if (pivotCfg.values.length > 3) { showToast(t("pivot.err.tooManyValues")); return; }
+  if (pivotCfg.values.length > 10) { showToast(t("pivot.err.tooManyValues")); return; }
   try {
     const lang = getLang();
     const spec = buildPivotSpec(pivotCfg, pivotFieldsState, pivotSource, nextPivotName(), lang);

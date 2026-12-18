@@ -71,7 +71,7 @@ export function usePivotDraftState(
 
     const badCaps = (caps ?? []).filter((c) => !c.allowed);
     const noValue = cfg.values.length === 0;
-    const tooManyValues = cfg.values.length > 3;
+    const tooManyValues = cfg.values.length > 10;
     const blocked = noValue || tooManyValues || badCaps.length > 0 || specInvalid || !preview;
 
     // 预览网格：render.cells 是行优先扁平数组（含空白格），截前 8 行 × 6 列
