@@ -499,16 +499,17 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
   // ②/⑥（2026-12-18 主人反馈）：split = 左右分栏——左：四区/警示/字段云；右：实时预览
   // （对齐图表弹窗 chart-config-layout 的分栏模式；窄窗口 CSS 回退上下排）
   if (split) {
+    // 上下布局（2026-12-18 主人反馈）：预览在上（整幅宽度，宽表更好读），四区/字段云/计算字段在下
     return (
       <div className="pivot-split-layout">
-        <div className="pivot-split-left">
+        <div className="pivot-split-top">
+          {previewBlock}
+        </div>
+        <div className="pivot-split-bottom">
           {zonesBlock}
           {warningsBlock}
           {cloudBlock}
           {extraLeft}
-        </div>
-        <div className="pivot-split-right">
-          {previewBlock}
         </div>
       </div>
     );

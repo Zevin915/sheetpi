@@ -229,19 +229,21 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
       <div className="pivot-panel-hint">{t("pivot.pv2.panelHint")}</div>
       <div className="pivot-panel-source">{data.sourceLine}</div>
 
-      <PivotZoneEditor
-        fields={allFields}
-        fieldTypes={allFieldTypes}
-        cfg={cfg}
-        onChange={setCfg}
-        state={st}
-        grid={data.grid}
-        showPreview
-        split
-        extraLeft={calcBlock}
-        onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
-        calcFields={draftCalc}
-      />
+      <div className="pivot-panel-body">
+        <PivotZoneEditor
+          fields={allFields}
+          fieldTypes={allFieldTypes}
+          cfg={cfg}
+          onChange={setCfg}
+          state={st}
+          grid={data.grid}
+          showPreview
+          split
+          extraLeft={calcBlock}
+          onFieldMenu={(anchor, index) => setFieldMenu({ anchor, index })}
+          calcFields={draftCalc}
+        />
+      </div>
 
       {/* 字段菜单 portal 到 body：DOM 上在面板外，所以上面的点外关闭要放行 .popover；
           key=字段下标：换字段重挂菜单，分组表单的本地参数随字段重置（PV2-8 分组入口只在面板开放） */}
