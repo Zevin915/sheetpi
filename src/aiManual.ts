@@ -105,5 +105,13 @@ ${commandLine}
 - 截图与缩放：task(screenshot) 的 zoom 由你判断——看清细节可以放大（如 1.5、2），看整体布局可以缩小（如 0.6、0.8），或填 fit 缩到已用区域刚好放进屏幕。fit 在大表上字会很小，看不清就换成具体比例，或先 scroll-to 到要看的区域。只影响这一次截图，截完恢复用户原来的缩放和滚动；返回值里有这次的比例和实际显示到的范围。
 - 改图表：一律用 task(chart-update)——类型、数据范围、系列、堆叠、平滑、标题、图例、配色都能原地改，位置和大小也能改（anchor 给左上角的格子如 A16，width / height 给像素），id 不变，没给的项沿用原图的设置。位置大小改没改成，看返回值里的 anchor / width / height 和 task(chart-list)，不必截图。不要为了修改而 chart-delete + chart-create（删除不可撤销、还要用户确认）。
 - 版面：写入长文本、或设过行高 / 列宽之后，调一次 task(layout-check)（只读）。它列出被裁的行（rowFix）和被截的列：被裁的行用 task(resize, target=row, range=rowFix, auto=true) 让行高按内容自适应；被截的列开自动换行（task(format-style) 设 wrap=true）或加宽列。修完再查一次，直到 ok=true。
-- 行高：把行设成固定高度（resize 带 size）之后，再写入更长的文字，行不会自动变高，文字会被裁。要统一行高，放在所有内容写完之后再做，并只用 auto 或确认内容都放得下。`;
+- 行高：把行设成固定高度（resize 带 size）之后，再写入更长的文字，行不会自动变高，文字会被裁。要统一行高，放在所有内容写完之后再做，并只用 auto 或确认内容都放得下。
+
+十二、数据透视表（task(pivot-*)）
+- 什么时候用：用户说「透视表」「按 X 汇总还要能刷新」「看各区域/季度/产品的汇总」→ task(pivot-create)（真透视表，存出来 Excel/WPS 还能刷新）；只要一张静态汇总结果 → task(summary)；临时算个数核对 → task(formula-evaluate)。分工细节以任务目录里的描述为准。
+- 改字段 / 筛选：对已建的会话透视表用 task(pivot-fields)（rows / cols / values / filters / pageSelections，只换给明的区，其余不动）＋ task(pivot-refresh)（源数据变了重算静态区）。表叫什么名、四个区现在是什么，先 task(pivot-list)。
+- 取结果：task(pivot-data)（按行/列标签取算好的值，读的是当前重算结果）。用户要在单元格里跨格引用透视结果时，教用户自己写 GETPIVOTDATA 公式（如 =GETPIVOTDATA("求和项:销售额",数据透视表!A1,"区域","东区")，不带字段对就是总计），不要替用户往数据区里铺公式。
+- 约束：值字段 1-3 个；只有数值列能做求和/平均/最大/最小，文本列只能计数（金额列带千分位/货币显示格式时按原始数值判型，可正常求和）；带分组或计算字段的导入透视表多数只读，能不能应用内重算以 pivot-list 返回的 recalc 为准。
+- 源数据变化：本会话创建的透视表在源表编辑停止约 1.5 秒后自动重算（用户改的）；你自己改完源数据、要立刻拿新值时，显式调 task(pivot-refresh)。
+- 不要用 task(formula-write) 写 SUMIFS 之类复刻透视结果——域函数不是越多越好，透视的事交给透视任务做。`;
 }

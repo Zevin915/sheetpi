@@ -11,6 +11,7 @@
 // 导入透视表的结构化解析字段需求见 docs/pivot-b-report.md（PB-3 节「给 PB-2 的接口需求」）。
 import JSZip from "jszip";
 import { getLang, tIn, type Lang } from "../i18n";
+import { normalizeNumericText } from "../numeric";
 import {
   excelSerialToIsoStamp,
   isPivotErrorCell,
@@ -79,6 +80,19 @@ export interface PivotSessionDef {
    *  表头不变，撤销后表头指纹照样对得上，只有整区比对能识别「静态区被撤销」；与 PV2-4 对导入
    *  改档表（origin="imported"）的处理同口径，attach 与摘旧预检同查。 */
   respeced?: boolean;
+  /**
+   * ④ 画布原生操作的几何（2026-12-18）：上次渲染的行结构（标签/层级/行种）、表头行数与
+   * 列标签——选中工具条据此把选中的格映射成「行字段 k / 列字段」并给排序/筛选入口。
+   * 随每次创建/刷新/改档更新；旧会话恢复的 def 没有它时工具条不给排序/筛选入口。
+   */
+  layout?: {
+    headerRows: number;
+    rows: number;
+    cols: number;
+    body: { label: string; level: number; kind: "leaf" | "subtotal" | "grandTotal" }[];
+    /** 数据列的列标签（下标 = 数据列号；render 第 c 列（≥1）对应 colLabels[c-1]） */
+    colLabels: string[][];
+  };
 }
 
 const defsByUnit = new Map<string, PivotSessionDef[]>();
@@ -698,8 +712,11 @@ function uniquePivotSheetName(wb: any, base: string, lang: Lang, useDefaultN: bo
   throw new Error(tIn(lang, "pivot.err.sheetCreateFailed"));
 }
 
-/** 疑似日期样显示文本（与读源 cellOf 的换显示判定同一形状） */
-const PIVOT_DATE_LIKE_RX = /^\s*\d{1,4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2})?/;
+/** 疑似日期样显示文本（与读源 cellOf 的换显示判定同一形状）。
+ *  ①（2026-12-18）收紧：首段限「4 位年」或「1–2 位月/日」，尾段全串锚定（$）——
+ *  千分位 "57,027.00"、小数 "100.00"、百分比 "85.0%" 这类数字显示文本不再被当成
+ *  m.d 形状换显示文本（它们本就是数字格，原始值是数字，不该被日期形状误抢）。 */
+const PIVOT_DATE_LIKE_RX = /^\s*(?:\d{4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2})?|\d{1,2}\s*[-/.]\s*\d{1,2}(?:\s*[-/.]\s*\d{4})?|\d{1,2}\s*月\s*\d{1,2})(?:\s*日|\s*月)?\s*$/;
 
 /**
  * 读源列的月/日读序探测（补修④，终验 §14.6-1）：只看「有格子长得像日期」的列——
@@ -712,17 +729,16 @@ function probeColumnDateOrders(
   range: { start: { row: number; col: number } },
   height: number,
   width: number,
-  values: any[][],
-  display: string[][] | null,
+  matrices: SourceMatrices,
 ): Record<number, PivotDateOrder> {
   const out: Record<number, PivotDateOrder> = {};
   const scanRows = Math.min(height - 1, 40);
   for (let c = 0; c < width; c++) {
     let datey = false;
     for (let r = 1; r <= scanRows && !datey; r++) {
-      const v = values?.[r]?.[c];
+      const v = rawCellValueAt(matrices, r, c);
       if (v === null || v === undefined || v === "") continue;
-      const disp = display?.[r]?.[c];
+      const disp = matrices.display?.[r]?.[c];
       if (typeof v === "number") {
         datey = !!disp && disp !== String(v) && PIVOT_DATE_LIKE_RX.test(disp);
       } else if (typeof v === "string") {
@@ -731,7 +747,7 @@ function probeColumnDateOrders(
     }
     if (!datey) continue;
     for (let r = 1; r <= scanRows; r++) {
-      const v = values?.[r]?.[c];
+      const v = rawCellValueAt(matrices, r, c);
       if (v === null || v === undefined || v === "") continue;
       let fmt: unknown;
       try {
@@ -752,6 +768,8 @@ function probeColumnDateOrders(
  * 补修④（终验 §14.6-1）：同时按列回报月/日读序（dateOrders）——应用内刷新 / 改档把口径
  * 传给 compute 的页字段过滤 / 差异档基准 / 选中项清洗三处，d/m/yyyy 列读回的 ISO 选中项
  * 不再落到缺省 md 上（Z5）。读不到工作表 / 区域非法时抛带文案的错误。
+ * ① 数值列误判修复（2026-12-18）：原始值走 getCellDatas（数字就是数字），不再拿 numfmt
+ * 拦截器换出来的显示文本（"57,027.00"）当判型输入——「销售额」这类千分位列的值区求和恢复可用。
  */
 export function readPivotSourceGrid(
   workbook: any,
@@ -769,6 +787,42 @@ export function readPivotSourceGrid(
   const height = range.end.row - range.start.row + 1;
   const width = range.end.col - range.start.col + 1;
   const fr = sheet.getRange(range.start.row - 1, range.start.col - 1, height, width);
+  const matrices = readSourceMatrices(fr);
+  const grid: PivotGrid = [];
+  for (let r = 0; r < height; r++) {
+    const row: PivotCellValue[] = [];
+    for (let c = 0; c < width; c++) {
+      row.push(pivotCellOf(matrices, r, c, matrices.display?.[r]?.[c]));
+    }
+    grid.push(row);
+  }
+  const dateOrders = probeColumnDateOrders(sheet, range, height, width, matrices);
+  return { grid, dateOrders };
+}
+
+/* ---------- 读源三块矩阵 + 原始格解析（① 数值列误判修复，2026-12-18） ---------- */
+
+/** 读源的矩阵块：拿不到的按空矩阵处理（读取失败不能自己先炸） */
+interface SourceMatrices {
+  /**
+   * 原始格矩阵（getCellDatas：数字就是数字）。① 修复的关键：FRange.getValues() 读的是
+   * numfmt 拦截器替换过的**显示值**（"57,027.00"、"12%"、日期串），按它判型会把千分位/
+   * 货币/百分比格式的数值列整列判成文本（值区只给计数）。cellRead.ts / charts.ts / sort.ts
+   * 都是同一根因、同一套 getCellDatas 做法；拿不到（测试桩等）回退 getValues。
+   */
+  raws: any[][] | null;
+  /** getValues 的值矩阵（本应用里多为显示文本；公式格缓存缺失时的兜底来源） */
+  values: any[][];
+  /** 显示文本矩阵（日期格换显示文本用） */
+  display: string[][] | null;
+}
+
+function readSourceMatrices(fr: any): SourceMatrices {
+  let raws: any[][] | null = null;
+  try {
+    const rd = fr.getCellDatas?.();
+    if (Array.isArray(rd)) raws = rd;
+  } catch { /* 读不到原始格就退 getValues */ }
   let values: any[][] = [];
   try {
     values = fr.getValues?.() ?? [];
@@ -780,33 +834,89 @@ export function readPivotSourceGrid(
     const d = fr.getDisplayValues?.();
     if (Array.isArray(d)) display = d;
   } catch { /* 取不到显示文本时只用原始值 */ }
-  const dateLike = PIVOT_DATE_LIKE_RX;
-  const cellOf = (v: any, disp: string | undefined): PivotCellValue => {
-    if (v === null || v === undefined || v === "") return null;
-    if (typeof v === "object") {
-      if (isPivotErrorCell(v)) return v;
-      if ("error" in v && typeof (v as any).error === "string") return pivotError((v as any).error);
-      if ("v" in v) return cellOf((v as any).v, disp);
-      return String(v);
-    }
-    if (typeof v === "number") {
-      if (!Number.isFinite(v)) return null;
-      if (disp && disp !== String(v) && dateLike.test(disp)) return disp;
-      return v;
-    }
-    if (typeof v === "string" || typeof v === "boolean") return v;
-    return String(v);
-  };
-  const grid: PivotGrid = [];
-  for (let r = 0; r < height; r++) {
-    const row: PivotCellValue[] = [];
-    for (let c = 0; c < width; c++) {
-      row.push(cellOf(values?.[r]?.[c], display?.[r]?.[c]));
-    }
-    grid.push(row);
+  return { raws, values, display };
+}
+
+/** (r,c) 的原始格：原始值矩阵优先（null 是「空格」的定义值），缺格才落 getValues */
+function rawCellAt(matrices: SourceMatrices, r: number, c: number): any {
+  const cell = matrices.raws?.[r]?.[c];
+  return cell === undefined ? matrices.values?.[r]?.[c] : cell;
+}
+
+/** (r,c) 的原始**值**：getCellDatas 的格是对象（{v, t, s}），取 .v；getValues 兜底本来就是裸值 */
+function rawCellValueAt(matrices: SourceMatrices, r: number, c: number): any {
+  const cell = rawCellAt(matrices, r, c);
+  if (cell === null || cell === undefined) return cell;
+  if (typeof cell === "object" && !isPivotErrorCell(cell)) {
+    if ("v" in cell) return (cell as any).v;
+    return cell;
   }
-  const dateOrders = probeColumnDateOrders(sheet, range, height, width, values, display);
-  return { grid, dateOrders };
+  return cell;
+}
+
+/**
+ * 源格 → 透视值（① 修复后的统一解析）：
+ *  - 原始格优先：数字保持数字（判型不再被千分位显示文本噎住）；富文本取显示文本；
+ *    错误值带错误码；公式格缓存缺失回退 getValues 的计算结果；
+ *  - 日期显示契约不变：数字格的显示文本长得像日期时仍换显示文本（按标签用）；
+ *  - raws 不可用（getValues 兜底）时，文本形状的金额（"57,027.00"/"¥1,234.5"/"85%"）
+ *    按 normalizeNumericText 剥离千分位/货币/百分号再解析；raws 在手时字符串是真实
+ *    文本（用户存成文本的），原样保留。
+ */
+function pivotCellOf(
+  matrices: SourceMatrices,
+  r: number,
+  c: number,
+  disp: string | undefined,
+  opts: { toDateIfDateCol?: (serial: number) => unknown } = {},
+): PivotCellValue {
+  let base = rawCellAt(matrices, r, c);
+  if (base === undefined) return null;
+  if (base === null || base === "") return null;
+  if (typeof base === "object") {
+    if (isPivotErrorCell(base)) return base;
+    if ("error" in base && typeof (base as any).error === "string") return pivotError((base as any).error);
+    if ((base as any).p) {
+      // 富文本格的正文在富文本对象里，v 不一定有：取显示文本
+      return disp === undefined || disp === "" || disp === null ? null : disp;
+    }
+    if ("v" in base) {
+      const inner = (base as any).v;
+      if (inner === undefined || inner === null || inner === "") {
+        // 公式格缓存值可能还没算出来（formula-write 之后立刻读）：回退 getValues 的值
+        const fb = matrices.values?.[r]?.[c];
+        if (fb === undefined || fb === null || fb === "") return null;
+        if (typeof fb === "number") return Number.isFinite(fb) ? fb : null;
+        if (typeof fb === "string") return parseNumericDisplayText(fb, matrices.raws === null);
+        return typeof fb === "boolean" ? fb : String(fb);
+      }
+      base = inner;
+    } else {
+      return String(base);
+    }
+  }
+  if (typeof base === "number") {
+    if (!Number.isFinite(base)) return null;
+    if (opts.toDateIfDateCol) return (opts.toDateIfDateCol(base) ?? null) as PivotCellValue;
+    if (disp && disp !== String(base) && PIVOT_DATE_LIKE_RX.test(disp)) return disp;
+    return base;
+  }
+  if (typeof base === "boolean") return base;
+  if (typeof base === "string") return parseNumericDisplayText(base, matrices.raws === null);
+  return String(base);
+}
+
+/**
+ * 文本 → 透视值（① 兜底）：格式化文本（千分位/货币/百分号/全角）剥出来解析成数；
+ * 其余文本原样保留。onlyWhenNoRaws 为真时只在「没有原始值矩阵」（getValues 兜底路径）
+ * 才解析——raws 在手时字符串是用户存成文本的，不偷偷转数。
+ */
+function parseNumericDisplayText(s: string, onlyWhenNoRaws: boolean): PivotCellValue {
+  if (onlyWhenNoRaws) {
+    const parsed = normalizeNumericText(s);
+    if (parsed) return parsed.value;
+  }
+  return s;
 }
 
 /* ---------- PV2-8c：类型化源网格（日期列保留 ISO 日期，不走显示文本反解——蓝本 R13） ---------- */
@@ -859,28 +969,19 @@ export function readPivotSourceGridTyped(workbook: any, source: { sheet: string;
   const height = range.end.row - range.start.row + 1;
   const width = range.end.col - range.start.col + 1;
   const fr = sheet.getRange(range.start.row - 1, range.start.col - 1, height, width);
-  let values: any[][] = [];
-  try {
-    values = fr.getValues?.() ?? [];
-  } catch {
-    values = [];
-  }
-  let display: string[][] | null = null;
-  try {
-    const d = fr.getDisplayValues?.();
-    if (Array.isArray(d)) display = d;
-  } catch { /* 取不到显示文本时只用原始值 */ }
-  // 日期列判定：每列扫最多 40 个数据格——数值格带日期格式、或本身就是 ISO 日期文本都算命中
+  const matrices = readSourceMatrices(fr);
+  // 日期列判定：每列扫最多 40 个数据格——原始值是带日期格式的数字、或本身就是 ISO 日期文本都算命中
+  // （① 起 raws 在手，日期格不再依赖「getValues 返回格式化字符串」的形状）
   const ISO_RX = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2})?$/;
   const dateCols: number[] = [];
   const dateOrders: Record<number, PivotDateOrder> = {};
-  const scanRows = Math.min(values.length - 1, 40);
+  const scanRows = Math.min(height - 1, 40);
   for (let c = 0; c < width; c++) {
     let fmtHits = 0;
     let nonEmpty = 0;
     let order: PivotDateOrder | undefined;
     for (let r = 1; r <= scanRows; r++) {
-      const v = values?.[r]?.[c];
+      const v = rawCellValueAt(matrices, r, c);
       if (v === null || v === undefined || v === "") continue;
       nonEmpty++;
       if (typeof v === "string") {
@@ -902,29 +1003,12 @@ export function readPivotSourceGridTyped(workbook: any, source: { sheet: string;
     }
   }
   const dateColSet = new Set(dateCols);
-  const dateLike = /^\s*\d{1,4}\s*[-/.年]\s*\d{1,2}(?:\s*[-/.月]\s*\d{1,2})?/;
-  const cellOf = (v: any, disp: string | undefined, isDateCol: boolean): PivotCellValue => {
-    if (v === null || v === undefined || v === "") return null;
-    if (typeof v === "object") {
-      if (isPivotErrorCell(v)) return v;
-      if ("error" in v && typeof (v as any).error === "string") return pivotError((v as any).error);
-      if ("v" in v) return cellOf((v as any).v, disp, isDateCol);
-      return String(v);
-    }
-    if (typeof v === "number") {
-      if (!Number.isFinite(v)) return null;
-      if (isDateCol) return excelSerialToIsoDate(v) ?? v;
-      if (disp && disp !== String(v) && dateLike.test(disp)) return disp;
-      return v;
-    }
-    if (typeof v === "string" || typeof v === "boolean") return v;
-    return String(v);
-  };
   const grid: PivotGrid = [];
   for (let r = 0; r < height; r++) {
     const row: PivotCellValue[] = [];
     for (let c = 0; c < width; c++) {
-      row.push(cellOf(values?.[r]?.[c], display?.[r]?.[c], dateColSet.has(c)));
+      const isDateCol = dateColSet.has(c);
+      row.push(pivotCellOf(matrices, r, c, matrices.display?.[r]?.[c], isDateCol ? { toDateIfDateCol: (serial) => excelSerialToIsoDate(serial) ?? serial } : undefined));
     }
     grid.push(row);
   }
@@ -966,6 +1050,17 @@ export interface CreatePivotResult {
   render: PivotRenderResult;
   def: PivotSessionDef;
   unitId: string;
+}
+
+/** 渲染结果 → 会话 def 的 layout 几何（④ 画布原生操作用；随每次渲染更新） */
+function pivotLayoutOf(render: PivotRenderResult, computed: PivotComputeResult): NonNullable<PivotSessionDef["layout"]> {
+  return {
+    headerRows: render.headerRows,
+    rows: render.rows,
+    cols: render.cols,
+    body: render.body.map((b) => ({ label: b.label, level: b.level, kind: b.kind })),
+    colLabels: computed.columns.map((c) => c.colLabels),
+  };
 }
 
 /**
@@ -1053,6 +1148,7 @@ export async function createPivotTable(
     headerRows: render.headerRows,
     rows: render.rows,
     cols: render.cols,
+    layout: pivotLayoutOf(render, computed),
     ...(hasPageFields ? { anchorLifted: true } : {}),
     // PV2-5：创建时带页字段选中项也留整区指纹（撤销识别与 attach 预检同口径）
     ...(pivotFilterSelectionActive(spec) ? { area: pivotAreaSignature(render) } : {}),
@@ -1065,6 +1161,17 @@ export async function createPivotTable(
 /* =====================================================================
  * 6. 应用内刷新（pivot-refresh 核心）
  * ===================================================================== */
+
+/* ---------- ②/③/④ 共用写互斥（2026-12-18）：同一张宿主表的静态区一次只有一条写链 ----------
+ * 动态刷新（②）、实时面板改档（③）、画布排序/筛选（④）都可能同时触发重算重写；
+ * 两条链交叠时后写者会拿旧 spec 覆盖新布局。applyPivotRespec 自带 per-name busy 语义
+ * （面板自己串行化），这里只给 refreshPivot 内置排队，面板侧用它把自己的 apply 也排进同一条链。 */
+let pivotWriteChain: Promise<unknown> = Promise.resolve();
+export function withPivotWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const next = pivotWriteChain.then(fn, fn);
+  pivotWriteChain = next.catch(() => undefined);
+  return next;
+}
 
 /**
  * Y2/M6（验收 2026-12-17）：重算前清洗页字段选中项——选中标签在源里已不存在（被改名 / 删除）时
@@ -1137,6 +1244,7 @@ export function computeRefreshedPivot(
     headerRows: render.headerRows,
     rows: render.rows,
     cols: render.cols,
+    layout: pivotLayoutOf(render, computed),
     // 选中项被清洗掉时（Y2/M6）不能残留旧整区指纹：静态区已是「全部」形态，旧指纹必然对不上
     ...(keepArea ? { area: pivotAreaSignature(render) } : { area: undefined }),
   };
@@ -1259,6 +1367,12 @@ export interface RefreshPivotResult {
 export interface RefreshPivotOptions {
   /** 透视表名；省略时刷新当前工作簿全部「本次会话创建」的透视表 */
   name?: string;
+  /**
+   * ② 动态刷新（2026-12-18）：按名单刷新——源表变更事件只重算「源落在被改表上」的那几张
+   * （会话 def 名 + 导入表名都算）。与 name 互斥（name 优先）；名单外的导入表不再按
+   * unsupported-imported 逐条上报（不是本次目标，刷不到不算错）。
+   */
+  names?: string[];
   lang?: Lang;
   unitId?: string;
   workbook?: any;
@@ -1295,6 +1409,10 @@ function normalizeGridRead(
  *    返回 unsupported-imported + 判定表逐条原因。纯刷新不登记 def、不动 __pivotRaw。
  */
 export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<RefreshPivotResult> {
+  return withPivotWriteLock(() => refreshPivotInner(options));
+}
+
+async function refreshPivotInner(options: RefreshPivotOptions = {}): Promise<RefreshPivotResult> {
   const lang = options.lang ?? getLang();
   // 补修⑤（G-4）：注入 workbook 的调用方（测试桩）不拉 Univer 单例——univer / appHelpers
   // 带 CSS 静态导入，Node 套件加载不了；应用内不带 workbook，两条 import 照旧（撤销分组语义不变）。
@@ -1312,13 +1430,17 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
   // PV2-2：导入表结构（有 raw 才能转；没传 raw 时导入表维持既有 unsupported-imported 口径）
   const importedParsed: ParsedPivot[] = options.importedRaw ? parsePivotsFromRaw(options.importedRaw) : [];
   const sessionNames = new Set(defs.map((d) => d.spec?.name ?? ""));
-  const importedTargets = importedParsed.filter((p) => p.name && !sessionNames.has(p.name) && (!options.name || p.name === options.name));
+  // ② 动态刷新：names 名单过滤（name 优先）；名单外的导入表不进目标、也不上报 unsupported
+  const namesFilter = options.names ? new Set(options.names.filter((n): n is string => !!n)) : null;
+  const importedTargets = importedParsed.filter((p) => p.name && !sessionNames.has(p.name) && (!options.name || p.name === options.name) && (!namesFilter || namesFilter.has(p.name)));
 
   const unsupported: RefreshUnsupportedInfo[] = [];
   const refreshed: RefreshedPivotInfo[] = [];
   const targets = options.name
     ? defs.filter((d) => d.spec?.name === options.name)
-    : defs;
+    : namesFilter
+      ? defs.filter((d) => namesFilter.has(d.spec?.name ?? ""))
+      : defs;
 
   if (options.name && !targets.length && !importedTargets.length) {
     if (importedNames.has(options.name)) {
@@ -1482,6 +1604,8 @@ export async function refreshPivot(options: RefreshPivotOptions = {}): Promise<R
   if (!options.name) {
     for (const n of importedNames) {
       if (handledNames.has(n) || sessionNames.has(n)) continue;
+      // ② 动态刷新：names 名单外的导入表不是本次目标，不按 unsupported 上报
+      if (namesFilter && !namesFilter.has(n)) continue;
       unsupported.push({
         name: n,
         code: "unsupported-imported",

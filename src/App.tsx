@@ -16,6 +16,7 @@ import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm
 import { setPromptHost, type AppPromptRequest } from "./appPrompt";
 import { aiCreateChartWith, aiUpdateChartWith, collectChartsWith, computeExpandedChartRangeWith, insertChartWith, insertQueryResultWith, onBuildSummaryWith, onOpenSummaryWith, openChartModalWith, openDataQueryWith, openEditChartWith, placeChartAnchorWith, readChartFieldsWith, type ChartWizardCtx } from "./features/chartWizard";
 import { onBuildPivotWith, onOpenPivotWith, pivotFieldNumFlags, EMPTY_PIVOT_CFG, type PivotCfg, type PivotSourceState, type PivotWizardCtx } from "./features/pivotWizard";
+import { PIVOT_AUTO_REFRESH_DEBOUNCE_MS, PIVOT_AUTO_VALUE_MUTATION_RX, collectAutoRefreshTargets, type AutoRefreshTargetSet } from "./features/pivotAutoRefresh";
 import { runTaskWith, type TaskRunnerCtx } from "./features/taskRunner";
 import { captureSheetFilters, restoreSheetFilters } from "./features/sheetFilter";
 import { applySnapshotReplacementWith, armReplaceUndoWith, collectSearchHitsWith, jumpToHitLightWith, jumpToHitWith, makeSearchSheetWith, nextHitIndexWith, readLiveCellWith, replaceAllHitsWith, replaceOneWith, runSearchWith, searchLinkJumpWith, snapshotCellOfWith, snapshotCellWriteWith, writeLiveReplacementWith, nextSearchWith, type SearchFeatureCtx } from "./features/searchFeature";
@@ -82,6 +83,7 @@ import { SummaryModal, type SummaryModalCtx } from "./modals/SummaryModal";
 import { PivotInfoModal } from "./modals/PivotInfoModal";
 import { PivotModal, type PivotModalCtx } from "./modals/PivotModal";
 import { PivotFieldPanel, type PivotFieldPanelData } from "./modals/PivotFieldPanel";
+import { PivotLabelFilter } from "./modals/PivotLabelFilter";
 import { SearchModal, type SearchModalCtx } from "./modals/SearchModal";
 import { PagesPanel, type PagesPanelCtx } from "./modals/PagesPanel";
 import { HelpCenter, type HelpCenterCtx } from "./modals/HelpCenter";
@@ -93,7 +95,7 @@ import "./App.css";
 import { useT, getLang, t as tr, tf as trf } from "./i18n";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 import { parsePivotsFromRaw, pivotListFromRaw, parseA1Span, type ParsedPivot } from "./pivot/parse";
-import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, readPivotSourceGridTyped, refreshPivot, registerPivotDef, applyPivotRespec, type ImportedOriginInfo } from "./pivot/pivotStore";
+import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, readPivotSourceGridTyped, refreshPivot, registerPivotDef, applyPivotRespec, withPivotWriteLock, type ImportedOriginInfo } from "./pivot/pivotStore";
 import { convertImportedPivot, importedSpecIssueTexts, resolvePageFieldSelection } from "./pivot/importedSpec";
 import { parseCellRef, pivotFieldNames, pivotSharedItemText, type PivotDateOrder, type PivotGrid, type PivotSpec } from "./pivot/model";
 import { pivotAxisLabels } from "./pivot/compute";
@@ -495,7 +497,15 @@ export default function App() {
     convertible: boolean;
     /** PV2-5：选中的是页字段值格时，带上该字段的下拉元数据（当前选中 + 选项清单） */
     page?: { field: string; sel: string | string[] | null; options: string[] };
+    /**
+     * ④ 画布原生排序/筛选（2026-12-18）：选中的是行/列标签格时，带上目标字段。
+     * zone="row" 靠 def.layout.body 的层级映射（任何深度都认）；zone="col" 只在单列字段时给
+     * （多列字段的表头是「A / B」连写格，v1 不猜字段）。
+     */
+    label?: { zone: "row" | "col"; field: string };
   } | null>(null);
+  /** ④2 值清单筛选弹层（工具条「筛选」点开；OK 走 onPivotBarLabelFilter 写回 spec.fieldFilters；点名固定在打开那一刻） */
+  const [pivotLabelFilter, setPivotLabelFilter] = useState<{ pivot: string; field: string; options: string[]; selected: string[] | null; anchor: HTMLElement } | null>(null);
 
   const summaryColEstimate = useMemo(() => {
     if (!showSummary || !summarySourceData.length || !sumCfg.colFields.length) return 0;
@@ -2015,6 +2025,12 @@ export default function App() {
   const markPivotPanelDirty = useCallback(() => {
     dirtyRef.current = true; setDirty(true); setStatus("k:app.status.unsaved");
   }, [dirtyRef, setDirty, setStatus]);
+  /** ③ 嵌入式字段面板跟着文档走：切标签时收起——面板的数据（def / 源网格 / unitId）
+   *  是打开那一刻的快照，宿主换了还开着会拿旧数据实时应用、写进别的文档里。
+   *  （关文档最终也会落在这里：关闭后 activeKey 换成剩余标签或新空白簿。） */
+  useEffect(() => {
+    setPivotPanel(null);
+  }, [activeKeyRef.current]);
   /** 选中工具条「刷新」：只刷当前选中的这张（单张语义，与提示条的「全部刷新」区分）。
    *  PV2-4：目标可能是导入表——带上 raw 让 refreshPivot 的导入分支跑转换判定。 */
   const onPivotBarRefresh = async (defName: string) => {
@@ -2061,10 +2077,76 @@ export default function App() {
         nextSpec = { ...prepared.spec, filterSelections: sels };
         importedOrigin = prepared.importedOrigin;
       }
-      const r = await applyPivotRespec({ unitId, name: pivotName, nextSpec, lang, ...(importedOrigin ? { importedOrigin } : {}) });
+      const r = await withPivotWriteLock(() => applyPivotRespec({ unitId, name: pivotName, nextSpec, lang, ...(importedOrigin ? { importedOrigin } : {}) }));
       if (r.ok) {
         markPivotPanelDirty();
+        syncPivotPanelBaseSpec(pivotName);
         showToast(trf("pivot.pv2.applied", { name: r.sheet ?? pivotName, rows: r.rows ?? 0, cols: r.cols ?? 0 }));
+      } else {
+        showToast(r.reason ?? tr("pivot.modal.errSpec"));
+      }
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
+  /** ④ 面板数据同步：画布原生操作（排序/筛选）改了登记表 spec 后，把新 spec 推给开着的那张
+   *  字段面板做 base——面板下一次实时应用才不会拿旧 base 把画布操作回退掉。 */
+  const syncPivotPanelBaseSpec = (pivotName: string) => {
+    setPivotPanel((prev) => {
+      if (!prev || prev.name !== pivotName) return prev;
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const fresh = getPivotDefs(unitId).find((d) => d.spec?.name === pivotName)?.spec;
+      if (!fresh || fresh === prev.baseSpec) return prev;
+      return { ...prev, baseSpec: fresh };
+    });
+  };
+  /** ④1 画布排序（2026-12-18）：选中行/列标签格 → 工具条「升序/降序」→ spec.sorts 换档 →
+   *  applyPivotRespec 同一重算管线（与②动态刷新、③实时面板共用；一个撤销批次，Ctrl+Z 回一拍）。
+   *  已是该方向的排序再点 = 取消回缺省升序（Excel 的切换语义反过来更常要「回到升序」）。 */
+  const onPivotBarSort = async (defName: string, field: string, dir: "asc" | "desc") => {
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const lang = getLang();
+      const def = getPivotDefs(unitId).find((d) => d.spec?.name === defName);
+      if (!def) return;
+      const cur = (def.spec.sorts ?? []).find((s) => s.field === field);
+      const nextSorts = [
+        ...(def.spec.sorts ?? []).filter((s) => s.field !== field),
+        ...(cur?.dir === dir ? [] : [{ field, dir }]),
+      ];
+      const nextSpec: PivotSpec = { ...def.spec, sorts: nextSorts.length ? nextSorts : undefined };
+      const r = await withPivotWriteLock(() => applyPivotRespec({ unitId, name: defName, nextSpec, lang }));
+      if (r.ok) {
+        markPivotPanelDirty();
+        syncPivotPanelBaseSpec(defName);
+        showToast(cur?.dir === dir ? trf("pivot.pv2.sortToggleOff", { field }) : dir === "asc" ? trf("pivot.pv2.sortAppliedAsc", { field }) : trf("pivot.pv2.sortAppliedDesc", { field }));
+      } else {
+        showToast(r.reason ?? tr("pivot.modal.errSpec"));
+      }
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  };
+  /** ④2 画布项筛选（2026-12-18）：选中行/列标签格 → 工具条「筛选」→ 值清单勾选 →
+   *  spec.fieldFilters[field] 写回 → 同一重算管线。全选 = 删键（无筛选）；至少保留一项。 */
+  const onPivotBarLabelFilter = async (defName: string, field: string, selected: string[]) => {
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      const unitId = String(wb?.getId?.() ?? "");
+      const lang = getLang();
+      const def = getPivotDefs(unitId).find((d) => d.spec?.name === defName);
+      if (!def) return;
+      const nextFilters = { ...(def.spec.fieldFilters ?? {}) };
+      if (selected.length) nextFilters[field] = selected;
+      else delete nextFilters[field];
+      const nextSpec: PivotSpec = { ...def.spec, fieldFilters: Object.keys(nextFilters).length ? nextFilters : undefined };
+      const r = await withPivotWriteLock(() => applyPivotRespec({ unitId, name: defName, nextSpec, lang }));
+      if (r.ok) {
+        markPivotPanelDirty();
+        syncPivotPanelBaseSpec(defName);
+        showToast(trf("pivot.pv2.applied", { name: r.sheet ?? defName, rows: r.rows ?? 0, cols: r.cols ?? 0 }));
       } else {
         showToast(r.reason ?? tr("pivot.modal.errSpec"));
       }
@@ -2082,16 +2164,117 @@ export default function App() {
   hasSummaryRef.current = has("summary");
   const importedBarCacheRef = useRef<{ raw: any; entries: { name: string; sheetName: string; sheetId: string; r1: number; c1: number; r2: number; c2: number; convertible: boolean; parsed: ParsedPivot }[] }>({ raw: null, entries: [] });
   const pageOptionsCacheRef = useRef<Map<string, { field: string; sel: string | string[] | null; options: string[] }>>(new Map());
+
+  /* ---------- ② 动态刷新（2026-12-18）：源表变更 → 防抖 → 按名单重算（与手动刷新同一管线） ----------
+   * 三个闸：
+   *  - 值相关 mutation 白名单（列宽/样式/改名等外观变更不触发，大表重算节流）；
+   *  - pivotAutoWriteRef：我们自己的透视写链（refreshPivot / 实时面板 / 画布排序筛选）写出的
+   *    静态区不再排队下一轮——宿主表与源表同表时会连环自激；
+   *  - 稀疏大文件没有透视，直接跳过。
+   * 成功静默（数字当场变，不弹提示）；失败只落状态栏一拍，手动入口（工具条/提示条）保持。 */
+  const pivotAutoTimerRef = useRef<number | null>(null);
+  const pivotAutoBusyRef = useRef(false);
+  const pivotAutoAttachedUnitRef = useRef<string | null>(null);
+  const pivotAutoWriteRef = useRef(false);
+  // dev-only 调试观测（自动化集成测试用；正式包不读）
+  const pivotAutoDebugRef = useRef<{ scheduled: number; runs: number; done: number; errors: string[]; lastTargets: AutoRefreshTargetSet | null; lastSkip?: Record<string, unknown>; busy: boolean }>({ scheduled: 0, runs: 0, done: 0, errors: [], lastTargets: null, busy: false });
+  const runPivotAutoRefresh = async (unitId: string, targets: AutoRefreshTargetSet, raw: any) => {
+    if (pivotAutoBusyRef.current) return;
+    // 调度期间用户切了文档：这次重算作废（names/unitId 是旧文档的，写进当前工作簿会串档）
+    const wbNow = (getAPI() as any)?.getActiveWorkbook?.();
+    if (!wbNow || String(wbNow.getId?.() ?? "") !== unitId) return;
+    pivotAutoBusyRef.current = true;
+    pivotAutoWriteRef.current = true;
+    pivotAutoDebugRef.current.runs += 1;
+    pivotAutoDebugRef.current.busy = true;
+    try {
+      const importedNames = raw ? pivotListFromRaw(raw).map((p) => p.name).filter(Boolean) : [];
+      const res = await refreshPivot({
+        unitId,
+        names: [...targets.defNames, ...targets.importedNames],
+        ...(importedNames.length ? { importedNames } : {}),
+        importedRaw: raw,
+      });
+      if (!res.ok && (res.refreshed.length || res.unsupported.length) && res.reason) {
+        setStatus(trf("pivot.autoRefresh.failedStatus", { reason: res.reason }));
+      }
+    } catch (e: any) {
+      pivotAutoDebugRef.current.errors.push(String(e?.message ?? e).slice(0, 200));
+    } finally {
+      pivotAutoBusyRef.current = false;
+      pivotAutoDebugRef.current.busy = false;
+      pivotAutoDebugRef.current.done += 1;
+      // 写完留一小拍再放开闸，等引擎把这次写的 mutation 回调吐完
+      window.setTimeout(() => { pivotAutoWriteRef.current = false; }, 60);
+    }
+  };
+  const schedulePivotAutoRefresh = (subUnitId: string, commandId: string) => {
+    const dbg = pivotAutoDebugRef.current;
+    const skip = (why: string): void => {
+      dbg.lastSkip = { commandId, why, writeRef: pivotAutoWriteRef.current, busy: pivotAutoBusyRef.current };
+    };
+    if (!PIVOT_AUTO_VALUE_MUTATION_RX.test(commandId)) { skip("whitelist"); return; }
+    if (pivotAutoWriteRef.current || pivotAutoBusyRef.current) { skip("writing"); return; }
+    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    if (!doc || doc.sparse || !hasSummaryRef.current) { skip(`doc:${!!doc}/sparse:${!!doc?.sparse}/summary:${hasSummaryRef.current}`); return; }
+    try {
+      const wb = (getAPI() as any)?.getActiveWorkbook?.();
+      if (!wb) { skip("no-wb"); return; }
+      const sheet = subUnitId ? wb.getSheetBySheetId?.(subUnitId) : wb.getActiveSheet?.();
+      const sheetName = String(sheet?.getSheetName?.() ?? "");
+      if (!sheetName) { skip("no-sheet"); return; }
+      const unitId = String(wb.getId?.() ?? "");
+      const defs = unitId ? getPivotDefs(unitId) : [];
+      const raw = doc.pivotRaw ?? doc.snapshot?.__pivotRaw ?? null;
+      const sessionNames = new Set(defs.map((d) => d.spec?.name ?? ""));
+      const sheetIds = (raw as { sheetIds?: Record<string, string> } | null | undefined)?.sheetIds ?? {};
+      const importedEntries = raw
+        ? parsePivotsFromRaw(raw)
+            .filter((p) => p.name && !sessionNames.has(p.name))
+            .map((p) => ({ name: p.name, sourceSheet: p.source?.sheet ?? "", sourceSheetId: String(sheetIds[p.source?.sheet ?? ""] ?? "") }))
+        : [];
+      const targets = collectAutoRefreshTargets(subUnitId, sheetName, defs, importedEntries);
+      if (!targets.defNames.length && !targets.importedNames.length) {
+        skip(`no-targets:defs=${defs.length} sheet="${sheetName}" srcs=${defs.map((d) => `${d.spec?.name}@${d.spec?.source?.sheet}`).join(",")}`);
+        return;
+      }
+      pivotAutoDebugRef.current.scheduled += 1;
+      pivotAutoDebugRef.current.lastTargets = targets;
+      if (pivotAutoTimerRef.current !== null) window.clearTimeout(pivotAutoTimerRef.current);
+      const rawSnapshot = raw;
+      pivotAutoTimerRef.current = window.setTimeout(() => {
+        pivotAutoTimerRef.current = null;
+        void runPivotAutoRefresh(unitId, targets, rawSnapshot);
+      }, PIVOT_AUTO_REFRESH_DEBOUNCE_MS);
+    } catch { /* 引擎未就绪：本轮不排 */ }
+  };
+
   useEffect(() => {
     const tick = () => {
       try {
         const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
         const wb = (getAPI() as any)?.getActiveWorkbook?.();
+        // ② 动态刷新的第二条挂载线：app 级命令服务在连续多文档（disposeUnit/createWorkbook）
+        // 之后会漏派发新 unit 的 mutation（e2e 实测），unit 级 commandService 是可靠派发点——
+        // 活动 workbook 换人时补挂一个（每 unit 一次；重复调度被防抖定时器天然合并）。
+        const wbUnitId = String(wb?.getId?.() ?? "");
+        if (wb && wbUnitId && pivotAutoAttachedUnitRef.current !== wbUnitId) {
+          const wbSvc = (wb as any)._commandService;
+          if (wbSvc?.onCommandExecuted) {
+            pivotAutoAttachedUnitRef.current = wbUnitId;
+            try {
+              wbSvc.onCommandExecuted((commandInfo: any) => {
+                if (commandInfo?.type === 2) schedulePivotAutoRefresh(String(commandInfo?.params?.subUnitId ?? ""), String(commandInfo?.id ?? ""));
+              });
+            } catch { /* 挂不上就靠 app 级监听 */ }
+          }
+        }
         const sheet = wb?.getActiveSheet?.();
         let hit: string | null = null;
         let hitOrigin: "created" | "imported" = "created";
         let hitConvertible = false;
         let hitPage: { field: string; sel: string | string[] | null; options: string[] } | undefined;
+        let hitLabel: { zone: "row" | "col"; field: string } | undefined;
         if (hasSummaryRef.current && doc && !doc.sparse && wb && sheet) {
           const unitId = String(wb.getId?.() ?? "");
           const defs = unitId ? getPivotDefs(unitId) : [];
@@ -2125,6 +2308,22 @@ export default function App() {
                 if (!inTable && !inPageStrip) continue;
                 hit = spec.name;
                 hitOrigin = "created";
+                // ④ 行/列标签格 → 排序/筛选目标字段：行标签靠 def.layout.body 的层级映射
+                //（缩进列合并布局，列位置对不上字段；层级在 def 里每次渲染都更新着），
+                // 列标签只在单列字段时给（多列字段表头是「A / B」连写格，不猜）。
+                const ly = def.layout;
+                if (ly && ly.rows === def.rows && ly.cols === def.cols) {
+                  const rr = selR1 - r1;
+                  const cc = selC1 - c1;
+                  if (cc === 0 && rr >= ly.headerRows && rr < ly.rows) {
+                    const b = ly.body[rr - ly.headerRows];
+                    if (b && b.kind !== "grandTotal" && spec.rows[b.level]) {
+                      hitLabel = { zone: "row", field: spec.rows[b.level] };
+                    }
+                  } else if (spec.cols.length === 1 && ly.headerRows >= 2 && rr === 1 && cc >= 1 && (ly.colLabels[cc - 1]?.length ?? 0) > 0) {
+                    hitLabel = { zone: "col", field: spec.cols[0] };
+                  }
+                }
                 if (pageIdx >= 0) {
                   const f = filters[pageIdx];
                   const cacheKey = `${unitId}|${spec.name}|${f}`;
@@ -2199,11 +2398,13 @@ export default function App() {
           }
         }
         const pageKey = hitPage ? `${hitPage.field}|${JSON.stringify(hitPage.sel)}|${hitPage.options.length}` : "";
+        const labelKey = hitLabel ? `${hitLabel.zone}|${hitLabel.field}` : "";
         setPivotBar((prev) => {
           const prevKey = prev?.page ? `${prev.page.field}|${JSON.stringify(prev.page.sel)}|${prev.page.options.length}` : "";
-          const same = prev && hit && prev.name === hit && prev.origin === hitOrigin && prev.convertible === hitConvertible && prevKey === pageKey;
+          const prevLabelKey = prev?.label ? `${prev.label.zone}|${prev.label.field}` : "";
+          const same = prev && hit && prev.name === hit && prev.origin === hitOrigin && prev.convertible === hitConvertible && prevKey === pageKey && prevLabelKey === labelKey;
           if (same) return prev;
-          return hit ? { name: hit, origin: hitOrigin, convertible: hitConvertible, ...(hitPage ? { page: hitPage } : {}) } : null;
+          return hit ? { name: hit, origin: hitOrigin, convertible: hitConvertible, ...(hitPage ? { page: hitPage } : {}), ...(hitLabel ? { label: hitLabel } : {}) } : null;
         });
       } catch { /* 引擎未就绪：本轮不更新 */ }
     };
@@ -2646,6 +2847,8 @@ export default function App() {
           } else if (commandId === "sheet.mutation.insert-sheet" || commandId === "sheet.mutation.remove-sheet" || commandId === "sheet.mutation.set-worksheet-order") {
             alignAttachedSheetNames();
           }
+          // ② 动态刷新：值相关变更落在某张透视表的源表上时，防抖排队按名单重算（见上方三个闸）
+          schedulePivotAutoRefresh(String(commandInfo?.params?.subUnitId ?? ""), commandId);
           // 深色主题下新增的工作表也要有浅色默认字
           if (themeRef.current === "dark") applyCanvasTextTone(true);
         }
@@ -2664,6 +2867,7 @@ export default function App() {
         pages: () => (pagesRef.current[activeKeyRef.current] ?? []).map((p: any) => ({ title: p.title })),
         agentRun: (name: string, args: any) => runAgentToolRef.current ? runAgentToolRef.current(name, args) : Promise.reject(new Error(tr("app.err.toolLayerNotReady"))),
         runTask: (id: string, params: any) => runTaskRef.current ? runTaskRef.current(id, params) : Promise.reject(new Error(tr("app.err.taskLayerNotReady"))),
+        pivotAutoDebug: () => ({ ...pivotAutoDebugRef.current }),
         meta: (force?: boolean) => {
           const m = getMeta(!!force);
           return m ? { ...m, sheets: m.sheets.map((s) => ({ ...s, desc: describeSheet(s) })) } : null;
@@ -4581,7 +4785,7 @@ export default function App() {
   return (
     // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
     // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (pivotPanel ? " pivot-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
       <div className="topbar titlebar">
         {has("fullscreenBtn") && (
@@ -4706,8 +4910,10 @@ export default function App() {
       {/* 透视选中工具条（PV2-3/PV2-4，蓝本 §5.1-B 完整三按钮形态）：选区落进某张透视表的
           location 时浮现。画布上方悬浮，非模态。会话表（含导入改档过户的）：刷新｜字段面板｜信息；
           导入表只在「可转换」时给编辑入口，不可转换的给 信息（只读视图 + 逐条原因）。
-          PV2-5：选中页字段值格时，条上多一个该页字段的原生下拉（改选即应用，蓝本 §5.4 已裁口径） */}
-      {pivotBar && !activeDocIsSparse() && has("summary") && !pivotPanel && (
+          PV2-5：选中页字段值格时，条上多一个该页字段的原生下拉（改选即应用，蓝本 §5.4 已裁口径）
+          ④（2026-12-18）：字段面板开成右侧边栏后画布仍可交互——面板开着也保留工具条，
+          行/列标签格上出现 排序/筛选（画布原生操作，走同一重算管线） */}
+      {pivotBar && !activeDocIsSparse() && has("summary") && (
         <div className="pivot-sel-bar" role="toolbar" aria-label={tr("pivot.pv2.toolbar")} data-pivot={pivotBar.name}>
           <span className="pivot-sel-bar-name">{pivotBar.name}</span>
           {pivotBar.page && (() => {
@@ -4730,6 +4936,34 @@ export default function App() {
           })()}
           <button className="pivot-sel-bar-btn" title={tr("pivot.refreshTip")} aria-label={tr("pivot.refreshTip")}
             onClick={() => void onPivotBarRefresh(pivotBar.name)}>{tr("pivot.refreshBtn")}</button>
+          {/* ④ 行/列标签格上的原生排序/筛选（同一重算管线；升降序按当前档切换，筛选弹值清单） */}
+          {pivotBar.label && (() => {
+            const wb2 = (getAPI() as any)?.getActiveWorkbook?.();
+            const unit2 = String(wb2?.getId?.() ?? "");
+            const barDef = getPivotDefs(unit2).find((d) => d.spec?.name === pivotBar.name);
+            const sortDir = barDef?.spec?.sorts?.find((s) => s.field === pivotBar.label!.field)?.dir;
+            return (
+              <span className="pivot-bar-label-ops" role="group" aria-label={pivotBar.label.field}>
+                <button className="pivot-sel-bar-btn" data-pivot-sort={sortDir === "asc" ? "on" : "off"} title={trf("pivot.pv2.sortAsc", { field: pivotBar.label.field })}
+                  onClick={() => void onPivotBarSort(pivotBar.name, pivotBar.label!.field, "asc")}>{tr("pivot.sortAsc")}</button>
+                <button className="pivot-sel-bar-btn" data-pivot-sort={sortDir === "desc" ? "on" : "off"} title={trf("pivot.pv2.sortDesc", { field: pivotBar.label.field })}
+                  onClick={() => void onPivotBarSort(pivotBar.name, pivotBar.label!.field, "desc")}>{tr("pivot.sortDesc")}</button>
+                <button className="pivot-sel-bar-btn pivot-bar-filter-entry" data-pivot-filter={barDef?.spec?.fieldFilters?.[pivotBar.label.field]?.length ? "on" : "off"}
+                  title={trf("pivot.pv2.labelFilter", { field: pivotBar.label.field })}
+                  onClick={(e) => {
+                    const def3 = getPivotDefs(unit2).find((d) => d.spec?.name === pivotBar.name);
+                    if (!def3) return;
+                    let options: string[] = [];
+                    try {
+                      const grid = readPivotSourceGrid(wb2, def3.spec.source, getLang()).grid;
+                      const colIdx = pivotFieldNames(grid).indexOf(pivotBar.label!.field);
+                      if (colIdx >= 0) options = pivotAxisLabels(grid, colIdx, { lang: getLang() });
+                    } catch { options = []; }
+                    setPivotLabelFilter({ pivot: pivotBar.name, field: pivotBar.label!.field, options, selected: def3.spec.fieldFilters?.[pivotBar.label!.field] ?? null, anchor: e.currentTarget });
+                  }}>{tr("pivot.filter")}</button>
+              </span>
+            );
+          })()}
           {(pivotBar.origin === "created" || pivotBar.convertible) && (
             <button className="pivot-sel-bar-btn pivot-panel-entry" title={tr("pivot.pv2.panelTitle")}
               onClick={() => openPivotFieldPanel(pivotBar.name)}>{tr("pivot.pv2.editFields")}</button>
@@ -4737,6 +4971,18 @@ export default function App() {
           <button className="pivot-sel-bar-btn pivot-info-entry" title={tr("pivot.view")} aria-label={tr("pivot.view")}
             onClick={() => openPivotInfo()}>{tr("pivot.view")}</button>
         </div>
+      )}
+
+      {/* ④2 值清单筛选弹层（mask 的兄弟节点位置；OK/清除走 onPivotBarLabelFilter 写回重算） */}
+      {pivotLabelFilter && (
+        <PivotLabelFilter
+          anchor={pivotLabelFilter.anchor}
+          field={pivotLabelFilter.field}
+          selected={pivotLabelFilter.selected}
+          options={pivotLabelFilter.options}
+          onApply={(sel) => void onPivotBarLabelFilter(pivotLabelFilter.pivot, pivotLabelFilter.field, sel)}
+          onClose={() => setPivotLabelFilter(null)}
+        />
       )}
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
@@ -5198,6 +5444,7 @@ export default function App() {
       {showPivot && pivotFieldsState && pivotSource && <PivotModal ctx={pivotModalCtx} />}
       {pivotPanel && (
         <PivotFieldPanel
+          key={`${pivotPanel.unitId}:${pivotPanel.name}`}
           data={pivotPanel}
           onClose={closePivotPanel}
           onDirty={markPivotPanelDirty}
