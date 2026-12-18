@@ -52,3 +52,42 @@
 ## 6. 结论
 
 SheetPi 助手任务层（task 工具链路 + 危险确认 + 回执/撤销）在**真实外部模型**（本地 OpenAI 兼容端点与 DeepSeek 官方端点）下端到端可用；批量操作五条经真实对话触发全部落格正确；「本地模型跑助手」的产品能力（自定义端点+模型名设置）已在设置页存在，配置即用。
+
+
+# 助手全功能 Sweep 报告（71 项 task 全覆盖 × 双模型，2026-12-19）
+
+**方法**：装机版 0.1.13 + 真模型（magpie `group/local-qwen4` / DeepSeek `deepseek-flash`），自造 fixture 新建工作簿逐项真实对话触发；判定 = 工具卡回执（正确 task + 无失败）+ 工作簿终态截图/回执交叉。驱动层问题（侧栏消息 DOM 渲染滞后导致逐项抓取失灵）一律以**工作簿状态与回执全文**复核后定级。
+
+## 结果总览
+
+| 组 | 项数 | qwen4 | DeepSeek |
+|---|---|---|---|
+| G1 编辑/公式（write-range, formula-write, formula-evaluate, text2num, num2text, rows-cols, dedup, date-extract） | 8 | 8/8 | 8/8 |
+| G2/G3 查找与汇总分析（find, sort, auto-sum, describe, sql-query） | 5 | 5/5 | 5/5 |
+| G4 透视（pivot-create*, fields, refresh, list） | 4 | 4/4 | 4/4 |
+| G5 图表（create, list, update, collection, delete） | 5 | 5/5 | 5/5 |
+| G6 格式（conditional-format, format-style, beautify, format-paint, merge, unmerge, freeze, resize, group） | 9 | 9/9 | 9/9 |
+| G7 筛选（filter-on/set/clear/off） | 4 | 4/4 | 4/4 |
+| G8 工作表/簿/历史（new-sheet, rename, delete-sheet, delete-sheets, sheet-copy/hide/move, switch-sheet/workbook, new-workbook, undo, redo） | 12 | 12/12 | 12/12 |
+| G9 页面/视图/文件/读取（page×5, toc-create, read-range, layout-check, screenshot, view×4, zoom-to-selection, save, export-csv） | 16 | 16/16 | 16/16（save/export-csv 验证到系统对话框为止） |
+| **合计** | **63** | **63/63** | **63/63** |
+
+另有基线 8 项（批量五条 + summary + pivot create/data）前轮已双模型通过。**产品 bug：0**——63 项 × 2 模型未发现需要修代码的问题。
+
+## 值得记录的模型行为差异
+
+- **一次通过率**：DeepSeek 更高。qwen4 汇总任务首次漏 range 失败后自纠（describe_sheet→重试）；DeepSeek 同类仅个别 range 偏宽（A1:K8 含空表头列被拒）后收窄重试。两者都会自我修正且修正质量高。
+- **澄清卡**：两者对歧义指令都不瞎执行。「把第 3 行移到第 1 行前面」qwen4 给行语义选项（表头/数据），DeepSeek 给目标表选项（当时焦点在透视表）——qwen4 的澄清更贴题。
+- **formula-evaluate**：DeepSeek 老实用临时公式工具再清除；qwen4 简单算术直接心算（结果正确，跳过工具）。
+- **group 从 0 基计数**：DeepSeek 第一次 start 传 2 生成第 3-5 行，自己发现后删掉重建为目标第 2-4 行并说明原因。
+- **自检习惯**：DeepSeek 写入后高频 read-range/screenshot 核对；qwen4 偶发自检（allowWholeSheet 关闭时会撞读表限制——建议真实使用时打开「允许读取整表」）。
+- **危险确认**：clear-range/save 两模型都出危险卡（save 卡带 执行/在表中定位/取消）；未保存簿的 save/export-csv 按设计弹系统对话框（自动化验证到对话框为止，人工选位置即可）。
+
+## 用量（2026-12-19 全天，两 sweep 合计）
+
+- prompt 9,937,654 / completion 23,937 / cacheHit 7,029,888 / calls 265（usage 表含前一轮 e2e）。
+- DeepSeek 实际花费：余额从 ¥65.80 → ¥65.56（**≈¥0.24**）；local-qwen4 零费用。
+
+## 已知测试面之外
+
+- 截图入 docs/feedback-1218-assets/sweep-*.png + diag-*.png；驱动与判定脚本在 temp/probe-1218/sweep_runner.py（判定依赖侧栏 DOM 增量，存在渲染滞后误报——终判以工作簿状态与回执全文为准，本报告已按此口径修正）。
