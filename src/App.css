@@ -2606,7 +2606,8 @@ body.voice-open .nav-ball.big { display: none; }
 /* ================= 数据透视表创建弹窗（PB-4，只追加不改既有） ================= */
 .pivot-modal { width: min(760px, calc(100vw - 48px)); text-align: left; }
 .pivot-modal.pivot-modal-wide {
-  width: min(1120px, calc(100vw - 48px));
+  /* 与字段面板同口径：小视口收窄留边（主人反馈 2026-12-18 高分屏下 1120px 太满） */
+  width: min(1120px, max(880px, calc(100vw - 280px)));
   max-height: calc(100vh - 64px);
   display: flex; flex-direction: column; overflow: hidden;
   margin: auto; /* mask 是 flex 居中容器：margin:auto 让超高弹窗安全居中（flexbox 规范行为），不再被裁顶 */
@@ -2737,7 +2738,9 @@ body.voice-open .nav-ball.big { display: none; }
   position: fixed;
   left: 50%; top: 156px; /* 顶栏/工具栏/公式栏之下，不挡菜单栏 */
   transform: translateX(-50%);
-  width: min(1120px, calc(100vw - 32px));
+  /* 主人反馈（2026-12-18）：高分屏 200% 缩放下 CSS 视口只有 ~1280px，固定 1120px 占 87% 窗宽太满——
+     视口不足时收窄留出两侧呼吸空间（下限 880px 保四区/预览可用），大屏仍取 1120px 舒适上限 */
+  width: min(1120px, max(880px, calc(100vw - 320px)));
   max-height: calc(100vh - 200px);
   z-index: 70;
   background: var(--surface);
