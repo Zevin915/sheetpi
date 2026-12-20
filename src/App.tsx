@@ -4795,7 +4795,8 @@ export default function App() {
   return (
     // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
     // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}
+      style={{ "--agent-w": `${aiPrefs.agentWidthPx}px` } as React.CSSProperties}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
       <div className="topbar titlebar">
         {has("fullscreenBtn") && (
@@ -5539,6 +5540,8 @@ export default function App() {
       )}
       {(showAgent || showVoice) && (
         <AgentSidebar
+          agentWidth={aiPrefs.agentWidthPx}
+          onAgentWidthResize={(px: number) => updateAiPrefs({ agentWidthPx: px })}
           apiKey={agentKey}
           provider={aiProvider}
           prefsSummary={prefsPrompt(aiPrefs)}

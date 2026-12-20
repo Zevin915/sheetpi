@@ -98,6 +98,19 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
 
       <div className="settings-group">
         <div className="settings-group-title">{t("aiSettings.grp.model")}</div>
+        {/* 主人反馈（2026-12-20）：助手栏宽度档位（当前默认=宽）；拖助手左缘可自由调整 */}
+        <div className="pref-row">
+          <span className="pref-label">{t("aiSettings.widthLabel")}</span>
+          <div className="seg">
+            <button className={"seg-btn" + (prefs.agentWidthPx === 300 ? " on" : "")}
+              onClick={() => onChange({ agentWidthPx: 300 })}>{t("aiSettings.widthNarrow")}</button>
+            <button className={"seg-btn" + (prefs.agentWidthPx === 344 ? " on" : "")}
+              onClick={() => onChange({ agentWidthPx: 344 })}>{t("aiSettings.widthStandard")}</button>
+            <button className={"seg-btn" + (prefs.agentWidthPx === 392 ? " on" : "")}
+              onClick={() => onChange({ agentWidthPx: 392 })}>{t("aiSettings.widthWide")}</button>
+          </div>
+          <span className="pref-note">{tf("aiSettings.widthNote", { n: prefs.agentWidthPx })}</span>
+        </div>
         <div className="pref-row">
           <span className="pref-label">{t("aiSettings.providerLabel")}</span>
           <div className="seg">

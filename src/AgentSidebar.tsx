@@ -55,6 +55,9 @@ export interface AgentContextInfo {
 }
 
 interface Props {
+  /** 助手侧栏宽度（px）：设置档位或拖左缘调整 */
+  agentWidth?: number;
+  onAgentWidthResize?: (px: number) => void;
   apiKey: string;
   /** 当前提供方：DeepSeek 云端 / OpenAI 兼容本地服务。所有真实模型调用都要带上 */
   provider: AiProviderConfig;
@@ -316,7 +319,7 @@ const SPEAK_WATCHDOG_MIN_MS = 15000;
 const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -348,6 +351,8 @@ export function AgentSidebar(props: Props) {
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [pendingFiles, setPendingFiles] = useState<{ name: string; size: number; type: string; text?: string; dataUrl?: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 主人反馈（2026-12-20）：助手宽度拖拽——hook 必须在 voiceMode 早退之前声明（否则 hook 数量随模式变化，React 崩树）
+  const dragBaseRef = useRef(0);
   const [capturing, setCapturing] = useState(false);
   const [captureRect, setCaptureRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const captureStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -2252,8 +2257,32 @@ export function AgentSidebar(props: Props) {
     );
   }
 
+  // 主人反馈（2026-12-20）：助手宽度可自由拉伸——左缘拖拽把手（280–560 夹取，实时生效并持久化）
+  const onDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragBaseRef.current = agentWidth ?? 392;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onDragPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragBaseRef.current) return;
+    const w = Math.min(560, Math.max(280, Math.round(window.innerWidth - e.clientX)));
+    if (Math.abs(w - dragBaseRef.current) >= 1) {
+      dragBaseRef.current = w;
+      onAgentWidthResize?.(w);
+    }
+  };
+  const onDragPointerUp = () => { dragBaseRef.current = 0; };
+
   return (
     <aside className="agent-sidebar" aria-label={tr("sb.assistant")}>
+      <div
+        className="agent-drag-handle"
+        title="拖拽调整宽度"
+        onPointerDown={onDragPointerDown}
+        onPointerMove={onDragPointerMove}
+        onPointerUp={onDragPointerUp}
+        onPointerCancel={onDragPointerUp}
+      />
       <div className="agent-sidebar-head">
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">

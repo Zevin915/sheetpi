@@ -73,6 +73,8 @@ export interface AiPrefs {
   customInstructions: string;
   /** AI 伴随：鼠标停着不动时，在对象旁给一排可点的建议 */
   companion: CompanionPrefs;
+  /** 助手侧栏宽度（px，280–560；设置预设或拖左缘调整） */
+  agentWidthPx: number;
   /** 语音唤醒词的“同音写法”：模型生成一次后存下来（语音识别偶尔会把唤醒词写错），同一个唤醒词不重复请求 */
   wakeVariants?: { word: string; list: string[] };
 }
@@ -115,6 +117,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   showToolCalls: true,
   contextScope: "selection",
   allowWholeSheet: false,
+  agentWidthPx: 392,
   keepHistory: true,
   webSearch: false,
   autoCompact: true,
@@ -155,6 +158,11 @@ export function loadAiPrefs(): AiPrefs {
   prefs.localBaseUrl = String(prefs.localBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.localBaseUrl;
   prefs.localModel = String(prefs.localModel ?? "").trim() || DEFAULT_AI_PREFS.localModel;
   prefs.localVision = prefs.localVision !== false;
+  // 助手栏宽度是后加字段：非法/缺省回到 392（宽），夹取 280–560
+  {
+    const w = Number(prefs.agentWidthPx);
+    prefs.agentWidthPx = Number.isFinite(w) && w > 0 ? Math.min(560, Math.max(280, Math.round(w))) : DEFAULT_AI_PREFS.agentWidthPx;
+  }
   // AI 伴随是后加的字段：旧存档里没有，或者只有一部分，都按默认值补齐
   const storedCompanion: any = prefs.companion || {};
   const storedObjects: any = storedCompanion.objects || {};
