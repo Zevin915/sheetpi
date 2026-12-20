@@ -98,8 +98,9 @@ export const enUS: MessageTree = {
     focusSheetShort: "Focused sheet",
     grp: {
       companion: "AI Companion",
-      connection: "Connection",
-      context: "Context",
+      connection: "Connection",      sidebar: "Sidebar",
+            voice: "Voice",
+      context: "Context & chat",
       interaction: "Interaction",
       model: "Model",
       privacy: "Privacy",

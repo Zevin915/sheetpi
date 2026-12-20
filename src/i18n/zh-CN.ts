@@ -93,8 +93,9 @@ export const zhCN = {
     focusSheetShort: "焦点工作表",
     grp: {
       companion: "AI 伴随",
-      connection: "连接",
-      context: "上下文",
+      connection: "连接",      sidebar: "侧栏",
+            voice: "语音",
+      context: "对话与上下文",
       interaction: "交互",
       model: "模型",
       privacy: "隐私",

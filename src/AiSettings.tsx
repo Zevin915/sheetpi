@@ -98,19 +98,6 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
 
       <div className="settings-group">
         <div className="settings-group-title">{t("aiSettings.grp.model")}</div>
-        {/* 主人反馈（2026-12-20）：助手栏宽度档位（当前默认=宽）；拖助手左缘可自由调整 */}
-        <div className="pref-row">
-          <span className="pref-label">{t("aiSettings.widthLabel")}</span>
-          <div className="seg">
-            <button className={"seg-btn" + (prefs.agentWidthPx === 300 ? " on" : "")}
-              onClick={() => onChange({ agentWidthPx: 300 })}>{t("aiSettings.widthNarrow")}</button>
-            <button className={"seg-btn" + (prefs.agentWidthPx === 344 ? " on" : "")}
-              onClick={() => onChange({ agentWidthPx: 344 })}>{t("aiSettings.widthStandard")}</button>
-            <button className={"seg-btn" + (prefs.agentWidthPx === 392 ? " on" : "")}
-              onClick={() => onChange({ agentWidthPx: 392 })}>{t("aiSettings.widthWide")}</button>
-          </div>
-          <span className="pref-note">{tf("aiSettings.widthNote", { n: prefs.agentWidthPx })}</span>
-        </div>
         <div className="pref-row">
           <span className="pref-label">{t("aiSettings.providerLabel")}</span>
           <div className="seg">
@@ -167,6 +154,58 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         </div>
       </div>
 
+
+      <div className="settings-group">
+        <div className="settings-group-title">{t("aiSettings.grp.sidebar")}</div>
+        {/* 主人反馈（2026-12-20）：助手栏宽度档位（当前默认=宽）；拖助手左缘可自由调整 */}
+        <div className="pref-row">
+          <span className="pref-label">{t("aiSettings.widthLabel")}</span>
+          <div className="seg">
+            <button className={"seg-btn" + (prefs.agentWidthPx === 300 ? " on" : "")}
+              onClick={() => onChange({ agentWidthPx: 300 })}>{t("aiSettings.widthNarrow")}</button>
+            <button className={"seg-btn" + (prefs.agentWidthPx === 344 ? " on" : "")}
+              onClick={() => onChange({ agentWidthPx: 344 })}>{t("aiSettings.widthStandard")}</button>
+            <button className={"seg-btn" + (prefs.agentWidthPx === 392 ? " on" : "")}
+              onClick={() => onChange({ agentWidthPx: 392 })}>{t("aiSettings.widthWide")}</button>
+          </div>
+          <span className="pref-note">{tf("aiSettings.widthNote", { n: prefs.agentWidthPx })}</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">{t("aiSettings.permissionMode")}</span>
+          <div className="seg">
+            {([["ask", t("aiSettings.mode.ask")], ["approve", t("aiSettings.mode.approve")], ["auto", t("aiSettings.mode.auto")]] as const).map(([k, label]) => (
+              <button key={k} className={"seg-btn" + (prefs.permissionMode === k ? " on" : "")}
+                onClick={() => onChange({ permissionMode: k })}>{label}</button>
+            ))}
+          </div>
+          <span className="pref-note">{t("aiSettings.permissionNote")}</span>
+        </div>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={prefs.showToolCalls} onChange={(e) => onChange({ showToolCalls: e.target.checked })} />
+            {t("aiSettings.showToolCalls")}
+          </label>
+          <span className="pref-note">{t("aiSettings.showToolCallsNote")}</span>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">{t("aiSettings.replyStyle")}</span>
+          <div className="seg">
+            <button className={"seg-btn" + (prefs.replyStyle === "concise" ? " on" : "")}
+              onClick={() => onChange({ replyStyle: "concise" })}>{t("aiSettings.styleConcise")}</button>
+            <button className={"seg-btn" + (prefs.replyStyle === "detailed" ? " on" : "")}
+              onClick={() => onChange({ replyStyle: "detailed" })}>{t("aiSettings.styleDetailed")}</button>
+          </div>
+        </div>
+        <div className="pref-row">
+          <span className="pref-label">{t("aiSettings.languageLabel")}</span>
+          <div className="seg">
+            {([["auto", t("aiSettings.lang.auto")], ["zh", t("aiSettings.lang.zh")], ["en", "English"]] as const).map(([k, label]) => (
+              <button key={k} className={"seg-btn" + (prefs.language === k ? " on" : "")}
+                onClick={() => onChange({ language: k })}>{label}</button>
+            ))}
+          </div>
+        </div>
+      </div>
       <div className="settings-group">
         <div className="settings-group-title">{t("aiSettings.grp.interaction")}</div>
         <div className="pref-row">
@@ -182,6 +221,11 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           </div>
           <span className="pref-note">{t("aiSettings.toolRoundsNote")}</span>
         </div>
+      </div>
+
+
+      <div className="settings-group">
+        <div className="settings-group-title">{t("aiSettings.grp.voice")}</div>
         <div className="pref-row">
           <span className="pref-label">{t("aiSettings.wakeWord")}</span>
           <input className="input" style={{ maxWidth: 220 }} value={prefs.wakeWord}
@@ -231,41 +275,6 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <input type="range" min={0.7} max={1.3} step={0.05} value={prefs.voicePitch}
             onChange={(e) => onChange({ voicePitch: Number(e.target.value) })} />
           <span className="pref-note">{prefs.voicePitch.toFixed(2)}</span>
-        </div>
-        <div className="pref-row">
-          <span className="pref-label">{t("aiSettings.permissionMode")}</span>
-          <div className="seg">
-            {([["ask", t("aiSettings.mode.ask")], ["approve", t("aiSettings.mode.approve")], ["auto", t("aiSettings.mode.auto")]] as const).map(([k, label]) => (
-              <button key={k} className={"seg-btn" + (prefs.permissionMode === k ? " on" : "")}
-                onClick={() => onChange({ permissionMode: k })}>{label}</button>
-            ))}
-          </div>
-          <span className="pref-note">{t("aiSettings.permissionNote")}</span>
-        </div>
-        <div className="pref-row">
-          <label className="pref-check">
-            <input type="checkbox" checked={prefs.showToolCalls} onChange={(e) => onChange({ showToolCalls: e.target.checked })} />
-            {t("aiSettings.showToolCalls")}
-          </label>
-          <span className="pref-note">{t("aiSettings.showToolCallsNote")}</span>
-        </div>
-        <div className="pref-row">
-          <span className="pref-label">{t("aiSettings.replyStyle")}</span>
-          <div className="seg">
-            <button className={"seg-btn" + (prefs.replyStyle === "concise" ? " on" : "")}
-              onClick={() => onChange({ replyStyle: "concise" })}>{t("aiSettings.styleConcise")}</button>
-            <button className={"seg-btn" + (prefs.replyStyle === "detailed" ? " on" : "")}
-              onClick={() => onChange({ replyStyle: "detailed" })}>{t("aiSettings.styleDetailed")}</button>
-          </div>
-        </div>
-        <div className="pref-row">
-          <span className="pref-label">{t("aiSettings.languageLabel")}</span>
-          <div className="seg">
-            {([["auto", t("aiSettings.lang.auto")], ["zh", t("aiSettings.lang.zh")], ["en", "English"]] as const).map(([k, label]) => (
-              <button key={k} className={"seg-btn" + (prefs.language === k ? " on" : "")}
-                onClick={() => onChange({ language: k })}>{label}</button>
-            ))}
-          </div>
         </div>
       </div>
 
