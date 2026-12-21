@@ -718,20 +718,23 @@ export function writePivotRenderToSheet(
     // 数据区按列回填数字格式（渲染本身不继承源列格式；只回填有值的格，空白格保持空白）。
     // PV2-6：渲染自带 numFmt 的格（值显示方式百分比档 0.00%）优先——百分比列不能被旧的
     // 源列格式（如 #,##0）盖掉，否则刷新后显示 0.1234 而不是 12.34%（蓝本 R11 同源问题）
-    // 主人反馈（2026-12-20 图3）：源列没有数字格式的数值格默认按「最多 2 位小数」显示，
-    // 不让裸浮点尾巴（140210.409999999997）落进画布和保存的文件；有源格式/显示方式格式的照旧
-    let colFmt: string | undefined;
-    if (cell.v !== null && cell.r >= render.headerRows && !cell.style?.numFmt) {
-      const src = options.colNumFmts?.[cell.c];
-      colFmt = src || (typeof cell.v === "number" ? "0.##" : undefined);
+    // 主人反馈（2026-12-20 图3）：画布对「无数字格式的数值格」会画出完整浮点尾巴
+    // （140210.409999999997）——写入时把源列无格式的数值格收敛到 10 位小数（显示等价 Excel
+    // General：140210.41 / 0.3 / 1234，无尾点无千分位变化；精度损失仅浮点噪声级，刷新重算
+    // 本来就从源数据重新生成）。有源格式（colNumFmts）或值显示方式格式的格不动。
+    let cellValue = cell.v;
+    if (typeof cellValue === "number" && cell.r >= render.headerRows && !cell.style?.numFmt
+      && !options.colNumFmts?.[cell.c]) {
+      cellValue = Number(cellValue.toFixed(10));
     }
+    const colFmt = cell.v !== null && cell.r >= render.headerRows && !cell.style?.numFmt ? options.colNumFmts?.[cell.c] : undefined;
     if (colFmt) s = pivotStyleToUniver({ ...(cell.style ?? {}), numFmt: colFmt });
     if (cell.v === null && !s) {
       matrix[cell.r][cell.c] = null;
       continue;
     }
-    const data: Record<string, any> = { v: cell.v };
-    const t = cellValueTypeFlag(cell.v);
+    const data: Record<string, any> = { v: cellValue };
+    const t = cellValueTypeFlag(cellValue);
     if (t !== undefined) data.t = t;
     if (s) data.s = s;
     matrix[cell.r][cell.c] = data;
