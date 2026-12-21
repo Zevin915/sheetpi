@@ -718,7 +718,13 @@ export function writePivotRenderToSheet(
     // 数据区按列回填数字格式（渲染本身不继承源列格式；只回填有值的格，空白格保持空白）。
     // PV2-6：渲染自带 numFmt 的格（值显示方式百分比档 0.00%）优先——百分比列不能被旧的
     // 源列格式（如 #,##0）盖掉，否则刷新后显示 0.1234 而不是 12.34%（蓝本 R11 同源问题）
-    const colFmt = cell.v !== null && cell.r >= render.headerRows && !cell.style?.numFmt ? options.colNumFmts?.[cell.c] : undefined;
+    // 主人反馈（2026-12-20 图3）：源列没有数字格式的数值格默认按「最多 2 位小数」显示，
+    // 不让裸浮点尾巴（140210.409999999997）落进画布和保存的文件；有源格式/显示方式格式的照旧
+    let colFmt: string | undefined;
+    if (cell.v !== null && cell.r >= render.headerRows && !cell.style?.numFmt) {
+      const src = options.colNumFmts?.[cell.c];
+      colFmt = src || (typeof cell.v === "number" ? "0.##" : undefined);
+    }
     if (colFmt) s = pivotStyleToUniver({ ...(cell.style ?? {}), numFmt: colFmt });
     if (cell.v === null && !s) {
       matrix[cell.r][cell.c] = null;
