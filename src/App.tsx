@@ -712,8 +712,10 @@ export default function App() {
   useEffect(() => {
     document.body.classList.toggle("agent-open", showAgent);
     document.body.classList.toggle("meta-open", showMeta);
+    // 修复 2026-12-23：--agent-w 同步到 body——portal 到 body 的导航元素取不到 .app 根上的内联变量
+    document.body.style.setProperty("--agent-w", `${aiPrefs.agentWidthPx}px`);
     return () => { document.body.classList.remove("agent-open"); document.body.classList.remove("meta-open"); };
-  }, [showAgent, showMeta]);
+  }, [showAgent, showMeta, aiPrefs.agentWidthPx]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -3403,6 +3405,23 @@ export default function App() {
       window.removeEventListener("keydown", onKey, true);
     };
   }, []);
+
+  /* 修复 2026-12-23（问题3）：助手宽度变化后画布跟随——宽度走 CSS 变量即时生效，
+     但 Univer 画布尺寸只在自身容器 resize 事件里重算；侧栏宽度变化不触发 window resize，
+     补发一次 resize 事件让引擎重排 viewport，再强制重绘一次，消除画布与侧栏之间的残留缝隙。
+     只在宽度真的变了且侧栏可见时触发（拖拽过程中每像素一次，代价与滚动重绘同量级） */
+  const prevAgentWRef = useRef(aiPrefs.agentWidthPx);
+  useEffect(() => {
+    const prev = prevAgentWRef.current;
+    prevAgentWRef.current = aiPrefs.agentWidthPx;
+    if (prev === aiPrefs.agentWidthPx || !showAgent) return;
+    // 拖拽时每像素都会进来一次：尾缘防抖 120ms 合并，停下来才真正重排+重绘
+    const timer = window.setTimeout(() => {
+      window.dispatchEvent(new Event("resize"));
+      forceUniverRepaint(getAPI() as any);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [aiPrefs.agentWidthPx, showAgent]);
 
   /* 切换配置标签时左栏回到顶部，避免沿用上一种布局的滚动位置 */
   useEffect(() => {
