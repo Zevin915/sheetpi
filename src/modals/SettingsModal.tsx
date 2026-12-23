@@ -78,16 +78,6 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                     {/* 开关有五十多个：分组标题 + 两列网格 + 可滚动面板（.settings-pane 已有 overflow），不再加折叠以保持实现简单。
                         带细分开关的（格式栏总开关、智能助手按钮）单独成一族占满一行：总开关在上，细分开关缩进排在正下方，左边一条竖线连着 */}
                     <div className="pane-hint">{t("settings.featuresHint")}</div>
-                    {/* 工具栏放不下时：折叠（尾部进「更多」）/ 滚动（横向滚动，无滚动条）——2026-12-23 主人设计 */}
-                    <div className="pref-row">
-                      <span className="pref-label">{t("settings.toolbarOverflow")}</span>
-                      <div className="seg">
-                        <button className={"seg-btn" + (uiPrefs.toolbarOverflow === "collapse" ? " on" : "")}
-                          onClick={() => updateUiPrefs({ toolbarOverflow: "collapse" })}>{t("settings.toolbarOverflowCollapse")}</button>
-                        <button className={"seg-btn" + (uiPrefs.toolbarOverflow === "scroll" ? " on" : "")}
-                          onClick={() => updateUiPrefs({ toolbarOverflow: "scroll" })}>{t("settings.toolbarOverflowScroll")}</button>
-                      </div>
-                    </div>
                     {FEATURE_GROUPS.map((g) => (
                       <div className="settings-group" key={g.title}>
                         <div className="settings-group-title">{g.title}</div>
