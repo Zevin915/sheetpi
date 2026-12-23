@@ -18,6 +18,8 @@ export function Popover({ anchor, onClose, width = 260, children, align = "left"
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCloseRef.current(); };
     const onScroll = (e: Event) => {
+      // F4：助手宽度变化触发的程序化 resize（detail.agentWidth 标记）不是窗口缩放，不关弹层
+      if (e.type === "resize" && (e as CustomEvent).detail?.agentWidth) return;
       // 弹层内部列表滚动不关闭弹层，只有外部页面滚动才关闭
       const t = e.target as Node | null;
       if (menuRef.current && t && menuRef.current.contains(t)) return;

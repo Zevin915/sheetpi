@@ -712,9 +712,15 @@ export default function App() {
   useEffect(() => {
     document.body.classList.toggle("agent-open", showAgent);
     document.body.classList.toggle("meta-open", showMeta);
-    // 修复 2026-12-23：--agent-w 同步到 body——portal 到 body 的导航元素取不到 .app 根上的内联变量
-    document.body.style.setProperty("--agent-w", `${aiPrefs.agentWidthPx}px`);
-    return () => { document.body.classList.remove("agent-open"); document.body.classList.remove("meta-open"); };
+    // 修复 2026-12-23：--agent-w 同步到 body——portal 到 body 的导航元素取不到 .app 根上的内联变量。
+    // F1：只在侧栏打开时挂载，关闭时清掉，不在 body 上留无主残值
+    if (showAgent) document.body.style.setProperty("--agent-w", `${aiPrefs.agentWidthPx}px`);
+    else document.body.style.removeProperty("--agent-w");
+    return () => {
+      document.body.classList.remove("agent-open");
+      document.body.classList.remove("meta-open");
+      document.body.style.removeProperty("--agent-w");
+    };
   }, [showAgent, showMeta, aiPrefs.agentWidthPx]);
 
   const showToast = useCallback((msg: string) => {
@@ -3417,7 +3423,8 @@ export default function App() {
     if (prev === aiPrefs.agentWidthPx || !showAgent) return;
     // 拖拽时每像素都会进来一次：尾缘防抖 120ms 合并，停下来才真正重排+重绘
     const timer = window.setTimeout(() => {
-      window.dispatchEvent(new Event("resize"));
+      // F4：带 agentWidth 标记——引擎照常收到 resize，Popover 等据此跳过关闭逻辑
+      window.dispatchEvent(new CustomEvent("resize", { detail: { agentWidth: true } }));
       forceUniverRepaint(getAPI() as any);
     }, 120);
     return () => window.clearTimeout(timer);
