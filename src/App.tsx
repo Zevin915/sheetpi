@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { initUniver, getAPI } from "./univer";
+import { flattenToolbar, toolbarSignature, computeCollapseLayout, scrollStep, hasScrollLeft, hasScrollRight } from "./toolbarOverflow";
 import { IUndoRedoService } from "@univerjs/presets";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
@@ -268,10 +269,17 @@ export default function App() {
     catch { return canWriteBack; }
   });
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets" | "dateTools";
+  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets" | "dateTools" | "more";
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => { setPop(null); setSheetSel([]); };
+  // 工具栏溢出（2026-12-23）：折叠模式下从左侧起能放下多少个条目 + 容器尺寸抖动 tick
+  const titlebarRef = useRef<HTMLDivElement>(null);
+  const actionbarRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const [tbCount, setTbCount] = useState(Number.MAX_SAFE_INTEGER);
+  const [tbResizeTick, setTbResizeTick] = useState(0);
+  const [tbScrollEdge, setTbScrollEdge] = useState({ left: false, right: false });
 
   const sheetMgr = () => sheetMgrWith(opsCtx);
   const painterRef = useRef<any>(null);
@@ -4818,13 +4826,334 @@ export default function App() {
   const sizeDialogCtx: SizeDialogCtx = { applySizeDialog, setSizeDlg, sizeDialogFor, sizeDlg: sizeDlg! };
   const formulaConfirmModalCtx: FormulaConfirmModalCtx = { formulaConfirm: formulaConfirm!, formulaWriteValues, setFormulaConfirm, setFormulaWriteValues, showToast };
   const sheetsManagerPopoverCtx: SheetsManagerPopoverCtx = { closePop, pop: pop!, setSheetSel, setSheetTick, sheetMgr, sheetSel, sheetTick };
+  /* ---------- 工具栏（第二行）：单行永不换行；放不下时按设置「工具栏放不下时」折叠（尾部进「更多」）或横向滚动 ----------
+     2026-12-23 主人设计。条目 JSX 仍按原样写在 toolbarChildren 里（has(...) 开关 / onClick 全不动），
+     这里只把它拍平成元素表：折叠模式按实际宽度决定显示前缀，隐藏条目在「更多」弹层里复用同一份 React 元素。 */
+  const toolbarChildren = (
+    <>
+        {has("new") && <button className="icon-btn" title={tr("app.menu.new")} onClick={onNew}><Icon name="new" /></button>}
+        {has("open") && <button className="icon-btn" title={tr("app.menu.open")} onClick={onOpen}><Icon name="open" /></button>}
+        {has("save") && <button className="icon-btn" title={tr("app.menu.save")} onClick={() => doSave()}><Icon name="save" /></button>}
+        {has("saveAs") && <button className="icon-btn" title={tr("app.status.savingAs")} onClick={onSaveAs}><Icon name="saveAs" /></button>}
+        {/* 导出 CSV 有自己独立的开关。以前它嵌在“另存为”的判断里、跟着另存为显隐，那是代码位置造成的，不是设计：
+            设置里它显示成独立开关，开关开着按钮却不出现会让人摸不着头脑 */}
+        {has("exportCsv") && (
+          <button className="icon-btn txt-btn" title={tr("app.menu.exportCsv")} aria-label={tr("app.btn.exportCsv")} onClick={() => void onExportCsv()}>
+            <span className="txt-icon">CSV</span>
+          </button>
+        )}
+        {has("undo") && (
+          <button className="icon-btn daily-undo" title={tr("app.menu.undo")} aria-label={tr("app.menu.undoShort")}
+            disabled={undoRedoCount.undos <= 0}
+            onClick={() => { try { void getAPI().undo(); } catch { /* 引擎未就绪 */ } }}><Icon name="undo" /></button>
+        )}
+        {has("redo") && (
+          <button className="icon-btn daily-redo" title={tr("app.menu.redo")} aria-label={tr("app.menu.redoShort")}
+            disabled={undoRedoCount.redos <= 0}
+            onClick={() => { try { void getAPI().redo(); } catch { /* 引擎未就绪 */ } }}><Icon name="redo" /></button>
+        )}
+        {has("recents") && (
+          <button className="icon-btn" title={tr("app.menu.recents")}
+            onMouseEnter={(e) => openPop("recents", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "recents" ? closePop() : openPop("recents", e.currentTarget))}>
+            <Icon name="clock" />
+          </button>
+        )}
+        <span className="sep" />
+        {has("beautify") && (
+          <button className="icon-btn" title={tr("app.menu.beautify")} onClick={beautifyHeader}><Icon name="beautify" /></button>
+        )}
+        {has("filter") && (
+          <button className="icon-btn" title={tr("app.menu.filter")} onClick={onToggleFilter}><Icon name="filter" /></button>
+        )}
+        {has("text2num") && (
+          <button className="icon-btn txt-btn" title={tr("app.menu.text2num")} onClick={onText2Num}>
+            <span className="txt-icon">123</span>
+          </button>
+        )}
+        {has("sort") && (
+          <>
+            <button className="icon-btn" title={tr("app.menu.sortAsc")} onClick={() => void onSort("asc")}><Icon name="asc" /></button>
+            <button className="icon-btn" title={tr("app.menu.sortDesc")} onClick={() => void onSort("desc")}><Icon name="desc" /></button>
+          </>
+        )}
+        {has("summary") && (
+          <button className="icon-btn txt-btn" title={tr("app.menu.summary")} onClick={onOpenSummary}>
+            <span className="txt-icon">Σ</span>
+          </button>
+        )}
+        {/* 数据透视表：复用 summary 开关（规划 §5.2.4 不新增功能开关），按钮放在 Σ 旁边 */}
+        {has("summary") && (
+          <button className="icon-btn" title={tr("app.menu.pivot")} onClick={onOpenPivot}>
+            <Icon name="pivotGrid" />
+          </button>
+        )}
+        {has("sql") && (
+          <button className="icon-btn txt-btn" title={tr("app.menu.dataWindow")} onClick={openDataQuery}>
+            <span className="txt-icon">SQL</span>
+          </button>
+        )}
+        {has("chart") && (
+          <button className="icon-btn" title={tr("app.menu.chart")} onClick={openChartModal}>
+            <Icon name="chart" />
+          </button>
+        )}
+        {has("chartCollection") && (
+          <button className="icon-btn" title={tr("app.menu.chartCollection")} onClick={collectCharts}>
+            <Icon name="chartCollection" />
+          </button>
+        )}
+        {has("dataTools") && (
+          <button className="icon-btn" title={tr("app.menu.dataTools")}
+            onMouseEnter={(e) => openPop("dataTools", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "dataTools" ? closePop() : openPop("dataTools", e.currentTarget))}><Icon name="tools" /></button>
+        )}
+        {has("dateTools") && (
+          <button className="icon-btn" title={tr("app.menu.dateExtract")}
+            onMouseEnter={(e) => openPop("dateTools", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "dateTools" ? closePop() : openPop("dateTools", e.currentTarget))}><Icon name="calendar" /></button>
+        )}
+        {/* 格式栏：formatbar 是整条的总开关；里面再按视觉上独立的按钮组细分（fb* 开关）。
+            每个分组按钮只挂自己的 fb* 开关，同一按钮不出现在两个开关里；组间分隔线跟着后面的组走 */}
+        {has("formatbar") && (<>
+        {has("fbFont") && (<>
+        <span className="sep" />
+        <select className="fb-select fb-font" title={tr("app.format.font")} value={fmt.fontFamily}
+          onChange={(e) => { applyFont(e.target.value); setFmt((p) => ({ ...p, fontFamily: e.target.value })); }}>
+          {FONT_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
+        </select>
+        <select className="fb-select fb-size" title={tr("app.format.size")} value={fmt.fontSize}
+          onChange={(e) => { const n = Number(e.target.value); applySize(n); setFmt((p) => ({ ...p, fontSize: n })); }}>
+          {SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        </>)}
+        {has("fbStyles") && (<>
+        <span className="fb-sep" />
+        <button className={"fb-btn" + (fmt.bold ? " on" : "")} title={tr("app.format.bold")} onClick={() => { applyBold(); setFmt((p) => ({ ...p, bold: !p.bold })); }}><span className="glyph glyph-b">B</span></button>
+        <button className={"fb-btn" + (fmt.italic ? " on" : "")} title={tr("app.format.italic")} onClick={() => { applyItalic(); setFmt((p) => ({ ...p, italic: !p.italic })); }}><span className="glyph glyph-i">I</span></button>
+        <button className={"fb-btn" + (fmt.underline ? " on" : "")} title={tr("app.format.underline")} onClick={() => { applyUnderline(); setFmt((p) => ({ ...p, underline: !p.underline })); }}><span className="glyph glyph-u">U</span></button>
+        </>)}
+        {has("fbPainter") && (
+          <button className={"fb-btn" + (painterOn ? " on" : "")} title={tr("app.format.painter")} onClick={copyFormat}><Icon name="painter" /></button>
+        )}
+        {has("fbTextColor") && (
+          <button className="fb-color" title={tr("app.format.fontColor")}
+            onMouseEnter={(e) => openPop("color", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "color" ? closePop() : openPop("color", e.currentTarget))}>
+            <span className="fb-color-a">A</span>
+            <span className="fb-color-bar" style={{ background: fmt.color }} />
+          </button>
+        )}
+        {has("fbBgColor") && (
+          <button className="fb-color" title={tr("app.format.fillColor")}
+            onMouseEnter={(e) => openPop("bg", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "bg" ? closePop() : openPop("bg", e.currentTarget))}>
+            <Icon name="bgfill" />
+            <span className="fb-color-bar" style={{ background: fmt.bg }} />
+          </button>
+        )}
+        {has("fbHAlign") && (<>
+        <span className="fb-sep" />
+        <button className="fb-btn"
+          title={trf("app.format.hAlign", { cur: fmt.hAlign === "center" ? tr("app.align.center") : fmt.hAlign === "right" ? tr("app.align.right") : tr("app.align.left") })}
+          onMouseEnter={(e) => openPop("align", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "align" ? closePop() : openPop("align", e.currentTarget))}>
+          <Icon name={fmt.hAlign === "center" ? "alignCenter" : fmt.hAlign === "right" ? "alignRight" : "alignLeft"} />
+        </button>
+        </>)}
+        {has("fbVAlign") && (
+          <button className="fb-btn" title={trf("app.format.vAlign", { cur: fmt.vAlign === "top" ? tr("app.align.top") : fmt.vAlign === "middle" ? tr("app.align.center") : tr("app.align.bottom") })}
+            onMouseEnter={(e) => openPop("valign", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "valign" ? closePop() : openPop("valign", e.currentTarget))}>
+            <Icon name={fmt.vAlign === "top" ? "valignTop" : fmt.vAlign === "middle" ? "valignMiddle" : "valignBottom"} />
+          </button>
+        )}
+        {has("fbWrap") && (
+          <button className={"fb-btn" + (fmt.wrap ? " on" : "")} title={tr("app.format.wrap")} onClick={() => { applyWrap(); setFmt((p) => ({ ...p, wrap: !p.wrap })); }}><Icon name="wrap" /></button>
+        )}
+        {has("fbMerge") && (
+          <button className="fb-btn" title={tr("app.format.merge")} onClick={toggleMerge}><Icon name="merge" /></button>
+        )}
+        {has("fbBorder") && (
+          <button className="fb-btn" title={tr("app.format.border")} onClick={toggleBorder}><Icon name="border" /></button>
+        )}
+        {has("fbClear") && (
+          <button className="fb-btn" title={tr("app.format.clear")}
+            onMouseEnter={(e) => openPop("clear", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "clear" ? closePop() : openPop("clear", e.currentTarget))}><Icon name="eraser" /></button>
+        )}
+        {has("fbNumFmt") && (
+          <button className="fb-btn" title={tr("app.format.numberFormat")}
+            onMouseEnter={(e) => openPop("numfmt", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "numfmt" ? closePop() : openPop("numfmt", e.currentTarget))}>
+            <span className="fb-numfmt-icon">0.0</span>
+          </button>
+        )}
+        </>)}
+        {has("freeze") && (
+          <button className="fb-btn" title={tr("app.format.freeze")}
+            onMouseEnter={(e) => openPop("freeze", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "freeze" ? closePop() : openPop("freeze", e.currentTarget))}><Icon name="freeze" /></button>
+        )}
+        {has("group") && (
+          <button className="fb-btn" title={tr("app.format.group")}
+            onMouseEnter={(e) => openPop("group", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
+        )}
+        {has("rowColSize") && (
+          <button className="fb-btn daily-size-btn" title={tr("app.format.resize")} onClick={openSizeDialog}><Icon name="rowcolsize" /></button>
+        )}
+        {has("sheets") && (
+          <button className="fb-btn" title={tr("app.menu.sheets")}
+            onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
+            onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
+        )}
+        {has("toc") && (
+          <button className="fb-btn" title={tr("app.menu.toc")} onClick={() => void buildToc()}><Icon name="toc" /></button>
+        )}
+        {has("search") && (
+          <button className="fb-btn" title={tr("app.menu.find")} onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
+        )}
+    </>
+  );
+  const tbItems = flattenToolbar(toolbarChildren);
+  const tbSig = toolbarSignature(tbItems, getLang(), uiPrefs.iconSize, uiPrefs.toolbarOverflow);
+  const tbVisibleCount = Math.min(tbCount, tbItems.length);
+  const tbRowItems = uiPrefs.toolbarOverflow === "collapse" ? tbItems.slice(0, tbVisibleCount) : tbItems;
+  const tbHidden = uiPrefs.toolbarOverflow === "collapse" ? tbItems.slice(tbVisibleCount).filter((it) => !it.sep) : [];
+  const tbMore = tbHidden.length > 0;
+
+  // 折叠模式测量：条目宽度从 DOM 现量并缓存（已隐藏的条目量到 0 宽，用上次缓存）；
+  // 布局签名变了（语言 / 图标大小 / 功能开关 / 溢出模式）先把全部条目渲染出来重量，下一趟 layout effect 再收窄
+  const tbWidthsRef = useRef<Record<string, number>>({});
+  const tbSigRef = useRef("");
+  useLayoutEffect(() => {
+    const bar = actionbarRef.current;
+    if (!bar || uiPrefs.toolbarOverflow !== "collapse") return;
+    if (bar.clientWidth === 0) return;
+    const sigChanged = tbSigRef.current !== tbSig;
+    if (sigChanged && tbCount < tbItems.length) {
+      tbSigRef.current = tbSig;
+      setTbCount(tbItems.length);
+      return;
+    }
+    tbSigRef.current = tbSig;
+    const cs = getComputedStyle(bar);
+    const containerW = bar.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    const gap = parseFloat(cs.columnGap) || 0;
+    const domNodes = new Map<string, HTMLElement>();
+    for (const ch of Array.from(bar.children)) {
+      const k = ch.getAttribute("data-tb-key");
+      if (k) domNodes.set(k, ch as HTMLElement);
+    }
+    const widths = tbItems.map((it) => {
+      const node = domNodes.get(it.key);
+      let w = 0;
+      if (node) {
+        const r = node.getBoundingClientRect();
+        if (r.width > 0) {
+          const ns = getComputedStyle(node);
+          w = r.width + (parseFloat(ns.marginLeft) || 0) + (parseFloat(ns.marginRight) || 0);
+        }
+      }
+      if (w > 0) tbWidthsRef.current[it.key] = w;
+      else w = tbWidthsRef.current[it.key] ?? 0;
+      return { width: w, sep: it.sep };
+    });
+    const btnSize = parseFloat(cs.getPropertyValue("--btn-size")) || 30;
+    const res = computeCollapseLayout(widths, containerW, btnSize + gap, gap);
+    if (res.visibleCount !== tbCount) setTbCount(res.visibleCount);
+  }, [tbSig, uiPrefs.toolbarOverflow, tbResizeTick, tbCount, tbItems.length]);
+
+  // actionbar 尺寸变化（窗口缩放 / 字体就绪等）→ 重新排布
+  useEffect(() => {
+    const bar = actionbarRef.current;
+    if (!bar) return;
+    const bump = () => setTbResizeTick((v) => v + 1);
+    const ro = new ResizeObserver(bump);
+    ro.observe(bar);
+    window.addEventListener("resize", bump);
+    return () => { ro.disconnect(); window.removeEventListener("resize", bump); };
+  }, []);
+
+  // 滚动模式：左右两侧还有没有可滚内容（渐隐 + «» 按钮显隐）；竖向滚轮转横向滚动
+  useEffect(() => {
+    const bar = actionbarRef.current;
+    if (!bar || uiPrefs.toolbarOverflow !== "scroll") return;
+    const sync = () => {
+      const left = hasScrollLeft(bar.scrollLeft);
+      const right = hasScrollRight(bar.scrollLeft, bar.clientWidth, bar.scrollWidth);
+      setTbScrollEdge((p) => (p.left === left && p.right === right ? p : { left, right }));
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      if (bar.scrollWidth <= bar.clientWidth + 1) return;
+      e.preventDefault();
+      bar.scrollLeft += e.deltaY;
+    };
+    sync();
+    bar.addEventListener("scroll", sync, { passive: true });
+    bar.addEventListener("wheel", onWheel, { passive: false });
+    const ro = new ResizeObserver(sync);
+    ro.observe(bar);
+    window.addEventListener("resize", sync);
+    return () => {
+      bar.removeEventListener("scroll", sync);
+      bar.removeEventListener("wheel", onWheel);
+      ro.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, [uiPrefs.toolbarOverflow, tbSig, tbResizeTick]);
+
+  const tbScrollBy = (dir: 1 | -1) => {
+    const bar = actionbarRef.current;
+    if (!bar) return;
+    bar.scrollBy({ left: dir * scrollStep(bar.clientWidth), behavior: "smooth" });
+  };
+
+  // 「更多」弹层里的条目点击：普通动作点完收起弹层；自己开了子弹层（颜色/冻结/...）的改锚到仍在工具栏上的「更多」按钮
+  const onTbMoreClick = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("select")) return;                 // 字体/字号下拉：选完再关，别把下拉卸掉
+    if (t.closest("button:disabled")) return;
+    setPop((p) => {
+      if (!p) return p;
+      if (p.kind === "more") return null;
+      return moreBtnRef.current ? { ...p, anchor: moreBtnRef.current } : p;
+    });
+  };
+  useEffect(() => {
+    if (pop?.kind === "more" && !tbMore) closePop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pop, tbMore]);
+
+  // 顶栏真实底边 → --agent-top（侧栏/元数据面板的 fixed top 跟随实际标题栏+工具栏高度；极简模式无工具栏时自动落到标题栏底）
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const titleEl = titlebarRef.current;
+    const barEl = actionbarRef.current;
+    const sync = () => {
+      const a = barEl?.getBoundingClientRect();
+      const t = titleEl?.getBoundingClientRect();
+      const bottom = a && a.height > 0 ? a.bottom : (t ? t.bottom : 0);
+      if (bottom > 0) root.style.setProperty("--agent-top", `${Math.round(bottom)}px`);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    if (titleEl) ro.observe(titleEl);
+    if (barEl) ro.observe(barEl);
+    window.addEventListener("resize", sync);
+    return () => { ro.disconnect(); window.removeEventListener("resize", sync); };
+  }, [uiPrefs.minimal, uiPrefs.iconSize, uiPrefs.toolbarOverflow]);
+
+
   return (
     // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
     // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
     <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}
       style={{ "--agent-w": `${aiPrefs.agentWidthPx}px` } as React.CSSProperties}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
-      <div className="topbar titlebar">
+      <div className="topbar titlebar" ref={titlebarRef}>
         {has("fullscreenBtn") && (
           <button
             className="logo"
@@ -5022,189 +5351,26 @@ export default function App() {
       )}
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
-      <div className="formatbar actionbar">
-        {has("new") && <button className="icon-btn" title={tr("app.menu.new")} onClick={onNew}><Icon name="new" /></button>}
-        {has("open") && <button className="icon-btn" title={tr("app.menu.open")} onClick={onOpen}><Icon name="open" /></button>}
-        {has("save") && <button className="icon-btn" title={tr("app.menu.save")} onClick={() => doSave()}><Icon name="save" /></button>}
-        {has("saveAs") && <button className="icon-btn" title={tr("app.status.savingAs")} onClick={onSaveAs}><Icon name="saveAs" /></button>}
-        {/* 导出 CSV 有自己独立的开关。以前它嵌在“另存为”的判断里、跟着另存为显隐，那是代码位置造成的，不是设计：
-            设置里它显示成独立开关，开关开着按钮却不出现会让人摸不着头脑 */}
-        {has("exportCsv") && (
-          <button className="icon-btn txt-btn" title={tr("app.menu.exportCsv")} aria-label={tr("app.btn.exportCsv")} onClick={() => void onExportCsv()}>
-            <span className="txt-icon">CSV</span>
-          </button>
-        )}
-        {has("undo") && (
-          <button className="icon-btn daily-undo" title={tr("app.menu.undo")} aria-label={tr("app.menu.undoShort")}
-            disabled={undoRedoCount.undos <= 0}
-            onClick={() => { try { void getAPI().undo(); } catch { /* 引擎未就绪 */ } }}><Icon name="undo" /></button>
-        )}
-        {has("redo") && (
-          <button className="icon-btn daily-redo" title={tr("app.menu.redo")} aria-label={tr("app.menu.redoShort")}
-            disabled={undoRedoCount.redos <= 0}
-            onClick={() => { try { void getAPI().redo(); } catch { /* 引擎未就绪 */ } }}><Icon name="redo" /></button>
-        )}
-        {has("recents") && (
-          <button className="icon-btn" title={tr("app.menu.recents")}
-            onMouseEnter={(e) => openPop("recents", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "recents" ? closePop() : openPop("recents", e.currentTarget))}>
-            <Icon name="clock" />
-          </button>
-        )}
-        <span className="sep" />
-        {has("beautify") && (
-          <button className="icon-btn" title={tr("app.menu.beautify")} onClick={beautifyHeader}><Icon name="beautify" /></button>
-        )}
-        {has("filter") && (
-          <button className="icon-btn" title={tr("app.menu.filter")} onClick={onToggleFilter}><Icon name="filter" /></button>
-        )}
-        {has("text2num") && (
-          <button className="icon-btn txt-btn" title={tr("app.menu.text2num")} onClick={onText2Num}>
-            <span className="txt-icon">123</span>
-          </button>
-        )}
-        {has("sort") && (
+      {/* 2026-12-23：工具栏单行永不换行——折叠模式 = 可见前缀 + 「更多」按钮；滚动模式 = 全条目横向滚动（隐藏滚动条 + 渐隐 + «» 按钮） */}
+      <div className="tb-wrap">
+        <div className={"formatbar actionbar" + (uiPrefs.toolbarOverflow === "scroll" ? " tb-scroll" : "")} ref={actionbarRef}>
+          {tbRowItems.map((it) => cloneElement(it.el, { key: it.key, "data-tb-key": it.key } as any))}
+          {tbMore && (
+            <button className="icon-btn tb-more-btn" ref={moreBtnRef} title={tr("app.toolbar.more")} aria-label={tr("app.toolbar.more")}
+              onClick={(e) => (pop?.kind === "more" ? closePop() : openPop("more", e.currentTarget))}>»</button>
+          )}
+        </div>
+        {uiPrefs.toolbarOverflow === "scroll" && (
           <>
-            <button className="icon-btn" title={tr("app.menu.sortAsc")} onClick={() => void onSort("asc")}><Icon name="asc" /></button>
-            <button className="icon-btn" title={tr("app.menu.sortDesc")} onClick={() => void onSort("desc")}><Icon name="desc" /></button>
+            <div className={"tb-fade tb-fade-l" + (tbScrollEdge.left ? " on" : "")} />
+            <div className={"tb-fade tb-fade-r" + (tbScrollEdge.right ? " on" : "")} />
+            {tbScrollEdge.left && (
+              <button className="tb-scroll-btn tb-scroll-l" title={tr("app.toolbar.scrollLeft")} aria-label={tr("app.toolbar.scrollLeft")} onClick={() => tbScrollBy(-1)}>«</button>
+            )}
+            {tbScrollEdge.right && (
+              <button className="tb-scroll-btn tb-scroll-r" title={tr("app.toolbar.scrollRight")} aria-label={tr("app.toolbar.scrollRight")} onClick={() => tbScrollBy(1)}>»</button>
+            )}
           </>
-        )}
-        {has("summary") && (
-          <button className="icon-btn txt-btn" title={tr("app.menu.summary")} onClick={onOpenSummary}>
-            <span className="txt-icon">Σ</span>
-          </button>
-        )}
-        {/* 数据透视表：复用 summary 开关（规划 §5.2.4 不新增功能开关），按钮放在 Σ 旁边 */}
-        {has("summary") && (
-          <button className="icon-btn" title={tr("app.menu.pivot")} onClick={onOpenPivot}>
-            <Icon name="pivotGrid" />
-          </button>
-        )}
-        {has("sql") && (
-          <button className="icon-btn txt-btn" title={tr("app.menu.dataWindow")} onClick={openDataQuery}>
-            <span className="txt-icon">SQL</span>
-          </button>
-        )}
-        {has("chart") && (
-          <button className="icon-btn" title={tr("app.menu.chart")} onClick={openChartModal}>
-            <Icon name="chart" />
-          </button>
-        )}
-        {has("chartCollection") && (
-          <button className="icon-btn" title={tr("app.menu.chartCollection")} onClick={collectCharts}>
-            <Icon name="chartCollection" />
-          </button>
-        )}
-        {has("dataTools") && (
-          <button className="icon-btn" title={tr("app.menu.dataTools")}
-            onMouseEnter={(e) => openPop("dataTools", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "dataTools" ? closePop() : openPop("dataTools", e.currentTarget))}><Icon name="tools" /></button>
-        )}
-        {has("dateTools") && (
-          <button className="icon-btn" title={tr("app.menu.dateExtract")}
-            onMouseEnter={(e) => openPop("dateTools", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "dateTools" ? closePop() : openPop("dateTools", e.currentTarget))}><Icon name="calendar" /></button>
-        )}
-        {/* 格式栏：formatbar 是整条的总开关；里面再按视觉上独立的按钮组细分（fb* 开关）。
-            每个分组按钮只挂自己的 fb* 开关，同一按钮不出现在两个开关里；组间分隔线跟着后面的组走 */}
-        {has("formatbar") && (<>
-        {has("fbFont") && (<>
-        <span className="sep" />
-        <select className="fb-select fb-font" title={tr("app.format.font")} value={fmt.fontFamily}
-          onChange={(e) => { applyFont(e.target.value); setFmt((p) => ({ ...p, fontFamily: e.target.value })); }}>
-          {FONT_OPTIONS.map((f) => <option key={f} value={f}>{f}</option>)}
-        </select>
-        <select className="fb-select fb-size" title={tr("app.format.size")} value={fmt.fontSize}
-          onChange={(e) => { const n = Number(e.target.value); applySize(n); setFmt((p) => ({ ...p, fontSize: n })); }}>
-          {SIZE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        </>)}
-        {has("fbStyles") && (<>
-        <span className="fb-sep" />
-        <button className={"fb-btn" + (fmt.bold ? " on" : "")} title={tr("app.format.bold")} onClick={() => { applyBold(); setFmt((p) => ({ ...p, bold: !p.bold })); }}><span className="glyph glyph-b">B</span></button>
-        <button className={"fb-btn" + (fmt.italic ? " on" : "")} title={tr("app.format.italic")} onClick={() => { applyItalic(); setFmt((p) => ({ ...p, italic: !p.italic })); }}><span className="glyph glyph-i">I</span></button>
-        <button className={"fb-btn" + (fmt.underline ? " on" : "")} title={tr("app.format.underline")} onClick={() => { applyUnderline(); setFmt((p) => ({ ...p, underline: !p.underline })); }}><span className="glyph glyph-u">U</span></button>
-        </>)}
-        {has("fbPainter") && (
-          <button className={"fb-btn" + (painterOn ? " on" : "")} title={tr("app.format.painter")} onClick={copyFormat}><Icon name="painter" /></button>
-        )}
-        {has("fbTextColor") && (
-          <button className="fb-color" title={tr("app.format.fontColor")}
-            onMouseEnter={(e) => openPop("color", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "color" ? closePop() : openPop("color", e.currentTarget))}>
-            <span className="fb-color-a">A</span>
-            <span className="fb-color-bar" style={{ background: fmt.color }} />
-          </button>
-        )}
-        {has("fbBgColor") && (
-          <button className="fb-color" title={tr("app.format.fillColor")}
-            onMouseEnter={(e) => openPop("bg", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "bg" ? closePop() : openPop("bg", e.currentTarget))}>
-            <Icon name="bgfill" />
-            <span className="fb-color-bar" style={{ background: fmt.bg }} />
-          </button>
-        )}
-        {has("fbHAlign") && (<>
-        <span className="fb-sep" />
-        <button className="fb-btn"
-          title={trf("app.format.hAlign", { cur: fmt.hAlign === "center" ? tr("app.align.center") : fmt.hAlign === "right" ? tr("app.align.right") : tr("app.align.left") })}
-          onMouseEnter={(e) => openPop("align", e.currentTarget)}
-          onClick={(e) => (pop?.kind === "align" ? closePop() : openPop("align", e.currentTarget))}>
-          <Icon name={fmt.hAlign === "center" ? "alignCenter" : fmt.hAlign === "right" ? "alignRight" : "alignLeft"} />
-        </button>
-        </>)}
-        {has("fbVAlign") && (
-          <button className="fb-btn" title={trf("app.format.vAlign", { cur: fmt.vAlign === "top" ? tr("app.align.top") : fmt.vAlign === "middle" ? tr("app.align.center") : tr("app.align.bottom") })}
-            onMouseEnter={(e) => openPop("valign", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "valign" ? closePop() : openPop("valign", e.currentTarget))}>
-            <Icon name={fmt.vAlign === "top" ? "valignTop" : fmt.vAlign === "middle" ? "valignMiddle" : "valignBottom"} />
-          </button>
-        )}
-        {has("fbWrap") && (
-          <button className={"fb-btn" + (fmt.wrap ? " on" : "")} title={tr("app.format.wrap")} onClick={() => { applyWrap(); setFmt((p) => ({ ...p, wrap: !p.wrap })); }}><Icon name="wrap" /></button>
-        )}
-        {has("fbMerge") && (
-          <button className="fb-btn" title={tr("app.format.merge")} onClick={toggleMerge}><Icon name="merge" /></button>
-        )}
-        {has("fbBorder") && (
-          <button className="fb-btn" title={tr("app.format.border")} onClick={toggleBorder}><Icon name="border" /></button>
-        )}
-        {has("fbClear") && (
-          <button className="fb-btn" title={tr("app.format.clear")}
-            onMouseEnter={(e) => openPop("clear", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "clear" ? closePop() : openPop("clear", e.currentTarget))}><Icon name="eraser" /></button>
-        )}
-        {has("fbNumFmt") && (
-          <button className="fb-btn" title={tr("app.format.numberFormat")}
-            onMouseEnter={(e) => openPop("numfmt", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "numfmt" ? closePop() : openPop("numfmt", e.currentTarget))}>
-            <span className="fb-numfmt-icon">0.0</span>
-          </button>
-        )}
-        </>)}
-        {has("freeze") && (
-          <button className="fb-btn" title={tr("app.format.freeze")}
-            onMouseEnter={(e) => openPop("freeze", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "freeze" ? closePop() : openPop("freeze", e.currentTarget))}><Icon name="freeze" /></button>
-        )}
-        {has("group") && (
-          <button className="fb-btn" title={tr("app.format.group")}
-            onMouseEnter={(e) => openPop("group", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "group" ? closePop() : openPop("group", e.currentTarget))}><Icon name="group" /></button>
-        )}
-        {has("rowColSize") && (
-          <button className="fb-btn daily-size-btn" title={tr("app.format.resize")} onClick={openSizeDialog}><Icon name="rowcolsize" /></button>
-        )}
-        {has("sheets") && (
-          <button className="fb-btn" title={tr("app.menu.sheets")}
-            onMouseEnter={(e) => openPop("sheets", e.currentTarget)}
-            onClick={(e) => (pop?.kind === "sheets" ? closePop() : openPop("sheets", e.currentTarget))}><Icon name="sheets" /></button>
-        )}
-        {has("toc") && (
-          <button className="fb-btn" title={tr("app.menu.toc")} onClick={() => void buildToc()}><Icon name="toc" /></button>
-        )}
-        {has("search") && (
-          <button className="fb-btn" title={tr("app.menu.find")} onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
         )}
       </div>
 
@@ -5836,6 +6002,21 @@ export default function App() {
           <button className="popover-item" onClick={clearColorScale}>{tr("app.toolbar.csClear")}</button>
           <button className="popover-item" onClick={markDuplicates}>{tr("app.toolbar.markDup")}</button>
           <button className="popover-item" onClick={describeSelection}>{tr("app.toolbar.describe")}</button>
+        </Popover>
+      )}
+
+
+      {pop && pop.kind === "more" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={360} hoverClose={false} anchorLeaveClose={false} closeOutside>
+          <div className="popover-title">{tr("app.toolbar.more")}</div>
+          <div className="tb-more-grid">
+            {tbHidden.map((it) => (
+              <div key={it.key} className="tb-more-cell" title={it.label} onClick={onTbMoreClick}>
+                {cloneElement(it.el, { onMouseEnter: undefined } as any)}
+                <span className="tb-more-label">{it.short}</span>
+              </div>
+            ))}
+          </div>
         </Popover>
       )}
 
