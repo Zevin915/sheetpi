@@ -716,9 +716,16 @@ body { background: var(--bg); }
 }
 .tb-wrap > .actionbar::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .tb-wrap > .actionbar > * { flex: none; }
+/* 内行右缘 12px 渐隐（仅在溢出、钉住按钮存在时）：被裁的按钮淡出而不是硬切，
+   避免半截按钮紧贴钉住的「更多按钮」产生重叠感。右对齐滚到底时内容止于右
+   padding 内缘，恰好落在渐隐区之外，末尾按钮（查找）不受影响。 */
+.tb-wrap > .actionbar:has(+ .tb-more-btn) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent 100%);
+          mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent 100%);
+}
 .tb-more-btn {
   flex: none; width: var(--btn-size, 30px); height: var(--btn-size, 30px);
-  margin: 0 6px 0 2px; padding: 0;
+  margin: 0 6px 0 8px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: none; border-radius: var(--radius-s);
   background: transparent; color: var(--text-2);
