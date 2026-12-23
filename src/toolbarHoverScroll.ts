@@ -1,20 +1,13 @@
-// 工具栏悬停自动滚动（2026-12-23 主人定稿，替代 603839a7 的折叠/滚动两模式）。
-// 纯逻辑 + 小状态机，Node 可单测：
-//  - 常量：右缘热区比例 / 停留时长 / 动画时长
-//  - inRightZone / easeOutCubic / targetScroll / isOverflowing：几何与插值
-//  - reduceTbHover：指针进出热区、停留完成、离开工具栏、弹层开关、滚轮、溢出变化的状态迁移
-// 组件侧（App.tsx）只负责把 action 落到 DOM：启停 dwell 计时器、rAF 动画写 scrollLeft。
+// 工具栏溢出：钉住式「更多按钮」+ 平滑滚动（2026-12-24 主人定稿，替代 34b8208c 的右缘热区悬停）。
+// 布局：[可滚内行（overflow hidden，无滚动条）] + [钉在最右的更多按钮（在滚动内容之外，永不被裁）]。
+// 按钮只在内容溢出时出现；悬停按钮（短停留防误触）平滑滚到最右；点击在 最右/最左 间切换；
+// 指针离开整条工具栏无条件平滑回 0（滚轮手动滚过的也一样）；工具栏弹窗开着时冻结自动滚动（关掉后补回位）。
+// 纯逻辑 + 小状态机，Node 可单测；组件侧（App.tsx）只把 action 落到 DOM（启停 dwell 计时器、rAF 动画写 scrollLeft）。
 
-/** 右缘热区占工具栏可见宽度的比例 */
-export const TB_HOVER_ZONE = 0.25;
-/** 指针在热区停留多久才触发滚动（快速扫过不误触） */
-export const TB_DWELL_MS = 130;
+/** 悬停「更多按钮」的停留时长（防误触） */
+export const TB_BTN_DWELL_MS = 110;
 /** 滚动动画时长（ease-out，绝不瞬移） */
 export const TB_ANIM_MS = 220;
-
-export function inRightZone(clientX: number, rect: { left: number; width: number }): boolean {
-  return clientX >= rect.left + rect.width * (1 - TB_HOVER_ZONE);
-}
 
 export function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
@@ -29,22 +22,27 @@ export function isOverflowing(scrollWidth: number, clientWidth: number): boolean
   return scrollWidth > clientWidth + 1;
 }
 
-export type TbPhase = "idle" | "dwelling" | "right";
 export interface TbHoverState {
-  phase: TbPhase;
+  /** 内行是否溢出（决定钉住按钮显隐） */
   overflowing: boolean;
+  /** 工具栏弹窗是否打开（打开期间冻结自动滚动/自动回位） */
   popoverOpen: boolean;
-  /** 指针当前是否在整条工具栏上（弹层关掉后要据此决定是否补回位动画） */
+  /** 指针当前是否在整条工具栏（含按钮列）上 */
   inside: boolean;
+  /** 当前是否右对齐（点击切换方向 / 按钮图标 »↔« 的依据） */
+  right: boolean;
 }
-/** 组件要落到 DOM 的动作：启停停留计时 / 启动回最左或到最右的动画 / 取消动画 */
+/** 组件要落到 DOM 的动作：启停按钮悬停计时 / 启动回最左或到最右的动画 / 取消动画 */
 export interface TbHoverAction {
   dwell?: "start" | "cancel";
   anim?: "end" | "start" | "cancel";
 }
 export type TbHoverEvent =
-  | { type: "move"; x: number; rect: { left: number; width: number } }
+  | { type: "enter" }
   | { type: "leave" }
+  | { type: "btnHover" }
+  | { type: "btnLeave" }
+  | { type: "btnClick" }
   | { type: "dwellDone" }
   | { type: "wheel" }
   | { type: "popover"; open: boolean }
@@ -52,57 +50,48 @@ export type TbHoverEvent =
 
 /**
  * 状态迁移（纯函数）：
- *  - move 进入右缘热区且溢出 → dwelling（启动停留计时）；快速扫过（没停够就离开热区）→ 取消
- *  - dwelling 停留期满（dwellDone）→ right（滚到最右）
- *  - right 期间指针在条上任何位置都保持右对齐；离开整条工具栏 → 回最左
- *  - 弹层开着：冻结一切自动滚动（滚动事件会关掉弹层）；离开时的回位欠着，等弹层关掉再补
- *  - 滚轮手动滚动：取消进行中的动画（手动优先）
- *  - 不溢出：全程惰性（无任何悬停行为）
+ *  - 不溢出：按钮不出现，一切惰性；溢出消失时取消全部并解除右对齐
+ *  - 悬停按钮 dwellDone（且溢出、无弹窗、未右对齐）→ 滚到最右
+ *  - 点击按钮：未右对齐 → 滚到最右；已右对齐 → 滚回最左（显式点击不受弹窗冻结限制）
+ *  - 离开整条工具栏：无条件回 0（滚轮滚过的也一样）；弹窗开着时冻结，回位欠到关弹窗再补
+ *  - 弹窗关掉：指针已不在工具栏上 → 补回位；还在 → 保持当前位置
+ *  - 滚轮：手动接管，取消进行中的动画并解除右对齐（离开时反正无条件回 0）
  */
 export function reduceTbHover(s: TbHoverState, e: TbHoverEvent): { state: TbHoverState; action: TbHoverAction } {
   switch (e.type) {
+    case "enter":
+      return { state: { ...s, inside: true }, action: {} };
     case "overflow": {
       const state = { ...s, overflowing: e.value };
-      if (!e.value) return { state: { ...state, phase: "idle" }, action: { dwell: "cancel", anim: "cancel" } };
+      if (!e.value) return { state: { ...state, right: false }, action: { dwell: "cancel", anim: "cancel" } };
       return { state, action: {} };
     }
-    case "popover": {
-      if (e.open) {
-        const phase: TbPhase = s.phase === "dwelling" ? "idle" : s.phase;
-        return { state: { ...s, popoverOpen: true, phase }, action: { dwell: "cancel", anim: "cancel" } };
-      }
-      // 弹层关掉：若右对齐期间指针已离开工具栏（回位被冻结欠下），补一次回位
-      if (!s.inside && s.phase === "right") return { state: { ...s, popoverOpen: false }, action: { anim: "start" } };
-      return { state: { ...s, popoverOpen: false }, action: {} };
+    case "btnHover": {
+      if (!s.overflowing || s.popoverOpen || s.right) return { state: s, action: {} };
+      return { state: s, action: { dwell: "start" } };
     }
-    case "move": {
-      const state = { ...s, inside: true };
-      if (!s.overflowing) return { state: { ...state, phase: "idle" }, action: {} };
-      if (s.popoverOpen) return { state, action: {} };
-      if (inRightZone(e.x, e.rect)) {
-        if (s.phase === "idle") return { state: { ...state, phase: "dwelling" }, action: { dwell: "start" } };
-        return { state, action: {} };   // dwelling 继续等；right 保持
-      }
-      if (s.phase === "dwelling") return { state: { ...state, phase: "idle" }, action: { dwell: "cancel" } };
-      return { state, action: {} };     // right：指针仍在条上就保持右对齐
+    case "btnLeave":
+      return { state: s, action: { dwell: "cancel" } };
+    case "btnClick": {
+      if (!s.overflowing) return { state: s, action: {} };
+      if (s.right) return { state: { ...s, right: false }, action: { dwell: "cancel", anim: "start" } };
+      return { state: { ...s, right: true }, action: { dwell: "cancel", anim: "end" } };
     }
     case "dwellDone": {
-      if (s.phase === "dwelling" && s.overflowing && !s.popoverOpen)
-        return { state: { ...s, phase: "right" }, action: { anim: "end" } };
+      if (s.overflowing && !s.popoverOpen && !s.right) return { state: { ...s, right: true }, action: { anim: "end" } };
       return { state: s, action: {} };
     }
     case "leave": {
       const state = { ...s, inside: false };
-      if (s.phase === "dwelling") return { state: { ...state, phase: "idle" }, action: { dwell: "cancel" } };
-      if (s.phase === "right") {
-        if (s.popoverOpen) return { state, action: {} };   // 弹层开着：不能滚，欠着回位
-        return { state: { ...state, phase: "idle" }, action: { anim: "start" } };
-      }
-      return { state: { ...state, phase: "idle" }, action: {} };
+      if (s.popoverOpen) return { state, action: { dwell: "cancel" } };   // 冻结：回位欠到弹窗关闭
+      return { state: { ...state, right: false }, action: { dwell: "cancel", anim: "start" } };
     }
-    case "wheel": {
-      // 手动滚动接管：取消进行中的动画；dwelling 保留（停下后仍会触发），right 解除
-      return { state: { ...s, phase: s.phase === "dwelling" ? "dwelling" : "idle" }, action: { anim: "cancel" } };
+    case "popover": {
+      if (e.open) return { state: { ...s, popoverOpen: true }, action: { dwell: "cancel", anim: "cancel" } };
+      if (!s.inside) return { state: { ...s, popoverOpen: false, right: false }, action: { anim: "start" } };  // 补欠下的回位（已在 0 位时动画自动跳过）
+      return { state: { ...s, popoverOpen: false }, action: {} };
     }
+    case "wheel":
+      return { state: { ...s, right: false }, action: { anim: "cancel" } };
   }
 }

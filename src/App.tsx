@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { initUniver, getAPI } from "./univer";
-import { TB_DWELL_MS, TB_ANIM_MS, easeOutCubic, targetScroll, isOverflowing, reduceTbHover, type TbHoverState, type TbHoverEvent, type TbHoverAction } from "./toolbarHoverScroll";
+import { TB_BTN_DWELL_MS, TB_ANIM_MS, easeOutCubic, targetScroll, isOverflowing, reduceTbHover, type TbHoverState, type TbHoverEvent, type TbHoverAction } from "./toolbarHoverScroll";
 import { IUndoRedoService } from "@univerjs/presets";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
@@ -4822,13 +4822,17 @@ export default function App() {
   const sizeDialogCtx: SizeDialogCtx = { applySizeDialog, setSizeDlg, sizeDialogFor, sizeDlg: sizeDlg! };
   const formulaConfirmModalCtx: FormulaConfirmModalCtx = { formulaConfirm: formulaConfirm!, formulaWriteValues, setFormulaConfirm, setFormulaWriteValues, showToast };
   const sheetsManagerPopoverCtx: SheetsManagerPopoverCtx = { closePop, pop: pop!, setSheetSel, setSheetTick, sheetMgr, sheetSel, sheetTick };
-  /* ---------- 工具栏悬停自动滚动（2026-12-23 主人定稿，替代折叠/滚动两模式）----------
-     放不下时（scrollWidth > clientWidth）：指针进入右缘 25% 热区并停留 130ms → 平滑滚到最右（220ms ease-out，绝不瞬移）；
-     指针停在条上期间保持右对齐；离开整条工具栏平滑滚回最左。工具栏弹层开着时冻结自动滚动（滚动会关掉弹层）；
-     滚轮手动滚动随时可用并取消进行中的动画。判定与迁移逻辑在 src/toolbarHoverScroll.ts（纯函数，Node 可测）。 */
-  const tbHoverRef = useRef<TbHoverState>({ phase: "idle", overflowing: false, popoverOpen: false, inside: false });
+  /* ---------- 工具栏钉住式「更多按钮」（2026-12-24 主人定稿，替代右缘热区悬停）----------
+     布局：[可滚内行 overflow hidden 无滚动条] + [钉在最右的更多按钮（在滚动内容之外，永不被裁）]，按钮只在溢出时出现。
+     悬停按钮 TB_BTN_DWELL_MS 平滑滚到最右（TB_ANIM_MS ease-out）；点击在 最右/最左 间切换；
+     指针离开整条工具栏无条件平滑回 0（滚轮滚过的也一样）；工具栏弹窗开着时冻结自动滚动（关掉后补回位）。
+     判定与迁移逻辑在 src/toolbarHoverScroll.ts（纯函数，Node 可测）。 */
+  const tbWrapRef = useRef<HTMLDivElement>(null);
+  const tbHoverRef = useRef<TbHoverState>({ overflowing: false, popoverOpen: false, inside: false, right: false });
   const tbDwellRef = useRef(0);
   const tbAnimRef = useRef(0);
+  const [tbOverflowing, setTbOverflowing] = useState(false);
+  const [tbRight, setTbRight] = useState(false);
   function tbCancelDwell() { if (tbDwellRef.current) { window.clearTimeout(tbDwellRef.current); tbDwellRef.current = 0; } }
   function tbCancelAnim() { if (tbAnimRef.current) { cancelAnimationFrame(tbAnimRef.current); tbAnimRef.current = 0; } }
   function tbAnimateTo(to: "end" | "start") {
@@ -4849,15 +4853,18 @@ export default function App() {
     tbAnimRef.current = requestAnimationFrame(step);
   }
   function tbDispatch(e: TbHoverEvent) {
-    const r = reduceTbHover(tbHoverRef.current, e);
+    const prev = tbHoverRef.current;
+    const r = reduceTbHover(prev, e);
     tbHoverRef.current = r.state;
+    if (r.state.overflowing !== prev.overflowing) setTbOverflowing(r.state.overflowing);
+    if (r.state.right !== prev.right) setTbRight(r.state.right);
     tbApply(r.action);
   }
   function tbApply(a: TbHoverAction) {
     if (a.dwell === "cancel") tbCancelDwell();
     if (a.dwell === "start") {
       tbCancelDwell();
-      tbDwellRef.current = window.setTimeout(() => { tbDwellRef.current = 0; tbDispatch({ type: "dwellDone" }); }, TB_DWELL_MS);
+      tbDwellRef.current = window.setTimeout(() => { tbDwellRef.current = 0; tbDispatch({ type: "dwellDone" }); }, TB_BTN_DWELL_MS);
     }
     if (a.anim === "cancel") tbCancelAnim();
     if (a.anim === "end") tbAnimateTo("end");
@@ -4869,15 +4876,11 @@ export default function App() {
     const ov = isOverflowing(bar.scrollWidth, bar.clientWidth);
     if (tbHoverRef.current.overflowing !== ov) tbDispatch({ type: "overflow", value: ov });
   }
-  const tbOnPointerEnter = () => tbSyncOverflow();
-  const tbOnPointerMove = (e: React.PointerEvent) => {
-    const bar = actionbarRef.current;
-    if (!bar) return;
-    tbSyncOverflow();
-    const r = bar.getBoundingClientRect();
-    tbDispatch({ type: "move", x: e.clientX, rect: { left: r.left, width: r.width } });
-  };
-  const tbOnPointerLeave = () => tbDispatch({ type: "leave" });
+  const tbOnEnter = () => { tbSyncOverflow(); tbDispatch({ type: "enter" }); };
+  const tbOnLeave = () => tbDispatch({ type: "leave" });
+  const tbOnBtnEnter = () => tbDispatch({ type: "btnHover" });
+  const tbOnBtnLeave = () => tbDispatch({ type: "btnLeave" });
+  const tbOnBtnClick = () => tbDispatch({ type: "btnClick" });
   // 弹层开/关：开着时冻结自动滚动（取消停留与进行中的动画），关掉后若指针已离开则补一次回位
   useEffect(() => {
     tbDispatch({ type: "popover", open: !!pop });
@@ -4904,12 +4907,18 @@ export default function App() {
       tbCancelAnim();
     };
   }, []);
+  // 溢出标记跟随 功能开关/语言/图标大小：这些变化只改内行内容宽度、不改条盒尺寸，ResizeObserver 不触发
+  const tbSig = `${getLang()}|${uiPrefs.iconSize}|${Object.keys(ALL_ON).map((k) => (features[k] !== false ? "1" : "0")).join("")}`;
+  useEffect(() => {
+    tbSyncOverflow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tbSig]);
 
   // 顶栏真实底边 → --agent-top（侧栏/元数据面板的 fixed top 跟随实际标题栏+工具栏高度；极简模式无工具栏时自动落到标题栏底）
   useLayoutEffect(() => {
     const root = document.documentElement;
     const titleEl = titlebarRef.current;
-    const barEl = actionbarRef.current;
+    const barEl = tbWrapRef.current;
     const sync = () => {
       const a = barEl?.getBoundingClientRect();
       const t = titleEl?.getBoundingClientRect();
@@ -5129,9 +5138,10 @@ export default function App() {
       )}
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
-      {/* 2026-12-23：单行永不换行；放不下时悬停右缘热区自动滚到最右、移开回最左（无可见滚动条与按钮，逻辑见 toolbarHoverScroll.ts） */}
-      <div className="formatbar actionbar" ref={actionbarRef}
-        onPointerEnter={tbOnPointerEnter} onPointerMove={tbOnPointerMove} onPointerLeave={tbOnPointerLeave}>
+      {/* 2026-12-24：单行永不换行；溢出时右侧钉住「更多按钮」（在滚动内容外不被裁）：悬停/点击平滑滚动，离开回最左，见 toolbarHoverScroll.ts */}
+      <div className="tb-wrap" ref={tbWrapRef} onPointerEnter={tbOnEnter} onPointerLeave={tbOnLeave}>
+        <div className="formatbar actionbar" ref={actionbarRef}>
+
         {has("new") && <button className="icon-btn" title={tr("app.menu.new")} onClick={onNew}><Icon name="new" /></button>}
         {has("open") && <button className="icon-btn" title={tr("app.menu.open")} onClick={onOpen}><Icon name="open" /></button>}
         {has("save") && <button className="icon-btn" title={tr("app.menu.save")} onClick={() => doSave()}><Icon name="save" /></button>}
@@ -5314,6 +5324,11 @@ export default function App() {
         )}
         {has("search") && (
           <button className="fb-btn" title={tr("app.menu.find")} onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
+        )}
+        </div>
+        {tbOverflowing && (
+          <button className="tb-more-btn" title={tr("app.toolbar.more")} aria-label={tr("app.toolbar.more")}
+            onPointerEnter={tbOnBtnEnter} onPointerLeave={tbOnBtnLeave} onClick={tbOnBtnClick}>{tbRight ? "«" : "»"}</button>
         )}
       </div>
 

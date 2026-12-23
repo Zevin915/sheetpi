@@ -688,19 +688,44 @@ body { background: var(--bg); }
   flex: none; overflow: hidden;
 }
 .titlebar .doc-tabs { flex: 1 1 auto; }
-/* 2026-12-23：工具栏单行、永不换行。放不下时（悬停右缘热区）由 JS 驱动 scrollLeft 悬停自动滚动：
-   overflow: hidden 保证永不出现滚动条（scrollLeft 仍可编程设置），子项 flex:none 保证宽度不被压缩 */
+/* 2026-12-24：工具栏内行——单行永不换行，overflow hidden 无滚动条（scrollLeft 由 JS 驱动）。
+   底边框移到外层 .tb-wrap（见下），让按钮列与内行共用同一条线 */
 .actionbar {
   display: flex; align-items: center; gap: 0;
   padding: 5px 12px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
   flex: none; flex-wrap: nowrap;
   overflow: hidden;
   scrollbar-width: none;
 }
 .actionbar::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .actionbar > * { flex: none; }
+/* 2026-12-24：工具栏单行、永不换行。溢出时右侧钉住「更多按钮」（在滚动内容之外，永不被裁）：
+   外层 .tb-wrap 负责整行底边框 + 按钮列；内行 overflow hidden 无滚动条（scrollLeft 由 JS 驱动），子项 flex:none 不被压缩 */
+.tb-wrap {
+  display: flex; align-items: center;
+  flex: none; min-width: 0;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+}
+.tb-wrap > .actionbar {
+  flex: 1 1 auto; min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  scrollbar-width: none;
+}
+.tb-wrap > .actionbar::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.tb-wrap > .actionbar > * { flex: none; }
+.tb-more-btn {
+  flex: none; width: var(--btn-size, 30px); height: var(--btn-size, 30px);
+  margin: 0 6px 0 2px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: var(--radius-s);
+  background: transparent; color: var(--text-2);
+  cursor: pointer; font-size: 15px; font-weight: 700; line-height: 1;
+}
+.tb-more-btn:hover { background: var(--surface-2); }
+.app.minimal .tb-wrap { display: none; }
 /* 工具栏内的分隔线间距略收紧：1280 宽度下全部按钮能排在一行 */
 .actionbar .sep, .actionbar .fb-sep { margin: 0 4px; }
 

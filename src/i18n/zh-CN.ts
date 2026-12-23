@@ -627,6 +627,7 @@ export const zhCN = {
       groupTitle: "数据分组",
       hAlignTitle: "水平对齐",
       markDup: "标记重复值",
+      more: "更多按钮",
       numFmtTitle: "数字格式",
       vAlignTitle: "垂直对齐",
     },

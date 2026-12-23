@@ -632,6 +632,7 @@ export const enUS: MessageTree = {
       groupTitle: "Data grouping",
       hAlignTitle: "Horizontal align",
       markDup: "Mark duplicates",
+      more: "More buttons",
       numFmtTitle: "Number format",
       vAlignTitle: "Vertical align",
     },
