@@ -2075,6 +2075,8 @@ export const enUS: MessageTree = {
     appearanceHint: "Adjust UI density and colors — applies immediately.",
     autoSave: "Auto save (writes back on a timer when it can)",
     autoSaveNote: "Without write access it only saves a local restore point — no download.",
+    closeToTray: "Minimize to the system tray on close",
+    closeToTrayNote: "Closing hides the app to the tray and the assistant local API keeps running; Quit in the tray menu is the only real exit.",
     clear: "Clear",
     close: "Close",
     defaultOpen: "Make SheetPi the default for xlsx / csv (desktop)",

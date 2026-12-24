@@ -176,6 +176,15 @@ export function SettingsModal({ ctx }: { ctx: SettingsModalCtx }) {
                       </label>
                       <span className="pref-note">{t("settings.hideNavWhenAgentNote")}</span>
                     </div>
+                    {isTauri && (
+                      <div className="pref-row">
+                        <label className="pref-check">
+                          <input type="checkbox" checked={uiPrefs.closeToTray} onChange={(e) => updateUiPrefs({ closeToTray: e.target.checked })} />
+                          {t("settings.closeToTray")}
+                        </label>
+                        <span className="pref-note">{t("settings.closeToTrayNote")}</span>
+                      </div>
+                    )}
                     <div className="pref-row">
                       <label className="pref-check">
                         <input type="checkbox" checked={uiPrefs.logEnabled} onChange={(e) => updateUiPrefs({ logEnabled: e.target.checked })} />

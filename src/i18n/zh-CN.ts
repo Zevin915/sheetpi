@@ -2070,6 +2070,8 @@ export const zhCN = {
     appearanceHint: "调整界面密度与配色，立即生效。",
     autoSave: "自动保存（有写回权限时定时保存）",
     autoSaveNote: "无写回权限时只保存本地恢复点，不触发下载。",
+    closeToTray: "关闭按钮最小化到系统托盘",
+    closeToTrayNote: "关闭后应用退到托盘，助手本地 API 继续可用；从托盘菜单「退出」才是真正退出。",
     clear: "清空",
     close: "关闭",
     defaultOpen: "设为 xlsx / csv 默认打开方式（桌面版）",

@@ -21,18 +21,20 @@ export const THEMES: { key: ThemeKey; label: string; color: string }[] = [
 ];
 export const THEME_KEYS = THEMES.map((t) => t.key);
 
-export interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed; hideNavWhenAgent: boolean; logEnabled: boolean }
+export interface UiPrefs { iconSize: IconSizeKey; theme: ThemeKey; defaultOpen: boolean; minimal: boolean; hoverSpeed: HoverSpeed; hideNavWhenAgent: boolean; logEnabled: boolean; closeToTray: boolean }
 export const HOVER_SPEEDS: { key: HoverSpeed; label: string }[] = [
   { key: "slow", get label() { return t("hover.slow"); } },
   { key: "normal", get label() { return t("hover.normal"); } },
   { key: "fast", get label() { return t("hover.fast"); } },
 ];
-export const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal", hideNavWhenAgent: true, logEnabled: true };
+export const DEFAULT_UI: UiPrefs = { iconSize: "normal", theme: "light", defaultOpen: false, minimal: false, hoverSpeed: "normal", hideNavWhenAgent: true, logEnabled: true, closeToTray: true };
 export function loadUiPrefs(): UiPrefs {
   try {
     const prefs = { ...DEFAULT_UI, ...JSON.parse(localStorage.getItem("sheetpi.ui") ?? "{}") };
     if (!THEME_KEYS.includes(prefs.theme)) prefs.theme = "light";
     if (!["slow", "normal", "fast"].includes(prefs.hoverSpeed)) prefs.hoverSpeed = "normal";
+    // 关闭到托盘是后加字段：旧存档缺省=开（新默认）；存过 false 的尊重用户选择
+    prefs.closeToTray = prefs.closeToTray !== false;
     return prefs;
   }
   catch { return { ...DEFAULT_UI }; }

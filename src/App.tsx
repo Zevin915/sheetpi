@@ -12,6 +12,7 @@ import {
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { installAssistantApi, type AgentApiBus } from "./assistantApi";
+import { setCloseToTray } from "./native";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
 import { setPromptHost, type AppPromptRequest } from "./appPrompt";
@@ -3308,6 +3309,12 @@ export default function App() {
   }, [uiPrefs.iconSize, uiPrefs.theme]);
 
   useEffect(() => { setHoverCloseDelay(HOVER_DELAYS[uiPrefs.hoverSpeed]); }, [uiPrefs.hoverSpeed]);
+
+  /* 关闭按钮最小化到系统托盘（2026-12-24）：把 uiPrefs.closeToTray 推给 Rust——启动与每次变更都推，改动即时生效；
+     Web 版无 Tauri，native.setCloseToTray 直接忽略。localStorage 的 uiPrefs 仍是唯一真源 */
+  useEffect(() => {
+    void setCloseToTray(uiPrefs.closeToTray);
+  }, [uiPrefs.closeToTray]);
 
   /* 深色主题同步 Univer 画布；其他主题保持默认画布 */
   useEffect(() => {
