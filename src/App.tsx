@@ -4853,8 +4853,10 @@ export default function App() {
     if (params.scope === "selection" && selInfo && selInfo.count > 1) notes.push(tr("search.selectionMultiRangeNote"));
     if (hits.length >= 2000) notes.push(trf("search.replaceAll.capNote", { n: 2000 }));
     const noteField: Record<string, any> = notes.length ? { note: notes.join(" ") } : {};
-    // round 9：命中所在表若有保护，活替换会被引擎静默吞掉（setValueForCell 不看返回值却照样返回 true）
-    // ——先按命中所在表预查，被拒就如实报错，不再谎报 replaced:N
+    // round 9→10：命中按所在表分级——可写表照常替换（一次撤销），受保护/状态不可读表跳过并如实回执；
+    // 只有**全部**命中表都不可写时才整单中止（回执 all blocked）。不再像 round 9 那样在第一张
+    // 受保护表上整单抛错（复审 finding 1：工作簿级替换会连可写表的命中一起被拦）。
+    const sheetStates = new Map<string, { blocked: boolean; unreadable: boolean; name: string }>();
     if (hits.length) {
       const seen = new Set<string>();
       for (const h of hits as any[]) {
@@ -4862,24 +4864,52 @@ export default function App() {
         if (!sid || seen.has(sid)) continue;
         seen.add(sid);
         const shHit = (getAPI() as any).getActiveWorkbook()?.getSheetBySheetId?.(sid);
-        if (shHit && sheetWriteBlocked(shHit, { row: 0, col: 0, rows: 1, cols: 1 })) {
-          throw new Error(trf("tr.sheetProtectedWriteBlocked", { sheet: shHit.getSheetName?.() ?? "" }));
+        if (!shHit) {
+          // 表解析不到＝状态不可读：按拦下处理并如实标注
+          sheetStates.set(sid, { blocked: true, unreadable: true, name: sid });
+          continue;
         }
+        const st = sheetWriteBlocked(shHit, { row: 0, col: 0, rows: 1, cols: 1 });   // true=拒 / false=可写 / null=不可读
+        sheetStates.set(sid, { blocked: st !== false, unreadable: st === null, name: String(shHit.getSheetName?.() ?? sid) });
       }
     }
+    const writableSids = new Set([...sheetStates.entries()].filter(([, s]) => !s.blocked).map(([sid]) => sid));
+    const blockedSheets = [...sheetStates.entries()]
+      .filter(([, s]) => s.blocked)
+      .map(([sid, s]) => ({ sheet: s.name, hits: (hits as any[]).filter((h) => String(h.sheetId ?? "") === sid).length, reason: s.unreadable ? "unreadable" : "protected" }));
+    if (hits.length && writableSids.size === 0) {
+      // 全部命中表都不可写：整单中止，回执如实「全部被拦」
+      const names = blockedSheets.map((b) => b.sheet).join("、");
+      return {
+        found: hits.length, replaced: 0, scope: params.scope ?? "sheet", all: params.all !== false,
+        allBlocked: true, blockedSheets,
+        note: [...blockedSheets.filter((b) => b.reason === "protected").length ? [trf("tr.sheetProtectedWriteBlocked", { sheet: names })] : [], ...blockedSheets.filter((b) => b.reason === "unreadable").map((b) => trf("tr.sheetUnreadableBlocked", { sheet: b.sheet })), ...notes].join(" "),
+      };
+    }
     if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...noteField };
+    // 可写表的命中才进入替换：二次收集（replace-all 内部）同样按 writableSids 过滤
+    tmpCtx.collectSearchHits = async () => {
+      const collected = await collectSearchHitsWith(tmpCtx);
+      return collected.filter(inSelection).filter((h: any) => writableSids.has(String(h.sheetId ?? "")));
+    };
     let replaced = 0;
     let nothingToReplace = false;
+    const replacedBySheetId = new Map<string, number>();
     const noAutoToast = tr("search.noAutoReplaceableHits");
     const countingCtx: SearchFeatureCtx = {
       ...tmpCtx,
       writeLiveReplacement: (sheetId: string, row: number, col: number, next: any) => {
         const ok = tmpCtx.writeLiveReplacement(sheetId, row, col, next);
-        if (ok) replaced += 1;   // NEW-3b：只计成功写入
+        if (ok) {
+          replaced += 1;   // NEW-3b：只计成功写入
+          replacedBySheetId.set(sheetId, (replacedBySheetId.get(sheetId) ?? 0) + 1);
+        }
         return ok;
       },
       applySnapshotReplacement: (snap: any, hit: any, next: any) => {
         replaced += 1;
+        const sid = String(hit?.sheetId ?? "");
+        if (sid) replacedBySheetId.set(sid, (replacedBySheetId.get(sid) ?? 0) + 1);
         tmpCtx.applySnapshotReplacement(snap, hit, next);
       },
       showToast: (msg: string) => {
@@ -4892,17 +4922,29 @@ export default function App() {
     } else {
       // 2026-12-24 第三轮修：注入刚收集的新鲜命中——否则搜索面板里残留的旧结果列表会让
       // replaceOneWith 改到旧列表上的格子（错格或 no-op 被误标 cancelled）
-      await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 });
+      // round 10：只注入可写表的命中（单处替换也不会落在受保护表上）
+      const replaceable = (hits as any[]).filter((h) => writableSids.has(String(h.sheetId ?? "")));
+      await replaceOneWith({ ...countingCtx, searchResults: replaceable, searchPos: 0 });
     }
+    const nameOfSheetId = (sid: string) => sheetStates.get(sid)?.name ?? sid;
+    const replacedPerSheet = [...replacedBySheetId.entries()].map(([sid, n]) => ({ sheet: nameOfSheetId(sid), replaced: n }));
     const receipt: Record<string, any> = {
       found: hits.length,
       replaced,
       scope: params.scope ?? "sheet",
       all: params.all !== false,
-      ...noteField,
+      ...(replacedPerSheet.length > 1 ? { perSheet: replacedPerSheet } : {}),
+      ...(blockedSheets.length ? { blockedSheets } : {}),
+      ...(blockedSheets.length ? {
+        note: [
+          ...blockedSheets.filter((b) => b.reason === "protected").length ? [trf("tr.sheetProtectedWriteBlocked", { sheet: blockedSheets.filter((b) => b.reason === "protected").map((b) => b.sheet).join("、") })] : [],
+          ...blockedSheets.filter((b) => b.reason === "unreadable").map((b) => trf("tr.sheetUnreadableBlocked", { sheet: b.sheet })),
+          ...notes,
+        ].join(" "),
+      } : noteField),
     };
     if (nothingToReplace) receipt.reason = "nothing-to-replace";
-    else if (replaced === 0) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
+    else if (replaced === 0 && !blockedSheets.length) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
     return receipt;
   }, [searchCtx, searchOpts, activeKeyRef]);
 

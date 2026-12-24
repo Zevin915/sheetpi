@@ -421,6 +421,8 @@ export function AgentSidebar(props: Props) {
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
   /** 确认卡诞生时所在工作簿（round 9：跨簿残留治理——切走后这张卡就作废） */
   const confirmDocIdRef = useRef<string>("");
+  /** 确认卡是否因「切换工作簿」被自动作废（round 10 nit 4：取消原因如实区分，不再一律「用户取消」） */
+  const confirmDiscardSwitchRef = useRef(false);
   // 选项卡（ask_user）挂着时的选项列表：handleHeard 要在 busy 期间也能看到它，state 闭包会旧
   const askOptionsRef = useRef<string[] | null>(null);
   const askRef = useRef<((v: any) => void) | null>(null);
@@ -605,6 +607,7 @@ export function AgentSidebar(props: Props) {
     const timer = window.setInterval(() => {
       const now = activeDocId();
       if (now && now !== born) {
+        confirmDiscardSwitchRef.current = true;   // round 10 nit 4：工具回执的取消原因按真实原因给
         add({ id: nextId(), kind: "status", text: tr("sb.confirmDiscardedWorkbookSwitched") });
         answer(false);
       }
@@ -1297,6 +1300,7 @@ export function AgentSidebar(props: Props) {
     return new Promise((resolve) => {
       confirmRef.current = resolve;
       confirmDocIdRef.current = activeDocId();   // 记下确认卡所在的工作簿（跨簿作废用）
+      confirmDiscardSwitchRef.current = false;   // round 10 nit 4：每次新卡重置取消原因
       setPending({ name, args, note });
     });
   }
@@ -2009,7 +2013,9 @@ export function AgentSidebar(props: Props) {
               const confirmNote = name === "task" ? taskConfirmNote(String(args?.task ?? ""), args?.params) : undefined;
               const ok = await askConfirm(name, resolvedDisplayArgs(args), confirmNote);
               if (!ok) {
-                list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: "用户取消" }) }];
+                // round 10 nit 4：跨簿自动作废的卡按真实原因回执，不再一律「用户取消」
+                const cancelReason = confirmDiscardSwitchRef.current ? tr("sb.stoppedWorkbookSwitched") : "用户取消";
+                list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: cancelReason }) }];
                 historyRef.current = list;
                 add({ id: nextId(), kind: "tool", name, args, result: tr("sb.cancelledShort") });
                 continue;
@@ -2352,6 +2358,12 @@ export function AgentSidebar(props: Props) {
               historyRef.current = list;
               logEvent({ type: "ai.tool", actor: "ai", action: name, detail: `err=result packaging: ${String(e?.message ?? e).slice(0, 80)}` });
             }
+          }
+          // round 10 nit 5：被跨簿作废的确认卡若是本批最后一个调用，上面循环里没有「剩余调用」会触发
+          // docChanged 中止——批末补一道检查，工作簿被切走就不进下一轮模型调用（不再多跑一轮）
+          if (!!runDocId && activeDocId() !== runDocId) {
+            add({ id: nextId(), kind: "status", text: tr("sb.stoppedWorkbookSwitched") });
+            return;
           }
           continue;
         }

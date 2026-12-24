@@ -232,13 +232,17 @@ export function activeSelectionInfo(): { range: any; count: number } | null {
  * 会被 CommandService.syncExecuteCommand 吞成 false——facade setValues 不看返回值，
  * 于是「被拒」表现为**静默 no-op**，上层回执若按入参计数就会谎报 written:N（round 8 根因）。
  * 这里按引擎同口径（workbook editable + worksheet SetCellValue/Edit，范围规则 Edit 点）预查。
+ *
+ * 返回三态（round 10）：true=拒；false=可写；**null=保护状态不可读**（规则判定本身抛错且探针也没跑成）。
+ * 现有调用方都用真值判断（null 按 falsy 放行，F3 口径不变）；find-replace 按 null 保守拦下该表并如实标注。
  */
-export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number; rows: number; cols: number }): boolean {
+export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number; rows: number; cols: number }): boolean | null {
   // 规则优先，且独立于探针（F3 确定性）：规则在 ⇒ 拒，探针抛错也改变不了这个判定；
-  // 探针抛错且**无**规则 ⇒ 按可写处理（引擎本就不拦无规则表的写入；宁可少报不可误拦）。
-  let hasRule = false;
-  try { hasRule = sheet?.getWorksheetPermission?.()?.isProtected?.() === true; } catch { hasRule = false; }
-  if (hasRule) return true;
+  // 规则判定本身抛错 ⇒ 状态不可读（null 候选）；探针抛错且规则确实不在 ⇒ 按可写处理
+  // （引擎本就不拦无规则表的写入；宁可少报不可误拦）。
+  let hasRule: boolean | null = false;
+  try { hasRule = sheet?.getWorksheetPermission?.()?.isProtected?.() === true; } catch { hasRule = null; }
+  if (hasRule === true) return true;
   // F4：这支探针只覆盖「表级（单元格级）保护」语义——写入被拒的原因若在目标区域之外
   //（如公式引用了别的受保护区域、将来若引入区域级保护语义），探针不会报拒，回执仍可能漏报。
   try {
@@ -264,8 +268,9 @@ export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number
       String(sheet?.getSheetId?.() ?? ""),
     ) === false;
   } catch {
-    // 探针抛错且无规则：按可写处理（F3）——注释即决策，不再依赖异常路径的偶然行为。
-    return false;
+    // 探针抛错：规则已知不在 ⇒ 放行（F3）；规则状态不可读 ⇒ 返回 null（round 10），
+    // 真值判断的调用方维持 F3 放行口径，需要区分的调用方（find-replace）自行保守拦下。
+    return hasRule;
   }
 }
 

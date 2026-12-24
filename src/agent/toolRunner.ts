@@ -360,7 +360,9 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const index = Number.isFinite(Number(args.index)) ? Math.max(0, Number(args.index)) : (rg0 ? (isRows ? rg0.row : rg0.col) : NaN);
       if (!Number.isFinite(index)) throw new Error(ti("tr.needRangeOrIndex"));
       const count = Math.max(1, Math.min(2000, Number(args.count ?? (rg0 ? (isRows ? rg0.rows : rg0.cols) : 1))));
-      // round 9：受保护表的行列结构操作同样被引擎静默吞掉（吞错成 false）——先如实报错
+      // round 9：受保护表的行列结构操作同样被引擎静默吞掉（吞错成 false）——先如实报错。
+      // round 10（复审 finding 2 口径）：hide/show-(rows|cols) 也是**变更**（改可见性），一并预查拦下；
+      // 读数/列表类通道（read_range、describe、filter-info 等）不在本分支、也从不预查——只读不受影响。
       if (sheetWriteBlocked(sh0, { row: index, col: 0, rows: 1, cols: 1 })) {
         throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh0.getSheetName?.() ?? "" }));
       }

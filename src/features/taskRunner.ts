@@ -395,15 +395,16 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const perm = typeof sh.getWorksheetPermission === "function" ? sh.getWorksheetPermission() : null;
         if (perm?.isProtected?.()) {
           // 已保护：不重复加规则（facade protect() 对已保护表会 throw），如实回执
-          return { protected: true, sheet: sh.getSheetName?.(), alreadyProtected: true, enforced: sheetWriteBlocked(sh, probeRange), note: t("tr.protectNote") };
+          return { protected: true, sheet: sh.getSheetName?.(), alreadyProtected: true, enforced: sheetWriteBlocked(sh, probeRange) === true, note: t("tr.protectNote") };
         }
         let enforced = false;
         if (perm?.protect) {
           try {
             await perm.protect({ name: "助手开启的工作表保护" });
             await perm.setReadOnly?.();
-            // nit c：enforced 必须实测——规则注册成功且写入确实会被拒（引擎同口径鉴权点查证）
-            enforced = sheetWriteBlocked(sh, probeRange);
+            // nit c：enforced 必须实测——规则注册成功且写入确实会被拒（引擎同口径鉴权点查证）。
+            // round 10：sheetWriteBlocked 三态后只在实测为「拒」时宣称 enforced（null=不可读不冒领）
+            enforced = sheetWriteBlocked(sh, probeRange) === true;
           } catch { /* facade 路径失败 → 裸命令兜底，规则仍写入 */ }
         }
         if (!enforced && !perm?.isProtected?.()) {
@@ -419,7 +420,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
               editState: "onlyMe",        // EditStateEnum.OnlyMe——facade protect() 默认
             },
           });
-          enforced = sheetWriteBlocked(sh, probeRange);
+          enforced = sheetWriteBlocked(sh, probeRange) === true;
         }
         return { protected: true, sheet: sh.getSheetName?.(), enforced, note: t("tr.protectNote") };
       }
@@ -442,9 +443,10 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
           subUnitId,
           rule: { permissionId: "", description: "助手开启的工作表保护", unitType: 2, unitId, subUnitId, viewState: "othersCanView", editState: "onlyMe" },
         });
-        // round 8：回执带实测的可写状态（删除只动本 unitId+subUnitId 的规则与权限点，其它簿不受影响；
-        // 实测口径与写入路径同一把尺子 sheetWriteBlocked）
-        return { protected: false, sheet: sh.getSheetName?.(), writable: !sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 }) };
+        // round 8/10：回执带实测的可写状态（删除只动本 unitId+subUnitId 的规则与权限点，其它簿不受影响；
+        // 实测口径与写入路径同一把尺子 sheetWriteBlocked；null=不可读按未实测处理，不宣称 writable）
+        const wState = sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 });
+        return { protected: false, sheet: sh.getSheetName?.(), ...(wState === false ? { writable: true } : wState === true ? { writable: false } : {}) };
       }
       case "sheet-copy": return runAgentTool("sheet_op", { action: "copy", name: p.name, to: p.to });
       case "sheet-move": return runAgentTool("sheet_op", { action: "move", name: p.name, position: p.position, before: p.before, after: p.after, toFirst: p.toFirst, toLast: p.toLast });

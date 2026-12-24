@@ -2618,6 +2618,7 @@ export const zhCN = {
     sheetNotFoundWanted: "找不到工作表「{name}」",
     sheetNotFoundWithList: "找不到工作表「{name}」，现有：{list}",
     sheetProtectedWriteBlocked: "工作表「{sheet}」处于保护状态，写入被拒绝；要修改请先 task(sheet-unprotect) 取消保护，或换一张表",
+    sheetUnreadableBlocked: "工作表「{sheet}」的保护状态不可读，为稳妥起见其命中未替换",
     univerNoDeleteApi: "当前 Univer 版本不支持此删除接口",
     unknownFilterAction: "未知筛选动作：{action}",
     unknownTool: "未知工具：",

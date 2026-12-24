@@ -306,7 +306,7 @@ function testWebSearch() {
   // I5（第二轮）：closeWorkbookForAI 单一 gate——不再调 askCloseGate（closeDoc 自带三选），回执按 closeDoc 后状态
   assert(appSrc.includes("await guarded(closeDoc(key));") && appSrc.includes("const stillThere = docsRef.current.some((d) => d.key === key);"), "I5：close-workbook 用 closeDoc 的 gate（45s 超时兜底），回执按关闭后状态判断");
   // 第三轮（cc49c7ba 复审）：单处替换注入新鲜命中（搜索面板残留列表不再决定替换目标）
-  assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（searchResults/searchPos:0），面板残留列表不决定替换目标");
+  assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: replaceable, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（round 10：只注入可写表的命中，searchResults/searchPos:0），面板残留列表不决定替换目标");
   // 第三轮：sheet-fallback 标注进所有分支（选区不可读 + 有命中时也标注，不再只在无命中分支）
   // round 7：notes 合并（capNote 永不覆盖 fallback note）+ 选区读取改应用统一姿势；
   // round 8 nit a：多段选区只处理第一段时回执如实标注
@@ -485,7 +485,7 @@ function testProtectionAndConvWiring() {
   assert(unprotectBlock.includes('"sheet.command.delete-worksheet-protection"'), "取消保护：走 delete-worksheet-protection");
   assert(/delete-worksheet-protection",\s*\{\s*unitId,\s*subUnitId,/.test(unprotectBlock), "取消保护：payload 顶层带 subUnitId（缺了 deleteRule(unitId, undefined) 是 no-op）");
   assert(unprotectBlock.includes("unitType: 2"), "取消保护：rule.unitType = 2");
-  assert(unprotectBlock.includes("writable: !sheetWriteBlocked(sh"), "取消保护：回执带实测 writable（只动本 unitId+subUnitId，其它簿不受影响）");
+  assert(unprotectBlock.includes("const wState = sheetWriteBlocked(sh") && unprotectBlock.includes("wState === false ? { writable: true }"), "取消保护：回执带实测 writable（三态后只在实测可写时宣称；null=不可读不冒领；只动本 unitId+subUnitId，其它簿不受影响）");
   // round 9（re-pass #3 观察）：剩余写通道 + 确认卡跨簿残留 + 提示词护栏
   const tabColorBlock = runner.slice(runner.indexOf('case "sheet-tab-color"'), runner.indexOf('case "sheet-protect"'));
   assert(tabColorBlock.includes("sheetWriteBlocked(sh") && tabColorBlock.includes("tr.sheetProtectedWriteBlocked"), "标签颜色：受保护表先如实拒（引擎对样式命令吞错成 false，不预查就谎报成功）");
@@ -501,7 +501,21 @@ function testProtectionAndConvWiring() {
   const batchOpsSrc = src("../src/features/batchOps.ts");
   assert(batchOpsSrc.includes("env.writeBlocked?.(sheet, rect)") && batchOpsSrc.includes("tr.sheetProtectedWriteBlocked"), "clear-range：清除前先查保护，被拒报保护原因（不再是引擎通用拒绝文案）");
   const appSrcR9 = src("../src/App.tsx");
-  assert(appSrcR9.includes("sheetWriteBlocked(shHit") && appSrcR9.includes("tr.sheetProtectedWriteBlocked"), "find-replace：命中所在表受保护时如实报错（不再谎报 replaced:N）");
+  assert(appSrcR9.includes("sheetWriteBlocked(shHit") && appSrcR9.includes("tr.sheetProtectedWriteBlocked"), "find-replace：命中所在表逐表预查（不再谎报 replaced:N）");
+  // round 10（复审 finding 1）：find-replace 按命中所在表部分执行——可写表照常替换、受保护/不可读表
+  // 跳过并如实回执（blockedSheets + 保护消息），只有全部命中表都不可写才整单中止（allBlocked）；
+  // round 9 的「第一张受保护表整单抛错」必须消失
+  const findReplaceBlockR10 = appSrcR9.slice(appSrcR9.indexOf("const findReplaceForAI = useCallback"), appSrcR9.indexOf("const openRecentFromAI = useCallback"));
+  assert(findReplaceBlockR10.includes("writableSids") && findReplaceBlockR10.includes("allBlocked: true") && findReplaceBlockR10.includes("blockedSheets") && findReplaceBlockR10.includes("tr.sheetUnreadableBlocked"), "find-replace：按命中表部分执行（可写表照常替换、受保护表回执 blockedSheets、全拦才中止 allBlocked、不可读表保守拦下并如实标注）");
+  assert(!findReplaceBlockR10.includes('throw new Error(trf("tr.sheetProtectedWriteBlocked"'), "find-replace：不再在第一张受保护表上整单抛错（round 9 的 over-block 消失）");
+  assert(src("../src/appHelpers.ts").includes("): boolean | null {") && src("../src/appHelpers.ts").includes("return hasRule;"), "sheetWriteBlocked：三态（true/false/null=状态不可读），真值判断调用方口径不变");
+  // round 10（复审 residual）：batchOps 其余四条写通道补预查——copy 只拦目标，move/shift/autofill 源或目标都拦
+  assert(batchOpsSrc.includes("env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true"), "copy-range：目标表受保护即如实拒（源表只读不拦）");
+  assert(batchOpsSrc.includes("env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true || env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true"), "move/autofill：源或目标受保护即如实拒");
+  assert(batchOpsSrc.includes("env.writeBlocked?.(sheet) === true") && batchOpsSrc.includes("env.writeBlocked?.(sheet, rect) === true"), "move 整行整列路径与 shift：所在表受保护即如实拒");
+  // round 10 nits：取消原因如实区分 + 批末切簿检查
+  assert(sidebar2.includes("confirmDiscardSwitchRef.current = true") && sidebar2.includes('tr("sb.stoppedWorkbookSwitched") : "用户取消"'), "确认卡：跨簿自动作废的取消原因如实回执（不再一律「用户取消」）");
+  assert(sidebar2.includes("if (!!runDocId && activeDocId() !== runDocId) {\n            add(") || sidebar2.includes("批末补一道检查"), "工具批末：切簿后不再多跑一轮模型调用（最后一个调用被作废的边界）");
   // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
   const sidebar = src("../src/AgentSidebar.tsx");
   const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));

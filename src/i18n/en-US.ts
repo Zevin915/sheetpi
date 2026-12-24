@@ -2623,6 +2623,7 @@ export const enUS: MessageTree = {
     sheetNotFoundWanted: "Sheet \"{name}\" not found",
     sheetNotFoundWithList: "Sheet \"{name}\" not found. Available: {list}",
     sheetProtectedWriteBlocked: "Sheet \"{sheet}\" is protected, so the write was rejected. Run task(sheet-unprotect) first to lift protection, or write to a different sheet",
+    sheetUnreadableBlocked: "The protection state of sheet \"{sheet}\" is unreadable - its hits were not replaced as a precaution",
     univerNoDeleteApi: "This Univer version doesn't support that delete API",
     unknownFilterAction: "Unknown filter action: {action}",
     unknownTool: "Unknown tool: ",
