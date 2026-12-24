@@ -116,3 +116,40 @@ export function matchVoiceUiCommand(text: string): VoiceUiCommand | null {
   if (/^(hide|show)(thevoice|voice|the)?panel(please)?$/.test(en)) return en.startsWith("hide") ? "hide" : "show";
   return null;
 }
+
+/* ---------------- 实时对话唤醒门控（2026-12-24：人多/嘈杂不误触发） ---------------- */
+
+export interface RealtimeGate { send: boolean; text: string; }
+
+/**
+ * 实时对话唤醒门控（纯函数）：realtimeRequireWake 开启时，只有叫了唤醒词/同音变体的话才响应。
+ * - 关：原样放行（现状，听什么都答）；
+ * - 开且句首叫了唤醒词：剥掉唤醒词发余下部分（matchWakeWord，与唤醒模式同一套宽容匹配）；
+ * - 开且唤醒词出现在句中/句尾：去掉那一次出现，其余照发；
+ * - 开且没叫：丢弃（旁人闲聊不触发、也不打断 AI 正在做的事）；
+ * - 剥完为空（只叫了名字）→ 丢弃；isVoiceNoise 在上游已经丢过“只有唤醒词”的段，这里兜底。
+ * handleHeard 里的顺序约定：面板口令 → 近音纠正 → 确认/选项分支（不受门控：提示语就是让用户直接说）
+ * → isVoiceNoise 噪声过滤 → 本门控（仅 realtime）→ 打断/发送。
+ */
+export function gateRealtimeHeard(text: string, requireWake: boolean, wakeWord: string, variants: string[] = []): RealtimeGate {
+  if (!requireWake) return { send: true, text };
+  const word = String(wakeWord ?? "").trim();
+  const cands = [...new Set([word, ...(variants ?? []), collapseRepeat(word)].filter((x): x is string => !!x && x.length > 0))]
+    .sort((a, b) => b.length - a.length);
+  if (!cands.length) return { send: true, text };   // 没有可用唤醒词：门控无从谈起，放行
+  // 句首：与唤醒模式同一套宽容匹配（同音写法、叠字塌成单字、多出语气词）
+  const rest = matchWakeWord(text, word, variants);
+  if (rest !== null) {
+    const trimmed = rest.trim();
+    return trimmed ? { send: true, text: trimmed } : { send: false, text: "" };
+  }
+  // 句中/句尾出现唤醒词：去掉那一次出现（最长候选优先），其余照发
+  for (const c of cands) {
+    const idx = text.indexOf(c);
+    if (idx >= 0) {
+      const remainder = (text.slice(0, idx) + " " + text.slice(idx + c.length)).trim();
+      return remainder ? { send: true, text: remainder } : { send: false, text: "" };
+    }
+  }
+  return { send: false, text: "" };
+}

@@ -109,6 +109,38 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     type: "function",
     function: {
+      name: "voice_settings",
+      description: "查看或修改语音设置（立即生效）。适用场景：用户说“人多/太吵，实时对话总被旁边人的话触发”——把 realtimeRequireWake 打开（set），实时对话就只有叫了唤醒词才响应，旁人闲聊不再触发；action=get 看当前值。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          realtimeRequireWake: { type: "boolean", description: "set 时可选：实时对话是否需要先叫唤醒词（人多/吵闹环境建议开）" },
+          wakeWord: { type: "string", description: "set 时可选：唤醒词文本（实时门控认的名字）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory",
+      description: "管理用户的长期偏好/指令（存在 customInstructions：每行一条、拼进系统提示词、下一轮生效、上限 500 字）。action=list 拿编号清单；action=add 追加一条（用户说“记住：以后……”时用）；action=remove 按编号删除（先 list 拿编号；删除会弹确认卡）。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "add", "remove"] },
+          entry: { type: "string", description: "add 时必填：要记住的一条指令/偏好（一句话）" },
+          index: { type: "number", description: "remove 时必填：list 里的条目编号（1 起）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "screenshot",
       description: "截取当前表格视口或指定图表，返回图片供你检查样式、颜色、对齐、遮挡。只能截到当前工作表、当前屏幕范围内的内容：截不到不等于不存在（图是否存在以 chart-list 为准）。target=chart 可带 id 只截这一张；当前页面没有可见图表时回退表格视口并说明。zoom 可以指定缩放比例（0.4–2.5，放大看细节、缩小看布局，由你判断），或填 fit 缩到刚好装下已用区域；只影响这一次截图，截完恢复用户原来的缩放和滚动位置。",
       parameters: {
@@ -239,6 +271,9 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。get_context
 
 /** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
 const TOOL_DESC_EN: Record<string, string> = {
+  "voice_settings": "View or change voice settings (takes effect immediately). Use case: the user says it is crowded/noisy and realtime keeps reacting to bystanders - set realtimeRequireWake so realtime only responds when addressed by the wake word. action=get to read; action=set to change.",
+  "memory": "Manage the user long-term preferences/instructions (stored in customInstructions: one per line, merged into the system prompt, effective next round, 500-char cap). action=list for a numbered list; action=add to append one (use when the user says remember this going forward); action=remove by entry number (a confirm card is shown).",
+
   "get_context": "Get the workbook, active sheet, selection, and a row/column and field summary for each sheet. Call it first to see which sheet you're on and which fields exist.",
   "describe_sheet": "Return the fields of a given sheet (column name / letter / type / samples), its header row and used range.",
   "task": "Run a SheetPi task (the only way to change anything). Anything the task catalog covers must go through task; don't try to call low-level tools or assemble formulas yourself. Pass parameters as column names or ranges, as the task catalog describes.",

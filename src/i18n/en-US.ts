@@ -196,6 +196,8 @@ export const enUS: MessageTree = {
     voice: "Voice",
     voiceAuto: "Automatic (prefers 中文)",
     voiceLocalNote: "The local provider has no ASR/TTS: voice features are unavailable and spoken replies fall back to the system voice.",
+    realtimeRequireWake: "Realtime requires the wake word first",
+    realtimeRequireWakeNote: "For crowded/noisy places: realtime only responds to speech addressed with the wake word; bystander chatter stops triggering it. Pending confirms/option prompts are unaffected — just speak.",
     voicePanelMinimized: "Minimize the voice panel (status dot only)",
     voicePanelMinimizedNote: "Auto-expands for confirm/option cards; click the dot, use ▾ in the panel, or say \"expand panel\" / \"hide panel\" to toggle.",
     voiceNote: "Voices come from the system or browser; if there's no Chinese voice, install a system voice pack first.",
@@ -2702,5 +2704,17 @@ export const enUS: MessageTree = {
     nothingToClear: "Nothing to clear in this range.",
     engineRefused: "The engine did not perform the operation (usually an invalid position). Nothing was changed.",
     engineThrew: "The engine failed: {msg}. Please check the range and try again.",
+  },
+  voiceSettings: {
+    applied: "Applied (voice settings take effect immediately)",
+    noFields: "No fields to change; use action=get to read current values",
+    unknownAction: "Unknown action: use get or set",
+  },
+  memory: {
+    empty: "(nothing remembered yet)",
+    effectiveNextRound: "Added; effective from the next round.",
+    badIndex: "Entry number out of range (1-{n})",
+    removeConfirm: "Remove this memory: \"{entry}\"?",
+    unknownAction: "Unknown action: use list / add / remove",
   },
 };

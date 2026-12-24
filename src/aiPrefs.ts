@@ -67,6 +67,8 @@ export interface AiPrefs {
   voiceSensitivity: "high" | "standard" | "low";
   /** 语音面板最小化（右下角只显示状态圆点；确认/选项卡出现时自动展开） */
   voicePanelMinimized: boolean;
+  /** 实时对话需要先叫唤醒词（人多/嘈杂不误触发；只影响实时模式） */
+  realtimeRequireWake: boolean;
   /** 单次任务工具轮数上限 */
   maxToolRounds: number;
   /** 压缩后保留的最近消息条数 */
@@ -132,6 +134,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   ttsVoice: "stella",
   voiceSensitivity: "standard",
   voicePanelMinimized: true,
+  realtimeRequireWake: false,
   maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",
@@ -163,6 +166,8 @@ export function loadAiPrefs(): AiPrefs {
   prefs.localVision = prefs.localVision !== false;
   // 语音面板最小化是后加字段：旧存档缺省=开启（新默认）；存过 false 的尊重用户选择
   prefs.voicePanelMinimized = prefs.voicePanelMinimized !== false;
+  // 实时对话唤醒门控是后加字段：旧存档缺省=关（保持现状）
+  prefs.realtimeRequireWake = prefs.realtimeRequireWake === true;
   // 助手栏宽度是后加字段：非法/缺省回到 392（宽），夹取 280–560
   {
     const w = Number(prefs.agentWidthPx);

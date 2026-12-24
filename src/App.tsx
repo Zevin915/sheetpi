@@ -5709,6 +5709,8 @@ export default function App() {
           ttsVoice={aiPrefs.ttsVoice}
           voiceSensitivity={aiPrefs.voiceSensitivity}
           voicePanelMinimized={aiPrefs.voicePanelMinimized}
+          realtimeRequireWake={aiPrefs.realtimeRequireWake}
+          onPrefsChange={updateAiPrefs}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiProvider.model}
           mode={aiPrefs.permissionMode}

@@ -1,4 +1,5 @@
 import { taskLabel } from "./tasks";
+import { addMemoryEntry, listMemoryEntries, removeMemoryEntry, voiceSettingsPatch } from "./memoryTool";
 import { appConfirm } from "./appConfirm";
 import { getMeta, resolveSheet } from "./meta";
 import { getAPI } from "./univer";
@@ -12,10 +13,10 @@ import { scanMergeDiscards } from "./mergeDiscard";
 import { batchOpConfirmNote } from "./features/batchOps";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
-import { isVoiceNoise, matchVoiceUiCommand, matchWakeWord, parseWakeVariants } from "./voiceGateway";
+import { gateRealtimeHeard, isVoiceNoise, matchVoiceUiCommand, matchWakeWord, parseWakeVariants } from "./voiceGateway";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "./voiceSpeech";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
-import { loadAiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
+import { loadAiPrefs, type AiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
 import type { CompanionAction } from "./companion";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
@@ -83,6 +84,10 @@ interface Props {
   voiceSensitivity?: "high" | "standard" | "low";
   /** 语音面板最小化（右下角只显示状态圆点；确认/选项卡出现时自动展开） */
   voicePanelMinimized?: boolean;
+  /** 实时对话需先叫唤醒词（人多/嘈杂不误触发；每句heard即时生效） */
+  realtimeRequireWake?: boolean;
+  /** 设置类工具（voice_settings / memory）写 aiPrefs 的回调（= App 的 updateAiPrefs） */
+  onPrefsChange?: (patch: Partial<AiPrefs>) => void;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -323,7 +328,7 @@ const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 const VOICE_ANNOUNCE_MAX_KINDS = 3;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, realtimeRequireWake, onPrefsChange, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -894,6 +899,13 @@ export function AgentSidebar(props: Props) {
       if (!isVoiceNoise(text, wakeWord)) setError(tf("voiceErrors.optionNotHeard", { n: opts.length }));
       return;
     } else if (isVoiceNoise(text, wakeWord)) return;
+    // Ask（2026-12-24）：实时对话唤醒门控——人多/嘈杂时不叫名字就不响应（确认/选项分支在前，不受门控）。
+    // 每句 heard 现读 pref（props 实时更新），设置改动无需重启监听
+    if (mode === "realtime") {
+      const gated = gateRealtimeHeard(text, realtimeRequireWake === true, (wakeWord || defaultWakeWord()).trim(), wakeVariantsRef.current);
+      if (!gated.send) return;
+      text = gated.text;
+    }
     if (mode === "realtime" && busyRef.current && !waitingRef.current) {
       // AI 还在写回复、或在跑工具（这时没有出声）：先让它停下（和点「停止」一样），停了再发这一句
       abortRef.current?.abort();
@@ -2019,6 +2031,61 @@ export function AgentSidebar(props: Props) {
                 }
               }
               else if (name === "ask_user") out = { chosen: await askUser(String(args.question ?? ""), parseAskOptions(args.options)) };
+              else if (name === "voice_settings") {
+                // 设置类工具（Ask：助手可自己改语音设置；语音/侧栏同一管线）。get 只读；set 即时生效（同一 aiPrefs 管线）
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = {
+                    realtimeRequireWake: realtimeRequireWake === true,
+                    wakeWord: (wakeWord || defaultWakeWord()).trim(),
+                    realtimeListening: listening,
+                    voiceMode,
+                    provider: provider.kind,
+                  };
+                } else if (action === "set") {
+                  const patch = voiceSettingsPatch(args as any);
+                  if (!patch) out = { error: tf("voiceSettings.noFields", {}) };
+                  else {
+                    onPrefsChange?.(patch);
+                    out = {
+                      ok: true,
+                      realtimeRequireWake: patch.realtimeRequireWake ?? (realtimeRequireWake === true),
+                      wakeWord: patch.wakeWord ?? (wakeWord || defaultWakeWord()).trim(),
+                      note: tr("voiceSettings.applied"),
+                    };
+                  }
+                } else out = { error: tf("voiceSettings.unknownAction", {}) };
+              }
+              else if (name === "memory") {
+                // 记忆工具（Ask：长期偏好/指令写进 customInstructions，每行一条，下一轮生效；删除有确认卡）
+                const action = String(args.action ?? "list");
+                const ci = customInstructions ?? "";
+                if (action === "list") {
+                  const entries = listMemoryEntries(ci);
+                  out = { count: entries.length, entries: entries.map((e, i) => ({ index: i + 1, entry: e })), note: entries.length ? "" : tr("memory.empty") };
+                } else if (action === "add") {
+                  const r = addMemoryEntry(ci, String(args.entry ?? ""));
+                  if (!r.ok) out = { error: r.note };
+                  else {
+                    onPrefsChange?.({ customInstructions: r.text });
+                    out = { ok: true, entry: String(args.entry ?? "").trim().replace(/\r?\n+/g, " "), total: listMemoryEntries(r.text).length, note: tr("memory.effectiveNextRound") };
+                  }
+                } else if (action === "remove") {
+                  const entries = listMemoryEntries(ci);
+                  const idx = Math.trunc(Number(args.index));
+                  if (!(idx >= 1 && idx <= entries.length)) {
+                    out = { error: tf("memory.badIndex", { n: entries.length }) };
+                  } else {
+                    const ok = await askConfirm("memory", { action: "remove", index: idx, entry: entries[idx - 1] }, tf("memory.removeConfirm", { entry: entries[idx - 1] }));
+                    if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                    else {
+                      const r = removeMemoryEntry(ci, idx);
+                      onPrefsChange?.({ customInstructions: r.text });
+                      out = { ok: true, removed: r.removed, total: listMemoryEntries(r.text).length };
+                    }
+                  }
+                } else out = { error: tf("memory.unknownAction", {}) };
+              }
               else out = await runTool(name, args);
             }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }

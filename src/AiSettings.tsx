@@ -284,6 +284,13 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           </label>
           <span className="pref-note">{t("aiSettings.voicePanelMinimizedNote")}</span>
         </div>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={prefs.realtimeRequireWake} onChange={(e) => onChange({ realtimeRequireWake: e.target.checked })} />
+            {t("aiSettings.realtimeRequireWake")}
+          </label>
+          <span className="pref-note">{t("aiSettings.realtimeRequireWakeNote")}</span>
+        </div>
       </div>
 
       <div className="settings-group">

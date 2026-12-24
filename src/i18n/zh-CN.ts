@@ -191,6 +191,8 @@ export const zhCN = {
     voice: "语音声音",
     voiceAuto: "自动（中文优先）",
     voiceLocalNote: "本地提供方不提供语音识别与合成（ASR/TTS）：语音功能不可用，播报回退系统语音。",
+    realtimeRequireWake: "实时对话需先叫唤醒词",
+    realtimeRequireWakeNote: "人多/嘈杂时开启：实时对话只响应叫了唤醒词的话，旁人闲聊不触发；等待确认/选项时直接说，不受影响。",
     voicePanelMinimized: "语音面板最小化（右下角只显示状态圆点）",
     voicePanelMinimizedNote: "出现确认/选项卡时自动展开；点圆点、面板上的 ▾，或说「展开面板 / 隐藏面板」也能开合。",
     voiceNote: "声音来自系统/浏览器；没有中文声音时先装系统语音包。",
@@ -2697,5 +2699,17 @@ export const zhCN = {
     nothingToClear: "这个区域里没有可清除的内容。",
     engineRefused: "引擎没有执行这次操作（通常是位置不合法），什么都没有改动。",
     engineThrew: "引擎执行时出错：{msg}。请检查区域后重试。",
+  },
+  voiceSettings: {
+    applied: "已生效（语音设置立即应用）",
+    noFields: "没给要修改的字段；action=get 可先看当前值",
+    unknownAction: "未知 action：用 get 或 set",
+  },
+  memory: {
+    empty: "（还没有记住任何条目）",
+    effectiveNextRound: "已追加；下一轮对话生效。",
+    badIndex: "条目编号超出范围（1–{n}）",
+    removeConfirm: "要删除这条记忆：「{entry}」？",
+    unknownAction: "未知 action：用 list / add / remove",
   },
 } as const;
