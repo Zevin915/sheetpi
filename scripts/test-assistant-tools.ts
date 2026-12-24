@@ -16,6 +16,10 @@ function check(cond: unknown, msg: string) {
 {
   const p = voiceExtrasPatch({ voiceRate: 2, voicePitch: 0.1, ttsVoice: "tide", voiceSensitivity: "HIGH", voicePanelMinimized: true, voiceName: "  我的系统音  " });
   check(p?.voiceRate === 1.4, "语速 2 → 夹取到 1.4");
+  check(voiceExtrasPatch({ voiceRate: 0.8 }).voiceRate === 0.8, "语速 0.8 → 保持 0.8（不取整，e2e bug #1 回归）");
+  check(voiceExtrasPatch({ voicePitch: 1.2 }).voicePitch === 1.2, "音调 1.2 → 保持 1.2（不取整）");
+  check(voiceExtrasPatch({ voiceRate: 1.4 }).voiceRate === 1.4, "语速边界 1.4 原样");
+  check(voiceExtrasPatch({ voicePitch: 0.7 }).voicePitch === 0.7, "音调边界 0.7 原样");
   check(p?.voicePitch === 0.7, "音调 0.1 → 夹取到 0.7");
   check(p?.ttsVoice === "tide" && p?.voiceSensitivity === "high", "音色与敏感度枚举（大小写归一）");
   check(p?.voiceName === "我的系统音", "声音名去空白");
@@ -88,4 +92,20 @@ import { conversationPatch, scopeWidened, featureToggleRequest } from "../src/as
   check(featureToggleRequest("ai", true)?.excluded === true && featureToggleRequest("skills", false)?.excluded === true && featureToggleRequest("meta", true)?.excluded === true && featureToggleRequest("pages", false)?.excluded === true, "硬排除覆盖 ai/voice/skills/meta/pages");
   check(featureToggleRequest("native", true) === null, "非白名单键 → null");
   check(featureToggleRequest("", true) === null, "空键 → null");
+}
+
+// ---- 第四轮：clamp 不取整回归（e2e bug #1）+ float 边界 ----
+{
+  check(voiceExtrasPatch({ voiceRate: 0.8, voicePitch: 0.85 }).voiceRate === 0.8, "④回：voiceRate 0.8 不塌缩");
+  const p = voiceExtrasPatch({ voiceRate: 0.8 });
+  check(Number.isFinite(p.voiceRate) && p.voiceRate !== Math.round(p.voiceRate) || p.voiceRate === 1, "④回：clamp 不做 round");
+}
+
+// ---- 第四轮：conversationPatch ⑥ set-then-get 读回（lastSetRef 语义的纯逻辑侧）----
+{
+  // voiceExtrasPatch + conversationPatch 构造的 patch 是 lastSetRef 存的对象——get 合并时 patch 值优先于快照
+  const patch = conversationPatch({ autoCompact: true, contextScope: "sheet" });
+  const snapshot = { autoCompact: false, contextScope: "selection" };
+  const merged = { ...snapshot, ...patch };
+  check(merged.autoCompact === true && merged.contextScope === "sheet", "⑥：set→get 合并 patch 值优先于快照");
 }

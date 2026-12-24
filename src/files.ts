@@ -686,6 +686,8 @@ export async function exportHtmlFile(htmlText: string, suggestedName = "page.htm
       return { kind: "saved", name: handle.name, ref: { name: handle.name, handle } };
     } catch (e: any) {
       if (e?.name === "AbortError") return null;
+      // e2e #7：NotAllowedError（选择器被拒/无用户手势）≠ 用户取消——如实抛错给回执
+      if (e?.name === "NotAllowedError") throw new Error("需要文件系统授权（浏览器拒绝了文件选择器）：可在页面内手动操作或改用桌面版");
       throw e;
     }
   }

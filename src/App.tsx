@@ -4794,7 +4794,7 @@ export default function App() {
       return { name: r.name };
     } catch (e: any) {
       showToast(trf("overlay.exportFailed", { msg: String(e?.message ?? e) }));
-      return null;
+      throw e;   // ⑦：让 task 回执区分「用户取消」（null）与真实失败（NotAllowedError 等）
     }
   }, []);
 
@@ -4834,8 +4834,10 @@ export default function App() {
     const hits = await tmpCtx.collectSearchHits();
     const capNote = hits.length >= 2000 ? { note: trf("search.replaceAll.capNote", { n: 2000 }) } : {};
     // sheet-fallback 标注（第三轮修）：选区不可读时按整表执行——无论有无命中，回执都要如实标注
+    // e2e bug #3：selBounds 读取失败（该 Univer 版本 getSelection 拿不到）→ 按整表执行，
+    // note 必须在所有分支出现且写明「按整表」——不再让模型谎报只动了选区
     const fallbackNote = params.scope === "selection" && !selBounds ? { note: tr("app.err.selectSumRange") } : {};
-    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...fallbackNote, ...capNote };
+    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...(fallbackNote.note && capNote.note ? { note: [fallbackNote.note, capNote.note].join(" ") } : { ...fallbackNote, ...capNote }) };
     let replaced = 0;
     let nothingToReplace = false;
     const noAutoToast = tr("search.noAutoReplaceableHits");
@@ -4867,8 +4869,7 @@ export default function App() {
       replaced,
       scope: params.scope ?? "sheet",
       all: params.all !== false,
-      ...fallbackNote,
-      ...capNote,
+      ...(fallbackNote.note && capNote.note ? { note: [fallbackNote.note, capNote.note].join(" ") } : { ...fallbackNote, ...capNote }),
     };
     if (nothingToReplace) receipt.reason = "nothing-to-replace";
     else if (replaced === 0) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
@@ -4893,7 +4894,12 @@ export default function App() {
 
   // 另存为（R3；2026-12-24 修 I6）：onSaveAs 返回结构化结果——取消/守卫返回 null 或带 note 的对象，回执如实
   const saveAsForAI = useCallback(async (): Promise<Record<string, any>> => {
-    const r = await onSaveAs();
+    const withTimeout = async <T,>(p: Promise<T>): Promise<T> => {
+      let timer: number | undefined;
+      const timeout = new Promise<never>((_, rej) => { timer = window.setTimeout(() => rej(new Error("另存为超时（45 秒无响应）")), 45000); });
+      try { return await Promise.race([p, timeout]); } finally { if (timer) window.clearTimeout(timer); }
+    };
+    const r = await withTimeout(onSaveAs()).catch((e: any) => ({ savedAs: null, note: String(e?.message ?? e) }));
     if (r === null) return { savedAs: null, cancelled: true };
     if (r.savedAs === null) return { savedAs: null, note: r.note ?? tr("app.toast.saveInProgress") };
     return r;

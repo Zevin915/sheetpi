@@ -408,26 +408,12 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const notes: string[] = [];
       if (keptCells.length) notes.push(tf("tr.textKeptNote", { cells: keptCells.join(ti("common.listSeparator")) }));
       if (likeCells.length) notes.push(tf("tr.formulaLikeNote", { cells: likeCells.join(ti("common.listSeparator")) }));
-      // 可选修 2（2026-12-24）：首格是公式时用引擎离格求值一次，让模型写完立即看到引擎算出的值
-      const firstFormula = String(conv.cells?.[0]?.[0] ?? "");
-      let engineEval: { formula?: string; value?: any } | null = null;
-      if (firstFormula.startsWith("=")) {
-        try {
-          const unitId = String(wb.getId?.() ?? "");
-          const sheetId = String(sh.getSheetId?.() ?? "");
-          const engine = (getAPI() as any).getFormula?.();
-          const res = await engine?.executeFormulas?.({ [unitId]: { [sheetId]: { [startRow]: { [startCol]: [firstFormula] } } } }, 15000);
-          const item = res?.[unitId]?.[sheetId]?.[startRow]?.[startCol]?.[0];
-          engineEval = { formula: firstFormula, value: item ? (item.value ?? null) : null };
-        } catch { /* 引擎求值不可用就不带字段，如实缺失 */ }
-      }
             return {
         written: values.length * values[0].length,
         range: written,
         sheet: sh.getSheetName?.(),
         ...(keptCells.length ? { textKept: keptCells, textKeptTotal: conv.kept.length } : {}),
         ...(likeCells.length ? { formulaLike: likeCells, formulaLikeTotal: conv.formulaLike.length } : {}),
-        ...(engineEval ? { engineEval } : {}),
         ...(notes.length ? { note: notes.join(" ") } : {}),
         ...(asText ? { asText: true } : {}),
       };
@@ -1580,7 +1566,18 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
             Array.from({ length: cols }, (_, ci) => shiftFormula(formula, ri, ci)));
       t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setFormulas?.(vals);
       mark(); invalidateMeta();
-      return { written: rows * cols, formula, range: targetA1(t) };
+      // 可选修 2（2026-12-24 计算批次本意，e2e #8 修正错位）：写完立即用引擎离格求值左上角公式，
+      // 让模型当场看到引擎算出的值（失败如实缺失，不阻塞回执）
+      let engineEval: { formula?: string; value?: any } | null = null;
+      try {
+        const unitId = String(wb.getId?.() ?? "");
+        const sheetId = String(t.sheet.getSheetId?.() ?? "");
+        const engine = (getAPI() as any).getFormula?.();
+        const res = await engine?.executeFormulas?.({ [unitId]: { [sheetId]: { [t.bounds.r1]: { [t.bounds.c1]: [vals[0]?.[0] ?? formula] } } } }, 15000);
+        const item = res?.[unitId]?.[sheetId]?.[t.bounds.r1]?.[t.bounds.c1]?.[0];
+        engineEval = { formula: vals[0]?.[0] ?? formula, value: item ? (item.value ?? null) : null };
+      } catch { /* 引擎求值不可用就不带字段，如实缺失 */ }
+      return { written: rows * cols, formula, range: targetA1(t), ...(engineEval ? { engineEval } : {}) };
     }
     throw new Error(tf("tr.unsupportedFormulaOp", { action: action }));
   }

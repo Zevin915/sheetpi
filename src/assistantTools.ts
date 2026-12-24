@@ -18,10 +18,11 @@ export function findNeverKeys(patch: object | null | undefined): string[] {
   return NEVER_OPEN_KEYS.filter((k) => k in ((patch ?? {}) as Record<string, unknown>));
 }
 
+// 浮点感知夹取：不取整（语速 0.8 就存 0.8；e2e bug #1——round 把 0.6–1.4 全塌缩成 1）
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(n)));
+  return Math.min(max, Math.max(min, n));
 }
 
 function pickEnum<T extends string>(v: unknown, allowed: readonly T[]): T | null {

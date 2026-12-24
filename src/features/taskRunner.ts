@@ -280,9 +280,16 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
       case "page-export": {
         const hit = resolvePage(pagesRef.current[activeKey] ?? [], p.id, p.index);
         if (!hit) throw new Error(p.id ? `找不到页面「${p.id}」` : "找不到指定序号的页面（可先 page-list 看看有哪些）");
-        const r = await exportPage(hit);
-        if (!r) return { exported: false, page: hit.title, note: "用户取消了保存对话框" };
-        return { exported: true, name: r.name, page: hit.title };
+        try {
+          const r = await exportPage(hit);
+          if (!r) return { exported: false, page: hit.title, note: "用户取消了保存对话框" };
+          return { exported: true, name: r.name, page: hit.title };
+        } catch (e: any) {
+          // ⑦：区分「选择器被拒」（NotAllowedError）与「用户取消」——错误如实进回执
+          const msg = String(e?.message ?? e);
+          if (/需要文件系统授权/.test(msg)) return { exported: false, error: msg };
+          throw e;
+        }
       }
       case "animate-delete": {
         const id = String(p.id ?? "");
@@ -346,20 +353,20 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
-        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getName?.() === name);
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
         if (!sh) throw new Error(`找不到工作表「${name}」`);
         const COLOR_WORDS: Record<string, string> = { "红": "#e5484d", "橙": "#f76b15", "黄": "#f5a524", "绿": "#22c55e", "蓝": "#2f6bff", "紫": "#a855f7", "灰": "#8a8f98", "无颜色": "", "none": "", "red": "#e5484d", "orange": "#f76b15", "yellow": "#f5a524", "green": "#22c55e", "blue": "#2f6bff", "purple": "#a855f7", "gray": "#8a8f98", "grey": "#8a8f98" };
         const raw = String(p.color ?? "").trim();
         const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : (COLOR_WORDS[raw] ?? COLOR_WORDS[raw.toLowerCase()] ?? undefined);
         if (color === undefined) throw new Error(tf("settingsTools.unknownColorWord", { word: raw }));
-        await api.executeCommand("sheet.command.set-worksheet-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), color: color || null });
+        await api.executeCommand("sheet.command.set-worksheet-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), value: color || null });
         return { sheet: sh.getSheetName?.(), color: color || null };
       }
       case "sheet-protect": {
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
-        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getName?.() === name);
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
         if (!sh) throw new Error(`找不到工作表「${name}」`);
         await api.executeCommand("sheet.command.set-worksheet-protection", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), protection: true });
         return { protected: true, sheet: sh.getSheetName?.() };
@@ -368,7 +375,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
-        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getName?.() === name);
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
         if (!sh) throw new Error(`找不到工作表「${name}」`);
         await api.executeCommand("sheet.command.set-worksheet-protection", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), protection: false });
         return { protected: false, sheet: sh.getSheetName?.() };

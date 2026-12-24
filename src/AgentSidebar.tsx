@@ -466,6 +466,8 @@ export function AgentSidebar(props: Props) {
   // 语音面板最小化（Ask3，2026-12-24）：pref 关掉时永远全面板；开着时确认/选项卡自动展开（自动回合），
   // 手动展开钉住到手动收起或下一个自动回合，回合中手动收起则本回合保持收起
   const [manualPanelOpen, setManualPanelOpen] = useState(false);
+  // 设置类工具（R1/⑥）：set 过的值在本回合 get 时立即读回——不依赖下一渲染的 props 快照
+  const lastSetRef = useRef<{ voice?: Record<string, any>; appearance?: Record<string, any>; reply?: Record<string, any>; companion?: Record<string, any>; conversation?: Record<string, any>; autosave?: Record<string, any>; ui?: Record<string, any> }>({});
   const [episodeDismissed, setEpisodeDismissed] = useState(false);
   const episodeActive = !!(pending || pendingAsk);
   const prevEpisodeRef = useRef(false);
@@ -2056,9 +2058,16 @@ export function AgentSidebar(props: Props) {
                 // 设置类工具（Ask：助手可自己改语音设置；语音/侧栏同一管线）。get 只读；set 即时生效（同一 aiPrefs 管线）
                 const action = String(args.action ?? "get");
                 if (action === "get") {
+                  // ⑥：set 过的值本回合 get 立即读回（lastSetRef 不依赖渲染时序）
+                  const lv = lastSetRef.current.voice ?? {};
                   out = {
-                    realtimeRequireWake: realtimeRequireWake === true,
-                    wakeWord: (wakeWord || defaultWakeWord()).trim(),
+                    realtimeRequireWake: lv.realtimeRequireWake ?? (realtimeRequireWake === true),
+                    wakeWord: lv.wakeWord ?? (wakeWord || defaultWakeWord()).trim(),
+                    voiceRate: lv.voiceRate ?? aiPrefsSnapshot?.voiceRate,
+                    voicePitch: lv.voicePitch ?? aiPrefsSnapshot?.voicePitch,
+                    ttsVoice: lv.ttsVoice ?? aiPrefsSnapshot?.ttsVoice,
+                    voiceSensitivity: lv.voiceSensitivity ?? aiPrefsSnapshot?.voiceSensitivity,
+                    voicePanelMinimized: lv.voicePanelMinimized ?? aiPrefsSnapshot?.voicePanelMinimized,
                     realtimeListening: listening,
                     voiceMode,
                     providerClass: provider.kind === "openai" ? "local" : "cloud",
@@ -2076,6 +2085,7 @@ export function AgentSidebar(props: Props) {
                       voiceSensitivity: aiPrefsSnapshot?.voiceSensitivity, voicePanelMinimized: aiPrefsSnapshot?.voicePanelMinimized,
                     };
                     onPrefsChange?.(patch);
+                    lastSetRef.current.voice = { ...lastSetRef.current.voice, ...patch };
                     out = {
                       ok: true,
                       realtimeRequireWake: patch.realtimeRequireWake ?? old.realtimeRequireWake,
@@ -2123,7 +2133,8 @@ export function AgentSidebar(props: Props) {
               else if (name === "appearance_settings") {
                 const action = String(args.action ?? "get");
                 if (action === "get") {
-                  out = { iconSize: uiPrefsSnapshot?.iconSize, theme: uiPrefsSnapshot?.theme, hoverSpeed: uiPrefsSnapshot?.hoverSpeed, agentWidthPx: agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
+                  const la = lastSetRef.current.appearance ?? {};
+                  out = { iconSize: la.iconSize ?? uiPrefsSnapshot?.iconSize, theme: la.theme ?? uiPrefsSnapshot?.theme, hoverSpeed: la.hoverSpeed ?? uiPrefsSnapshot?.hoverSpeed, agentWidthPx: la.agentWidthPx ?? agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
                 } else {
                   const patch = appearancePatch(args as any);
                   const blocked = patch ? findNeverKeys({ ...patch.ui, agentWidthPx: patch.agentWidthPx }) : [];
@@ -2133,6 +2144,7 @@ export function AgentSidebar(props: Props) {
                     const old = { iconSize: uiPrefsSnapshot?.iconSize, theme: uiPrefsSnapshot?.theme, hoverSpeed: uiPrefsSnapshot?.hoverSpeed, agentWidthPx: agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
                     if (Object.keys(patch.ui).length) onUiPrefsChange?.(patch.ui);
                     if (patch.agentWidthPx !== undefined) onPrefsChange?.({ agentWidthPx: patch.agentWidthPx });
+                    lastSetRef.current.appearance = { ...lastSetRef.current.appearance, ...patch.ui, agentWidthPx: patch.agentWidthPx ?? old.agentWidthPx };
                     out = { ok: true, ...old, agentWidthPx: patch.agentWidthPx ?? old.agentWidthPx, note: tr("settingsTools.applied") };
                   }
                 }
@@ -2140,7 +2152,8 @@ export function AgentSidebar(props: Props) {
               else if (name === "reply_settings") {
                 const action = String(args.action ?? "get");
                 if (action === "get") {
-                  out = { replyStyle: aiPrefsSnapshot?.replyStyle, language: aiPrefsSnapshot?.language, showToolCalls: aiPrefsSnapshot?.showToolCalls };
+                  const lr = lastSetRef.current.reply ?? {};
+                  out = { replyStyle: lr.replyStyle ?? aiPrefsSnapshot?.replyStyle, language: lr.language ?? aiPrefsSnapshot?.language, showToolCalls: lr.showToolCalls ?? aiPrefsSnapshot?.showToolCalls };
                 } else {
                   const patch = replyPatch(args as any);
                   const blocked = patch ? findNeverKeys(patch) : [];
@@ -2149,6 +2162,7 @@ export function AgentSidebar(props: Props) {
                   else {
                     const old = { replyStyle: aiPrefsSnapshot?.replyStyle, language: aiPrefsSnapshot?.language, showToolCalls: aiPrefsSnapshot?.showToolCalls };
                     onPrefsChange?.(patch);
+                    lastSetRef.current.reply = { ...lastSetRef.current.reply, ...patch };
                     out = { ok: true, ...old, ...patch, note: tr("settingsTools.nextRound") };
                   }
                 }
@@ -2156,7 +2170,8 @@ export function AgentSidebar(props: Props) {
               else if (name === "companion_settings") {
                 const action = String(args.action ?? "get");
                 if (action === "get") {
-                  out = { trigger: aiPrefsSnapshot?.companion.trigger, objects: aiPrefsSnapshot?.companion.objects, tellAi: aiPrefsSnapshot?.companion.tellAi };
+                  const lc = lastSetRef.current.companion ?? {};
+                  out = { trigger: lc.trigger ?? aiPrefsSnapshot?.companion.trigger, objects: lc.objects ?? aiPrefsSnapshot?.companion.objects, tellAi: lc.tellAi ?? aiPrefsSnapshot?.companion.tellAi };
                 } else {
                   const cur = aiPrefsSnapshot?.companion;
                   if (!cur) { out = { error: tf("settingsTools.noSnapshot", {}) }; }
@@ -2173,6 +2188,7 @@ export function AgentSidebar(props: Props) {
                       tellAi: patch.tellAi ?? old.tellAi,
                     };
                     onPrefsChange?.({ companion: merged });
+                    lastSetRef.current.companion = merged;
                     out = { ok: true, ...merged, note: tr("settingsTools.applied") };
                   }
                   }
