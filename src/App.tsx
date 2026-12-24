@@ -5734,6 +5734,8 @@ export default function App() {
           onPrefsChange={updateAiPrefs}
           onUiPrefsChange={updateUiPrefs}
           onAutoSaveChange={updateAutoSave}
+          toggleFeature={toggleFeature}
+          featuresSnapshot={features}
           aiPrefsSnapshot={aiPrefs}
           uiPrefsSnapshot={uiPrefs}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}

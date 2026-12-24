@@ -1,6 +1,6 @@
 import { taskLabel } from "./tasks";
 import { addMemoryEntry, listMemoryEntries, removeMemoryEntry, voiceSettingsPatch } from "./memoryTool";
-import { appearancePatch, autosavePatch, companionPatch, findNeverKeys, replyPatch, voiceExtrasPatch } from "./assistantTools";
+import { appearancePatch, autosavePatch, companionPatch, conversationPatch, featureToggleRequest, findNeverKeys, replyPatch, scopeWidened, voiceExtrasPatch } from "./assistantTools";
 import { appConfirm } from "./appConfirm";
 import { getMeta, resolveSheet } from "./meta";
 import { getAPI } from "./univer";
@@ -97,6 +97,10 @@ interface Props {
   onAutoSaveChange?: (v: boolean) => void;
   /** 当前自动保存状态（autosave_settings 的 get/回执用） */
   autoSave?: boolean;
+  /** feature_toggles：切换功能显示开关（= App 的 toggleFeature） */
+  toggleFeature?: (k: string) => void;
+  /** 当前功能显示快照（feature_toggles 的 get 用） */
+  featuresSnapshot?: Record<string, boolean>;
   /** 设置类工具的当前值快照（get / 回执 old→new 用） */
   aiPrefsSnapshot?: AiPrefs;
   uiPrefsSnapshot?: UiPrefs;
@@ -340,7 +344,7 @@ const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 const VOICE_ANNOUNCE_MAX_KINDS = 3;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, realtimeRequireWake, onPrefsChange, onUiPrefsChange, onAutoSaveChange, aiPrefsSnapshot, uiPrefsSnapshot, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize, autoSave } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, realtimeRequireWake, onPrefsChange, onUiPrefsChange, onAutoSaveChange, aiPrefsSnapshot, uiPrefsSnapshot, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize, autoSave, toggleFeature, featuresSnapshot } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -2195,6 +2199,60 @@ export function AgentSidebar(props: Props) {
                       if (patch.autoSave !== undefined) onAutoSaveChange?.(patch.autoSave);
                       if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
                       out = { ok: true, autoSave: patch.autoSave ?? autoSave, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
+                    }
+                  }
+                }
+              }
+              else if (name === "conversation_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { autoCompact: aiPrefsSnapshot?.autoCompact, compactPercent: aiPrefsSnapshot?.compactPercent, summaryMaxChars: aiPrefsSnapshot?.summaryMaxChars, compactKeep: aiPrefsSnapshot?.compactKeep, contextScope: aiPrefsSnapshot?.contextScope, allowWholeSheet: aiPrefsSnapshot?.allowWholeSheet };
+                } else {
+                  const cur = aiPrefsSnapshot;
+                  if (!cur) { out = { error: tf("settingsTools.noSnapshot", {}) }; }
+                  else {
+                    const patch = conversationPatch(args as any);
+                    const blocked = patch ? findNeverKeys(patch) : [];
+                    if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                    else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                    else {
+                      // 每一次修改都过确认卡（成本/行为变化）；读取范围放宽在卡里显式标注
+                      const notes: string[] = [];
+                      if (patch.contextScope && scopeWidened(cur.contextScope, patch.contextScope)) notes.push(tf("settingsTools.scopeWidened", { scope: patch.contextScope }));
+                      if (patch.allowWholeSheet === true && !cur.allowWholeSheet) notes.push(tf("settingsTools.allowWholeSheetNote", {}));
+                      const ok = await askConfirm("conversation_settings", { ...patch }, notes.length ? notes.join(" ") : tr("settingsTools.conversationConfirm"));
+                      if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                      else {
+                        onPrefsChange?.(patch);
+                        out = {
+                          ok: true,
+                          autoCompact: patch.autoCompact ?? cur.autoCompact,
+                          compactPercent: patch.compactPercent ?? cur.compactPercent,
+                          summaryMaxChars: patch.summaryMaxChars ?? cur.summaryMaxChars,
+                          compactKeep: patch.compactKeep ?? cur.compactKeep,
+                          contextScope: patch.contextScope ?? cur.contextScope,
+                          allowWholeSheet: patch.allowWholeSheet ?? cur.allowWholeSheet,
+                          note: tr("settingsTools.applied"),
+                        };
+                      }
+                    }
+                  }
+                }
+              }
+              else if (name === "feature_toggles") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { features: featuresSnapshot ?? {} };
+                } else {
+                  const req = featureToggleRequest(String(args.key ?? ""), args.enabled === true);
+                  if (!req) out = { error: tf("settingsTools.badToggleKey", {}) };
+                  else if (req.excluded) out = { error: tf("settingsTools.excludedToggle", { key: req.key }) };
+                  else {
+                    const ok = await askConfirm("feature_toggles", { key: req.key, enabled: req.enabled }, tf("settingsTools.toggleConfirm", { key: req.key, on: req.enabled ? tr("settingsTools.onShow") : tr("settingsTools.onHide") }));
+                    if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                    else {
+                      toggleFeature?.(req.key);
+                      out = { ok: true, key: req.key, enabled: req.enabled, note: tr("settingsTools.togglesHideOnly") };
                     }
                   }
                 }

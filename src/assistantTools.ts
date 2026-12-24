@@ -139,3 +139,53 @@ export function autosavePatch(args: Record<string, any>): AutosavePatch | null {
   if (typeof args.logEnabled === "boolean") p.logEnabled = args.logEnabled;
   return Object.keys(p).length ? p : null;
 }
+
+// ---- 铺开 R2（2026-12-24）：conversation_settings / allowWholeSheet 特殊通道 / feature_toggles ----
+
+export interface ConversationPatch {
+  autoCompact?: boolean;
+  compactPercent?: 50 | 65 | 80;
+  summaryMaxChars?: 3000 | 5000 | 8000;
+  compactKeep?: number;
+  contextScope?: "selection" | "focus" | "sheet";
+  allowWholeSheet?: boolean;
+}
+
+export function conversationPatch(args: Record<string, any>): ConversationPatch | null {
+  const p: ConversationPatch = {};
+  if (typeof args.autoCompact === "boolean") p.autoCompact = args.autoCompact;
+  const pct = Number(args.compactPercent);
+  if (pct === 50 || pct === 65 || pct === 80) p.compactPercent = pct;
+  const smc = Number(args.summaryMaxChars);
+  if (smc === 3000 || smc === 5000 || smc === 8000) p.summaryMaxChars = smc;
+  const keep = Number(args.compactKeep);
+  if (Number.isFinite(keep)) p.compactKeep = Math.min(50, Math.max(2, Math.round(keep)));
+  const scope = pickEnum(args.contextScope, ["selection", "focus", "sheet"] as const);
+  if (scope) p.contextScope = scope;
+  if (typeof args.allowWholeSheet === "boolean") p.allowWholeSheet = args.allowWholeSheet;
+  return Object.keys(p).length ? p : null;
+}
+
+/** 读取范围是否被放宽（收窄/不变 = false）：宽范围要在确认卡里显式标注 */
+export function scopeWidened(oldScope: string, newScope: string): boolean {
+  const rank: Record<string, number> = { selection: 0, focus: 1, sheet: 2 };
+  return (rank[newScope] ?? 0) > (rank[oldScope] ?? 0);
+}
+
+/** 纯显示类开关白名单（feature_toggles 只能改这些；只隐藏按钮，任务仍可用） */
+export const FEATURE_TOGGLE_WHITELIST = [
+  "formulaBar", "footerSum", "zoomCtl", "status", "gridlineBtn", "edgeNav", "navBall", "helpBtn", "fullscreenBtn", "minimalBtn",
+] as const;
+
+/** 硬排除：这些开关绝不允许助手自己关（关了等于自残——工具管线会跟着消失） */
+export const FEATURE_TOGGLE_HARD_EXCLUDE = ["ai", "voice", "skills", "meta", "pages"] as const;
+
+export interface FeatureToggleRequest { key: string; enabled: boolean; excluded: boolean }
+
+export function featureToggleRequest(key: string, enabled: boolean): FeatureToggleRequest | null {
+  const k = String(key ?? "").trim();
+  if (!k) return null;
+  if ((FEATURE_TOGGLE_HARD_EXCLUDE as readonly string[]).includes(k)) return { key: k, enabled, excluded: true };
+  if (!(FEATURE_TOGGLE_WHITELIST as readonly string[]).includes(k)) return null;
+  return { key: k, enabled, excluded: false };
+}

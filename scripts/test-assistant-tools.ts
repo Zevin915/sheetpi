@@ -68,3 +68,24 @@ function check(cond: unknown, msg: string) {
 
 console.log(`\n===== ${pass} 项通过，${fail.length} 项失败 =====`);
 if (fail.length) process.exit(1);
+
+// ---- 铺开 R2：conversation / feature_toggles ----
+import { conversationPatch, scopeWidened, featureToggleRequest } from "../src/assistantTools";
+{
+  const p = conversationPatch({ autoCompact: true, compactPercent: 65, summaryMaxChars: 5000, compactKeep: 10, contextScope: "sheet", allowWholeSheet: true });
+  check(p?.compactPercent === 65 && p?.summaryMaxChars === 5000, "conversation：档位值原样");
+  check(p?.compactKeep === 10 && p?.contextScope === "sheet" && p?.allowWholeSheet === true, "conversation：keep/scope/allowWholeSheet");
+  const p2 = conversationPatch({ compactKeep: 999 });
+  check(p2?.compactKeep === 50, "conversation：compactKeep 夹取 2–50");
+  check(conversationPatch({ compactPercent: 70 }) === null, "conversation：非档位百分比 → null");
+  check(scopeWidened("selection", "sheet") === true && scopeWidened("sheet", "selection") === false && scopeWidened("focus", "focus") === false, "读取范围放宽判定");
+}
+{
+  const r = featureToggleRequest("formulaBar", false);
+  check(r?.key === "formulaBar" && !r.excluded, "feature_toggles：白名单键放行");
+  const ex = featureToggleRequest("voice", false);
+  check(ex?.excluded === true, "feature_toggles：硬排除（voice 等）标记 excluded");
+  check(featureToggleRequest("ai", true)?.excluded === true && featureToggleRequest("skills", false)?.excluded === true && featureToggleRequest("meta", true)?.excluded === true && featureToggleRequest("pages", false)?.excluded === true, "硬排除覆盖 ai/voice/skills/meta/pages");
+  check(featureToggleRequest("native", true) === null, "非白名单键 → null");
+  check(featureToggleRequest("", true) === null, "空键 → null");
+}
