@@ -408,12 +408,26 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const notes: string[] = [];
       if (keptCells.length) notes.push(tf("tr.textKeptNote", { cells: keptCells.join(ti("common.listSeparator")) }));
       if (likeCells.length) notes.push(tf("tr.formulaLikeNote", { cells: likeCells.join(ti("common.listSeparator")) }));
-      return {
+      // 可选修 2（2026-12-24）：首格是公式时用引擎离格求值一次，让模型写完立即看到引擎算出的值
+      const firstFormula = String(conv.cells?.[0]?.[0] ?? "");
+      let engineEval: { formula?: string; value?: any } | null = null;
+      if (firstFormula.startsWith("=")) {
+        try {
+          const unitId = String(wb.getId?.() ?? "");
+          const sheetId = String(sh.getSheetId?.() ?? "");
+          const engine = (getAPI() as any).getFormula?.();
+          const res = await engine?.executeFormulas?.({ [unitId]: { [sheetId]: { [startRow]: { [startCol]: [firstFormula] } } } }, 15000);
+          const item = res?.[unitId]?.[sheetId]?.[startRow]?.[startCol]?.[0];
+          engineEval = { formula: firstFormula, value: item ? (item.value ?? null) : null };
+        } catch { /* 引擎求值不可用就不带字段，如实缺失 */ }
+      }
+            return {
         written: values.length * values[0].length,
         range: written,
         sheet: sh.getSheetName?.(),
         ...(keptCells.length ? { textKept: keptCells, textKeptTotal: conv.kept.length } : {}),
         ...(likeCells.length ? { formulaLike: likeCells, formulaLikeTotal: conv.formulaLike.length } : {}),
+        ...(engineEval ? { engineEval } : {}),
         ...(notes.length ? { note: notes.join(" ") } : {}),
         ...(asText ? { asText: true } : {}),
       };
@@ -1444,8 +1458,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const maxCol = Math.max(0, Number(sh.getMaxColumns?.() ?? 0) - 1);
       const row = Math.min(maxRow, Math.max(0, Number(used?.endRow ?? 0) + 5));
       const col = Math.min(maxCol, Math.max(0, Number(used?.endColumn ?? 0) + 5));
-      // 临时格求值（写在撤销分组里，读完立刻清掉）：用于取“写进单元格后看到的显示值”
-      const scratchEval = async () => {
+      // 兜底求值（2026-12-24 可选修 1 改版）：优先用**隐藏 scratch 表**上的临时格——不再落在用户表的
+      // 已用区域右下（消除"数据贴着表底被覆盖"的边角），也不再依赖 20×60ms 轮询之外的清理风险；
+      // scratch 表建不出来时才退回旧的临时格路径（旧行为原样保留，链路不会断）。
+      const legacyTempCellEval = async () => {
         const cell = sh.getRange(row, col, 1, 1);
         const wasDirty = dirtyRef.current;
         try {
@@ -1470,6 +1486,51 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           });
         } finally {
           if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus(ti("app.status.ready")); }
+        }
+      };
+      const scratchEval = async () => {
+        try {
+          const wasDirty = dirtyRef.current;
+          try {
+            return await runUndoGroupedAsync(async () => {
+              let cell: any = null;
+              try {
+                const SCRATCH = "__sheetpi_calc";
+                let scratch = (wb.getSheets?.() ?? []).find((x: any) => x.getName?.() === SCRATCH);
+                if (!scratch) {
+                  scratch = wb.insertSheet?.(SCRATCH);
+                  if (!scratch) throw new Error("scratch sheet 创建失败");
+                  // 建完立刻隐藏：用户在标签上看不到它（写入/读取照常）
+                  try {
+                    await (getAPI() as any).executeCommand?.("sheet.command.set-worksheet-hidden", {
+                      unitId, subUnitId: String(scratch.getSheetId?.()), hidden: 1,
+                    });
+                  } catch { /* 隐藏失败不影响求值，只是标签里可见 */ }
+                }
+                cell = scratch.getRange(0, 0, 1, 1);
+                cell.setFormula(formula);
+                let value: any = null;
+                let display: any = null;
+                for (let i = 0; i < 20; i++) {
+                  await new Promise((res) => setTimeout(res, 60));
+                  const raw = cell.getValue?.();
+                  const disp = cell.getDisplayValue?.();
+                  const text = disp === null || disp === undefined ? "" : String(disp).trim();
+                  if (text !== "" && text !== "#VALUE!" && text !== "#NAME?") { value = raw; display = disp; break; }
+                  if (text.startsWith("#")) { value = text; display = text; break; }
+                }
+                return { formula, cell: null, value, display };
+              } finally {
+                // 读完清掉公式，scratch 表保持空白；清理和写入同一撤销分组
+                try { cell?.setValues?.([[null]]); } catch { /* ignore */ }
+              }
+            });
+          } finally {
+            if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus(ti("app.status.ready")); }
+          }
+        } catch {
+          // scratch 不可用（创建失败等）：退回旧临时格路径
+          return legacyTempCellEval();
         }
       };
       // 首选不落单元格的批量求值：不写临时格，也就不占撤销步
