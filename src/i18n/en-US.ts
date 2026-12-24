@@ -601,6 +601,7 @@ export const enUS: MessageTree = {
     recents: {
       clear: "Clear list",
       empty1: "Nothing here yet.",
+      notFound: "No recent entry matches {ref}",
       empty2: "Open or drop an xlsx / csv file and it will show up here.",
     },
     sortWord: {
@@ -2722,6 +2723,7 @@ export const enUS: MessageTree = {
     conversationConfirm: "Change conversation and cost settings? (old to new shown in the params)",
     scopeWidened: "Note: the read scope widens to {scope} - the assistant can read more data.",
     allowWholeSheetNote: "Allow reading whole-sheet data (not just summaries/selection).",
+    unknownColorWord: "Unknown color word: {word}. Use #RRGGBB or red/orange/yellow/green/blue/purple/none",
     badToggleKey: "Unknown feature toggle (use feature_toggles get for the list)",
     excludedToggle: "\"{key}\" cannot be toggled by the assistant (turning it off would remove the tool pipeline)",
     toggleConfirm: "Turn \"{key}\" {on} in the UI? (buttons only - the tasks stay available)",

@@ -596,6 +596,7 @@ export const zhCN = {
     recents: {
       clear: "清空记录",
       empty1: "还没有记录。",
+    notFound: "最近的记录里没有「{ref}」",
       empty2: "打开或拖入一个 xlsx / csv 后会出现在这里。",
     },
     sortWord: {
@@ -2717,6 +2718,7 @@ export const zhCN = {
     conversationConfirm: "要修改对话与成本设置吗？（old→new 见参数）",
     scopeWidened: "注意：读取范围将放宽到「{scope}」——助手可以读到更大范围的数据。",
     allowWholeSheetNote: "允许读取整表数据（不只是摘要/选区）。",
+    unknownColorWord: "不认识的颜色词：「{word}」。用 #RRGGBB 或 红/橙/黄/绿/蓝/紫/灰/无颜色",
     badToggleKey: "未知的功能显示开关（用 feature_toggles 的 get 看清单）",
     excludedToggle: "「{key}」不允许助手自己关（关了工具管线会跟着消失）",
     toggleConfirm: "要在界面上「{on}」开关「{key}」吗？（只隐藏按钮，对应任务仍可用）",

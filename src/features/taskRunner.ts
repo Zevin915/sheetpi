@@ -46,6 +46,14 @@ export type TaskRunnerCtx = {
   exportCsv: () => Promise<{ name: string } | null>;
   /** 导出一个页面为独立 .html 文件：弹系统保存对话框；取消返回 null */
   exportPage: (page: PageDoc) => Promise<{ name: string } | null>;
+  /** 2026-12-24 R3：查找替换（任务参数直连管线，不走搜索栏 state） */
+  findReplace: (params: { find: string; replace?: string; all?: boolean; scope?: string; case?: boolean; wholeCell?: boolean; wildcard?: boolean }) => Promise<Record<string, any>>;
+  /** 打开最近工作簿（按名字模糊或 1 起序号） */
+  openRecent: (ref: string | number) => Promise<Record<string, any>>;
+  /** 另存为 xlsx：弹系统对话框 */
+  saveAs: () => Promise<Record<string, any>>;
+  /** 关闭当前工作簿：走 closeGate 三选 */
+  closeActiveWorkbook: () => Promise<Record<string, any>>;
   /** 把所有图表整理到「图表集合」表（每行两张、480×300）；每个分支都返回结构化结果（QA 01） */
   collectCharts: () => Promise<CollectChartsResult>;
   /** 自动求和：在选区下方（放不下时右侧）写入 =SUM()，返回写了几个 */
@@ -56,7 +64,7 @@ export type TaskRunnerCtx = {
 
   /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
 export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: any): Promise<any> {
-  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, exportPage, collectCharts, autoSum, zoomToSelection } = ctx;
+  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, exportPage, findReplace, openRecent, saveAs, closeActiveWorkbook, collectCharts, autoSum, zoomToSelection } = ctx;
 
     const p = params ?? {};
     switch (taskId) {
@@ -319,6 +327,50 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const r = zoomToSelection();
         if (!r) return { zoomed: false, note: "没有选区" };
         return { zoomed: true, ratio: r.ratio };
+      }
+      // ---- 2026-12-24 R3：功能任务补齐 ----
+      case "find-replace": return await findReplace(p);
+      case "open-recent": return await openRecent(p.ref ?? p.name ?? p.index);
+      case "save-as": return await saveAs();
+      case "close-workbook": return await closeActiveWorkbook();
+      case "fullscreen": {
+        try {
+          if (document.fullscreenElement) { await document.exitFullscreen(); return { fullscreen: false }; }
+          await document.documentElement.requestFullscreen();
+          return { fullscreen: true };
+        } catch (e: any) { return { error: String(e?.message ?? e), note: "全屏 API 需要用户手势或被浏览器拒绝" }; }
+      }
+      case "sheet-tab-color": {
+        // R3：标签颜色——通过 getAPI 活工作簿解析工作表（taskRunner 作用域没有 sheetByName/wb）
+        const name = String(p.name ?? "");
+        const api = getAPI() as any;
+        const wbk = api.getActiveWorkbook?.();
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getName?.() === name);
+        if (!sh) throw new Error(`找不到工作表「${name}」`);
+        const COLOR_WORDS: Record<string, string> = { "红": "#e5484d", "橙": "#f76b15", "黄": "#f5a524", "绿": "#22c55e", "蓝": "#2f6bff", "紫": "#a855f7", "灰": "#8a8f98", "无颜色": "", "none": "", "red": "#e5484d", "orange": "#f76b15", "yellow": "#f5a524", "green": "#22c55e", "blue": "#2f6bff", "purple": "#a855f7", "gray": "#8a8f98", "grey": "#8a8f98" };
+        const raw = String(p.color ?? "").trim();
+        const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : (COLOR_WORDS[raw] ?? COLOR_WORDS[raw.toLowerCase()] ?? undefined);
+        if (color === undefined) throw new Error(`不认识的颜色词：「${raw}」。用 #RRGGBB 或 红/橙/黄/绿/蓝/紫/灰/无颜色`);
+        await api.executeCommand("sheet.command.set-worksheet-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), color: color || null });
+        return { sheet: sh.getSheetName?.(), color: color || null };
+      }
+      case "sheet-protect": {
+        const name = String(p.name ?? "");
+        const api = getAPI() as any;
+        const wbk = api.getActiveWorkbook?.();
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getName?.() === name);
+        if (!sh) throw new Error(`找不到工作表「${name}」`);
+        await api.executeCommand("sheet.command.set-worksheet-protection", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), protection: true });
+        return { protected: true, sheet: sh.getSheetName?.() };
+      }
+      case "sheet-unprotect": {
+        const name = String(p.name ?? "");
+        const api = getAPI() as any;
+        const wbk = api.getActiveWorkbook?.();
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getName?.() === name);
+        if (!sh) throw new Error(`找不到工作表「${name}」`);
+        await api.executeCommand("sheet.command.set-worksheet-protection", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), protection: false });
+        return { protected: false, sheet: sh.getSheetName?.() };
       }
       case "sheet-copy": return runAgentTool("sheet_op", { action: "copy", name: p.name, to: p.to });
       case "sheet-move": return runAgentTool("sheet_op", { action: "move", name: p.name, position: p.position, before: p.before, after: p.after, toFirst: p.toFirst, toLast: p.toLast });

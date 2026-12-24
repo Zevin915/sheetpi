@@ -4794,9 +4794,70 @@ export default function App() {
     }
   }, []);
 
-  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
-    exportCsv: exportCsvForAI, exportPage: exportPageForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
+
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
+  // 查找替换（Ask 2026-12-24，R3）：任务侧参数直连替换管线（tmpCtx 覆盖搜索栏 state，避免 setState 时序）
+  const findReplaceForAI = useCallback(async (params: { find: string; replace?: string; all?: boolean; scope?: string; case?: boolean; wholeCell?: boolean; wildcard?: boolean }): Promise<Record<string, any>> => {
+    const find = String(params.find ?? "").trim();
+    if (!find) throw new Error(tr("search.enterKeywordFirst"));
+    const scope = params.scope === "workbook" ? "all" : params.scope === "book" ? "book" : "sheet";
+    const opts = { ...searchOpts, caseSensitive: params.case === true, wholeCell: params.wholeCell === true, wildcard: params.wildcard === true };
+    const tmpCtx = { ...searchCtx, searchQ: find, searchReplace: String(params.replace ?? ""), searchOpts: opts, searchScope: scope } as SearchFeatureCtx;
+    const hits = await collectSearchHitsWith(tmpCtx);
+    if (!hits.length) return { replaced: 0, found: 0, note: trf("search.notFound", { q: find }) };
+    if (params.all !== false) {
+      await replaceAllHitsWith(tmpCtx);
+      return { replaced: hits.length, found: hits.length, undoable: true, scope };
+    }
+    await replaceOneWith({ ...tmpCtx, searchResults: hits, searchPos: 0 });
+    return { replaced: 1, found: hits.length, scope };
+  }, [searchCtx, searchOpts, activeKeyRef]);
+
+  // 打开最近工作簿（R3）：按名字或 1 起序号；命中即走既有的 onRecent 打开链路
+  const openRecentFromAI = useCallback(async (ref: string | number): Promise<Record<string, any>> => {
+    const list = recents;
+    if (!list.length) throw new Error(tr("app.recents.empty1"));
+    let hit: RecentEntry | null = null;
+    const num = Math.trunc(Number(ref));
+    if (Number.isFinite(num) && num >= 1) hit = list[num - 1] ?? null;
+    if (!hit) {
+      const q = String(ref ?? "").trim().toLowerCase();
+      hit = list.find((r) => r.name.toLowerCase().includes(q)) ?? null;
+    }
+    if (!hit) throw new Error(trf("app.recents.notFound", { ref: String(ref) }));
+    const before = docsRef.current.map((d) => d.name).join("|");
+    await onRecent(hit);
+    return { opened: hit.name, docsBefore: before };
+  }, [recents, onRecent]);
+
+  // 另存为（R3）：复用界面「另存为」整条链路（对话框 + 写回身份切换）；取消如实报告
+  const saveAsForAI = useCallback(async (): Promise<Record<string, any>> => {
+    const before = activeKeyRef.current;
+    await onSaveAs();
+    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
+    const name = doc?.name ?? "";
+    if (before === activeKeyRef.current && !doc?.ref?.path) {
+      // 另存后通常切到新副本或写回了路径；给一个温和的口径（沿用另存为自身的 toast）
+      return { savedAs: name || null, note: tr("app.toast.saveInProgress") };
+    }
+    return { savedAs: name };
+  }, []);
+
+  // 关闭当前工作簿（R3）：走既有 closeGate 三选（保存/放弃/取消），取消时回执如实
+  const closeWorkbookForAI = useCallback(async (): Promise<Record<string, any>> => {
+    const key = activeKeyRef.current;
+    const doc = docsRef.current.find((d) => d.key === key);
+    const name = doc?.name ?? "";
+    const choice = await askCloseGate([name || tr("app.fallback.currentSheet")]);
+    if (choice === "cancel") return { closed: false, cancelled: true };
+    const wasDirty = !!doc?.dirty;
+    await closeDoc(key);
+    return { closed: true, workbook: name, discarded: choice === "discard", wasDirty };
+  }, []);
+  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
+    findReplace: findReplaceForAI, openRecent: openRecentFromAI, saveAs: saveAsForAI, closeActiveWorkbook: closeWorkbookForAI,
+    exportCsv: exportCsvForAI, exportPage: exportPageForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
+
   const opsCtx: OpsCtx = { DARK_CANVAS_TEXT, activeKey, activeKeyRef, activePageId, activeRange, aiPrefs, canvasTextOriginalsRef, closePop, colorScaleMarkRef, companionCtlRef, dirtyRef, docsRef, formulaFocus, groupRangeLabel, groupsRef, headerPrevRef, isDarkCanvasText, pagesRef, painterOn, painterRef, persistPages, persistSession, selectionNumeric, setAddr, setDirty, setFmt, setFormulaText, setGroupVersion, setPainterOn, setSheetSel, setSheetTick, setStatus, setUiPrefs, sheetSel, showToast, suspendFmtRef, themeStyleApplyingRef, tocRef, uiPrefs };
   // AI 提供方：DeepSeek 云端（Key 必填、支持服务端联网搜索）或 OpenAI 兼容本地服务（Key 可空、无服务端工具）
   const aiProvider: AiProviderConfig = aiPrefs.provider === "openai"

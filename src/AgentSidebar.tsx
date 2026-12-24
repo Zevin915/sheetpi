@@ -1351,7 +1351,7 @@ export function AgentSidebar(props: Props) {
   function isWriteCall(name: string, args: any): boolean {
     if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet" || name === "read_page_image" || name === "capture_page") return false;
     // 设置类/联网类工具不改表格：问答模式下也可用（voice_settings/memory 的写入自带确认或即时生效）
-    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url" || name === "appearance_settings" || name === "reply_settings" || name === "companion_settings" || name === "autosave_settings") return false;
+    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url" || name === "appearance_settings" || name === "reply_settings" || name === "companion_settings" || name === "autosave_settings" || name === "fullscreen" || name === "open-recent") return false;
     if (name === "task") return taskRisk(String(args?.task ?? ""), args?.params ?? {}) !== "read";
     if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
