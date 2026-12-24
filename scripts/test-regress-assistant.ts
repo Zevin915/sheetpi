@@ -519,7 +519,7 @@ function testProtectionAndConvWiring() {
   // round 11（0b3305ea 复审四条 minor）
   assert(batchOpsSrc.includes("blockedMoveArea") && batchOpsSrc.includes('{ sheet: blockedMoveArea.sheetName }'), "move：报错点名实际受保护的那张表（跨表移动源被拦不再误报目标名）");
   assert(appSrcR9.includes("else if (replaced === 0) receipt.cancelled = true;"), "find-replace：混合 blocked/writable 下用户取消保留 cancelled 标记（不再被 blockedSheets 吞掉）");
-  assert(appSrcR9.includes("const freshAll = await tmpCtx.collectSearchHits();") && appSrcR9.includes("tmpCtx.setSearchResults?.(freshAll)"), "find-replace：面板列表刷新用不过滤的收集——受保护表的命中不再从面板悄悄消失");
+  assert(appSrcR9.includes("const freshAll = (await collectSearchHitsWith(tmpCtx)).filter(inSelection);") && appSrcR9.includes("tmpCtx.setSearchResults?.(freshAll)"), "find-replace：面板列表刷新直调 collectSearchHitsWith（round 12：绕过 writable 过滤覆盖版才真正生效）——受保护表的命中不再从面板悄悄消失");
   assert(src("../src/tasks.ts").includes('"blockedSheets", "perSheet"'), "工具回执截断：blockedSheets/perSheet 进可裁键（大工作簿回执不再退化成半截 JSON 预览）");
   // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
   const sidebar = src("../src/AgentSidebar.tsx");
