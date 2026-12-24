@@ -356,6 +356,10 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const wbk = api.getActiveWorkbook?.();
         const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
         if (!sh) throw new Error(`找不到工作表「${name}」`);
+        // round 9：受保护表的写通道先如实拒（同 write/clear——引擎吞错成 false，不预查就谎报成功）
+        if (sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 })) {
+          throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh.getSheetName?.() ?? "" }));
+        }
         const COLOR_WORDS: Record<string, string> = { "红": "#e5484d", "橙": "#f76b15", "黄": "#f5a524", "绿": "#22c55e", "蓝": "#2f6bff", "紫": "#a855f7", "灰": "#8a8f98", "无颜色": "", "none": "", "red": "#e5484d", "orange": "#f76b15", "yellow": "#f5a524", "green": "#22c55e", "blue": "#2f6bff", "purple": "#a855f7", "gray": "#8a8f98", "grey": "#8a8f98" };
         const raw = String(p.color ?? "").trim();
         const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : (COLOR_WORDS[raw] ?? COLOR_WORDS[raw.toLowerCase()] ?? undefined);
@@ -372,9 +376,9 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         //    「吞错成 false」的静默 no-op（CustomCommandExecutionError → syncExecuteCommand 返回 false，
         //    facade setValues 不看返回值），写入工具按入参计数谎报 written:N——A 簿是模型先问后写
         //    （没实际写），B 簿是模型直接写（被静默吞掉却报成功）；
-        // ③ 切簿 disposeUnit+createWorkbook（同一 unitId）后，引擎按 unit 重加把权限点用默认值（放行）
-        //    重建，而保护规则模型是全局 Map 不受影响 → 重载后「规则在、点已放行」（applyDoc 里
-        //    retightenProtectedSheets 已补）。
+        // ③ 切簿 disposeUnit+createWorkbook（同一 unitId）后：disposeUnit 清掉规则与权限点模型，
+        //    规则靠保存链路的快照资源（snapshot.resources）在重建时回灌，而权限点在 unit 重加时用
+        //    默认值（放行）重建 → 重载后「规则在、点已放行」（applyDoc 里 retightenProtectedSheets 已补）。
         // 修法：走 Univer facade 公开面 FWorksheetPermission.protect()（先在鉴权层注册拿真 permissionId
         // 再加规则；注意本应用 UI 没有保护入口，之前「UI 同款」的说法不准确）+ setReadOnly()（权限点
         // 全部置 false、View 保留）；enforced 不再无条件 true——用 sheetWriteBlocked（规则 + 引擎同口径

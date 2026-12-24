@@ -2016,6 +2016,7 @@ export const enUS: MessageTree = {
     askModeBlocked: "Ask mode: no changes were made. Switch to Approve or Auto and try again.",
     stoppedByUser: "Stopped by the user",
     stoppedWorkbookSwitched: "Workbook switched; this task was stopped",
+    confirmDiscardedWorkbookSwitched: "Workbook switched - the pending confirmation was discarded (not executed)",
     noTextReply: "(no text reply)",
     toolRoundsLimit: "Reached the {n}-round tool-call limit and stopped. Try splitting the task, selecting the target range, or raising Settings → Assistant → Max tool rounds.",
     balanceNotConnected: "Not connected: can't check the balance",

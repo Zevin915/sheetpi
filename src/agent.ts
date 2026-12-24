@@ -412,7 +412,8 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。get_context
 7. 回答简洁，语言跟随应用界面语言偏好（设置中文时用中文，设置英文时用英文，默认中文）；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。
 8. 连续同类小操作尽量合并为一次调用或一个批量任务（write-range / formula-write / format-style / resize / copy-range / clear-range / autofill-range 等支持批量）。
 9. 遇到不确定、超出 SheetPi 用法范围、或时效性/事实性的问题，先用联网搜索工具查证再回答；回答时给出来源。
-10. 数值计算一律走公式或 formula-evaluate，让表格引擎计算；要告诉用户的任何中间数字，必须先用 formula-evaluate 求值或写公式后 read-range 读回确认，禁止心算直接下结论。`;
+10. 数值计算一律走公式或 formula-evaluate，让表格引擎计算；要告诉用户的任何中间数字，必须先用 formula-evaluate 求值或写公式后 read-range 读回确认，禁止心算直接下结论。
+11. 受保护的工作表不得自行取消保护来完成任务；确需取消保护必须先向用户确认。`;
 
 
 /** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
@@ -459,7 +460,8 @@ Rules:
 7. Answer concisely, in the app's interface language (Chinese by default, English when the UI is set to English); after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.
 8. For consecutive similar small operations, prefer one call or one batch task (write-range / formula-write / format-style / resize / copy-range / clear-range / autofill-range support batching).
 9. When unsure, outside SheetPi usage scope, or for time-sensitive/factual questions, verify with the web search tools before answering; cite sources.
-10. All numeric computation goes through formulas or formula-evaluate - let the engine compute it. Any intermediate number you tell the user must first be evaluated via formula-evaluate or confirmed by writing the formula and reading the range back; never conclude from mental math.`;
+10. All numeric computation goes through formulas or formula-evaluate - let the engine compute it. Any intermediate number you tell the user must first be evaluated via formula-evaluate or confirmed by writing the formula and reading the range back; never conclude from mental math.
+11. Never unprotect a protected worksheet yourself to complete a task; if unprotection is truly needed, ask the user for confirmation first.`;
 
 /** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变）。
  *  传了 provider 且 vision=false（本地没带 mmproj）时，过滤掉截图/看图类工具。 */

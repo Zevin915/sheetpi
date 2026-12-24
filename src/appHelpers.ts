@@ -231,13 +231,17 @@ export function activeSelectionInfo(): { range: any; count: number } | null {
  * 引擎对写命令的鉴权检查（SheetPermissionCheckController）抛 CustomCommandExecutionError 后
  * 会被 CommandService.syncExecuteCommand 吞成 false——facade setValues 不看返回值，
  * 于是「被拒」表现为**静默 no-op**，上层回执若按入参计数就会谎报 written:N（round 8 根因）。
- * 这里按引擎同口径（workbook editable + worksheet SetCellValue/Edit，范围规则 Edit 点）预查，
- * 另加规则优先：isProtected() 为真即拒——快照重载/切簿重建后权限点可能被重置回 true，
- * 但规则在，保护语义就该拒（无密码版：拒写，直至取消保护）。
+ * 这里按引擎同口径（workbook editable + worksheet SetCellValue/Edit，范围规则 Edit 点）预查。
  */
 export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number; rows: number; cols: number }): boolean {
+  // 规则优先，且独立于探针（F3 确定性）：规则在 ⇒ 拒，探针抛错也改变不了这个判定；
+  // 探针抛错且**无**规则 ⇒ 按可写处理（引擎本就不拦无规则表的写入；宁可少报不可误拦）。
+  let hasRule = false;
+  try { hasRule = sheet?.getWorksheetPermission?.()?.isProtected?.() === true; } catch { hasRule = false; }
+  if (hasRule) return true;
+  // F4：这支探针只覆盖「表级（单元格级）保护」语义——写入被拒的原因若在目标区域之外
+  //（如公式引用了别的受保护区域、将来若引入区域级保护语义），探针不会报拒，回执仍可能漏报。
   try {
-    if (sheet?.getWorksheetPermission?.()?.isProtected?.() === true) return true;
     const api = getAPI() as any;
     const wb = api.getActiveWorkbook?.();
     const injector = api._injector;
@@ -247,9 +251,8 @@ export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number
       // 拿不到检查控制器：退回 facade 的 Edit 点（保守口径，宁误拒不误放）
       return sheet?.getWorksheetPermission?.()?.canEdit?.() === false;
     }
-    const sel = range
-      ? [{ startRow: range.row, endRow: range.row + Math.max(1, range.rows) - 1, startColumn: range.col, endColumn: range.col + Math.max(1, range.cols) - 1 }]
-      : undefined;
+    const r0 = range ?? { row: 0, col: 0, rows: 1, cols: 1 };
+    const sel = [{ startRow: r0.row, endRow: r0.row + Math.max(1, r0.rows) - 1, startColumn: r0.col, endColumn: r0.col + Math.max(1, r0.cols) - 1 }];
     return cc.permissionCheckWithRanges(
       {
         workbookTypes: [WorkbookEditablePermission],
@@ -260,15 +263,18 @@ export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number
       String(wb.getId?.() ?? ""),
       String(sheet?.getSheetId?.() ?? ""),
     ) === false;
-  } catch { return false; }
+  } catch {
+    // 探针抛错且无规则：按可写处理（F3）——注释即决策，不再依赖异常路径的偶然行为。
+    return false;
+  }
 }
 
 /**
  * 重新收紧当前工作簿里所有「有保护规则的表」的工作表权限点（全部置 false，与引擎快照重载路径同款）。
- * 为什么需要：应用切簿会 disposeUnit + createWorkbook（同一 unitId）——引擎的
- * WorksheetPermissionService 在 unit 重加时用默认值（true）**重建**权限点，而保护规则模型是全局
- * Map（按 unitId 存）不受影响 → 重载后「规则在、点已放行」，写入真的能穿过（round 8 实测）。
- * 在 applyDoc 建簿后调用一次即可恢复「规则在 ⇒ 点拒绝」的会话内一致状态。
+ * 为什么需要：应用切簿会 disposeUnit + createWorkbook（同一 unitId）。disposeUnit 会**清掉**该簿的
+ * 保护规则与权限点模型；规则靠应用保存链路的快照资源（wb.save() 的 snapshot.resources）在重建时
+ * 回灌，而权限点在 unit 重加时用默认值（true，放行）重建 → 重载后「规则在（资源回灌）、点已放行」，
+ * 写入真的能穿过（round 8 实测）。在 applyDoc 建簿后调用一次即可恢复「规则在 ⇒ 点拒绝」的会话内一致状态。
  */
 export function retightenProtectedSheets(api?: any): void {
   try {

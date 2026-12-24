@@ -77,7 +77,7 @@ import {
   ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
-import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionInfo, retightenProtectedSheets } from "./appHelpers";
+import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionInfo, retightenProtectedSheets, sheetWriteBlocked } from "./appHelpers";
 import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
@@ -1495,9 +1495,10 @@ export default function App() {
     api.createWorkbook(normalized);
     // 从快照还原筛选条件（createWorkbook 不会还原筛选；用户自己建的筛选和从 xlsx 读进来的都在 sheet.autoFilter 里）
     try { restoreSheetFilters(api, doc.snapshot); } catch { /* 还原失败不影响打开 */ }
-    // round 8：切簿会 disposeUnit + createWorkbook（同一 unitId）——引擎按 unit 重加把工作表权限点
-    // 用默认值（放行）重建，而保护规则模型是全局 Map 不受影响 → 重载后「规则在、点已放行」。
-    // 这里对有保护规则的表重新收紧权限点，恢复「规则在 ⇒ 写入被拒」的会话内一致状态。
+    // round 8：切簿会 disposeUnit + createWorkbook（同一 unitId）——disposeUnit 清掉规则与权限点
+    // 模型，规则靠保存链路的快照资源（snapshot.resources）在重建时回灌，而权限点在 unit 重加时用
+    // 默认值（放行）重建 → 重载后「规则在、点已放行」。这里对有保护规则的表重新收紧权限点，
+    // 恢复「规则在 ⇒ 写入被拒」的会话内一致状态。
     retightenProtectedSheets(api);
     // 深色主题下新建/导入/恢复的文档也要用浅色字（浅色主题下会清掉快照里残留的深色默认字）
     applyCanvasTextTone(themeRef.current === "dark");
@@ -4852,6 +4853,20 @@ export default function App() {
     if (params.scope === "selection" && selInfo && selInfo.count > 1) notes.push(tr("search.selectionMultiRangeNote"));
     if (hits.length >= 2000) notes.push(trf("search.replaceAll.capNote", { n: 2000 }));
     const noteField: Record<string, any> = notes.length ? { note: notes.join(" ") } : {};
+    // round 9：命中所在表若有保护，活替换会被引擎静默吞掉（setValueForCell 不看返回值却照样返回 true）
+    // ——先按命中所在表预查，被拒就如实报错，不再谎报 replaced:N
+    if (hits.length) {
+      const seen = new Set<string>();
+      for (const h of hits as any[]) {
+        const sid = String(h.sheetId ?? "");
+        if (!sid || seen.has(sid)) continue;
+        seen.add(sid);
+        const shHit = (getAPI() as any).getActiveWorkbook()?.getSheetBySheetId?.(sid);
+        if (shHit && sheetWriteBlocked(shHit, { row: 0, col: 0, rows: 1, cols: 1 })) {
+          throw new Error(trf("tr.sheetProtectedWriteBlocked", { sheet: shHit.getSheetName?.() ?? "" }));
+        }
+      }
+    }
     if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...noteField };
     let replaced = 0;
     let nothingToReplace = false;

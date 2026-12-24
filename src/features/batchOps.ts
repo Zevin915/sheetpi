@@ -209,7 +209,13 @@ export function sameRect(a: Rect, b: Rect): boolean {
 /* 执行器段                                                                    */
 /* ========================================================================== */
 
-export interface BatchEnv { api: any; mark(): void }
+export interface BatchEnv {
+  api: any;
+  mark(): void;
+  /** 写入预查谓词（round 9；由调用方注入 sheetWriteBlocked——本模块刻意不静态依赖 appHelpers/univer）。
+   *  rect 省略时按表级（工作表保护/工作簿只读）判定。 */
+  writeBlocked?(sheet: any, rect?: Rect): boolean;
+}
 
 function listSep(): string {
   return t("common.listSeparator");
@@ -419,6 +425,12 @@ async function runClear(args: any, env: BatchEnv): Promise<Record<string, unknow
   }
   const area = resolveArea(api, args?.sheet, args?.range, "range");
   const { sheet, rect, rangeA1, sheetName } = area;
+
+  // round 9：受保护表的清除先如实报保护原因——否则引擎的拒绝被吞成 res===false，
+  // 落到下面的 bo.engineRefused，用户看到的是通用文案而不是「保护拦截」
+  if (env.writeBlocked?.(sheet, rect)) {
+    throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sheetName }));
+  }
 
   const hidden = hiddenRowsIn(sheet, [rect]);
   if (hidden.length) {

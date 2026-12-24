@@ -419,6 +419,8 @@ export function AgentSidebar(props: Props) {
   const createdRef = useRef(Date.now());
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
+  /** 确认卡诞生时所在工作簿（round 9：跨簿残留治理——切走后这张卡就作废） */
+  const confirmDocIdRef = useRef<string>("");
   // 选项卡（ask_user）挂着时的选项列表：handleHeard 要在 busy 期间也能看到它，state 闭包会旧
   const askOptionsRef = useRef<string[] | null>(null);
   const askRef = useRef<((v: any) => void) | null>(null);
@@ -592,6 +594,23 @@ export function AgentSidebar(props: Props) {
     waitingRef.current = !!(pending || pendingAsk);
     syncListenerPause();
   }, [busy, speaking, pending, pendingAsk]);
+
+  // 确认卡跨簿残留治理（round 9 / re-pass #3b）：挂起确认卡期间用户切走工作簿 → 卡已不属于当前簿，
+  // 自动作废（等同取消），运行中的工具循环按「切换工作簿中止」收尾、busy 归零——下一次发送不再被
+  // 吃掉。与 lastSetRef 每条消息重置同一「状态随上下文失效」的思路。轮询只在挂起期间跑，空闲零开销。
+  useEffect(() => {
+    if (!pending) return;
+    const born = confirmDocIdRef.current;
+    if (!born) return;
+    const timer = window.setInterval(() => {
+      const now = activeDocId();
+      if (now && now !== born) {
+        add({ id: nextId(), kind: "status", text: tr("sb.confirmDiscardedWorkbookSwitched") });
+        answer(false);
+      }
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [pending]);
 
   const speakSeqRef = useRef(0);
 
@@ -1277,6 +1296,7 @@ export function AgentSidebar(props: Props) {
   function askConfirm(name: string, args: any, note?: string): Promise<boolean> {
     return new Promise((resolve) => {
       confirmRef.current = resolve;
+      confirmDocIdRef.current = activeDocId();   // 记下确认卡所在的工作簿（跨簿作废用）
       setPending({ name, args, note });
     });
   }

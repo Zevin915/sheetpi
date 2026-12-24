@@ -45,6 +45,8 @@ function testTaskRisk() {
 
   assert(taskRisk("no-such-task") === "write", "任务风险：未知任务保守按 write");
   assert(taskRisk("clear-range") === "danger", "任务风险：clear-range = danger");
+  // round 9（re-pass #3a）：模型曾自行取消保护来完成任务——unprotect 必须 danger（自主模式也每次确认）
+  assert(taskRisk("sheet-unprotect") === "danger", "任务风险：sheet-unprotect = danger（不得自行取消保护，每次确认）");
   const cat = taskCatalog();
   assert(cat.includes("dedup（标记/删除重复·write；remove=true 时 danger）"), "任务目录：dedup 标出 remove=true 时 danger");
   assert(cat.includes("rows-cols（行列操作·write；delete-rows/delete-cols 时 danger）"), "任务目录：rows-cols 标出 delete 时 danger");
@@ -484,11 +486,22 @@ function testProtectionAndConvWiring() {
   assert(/delete-worksheet-protection",\s*\{\s*unitId,\s*subUnitId,/.test(unprotectBlock), "取消保护：payload 顶层带 subUnitId（缺了 deleteRule(unitId, undefined) 是 no-op）");
   assert(unprotectBlock.includes("unitType: 2"), "取消保护：rule.unitType = 2");
   assert(unprotectBlock.includes("writable: !sheetWriteBlocked(sh"), "取消保护：回执带实测 writable（只动本 unitId+subUnitId，其它簿不受影响）");
-  // round 8：写入路径的回执诚实——引擎对被保护表的写命令抛 CustomCommandExecutionError 后被
+  // round 9（re-pass #3 观察）：剩余写通道 + 确认卡跨簿残留 + 提示词护栏
+  const tabColorBlock = runner.slice(runner.indexOf('case "sheet-tab-color"'), runner.indexOf('case "sheet-protect"'));
+  assert(tabColorBlock.includes("sheetWriteBlocked(sh") && tabColorBlock.includes("tr.sheetProtectedWriteBlocked"), "标签颜色：受保护表先如实拒（引擎对样式命令吞错成 false，不预查就谎报成功）");
+  assert(src("../src/tasks.ts").includes('examples: ["取消这张表的保护"], risk: "danger"'), "取消保护：目录风险 = danger（确认卡每次都弹）");
+  const sidebar2 = src("../src/AgentSidebar.tsx");
+  assert(sidebar2.includes("confirmDocIdRef.current = activeDocId()") && sidebar2.includes("confirmDiscardedWorkbookSwitched"), "确认卡：诞生时记工作簿，切走后自动作废（跨簿残留不再吞掉下一次发送）");
+  assert(src("../src/agent.ts").includes("受保护的工作表不得自行取消保护来完成任务；确需取消保护必须先向用户确认"), "提示词：不得自行取消保护来完成任务的规则在（3a）");
+  // round 9：写入路径的回执诚实——引擎对被保护表的写命令抛 CustomCommandExecutionError 后被
   // CommandService 吞成 false（静默 no-op），facade setValues 不看返回值；写入工具必须先用
   // sheetWriteBlocked（引擎同口径）预查并如实报错，否则 written:N 是谎报
   const toolRunnerSrc = src("../src/agent/toolRunner.ts");
-  assert((toolRunnerSrc.match(/sheetWriteBlocked\(/g) ?? []).length >= 3 && toolRunnerSrc.includes("tr.sheetProtectedWriteBlocked"), "写入：write/clear/formula-write 三条通道先查 sheetWriteBlocked，被拒时如实报错（不再谎报 written:N / cleared）");
+  assert((toolRunnerSrc.match(/sheetWriteBlocked\(/g) ?? []).length >= 4 && toolRunnerSrc.includes("tr.sheetProtectedWriteBlocked") && toolRunnerSrc.includes("writeBlocked: (sheet, rect) => sheetWriteBlocked(sheet"), "写入：write/clear/formula-write/rows-cols 四通道先查 sheetWriteBlocked 并向 batchOps 注入预查谓词，被拒时如实报错（不再谎报 written:N / cleared）");
+  const batchOpsSrc = src("../src/features/batchOps.ts");
+  assert(batchOpsSrc.includes("env.writeBlocked?.(sheet, rect)") && batchOpsSrc.includes("tr.sheetProtectedWriteBlocked"), "clear-range：清除前先查保护，被拒报保护原因（不再是引擎通用拒绝文案）");
+  const appSrcR9 = src("../src/App.tsx");
+  assert(appSrcR9.includes("sheetWriteBlocked(shHit") && appSrcR9.includes("tr.sheetProtectedWriteBlocked"), "find-replace：命中所在表受保护时如实报错（不再谎报 replaced:N）");
   // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
   const sidebar = src("../src/AgentSidebar.tsx");
   const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));
