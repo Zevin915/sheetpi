@@ -2033,6 +2033,7 @@ export const enUS: MessageTree = {
   search: {
     cannotReplaceOne: "Can't replace this one: the match comes from a formula result or a formatted display value, not the cell's actual text",
     enterKeywordFirst: "Enter a search term first",
+    selectionFallback: "The selection was unreadable - ran over the whole sheet instead of just the selection",
     foundCount: "{n} matches",
     jumpFailed: "Couldn't jump to that cell",
     located: "Jumped to {sheet}!{cell}",

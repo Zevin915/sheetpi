@@ -4836,7 +4836,8 @@ export default function App() {
     // sheet-fallback 标注（第三轮修）：选区不可读时按整表执行——无论有无命中，回执都要如实标注
     // e2e bug #3：selBounds 读取失败（该 Univer 版本 getSelection 拿不到）→ 按整表执行，
     // note 必须在所有分支出现且写明「按整表」——不再让模型谎报只动了选区
-    const fallbackNote = params.scope === "selection" && !selBounds ? { note: tr("app.err.selectSumRange") } : {};
+    // ②（2026-12-25 第三轮）：专用键说明「选区不可读，按整表执行」——不再复用求和文案
+    const fallbackNote = params.scope === "selection" && !selBounds ? { note: tr("search.selectionFallback") } : {};
     if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...(fallbackNote.note && capNote.note ? { note: [fallbackNote.note, capNote.note].join(" ") } : { ...fallbackNote, ...capNote }) };
     let replaced = 0;
     let nothingToReplace = false;
@@ -4913,7 +4914,23 @@ export default function App() {
     const doc = docsRef.current.find((d) => d.key === key);
     const name = doc?.name ?? "";
     const wasDirty = dirtyRef.current || !!doc?.dirty;
-    await closeDoc(key);
+    // ④ hang guard（2026-12-25 第三轮）：closeGate 弹窗不渲染时 closeDoc 的 gate promise 永不 resolve——
+    // 与 saveAsForAI 同款 45s 超时兜底，保证助手通路永远有回执
+    let timer: number | undefined;
+    const gateTimeout = new Promise<never>((_, rej) => {
+      timer = window.setTimeout(() => rej(new Error("关闭工作簿超时（45 秒无响应）")), 45000);
+    });
+    const guarded = (p: Promise<any>) => Promise.race([p, gateTimeout]);
+    const done = () => { if (timer) window.clearTimeout(timer); };
+    try {
+      await guarded(closeDoc(key));
+      done();
+    } catch (e: any) {
+      done();
+      const msg = String(e?.message ?? e);
+      if (/超时/.test(msg)) return { closed: false, workbook: name, wasDirty, error: msg };
+      throw e;
+    }
     const stillThere = docsRef.current.some((d) => d.key === key);
     if (stillThere) return { closed: false, workbook: name, wasDirty, cancelled: true };
     return { closed: true, workbook: name, wasDirty };

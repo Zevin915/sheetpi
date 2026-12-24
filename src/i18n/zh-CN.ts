@@ -2033,6 +2033,7 @@ export const zhCN = {
     located: "已定位 {sheet}!{cell}",
     noAutoReplaceableHits: "没有可自动替换的命中：命中都在公式结果或显示值里，单元格原文没有关键词",
     notFound: "未找到「{q}」",
+    selectionFallback: "选区不可读，已按整表执行（而非仅选区）",
     replaceAll: {
       capNote: "命中已达 {n} 条上限，可能还有没替换到的，可以再执行一次。",
       confirm: "全部替换：在「{scope}」里把 {n} 处「{q}」替换为「{target}」。{skippedNote}\n{capNote}{undoNote}是否继续？",

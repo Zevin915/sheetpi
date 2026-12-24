@@ -302,7 +302,7 @@ function testWebSearch() {
   assert(runner.includes("setShowPages: (v: boolean) => void") && runner.includes("exportPage: (page: PageDoc) => Promise<{ name: string } | null>"), "TaskRunnerCtx 带画廊开关与页面导出回调");
   assert(appSrc.includes("exportPageForAI") && appSrc.includes("exportHtmlFile(page.html"), "App 侧：页面导出走系统保存对话框（files.exportHtmlFile）");
   // I5（第二轮）：closeWorkbookForAI 单一 gate——不再调 askCloseGate（closeDoc 自带三选），回执按 closeDoc 后状态
-  assert(appSrc.includes("await closeDoc(key);") && appSrc.includes("const stillThere = docsRef.current.some((d) => d.key === key);"), "I5：close-workbook 用 closeDoc 的 gate，回执按关闭后状态判断");
+  assert(appSrc.includes("await guarded(closeDoc(key));") && appSrc.includes("const stillThere = docsRef.current.some((d) => d.key === key);"), "I5：close-workbook 用 closeDoc 的 gate（45s 超时兜底），回执按关闭后状态判断");
   // 第三轮（cc49c7ba 复审）：单处替换注入新鲜命中（搜索面板残留列表不再决定替换目标）
   assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（searchResults/searchPos:0），面板残留列表不决定替换目标");
   // 第三轮：sheet-fallback 标注进所有分支（选区不可读 + 有命中时也标注，不再只在无命中分支）

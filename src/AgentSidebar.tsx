@@ -467,7 +467,7 @@ export function AgentSidebar(props: Props) {
   // 手动展开钉住到手动收起或下一个自动回合，回合中手动收起则本回合保持收起
   const [manualPanelOpen, setManualPanelOpen] = useState(false);
   // 设置类工具（R1/⑥）：set 过的值在本回合 get 时立即读回——不依赖下一渲染的 props 快照
-  const lastSetRef = useRef<{ voice?: Record<string, any>; appearance?: Record<string, any>; reply?: Record<string, any>; companion?: Record<string, any>; conversation?: Record<string, any>; autosave?: Record<string, any>; ui?: Record<string, any> }>({});
+  const lastSetRef = useRef<{ voice?: Record<string, any>; appearance?: Record<string, any>; reply?: Record<string, any>; companion?: Record<string, any>; conversation?: Record<string, any>; autosave?: Record<string, any> }>({});
   const [episodeDismissed, setEpisodeDismissed] = useState(false);
   const episodeActive = !!(pending || pendingAsk);
   const prevEpisodeRef = useRef(false);
@@ -1857,6 +1857,7 @@ export function AgentSidebar(props: Props) {
     try {
       toolCountRef.current = 0;   // 每轮对话重新数（进度播报：第一个任务不念，之后每个都念）
       announcedKindsRef.current = new Set();   // Ask1：播报去重状态随消息一起重置
+      lastSetRef.current = {};   // ⑥ 重置策略（2026-12-25）：每条用户消息清空——设置类工具的 get 回落实时快照，面板改动不被影子化
       let runDocId = activeDocId();   // 本轮绑定的工作簿：运行中切换标签后中止，防止工具作用到别的表
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
       for (let round = 0; round < roundLimit; round++) {
@@ -2197,7 +2198,8 @@ export function AgentSidebar(props: Props) {
               else if (name === "autosave_settings") {
                 const action = String(args.action ?? "get");
                 if (action === "get") {
-                  out = { autoSave: autoSave, logEnabled: uiPrefsSnapshot?.logEnabled };
+                  const la = lastSetRef.current.autosave ?? {};
+                  out = { autoSave: la.autoSave ?? autoSave, logEnabled: la.logEnabled ?? uiPrefsSnapshot?.logEnabled };
                 } else {
                   const patch = autosavePatch(args as any);
                   const blocked = patch ? findNeverKeys(patch) : [];
@@ -2211,11 +2213,13 @@ export function AgentSidebar(props: Props) {
                       else {
                         onAutoSaveChange?.(false);
                         if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
+                        lastSetRef.current.autosave = { ...lastSetRef.current.autosave, ...patch };
                         out = { ok: true, autoSave: false, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
                       }
                     } else {
                       if (patch.autoSave !== undefined) onAutoSaveChange?.(patch.autoSave);
                       if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
+                      lastSetRef.current.autosave = { ...lastSetRef.current.autosave, ...patch };
                       out = { ok: true, autoSave: patch.autoSave ?? autoSave, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
                     }
                   }
@@ -2224,7 +2228,8 @@ export function AgentSidebar(props: Props) {
               else if (name === "conversation_settings") {
                 const action = String(args.action ?? "get");
                 if (action === "get") {
-                  out = { autoCompact: aiPrefsSnapshot?.autoCompact, compactPercent: aiPrefsSnapshot?.compactPercent, summaryMaxChars: aiPrefsSnapshot?.summaryMaxChars, compactKeep: aiPrefsSnapshot?.compactKeep, contextScope: aiPrefsSnapshot?.contextScope, allowWholeSheet: aiPrefsSnapshot?.allowWholeSheet };
+                  const lc = lastSetRef.current.conversation ?? {};
+                  out = { autoCompact: lc.autoCompact ?? aiPrefsSnapshot?.autoCompact, compactPercent: lc.compactPercent ?? aiPrefsSnapshot?.compactPercent, summaryMaxChars: lc.summaryMaxChars ?? aiPrefsSnapshot?.summaryMaxChars, compactKeep: lc.compactKeep ?? aiPrefsSnapshot?.compactKeep, contextScope: lc.contextScope ?? aiPrefsSnapshot?.contextScope, allowWholeSheet: lc.allowWholeSheet ?? aiPrefsSnapshot?.allowWholeSheet };
                 } else {
                   const cur = aiPrefsSnapshot;
                   if (!cur) { out = { error: tf("settingsTools.noSnapshot", {}) }; }

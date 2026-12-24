@@ -1568,14 +1568,17 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       mark(); invalidateMeta();
       // 可选修 2（2026-12-24 计算批次本意，e2e #8 修正错位）：写完立即用引擎离格求值左上角公式，
       // 让模型当场看到引擎算出的值（失败如实缺失，不阻塞回执）
-      let engineEval: { formula?: string; value?: any } | null = null;
+      let engineEval: { formula: string; value: any } | null = null;
       try {
         const unitId = String(wb.getId?.() ?? "");
         const sheetId = String(t.sheet.getSheetId?.() ?? "");
         const engine = (getAPI() as any).getFormula?.();
-        const res = await engine?.executeFormulas?.({ [unitId]: { [sheetId]: { [t.bounds.r1]: { [t.bounds.c1]: [vals[0]?.[0] ?? formula] } } } }, 15000);
-        const item = res?.[unitId]?.[sheetId]?.[t.bounds.r1]?.[t.bounds.c1]?.[0];
-        engineEval = { formula: vals[0]?.[0] ?? formula, value: item ? (item.value ?? null) : null };
+        // 引擎不可用时不挂 engineEval 字段（value:null 与真实求值 null 无法区分——缺失即"不可用"）
+        if (engine?.executeFormulas) {
+          const res = await engine.executeFormulas({ [unitId]: { [sheetId]: { [t.bounds.r1]: { [t.bounds.c1]: [vals[0]?.[0] ?? formula] } } } }, 15000);
+          const item = res?.[unitId]?.[sheetId]?.[t.bounds.r1]?.[t.bounds.c1]?.[0];
+          engineEval = { formula: vals[0]?.[0] ?? formula, value: item ? (item.value ?? null) : null };
+        }
       } catch { /* 引擎求值不可用就不带字段，如实缺失 */ }
       return { written: rows * cols, formula, range: targetA1(t), ...(engineEval ? { engineEval } : {}) };
     }

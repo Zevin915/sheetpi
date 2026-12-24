@@ -286,8 +286,9 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
           return { exported: true, name: r.name, page: hit.title };
         } catch (e: any) {
           // ⑦：区分「选择器被拒」（NotAllowedError）与「用户取消」——错误如实进回执
-          const msg = String(e?.message ?? e);
-          if (/需要文件系统授权/.test(msg)) return { exported: false, error: msg };
+          if (e?.name === "SheetPiPermissionError" || /需要文件系统授权/.test(String(e?.message ?? e))) {
+            return { exported: false, error: String(e?.message ?? e) };
+          }
           throw e;
         }
       }
@@ -359,25 +360,41 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const raw = String(p.color ?? "").trim();
         const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : (COLOR_WORDS[raw] ?? COLOR_WORDS[raw.toLowerCase()] ?? undefined);
         if (color === undefined) throw new Error(tf("settingsTools.unknownColorWord", { word: raw }));
-        await api.executeCommand("sheet.command.set-worksheet-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), value: color || null });
+        // ①（2026-12-25）：id 改为 1.4.0 已注册的 sheet.command.set-tab-color（SetTabColorCommand，参数 { value }）——原 set-worksheet-tab-color 未注册，e2e #6 每次抛 not registered
+        await api.executeCommand("sheet.command.set-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), value: color || null });
         return { sheet: sh.getSheetName?.(), color: color || null };
       }
       case "sheet-protect": {
+        // ①（2026-12-25）：1.4.0 载荷 { permissionId, rule, oldRule }——handler 从 rule 解构 subUnitId，unitType(SHEET)=1
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
         const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
         if (!sh) throw new Error(`找不到工作表「${name}」`);
-        await api.executeCommand("sheet.command.set-worksheet-protection", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), protection: true });
+        const unitId = String(wbk.getId());
+        const subUnitId = String(sh.getSheetId?.());
+        const permissionId = "sheetPermission-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+        await api.executeCommand("sheet.command.set-worksheet-protection", {
+          unitId, subUnitId, permissionId,
+          rule: { unitId, subUnitId, permissionId, unitType: 1, name: "AI", description: "助手开启的工作表保护" },
+          oldRule: null,
+        });
         return { protected: true, sheet: sh.getSheetName?.() };
       }
       case "sheet-unprotect": {
+        // ①（2026-12-25）：走 delete-worksheet-protection（1.4.0 载荷 { rule, oldRule }，rule 带 subUnitId/unitType(SHEET)=1）
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
         const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
         if (!sh) throw new Error(`找不到工作表「${name}」`);
-        await api.executeCommand("sheet.command.set-worksheet-protection", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), protection: false });
+        const unitId = String(wbk.getId());
+        const subUnitId = String(sh.getSheetId?.());
+        await api.executeCommand("sheet.command.delete-worksheet-protection", {
+          unitId,
+          rule: { unitId, subUnitId, unitType: 1 },
+          oldRule: null,
+        });
         return { protected: false, sheet: sh.getSheetName?.() };
       }
       case "sheet-copy": return runAgentTool("sheet_op", { action: "copy", name: p.name, to: p.to });
