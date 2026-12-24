@@ -4800,62 +4800,73 @@ export default function App() {
 
 
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
-  // 查找替换（Ask 2026-12-24，R3；2026-12-24 修 B2/I2/N4）：tmpCtx.collectSearchHits 直连本函数的
-  // collectSearchHitsWith——替换全部时不再二次收集搜索栏 state（此前空搜索栏会静默 0 替换却报成功）。
-  // scope 语义（I2）：selection=当前选区内的命中；sheet=活动表；workbook=活动工作簿的全部表（不跨簿）。
-  // 回执：writeLiveReplacement/applySnapshotReplacement 各计一次 → replaced 如实；found 为收集到的命中数
-  //（collectSearchHitsWith 自带 2000 上限，found≥2000 时在 note 里说明）；用户在确认卡取消时回执说明。
+  // 查找替换（Ask 2026-12-24，R3；2026-12-24 第二轮修 B2/I2/NEW-1/NEW-3）：
+  //  - tmpCtx.collectSearchHits 直连本函数的 collectSearchHitsWith——且**选区过滤在收集内部**，
+  //    所以 replace-all 的二次收集也拿到过滤后的命中（NEW-1：此前只在本地列表过滤，替换全表）；
+  //  - 计数器只计成功写入（writeLiveReplacement 返回 false 不计）；
+  //  - showToast 拦截 noAutoReplaceableHits 提示 → nothingToReplace（NEW-3a：与用户取消区分开）；
+  //  - 无可替换命中时不弹确认卡直接如实回执（reason=nothing-to-replace）；
+  //  - 用户在确认卡取消 → cancelled:true。
+  // scope 语义（I2）：selection=当前选区内；sheet=活动表；workbook=活动工作簿全部表（不跨簿）。
   const findReplaceForAI = useCallback(async (params: { find: string; replace?: string; all?: boolean; scope?: string; case?: boolean; wholeCell?: boolean; wildcard?: boolean }): Promise<Record<string, any>> => {
     const find = String(params.find ?? "").trim();
     if (!find) throw new Error(tr("search.enterKeywordFirst"));
-    const scope = params.scope === "workbook" ? "book" : "sheet";   // I2：workbook=活动工作簿；selection 在 sheet 基础上后过滤
+    const scope = params.scope === "workbook" ? "book" : "sheet";   // I2：workbook=活动工作簿；selection 在收集内部后过滤
     const opts = { ...searchOpts, caseSensitive: params.case === true, wholeCell: params.wholeCell === true, wildcard: params.wildcard === true };
-    const tmpCtx: SearchFeatureCtx = { ...searchCtx, searchQ: find, searchReplace: String(params.replace ?? ""), searchOpts: opts, searchScope: scope } as SearchFeatureCtx;
-    tmpCtx.collectSearchHits = () => collectSearchHitsWith(tmpCtx);
-    let hits = await tmpCtx.collectSearchHits();
+    // I2：选区边界先取好（收集与写入共用同一判定）
+    let selBounds: { row: number; col: number; rows: number; cols: number } | null = null;
     if (params.scope === "selection") {
-      // I2：selection 语义=只在当前选区内。按活动选区边界后过滤（管线本身只支持 sheet 粒度）
-      let sel: { row: number; col: number; rows: number; cols: number } | null = null;
       try {
         const r = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.()?.getSelection?.()?.getRange?.();
         if (r) {
           const rows = Number(r.getRows?.() ?? 0), cols = Number(r.getColumns?.() ?? 0);
-          sel = { row: Number(r.getRow?.() ?? 0), col: Number(r.getColumn?.() ?? 0), rows, cols };
+          if (rows > 0 && cols > 0) selBounds = { row: Number(r.getRow?.() ?? 0), col: Number(r.getColumn?.() ?? 0), rows, cols };
         }
-      } catch { /* 取不到选区就退化为整表 */ }
-      if (sel && sel.rows > 0 && sel.cols > 0) {
-        hits = hits.filter((h) => h.row >= sel.row && h.row < sel.row + sel.rows && h.col >= sel.col && h.col < sel.col + sel.cols);
-      }
+      } catch { /* 取不到选区：selBounds 保持 null，此时 selection 退化为整表并在回执里如实标注 */ }
     }
-    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", note: trf("search.notFound", { q: find }) };
+    const inSelection = (h: { row: number; col: number }) =>
+      !selBounds || (h.row >= selBounds.row && h.row < selBounds.row + selBounds.rows && h.col >= selBounds.col && h.col < selBounds.col + selBounds.cols);
+    const tmpCtx: SearchFeatureCtx = { ...searchCtx, searchQ: find, searchReplace: String(params.replace ?? ""), searchOpts: opts, searchScope: scope } as SearchFeatureCtx;
+    tmpCtx.collectSearchHits = async () => {
+      const collected = await collectSearchHitsWith(tmpCtx);
+      return collected.filter(inSelection);
+    };
+    const hits = await tmpCtx.collectSearchHits();
+    const capNote = hits.length >= 2000 ? { note: trf("search.replaceAll.capNote", { n: 2000 }) } : {};
+    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...(params.scope === "selection" && !selBounds ? { note: tr("app.err.selectSumRange") } : {}), ...capNote };
     let replaced = 0;
-    let cancelled = false;
+    let nothingToReplace = false;
+    const noAutoToast = tr("search.noAutoReplaceableHits");
     const countingCtx: SearchFeatureCtx = {
       ...tmpCtx,
       writeLiveReplacement: (sheetId: string, row: number, col: number, next: any) => {
-        replaced += 1;
-        tmpCtx.writeLiveReplacement(sheetId, row, col, next);
+        const ok = tmpCtx.writeLiveReplacement(sheetId, row, col, next);
+        if (ok) replaced += 1;   // NEW-3b：只计成功写入
+        return ok;
       },
       applySnapshotReplacement: (snap: any, hit: any, next: any) => {
         replaced += 1;
         tmpCtx.applySnapshotReplacement(snap, hit, next);
       },
+      showToast: (msg: string) => {
+        if (String(msg) === noAutoToast) nothingToReplace = true;   // NEW-3a：区分无可替换与用户取消
+        tmpCtx.showToast?.(msg);
+      },
     } as SearchFeatureCtx;
     if (params.all !== false) {
       await replaceAllHitsWith(countingCtx);
-      if (replaced === 0 && hits.length > 0) cancelled = true;   // 确认卡被取消（管线在确认取消时不写不报）
     } else {
-      await replaceOneWith({ ...tmpCtx, searchResults: hits, searchPos: 0 });
-      replaced = 1;
+      await replaceOneWith(countingCtx);
     }
     const receipt: Record<string, any> = {
       found: hits.length,
       replaced,
       scope: params.scope ?? "sheet",
       all: params.all !== false,
-      ...(hits.length >= 2000 ? { note: trf("search.replaceAll.capNote", { n: 2000 }) } : {}),
+      ...capNote,
     };
-    if (cancelled) receipt.cancelled = true;
+    if (nothingToReplace) receipt.reason = "nothing-to-replace";
+    else if (replaced === 0) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
     return receipt;
   }, [searchCtx, searchOpts, activeKeyRef]);
 
