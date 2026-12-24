@@ -2034,6 +2034,7 @@ export const zhCN = {
     noAutoReplaceableHits: "没有可自动替换的命中：命中都在公式结果或显示值里，单元格原文没有关键词",
     notFound: "未找到「{q}」",
     selectionFallback: "选区不可读，已按整表执行（而非仅选区）",
+    selectionMultiRangeNote: "选区含多个区域，仅处理第一个",
     replaceAll: {
       capNote: "命中已达 {n} 条上限，可能还有没替换到的，可以再执行一次。",
       confirm: "全部替换：在「{scope}」里把 {n} 处「{q}」替换为「{target}」。{skippedNote}\n{capNote}{undoNote}是否继续？",
@@ -2615,6 +2616,7 @@ export const zhCN = {
     sheetNotFoundN: "找不到工作表「{name}」",
     sheetNotFoundWanted: "找不到工作表「{name}」",
     sheetNotFoundWithList: "找不到工作表「{name}」，现有：{list}",
+    sheetProtectedWriteBlocked: "工作表「{sheet}」处于保护状态，写入被拒绝；要修改请先 task(sheet-unprotect) 取消保护，或换一张表",
     univerNoDeleteApi: "当前 Univer 版本不支持此删除接口",
     unknownFilterAction: "未知筛选动作：{action}",
     unknownTool: "未知工具：",

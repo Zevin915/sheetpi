@@ -1,6 +1,15 @@
 import { t, tf } from "./i18n";
 import { getAPI } from "./univer";
-import { IUndoRedoService } from "@univerjs/presets";
+import { IUndoRedoService, IPermissionService } from "@univerjs/presets";
+import {
+  SheetPermissionCheckController,
+  WorkbookEditablePermission,
+  WorksheetSetCellValuePermission,
+  WorksheetEditPermission,
+  RangeProtectionPermissionEditPoint,
+  getAllWorksheetPermissionPoint,
+  getAllWorksheetPermissionPointByPointPanel,
+} from "@univerjs/preset-sheets-core";
 import { LIMITS } from "./limits";
 import type { FileRef } from "./files";
 import { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan, parseDateCell } from "./cellRef";
@@ -196,22 +205,90 @@ export function rangeText(r: any): string {
 /**
  * 读当前活动选区——应用统一姿势（summary.ts / sort.ts / get_context 同款）。
  * 1.4.0 的 FSelection 公开面是 getActiveRangeList()（FRange[]）/ getActiveRange()（含主格的那段选区），
- * FRange 上才有 getRow/getColumn/getWidth/getHeight；`getSelection().getRange` 在该版本**不存在**
- * （e2e R2 实测：find-replace 旧写法恒 undefined → selBounds 恒 null → scope=selection 永远按整表）。
- * 取不到返回 null，调用方自行退化（并按各自口径如实标注）。
+ * FRange 上才有 getRow/getColumn/getWidth/getHeight；直取选区的旧写法（getSelection 上调 getRange）
+ * 在该版本**不存在**（e2e R2 实测：find-replace 旧写法恒 undefined → selBounds 恒 null → scope=selection 永远按整表）。
+ * 返回 range（第一段选区）与 count（选区段数；多段时调用方自行决定如何标注）。取不到返回 null。
  */
-export function activeSelectionRange(): any | null {
+export function activeSelectionInfo(): { range: any; count: number } | null {
   try {
     const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
     const sel = sheet?.getSelection?.();
     let range: any = null;
+    let count = 0;
     try {
       const list = sel?.getActiveRangeList?.();
-      if (Array.isArray(list) && list.length) range = list[0];
+      if (Array.isArray(list)) count = list.length;
+      if (count > 0) range = list[0];
     } catch { /* ignore */ }
     if (!range) range = sel?.getActiveRange?.() ?? null;
-    return range;
+    if (!range) return null;
+    return { range, count: Math.max(count, 1) };
   } catch { return null; }
+}
+
+/**
+ * 该工作表当前是否拒绝写入（工作表保护 / 工作簿只读等鉴权点）。
+ * 引擎对写命令的鉴权检查（SheetPermissionCheckController）抛 CustomCommandExecutionError 后
+ * 会被 CommandService.syncExecuteCommand 吞成 false——facade setValues 不看返回值，
+ * 于是「被拒」表现为**静默 no-op**，上层回执若按入参计数就会谎报 written:N（round 8 根因）。
+ * 这里按引擎同口径（workbook editable + worksheet SetCellValue/Edit，范围规则 Edit 点）预查，
+ * 另加规则优先：isProtected() 为真即拒——快照重载/切簿重建后权限点可能被重置回 true，
+ * 但规则在，保护语义就该拒（无密码版：拒写，直至取消保护）。
+ */
+export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number; rows: number; cols: number }): boolean {
+  try {
+    if (sheet?.getWorksheetPermission?.()?.isProtected?.() === true) return true;
+    const api = getAPI() as any;
+    const wb = api.getActiveWorkbook?.();
+    const injector = api._injector;
+    if (!wb || !injector) return false;
+    const cc = injector.get?.(SheetPermissionCheckController);
+    if (!cc?.permissionCheckWithRanges) {
+      // 拿不到检查控制器：退回 facade 的 Edit 点（保守口径，宁误拒不误放）
+      return sheet?.getWorksheetPermission?.()?.canEdit?.() === false;
+    }
+    const sel = range
+      ? [{ startRow: range.row, endRow: range.row + Math.max(1, range.rows) - 1, startColumn: range.col, endColumn: range.col + Math.max(1, range.cols) - 1 }]
+      : undefined;
+    return cc.permissionCheckWithRanges(
+      {
+        workbookTypes: [WorkbookEditablePermission],
+        worksheetTypes: [WorksheetSetCellValuePermission, WorksheetEditPermission],
+        rangeTypes: [RangeProtectionPermissionEditPoint],
+      },
+      sel,
+      String(wb.getId?.() ?? ""),
+      String(sheet?.getSheetId?.() ?? ""),
+    ) === false;
+  } catch { return false; }
+}
+
+/**
+ * 重新收紧当前工作簿里所有「有保护规则的表」的工作表权限点（全部置 false，与引擎快照重载路径同款）。
+ * 为什么需要：应用切簿会 disposeUnit + createWorkbook（同一 unitId）——引擎的
+ * WorksheetPermissionService 在 unit 重加时用默认值（true）**重建**权限点，而保护规则模型是全局
+ * Map（按 unitId 存）不受影响 → 重载后「规则在、点已放行」，写入真的能穿过（round 8 实测）。
+ * 在 applyDoc 建簿后调用一次即可恢复「规则在 ⇒ 点拒绝」的会话内一致状态。
+ */
+export function retightenProtectedSheets(api?: any): void {
+  try {
+    const a = api ?? (getAPI() as any);
+    const wb = a.getActiveWorkbook?.();
+    const ps = a._injector?.get?.(IPermissionService);
+    if (!wb || !ps) return;
+    const unitId = String(wb.getId?.() ?? "");
+    if (!unitId) return;
+    for (const sh of wb.getSheets?.() ?? []) {
+      if (sh?.getWorksheetPermission?.()?.isProtected?.() !== true) continue;
+      const subUnitId = String(sh.getSheetId?.() ?? "");
+      for (const F of [...getAllWorksheetPermissionPoint(), ...getAllWorksheetPermissionPointByPointPanel()]) {
+        const inst = new F(unitId, subUnitId);
+        inst.value = false;
+        if (ps.getPermissionPoint(inst.id)) ps.updatePermissionPoint(inst.id, false);
+        else ps.addPermissionPoint(inst);
+      }
+    }
+  } catch { /* 鉴权层不可用就保持现状；写入路径另有 sheetWriteBlocked 规则优先的兜底 */ }
 }
 
 /** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */

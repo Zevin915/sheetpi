@@ -77,7 +77,7 @@ import {
   ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
-import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionRange } from "./appHelpers";
+import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionInfo, retightenProtectedSheets } from "./appHelpers";
 import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
@@ -1495,6 +1495,10 @@ export default function App() {
     api.createWorkbook(normalized);
     // 从快照还原筛选条件（createWorkbook 不会还原筛选；用户自己建的筛选和从 xlsx 读进来的都在 sheet.autoFilter 里）
     try { restoreSheetFilters(api, doc.snapshot); } catch { /* 还原失败不影响打开 */ }
+    // round 8：切簿会 disposeUnit + createWorkbook（同一 unitId）——引擎按 unit 重加把工作表权限点
+    // 用默认值（放行）重建，而保护规则模型是全局 Map 不受影响 → 重载后「规则在、点已放行」。
+    // 这里对有保护规则的表重新收紧权限点，恢复「规则在 ⇒ 写入被拒」的会话内一致状态。
+    retightenProtectedSheets(api);
     // 深色主题下新建/导入/恢复的文档也要用浅色字（浅色主题下会清掉快照里残留的深色默认字）
     applyCanvasTextTone(themeRef.current === "dark");
     restoreScrollPos(doc.key);
@@ -4815,12 +4819,14 @@ export default function App() {
     const opts = { ...searchOpts, caseSensitive: params.case === true, wholeCell: params.wholeCell === true, wildcard: params.wildcard === true };
     // I2：选区边界先取好（收集与写入共用同一判定）
     let selBounds: { row: number; col: number; rows: number; cols: number } | null = null;
+    let selInfo: { range: any; count: number } | null = null;
     if (params.scope === "selection") {
       try {
-        // round 7：改读应用统一姿势 activeSelectionRange()（getActiveRangeList/getActiveRange，
-        // summary/sort/get_context 同款）。旧写法 getSelection().getRange() 在该 Univer 版本不存在
-        // （e2e R2 实测根因）→ 恒 undefined → selBounds 恒 null → scope=selection 永远按整表执行。
-        const r = activeSelectionRange();
+        // round 7：改读应用统一姿势 activeSelectionInfo()（getActiveRangeList/getActiveRange，
+        // summary/sort/get_context 同款）。直取选区的旧写法（getSelection 上调 getRange）在该
+        // Univer 版本不存在（e2e R2 实测根因）→ 恒 undefined → selBounds 恒 null → 永远按整表执行。
+        selInfo = activeSelectionInfo();
+        const r = selInfo?.range;
         if (r) {
           const rows = Number(r.getHeight?.() ?? 0), cols = Number(r.getWidth?.() ?? 0);
           if (rows > 0 && cols > 0) selBounds = { row: Number(r.getRow?.() ?? 0), col: Number(r.getColumn?.() ?? 0), rows, cols };
@@ -4842,6 +4848,8 @@ export default function App() {
     // ②（2026-12-25 第三轮）：专用键说明「选区不可读，按整表执行」——不再复用求和文案
     const notes: string[] = [];
     if (params.scope === "selection" && !selBounds) notes.push(tr("search.selectionFallback"));
+    // round 8 nit a：多段选区只处理第一段——回执里如实说明，不静默收窄
+    if (params.scope === "selection" && selInfo && selInfo.count > 1) notes.push(tr("search.selectionMultiRangeNote"));
     if (hits.length >= 2000) notes.push(trf("search.replaceAll.capNote", { n: 2000 }));
     const noteField: Record<string, any> = notes.length ? { note: notes.join(" ") } : {};
     if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...noteField };

@@ -306,8 +306,11 @@ function testWebSearch() {
   // 第三轮（cc49c7ba 复审）：单处替换注入新鲜命中（搜索面板残留列表不再决定替换目标）
   assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（searchResults/searchPos:0），面板残留列表不决定替换目标");
   // 第三轮：sheet-fallback 标注进所有分支（选区不可读 + 有命中时也标注，不再只在无命中分支）
-  // round 7：notes 合并（capNote 永不覆盖 fallback note）+ 选区读取改应用统一姿势 activeSelectionRange
-  assert(appSrc.includes("activeSelectionRange()") && appSrc.includes("if (params.scope === \"selection\" && !selBounds) notes.push(tr(\"search.selectionFallback\"))") && appSrc.includes("notes.join(\" \")"), "sheet-fallback 标注：选区不可读按整表执行如实标注；notes 合并（capNote 不覆盖 fallback）；选区读取走 activeSelectionRange（getActiveRangeList/getActiveRange，getSelection().getRange 在 1.4.0 不存在）");
+  // round 7：notes 合并（capNote 永不覆盖 fallback note）+ 选区读取改应用统一姿势；
+  // round 8 nit a：多段选区只处理第一段时回执如实标注
+  assert(appSrc.includes("activeSelectionInfo()") && appSrc.includes("if (params.scope === \"selection\" && !selBounds) notes.push(tr(\"search.selectionFallback\"))") && appSrc.includes("notes.join(\" \")") && appSrc.includes("notes.push(tr(\"search.selectionMultiRangeNote\"))"), "sheet-fallback 标注：选区不可读按整表执行如实标注；notes 合并（capNote 不覆盖 fallback）；选区读取走 activeSelectionInfo（getActiveRangeList/getActiveRange）；多段选区只处理第一段时如实标注");
+  // round 8 nit b：禁止直取选区的死模式回潮（该版本 FSelection 无 getRange；旧写法恒 undefined → 永远按整表）
+  assert(!appSrc.includes(".getSelection().getRange") && !appSrc.includes(".getSelection?.()?.getRange?.()") && !appSrc.includes(".getRows?.() ?? 0"), "选区读取：getSelection 上直调 getRange/getRows 的死模式不得回潮（1.4.0 无这些方法，恒 undefined）");
   assert(!(appSrc.split("closeWorkbookForAI = useCallback")[1] ?? "").includes("askCloseGate"), "I5：closeWorkbookForAI 内无预弹 askCloseGate（双 gate 消除）");
   assert(appSrc.includes('setShowPages, pagesRef') || appSrc.includes("setShowPages,"), "App 把画廊开关接进 taskCtx");
   assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");
@@ -467,15 +470,25 @@ function testProtectionAndConvWiring() {
   assert(protectBlock.includes("unitType: 2"), "保护：rule.unitType = 2（UnitObject.Worksheet；1 是 Workbook）");
   assert(["permissionId", "unitId", "subUnitId", "viewState", "editState"].every((k) => protectBlock.includes(k)), "保护：rule 带 permissionId/unitId/subUnitId/viewState/editState（IWorksheetProtectionRule 全字段）");
   assert(/add-worksheet-protection",\s*\{\s*unitId,\s*rule: \{/.test(protectBlock), "保护：载荷是命令实际读取的 { unitId, rule }");
-  // round 7：会话内执行一致化——facade protect()（鉴权层注册真 permissionId，手搓 id 从未被注册、
-  // AuthzIoLocalService 对未注册 objectID 本地放行）+ setReadOnly()（权限点置 false；addRule 的 "add"
-  // 事件不刷权限点，只有快照重载才拦 → 同构建两簿一拦一放行的根因）；回执按主人口径如实标注
-  assert(protectBlock.includes("getWorksheetPermission") && protectBlock.includes(".setReadOnly?.()") && protectBlock.includes("tr.protectNote"), "保护：facade protect()+setReadOnly 本会话立即收紧权限点（快照重载同状态），回执带 tr.protectNote 如实标注");
+  // round 7/8：会话内执行一致化——facade protect()（鉴权层注册真 permissionId，手搓 id 从未被注册、
+  // AuthzIoLocalService 对未注册 objectID 本地放行）+ setReadOnly()（权限点置 false）；enforced 必须
+  // 用 sheetWriteBlocked 实测（round 8 nit c，不再无条件 true——引擎拦截是吞错成 false 的静默 no-op，
+  // 只有回执层实测才算数）；App.applyDoc 调 retightenProtectedSheets 补切簿重建后的点重置；
+  // 回执按主人口径如实标注
+  assert(protectBlock.includes("getWorksheetPermission") && protectBlock.includes(".setReadOnly?.()") && protectBlock.includes("tr.protectNote"), "保护：facade protect()+setReadOnly 注册鉴权并收紧权限点，回执带 tr.protectNote 如实标注");
+  assert(protectBlock.includes("sheetWriteBlocked(sh") && protectBlock.includes("enforced = sheetWriteBlocked(sh, probeRange)"), "保护：enforced 用 sheetWriteBlocked 实测回填（规则 + 引擎同口径鉴权点），不再无条件 true");
+  assert(src("../src/App.tsx").includes("retightenProtectedSheets(api)"), "切簿重建（disposeUnit+createWorkbook 同 unitId）后权限点被重置为放行——applyDoc 里 retightenProtectedSheets 恢复「规则在⇒拒绝」");
   // 取消保护：delete-worksheet-protection 顶层 subUnitId（突变直接读顶层，缺了是 no-op）
   const unprotectBlock = runner.slice(runner.indexOf('case "sheet-unprotect"'), runner.indexOf('case "sheet-copy"'));
   assert(unprotectBlock.includes('"sheet.command.delete-worksheet-protection"'), "取消保护：走 delete-worksheet-protection");
   assert(/delete-worksheet-protection",\s*\{\s*unitId,\s*subUnitId,/.test(unprotectBlock), "取消保护：payload 顶层带 subUnitId（缺了 deleteRule(unitId, undefined) 是 no-op）");
   assert(unprotectBlock.includes("unitType: 2"), "取消保护：rule.unitType = 2");
+  assert(unprotectBlock.includes("writable: !sheetWriteBlocked(sh"), "取消保护：回执带实测 writable（只动本 unitId+subUnitId，其它簿不受影响）");
+  // round 8：写入路径的回执诚实——引擎对被保护表的写命令抛 CustomCommandExecutionError 后被
+  // CommandService 吞成 false（静默 no-op），facade setValues 不看返回值；写入工具必须先用
+  // sheetWriteBlocked（引擎同口径）预查并如实报错，否则 written:N 是谎报
+  const toolRunnerSrc = src("../src/agent/toolRunner.ts");
+  assert((toolRunnerSrc.match(/sheetWriteBlocked\(/g) ?? []).length >= 3 && toolRunnerSrc.includes("tr.sheetProtectedWriteBlocked"), "写入：write/clear/formula-write 三条通道先查 sheetWriteBlocked，被拒时如实报错（不再谎报 written:N / cleared）");
   // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
   const sidebar = src("../src/AgentSidebar.tsx");
   const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));

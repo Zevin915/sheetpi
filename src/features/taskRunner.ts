@@ -5,7 +5,7 @@ import { IUndoRedoService } from "@univerjs/presets";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
-import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
+import { colLetter, parseA1Range, runUndoGrouped, sheetWriteBlocked } from "../appHelpers";
 import { readRangeBlocks } from "../cellRead";
 import { t, tf } from "../i18n";
 import type { CollectChartsResult } from "./chartWizard";
@@ -365,19 +365,21 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         return { sheet: sh.getSheetName?.(), color: color || null };
       }
       case "sheet-protect": {
-        // round 7（执行不一致根因）：AddWorksheetProtectionMutation 的 addRule 只发 "add" 事件，
-        // WorksheetPermissionService._initRuleChange 对 "add" 是 **no-op**（只有 "set"/"delete" 会刷新
-        // 工作表权限点）——所以会话内刚加的保护不拦写入（权限点保持构造默认 true）；只有**快照重载**
-        // 路径（_initRuleSnapshot.onLoad）才把权限点压成 false → 拦截。同一构建「一个簿拦、一个簿不拦」
-        // 即此：拦的那个是之前存过保护规则、重载后进来的。另外旧实现手搓的 "sheetPermission-…" 从未
-        // 在鉴权层注册，AuthzIoLocalService 对未注册 objectID 一律按本地 Owner 放行（早前 review 的
-        // local-allow 发现）。
-        // 修法（a）：走 facade 公开面（UI 同款）——getWorksheetPermission().protect() 先在鉴权层注册
-        // 拿真 permissionId 再加规则，随后 setReadOnly() 把工作表级权限点全部置 false（View 保留），
-        // 与快照重载后的状态一致 → 本会话立即拦截、重载后同样拦截。facade 不可用或失败时回退 round 6
-        // 裸命令（规则仍写入），回执 note 按主人口径如实说明（b）。
-        // 附带事实：AddWorksheetProtectionMutation 会触发 _clearHistoryOnProtectionApplied 清空撤销栈
-        // （receipt note 里如实说明）。
+        // round 7/8（执行不一致根因链，均已实测证实）：
+        // ① AddWorksheetProtectionMutation 的 addRule 只发 "add" 事件，WorksheetPermissionService._initRuleChange
+        //    对 "add" 是 no-op（只有 "set"/"delete" 刷新工作表权限点）——刚加的保护不拦写入；
+        // ② 会话里「第一个簿拦、后面不拦」的假象其实是两层：引擎对被保护的簿**一律**拦截，但拦截是
+        //    「吞错成 false」的静默 no-op（CustomCommandExecutionError → syncExecuteCommand 返回 false，
+        //    facade setValues 不看返回值），写入工具按入参计数谎报 written:N——A 簿是模型先问后写
+        //    （没实际写），B 簿是模型直接写（被静默吞掉却报成功）；
+        // ③ 切簿 disposeUnit+createWorkbook（同一 unitId）后，引擎按 unit 重加把权限点用默认值（放行）
+        //    重建，而保护规则模型是全局 Map 不受影响 → 重载后「规则在、点已放行」（applyDoc 里
+        //    retightenProtectedSheets 已补）。
+        // 修法：走 Univer facade 公开面 FWorksheetPermission.protect()（先在鉴权层注册拿真 permissionId
+        // 再加规则；注意本应用 UI 没有保护入口，之前「UI 同款」的说法不准确）+ setReadOnly()（权限点
+        // 全部置 false、View 保留）；enforced 不再无条件 true——用 sheetWriteBlocked（规则 + 引擎同口径
+        // 鉴权点）实测后回填。facade 不可用/失败回退 round 6 裸命令（规则仍写入），回执 note 按主人口径
+        // 如实说明（鉴权注册情况决定本机是否拦截）。附带事实：保护突变会触发引擎清空撤销栈（note 已写）。
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
@@ -385,20 +387,22 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         if (!sh) throw new Error(`找不到工作表「${name}」`);
         const unitId = String(wbk.getId());
         const subUnitId = String(sh.getSheetId?.());
+        const probeRange = { row: 0, col: 0, rows: 1, cols: 1 };
         const perm = typeof sh.getWorksheetPermission === "function" ? sh.getWorksheetPermission() : null;
         if (perm?.isProtected?.()) {
           // 已保护：不重复加规则（facade protect() 对已保护表会 throw），如实回执
-          return { protected: true, sheet: sh.getSheetName?.(), alreadyProtected: true, note: t("tr.protectNote") };
+          return { protected: true, sheet: sh.getSheetName?.(), alreadyProtected: true, enforced: sheetWriteBlocked(sh, probeRange), note: t("tr.protectNote") };
         }
         let enforced = false;
         if (perm?.protect) {
           try {
             await perm.protect({ name: "助手开启的工作表保护" });
             await perm.setReadOnly?.();
-            enforced = true;
+            // nit c：enforced 必须实测——规则注册成功且写入确实会被拒（引擎同口径鉴权点查证）
+            enforced = sheetWriteBlocked(sh, probeRange);
           } catch { /* facade 路径失败 → 裸命令兜底，规则仍写入 */ }
         }
-        if (!enforced) {
+        if (!enforced && !perm?.isProtected?.()) {
           await api.executeCommand("sheet.command.add-worksheet-protection", {
             unitId,
             rule: {
@@ -411,6 +415,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
               editState: "onlyMe",        // EditStateEnum.OnlyMe——facade protect() 默认
             },
           });
+          enforced = sheetWriteBlocked(sh, probeRange);
         }
         return { protected: true, sheet: sh.getSheetName?.(), enforced, note: t("tr.protectNote") };
       }
@@ -433,7 +438,9 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
           subUnitId,
           rule: { permissionId: "", description: "助手开启的工作表保护", unitType: 2, unitId, subUnitId, viewState: "othersCanView", editState: "onlyMe" },
         });
-        return { protected: false, sheet: sh.getSheetName?.() };
+        // round 8：回执带实测的可写状态（删除只动本 unitId+subUnitId 的规则与权限点，其它簿不受影响；
+        // 实测口径与写入路径同一把尺子 sheetWriteBlocked）
+        return { protected: false, sheet: sh.getSheetName?.(), writable: !sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 }) };
       }
       case "sheet-copy": return runAgentTool("sheet_op", { action: "copy", name: p.name, to: p.to });
       case "sheet-move": return runAgentTool("sheet_op", { action: "move", name: p.name, position: p.position, before: p.before, after: p.after, toFirst: p.toFirst, toLast: p.toLast });

@@ -7,7 +7,7 @@ import { getMeta, invalidateMeta, resolveSheet, META_MAX_COLS } from "../meta";
 import {
   parseColSpan, parseRowSpan, parseA1Range, inferResizeTarget,
   validateSheetName, requireColor, expandWholeRange, formulaRefHasFormat,
-  runUndoGrouped, runUndoGroupedAsync, colLetter,
+  runUndoGrouped, runUndoGroupedAsync, colLetter, sheetWriteBlocked,
   type Doc,
 } from "../appHelpers";
 import { measureText, runLayoutCheck } from "../features/layoutCheck";
@@ -398,6 +398,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       // asText: true 时本次所有字符串都按文本写。转换是纯函数（src/writeValues.ts），可单测
       const asText = args.asText === true;
       const conv = convertWriteValues(values, { asText });
+      // round 8：保护/鉴权拦截在引擎里是「吞错成 false」的静默 no-op——先按引擎同口径查鉴权点，
+      // 拒绝就如实报错。否则 facade setValues 不看返回值，下面的回执会按入参谎报 written:N
+      if (sheetWriteBlocked(sh, { row: startRow, col: startCol, rows: values.length, cols: values[0].length })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh.getSheetName?.() ?? "" }));
+      }
       sh.getRange(startRow, startCol, values.length, values[0].length).setValues(conv.cells);
       mark(); invalidateMeta();
       const written = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + values[0].length - 1)}${startRow + values.length}`;
@@ -422,6 +427,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
       const rows = t.bounds.r2 - t.bounds.r1 + 1;
       const cols = t.bounds.c2 - t.bounds.c1 + 1;
+      // round 8：同 write——被拒时如实报错，而不是静默 no-op 后谎报 cleared
+      if (sheetWriteBlocked(t.sheet, { row: t.bounds.r1, col: t.bounds.c1, rows, cols })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: t.sheet.getSheetName?.() ?? "" }));
+      }
       t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setValues(Array.from({ length: rows }, () => Array(cols).fill(null)));
       mark(); invalidateMeta();
       return { cleared: targetA1(t) };
@@ -1564,6 +1573,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         ? args.values
         : Array.from({ length: rows }, (_, ri) =>
             Array.from({ length: cols }, (_, ci) => shiftFormula(formula, ri, ci)));
+      // round 8：同 write——被拒时如实报错，而不是静默 no-op 后谎报 written
+      if (sheetWriteBlocked(t.sheet, { row: t.bounds.r1, col: t.bounds.c1, rows, cols })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: t.sheet.getSheetName?.() ?? "" }));
+      }
       t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setFormulas?.(vals);
       mark(); invalidateMeta();
       // 可选修 2（2026-12-24 计算批次本意，e2e #8 修正错位）：写完立即用引擎离格求值左上角公式，
