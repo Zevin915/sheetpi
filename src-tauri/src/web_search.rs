@@ -25,30 +25,73 @@ pub struct ReadResult {
 }
 
 fn agent() -> ureq::Agent {
+    // I3（2026-12-24）：禁用自动重定向（ureq 默认跟随 10 跳且不重新校验目标）——
+    // 改由 fetch_text 逐跳手动跟随，每一跳都过 validate（read_url 的主机黑名单防 SSRF 绕过）
     ureq::Agent::config_builder()
         .http_status_as_error(false)
+        .max_redirects(0)
         .timeout_global(Some(std::time::Duration::from_secs(TIMEOUT_SECS)))
         .build()
         .new_agent()
 }
 
-fn fetch_text(url: &str) -> Result<String, String> {
+/// 逐跳跟随重定向（≤MAX_HOPS），每一跳都过 validate 校验；validate 为空则只抓 2xx
+fn fetch_text(url: &str, validate: Option<&dyn Fn(&str) -> Result<(), String>>) -> Result<String, String> {
     let agent = agent();
-    let mut res = agent
-        .get(url)
-        .header("User-Agent", UA)
-        .call()
-        .map_err(|e| format!("请求失败: {e}"))?;
-    let status = res.status().as_u16();
-    let body = res
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("读取响应失败: {e}"))?;
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}"));
+    let mut current = url.to_string();
+    for _hop in 0..MAX_HOPS {
+        if let Some(v) = validate {
+            v(&current)?;
+        }
+        let mut res = agent
+            .get(&current)
+            .header("User-Agent", UA)
+            .call()
+            .map_err(|e| format!("请求失败: {e}"))?;
+        let status = res.status().as_u16();
+        if (300..400).contains(&status) {
+            let loc = res.headers().get("location").and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+            let body = res.body_mut().read_to_string().unwrap_or_default();
+            let _ = body;
+            match loc {
+                Some(l) => {
+                    // 相对路径按当前 URL 解析
+                    current = resolve_redirect(&current, &l);
+                    continue;
+                }
+                None => return Err(format!("HTTP {status} 无 Location")),
+            }
+        }
+        let body = res
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("读取响应失败: {e}"))?;
+        if !(200..300).contains(&status) {
+            return Err(format!("HTTP {status}"));
+        }
+        return Ok(body);
     }
-    Ok(body)
+    Err("重定向次数过多".into())
 }
+
+/// 以当前 URL 为基准解析 Location（相对路径 / 仅协议相对）
+fn resolve_redirect(base: &str, location: &str) -> String {
+    let loc = location.trim();
+    if loc.starts_with("http://") || loc.starts_with("https://") { return loc.to_string(); }
+    if let Some(rest) = loc.strip_prefix("//") { return format!("https://{rest}"); }
+    if loc.starts_with('/') {
+        // 取 scheme://host
+        if let Some(p) = base.find("://") {
+            if let Some(hs) = base[p + 3..].find('/') {
+                return format!("{}{}{}", &base[..p], base[p..p + 3 + hs].to_string(), loc);
+            }
+            return format!("{base}{loc}");
+        }
+    }
+    format!("{base}/{loc}")
+}
+
+const MAX_HOPS: usize = 4;
 
 /// 搜索关键词的 percent 编码：只留 RFC 3986 unreserved，其余逐字节转 %XX
 pub fn urlencode_component(s: &str) -> String {
@@ -267,7 +310,14 @@ pub fn is_blocked_host(host: &str) -> bool {
     if let Ok(ip) = h.parse::<std::net::IpAddr>() {
         return match ip {
             std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.octets()[0] == 0,
-            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80,
+            std::net::IpAddr::V6(v6) => {
+                // I3 附加：IPv4-mapped IPv6（::ffff:10.0.0.5 之类）按映射后的 v4 规则判
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified() || v4.octets()[0] == 0
+                } else {
+                    v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80
+                }
+            },
         };
     }
     false
@@ -288,13 +338,14 @@ fn web_search_blocking(query: String) -> Result<Vec<WebSearchResult>, String> {
     let q = query.trim();
     if q.is_empty() { return Err("搜索关键词为空".into()); }
     let url = format!("https://html.duckduckgo.com/html/?q={}", urlencode_component(q));
-    let html = fetch_text(&url)?;
+    // 搜索页固定 DDG；重定向目标也过同一黑名单（防把内网响应带进模型上下文）
+    let html = fetch_text(&url, Some(&|u: &str| validate_read_url(&u)))?;
     Ok(parse_ddg_results(&html, MAX_RESULTS))
 }
 
 fn read_url_blocking(url: String) -> Result<ReadResult, String> {
     validate_read_url(&url)?;
-    let html = fetch_text(&url)?;
+    let html = fetch_text(&url, Some(&|u: &str| validate_read_url(&u)))?;
     let (text, truncated) = html_to_text(&html, READ_MAX_CHARS);
     if text.trim().is_empty() { return Err("页面没有可读文本（可能是纯脚本渲染页）".into()); }
     Ok(ReadResult { text, truncated })
@@ -415,5 +466,33 @@ mod tests {
         assert!(validate_read_url("https://127.0.0.1/x").is_err());
         assert!(validate_read_url("https://localhost:8901/x").is_err());
         assert!(validate_read_url("not a url").is_err());
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_redirect_forms() {
+        assert_eq!(resolve_redirect("https://a.com/x", "https://b.com/y"), "https://b.com/y");
+        assert_eq!(resolve_redirect("https://a.com/x", "//b.com/y"), "https://b.com/y");
+        assert_eq!(resolve_redirect("https://a.com/x", "/y"), "https://a.com/y");
+        assert_eq!(resolve_redirect("https://a.com/x", "y"), "https://a.com/x/y");
+    }
+
+    #[test]
+    fn ipv4_mapped_ipv6_blocked() {
+        assert!(is_blocked_host("::ffff:10.0.0.5"));
+        assert!(is_blocked_host("::ffff:127.0.0.1"));
+        assert!(is_blocked_host("::ffff:169.254.169.254"));
+        assert!(!is_blocked_host("::ffff:8.8.8.8"));
+    }
+
+    #[test]
+    fn read_url_validator_rejects_intranet() {
+        assert!(validate_read_url("http://127.0.0.1:8901/v1/health").is_err());
+        assert!(validate_read_url("http://169.254.169.254/metadata").is_err());
+        assert!(validate_read_url("https://www.example.com").is_ok());
     }
 }

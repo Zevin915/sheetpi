@@ -57,7 +57,7 @@ export type AgentToolCtx = {
     sortSelection: typeof sortSelection;
     buildSummary: typeof buildSummary;
     doSave: (silent?: boolean) => Promise<void>;
-    onSaveAs: () => Promise<void>;
+    onSaveAs: () => Promise<Record<string, any> | null>;
   }>;
   companionCtlRef: RefObject<CompanionHost["ctl"]>;
   describeSelection: () => { sheetName: string; columns: number; range: string } | null;
@@ -1497,18 +1497,21 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           try {
             return await runUndoGroupedAsync(async () => {
               let cell: any = null;
+              let scratch: any = null;
+              let created = false;
               try {
                 const SCRATCH = "__sheetpi_calc";
-                let scratch = (wb.getSheets?.() ?? []).find((x: any) => x.getName?.() === SCRATCH);
+                scratch = (wb.getSheets?.() ?? []).find((x: any) => x.getName?.() === SCRATCH);
                 if (!scratch) {
                   scratch = wb.insertSheet?.(SCRATCH);
                   if (!scratch) throw new Error("scratch sheet 创建失败");
-                  // 建完立刻隐藏：用户在标签上看不到它（写入/读取照常）
+                  created = true;
+                  // 建完立刻隐藏（与 rows-cols 隐藏同一 command id）：标签里不可见
                   try {
                     await (getAPI() as any).executeCommand?.("sheet.command.set-worksheet-hidden", {
                       unitId, subUnitId: String(scratch.getSheetId?.()), hidden: 1,
                     });
-                  } catch { /* 隐藏失败不影响求值，只是标签里可见 */ }
+                  } catch { /* 隐藏失败不影响求值 */ }
                 }
                 cell = scratch.getRange(0, 0, 1, 1);
                 cell.setFormula(formula);
@@ -1524,8 +1527,15 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
                 }
                 return { formula, cell: null, value, display };
               } finally {
-                // 读完清掉公式，scratch 表保持空白；清理和写入同一撤销分组
+                // 读完清掉公式；本次新建的 scratch 表用完即删（I4：不再驻留工作簿/保存文件）
                 try { cell?.setValues?.([[null]]); } catch { /* ignore */ }
+                if (created) {
+                  try {
+                    await (getAPI() as any).executeCommand?.("sheet.command.remove-worksheet", {
+                      unitId, subUnitId: String(scratch?.getSheetId?.()),
+                    });
+                  } catch { /* 删除失败时至少它仍是隐藏表 */ }
+                }
               }
             });
           } finally {

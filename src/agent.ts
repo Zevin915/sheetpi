@@ -221,6 +221,42 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     type: "function",
     function: {
+      name: "conversation_settings",
+      description: "查看或修改对话与成本设置（每次修改都会先弹确认卡）：自动压缩历史 autoCompact、压缩阈值 compactPercent（50/65/80）、摘要上限 summaryMaxChars（3000/5000/8000）、保留条数 compactKeep（2–50）、默认操作域 contextScope（selection 选区 / focus 焦点表 / sheet 整表）、是否允许读取整表 allowWholeSheet。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          autoCompact: { type: "boolean" },
+          compactPercent: { type: "number", enum: [50, 65, 80] },
+          summaryMaxChars: { type: "number", enum: [3000, 5000, 8000] },
+          compactKeep: { type: "number", description: "2–50" },
+          contextScope: { type: "string", enum: ["selection", "focus", "sheet"] },
+          allowWholeSheet: { type: "boolean", description: "true 会先经用户确认：允许读取整表数据" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "feature_toggles",
+      description: "查看功能显示开关，或修改纯显示类开关（立即生效，只隐藏按钮——对应任务仍然可用，用 feature_toggles 或设置页可随时改回）。可改：formulaBar/footerSum/zoomCtl/status/gridlineBtn/edgeNav/navBall/helpBtn/fullscreenBtn/minimalBtn。智能助手/语音/技能/结构/页面这些入口不允许助手自己关。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          key: { type: "string", description: "set 时必填：要切换的开关 key" },
+          enabled: { type: "boolean", description: "set 时必填：目标状态（显示=true）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "screenshot",
       description: "截取当前表格视口或指定图表，返回图片供你检查样式、颜色、对齐、遮挡。只能截到当前工作表、当前屏幕范围内的内容：截不到不等于不存在（图是否存在以 chart-list 为准）。target=chart 可带 id 只截这一张；当前页面没有可见图表时回退表格视口并说明。zoom 可以指定缩放比例（0.4–2.5，放大看细节、缩小看布局，由你判断），或填 fit 缩到刚好装下已用区域；只影响这一次截图，截完恢复用户原来的缩放和滚动位置。",
       parameters: {
@@ -385,6 +421,8 @@ const TOOL_DESC_EN: Record<string, string> = {
   "appearance_settings": "View or change appearance settings (applies immediately): iconSize, theme (light/dark/spring/summer/autumn/winter), hoverSpeed, agent width (280-560). action=get / set.",
   "reply_settings": "View or change reply preferences (effective next round): replyStyle (concise/detailed), answer language (auto/zh/en - not the UI language), show tool calls. action=get / set.",
   "companion_settings": "View or change AI companion settings (applies immediately): trigger (off/instant/2s/5s), which object types it works on (six booleans, only provided ones change), tellAi. action=get / set.",
+  "conversation_settings": "View or change conversation and cost settings (every change shows a confirm card first): autoCompact, compactPercent (50/65/80), summaryMaxChars (3000/5000/8000), compactKeep (2-50), contextScope (selection/focus/sheet), allowWholeSheet. action=get / set.",
+  "feature_toggles": "View the feature toggles, or switch PURE-DISPLAY toggles (applies immediately, buttons only - the tasks stay available and can be re-enabled anytime): formulaBar/footerSum/zoomCtl/status/gridlineBtn/edgeNav/navBall/helpBtn/fullscreenBtn/minimalBtn. The assistant entry toggles (assistant/voice/skills/meta/pages) cannot be switched by the assistant. action=get / set.",
   "autosave_settings": "View or change auto save and the usage log (applies immediately). Turning autoSave OFF asks the user for confirmation first. action=get / set.",
   "memory": "Manage the user long-term preferences/instructions (stored in customInstructions: one per line, merged into the system prompt, effective next round, 500-char cap). action=list for a numbered list; action=add to append one (use when the user says remember this going forward); action=remove by entry number (a confirm card is shown).",
 

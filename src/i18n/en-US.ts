@@ -2730,6 +2730,7 @@ export const enUS: MessageTree = {
     onShow: "Show",
     onHide: "Hide",
     togglesHideOnly: "Switched; feature toggles only hide buttons, the tasks stay available.",
+    alreadyInState: "This toggle is already in the requested state; nothing changed.",
   },
   voiceSettings: {
     applied: "Applied (voice settings take effect immediately)",

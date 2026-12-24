@@ -1351,7 +1351,7 @@ export function AgentSidebar(props: Props) {
   function isWriteCall(name: string, args: any): boolean {
     if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet" || name === "read_page_image" || name === "capture_page") return false;
     // 设置类/联网类工具不改表格：问答模式下也可用（voice_settings/memory 的写入自带确认或即时生效）
-    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url" || name === "appearance_settings" || name === "reply_settings" || name === "companion_settings" || name === "autosave_settings" || name === "fullscreen" || name === "open-recent") return false;
+    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url" || name === "appearance_settings" || name === "reply_settings" || name === "companion_settings" || name === "autosave_settings" || name === "conversation_settings" || name === "feature_toggles" || name === "fullscreen" || name === "open-recent") return false;
     if (name === "task") return taskRisk(String(args?.task ?? ""), args?.params ?? {}) !== "read";
     if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
@@ -1900,7 +1900,7 @@ export function AgentSidebar(props: Props) {
         } : undefined;
         try {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
-          const manual = buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn);
+          const manual = buildAiManual(prefsSummary, customInstructions, maxToolRounds, webMode === "server" ? true : webMode === "client");
           const skillText = skillsPrompt(loadSkills());
           const voiceHint = voiceMode
             ? "\n\n[语音模式] 用户在用语音对话。回答必须简短、口语化，只给结论和关键信息，不超过 80 字；不要 Markdown/表格/代码/列表符号；详细结果留在屏幕上，不要逐条念。"
@@ -2184,7 +2184,9 @@ export function AgentSidebar(props: Props) {
                   out = { autoSave: autoSave, logEnabled: uiPrefsSnapshot?.logEnabled };
                 } else {
                   const patch = autosavePatch(args as any);
-                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  const blocked = patch ? findNeverKeys(patch) : [];
+                  if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else if (!patch) out = { error: tf("settingsTools.noFields", {}) };
                   else {
                     // 关自动保存要先和用户确认（数据安全习惯）；开与日志开关静默
                     if (patch.autoSave === false && autoSave) {
@@ -2248,11 +2250,16 @@ export function AgentSidebar(props: Props) {
                   if (!req) out = { error: tf("settingsTools.badToggleKey", {}) };
                   else if (req.excluded) out = { error: tf("settingsTools.excludedToggle", { key: req.key }) };
                   else {
-                    const ok = await askConfirm("feature_toggles", { key: req.key, enabled: req.enabled }, tf("settingsTools.toggleConfirm", { key: req.key, on: req.enabled ? tr("settingsTools.onShow") : tr("settingsTools.onHide") }));
-                    if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
-                    else {
-                      toggleFeature?.(req.key);
-                      out = { ok: true, key: req.key, enabled: req.enabled, note: tr("settingsTools.togglesHideOnly") };
+                    const current = featuresSnapshot?.[req.key] !== false;
+                    if (current === req.enabled) {
+                      out = { ok: true, key: req.key, enabled: req.enabled, changed: false, note: tf("settingsTools.alreadyInState", {}) };
+                    } else {
+                      const ok = await askConfirm("feature_toggles", { key: req.key, enabled: req.enabled }, tf("settingsTools.toggleConfirm", { key: req.key, on: req.enabled ? tr("settingsTools.onShow") : tr("settingsTools.onHide") }));
+                      if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                      else {
+                        toggleFeature?.(req.key);
+                        out = { ok: true, key: req.key, enabled: req.enabled, changed: true, note: tr("settingsTools.togglesHideOnly") };
+                      }
                     }
                   }
                 }

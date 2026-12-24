@@ -3623,20 +3623,20 @@ export default function App() {
     }
   };
 
-  const onSaveAs = async () => {
+  const onSaveAs = async (): Promise<Record<string, any> | null> => {
     logEvent({ type: "file.saveAs", actor: "user", action: tr("app.status.savingAs") });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
-    if (!doc) return;
-    if (saveLocksRef.current.has(key)) { showToast(tr("app.toast.saveInProgress")); return; } // 同一文档不并发写
-    if (doc.sparse) { showToast(tr("app.err.sparseNoSaveAs")); return; }
+    if (!doc) return null;
+    if (saveLocksRef.current.has(key)) { showToast(tr("app.toast.saveInProgress")); return { savedAs: null, note: tr("app.toast.saveInProgress") }; } // 同一文档不并发写
+    if (doc.sparse) { showToast(tr("app.err.sparseNoSaveAs")); return { savedAs: null, note: tr("app.err.sparseNoSaveAs") }; }
     const oldIdentity = docIdentityRef.current.get(key) ?? null;
     saveLocksRef.current.add(key);
     try {
       await commitEditorForSave();
       const seq0 = editSeqRef.current;
       const snap = await getSnapshot();
-      if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return; }
+      if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return null; }
       const edited = !!doc.dirty;
       // PV2-4 摘旧接新（同 doSave 主路径）：预检 + 摘旧，计划按摘旧后的集合算
       const saveUnitId = String((getAPI() as any)?.getActiveWorkbook?.()?.getId?.() ?? snap.__pivotUnitId ?? snap.id ?? "");
@@ -3657,13 +3657,14 @@ export default function App() {
       const preservePivot = decision.preserve;
       if (!(await confirmPivotLoss(doc, false, preservePivot, decision.dropReasons))) {
         if (dropNotes.length) showToast(dropNotes.join("；"));
-        return;
+        return null;
       }
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
       const snapForSave = preservePivot
         ? { ...snapWithoutPivot, __pivotRaw: droppedImported.replaced.length ? droppedImported.raw : doc.pivotRaw, __pivotEdited: edited }
         : snapWithoutPivot;
       const r = await saveAsNew(snapForSave, doc.name);
+      if (!r) return null;   // I6：用户取消了保存对话框——如实返回
       if (r?.kind === "saved") {
         const newEdits = editSeqRef.current !== seq0;
         const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
@@ -3692,6 +3693,7 @@ export default function App() {
           }
         }
         await addRecent(r.name, r.ref); refreshRecents();
+        return { savedAs: r.name };
       } else if (r?.kind === "downloaded") {
         const report = consumePivotSaveReport();
         const created = applyCreatedPivotSaveResult(key, snapForSave, {});
@@ -3708,9 +3710,11 @@ export default function App() {
           setStatus("k:app.toast.downloaded");
           showToast(composeSaveToast(trf("app.toast.downloadedOneFind", { name: r.name }), notes));
         }
+        return { savedAs: r.name, downloaded: true };
       }
+      return { savedAs: null, note: tr("app.err.saveAsFailed") };
     } catch (e: any) {
-      showToast(tr("app.err.saveAsFailed") + (e?.message ?? e));
+      return { savedAs: null, note: tr("app.err.saveAsFailed") + (e?.message ?? e) };
     } finally {
       saveLocksRef.current.delete(key);
     }
@@ -4796,24 +4800,65 @@ export default function App() {
 
 
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
-  // 查找替换（Ask 2026-12-24，R3）：任务侧参数直连替换管线（tmpCtx 覆盖搜索栏 state，避免 setState 时序）
+  // 查找替换（Ask 2026-12-24，R3；2026-12-24 修 B2/I2/N4）：tmpCtx.collectSearchHits 直连本函数的
+  // collectSearchHitsWith——替换全部时不再二次收集搜索栏 state（此前空搜索栏会静默 0 替换却报成功）。
+  // scope 语义（I2）：selection=当前选区内的命中；sheet=活动表；workbook=活动工作簿的全部表（不跨簿）。
+  // 回执：writeLiveReplacement/applySnapshotReplacement 各计一次 → replaced 如实；found 为收集到的命中数
+  //（collectSearchHitsWith 自带 2000 上限，found≥2000 时在 note 里说明）；用户在确认卡取消时回执说明。
   const findReplaceForAI = useCallback(async (params: { find: string; replace?: string; all?: boolean; scope?: string; case?: boolean; wholeCell?: boolean; wildcard?: boolean }): Promise<Record<string, any>> => {
     const find = String(params.find ?? "").trim();
     if (!find) throw new Error(tr("search.enterKeywordFirst"));
-    const scope = params.scope === "workbook" ? "all" : params.scope === "book" ? "book" : "sheet";
+    const scope = params.scope === "workbook" ? "book" : "sheet";   // I2：workbook=活动工作簿；selection 在 sheet 基础上后过滤
     const opts = { ...searchOpts, caseSensitive: params.case === true, wholeCell: params.wholeCell === true, wildcard: params.wildcard === true };
-    const tmpCtx = { ...searchCtx, searchQ: find, searchReplace: String(params.replace ?? ""), searchOpts: opts, searchScope: scope } as SearchFeatureCtx;
-    const hits = await collectSearchHitsWith(tmpCtx);
-    if (!hits.length) return { replaced: 0, found: 0, note: trf("search.notFound", { q: find }) };
-    if (params.all !== false) {
-      await replaceAllHitsWith(tmpCtx);
-      return { replaced: hits.length, found: hits.length, undoable: true, scope };
+    const tmpCtx: SearchFeatureCtx = { ...searchCtx, searchQ: find, searchReplace: String(params.replace ?? ""), searchOpts: opts, searchScope: scope } as SearchFeatureCtx;
+    tmpCtx.collectSearchHits = () => collectSearchHitsWith(tmpCtx);
+    let hits = await tmpCtx.collectSearchHits();
+    if (params.scope === "selection") {
+      // I2：selection 语义=只在当前选区内。按活动选区边界后过滤（管线本身只支持 sheet 粒度）
+      let sel: { row: number; col: number; rows: number; cols: number } | null = null;
+      try {
+        const r = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.()?.getSelection?.()?.getRange?.();
+        if (r) {
+          const rows = Number(r.getRows?.() ?? 0), cols = Number(r.getColumns?.() ?? 0);
+          sel = { row: Number(r.getRow?.() ?? 0), col: Number(r.getColumn?.() ?? 0), rows, cols };
+        }
+      } catch { /* 取不到选区就退化为整表 */ }
+      if (sel && sel.rows > 0 && sel.cols > 0) {
+        hits = hits.filter((h) => h.row >= sel.row && h.row < sel.row + sel.rows && h.col >= sel.col && h.col < sel.col + sel.cols);
+      }
     }
-    await replaceOneWith({ ...tmpCtx, searchResults: hits, searchPos: 0 });
-    return { replaced: 1, found: hits.length, scope };
+    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", note: trf("search.notFound", { q: find }) };
+    let replaced = 0;
+    let cancelled = false;
+    const countingCtx: SearchFeatureCtx = {
+      ...tmpCtx,
+      writeLiveReplacement: (sheetId: string, row: number, col: number, next: any) => {
+        replaced += 1;
+        tmpCtx.writeLiveReplacement(sheetId, row, col, next);
+      },
+      applySnapshotReplacement: (snap: any, hit: any, next: any) => {
+        replaced += 1;
+        tmpCtx.applySnapshotReplacement(snap, hit, next);
+      },
+    } as SearchFeatureCtx;
+    if (params.all !== false) {
+      await replaceAllHitsWith(countingCtx);
+      if (replaced === 0 && hits.length > 0) cancelled = true;   // 确认卡被取消（管线在确认取消时不写不报）
+    } else {
+      await replaceOneWith({ ...tmpCtx, searchResults: hits, searchPos: 0 });
+      replaced = 1;
+    }
+    const receipt: Record<string, any> = {
+      found: hits.length,
+      replaced,
+      scope: params.scope ?? "sheet",
+      all: params.all !== false,
+      ...(hits.length >= 2000 ? { note: trf("search.replaceAll.capNote", { n: 2000 }) } : {}),
+    };
+    if (cancelled) receipt.cancelled = true;
+    return receipt;
   }, [searchCtx, searchOpts, activeKeyRef]);
 
-  // 打开最近工作簿（R3）：按名字或 1 起序号；命中即走既有的 onRecent 打开链路
   const openRecentFromAI = useCallback(async (ref: string | number): Promise<Record<string, any>> => {
     const list = recents;
     if (!list.length) throw new Error(tr("app.recents.empty1"));
@@ -4830,17 +4875,12 @@ export default function App() {
     return { opened: hit.name, docsBefore: before };
   }, [recents, onRecent]);
 
-  // 另存为（R3）：复用界面「另存为」整条链路（对话框 + 写回身份切换）；取消如实报告
+  // 另存为（R3；2026-12-24 修 I6）：onSaveAs 返回结构化结果——取消/守卫返回 null 或带 note 的对象，回执如实
   const saveAsForAI = useCallback(async (): Promise<Record<string, any>> => {
-    const before = activeKeyRef.current;
-    await onSaveAs();
-    const doc = docsRef.current.find((d) => d.key === activeKeyRef.current);
-    const name = doc?.name ?? "";
-    if (before === activeKeyRef.current && !doc?.ref?.path) {
-      // 另存后通常切到新副本或写回了路径；给一个温和的口径（沿用另存为自身的 toast）
-      return { savedAs: name || null, note: tr("app.toast.saveInProgress") };
-    }
-    return { savedAs: name };
+    const r = await onSaveAs();
+    if (r === null) return { savedAs: null, cancelled: true };
+    if (r.savedAs === null) return { savedAs: null, note: r.note ?? tr("app.toast.saveInProgress") };
+    return r;
   }, []);
 
   // 关闭当前工作簿（R3）：走既有 closeGate 三选（保存/放弃/取消），取消时回执如实

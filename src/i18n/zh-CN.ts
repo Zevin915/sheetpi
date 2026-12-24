@@ -2725,6 +2725,7 @@ export const zhCN = {
     onShow: "显示",
     onHide: "隐藏",
     togglesHideOnly: "已切换；功能显示只隐藏按钮，对应任务仍然可用。",
+    alreadyInState: "该开关已处于目标状态，无需切换。",
   },
   voiceSettings: {
     applied: "已生效（语音设置立即应用）",

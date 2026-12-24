@@ -284,15 +284,19 @@ function testWebSearch() {
 
   // aiManual 会加载引擎依赖，不能在这里导入：按源码断言（开关两种状态各有一句说明，默认关闭）
   const manualSrc = src("../src/aiManual.ts");
-  assert(manualSrc.includes("maxToolRounds?: number, webSearch = false") && manualSrc.includes("联网：${webSearch"), "手册：按联网开关状态说明，默认关闭");
-  assert(manualSrc.includes("已开启。遇到时效性信息") && manualSrc.includes("不要说“连不上网”"), "手册：开着时告诉模型可以直接搜");
+  assert(manualSrc.includes("webSearch: boolean | \"client\" = false") && manualSrc.includes("联网：${webSearch === true"), "手册：联网按三态说明（off / server / client，I7）");
+  assert(manualSrc.includes("已开启（DeepSeek 服务端工具）。遇到时效性信息") && manualSrc.includes("不要说“连不上网”"), "手册：开着时告诉模型可以直接搜");
+  assert(manualSrc.includes("已开启（应用内置搜索 web_search / read_url，桌面版可用）"), "手册：client 模式告诉模型用应用内置搜索（I7）");
   assert(manualSrc.includes("未开启，你拿不到实时信息") && manualSrc.includes("不要凭记忆编造"), "手册：关着时告诉模型拿不到实时信息、不要编造");
 
   const agent = src("../src/agent.ts"), sidebar = src("../src/AgentSidebar.tsx"), prefs = src("../src/aiPrefs.ts");
+  // B1：R2 工具必须在 AGENT_TOOLS 里声明（否则白名单 gate 全拒）
+  assert(agent.includes(`name: "conversation_settings"`) && agent.includes(`name: "feature_toggles"`), "B1：conversation_settings / feature_toggles 已声明");
+  assert(sidebar.includes(`name === "conversation_settings"`) && sidebar.includes(`name === "feature_toggles"`) && sidebar.includes(`name === "conversation_settings" || name === "feature_toggles"`), "B1：isWriteCall 放行（问答模式可用）");
   assert(agent.includes("choice?.server_tool_event") && agent.includes("delta.server_tool_calls") && agent.includes("delta.annotations"), "联网：流式解析搜索事件、完整记录和引用");
   assert(agent.includes('...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : [])'), "联网：开关打开时才声明服务端工具（仅 deepseek，kind 门控）");
   assert((sidebar.match(/withServerTools\(\{ role: "assistant" as const/g) ?? []).length === 2, "联网：两条进入历史的回复（带工具调用的、最终回答）都带上搜索记录");
-  assert(sidebar.includes("buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn)"), "联网：手册按开关状态说明");
+  assert(sidebar.includes("maxToolRounds, webMode === \"server\" ? true : webMode === \"client\""), "联网：手册按 webMode 三态说明（I7）");
   const runner = src("../src/features/taskRunner.ts"), appSrc = src("../src/App.tsx");
   assert(runner.includes("resolvePage(pagesRef.current[activeKey]") && runner.includes('case "page-close"') && runner.includes('case "pages-panel"') && runner.includes('case "page-export"'), "页面操作：taskRunner 有 page-open(index)/page-close/pages-panel/page-export");
   assert(runner.includes("setShowPages: (v: boolean) => void") && runner.includes("exportPage: (page: PageDoc) => Promise<{ name: string } | null>"), "TaskRunnerCtx 带画廊开关与页面导出回调");
