@@ -652,6 +652,52 @@ export function sheetToCsv(snapshot: any, sheetName?: string): string {
   return snapshotToCsv({ ...snapshot, sheetOrder: [hit.id], sheets: [hit] });
 }
 
+/** 导出一个 HTML 页面为独立文件：Tauri 走对话框 + plugin-fs（同 CSV 导出一条路径）；浏览器走 File System Access / 下载。取消返回 null */
+export async function exportHtmlFile(htmlText: string, suggestedName = "page.html"): Promise<SaveAsResult | null> {
+  const bytes = new TextEncoder().encode(htmlText);
+  if (isTauri) {
+    const dialog = await tauriMod("plugin-dialog");
+    const path: string | null = await dialog.save({
+      defaultPath: suggestedName.endsWith(".html") ? suggestedName : suggestedName + ".html",
+      filters: [{ name: "HTML", extensions: ["html"] }],
+    });
+    if (!path) return null;
+    const name = path.split(/[\\/]/).pop() || suggestedName;
+    const fs = await tauriMod("plugin-fs");
+    const tmp = path + ".sheetpi.tmp";
+    try {
+      await fs.writeFile(tmp, bytes);
+      await fs.rename(tmp, path);
+    } catch (e) {
+      try { await fs.remove?.(tmp); } catch { /* ignore */ }
+      throw e;
+    }
+    return { kind: "saved", name, ref: { name, path } };
+  }
+  if (typeof (window as any).showSaveFilePicker === "function") {
+    try {
+      const handle = await (window as any).showSaveFilePicker({
+        suggestedName,
+        types: [{ description: "HTML", accept: { "text/html": [".html"] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      return { kind: "saved", name: handle.name, ref: { name: handle.name, handle } };
+    } catch (e: any) {
+      if (e?.name === "AbortError") return null;
+      throw e;
+    }
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: "text/html" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = suggestedName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return { kind: "downloaded", name: suggestedName };
+}
+
 /** 导出一份 CSV 文件：Tauri 走对话框 + plugin-fs（与写回同一条路径：临时文件 + rename），
  *  浏览器优先 File System Access，不支持时确认后下载。用户取消返回 null。 */
 export async function exportCsvFile(csvText: string, suggestedName = t("files.defaultSheetName")): Promise<SaveAsResult> {

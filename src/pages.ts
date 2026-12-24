@@ -29,3 +29,18 @@ export const BLANK_PAGE_HTML = `<!doctype html>
 </style></head>
 <body><div class="wrap"><h1>新页面</h1><p>在页面里放 HTML / CSS / JS / Canvas 动画。</p></div></body>
 </html>`;
+
+/**
+ * 页面目标解析（纯函数，Node 可测）：id 优先，其次 index（1 起，按列表顺序）；
+ * 都解析不到返回 null。task(page-open)/task(page-export) 共用——"打开第 2 个页面"就是 index=2。
+ */
+export function resolvePage<T extends { id: string; title: string }>(list: T[], id?: string, index?: number): T | null {
+  const wantedId = String(id ?? "").trim();
+  if (wantedId) {
+    const hit = list.find((x) => x.id === wantedId);
+    if (hit) return hit;
+  }
+  const i = Math.trunc(Number(index));
+  if (Number.isFinite(i) && i >= 1 && i <= list.length) return list[i - 1];
+  return null;
+}

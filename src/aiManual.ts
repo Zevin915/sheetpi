@@ -50,7 +50,7 @@ export function buildAiManual(prefsSummary: string, customInstructions = "", max
 - 需要验证计算时，用 task(formula-evaluate) 让表格引擎算（如 =SUM(E2:E100)、=COUNTIF(D2:D100,"上海")），不要自己读整列算。
 - 字段样本由 describe_sheet 提供；需要具体文本时只看样本，大表禁止整表读取。
 - 汇总用 task(summary)（字段直接传列名）；格式用 task(format-style)；排序用 task(sort)。
-- 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。交付前按第十一节做一次自检。
+- 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。交付前按第十一节做一次自检。交付含数字的结论前，用 task(formula-evaluate) 或 read-range 核对数值——禁止心算直接下结论。
 - [环境] 里的 metaVersion 是当前结构版本；若它变化（或工具报 version_mismatch），说明表头/列/工作表变了，重新 get_context 或 describe_sheet，不要依赖旧记忆。
 - 联网：${webSearch
     ? "已开启。遇到时效性信息（新闻、价格、版本、近期事件）、或者消息里有链接时，你可以直接联网搜索 / 打开链接再回答，用户让你搜索时不要说“连不上网”；回答里用来源链接交代出处。把搜到的内容写进表格时，保留日期和来源链接两列，并说明信息来自网络、可能有误。"

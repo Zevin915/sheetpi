@@ -1,5 +1,6 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
+import { resolvePage } from "../pages";
 import { IUndoRedoService } from "@univerjs/presets";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { createAnim, type AnimSpec } from "../animations";
@@ -30,6 +31,7 @@ export type TaskRunnerCtx = {
   markUserEdited: () => void;
   onNewRef: RefObject<() => void | Promise<void>>;
   openPage: (id: string | null) => void;
+  setShowPages: (v: boolean) => void;
   pagesRef: RefObject<Record<string, PageDoc[]>>;
   removeGroup: (id: string) => void;
   runAgentTool: (name: string, args: any) => Promise<any>;
@@ -42,6 +44,8 @@ export type TaskRunnerCtx = {
   /** 2026-12-03 第一批：把界面已有的能力接给 AI */
   /** 导出当前工作表为 CSV：会弹系统保存对话框，用户选位置；取消返回 null */
   exportCsv: () => Promise<{ name: string } | null>;
+  /** 导出一个页面为独立 .html 文件：弹系统保存对话框；取消返回 null */
+  exportPage: (page: PageDoc) => Promise<{ name: string } | null>;
   /** 把所有图表整理到「图表集合」表（每行两张、480×300）；每个分支都返回结构化结果（QA 01） */
   collectCharts: () => Promise<CollectChartsResult>;
   /** 自动求和：在选区下方（放不下时右侧）写入 =SUM()，返回写了几个 */
@@ -52,7 +56,7 @@ export type TaskRunnerCtx = {
 
   /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
 export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: any): Promise<any> {
-  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, collectCharts, autoSum, zoomToSelection } = ctx;
+  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, exportPage, collectCharts, autoSum, zoomToSelection } = ctx;
 
     const p = params ?? {};
     switch (taskId) {
@@ -235,11 +239,11 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         return { id: hit.id, title: hit.title, updated: true };
       }
       case "page-open": {
-        const id = String(p.id ?? "");
-        const hit = (pagesRef.current[activeKey] ?? []).find((x) => x.id === id);
-        if (!hit) throw new Error(`找不到页面「${id}」`);
-        openPage(id);
-        return { opened: hit.title };
+        // 2026-12-24：目标支持 id 或 index（都给时 id 优先；index 按 page-list 顺序 1 起）——“打开第 2 个页面”一次就能打开
+        const hit = resolvePage(pagesRef.current[activeKey] ?? [], p.id, p.index);
+        if (!hit) throw new Error(p.id ? `找不到页面「${p.id}」` : "找不到指定序号的页面（可先 page-list 看看有哪些）");
+        openPage(hit.id);
+        return { opened: hit.title, id: hit.id };
       }
       case "page-delete": {
         const id = String(p.id ?? "");
@@ -251,6 +255,25 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         markPagesEdited();
         savePagesNow();
         return { deleted: id };
+      }
+      // ---- 2026-12-24：页面操作补齐（返回表格 / 画廊面板 / 导出页面）----
+      case "page-close": {
+        if (!activePageId) return { changed: false, note: "当前没有打开的页面" };
+        openPage(null);
+        return { changed: true };
+      }
+      case "pages-panel": {
+        const action = String(p.action ?? "open");
+        if (action === "close") { setShowPages(false); return { panel: "closed" }; }
+        setShowPages(true);
+        return { panel: "open", pages: (pagesRef.current[activeKey] ?? []).length };
+      }
+      case "page-export": {
+        const hit = resolvePage(pagesRef.current[activeKey] ?? [], p.id, p.index);
+        if (!hit) throw new Error(p.id ? `找不到页面「${p.id}」` : "找不到指定序号的页面（可先 page-list 看看有哪些）");
+        const r = await exportPage(hit);
+        if (!r) return { exported: false, page: hit.title, note: "用户取消了保存对话框" };
+        return { exported: true, name: r.name, page: hit.title };
       }
       case "animate-delete": {
         const id = String(p.id ?? "");

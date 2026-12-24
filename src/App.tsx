@@ -8,7 +8,7 @@ import {
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
   cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE,
-  sheetToCsv, exportCsvFile, autoSumTargets, sessionSnapshotTooLarge,
+  sheetToCsv, exportCsvFile, exportHtmlFile, autoSumTargets, sessionSnapshotTooLarge,
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { installAssistantApi, type AgentApiBus } from "./assistantApi";
@@ -4780,8 +4780,22 @@ export default function App() {
   };
 
   const chartWizardCtx: ChartWizardCtx = { activeDocIsSparse, activeKey, activeKeyRef, aiCreateChart, chartAggregate, chartCategoryCol, chartComboSwap, chartGrouping, chartHorizontal, chartKind, chartRangeObj, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartSourceSheetName, chartStyle, chartTitle, chartValueCols, chartsRef, computeExpandedChartRange, dirtyRef, docsRef, editingChartId, ensureSummarySelection, insertQueryResult, markUserEdited, placeChartAnchor, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartFields, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeObj, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSourceSheetName, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setChartVersion, setDataQuery, setDirty, setEditingChartId, setNativeSummary, setShowChart, setShowSummary, setStatus, setSumCfg, setSummaryFieldTypes, setSummaryFieldsState, setSummaryHeaderLooksData, setSummarySourceData, setTypeOverrides, showToast, sparseRef, sumCfg, summaryColEstimate };
-  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
-    exportCsv: exportCsvForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
+  // 页面导出（Ask 2026-12-24）：task(page-export) 弹系统保存对话框，把页面自包含 html 写成 .html 文件；取消返回 null
+  const exportPageForAI = useCallback(async (page: PageDoc): Promise<{ name: string } | null> => {
+    const safeBase = (page.title || "页面").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
+    try {
+      const r = await exportHtmlFile(page.html, safeBase + ".html");
+      if (!r) return null;
+      logEvent({ type: "page.export", actor: "ai", action: "page-export" });
+      return { name: r.name };
+    } catch (e: any) {
+      showToast(trf("overlay.exportFailed", { msg: String(e?.message ?? e) }));
+      return null;
+    }
+  }, []);
+
+  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
+    exportCsv: exportCsvForAI, exportPage: exportPageForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
   const opsCtx: OpsCtx = { DARK_CANVAS_TEXT, activeKey, activeKeyRef, activePageId, activeRange, aiPrefs, canvasTextOriginalsRef, closePop, colorScaleMarkRef, companionCtlRef, dirtyRef, docsRef, formulaFocus, groupRangeLabel, groupsRef, headerPrevRef, isDarkCanvasText, pagesRef, painterOn, painterRef, persistPages, persistSession, selectionNumeric, setAddr, setDirty, setFmt, setFormulaText, setGroupVersion, setPainterOn, setSheetSel, setSheetTick, setStatus, setUiPrefs, sheetSel, showToast, suspendFmtRef, themeStyleApplyingRef, tocRef, uiPrefs };
   // AI 提供方：DeepSeek 云端（Key 必填、支持服务端联网搜索）或 OpenAI 兼容本地服务（Key 可空、无服务端工具）

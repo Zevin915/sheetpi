@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { classifyVoiceConfirm } from "../src/agent";
 import { AGENT_DESTRUCTIVE, isAgentToolName } from "../src/agent";
 import { taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
+import { resolvePage } from "../src/pages";
 import { DEEPSEEK_SERVER_TOOLS, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent } from "../src/webSearch";
 import { inferResizeTarget } from "../src/cellRef";
 import { CHART_UPDATE_KEYS } from "../src/chartGeometry";
@@ -215,6 +216,22 @@ function testResizeAndLayout() {
   assert(taskCatalog().includes("read-range（读取区域·read）"), "任务目录：有 read-range");
   assert(taskCatalog().includes("startRow / startCol 时注意是从 0 开始") && taskCatalog().includes("返回值里的 range 是实际写入的区域"), "任务目录：write-range 说清起点是 0 基、并回实际写入区域");
   assert(taskCatalog().includes("layout-check（版面自检·read）"), "任务目录：有 layout-check");
+
+// ---- 页面操作补齐（2026-12-24）：page-open 支持 index / page-close / pages-panel / page-export ----
+assert(taskCatalog().includes("page-open（打开页面·read）") && taskCatalog().includes("打开第 2 个页面"), "任务目录：page-open 支持 index（打开第 2 个页面）");
+assert(taskCatalog().includes("page-close（返回表格·read）") && taskCatalog().includes("例：返回表格"), "任务目录：page-close（返回表格/关闭页面）");
+assert(taskCatalog().includes("pages-panel（打开页面画廊·read）") && taskCatalog().includes("打开画廊"), "任务目录：pages-panel（打开页面画廊）");
+assert(taskCatalog().includes("page-export（保存页面·write）") && taskCatalog().includes("把页面保存到桌面"), "任务目录：page-export（保存页面/下载页面）");
+{
+  const list = [
+    { id: "p1", title: "太阳系" },
+    { id: "p2", title: "火星轨道" },
+  ];
+  assert(resolvePage(list, "p2")?.title === "火星轨道", "页面目标解析：id 命中");
+  assert(resolvePage(list, undefined, 1)?.id === "p1" && resolvePage(list, undefined, 2)?.id === "p2", "页面目标解析：index 1 起按顺序");
+  assert(resolvePage(list, "不存在", 2)?.id === "p2", "页面目标解析：id 不命中回落 index");
+  assert(resolvePage(list, undefined, 9) === null && resolvePage(list) === null, "页面目标解析：越界/都缺 → null");
+}
   const runner = src("../src/agent/toolRunner.ts");
   assert(!runner.includes('const target = args.target === "row" ? "row" : "col";'), "行高列宽：不再默认按列");
   assert(runner.includes("inferResizeTarget(rangeText, args.target)"), "行高列宽：按写法判断行 / 列");
@@ -276,6 +293,11 @@ function testWebSearch() {
   assert(agent.includes('...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : [])'), "联网：开关打开时才声明服务端工具（仅 deepseek，kind 门控）");
   assert((sidebar.match(/withServerTools\(\{ role: "assistant" as const/g) ?? []).length === 2, "联网：两条进入历史的回复（带工具调用的、最终回答）都带上搜索记录");
   assert(sidebar.includes("buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn)"), "联网：手册按开关状态说明");
+  const runner = src("../src/features/taskRunner.ts"), appSrc = src("../src/App.tsx");
+  assert(runner.includes("resolvePage(pagesRef.current[activeKey]") && runner.includes('case "page-close"') && runner.includes('case "pages-panel"') && runner.includes('case "page-export"'), "页面操作：taskRunner 有 page-open(index)/page-close/pages-panel/page-export");
+  assert(runner.includes("setShowPages: (v: boolean) => void") && runner.includes("exportPage: (page: PageDoc) => Promise<{ name: string } | null>"), "TaskRunnerCtx 带画廊开关与页面导出回调");
+  assert(appSrc.includes("exportPageForAI") && appSrc.includes("exportHtmlFile(page.html"), "App 侧：页面导出走系统保存对话框（files.exportHtmlFile）");
+  assert(appSrc.includes('setShowPages, pagesRef') || appSrc.includes("setShowPages,"), "App 把画廊开关接进 taskCtx");
   assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");
   // 曾经用“本地覆盖值”记住按钮状态：点过一次之后就一直压过设置页的值，设置页勾选后按钮不跟着变
   assert(!sidebar.includes("webOverride") && sidebar.includes("props.onWebSearchChange ? !!props.webSearch"), "联网：开关以 App 传来的偏好为准，设置页的改动会同步");
