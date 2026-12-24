@@ -193,6 +193,26 @@ export function rangeText(r: any): string {
   return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
 }
 
+/**
+ * 读当前活动选区——应用统一姿势（summary.ts / sort.ts / get_context 同款）。
+ * 1.4.0 的 FSelection 公开面是 getActiveRangeList()（FRange[]）/ getActiveRange()（含主格的那段选区），
+ * FRange 上才有 getRow/getColumn/getWidth/getHeight；`getSelection().getRange` 在该版本**不存在**
+ * （e2e R2 实测：find-replace 旧写法恒 undefined → selBounds 恒 null → scope=selection 永远按整表）。
+ * 取不到返回 null，调用方自行退化（并按各自口径如实标注）。
+ */
+export function activeSelectionRange(): any | null {
+  try {
+    const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+    const sel = sheet?.getSelection?.();
+    let range: any = null;
+    try {
+      const list = sel?.getActiveRangeList?.();
+      if (Array.isArray(list) && list.length) range = list[0];
+    } catch { /* ignore */ }
+    if (!range) range = sel?.getActiveRange?.() ?? null;
+    return range;
+  } catch { return null; }
+}
 
 /** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */
 export function blankSnapshot(sheetName = "Sheet1") {

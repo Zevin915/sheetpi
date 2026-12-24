@@ -2605,6 +2605,7 @@ export const enUS: MessageTree = {
     numToTextDone: "Stored {n} number cells as text (they get the green-triangle marker in Excel after saving)",
     numToTextNothing: "No number cells to store as text in the selection",
     pageShotDecodeFailed: "Couldn't decode the page screenshot",
+    protectNote: "Protection rule written (it takes effect when the file is opened in Excel/WPS); whether writes are blocked in this local session depends on auth registration; enabling protection clears the undo stack",
     rangeFormatA1C3: "Range should look like A1:C3",
     rangeTooLarge: "Range too large (2,000 rows/columns max)",
     readTooManyCells: "At most 20,000 cells per read ({range} has {n}): read in smaller chunks by row bounds (e.g. A1:A200, A201:A400), or use task(describe) / task(sql-query) for statistics",

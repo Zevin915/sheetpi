@@ -2600,6 +2600,7 @@ export const zhCN = {
     numToTextDone: "已把 {n} 个数字格转为文本存储（保存后在 Excel 里带绿三角标记）",
     numToTextNothing: "选区里没有可转文本的数字格",
     pageShotDecodeFailed: "页面截图解码失败",
+    protectNote: "保护规则已写入（Excel/WPS 打开将生效）；本机会话是否拦截取决于鉴权注册；开启保护会清空撤销栈",
     rangeFormatA1C3: "区域格式应为 A1:C3",
     rangeTooLarge: "范围过大（最多 2000 行/列）",
     readTooManyCells: "一次最多读 20000 格（{range} 有 {n} 格）：缩小范围分块读取（按 A1 起止行，如 A1:A200、A201:A400），或改用 task(describe) / task(sql-query) 做统计",

@@ -77,7 +77,7 @@ import {
   ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
-import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor } from "./appHelpers";
+import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionRange } from "./appHelpers";
 import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
@@ -4817,9 +4817,12 @@ export default function App() {
     let selBounds: { row: number; col: number; rows: number; cols: number } | null = null;
     if (params.scope === "selection") {
       try {
-        const r = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.()?.getSelection?.()?.getRange?.();
+        // round 7：改读应用统一姿势 activeSelectionRange()（getActiveRangeList/getActiveRange，
+        // summary/sort/get_context 同款）。旧写法 getSelection().getRange() 在该 Univer 版本不存在
+        // （e2e R2 实测根因）→ 恒 undefined → selBounds 恒 null → scope=selection 永远按整表执行。
+        const r = activeSelectionRange();
         if (r) {
-          const rows = Number(r.getRows?.() ?? 0), cols = Number(r.getColumns?.() ?? 0);
+          const rows = Number(r.getHeight?.() ?? 0), cols = Number(r.getWidth?.() ?? 0);
           if (rows > 0 && cols > 0) selBounds = { row: Number(r.getRow?.() ?? 0), col: Number(r.getColumn?.() ?? 0), rows, cols };
         }
       } catch { /* 取不到选区：selBounds 保持 null，此时 selection 退化为整表并在回执里如实标注 */ }
@@ -4832,13 +4835,16 @@ export default function App() {
       return collected.filter(inSelection);
     };
     const hits = await tmpCtx.collectSearchHits();
-    const capNote = hits.length >= 2000 ? { note: trf("search.replaceAll.capNote", { n: 2000 }) } : {};
+    // 回执 note 合并（round 7 nit）：两条 note 统一进 notes 按序拼接——capNote 永远不可能覆盖
+    // fallback note（旧写法 { ...fallbackNote, ...capNote } 的覆盖顺序隐患在此根除）
     // sheet-fallback 标注（第三轮修）：选区不可读时按整表执行——无论有无命中，回执都要如实标注
-    // e2e bug #3：selBounds 读取失败（该 Univer 版本 getSelection 拿不到）→ 按整表执行，
-    // note 必须在所有分支出现且写明「按整表」——不再让模型谎报只动了选区
+    // e2e bug #3：selBounds 读取失败 → 按整表执行，note 必须在所有分支出现且写明「按整表」
     // ②（2026-12-25 第三轮）：专用键说明「选区不可读，按整表执行」——不再复用求和文案
-    const fallbackNote = params.scope === "selection" && !selBounds ? { note: tr("search.selectionFallback") } : {};
-    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...(fallbackNote.note && capNote.note ? { note: [fallbackNote.note, capNote.note].join(" ") } : { ...fallbackNote, ...capNote }) };
+    const notes: string[] = [];
+    if (params.scope === "selection" && !selBounds) notes.push(tr("search.selectionFallback"));
+    if (hits.length >= 2000) notes.push(trf("search.replaceAll.capNote", { n: 2000 }));
+    const noteField: Record<string, any> = notes.length ? { note: notes.join(" ") } : {};
+    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...noteField };
     let replaced = 0;
     let nothingToReplace = false;
     const noAutoToast = tr("search.noAutoReplaceableHits");
@@ -4870,7 +4876,7 @@ export default function App() {
       replaced,
       scope: params.scope ?? "sheet",
       all: params.all !== false,
-      ...(fallbackNote.note && capNote.note ? { note: [fallbackNote.note, capNote.note].join(" ") } : { ...fallbackNote, ...capNote }),
+      ...noteField,
     };
     if (nothingToReplace) receipt.reason = "nothing-to-replace";
     else if (replaced === 0) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生

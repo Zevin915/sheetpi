@@ -306,7 +306,8 @@ function testWebSearch() {
   // 第三轮（cc49c7ba 复审）：单处替换注入新鲜命中（搜索面板残留列表不再决定替换目标）
   assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（searchResults/searchPos:0），面板残留列表不决定替换目标");
   // 第三轮：sheet-fallback 标注进所有分支（选区不可读 + 有命中时也标注，不再只在无命中分支）
-  assert(appSrc.includes("const fallbackNote = params.scope === \"selection\" && !selBounds") && appSrc.includes("...fallbackNote,"), "sheet-fallback 标注：所有回执分支都带（选区不可读按整表执行如实标注）");
+  // round 7：notes 合并（capNote 永不覆盖 fallback note）+ 选区读取改应用统一姿势 activeSelectionRange
+  assert(appSrc.includes("activeSelectionRange()") && appSrc.includes("if (params.scope === \"selection\" && !selBounds) notes.push(tr(\"search.selectionFallback\"))") && appSrc.includes("notes.join(\" \")"), "sheet-fallback 标注：选区不可读按整表执行如实标注；notes 合并（capNote 不覆盖 fallback）；选区读取走 activeSelectionRange（getActiveRangeList/getActiveRange，getSelection().getRange 在 1.4.0 不存在）");
   assert(!(appSrc.split("closeWorkbookForAI = useCallback")[1] ?? "").includes("askCloseGate"), "I5：closeWorkbookForAI 内无预弹 askCloseGate（双 gate 消除）");
   assert(appSrc.includes('setShowPages, pagesRef') || appSrc.includes("setShowPages,"), "App 把画廊开关接进 taskCtx");
   assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");
@@ -466,6 +467,10 @@ function testProtectionAndConvWiring() {
   assert(protectBlock.includes("unitType: 2"), "保护：rule.unitType = 2（UnitObject.Worksheet；1 是 Workbook）");
   assert(["permissionId", "unitId", "subUnitId", "viewState", "editState"].every((k) => protectBlock.includes(k)), "保护：rule 带 permissionId/unitId/subUnitId/viewState/editState（IWorksheetProtectionRule 全字段）");
   assert(/add-worksheet-protection",\s*\{\s*unitId,\s*rule: \{/.test(protectBlock), "保护：载荷是命令实际读取的 { unitId, rule }");
+  // round 7：会话内执行一致化——facade protect()（鉴权层注册真 permissionId，手搓 id 从未被注册、
+  // AuthzIoLocalService 对未注册 objectID 本地放行）+ setReadOnly()（权限点置 false；addRule 的 "add"
+  // 事件不刷权限点，只有快照重载才拦 → 同构建两簿一拦一放行的根因）；回执按主人口径如实标注
+  assert(protectBlock.includes("getWorksheetPermission") && protectBlock.includes(".setReadOnly?.()") && protectBlock.includes("tr.protectNote"), "保护：facade protect()+setReadOnly 本会话立即收紧权限点（快照重载同状态），回执带 tr.protectNote 如实标注");
   // 取消保护：delete-worksheet-protection 顶层 subUnitId（突变直接读顶层，缺了是 no-op）
   const unprotectBlock = runner.slice(runner.indexOf('case "sheet-unprotect"'), runner.indexOf('case "sheet-copy"'));
   assert(unprotectBlock.includes('"sheet.command.delete-worksheet-protection"'), "取消保护：走 delete-worksheet-protection");

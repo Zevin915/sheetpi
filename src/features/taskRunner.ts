@@ -7,7 +7,7 @@ import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
 import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
 import { readRangeBlocks } from "../cellRead";
-import { tf } from "../i18n";
+import { t, tf } from "../i18n";
 import type { CollectChartsResult } from "./chartWizard";
 
 type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
@@ -365,11 +365,19 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         return { sheet: sh.getSheetName?.(), color: color || null };
       }
       case "sheet-protect": {
-        // ①（2026-12-25 R6）：新增保护走 UI 同款 add-worksheet-protection——AddWorksheetProtectionCommand
-        // 读 { unitId, rule }，转发 { unitId, rule, subUnitId: rule.subUnitId } 给读 { unitId, rule } 的
-        // AddWorksheetProtectionMutation（addRule 按 rule.subUnitId 存）。set-worksheet-protection 是
-        // “改已有规则”的命令且命令→mutation 参数错位（发 newRule、读 rule），对全新规则是静默 no-op。
-        // rule.unitType 用 @univerjs/protocol 1.4.0 的 UnitObject.Worksheet = 2（Workbook = 1）。
+        // round 7（执行不一致根因）：AddWorksheetProtectionMutation 的 addRule 只发 "add" 事件，
+        // WorksheetPermissionService._initRuleChange 对 "add" 是 **no-op**（只有 "set"/"delete" 会刷新
+        // 工作表权限点）——所以会话内刚加的保护不拦写入（权限点保持构造默认 true）；只有**快照重载**
+        // 路径（_initRuleSnapshot.onLoad）才把权限点压成 false → 拦截。同一构建「一个簿拦、一个簿不拦」
+        // 即此：拦的那个是之前存过保护规则、重载后进来的。另外旧实现手搓的 "sheetPermission-…" 从未
+        // 在鉴权层注册，AuthzIoLocalService 对未注册 objectID 一律按本地 Owner 放行（早前 review 的
+        // local-allow 发现）。
+        // 修法（a）：走 facade 公开面（UI 同款）——getWorksheetPermission().protect() 先在鉴权层注册
+        // 拿真 permissionId 再加规则，随后 setReadOnly() 把工作表级权限点全部置 false（View 保留），
+        // 与快照重载后的状态一致 → 本会话立即拦截、重载后同样拦截。facade 不可用或失败时回退 round 6
+        // 裸命令（规则仍写入），回执 note 按主人口径如实说明（b）。
+        // 附带事实：AddWorksheetProtectionMutation 会触发 _clearHistoryOnProtectionApplied 清空撤销栈
+        // （receipt note 里如实说明）。
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
@@ -377,20 +385,34 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         if (!sh) throw new Error(`找不到工作表「${name}」`);
         const unitId = String(wbk.getId());
         const subUnitId = String(sh.getSheetId?.());
-        const permissionId = "sheetPermission-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-        await api.executeCommand("sheet.command.add-worksheet-protection", {
-          unitId,
-          rule: {
-            permissionId,
-            description: "助手开启的工作表保护",
-            unitType: 2,
+        const perm = typeof sh.getWorksheetPermission === "function" ? sh.getWorksheetPermission() : null;
+        if (perm?.isProtected?.()) {
+          // 已保护：不重复加规则（facade protect() 对已保护表会 throw），如实回执
+          return { protected: true, sheet: sh.getSheetName?.(), alreadyProtected: true, note: t("tr.protectNote") };
+        }
+        let enforced = false;
+        if (perm?.protect) {
+          try {
+            await perm.protect({ name: "助手开启的工作表保护" });
+            await perm.setReadOnly?.();
+            enforced = true;
+          } catch { /* facade 路径失败 → 裸命令兜底，规则仍写入 */ }
+        }
+        if (!enforced) {
+          await api.executeCommand("sheet.command.add-worksheet-protection", {
             unitId,
-            subUnitId,
-            viewState: "othersCanView", // ViewStateEnum.OthersCanView——facade protect() 默认
-            editState: "onlyMe",        // EditStateEnum.OnlyMe——facade protect() 默认
-          },
-        });
-        return { protected: true, sheet: sh.getSheetName?.() };
+            rule: {
+              permissionId: "sheetPermission-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+              description: "助手开启的工作表保护",
+              unitType: 2,
+              unitId,
+              subUnitId,
+              viewState: "othersCanView", // ViewStateEnum.OthersCanView——facade protect() 默认
+              editState: "onlyMe",        // EditStateEnum.OnlyMe——facade protect() 默认
+            },
+          });
+        }
+        return { protected: true, sheet: sh.getSheetName?.(), enforced, note: t("tr.protectNote") };
       }
       case "sheet-unprotect": {
         // ①（2026-12-25 R6）：delete-worksheet-protection 的 payload 顶层必须带 subUnitId——
