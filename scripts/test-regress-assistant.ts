@@ -301,6 +301,9 @@ function testWebSearch() {
   assert(runner.includes("resolvePage(pagesRef.current[activeKey]") && runner.includes('case "page-close"') && runner.includes('case "pages-panel"') && runner.includes('case "page-export"'), "页面操作：taskRunner 有 page-open(index)/page-close/pages-panel/page-export");
   assert(runner.includes("setShowPages: (v: boolean) => void") && runner.includes("exportPage: (page: PageDoc) => Promise<{ name: string } | null>"), "TaskRunnerCtx 带画廊开关与页面导出回调");
   assert(appSrc.includes("exportPageForAI") && appSrc.includes("exportHtmlFile(page.html"), "App 侧：页面导出走系统保存对话框（files.exportHtmlFile）");
+  // I5（第二轮）：closeWorkbookForAI 单一 gate——不再调 askCloseGate（closeDoc 自带三选），回执按 closeDoc 后状态
+  assert(appSrc.includes("await closeDoc(key);") && appSrc.includes("const stillThere = docsRef.current.some((d) => d.key === key);"), "I5：close-workbook 用 closeDoc 的 gate，回执按关闭后状态判断");
+  assert(!(appSrc.split("closeWorkbookForAI = useCallback")[1] ?? "").includes("askCloseGate"), "I5：closeWorkbookForAI 内无预弹 askCloseGate（双 gate 消除）");
   assert(appSrc.includes('setShowPages, pagesRef') || appSrc.includes("setShowPages,"), "App 把画廊开关接进 taskCtx");
   assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");
   // 曾经用“本地覆盖值”记住按钮状态：点过一次之后就一直压过设置页的值，设置页勾选后按钮不跟着变

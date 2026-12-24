@@ -7,6 +7,7 @@ import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
 import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
 import { readRangeBlocks } from "../cellRead";
+import { tf } from "../i18n";
 import type { CollectChartsResult } from "./chartWizard";
 
 type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
@@ -350,7 +351,7 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const COLOR_WORDS: Record<string, string> = { "红": "#e5484d", "橙": "#f76b15", "黄": "#f5a524", "绿": "#22c55e", "蓝": "#2f6bff", "紫": "#a855f7", "灰": "#8a8f98", "无颜色": "", "none": "", "red": "#e5484d", "orange": "#f76b15", "yellow": "#f5a524", "green": "#22c55e", "blue": "#2f6bff", "purple": "#a855f7", "gray": "#8a8f98", "grey": "#8a8f98" };
         const raw = String(p.color ?? "").trim();
         const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : (COLOR_WORDS[raw] ?? COLOR_WORDS[raw.toLowerCase()] ?? undefined);
-        if (color === undefined) throw new Error(`不认识的颜色词：「${raw}」。用 #RRGGBB 或 红/橙/黄/绿/蓝/紫/灰/无颜色`);
+        if (color === undefined) throw new Error(tf("settingsTools.unknownColorWord", { word: raw }));
         await api.executeCommand("sheet.command.set-worksheet-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), color: color || null });
         return { sheet: sh.getSheetName?.(), color: color || null };
       }

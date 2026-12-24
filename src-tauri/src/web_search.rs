@@ -74,21 +74,23 @@ fn fetch_text(url: &str, validate: Option<&dyn Fn(&str) -> Result<(), String>>) 
     Err("重定向次数过多".into())
 }
 
-/// 以当前 URL 为基准解析 Location（相对路径 / 仅协议相对）
+/// 以当前 URL 为基准解析 Location（RFC 3986 §5.3 参照合并）：
+/// 绝对 URL 原样；协议相对 //host/path 保留**当前** scheme；根相对 /path 挂到 host；
+/// 裸相对合并到**当前路径的目录**（去掉最后一段），不再拼在整条路径后。
 fn resolve_redirect(base: &str, location: &str) -> String {
     let loc = location.trim();
     if loc.starts_with("http://") || loc.starts_with("https://") { return loc.to_string(); }
-    if let Some(rest) = loc.strip_prefix("//") { return format!("https://{rest}"); }
-    if loc.starts_with('/') {
-        // 取 scheme://host
-        if let Some(p) = base.find("://") {
-            if let Some(hs) = base[p + 3..].find('/') {
-                return format!("{}{}{}", &base[..p], base[p..p + 3 + hs].to_string(), loc);
-            }
-            return format!("{base}{loc}");
-        }
-    }
-    format!("{base}/{loc}")
+    // scheme://authority[/path...][?query][#frag]
+    let (scheme_end, authority_start) = match base.find("://") { Some(p) => (p, p + 3), None => return format!("{base}/{loc}") };
+    let authority_end = base[authority_start..].find('/').map(|p| authority_start + p).unwrap_or(base.len());
+    if let Some(rest) = loc.strip_prefix("//") { return format!("{}://{}{}", &base[..scheme_end], rest, ""); }
+    let base_path = &base[authority_end..];   // 含前导 '/'，不含 query/frag（fetch 时已去掉；有也无妨）
+    if loc.starts_with('/') { return format!("{}{}{}", &base[..authority_end], loc, ""); }
+    // 裸相对：取 base_path 目录部分（到最后一个 '/'）；基址无路径时补根 '/'
+    let dir_end = base_path.rfind('/').map(|p| authority_end + p + 1).unwrap_or(authority_end);
+    let prefix = &base[..dir_end];
+    let sep = if prefix.ends_with('/') { "" } else { "/" };
+    format!("{}{}{}", prefix, sep, loc)
 }
 
 const MAX_HOPS: usize = 4;
@@ -476,9 +478,13 @@ mod redirect_tests {
     #[test]
     fn resolve_redirect_forms() {
         assert_eq!(resolve_redirect("https://a.com/x", "https://b.com/y"), "https://b.com/y");
+        // 协议相对保留当前 scheme（http 目标不再被强行升级到 https）
+        assert_eq!(resolve_redirect("http://a.com/x", "//b.com/y"), "http://b.com/y");
         assert_eq!(resolve_redirect("https://a.com/x", "//b.com/y"), "https://b.com/y");
         assert_eq!(resolve_redirect("https://a.com/x", "/y"), "https://a.com/y");
-        assert_eq!(resolve_redirect("https://a.com/x", "y"), "https://a.com/x/y");
+        // 裸相对按 RFC 3986 目录合并
+        assert_eq!(resolve_redirect("https://a.com/dir/page", "y"), "https://a.com/dir/y");
+        assert_eq!(resolve_redirect("https://a.com", "y"), "https://a.com/y");
     }
 
     #[test]

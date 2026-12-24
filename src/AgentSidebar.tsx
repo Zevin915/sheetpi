@@ -2061,7 +2061,7 @@ export function AgentSidebar(props: Props) {
                     wakeWord: (wakeWord || defaultWakeWord()).trim(),
                     realtimeListening: listening,
                     voiceMode,
-                    provider: provider.kind,
+                    providerClass: provider.kind === "openai" ? "local" : "cloud",
                   };
                 } else if (action === "set") {
                   const patch = { ...(voiceSettingsPatch(args as any) ?? {}), ...(voiceExtrasPatch(args as any) ?? {}) };

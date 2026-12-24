@@ -4883,16 +4883,18 @@ export default function App() {
     return r;
   }, []);
 
-  // 关闭当前工作簿（R3）：走既有 closeGate 三选（保存/放弃/取消），取消时回执如实
+  // 关闭当前工作簿（R3；2026-12-24 第二轮修 I5）：**单一 gate**——closeDoc 自带「保存/放弃/取消」三选，
+  // 这里不再预弹一次（上一版双弹且 closed:true 无条件）。回执：closeDoc 之后工作簿仍在 docsRef
+  // = 用户取消或保存中止 → {closed:false, cancelled:true}；真正关掉 → {closed:true, wasDirty}。
   const closeWorkbookForAI = useCallback(async (): Promise<Record<string, any>> => {
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
     const name = doc?.name ?? "";
-    const choice = await askCloseGate([name || tr("app.fallback.currentSheet")]);
-    if (choice === "cancel") return { closed: false, cancelled: true };
-    const wasDirty = !!doc?.dirty;
+    const wasDirty = dirtyRef.current || !!doc?.dirty;
     await closeDoc(key);
-    return { closed: true, workbook: name, discarded: choice === "discard", wasDirty };
+    const stillThere = docsRef.current.some((d) => d.key === key);
+    if (stillThere) return { closed: false, workbook: name, wasDirty, cancelled: true };
+    return { closed: true, workbook: name, wasDirty };
   }, []);
   const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
     findReplace: findReplaceForAI, openRecent: openRecentFromAI, saveAs: saveAsForAI, closeActiveWorkbook: closeWorkbookForAI,
