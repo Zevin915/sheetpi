@@ -649,6 +649,8 @@ const TOOL_RESULT_MAX = 8000;
 const TOOL_RESULT_BUDGET = 7000;
 /** read_range 的 display / formulas 与 values 按行对齐：裁 values 时同步裁齐（QA 2026-12-15） */
 const ROW_ALIGNED_KEYS = ["display", "formulas"];
+/** find-replace 回执的按表明细（round 11）：blockedSheets 随工作表数线性增长，先裁它再裁 perSheet */
+const TRIM_ARRAY_KEYS = ["rows", "columns", "items", "data", "charts", "values", "blockedSheets", "perSheet"];
 
 /**
  * 工具结果写回模型历史前截断：始终返回合法 JSON，避免模型把半截 JSON 当完整数据。
@@ -662,7 +664,7 @@ export function truncateToolResult(content: string): string {
   let parsed: any = null;
   try { parsed = JSON.parse(content); } catch { parsed = null; }
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const key = ["rows", "columns", "items", "data", "charts", "values"].find((k) => Array.isArray(parsed[k]));
+    const key = TRIM_ARRAY_KEYS.find((k) => Array.isArray(parsed[k]));
     if (key) {
       const arr: any[] = parsed[key];
       const rest = { ...parsed };

@@ -890,9 +890,13 @@ async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown
   if (by === "cells") {
     const ctx = moveCellsContext(api, args);
     const { srcArea, tgtArea, srcRect, dstRect, sourceDisplay, rangeDisplay, samePos } = ctx;
-    // round 10（复审 residual）：move 双端都写（源清空 + 目标落格）——源或目标受保护即如实拒
-    if (env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true || env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true) {
-      throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: tgtArea.sheetName }));
+    // round 10（复审 residual）：move 双端都写（源清空 + 目标落格）——源或目标受保护即如实拒。
+    // round 11（复审 finding 1）：报错点名**实际**受保护的那张表（跨表移动时源被拦不能再报目标名）
+    const blockedMoveArea = env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true
+      ? srcArea
+      : (env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true ? tgtArea : null);
+    if (blockedMoveArea) {
+      throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: blockedMoveArea.sheetName }));
     }
     const srcId = String(srcArea.sheet.getSheetId());
     const tgtId = String(tgtArea.sheet.getSheetId());

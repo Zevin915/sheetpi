@@ -516,6 +516,11 @@ function testProtectionAndConvWiring() {
   // round 10 nits：取消原因如实区分 + 批末切簿检查
   assert(sidebar2.includes("confirmDiscardSwitchRef.current = true") && sidebar2.includes('tr("sb.stoppedWorkbookSwitched") : "用户取消"'), "确认卡：跨簿自动作废的取消原因如实回执（不再一律「用户取消」）");
   assert(sidebar2.includes("if (!!runDocId && activeDocId() !== runDocId) {\n            add(") || sidebar2.includes("批末补一道检查"), "工具批末：切簿后不再多跑一轮模型调用（最后一个调用被作废的边界）");
+  // round 11（0b3305ea 复审四条 minor）
+  assert(batchOpsSrc.includes("blockedMoveArea") && batchOpsSrc.includes('{ sheet: blockedMoveArea.sheetName }'), "move：报错点名实际受保护的那张表（跨表移动源被拦不再误报目标名）");
+  assert(appSrcR9.includes("else if (replaced === 0) receipt.cancelled = true;"), "find-replace：混合 blocked/writable 下用户取消保留 cancelled 标记（不再被 blockedSheets 吞掉）");
+  assert(appSrcR9.includes("const freshAll = await tmpCtx.collectSearchHits();") && appSrcR9.includes("tmpCtx.setSearchResults?.(freshAll)"), "find-replace：面板列表刷新用不过滤的收集——受保护表的命中不再从面板悄悄消失");
+  assert(src("../src/tasks.ts").includes('"blockedSheets", "perSheet"'), "工具回执截断：blockedSheets/perSheet 进可裁键（大工作簿回执不再退化成半截 JSON 预览）");
   // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
   const sidebar = src("../src/AgentSidebar.tsx");
   const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));

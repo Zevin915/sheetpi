@@ -4944,7 +4944,18 @@ export default function App() {
       } : noteField),
     };
     if (nothingToReplace) receipt.reason = "nothing-to-replace";
-    else if (replaced === 0 && !blockedSheets.length) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
+    // round 11（复审 finding 2）：混合 blocked/writable 下用户取消确认卡也要保留 cancelled 标记——
+    // 只看「没写成」这一事实（blockedSheets 解释受拦部分），模型才能区分「用户拒绝」和静默中止
+    else if (replaced === 0) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
+    // round 11（复审 finding 3）：替换管线的面板刷新用了 writable 过滤，会把受保护表的命中从面板
+    // 悄悄丢掉——它们没被替换、仍然匹配。这里用不过滤的收集恢复面板列表（被替换的命中自然不再命中）。
+    if (blockedSheets.length) {
+      try {
+        const freshAll = await tmpCtx.collectSearchHits();
+        tmpCtx.setSearchResults?.(freshAll);
+        tmpCtx.setSearchPos?.(freshAll.length ? 0 : -1);
+      } catch { /* 面板刷新失败不影响回执 */ }
+    }
     return receipt;
   }, [searchCtx, searchOpts, activeKeyRef]);
 
