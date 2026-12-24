@@ -141,6 +141,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
               </label>
               <span className="pref-note">{t("aiSettings.localVisionNote")}</span>
             </div>
+            <div className="pref-note">{t("aiSettings.localVoiceNote")}</div>
           </>
         )}
         <div className="pref-row">
@@ -275,6 +276,13 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
           <input type="range" min={0.7} max={1.3} step={0.05} value={prefs.voicePitch}
             onChange={(e) => onChange({ voicePitch: Number(e.target.value) })} />
           <span className="pref-note">{prefs.voicePitch.toFixed(2)}</span>
+        </div>
+        <div className="pref-row">
+          <label className="pref-check">
+            <input type="checkbox" checked={prefs.voicePanelMinimized} onChange={(e) => onChange({ voicePanelMinimized: e.target.checked })} />
+            {t("aiSettings.voicePanelMinimized")}
+          </label>
+          <span className="pref-note">{t("aiSettings.voicePanelMinimizedNote")}</span>
         </div>
       </div>
 

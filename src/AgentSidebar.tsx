@@ -12,7 +12,7 @@ import { scanMergeDiscards } from "./mergeDiscard";
 import { batchOpConfirmNote } from "./features/batchOps";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
-import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
+import { isVoiceNoise, matchVoiceUiCommand, matchWakeWord, parseWakeVariants } from "./voiceGateway";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "./voiceSpeech";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import { loadAiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
@@ -81,6 +81,8 @@ interface Props {
   voicePitch?: number;
   ttsVoice?: "stella" | "tide";
   voiceSensitivity?: "high" | "standard" | "low";
+  /** 语音面板最小化（右下角只显示状态圆点；确认/选项卡出现时自动展开） */
+  voicePanelMinimized?: boolean;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -317,9 +319,11 @@ const ECHO_TAIL_MS = 900;
 /** 播报看门狗：一句最多念这么久（按字数放宽；朗读大约每秒 3–4 个字），过了还没结束就当念完了 */
 const SPEAK_WATCHDOG_MIN_MS = 15000;
 const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
+/** Ask1（2026-12-24）：同一条消息里念过 ≥N 种任务后，本条消息内停止语音进度播报（气泡继续、每步 beep("step")），danger 类不受此限 */
+const VOICE_ANNOUNCE_MAX_KINDS = 3;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -435,15 +439,35 @@ export function AgentSidebar(props: Props) {
   const [micInfo, setMicInfo] = useState("");
   /** 语音面板里的非错误提示（“我理解为…”这类），几秒后自动消失 */
   const [voiceNote, setVoiceNote] = useState("");
-  const voiceTips = Array.from(new Set([
+  // 语音面板最小化（Ask3，2026-12-24）：pref 关掉时永远全面板；开着时确认/选项卡自动展开（自动回合），
+  // 手动展开钉住到手动收起或下一个自动回合，回合中手动收起则本回合保持收起
+  const [manualPanelOpen, setManualPanelOpen] = useState(false);
+  const [episodeDismissed, setEpisodeDismissed] = useState(false);
+  const episodeActive = !!(pending || pendingAsk);
+  const prevEpisodeRef = useRef(false);
+  useEffect(() => {
+    if (episodeActive && !prevEpisodeRef.current) setManualPanelOpen(false);   // 新的自动回合：清掉手动展开
+    if (!episodeActive && prevEpisodeRef.current) setEpisodeDismissed(false);  // 回合结束：清掉本回合收起
+    prevEpisodeRef.current = episodeActive;
+  }, [episodeActive]);
+  /** 面板开合（Ask3）：orb 点击与语音口令共用。hide 在自动回合里=本回合保持收起（回合结束自动恢复自动行为） */
+  function applyVoiceUiCommand(cmd: "hide" | "show") {
+    if (cmd === "show") { setManualPanelOpen(true); setEpisodeDismissed(false); return; }
+    if (episodeActive) setEpisodeDismissed(true);
+    else setManualPanelOpen(false);
+  }
+  // Ask2（2026-12-24）：本地提供方下语音不可用——localUnsupported/引导置顶并放宽到 4 条，面板里给「去设置」按钮
+  const tipList = [
     error,
     voiceNote,
-    !connected ? tr("agent.notConnectedShort") : "",
     !isDeepSeek ? tr("voiceErrors.localUnsupported") : "",
+    !isDeepSeek ? tr("voiceErrors.localVoiceHint") : "",
+    !connected ? tr("agent.notConnectedShort") : "",
     mode === "ask" ? tr("agent.askModeTip") : "",
     micInfo,
     wakeMode ? tf("voice.tipSayWake", { word: wakeWord || "呱呱" }) : "",
-  ].filter(Boolean))).slice(0, 3);
+  ].filter(Boolean);
+  const voiceTips = Array.from(new Set(tipList)).slice(0, !isDeepSeek ? 4 : 3);
   /** 用户开口打断了当前这条播报：他这句话由监听器接着收，收完送去识别 */
   const bargeFiredRef = useRef(false);
   /** 上一次播报是什么时候停的：刚停播的一小段里收到的“语音段”多半是扬声器漏进来的 */
@@ -483,7 +507,7 @@ export function AgentSidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.companionAction]);
 
-  function beep(kind: "done" | "ask") {
+  function beep(kind: "done" | "ask" | "step") {
     try {
       const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
       if (!Ctx) return;
@@ -496,7 +520,7 @@ export function AgentSidebar(props: Props) {
       const g = ctx.createGain();
       o.connect(g); g.connect(ctx.destination);
       o.type = "sine";
-      o.frequency.value = kind === "ask" ? 880 : 660;
+      o.frequency.value = kind === "ask" ? 880 : kind === "step" ? 520 : 660;
       g.gain.setValueAtTime(0.0001, ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
@@ -818,6 +842,8 @@ export function AgentSidebar(props: Props) {
   const lastSendRef = useRef<{ key: string; at: number } | null>(null);
   /** 本轮对话里已经跑过的工具数（进度播报用） */
   const toolCountRef = useRef(0);
+  /** Ask1（2026-12-24）：进度播报去重——本条消息内已念过语音的任务种类；每条消息随 toolCountRef 一起清零 */
+  const announcedKindsRef = useRef<Set<string>>(new Set());
   function correctHeard(text: string): string {
     heardFixRef.current = null;
     try {
@@ -835,6 +861,9 @@ export function AgentSidebar(props: Props) {
   }
 
   async function handleHeard(mode: "auto" | "wake" | "mic" | "realtime", text: string) {
+    // 语音面板口令（Ask3）：命中直接本地开合面板，不进模型上下文
+    const uiCmd = matchVoiceUiCommand(text);
+    if (uiCmd) { applyVoiceUiCommand(uiCmd); return; }
     // 近音纠正（2026-12-03 V2）：语音识别把字段名写成同音字（“账龄段”→“藏林段 / 降临段”）。
     // 用当前表的字段名 + 表名当词典按拼音纠正；改了就记一笔，发出去时附一句“我理解为 X”，回复里也会念出来
     text = correctHeard(text);
@@ -1792,6 +1821,7 @@ export function AgentSidebar(props: Props) {
     historyRef.current = list;
     try {
       toolCountRef.current = 0;   // 每轮对话重新数（进度播报：第一个任务不念，之后每个都念）
+      announcedKindsRef.current = new Set();   // Ask1：播报去重状态随消息一起重置
       let runDocId = activeDocId();   // 本轮绑定的工作簿：运行中切换标签后中止，防止工具作用到别的表
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
       for (let round = 0; round < roundLimit; round++) {
@@ -1955,15 +1985,22 @@ export function AgentSidebar(props: Props) {
                   throw new Error(tf("sb.unknownSkillAction", { action }));
                 }
               } else if (name === "task") {
-                // 长任务进度播报（2026-12-03 V7）：语音模式下每个任务开始前念一句“正在…”，
-                // 多步任务才念（这一轮已经跑过至少一个工具）——用户不会觉得“怎么不说话了”
+                // 长任务进度播报（2026-12-03 V7；2026-12-24 Ask1 去重改版）：语音模式下每个任务开始前念一句“正在…”，
+                // 普通任务每条消息内每种只念第一次；danger 类每步都念；念满 VOICE_ANNOUNCE_MAX_KINDS 种后本条消息转静默——
+                // 屏幕气泡每次都留，静默期每步 beep("step") 心跳，最终回复照常整段念
                 const taskId = String(args.task ?? "");
-                if (voiceMode && round > 0 || (voiceMode && toolCountRef.current > 0)) {
-                  const label = taskLabel(taskId);
-                  const say = tf("sb.workingOn", { label });
+                const say = tf("sb.workingOn", { label: taskLabel(taskId) });
+                add({ id: nextId(), kind: "status", text: say });
+                const risk = taskRisk(taskId, args.params ?? {});
+                const silenced = announcedKindsRef.current.size >= VOICE_ANNOUNCE_MAX_KINDS;
+                const announce = voiceMode && (round > 0 || toolCountRef.current > 0)
+                  && (risk === "danger" || (!announcedKindsRef.current.has(taskId) && !silenced));
+                if (announce) {
                   setVoiceNote(say);
-                  add({ id: nextId(), kind: "status", text: say });
+                  announcedKindsRef.current.add(taskId);
                   void speakProgress(say);
+                } else if (voiceMode && silenced && (round > 0 || toolCountRef.current > 0)) {
+                  beep("step");   // 静默期心跳：不用语音也能感到“还在一步步做”
                 }
                 toolCountRef.current += 1;
                 out = await runTask(taskId, args.params ?? {});
@@ -2174,12 +2211,37 @@ export function AgentSidebar(props: Props) {
     // 等待确认优先于“工作中”（同 onStatus：确认卡挂着时 busy 必为 true）
     const dotClass = (pending || pendingAsk) ? "asking" : speaking ? "speaking" : busy ? "working" : "idle";
 
+    // Ask3（2026-12-24）：最小化态——右下角一个状态圆点（四态颜色 + 聆听呼吸圈 + 出错红）。
+    // 确认/选项卡（自动回合）自动展开成完整面板；点圆点/口令可手动开合。
+    const minimized = !!voicePanelMinimized && !(episodeActive ? !episodeDismissed : manualPanelOpen);
+    if (minimized) {
+      const orbTitle = error
+        ? error
+        : (pending || pendingAsk) ? tr("sb.awaitConfirm") : speaking ? tr("sb.speaking") : busy ? tr("sb.working") : tr("sb.idle");
+      return (
+        <div className="voice-assistant minimized">
+          <button
+            className={"voice-orb " + dotClass + (listening ? " listening" : "") + (error ? " error" : "")}
+            aria-label={tr("sb.voiceAssistant")}
+            title={orbTitle}
+            onClick={() => { setManualPanelOpen(true); setEpisodeDismissed(false); }}
+          >
+            <span className={"voice-orb-dot " + dotClass} />
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="voice-assistant" aria-label={tr("sb.voiceAssistant")}>
         <div className="voice-panel">
           <div className="voice-head">
             <span className="voice-title">{tr("sb.voiceTitle")}</span>
             <div className="voice-head-actions">
+              {voicePanelMinimized && (
+                <button className="voice-icon-btn" title={tr("sb.minimizePanel")} aria-label={tr("sb.minimizePanel")}
+                  onClick={() => { if (episodeActive) setEpisodeDismissed(true); else setManualPanelOpen(false); }}>▾</button>
+              )}
               <button className="voice-icon-btn" title={tr("sb.expandSidebar")} onClick={() => onSwitchMode?.(false)}>☰</button>
               <button className="voice-icon-btn" title={tr("sb.close")} onClick={onClose}>×</button>
             </div>
@@ -2199,6 +2261,9 @@ export function AgentSidebar(props: Props) {
                   <div key={i} className={"voice-tip" + (i === 0 && error ? " warn" : "")}>{t}</div>
                 ))}
               </div>
+            )}
+            {!isDeepSeek && onOpenSettings && (
+              <button className="voice-tip-link" onClick={() => onOpenSettings()}>{tr("sb.localVoiceOpenSettings")}</button>
             )}
           </div>
           {pending && (

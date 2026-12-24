@@ -5708,6 +5708,7 @@ export default function App() {
           voicePitch={aiPrefs.voicePitch}
           ttsVoice={aiPrefs.ttsVoice}
           voiceSensitivity={aiPrefs.voiceSensitivity}
+          voicePanelMinimized={aiPrefs.voicePanelMinimized}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiProvider.model}
           mode={aiPrefs.permissionMode}
@@ -5792,7 +5793,7 @@ export default function App() {
 
       {/* 语音助手悬浮球：voice 开关只控制这个按钮显隐（不要与 navBall 方向盘混淆）；探针只检查它在不在 DOM，绝不点击它 */}
       {!showVoice && !showAgent && has("voice") && (
-        <button className={"siri-orb " + voiceStatus} title={tr("app.tip.voice")} aria-label={tr("app.tip.openVoice")}
+        <button className={"siri-orb " + voiceStatus + (aiProvider.kind === "openai" ? " local-voice" : "")} title={aiProvider.kind === "openai" ? tr("sb.voiceLocalUnsupported") : tr("app.tip.voice")} aria-label={tr("app.tip.openVoice")}
           onClick={() => { setShowAgent(false); setShowVoice(true); }}>
           <span className="siri-orb-ring" />
           <IconMicrophone size={20} stroke={1.8} />

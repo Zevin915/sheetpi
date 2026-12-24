@@ -65,6 +65,8 @@ export interface AiPrefs {
   ttsVoice: "stella" | "tide";
   /** 语音识别敏感度：high 轻声也收 / standard 标准 / low 过滤远处与环境声 */
   voiceSensitivity: "high" | "standard" | "low";
+  /** 语音面板最小化（右下角只显示状态圆点；确认/选项卡出现时自动展开） */
+  voicePanelMinimized: boolean;
   /** 单次任务工具轮数上限 */
   maxToolRounds: number;
   /** 压缩后保留的最近消息条数 */
@@ -129,6 +131,7 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   voicePitch: 1,
   ttsVoice: "stella",
   voiceSensitivity: "standard",
+  voicePanelMinimized: true,
   maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",
@@ -158,6 +161,8 @@ export function loadAiPrefs(): AiPrefs {
   prefs.localBaseUrl = String(prefs.localBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.localBaseUrl;
   prefs.localModel = String(prefs.localModel ?? "").trim() || DEFAULT_AI_PREFS.localModel;
   prefs.localVision = prefs.localVision !== false;
+  // 语音面板最小化是后加字段：旧存档缺省=开启（新默认）；存过 false 的尊重用户选择
+  prefs.voicePanelMinimized = prefs.voicePanelMinimized !== false;
   // 助手栏宽度是后加字段：非法/缺省回到 392（宽），夹取 280–560
   {
     const w = Number(prefs.agentWidthPx);

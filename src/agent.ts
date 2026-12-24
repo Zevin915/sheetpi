@@ -233,7 +233,8 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。get_context
 4. 当前表没有字段时，列出 sheets 里有数据的表请用户指定，不要自动切表。
 5. task 返回后检查 ok/error/verify；失败按错误修正一次，仍失败说明原因。
 6. 任务目录没有的能力，如实说“暂不支持，需要界面操作”，不要用底层工具凑。
-7. 回答简洁，语言跟随应用界面语言偏好（设置中文时用中文，设置英文时用英文，默认中文）；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。`;
+7. 回答简洁，语言跟随应用界面语言偏好（设置中文时用中文，设置英文时用英文，默认中文）；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。
+8. 连续同类小操作尽量合并为一次调用或一个批量任务（write-range / formula-write / format-style / resize / copy-range / clear-range / autofill-range 等支持批量）。`;
 
 
 /** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
@@ -268,7 +269,8 @@ Rules:
 4. When the current sheet has no fields, list the sheets that do have data and ask the user to choose one; don't switch sheets on your own.
 5. After task returns, check ok/error/verify; correct once from the error, and if it still fails, explain why.
 6. For anything outside the task catalog, say plainly "not supported yet — this needs the UI"; don't work around it with low-level tools.
-7. Answer concisely, in the app's interface language (Chinese by default, English when the UI is set to English); after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.`;
+7. Answer concisely, in the app's interface language (Chinese by default, English when the UI is set to English); after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.
+8. For consecutive similar small operations, prefer one call or one batch task (write-range / formula-write / format-style / resize / copy-range / clear-range / autofill-range support batching).`;
 
 /** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变）。
  *  传了 provider 且 vision=false（本地没带 mmproj）时，过滤掉截图/看图类工具。 */

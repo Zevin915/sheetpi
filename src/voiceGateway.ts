@@ -95,3 +95,24 @@ export function matchWakeWord(text: string, wakeWord: string, variants: string[]
   }
   return null;
 }
+
+/* ---------------- 语音面板口令（Ask3，2026-12-24） ---------------- */
+
+export type VoiceUiCommand = "hide" | "show";
+
+/**
+ * 语音控制面板的口令匹配（纯函数）：在 handleHeard 最前面检查，命中直接本地开合语音面板，
+ * 不进模型上下文（不耗 token、不污染对话历史）。
+ * 中文：隐藏面板 / 收起面板 / 最小化面板 → hide；展开面板 / 显示面板 / 打开面板 → show；
+ * 允许一个口语尾缀（吧/呀/啊/一下）。英文：hide/show (the) (voice) panel。
+ * 必须含「面板」（英文 panel）才命中——“收起这个分组”“隐藏 B 列”这类真指令不误触发。
+ */
+export function matchVoiceUiCommand(text: string): VoiceUiCommand | null {
+  const t = String(text ?? "").trim().replace(/[。！!.？?，,、；;：:\s]/g, "");
+  if (!t) return null;
+  if (/^(隐藏面板|收起面板|最小化面板)(吧|呀|啊|一下)?$/.test(t)) return "hide";
+  if (/^(展开面板|显示面板|打开面板)(吧|呀|啊|一下)?$/.test(t)) return "show";
+  const en = t.toLowerCase().replace(/[^a-z]/g, "");
+  if (/^(hide|show)(thevoice|voice|the)?panel(please)?$/.test(en)) return en.startsWith("hide") ? "hide" : "show";
+  return null;
+}
