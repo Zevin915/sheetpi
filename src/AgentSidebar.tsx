@@ -2247,6 +2247,8 @@ export function AgentSidebar(props: Props) {
                       if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
                       else {
                         onPrefsChange?.(patch);
+                        // ⑥（2026-12-25 R6）：与 voice/reply 等组一致——set 过的值写 lastSetRef，本回合 get 立即读回
+                        lastSetRef.current.conversation = { ...lastSetRef.current.conversation, ...patch };
                         out = {
                           ok: true,
                           autoCompact: patch.autoCompact ?? cur.autoCompact,

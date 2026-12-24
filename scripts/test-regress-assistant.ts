@@ -450,7 +450,35 @@ function testPivotTasks() {
   }
 }
 
+/**
+ * R6（2026-12-25）：工作表保护走 Univer 1.4.0 UI 同款命令与真实载荷；conversation_settings 的 set 立即读回。
+ * 对照 node_modules 里 @univerjs/sheets 1.4.0 的命令/突变定义：
+ *  - AddWorksheetProtectionCommand 读 { unitId, rule }，转发 { unitId, rule, subUnitId: rule.subUnitId } 给读 { unitId, rule } 的突变；
+ *  - DeleteWorksheetProtectionCommand 读 { rule, unitId, subUnitId }，顶层 unitId/subUnitId 原样转给读 { unitId, subUnitId } 的突变；
+ *  - UnitObject.Worksheet = 2（@univerjs/protocol：Workbook = 1）。
+ */
+function testProtectionAndConvWiring() {
+  const runner = runnerSrc();
+  // 保护：add-worksheet-protection（UI 新增保护用的命令）+ rule 全字段（IWorksheetProtectionRule）
+  assert(runner.includes('"sheet.command.add-worksheet-protection"'), "保护：走 add-worksheet-protection（1.4.0 UI 新增保护同款命令；set-worksheet-protection 只改已有规则且参数错位）");
+  assert(!runner.includes('"sheet.command.set-worksheet-protection"'), "保护：不再发 set-worksheet-protection（命令发 newRule、突变读 rule，对全新规则是静默 no-op）");
+  const protectBlock = runner.slice(runner.indexOf('case "sheet-protect"'), runner.indexOf('case "sheet-unprotect"'));
+  assert(protectBlock.includes("unitType: 2"), "保护：rule.unitType = 2（UnitObject.Worksheet；1 是 Workbook）");
+  assert(["permissionId", "unitId", "subUnitId", "viewState", "editState"].every((k) => protectBlock.includes(k)), "保护：rule 带 permissionId/unitId/subUnitId/viewState/editState（IWorksheetProtectionRule 全字段）");
+  assert(/add-worksheet-protection",\s*\{\s*unitId,\s*rule: \{/.test(protectBlock), "保护：载荷是命令实际读取的 { unitId, rule }");
+  // 取消保护：delete-worksheet-protection 顶层 subUnitId（突变直接读顶层，缺了是 no-op）
+  const unprotectBlock = runner.slice(runner.indexOf('case "sheet-unprotect"'), runner.indexOf('case "sheet-copy"'));
+  assert(unprotectBlock.includes('"sheet.command.delete-worksheet-protection"'), "取消保护：走 delete-worksheet-protection");
+  assert(/delete-worksheet-protection",\s*\{\s*unitId,\s*subUnitId,/.test(unprotectBlock), "取消保护：payload 顶层带 subUnitId（缺了 deleteRule(unitId, undefined) 是 no-op）");
+  assert(unprotectBlock.includes("unitType: 2"), "取消保护：rule.unitType = 2");
+  // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
+  const sidebar = src("../src/AgentSidebar.tsx");
+  const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));
+  assert(convBlock.includes("lastSetRef.current.conversation = { ...lastSetRef.current.conversation, ...patch };"), "⑥：conversation_settings set 分支写 lastSetRef.current.conversation（set-then-get 立即读回）");
+}
+
 testPivotTasks();
+testProtectionAndConvWiring();
 testTaskRisk();
 testUndoable();
 testToolWhitelist();

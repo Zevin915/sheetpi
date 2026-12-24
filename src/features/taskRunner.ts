@@ -365,7 +365,11 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         return { sheet: sh.getSheetName?.(), color: color || null };
       }
       case "sheet-protect": {
-        // ①（2026-12-25）：1.4.0 载荷 { permissionId, rule, oldRule }——handler 从 rule 解构 subUnitId，unitType(SHEET)=1
+        // ①（2026-12-25 R6）：新增保护走 UI 同款 add-worksheet-protection——AddWorksheetProtectionCommand
+        // 读 { unitId, rule }，转发 { unitId, rule, subUnitId: rule.subUnitId } 给读 { unitId, rule } 的
+        // AddWorksheetProtectionMutation（addRule 按 rule.subUnitId 存）。set-worksheet-protection 是
+        // “改已有规则”的命令且命令→mutation 参数错位（发 newRule、读 rule），对全新规则是静默 no-op。
+        // rule.unitType 用 @univerjs/protocol 1.4.0 的 UnitObject.Worksheet = 2（Workbook = 1）。
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
@@ -374,15 +378,27 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const unitId = String(wbk.getId());
         const subUnitId = String(sh.getSheetId?.());
         const permissionId = "sheetPermission-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-        await api.executeCommand("sheet.command.set-worksheet-protection", {
-          unitId, subUnitId, permissionId,
-          rule: { unitId, subUnitId, permissionId, unitType: 1, name: "AI", description: "助手开启的工作表保护" },
-          oldRule: null,
+        await api.executeCommand("sheet.command.add-worksheet-protection", {
+          unitId,
+          rule: {
+            permissionId,
+            description: "助手开启的工作表保护",
+            unitType: 2,
+            unitId,
+            subUnitId,
+            viewState: "othersCanView", // ViewStateEnum.OthersCanView——facade protect() 默认
+            editState: "onlyMe",        // EditStateEnum.OnlyMe——facade protect() 默认
+          },
         });
         return { protected: true, sheet: sh.getSheetName?.() };
       }
       case "sheet-unprotect": {
-        // ①（2026-12-25）：走 delete-worksheet-protection（1.4.0 载荷 { rule, oldRule }，rule 带 subUnitId/unitType(SHEET)=1）
+        // ①（2026-12-25 R6）：delete-worksheet-protection 的 payload 顶层必须带 subUnitId——
+        // DeleteWorksheetProtectionCommand 读 { rule, unitId, subUnitId }，把顶层 unitId/subUnitId 原样
+        // 转给读 { unitId, subUnitId } 的 DeleteWorksheetProtectionMutation（deleteRule(unitId, subUnitId)）；
+        // 顶层漏了 subUnitId 就成了 deleteRule(unitId, undefined) 的 no-op。rule 只用于撤销回灌
+        // （AddWorksheetProtectionMutation）；这里拿不到现有规则的 permissionId，撤销后该占位规则
+        // permissionId 为空、面板视同未保护。
         const name = String(p.name ?? "");
         const api = getAPI() as any;
         const wbk = api.getActiveWorkbook?.();
@@ -392,8 +408,8 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const subUnitId = String(sh.getSheetId?.());
         await api.executeCommand("sheet.command.delete-worksheet-protection", {
           unitId,
-          rule: { unitId, subUnitId, unitType: 1 },
-          oldRule: null,
+          subUnitId,
+          rule: { permissionId: "", description: "助手开启的工作表保护", unitType: 2, unitId, subUnitId, viewState: "othersCanView", editState: "onlyMe" },
         });
         return { protected: false, sheet: sh.getSheetName?.() };
       }

@@ -109,3 +109,26 @@ import { conversationPatch, scopeWidened, featureToggleRequest } from "../src/as
   const merged = { ...snapshot, ...patch };
   check(merged.autoCompact === true && merged.contextScope === "sheet", "⑥：set→get 合并 patch 值优先于快照");
 }
+
+// ---- R6：conversation 组 set 后写 lastSetRef.current.conversation——同一回合 set→get 立即反映 ----
+{
+  // 按 AgentSidebar set 分支的实际写法（lastSetRef.current.conversation = { ...old, ...patch }）模拟：
+  const lastSet: Record<string, any> = {};
+  const snapshot = { autoCompact: false, compactPercent: 0, contextScope: "selection" as string };
+  const set = (args: Record<string, unknown>) => {
+    const patch = conversationPatch(args as any);
+    if (!patch) return;
+    Object.assign(snapshot, patch); // onPrefsChange?.(patch)
+    lastSet.conversation = { ...lastSet.conversation, ...patch }; // ⑥ R6 新增的接线
+  };
+  const get = () => {
+    const lc = lastSet.conversation ?? {};
+    return { autoCompact: lc.autoCompact ?? snapshot.autoCompact, compactPercent: lc.compactPercent ?? snapshot.compactPercent, contextScope: lc.contextScope ?? snapshot.contextScope };
+  };
+  set({ autoCompact: true, contextScope: "sheet" });
+  const after1 = get();
+  check(after1.autoCompact === true && after1.contextScope === "sheet", "⑥R6：conversation set 后同回合 get 立即反映（不再等下一回合快照）");
+  set({ compactPercent: 80 });
+  const after2 = get();
+  check(after2.autoCompact === true && after2.compactPercent === 80 && after2.contextScope === "sheet", "⑥R6：第二次 set 累加进 lastSetRef，先前设置的值不被覆盖丢失");
+}
