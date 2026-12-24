@@ -303,6 +303,10 @@ function testWebSearch() {
   assert(appSrc.includes("exportPageForAI") && appSrc.includes("exportHtmlFile(page.html"), "App 侧：页面导出走系统保存对话框（files.exportHtmlFile）");
   // I5（第二轮）：closeWorkbookForAI 单一 gate——不再调 askCloseGate（closeDoc 自带三选），回执按 closeDoc 后状态
   assert(appSrc.includes("await closeDoc(key);") && appSrc.includes("const stillThere = docsRef.current.some((d) => d.key === key);"), "I5：close-workbook 用 closeDoc 的 gate，回执按关闭后状态判断");
+  // 第三轮（cc49c7ba 复审）：单处替换注入新鲜命中（搜索面板残留列表不再决定替换目标）
+  assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（searchResults/searchPos:0），面板残留列表不决定替换目标");
+  // 第三轮：sheet-fallback 标注进所有分支（选区不可读 + 有命中时也标注，不再只在无命中分支）
+  assert(appSrc.includes("const fallbackNote = params.scope === \"selection\" && !selBounds") && appSrc.includes("...fallbackNote,"), "sheet-fallback 标注：所有回执分支都带（选区不可读按整表执行如实标注）");
   assert(!(appSrc.split("closeWorkbookForAI = useCallback")[1] ?? "").includes("askCloseGate"), "I5：closeWorkbookForAI 内无预弹 askCloseGate（双 gate 消除）");
   assert(appSrc.includes('setShowPages, pagesRef') || appSrc.includes("setShowPages,"), "App 把画廊开关接进 taskCtx");
   assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");

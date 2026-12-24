@@ -4833,7 +4833,9 @@ export default function App() {
     };
     const hits = await tmpCtx.collectSearchHits();
     const capNote = hits.length >= 2000 ? { note: trf("search.replaceAll.capNote", { n: 2000 }) } : {};
-    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...(params.scope === "selection" && !selBounds ? { note: tr("app.err.selectSumRange") } : {}), ...capNote };
+    // sheet-fallback 标注（第三轮修）：选区不可读时按整表执行——无论有无命中，回执都要如实标注
+    const fallbackNote = params.scope === "selection" && !selBounds ? { note: tr("app.err.selectSumRange") } : {};
+    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...fallbackNote, ...capNote };
     let replaced = 0;
     let nothingToReplace = false;
     const noAutoToast = tr("search.noAutoReplaceableHits");
@@ -4856,13 +4858,16 @@ export default function App() {
     if (params.all !== false) {
       await replaceAllHitsWith(countingCtx);
     } else {
-      await replaceOneWith(countingCtx);
+      // 2026-12-24 第三轮修：注入刚收集的新鲜命中——否则搜索面板里残留的旧结果列表会让
+      // replaceOneWith 改到旧列表上的格子（错格或 no-op 被误标 cancelled）
+      await replaceOneWith({ ...countingCtx, searchResults: hits, searchPos: 0 });
     }
     const receipt: Record<string, any> = {
       found: hits.length,
       replaced,
       scope: params.scope ?? "sheet",
       all: params.all !== false,
+      ...fallbackNote,
       ...capNote,
     };
     if (nothingToReplace) receipt.reason = "nothing-to-replace";
