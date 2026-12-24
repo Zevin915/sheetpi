@@ -2712,9 +2712,18 @@ export const enUS: MessageTree = {
     fallbackNote: "Web search failed this time: tell the user honestly and answer from your own knowledge (do not invent sources)",
     truncated: "Page text was too long and got truncated; only the first part is returned",
   },
+  settingsTools: {
+    applied: "Applied immediately",
+    nextRound: "Saved; effective from the next round.",
+    noFields: "No fields to change; use action=get to read current values",
+    noSnapshot: "Could not read the current settings snapshot; retry later or use the UI",
+    blockedKeys: "These settings cannot be changed via tools: {keys} (security/account settings are UI-only)",
+    autoSaveOffConfirm: "Turn auto save OFF? Afterwards you save manually (Ctrl+S / the save command); unsaved changes are flagged on exit.",
+  },
   voiceSettings: {
     applied: "Applied (voice settings take effect immediately)",
     noFields: "No fields to change; use action=get to read current values",
+    noSnapshot: "Could not read the current settings snapshot; retry later or use the UI",
     unknownAction: "Unknown action: use get or set",
   },
   memory: {

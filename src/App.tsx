@@ -5732,6 +5732,10 @@ export default function App() {
           voicePanelMinimized={aiPrefs.voicePanelMinimized}
           realtimeRequireWake={aiPrefs.realtimeRequireWake}
           onPrefsChange={updateAiPrefs}
+          onUiPrefsChange={updateUiPrefs}
+          onAutoSaveChange={updateAutoSave}
+          aiPrefsSnapshot={aiPrefs}
+          uiPrefsSnapshot={uiPrefs}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiProvider.model}
           mode={aiPrefs.permissionMode}

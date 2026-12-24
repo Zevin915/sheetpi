@@ -1,5 +1,6 @@
 import { taskLabel } from "./tasks";
 import { addMemoryEntry, listMemoryEntries, removeMemoryEntry, voiceSettingsPatch } from "./memoryTool";
+import { appearancePatch, autosavePatch, companionPatch, findNeverKeys, replyPatch, voiceExtrasPatch } from "./assistantTools";
 import { appConfirm } from "./appConfirm";
 import { getMeta, resolveSheet } from "./meta";
 import { getAPI } from "./univer";
@@ -17,6 +18,7 @@ import { gateRealtimeHeard, isVoiceNoise, matchVoiceUiCommand, matchWakeWord, pa
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "./voiceSpeech";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
 import { loadAiPrefs, type AiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
+import type { UiPrefs } from "./uiPrefs";
 import type { CompanionAction } from "./companion";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
@@ -89,6 +91,15 @@ interface Props {
   realtimeRequireWake?: boolean;
   /** 设置类工具（voice_settings / memory）写 aiPrefs 的回调（= App 的 updateAiPrefs） */
   onPrefsChange?: (patch: Partial<AiPrefs>) => void;
+  /** 设置类工具写 uiPrefs 的回调（= App 的 updateUiPrefs） */
+  onUiPrefsChange?: (patch: Partial<UiPrefs>) => void;
+  /** 自动保存开关的回调（= App 的 updateAutoSave） */
+  onAutoSaveChange?: (v: boolean) => void;
+  /** 当前自动保存状态（autosave_settings 的 get/回执用） */
+  autoSave?: boolean;
+  /** 设置类工具的当前值快照（get / 回执 old→new 用） */
+  aiPrefsSnapshot?: AiPrefs;
+  uiPrefsSnapshot?: UiPrefs;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -329,7 +340,7 @@ const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
 const VOICE_ANNOUNCE_MAX_KINDS = 3;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, realtimeRequireWake, onPrefsChange, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, realtimeRequireWake, onPrefsChange, onUiPrefsChange, onAutoSaveChange, aiPrefsSnapshot, uiPrefsSnapshot, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize, autoSave } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -1336,7 +1347,7 @@ export function AgentSidebar(props: Props) {
   function isWriteCall(name: string, args: any): boolean {
     if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet" || name === "read_page_image" || name === "capture_page") return false;
     // 设置类/联网类工具不改表格：问答模式下也可用（voice_settings/memory 的写入自带确认或即时生效）
-    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url") return false;
+    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url" || name === "appearance_settings" || name === "reply_settings" || name === "companion_settings" || name === "autosave_settings") return false;
     if (name === "task") return taskRisk(String(args?.task ?? ""), args?.params ?? {}) !== "read";
     if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
@@ -2049,14 +2060,27 @@ export function AgentSidebar(props: Props) {
                     provider: provider.kind,
                   };
                 } else if (action === "set") {
-                  const patch = voiceSettingsPatch(args as any);
-                  if (!patch) out = { error: tf("voiceSettings.noFields", {}) };
+                  const patch = { ...(voiceSettingsPatch(args as any) ?? {}), ...(voiceExtrasPatch(args as any) ?? {}) };
+                  const blocked = findNeverKeys(patch);
+                  if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else if (!Object.keys(patch).length) out = { error: tf("voiceSettings.noFields", {}) };
                   else {
+                    const old = {
+                      realtimeRequireWake: realtimeRequireWake === true,
+                      wakeWord: (wakeWord || defaultWakeWord()).trim(),
+                      voiceRate: aiPrefsSnapshot?.voiceRate, voicePitch: aiPrefsSnapshot?.voicePitch, ttsVoice: aiPrefsSnapshot?.ttsVoice,
+                      voiceSensitivity: aiPrefsSnapshot?.voiceSensitivity, voicePanelMinimized: aiPrefsSnapshot?.voicePanelMinimized,
+                    };
                     onPrefsChange?.(patch);
                     out = {
                       ok: true,
-                      realtimeRequireWake: patch.realtimeRequireWake ?? (realtimeRequireWake === true),
-                      wakeWord: patch.wakeWord ?? (wakeWord || defaultWakeWord()).trim(),
+                      realtimeRequireWake: patch.realtimeRequireWake ?? old.realtimeRequireWake,
+                      wakeWord: patch.wakeWord ?? old.wakeWord,
+                      voiceRate: patch.voiceRate ?? old.voiceRate,
+                      voicePitch: patch.voicePitch ?? old.voicePitch,
+                      ttsVoice: patch.ttsVoice ?? old.ttsVoice,
+                      voiceSensitivity: patch.voiceSensitivity ?? old.voiceSensitivity,
+                      voicePanelMinimized: patch.voicePanelMinimized ?? old.voicePanelMinimized,
                       note: tr("voiceSettings.applied"),
                     };
                   }
@@ -2091,6 +2115,89 @@ export function AgentSidebar(props: Props) {
                     }
                   }
                 } else out = { error: tf("memory.unknownAction", {}) };
+              }
+              else if (name === "appearance_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { iconSize: uiPrefsSnapshot?.iconSize, theme: uiPrefsSnapshot?.theme, hoverSpeed: uiPrefsSnapshot?.hoverSpeed, agentWidthPx: agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
+                } else {
+                  const patch = appearancePatch(args as any);
+                  const blocked = patch ? findNeverKeys({ ...patch.ui, agentWidthPx: patch.agentWidthPx }) : [];
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else {
+                    const old = { iconSize: uiPrefsSnapshot?.iconSize, theme: uiPrefsSnapshot?.theme, hoverSpeed: uiPrefsSnapshot?.hoverSpeed, agentWidthPx: agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
+                    if (Object.keys(patch.ui).length) onUiPrefsChange?.(patch.ui);
+                    if (patch.agentWidthPx !== undefined) onPrefsChange?.({ agentWidthPx: patch.agentWidthPx });
+                    out = { ok: true, ...old, agentWidthPx: patch.agentWidthPx ?? old.agentWidthPx, note: tr("settingsTools.applied") };
+                  }
+                }
+              }
+              else if (name === "reply_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { replyStyle: aiPrefsSnapshot?.replyStyle, language: aiPrefsSnapshot?.language, showToolCalls: aiPrefsSnapshot?.showToolCalls };
+                } else {
+                  const patch = replyPatch(args as any);
+                  const blocked = patch ? findNeverKeys(patch) : [];
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else {
+                    const old = { replyStyle: aiPrefsSnapshot?.replyStyle, language: aiPrefsSnapshot?.language, showToolCalls: aiPrefsSnapshot?.showToolCalls };
+                    onPrefsChange?.(patch);
+                    out = { ok: true, ...old, ...patch, note: tr("settingsTools.nextRound") };
+                  }
+                }
+              }
+              else if (name === "companion_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { trigger: aiPrefsSnapshot?.companion.trigger, objects: aiPrefsSnapshot?.companion.objects, tellAi: aiPrefsSnapshot?.companion.tellAi };
+                } else {
+                  const cur = aiPrefsSnapshot?.companion;
+                  if (!cur) { out = { error: tf("settingsTools.noSnapshot", {}) }; }
+                  else {
+                  const patch = companionPatch(args as any);
+                  const blocked = patch ? findNeverKeys(patch) : [];
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else {
+                    const old = { trigger: cur.trigger, objects: cur.objects, tellAi: cur.tellAi };
+                    const merged = {
+                      trigger: patch.trigger ?? old.trigger,
+                      objects: { ...old.objects, ...(patch.objects ?? {}) },
+                      tellAi: patch.tellAi ?? old.tellAi,
+                    };
+                    onPrefsChange?.({ companion: merged });
+                    out = { ok: true, ...merged, note: tr("settingsTools.applied") };
+                  }
+                  }
+                }
+              }
+              else if (name === "autosave_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { autoSave: autoSave, logEnabled: uiPrefsSnapshot?.logEnabled };
+                } else {
+                  const patch = autosavePatch(args as any);
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else {
+                    // 关自动保存要先和用户确认（数据安全习惯）；开与日志开关静默
+                    if (patch.autoSave === false && autoSave) {
+                      const ok = await askConfirm("autosave_settings", { autoSave: false }, tf("settingsTools.autoSaveOffConfirm", {}));
+                      if (!ok) { out = { cancelled: true, reason: tr("sb.cancelledShort") }; }
+                      else {
+                        onAutoSaveChange?.(false);
+                        if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
+                        out = { ok: true, autoSave: false, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
+                      }
+                    } else {
+                      if (patch.autoSave !== undefined) onAutoSaveChange?.(patch.autoSave);
+                      if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
+                      out = { ok: true, autoSave: patch.autoSave ?? autoSave, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
+                    }
+                  }
+                }
               }
               else if (name === "web_search") {
                 // Ask（2026-12-24）：客户端联网搜索——桌面版走原生命令绕 CORS；失败给 {error} 回执，模型改用自身知识回答

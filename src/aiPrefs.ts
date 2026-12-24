@@ -6,7 +6,6 @@ import { getLang } from "./i18n";
  * 用途：设置页读写 + 注入 system prompt（回答风格/语言/确认级别）。
  * 迁移：首次加载读取旧键 sheetpi.agent.model / mode / remember，之后以本结构为准。
  */
-export type AiConfirmMode = "confirm" | "danger" | "silent";
 export type PermissionMode = "ask" | "approve" | "auto";
 export type AiReplyStyle = "concise" | "detailed";
 export type AiLanguage = "auto" | "zh" | "en";
@@ -15,8 +14,6 @@ export type AiContextScope = "selection" | "focus" | "sheet";
 export interface AiPrefs {
   /** 偏好结构版本，用于迁移 */
   __v?: number;
-  /** AI 入口是否显示（顶栏 AI/结构） */
-  enabled: boolean;
   /** 提供方：DeepSeek 云端 / OpenAI 兼容本地服务 */
   provider: "deepseek" | "openai";
   model: string;
@@ -28,13 +25,7 @@ export interface AiPrefs {
   localVision: boolean;
   /** 权限模式：ask=问答只读 / approve=审批 / auto=自主 */
   permissionMode: PermissionMode;
-  /** @deprecated 旧字段，仅迁移用 */
-  confirmMode: AiConfirmMode;
   rememberKey: boolean;
-  /** 本地显示名（不做账号注册） */
-  nickname: string;
-  /** 头像色相 0–360 */
-  avatarHue: number;
   replyStyle: AiReplyStyle;
   language: AiLanguage;
   showToolCalls: boolean;
@@ -105,17 +96,13 @@ export const DEFAULT_COMPANION: CompanionPrefs = {
 const LS_KEY = "sheetpi.ai.prefs.v1";
 
 export const DEFAULT_AI_PREFS: AiPrefs = {
-  enabled: true,
   provider: "deepseek",
   model: "deepseek-flash",
   localBaseUrl: "http://127.0.0.1:8901/v1",
   localModel: "local/qwen4",
   localVision: true,
   permissionMode: "auto",
-  confirmMode: "danger",
   rememberKey: true,
-  nickname: "我",
-  avatarHue: 222,
   replyStyle: "concise",
   language: "auto",
   showToolCalls: true,
@@ -192,8 +179,9 @@ export function loadAiPrefs(): AiPrefs {
   };
   // 旧版本迁移：过去默认“每次确认”导致每个工具都弹，改为“仅危险”
   if (!stored || Number(stored.__v ?? 0) < 3) {
-    // 旧版：confirm→审批，danger/silent→自主
-    if (!prefs.permissionMode) prefs.permissionMode = prefs.confirmMode === "confirm" ? "approve" : "auto";
+    // 旧版：confirm→审批，danger/silent→自主（confirmMode 字段已删，从旧存档原样读）
+    const oldConfirmMode = (stored as any)?.confirmMode;
+    if (!prefs.permissionMode) prefs.permissionMode = oldConfirmMode === "confirm" ? "approve" : "auto";
   }
   if (!stored || Number(stored.__v ?? 0) < 4) {
     // 旧默认 12 偏保守；未被自定义（<=12）时提升到 30
@@ -216,7 +204,8 @@ export function loadAiPrefs(): AiPrefs {
     const oldRemember = localStorage.getItem("sheetpi.agent.remember");
     if (!localStorage.getItem(LS_KEY)) {
       if (oldModel) prefs.model = oldModel;
-      if (oldMode === "confirm" || oldMode === "danger" || oldMode === "silent") prefs.confirmMode = oldMode;
+      const oldConfirm = oldMode === "confirm" || oldMode === "danger" || oldMode === "silent" ? oldMode : null;
+      if (oldConfirm && !prefs.permissionMode) prefs.permissionMode = oldConfirm === "confirm" ? "approve" : "auto";
       if (oldRemember === "0") prefs.rememberKey = false;
     }
   } catch { /* ignore */ }

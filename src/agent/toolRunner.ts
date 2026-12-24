@@ -1263,8 +1263,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { zoom: got };
     }
     if (action === "theme") {
-      const theme = args.theme === "dark" ? "dark" : "light";
-      updateUiPrefs({ theme });
+      // 2026-12-24：主题枚举扩到全部 6 个（与设置页/外观工具一致）
+      const allowed = ["light", "dark", "spring", "summer", "autumn", "winter"] as const;
+      const t = String(args.theme ?? "").toLowerCase();
+      const theme = (allowed as readonly string[]).includes(t) ? t : "light";
+      updateUiPrefs({ theme: theme as UiPrefs["theme"] });
       return { theme };
     }
     if (action === "minimal") {

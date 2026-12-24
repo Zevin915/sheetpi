@@ -117,6 +117,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           action: { type: "string", enum: ["get", "set"] },
           realtimeRequireWake: { type: "boolean", description: "set 时可选：实时对话是否需要先叫唤醒词（人多/吵闹环境建议开）" },
           wakeWord: { type: "string", description: "set 时可选：唤醒词文本（实时门控认的名字）" },
+          voiceName: { type: "string", description: "set 时可选：朗读用系统声音名（空串=自动挑中文声音）" },
+          voiceRate: { type: "number", description: "set 时可选：朗读语速 0.6–1.4（超出自动夹取）" },
+          voicePitch: { type: "number", description: "set 时可选：朗读音调 0.7–1.3（超出自动夹取）" },
+          ttsVoice: { type: "string", enum: ["stella", "tide"], description: "set 时可选：DeepSeek 合成音色（stella 女声 / tide 男声）" },
+          voiceSensitivity: { type: "string", enum: ["high", "standard", "low"], description: "set 时可选：识别敏感度（high 轻声也收 / low 过滤环境声）" },
+          voicePanelMinimized: { type: "boolean", description: "set 时可选：语音面板是否最小化成状态圆点" },
         },
         required: ["action"],
       },
@@ -133,6 +139,80 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           action: { type: "string", enum: ["list", "add", "remove"] },
           entry: { type: "string", description: "add 时必填：要记住的一条指令/偏好（一句话）" },
           index: { type: "number", description: "remove 时必填：list 里的条目编号（1 起）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "appearance_settings",
+      description: "查看或修改外观设置（立即生效）：图标大小 iconSize（small/normal/large/xlarge）、主题 theme（light/dark/spring/summer/autumn/winter）、菜单收起速度 hoverSpeed（slow/normal/fast）、助手栏宽 agentWidthPx（280–560，300/344/392 是档位）。action=get 看当前值；action=set 修改。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          iconSize: { type: "string", enum: ["small", "normal", "large", "xlarge"] },
+          theme: { type: "string", enum: ["light", "dark", "spring", "summer", "autumn", "winter"] },
+          hoverSpeed: { type: "string", enum: ["slow", "normal", "fast"] },
+          agentWidthPx: { type: "number", description: "助手侧栏宽度 280–560 像素" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "reply_settings",
+      description: "查看或修改回答偏好（下一轮对话生效）：回答风格 replyStyle（concise 简洁 / detailed 详细）、回答语言 language（auto 跟随用户 / zh 中文 / en 英文——不是界面语言）、是否显示工具过程 showToolCalls。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          replyStyle: { type: "string", enum: ["concise", "detailed"] },
+          language: { type: "string", enum: ["auto", "zh", "en"] },
+          showToolCalls: { type: "boolean" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "companion_settings",
+      description: "查看或修改 AI 伴随（鼠标停在对象旁浮出建议）的设置（立即生效）：触发时机 trigger（off 关 / instant 立即 / 2s 停留2秒 / 5s 停留5秒）、对哪些对象生效 objects（chart/image/page/range/header/button 六个布尔，只改给到的）、要不要把停留位置告诉 AI tellAi。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          trigger: { type: "string", enum: ["off", "instant", "2s", "5s"] },
+          objects: {
+            type: "object",
+            properties: {
+              chart: { type: "boolean" }, image: { type: "boolean" }, page: { type: "boolean" },
+              range: { type: "boolean" }, header: { type: "boolean" }, button: { type: "boolean" },
+            },
+          },
+          tellAi: { type: "boolean" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "autosave_settings",
+      description: "查看或修改自动保存与使用日志（立即生效）：autoSave（true 开自动保存 / false 关——关闭会先和用户确认）、logEnabled（使用日志，只记操作类型与耗时，不记内容）。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          autoSave: { type: "boolean" },
+          logEnabled: { type: "boolean" },
         },
         required: ["action"],
       },
@@ -302,6 +382,10 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。get_context
 /** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
 const TOOL_DESC_EN: Record<string, string> = {
   "voice_settings": "View or change voice settings (takes effect immediately). Use case: the user says it is crowded/noisy and realtime keeps reacting to bystanders - set realtimeRequireWake so realtime only responds when addressed by the wake word. action=get to read; action=set to change.",
+  "appearance_settings": "View or change appearance settings (applies immediately): iconSize, theme (light/dark/spring/summer/autumn/winter), hoverSpeed, agent width (280-560). action=get / set.",
+  "reply_settings": "View or change reply preferences (effective next round): replyStyle (concise/detailed), answer language (auto/zh/en - not the UI language), show tool calls. action=get / set.",
+  "companion_settings": "View or change AI companion settings (applies immediately): trigger (off/instant/2s/5s), which object types it works on (six booleans, only provided ones change), tellAi. action=get / set.",
+  "autosave_settings": "View or change auto save and the usage log (applies immediately). Turning autoSave OFF asks the user for confirmation first. action=get / set.",
   "memory": "Manage the user long-term preferences/instructions (stored in customInstructions: one per line, merged into the system prompt, effective next round, 500-char cap). action=list for a numbered list; action=add to append one (use when the user says remember this going forward); action=remove by entry number (a confirm card is shown).",
 
   "get_context": "Get the workbook, active sheet, selection, and a row/column and field summary for each sheet. Call it first to see which sheet you're on and which fields exist.",

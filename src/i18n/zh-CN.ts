@@ -2707,9 +2707,18 @@ export const zhCN = {
     fallbackNote: "联网搜索这次失败了：请如实告诉用户，并用你已知的知识回答（不要编造来源）",
     truncated: "网页文本过长已截断，只返回前一部分",
   },
+  settingsTools: {
+    applied: "已生效（立即应用）",
+    nextRound: "已保存；下一轮对话生效。",
+    noFields: "没给要修改的字段；action=get 可先看当前值",
+    noSnapshot: "读不到当前设置快照，请稍后再试或改用界面设置",
+    blockedKeys: "这些设置不能通过工具修改：{keys}（安全/账号类设置只在界面上改）",
+    autoSaveOffConfirm: "要关闭自动保存吗？关闭后需要手动保存（Ctrl+S / 命令保存），未保存的改动在退出时会被提醒。",
+  },
   voiceSettings: {
     applied: "已生效（语音设置立即应用）",
     noFields: "没给要修改的字段；action=get 可先看当前值",
+    noSnapshot: "读不到当前设置快照，请稍后再试或改用界面设置",
     unknownAction: "未知 action：用 get 或 set",
   },
   memory: {
