@@ -1175,6 +1175,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     }
     if (action === "resize") {
       if (!sh) throw new Error(ti("tr.sheetMissing"));
+      // round 13（polish e2e #1x）：受保护表的行高列宽此前会弹引擎保护模态、静默吞掉改动、回执谎报
+      // 成功（after 停留原值）——先如实拒，模态不再出现
+      if (sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh.getSheetName?.() ?? "" }));
+      }
       const rangeText = String(args.range ?? "").trim();
       // 改行高还是改列宽：明说了按明说的，没说按 range 的写法判断（17:17 是行、A:AN 是列）。
       // 不再“没说就按列”：那会把整行写法 17:17 当成 A17:C17，结果改了列宽还回“成功”

@@ -70,6 +70,72 @@ function check(cond: unknown, msg: string) {
   check(NEVER_OPEN_KEYS.includes("provider") && NEVER_OPEN_KEYS.includes("permissionMode"), "护栏清单含 provider/permissionMode");
 }
 
+// ---- round 13：gateWatchdog（确认/门卡挂死看门狗，appConfirm.ts 纯实现）----
+{
+  const { gateWatchdog } = await import("../src/appConfirm");
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // 用例 1（never-rendered 分支）：45s 内从未渲染 → onNeverRendered 触发、onUserWaitTimeout 不触发
+  {
+    let never = false, wait = false;
+    const cancel = gateWatchdog({
+      isRendered: () => false,
+      onNeverRendered: () => { never = true; },
+      onUserWaitTimeout: () => { wait = true; },
+      neverRenderedMs: 120, renderedCapMs: 600_000, pollMs: 30,
+    });
+    await sleep(250);
+    cancel();
+    check(never && !wait, "gateWatchdog：从未渲染分支按时触发 onNeverRendered（45s 无渲染 = 卡没弹出来）");
+    await sleep(60);
+    check(!wait, "gateWatchdog：从未渲染分支不误触 onUserWaitTimeout");
+  }
+
+  // 用例 2（rendered-cap 分支）：已渲染 → 宽限到顶触发 onUserWaitTimeout、onNeverRendered 不触发
+  {
+    let never = false, wait = false;
+    const cancel = gateWatchdog({
+      isRendered: () => true,
+      onNeverRendered: () => { never = true; },
+      onUserWaitTimeout: () => { wait = true; },
+      neverRenderedMs: 60_000, renderedCapMs: 150, pollMs: 30,
+    });
+    await sleep(400);
+    cancel();
+    check(wait && !never, "gateWatchdog：已渲染分支按宽限上限触发 onUserWaitTimeout（等用户 10 分钟封顶）");
+  }
+
+  // 用例 3（cancel）：正常应答后取消看门狗 → 不再触发任何回调
+  {
+    let fired = false;
+    const cancel = gateWatchdog({
+      isRendered: () => false,
+      onNeverRendered: () => { fired = true; },
+      onUserWaitTimeout: () => { fired = true; },
+      neverRenderedMs: 100, renderedCapMs: 100, pollMs: 30,
+    });
+    cancel();
+    await sleep(220);
+    check(!fired, "gateWatchdog：cancel 后不再触发任何回调（正常应答/作废即撤）");
+  }
+
+  // 用例 4（渲染时刻翻转）：先未渲染、宽限窗口内渲染 → 不判「未渲染」，转而走宽限上限
+  {
+    let never = false, wait = false;
+    let up = false;
+    setTimeout(() => { up = true; }, 60);
+    const cancel = gateWatchdog({
+      isRendered: () => up,
+      onNeverRendered: () => { never = true; },
+      onUserWaitTimeout: () => { wait = true; },
+      neverRenderedMs: 120, renderedCapMs: 150, pollMs: 30,
+    });
+    await sleep(450);
+    cancel();
+    check(!never && wait, "gateWatchdog：宽限窗口内渲染 → 不判未渲染，改按渲染后宽限计时");
+  }
+}
+
 console.log(`\n===== ${pass} 项通过，${fail.length} 项失败 =====`);
 if (fail.length) process.exit(1);
 

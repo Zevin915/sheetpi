@@ -1,7 +1,7 @@
 import { taskLabel } from "./tasks";
 import { addMemoryEntry, listMemoryEntries, removeMemoryEntry, voiceSettingsPatch } from "./memoryTool";
 import { appearancePatch, autosavePatch, companionPatch, conversationPatch, featureToggleRequest, findNeverKeys, replyPatch, scopeWidened, voiceExtrasPatch } from "./assistantTools";
-import { appConfirm } from "./appConfirm";
+import { appConfirm, gateWatchdog } from "./appConfirm";
 import { getMeta, resolveSheet } from "./meta";
 import { getAPI } from "./univer";
 import { correctByPinyin } from "./homophone";
@@ -423,6 +423,10 @@ export function AgentSidebar(props: Props) {
   const confirmDocIdRef = useRef<string>("");
   /** 确认卡是否因「切换工作簿」被自动作废（round 10 nit 4：取消原因如实区分，不再一律「用户取消」） */
   const confirmDiscardSwitchRef = useRef(false);
+  /** 确认卡看门狗的超时原因（round 13：工具回执如实区分「没弹出来」和「用户没响应」，不再一律「用户取消」） */
+  const confirmTimeoutRef = useRef<string | null>(null);
+  /** 确认卡看门狗取消函数（answer/卸载时取消，避免误触发） */
+  const confirmWatchdogCancelRef = useRef<(() => void) | null>(null);
   // 选项卡（ask_user）挂着时的选项列表：handleHeard 要在 busy 期间也能看到它，state 闭包会旧
   const askOptionsRef = useRef<string[] | null>(null);
   const askRef = useRef<((v: any) => void) | null>(null);
@@ -1301,7 +1305,28 @@ export function AgentSidebar(props: Props) {
       confirmRef.current = resolve;
       confirmDocIdRef.current = activeDocId();   // 记下确认卡所在的工作簿（跨簿作废用）
       confirmDiscardSwitchRef.current = false;   // round 10 nit 4：每次新卡重置取消原因
+      confirmTimeoutRef.current = null;          // round 13：每次新卡重置超时原因
       setPending({ name, args, note });
+      // round 13（polish e2e 严重观察）：确认卡挂死治理——「保护这张表」曾 14 分钟无卡无回执无错。
+      // 45s 内从未渲染 ⇒ 卡没弹出来，如实超时；渲染后 10 分钟无响应 ⇒ 等用户的宽限到顶，如实超时。
+      // 两类都按取消收尾，原因写进工具回执（confirmTimeoutRef）。覆盖 sheet-protect/unprotect、
+      // clear-range、delete 等所有 danger/confirm 任务；close-workbook/saveAs 另有各自的 45s 守卫。
+      confirmWatchdogCancelRef.current?.();
+      confirmWatchdogCancelRef.current = gateWatchdog({
+        isRendered: () => {
+          try { return !!document.querySelector(".agent-confirm"); } catch { return false; }
+        },
+        onNeverRendered: () => {
+          confirmTimeoutRef.current = tr("sb.confirmNeverRenderedTimeout");
+          add({ id: nextId(), kind: "status", text: confirmTimeoutRef.current });
+          answer(false);
+        },
+        onUserWaitTimeout: () => {
+          confirmTimeoutRef.current = tr("sb.confirmWaitTimeout");
+          add({ id: nextId(), kind: "status", text: confirmTimeoutRef.current });
+          answer(false);
+        },
+      });
     });
   }
 
@@ -1346,6 +1371,8 @@ export function AgentSidebar(props: Props) {
   }
 
   function answer(ok: boolean) {
+    confirmWatchdogCancelRef.current?.();   // round 13：卡被正常应答/作废即撤看门狗
+    confirmWatchdogCancelRef.current = null;
     confirmRef.current?.(ok);
     confirmRef.current = null;
     setPending(null);
@@ -1575,6 +1602,8 @@ export function AgentSidebar(props: Props) {
       stopRecordingSilently();
       // 关闭侧栏：中止还在跑的 AI 任务，并解开挂起的确认/提问，防止后台继续改表、Promise 永久挂起
       abortRef.current?.abort();
+      confirmWatchdogCancelRef.current?.();   // round 13：撤确认卡看门狗
+      confirmWatchdogCancelRef.current = null;
       confirmRef.current?.(false);
       confirmRef.current = null;
       askRef.current?.(null);
@@ -2013,8 +2042,10 @@ export function AgentSidebar(props: Props) {
               const confirmNote = name === "task" ? taskConfirmNote(String(args?.task ?? ""), args?.params) : undefined;
               const ok = await askConfirm(name, resolvedDisplayArgs(args), confirmNote);
               if (!ok) {
-                // round 10 nit 4：跨簿自动作废的卡按真实原因回执，不再一律「用户取消」
-                const cancelReason = confirmDiscardSwitchRef.current ? tr("sb.stoppedWorkbookSwitched") : "用户取消";
+                // round 10 nit 4 + round 13：跨簿自动作废 / 看门狗超时 / 用户取消——原因如实区分
+                const cancelReason = confirmDiscardSwitchRef.current
+                  ? tr("sb.stoppedWorkbookSwitched")
+                  : (confirmTimeoutRef.current ?? "用户取消");
                 list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: cancelReason }) }];
                 historyRef.current = list;
                 add({ id: nextId(), kind: "tool", name, args, result: tr("sb.cancelledShort") });

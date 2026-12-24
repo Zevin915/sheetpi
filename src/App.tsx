@@ -77,7 +77,7 @@ import {
   ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
-import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionInfo, retightenProtectedSheets, sheetWriteBlocked } from "./appHelpers";
+import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionInfo, retightenProtectedSheets, sheetWriteBlocked, withDialogTimeout } from "./appHelpers";
 import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
@@ -3779,7 +3779,8 @@ export default function App() {
       const snap = await getSnapshot();
       if (!snap) throw new Error(tr("app.err.noSnapshot"));
       const base = (docsRef.current.find((d) => d.key === activeKeyRef.current)?.name ?? tr("app.fallback.sheet")).replace(/\.(csv|xlsx)$/i, "");
-      const r = await exportCsvFile(sheetToCsv(snap, sheetName || undefined), snapshotSheetCount(snap) > 1 ? `${base}-${sheetName || tr("app.fallback.currentSheet")}.csv` : `${base}.csv`);
+      // round 13：导出对话框挂 gate 守卫（saveAs 同款）——45s 无响应如实超时，不再永久挂死
+      const r = await withDialogTimeout(exportCsvFile(sheetToCsv(snap, sheetName || undefined), snapshotSheetCount(snap) > 1 ? `${base}-${sheetName || tr("app.fallback.currentSheet")}.csv` : `${base}.csv`), "导出超时");
       if (!r) return null;
       logEvent({ type: "file.exportCsv", actor: "ai", action: tr("app.btn.exportCsv") });
       return { name: r.name };
@@ -4793,7 +4794,8 @@ export default function App() {
   const exportPageForAI = useCallback(async (page: PageDoc): Promise<{ name: string } | null> => {
     const safeBase = (page.title || "页面").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
     try {
-      const r = await exportHtmlFile(page.html, safeBase + ".html");
+      // round 13：导出对话框挂 gate 守卫（saveAs 同款）——45s 无响应如实超时，不再永久挂死
+      const r = await withDialogTimeout(exportHtmlFile(page.html, safeBase + ".html"), "导出超时");
       if (!r) return null;
       logEvent({ type: "page.export", actor: "ai", action: "page-export" });
       return { name: r.name };
@@ -5648,7 +5650,7 @@ export default function App() {
       {/* 通用确认弹窗（appConfirm，Windows 测试 ⑨）：window.confirm 被 Tauri dialog 插件垫成
           async 函数，同步调用点拿到 Promise 恒真值等于自动点「确定」。点遮罩 = 取消。 */}
       {confirmGate && (
-        <div className="modal-mask" onClick={() => settleConfirm(false)}>
+        <div className="modal-mask" data-app-confirm="1" onClick={() => settleConfirm(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             {confirmGate.opts.title ? <div className="modal-title">{confirmGate.opts.title}</div> : null}
             <div className="modal-hint">{confirmGate.message}</div>

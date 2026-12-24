@@ -514,13 +514,24 @@ function testProtectionAndConvWiring() {
   assert(batchOpsSrc.includes("env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true || env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true"), "move/autofill：源或目标受保护即如实拒");
   assert(batchOpsSrc.includes("env.writeBlocked?.(sheet) === true") && batchOpsSrc.includes("env.writeBlocked?.(sheet, rect) === true"), "move 整行整列路径与 shift：所在表受保护即如实拒");
   // round 10 nits：取消原因如实区分 + 批末切簿检查
-  assert(sidebar2.includes("confirmDiscardSwitchRef.current = true") && sidebar2.includes('tr("sb.stoppedWorkbookSwitched") : "用户取消"'), "确认卡：跨簿自动作废的取消原因如实回执（不再一律「用户取消」）");
+  assert(sidebar2.includes("confirmDiscardSwitchRef.current = true") && sidebar2.includes('confirmDiscardSwitchRef.current') && sidebar2.includes('sb.stoppedWorkbookSwitched') && sidebar2.includes('confirmTimeoutRef.current ?? "用户取消"'), "确认卡：跨簿自动作废的取消原因如实回执（round 13 起区分 跨簿作废/超时/用户取消，不再一律「用户取消」）");
   assert(sidebar2.includes("if (!!runDocId && activeDocId() !== runDocId) {\n            add(") || sidebar2.includes("批末补一道检查"), "工具批末：切簿后不再多跑一轮模型调用（最后一个调用被作废的边界）");
   // round 11（0b3305ea 复审四条 minor）
   assert(batchOpsSrc.includes("blockedMoveArea") && batchOpsSrc.includes('{ sheet: blockedMoveArea.sheetName }'), "move：报错点名实际受保护的那张表（跨表移动源被拦不再误报目标名）");
   assert(appSrcR9.includes("else if (replaced === 0) receipt.cancelled = true;"), "find-replace：混合 blocked/writable 下用户取消保留 cancelled 标记（不再被 blockedSheets 吞掉）");
   assert(appSrcR9.includes("const freshAll = (await collectSearchHitsWith(tmpCtx)).filter(inSelection);") && appSrcR9.includes("tmpCtx.setSearchResults?.(freshAll)"), "find-replace：面板列表刷新直调 collectSearchHitsWith（round 12：绕过 writable 过滤覆盖版才真正生效）——受保护表的命中不再从面板悄悄消失");
   assert(src("../src/tasks.ts").includes('"blockedSheets", "perSheet"'), "工具回执截断：blockedSheets/perSheet 进可裁键（大工作簿回执不再退化成半截 JSON 预览）");
+  // round 13（polish e2e #1x + 严重观察）：resize 护栏 + 确认卡挂死看门狗
+  const toolRunnerSrc13 = src("../src/agent/toolRunner.ts");
+  assert(toolRunnerSrc13.includes("行高列宽此前会弹引擎保护模态") && (toolRunnerSrc13.match(/sheetWriteBlocked\(/g) ?? []).length >= 5, "resize：受保护表行高列宽先如实拒（不再弹引擎保护模态+谎报成功）");
+  const appConfirmSrc = src("../src/appConfirm.ts");
+  assert(appConfirmSrc.includes("export function gateWatchdog") && appConfirmSrc.includes("onNeverRendered") && appConfirmSrc.includes("renderedCapMs ?? 600_000"), "gateWatchdog：共享看门狗（45s 未渲染如实超时 / 渲染后 10 分钟封顶）");
+  assert(appConfirmSrc.includes("APP_CONFIRM_SELECTOR") && src("../src/App.tsx").includes('data-app-confirm="1"'), "appConfirm：弹窗挂看门狗（DOM 标记探测渲染）");
+  assert(sidebar2.includes("gateWatchdog({") && sidebar2.includes("confirmNeverRenderedTimeout") && sidebar2.includes("confirmWaitTimeout") && sidebar2.includes("confirmTimeoutRef.current ?? \"用户取消\""), "确认卡：挂双档看门狗，超时原因如实进工具回执（不再无限挂死）");
+  const zhPack13 = src("../src/i18n/zh-CN.ts"), enPack13 = src("../src/i18n/en-US.ts");
+  assert(zhPack13.includes("确认卡未能弹出（45 秒无渲染），已超时取消") && enPack13.includes("no render within 45s"), "i18n：确认卡未渲染超时文案 zh+en");
+  assert(zhPack13.includes("确认等待超时（10 分钟无操作），已自动取消") && enPack13.includes("10 minutes of inactivity"), "i18n：确认等待超时文案 zh+en");
+  assert(src("../src/App.tsx").includes("withDialogTimeout(exportCsvFile") && src("../src/App.tsx").includes("withDialogTimeout(exportHtmlFile"), "导出对话框：CSV/页面导出挂 45s 守卫（saveAs 同款）");
   // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
   const sidebar = src("../src/AgentSidebar.tsx");
   const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));

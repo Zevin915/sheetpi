@@ -2012,6 +2012,8 @@ export const zhCN = {
     stoppedByUser: "用户已停止",
     stoppedWorkbookSwitched: "切换了工作簿，本任务已停止",
     confirmDiscardedWorkbookSwitched: "已切换工作簿，原确认卡作废（未执行）",
+    confirmNeverRenderedTimeout: "确认卡未能弹出（45 秒无渲染），已超时取消",
+    confirmWaitTimeout: "确认等待超时（10 分钟无操作），已自动取消",
     noTextReply: "（无文字回复）",
     toolRoundsLimit: "已达到 {n} 轮工具调用上限，已停止。可以先把任务拆小、选中目标区域，或到 设置 → 智能 → 工具轮数上限 调高。",
     balanceNotConnected: "未连接：无法查询余额",

@@ -2017,6 +2017,8 @@ export const enUS: MessageTree = {
     stoppedByUser: "Stopped by the user",
     stoppedWorkbookSwitched: "Workbook switched; this task was stopped",
     confirmDiscardedWorkbookSwitched: "Workbook switched - the pending confirmation was discarded (not executed)",
+    confirmNeverRenderedTimeout: "The confirmation card never appeared (no render within 45s) - timed out and cancelled",
+    confirmWaitTimeout: "Confirmation timed out after 10 minutes of inactivity - cancelled automatically",
     noTextReply: "(no text reply)",
     toolRoundsLimit: "Reached the {n}-round tool-call limit and stopped. Try splitting the task, selecting the target range, or raising Settings → Assistant → Max tool rounds.",
     balanceNotConnected: "Not connected: can't check the balance",

@@ -302,6 +302,23 @@ export function retightenProtectedSheets(api?: any): void {
   } catch { /* 鉴权层不可用就保持现状；写入路径另有 sheetWriteBlocked 规则优先的兜底 */ }
 }
 
+/**
+ * 助手通路的弹窗守卫（round 5 saveAs 同款推广为共享助手，round 13）：系统保存/导出对话框
+ * 45 秒无结果即如实超时（错误消息带 label），不再永久挂死。确认/门卡的挂死治理走 appConfirm 的
+ * gateWatchdog（分「未渲染 45s」与「渲染后 10 分钟」两档），不走这里。
+ */
+export async function withDialogTimeout<T>(p: Promise<T>, label: string, ms = 45_000): Promise<T> {
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_, rej) => {
+    timer = window.setTimeout(() => rej(new Error(`${label}（${Math.round(ms / 1000)} 秒无响应）`)), ms);
+  });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    if (timer) window.clearTimeout(timer);
+  }
+}
+
 /** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */
 export function blankSnapshot(sheetName = "Sheet1") {
   const uid = "sx" + Math.random().toString(36).slice(2, 8);
