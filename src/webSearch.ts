@@ -31,6 +31,16 @@ export type WebSummary = {
   citations: number;
 };
 
+/** 客户端工具名（web_search / read_url）：按可用性决定是否进请求的 tools（webSearchMode） */
+export const CLIENT_WEB_TOOL_NAMES = new Set(["web_search", "read_url"]);
+
+/** 联网可用性判定（纯函数）：off=声明里没有联网工具；server=DeepSeek 服务端工具（仅 deepseek-flash）；client=应用内置搜索（本地 provider / 其他 DeepSeek 模型） */
+export type WebSearchMode = "server" | "client" | "off";
+export function webSearchMode(webSearch: boolean, kind: "deepseek" | "openai", model: string): WebSearchMode {
+  if (!webSearch) return "off";
+  return kind === "deepseek" && modelSupportsWebSearch(model) ? "server" : "client";
+}
+
 /** 在对话请求的 tools 里追加这两项即开启；由模型自行决定什么时候搜 */
 export const DEEPSEEK_SERVER_TOOLS = [{ type: "deepseek_web_search" }, { type: "deepseek_read_url" }] as const;
 

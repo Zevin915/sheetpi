@@ -61,3 +61,17 @@ export async function setCloseToTray(enabled: boolean): Promise<void> {
   if (!nativeAvailable()) return;
   await invoke("sheetpi_set_close_to_tray", { enabled });
 }
+
+/** 客户端联网搜索（Ask 2026-12-24）：桌面版走原生命令绕 CORS；Web 端返回错误回执（模型改用已知知识） */
+export interface WebSearchResult { title: string; url: string; snippet: string }
+export async function nativeWebSearch(query: string): Promise<WebSearchResult[]> {
+  if (!nativeAvailable()) throw new Error("联网搜索仅桌面版可用（Web 版没有这个通道）");
+  return invoke<WebSearchResult[]>("sheetpi_web_search", { query });
+}
+
+/** 读网页正文（Ask 2026-12-24）：http/https + 内网黑名单 + HTML 转文本（≤30k 字符） */
+export interface ReadUrlResult { text: string; truncated: boolean }
+export async function nativeReadUrl(url: string): Promise<ReadUrlResult> {
+  if (!nativeAvailable()) throw new Error("读网页仅桌面版可用（Web 版没有这个通道）");
+  return invoke<ReadUrlResult>("sheetpi_read_url", { url });
+}

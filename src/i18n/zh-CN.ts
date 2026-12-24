@@ -200,7 +200,7 @@ export const zhCN = {
     wakeWordNote: "唤醒监听时说“{word}，描述统计当前表”。名字可改。",
     wakeWordNote2: "唤醒监听时说“{word}，描述统计当前表”。名字可改。",
     webSearchLabel: "联网搜索与阅读链接",
-    webSearchLocalNote: "本地提供方不走 DeepSeek 服务端工具，联网搜索不可用。",
+    webSearchLocalNote: "本地提供方走应用内置搜索（桌面版；结果页改版可能失败）；DeepSeek 走服务端搜索（仅 deepseek-flash 支持）。",
     webSearchNote: "打开后，遇到新闻、价格、版本这类时效性问题、或你发了链接时，AI 会自动联网搜索 / 打开链接再回答，并附上来源。搜索由 DeepSeek 服务端完成，不另收搜索费（只算 Token；深度搜索会多花一些）。目前仅 deepseek-flash 支持；也可以在聊天输入框上方随时开关。",
     webSearchNote2: "打开后，遇到新闻、价格、版本这类时效性问题、或你发了链接时，AI 会自动联网搜索 / 打开链接再回答，并附上来源。搜索由 DeepSeek 服务端完成，不另收搜索费（只算 Token；深度搜索会多花一些）。目前仅 deepseek-flash 支持；也可以在聊天输入框上方随时开关。",
     wholeSheet: "允许读取整表",
@@ -2701,6 +2701,11 @@ export const zhCN = {
     nothingToClear: "这个区域里没有可清除的内容。",
     engineRefused: "引擎没有执行这次操作（通常是位置不合法），什么都没有改动。",
     engineThrew: "引擎执行时出错：{msg}。请检查区域后重试。",
+  },
+  webSearch: {
+    noResults: "没有搜到结果；请换个关键词再试，或改用你已知的知识回答",
+    fallbackNote: "联网搜索这次失败了：请如实告诉用户，并用你已知的知识回答（不要编造来源）",
+    truncated: "网页文本过长已截断，只返回前一部分",
   },
   voiceSettings: {
     applied: "已生效（语音设置立即应用）",

@@ -276,7 +276,7 @@ function testWebSearch() {
   assert(agent.includes('...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : [])'), "联网：开关打开时才声明服务端工具（仅 deepseek，kind 门控）");
   assert((sidebar.match(/withServerTools\(\{ role: "assistant" as const/g) ?? []).length === 2, "联网：两条进入历史的回复（带工具调用的、最终回答）都带上搜索记录");
   assert(sidebar.includes("buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn)"), "联网：手册按开关状态说明");
-  assert(sidebar.includes("modelSupportsWebSearch(model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；不支持的模型不声明");
+  assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");
   // 曾经用“本地覆盖值”记住按钮状态：点过一次之后就一直压过设置页的值，设置页勾选后按钮不跟着变
   assert(!sidebar.includes("webOverride") && sidebar.includes("props.onWebSearchChange ? !!props.webSearch"), "联网：开关以 App 传来的偏好为准，设置页的改动会同步");
   assert(prefs.includes("prefs.webSearch = prefs.webSearch === true;") && zhPack.includes("联网搜索与阅读链接"), "联网：旧存档按关闭处理；设置页有开关");

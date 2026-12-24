@@ -23,7 +23,8 @@ import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
 import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
-import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
+import { foldServerEvents, summarizeServerTools, webSearchMode, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
+import { nativeReadUrl, nativeWebSearch } from "./native";
 import type { AiProviderConfig } from "./provider";
 import type { AgentApiBus } from "./assistantApi";
 import { pickConversationForDoc } from "./assistantApiStore";
@@ -342,7 +343,10 @@ export function AgentSidebar(props: Props) {
   // App 没接保存回调时才退回本组件的状态。只有 deepseek-flash 支持这两个服务端工具；本地提供方没有服务端工具，强制关闭
   const [webLocal, setWebLocal] = useState<boolean>(false);
   const webSearch = props.onWebSearchChange ? !!props.webSearch : (webLocal || !!props.webSearch || !!storedPrefs?.webSearch);
-  const webOn = isDeepSeek && webSearch && modelSupportsWebSearch(model);
+  // 联网可用性（Ask 2026-12-24）：server=DeepSeek 服务端工具（仅 deepseek-flash）；client=应用内置搜索（本地 provider / 其他模型）；off=都不开
+  const webMode = webSearchMode(webSearch, provider.kind, model);
+  const webOn = webMode === "server";
+  const clientSearch = webMode === "client";
   const toggleWeb = () => {
     const next = !webSearch;
     if (props.onWebSearchChange) props.onWebSearchChange(next);
@@ -1331,6 +1335,8 @@ export function AgentSidebar(props: Props) {
 
   function isWriteCall(name: string, args: any): boolean {
     if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet" || name === "read_page_image" || name === "capture_page") return false;
+    // 设置类/联网类工具不改表格：问答模式下也可用（voice_settings/memory 的写入自带确认或即时生效）
+    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url") return false;
     if (name === "task") return taskRisk(String(args?.task ?? ""), args?.params ?? {}) !== "read";
     if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
@@ -1351,7 +1357,7 @@ export function AgentSidebar(props: Props) {
 
   /** 统一模型调用：真实流式；e2e 可注入 __SHEETPI__.agentMock（非流式） */
   type ModelOut = { content: string; tool_calls: any[] | null; usage?: UsageInfo; server_tool_calls?: any[]; annotations?: any[] };
-  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void, web = false, onServerTool?: (ev: ServerToolEvent) => void): Promise<ModelOut> {
+  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void, web = false, onServerTool?: (ev: ServerToolEvent) => void, clientSearch = false): Promise<ModelOut> {
     const mock = (window as any).__SHEETPI__?.agentMock;
     if (mock) {
       const res = await mock({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, webSearch: web });
@@ -1364,7 +1370,7 @@ export function AgentSidebar(props: Props) {
         ...(Array.isArray(msg.annotations) && msg.annotations.length ? { annotations: msg.annotations } : {}),
       };
     }
-    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, onServerTool, provider });
+    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, clientWebSearch: clientSearch, onServerTool, provider });
   }
 
   function updateSuggest(value: string, pos: number) {
@@ -1890,7 +1896,7 @@ export function AgentSidebar(props: Props) {
             streamed += t;
             setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: streamed } : m)));
             if (voiceMode && listenModeRef.current === "realtime") speakWhileStreaming(speech, streamed);
-          }, webOn, onServerTool);
+          }, webOn, onServerTool, clientSearch);
         } catch (e) {
           setMessages((prev) => prev.filter((m) => m.id !== streamId));
           throw e;
@@ -2085,6 +2091,23 @@ export function AgentSidebar(props: Props) {
                     }
                   }
                 } else out = { error: tf("memory.unknownAction", {}) };
+              }
+              else if (name === "web_search") {
+                // Ask（2026-12-24）：客户端联网搜索——桌面版走原生命令绕 CORS；失败给 {error} 回执，模型改用自身知识回答
+                try {
+                  const results = await nativeWebSearch(String(args.query ?? ""));
+                  out = { query: String(args.query ?? ""), count: results.length, results, note: results.length ? "" : tf("webSearch.noResults", {}) };
+                } catch (e: any) {
+                  out = { error: String(e?.message ?? e), note: tf("webSearch.fallbackNote", {}) };
+                }
+              }
+              else if (name === "read_url") {
+                try {
+                  const page = await nativeReadUrl(String(args.url ?? ""));
+                  out = { url: String(args.url ?? ""), text: page.text, truncated: page.truncated, note: page.truncated ? tf("webSearch.truncated", {}) : "" };
+                } catch (e: any) {
+                  out = { error: String(e?.message ?? e), note: tf("webSearch.fallbackNote", {}) };
+                }
               }
               else out = await runTool(name, args);
             }

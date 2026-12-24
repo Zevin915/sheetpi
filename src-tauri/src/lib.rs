@@ -1,4 +1,5 @@
 mod assistant_api;
+mod web_search;
 mod native;
 mod sparse;
 #[cfg(feature = "test-hooks")]
@@ -286,6 +287,8 @@ pub fn run() {
         .manage(OpenQueue::default())
         .manage(assistant_api::AssistantApiState::default())
         .invoke_handler(tauri::generate_handler![
+            web_search::sheetpi_web_search,
+            web_search::sheetpi_read_url,
             native::native_xlsx_info,
             native::native_xlsx_query,
             native::native_open,

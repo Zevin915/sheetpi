@@ -146,7 +146,7 @@ export function AiSettings({ prefs, onChange, apiKey, onApiKey, hasKey, onForget
         )}
         <div className="pref-row">
           <label className="pref-check">
-            <input type="checkbox" checked={isDeepSeek && !!prefs.webSearch} disabled={!isDeepSeek} onChange={(e) => onChange({ webSearch: e.target.checked })} />
+            <input type="checkbox" checked={!!prefs.webSearch} onChange={(e) => onChange({ webSearch: e.target.checked })} />
             {t("aiSettings.webSearchLabel")}
           </label>
           <span className="pref-note">

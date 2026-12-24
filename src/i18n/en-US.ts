@@ -205,7 +205,7 @@ export const enUS: MessageTree = {
     wakeWordNote: "With wake listening on, say \"{word}, describe this sheet\". You can change the word.",
     wakeWordNote2: "With wake listening on, say \"{word}, describe this sheet\". You can change the word.",
     webSearchLabel: "Web search and link reading",
-    webSearchLocalNote: "The local provider has no DeepSeek server-side tools, so web search is unavailable.",
+    webSearchLocalNote: "The local provider uses the built-in app search (desktop; the results page may change and break). DeepSeek uses its server-side search (deepseek-flash only).",
     webSearchNote: "When on, for time-sensitive questions — news, prices, versions — or when you paste a link, the AI searches the web or opens the link before answering, with sources. Searching runs on DeepSeek's servers at no extra fee (only tokens; deep search costs a bit more). Only deepseek-flash supports it for now. You can also toggle it above the chat input.",
     webSearchNote2: "When on, for time-sensitive questions — news, prices, versions — or when you paste a link, the AI searches the web or opens the link before answering, with sources. Searching runs on DeepSeek's servers at no extra fee (only tokens; deep search costs a bit more). Only deepseek-flash supports it for now. You can also toggle it above the chat input.",
     wholeSheet: "Allow whole-sheet reading",
@@ -2706,6 +2706,11 @@ export const enUS: MessageTree = {
     nothingToClear: "Nothing to clear in this range.",
     engineRefused: "The engine did not perform the operation (usually an invalid position). Nothing was changed.",
     engineThrew: "The engine failed: {msg}. Please check the range and try again.",
+  },
+  webSearch: {
+    noResults: "No results. Try different keywords, or answer from your own knowledge",
+    fallbackNote: "Web search failed this time: tell the user honestly and answer from your own knowledge (do not invent sources)",
+    truncated: "Page text was too long and got truncated; only the first part is returned",
   },
   voiceSettings: {
     applied: "Applied (voice settings take effect immediately)",
