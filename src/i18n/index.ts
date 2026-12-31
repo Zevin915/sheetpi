@@ -106,8 +106,9 @@ export function onLangChange(fn: (lang: Lang) => void): () => void {
 }
 
 /** 平台判定：macOS 显示 ⌘/⇧/⌥，Windows/Linux 显示 Ctrl/Shift/Alt（Windows 测试 W8）。
- *  只认 UA 里的 Mac/iOS 字样；Node（无 navigator）按非 Mac 处理，替换成 Ctrl 形式。 */
-const IS_MAC = (() => {
+ *  只认 UA 里的 Mac/iOS 字样；Node（无 navigator）按非 Mac 处理，替换成 Ctrl 形式。
+ *  0.2.1 起也用于窗口布局分支（macOS 红绿灯区让位 / Windows 自绘三钮），导出复用。 */
+export const IS_MAC = (() => {
   try { return /Mac|iPhone|iPad/i.test((globalThis as any).navigator?.userAgent ?? ""); } catch { return false; }
 })();
 

@@ -191,6 +191,8 @@ pnpm tauri build
 
 ### 官网部署（sheetpi.com / EdgeOne Makers）
 
+> **发版流程**：完整发版 checklist（版本 bump → 构建 → 静默安装验证 → bundle 交付 → 官网 / app.sheetpi.com/app/ 更新 → Mac dmg）见 [DEPLOYMENT.md](DEPLOYMENT.md)，发版照单走。
+
 **站点产物**：`../sheetpi-site/`（单文件 `index.html` + `assets/`，纯静态，10 个文件约 716 KB）。与应用 `dist/` 是两套东西：官网改 `sheetpi-site/`，别改 `dist/`。
 
 **首次部署**（`edgeone` CLI 已登录 Zevin，APPID 1305378578）：

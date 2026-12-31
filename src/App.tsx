@@ -94,7 +94,9 @@ import { FormulaConfirmModal, type FormulaConfirmModalCtx } from "./modals/Formu
 import { FieldMenu, type FieldMenuCtx } from "./popovers/FieldMenu";
 import { SheetsManagerPopover, type SheetsManagerPopoverCtx } from "./popovers/SheetsManagerPopover";
 import "./App.css";
-import { useT, getLang, t as tr, tf as trf } from "./i18n";
+import { useT, getLang, IS_MAC, t as tr, tf as trf } from "./i18n";
+// Windows 自绘窗口三钮（0.2.1）：minimize/toggleMaximize/close；模块只在浏览器里被 import 不触发内部访问
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { decidePivotPreservation, patchPivotRaw, consumePivotSaveReport, type PreservationDecision } from "./pivot/preserve";
 import { parsePivotsFromRaw, pivotListFromRaw, parseA1Span, type ParsedPivot } from "./pivot/parse";
 import { clearPivotDefs, consumePivotSaveOutput, dropReplacedImportedTables, getPivotDefs, getPivotDefsForSnapshot, readPivotSourceGrid, readPivotSourceGridTyped, refreshPivot, registerPivotDef, applyPivotRespec, withPivotWriteLock, type ImportedOriginInfo } from "./pivot/pivotStore";
@@ -265,12 +267,25 @@ export default function App() {
     if (tr.right > br.right) bar.scrollLeft += tr.right - br.right + 8;
     else if (tr.left < br.left) bar.scrollLeft -= br.left - tr.left + 8;
   }, [activeKey, docs.length]);
+  /* 页签溢出标记（0.2.1 工作簿列表按钮）：doc-tabs 放不下全部页签时按钮显示小圆点角标。
+     条宽变化（窗口缩放/侧栏开合）走 ResizeObserver；页签增删改名走 docs 依赖 */
+  const [docTabsOverflow, setDocTabsOverflow] = useState(false);
+  useEffect(() => {
+    const bar = document.querySelector(".doc-tabs") as HTMLElement | null;
+    if (!bar) return;
+    const check = () => setDocTabsOverflow(bar.scrollWidth > bar.clientWidth + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(bar);
+    window.addEventListener("resize", check);
+    return () => { ro.disconnect(); window.removeEventListener("resize", check); };
+  }, [docs]);
   const [autoSave, setAutoSave] = useState(() => {
     try { const v = localStorage.getItem("sheetpi.autosave"); return v === null ? canWriteBack : v === "1"; }
     catch { return canWriteBack; }
   });
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets" | "dateTools";
+  type PopKind = "recents" | "color" | "bg" | "freeze" | "clear" | "dataTools" | "valign" | "numfmt" | "align" | "group" | "sheets" | "dateTools" | "docList";
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => { setPop(null); setSheetSel([]); };
@@ -5186,10 +5201,14 @@ export default function App() {
   return (
     // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
     // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}
+    <div className={"app" + (isTauri && IS_MAC ? " mac" : "") + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}
       style={{ "--agent-w": `${aiPrefs.agentWidthPx}px` } as React.CSSProperties}>
-      {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
-      <div className="topbar titlebar" ref={titlebarRef}>
+      {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ----------
+          0.2.1 桌面端这行就是窗口的标题栏：整行 data-tauri-drag-region="deep" 可拖动窗口
+          （拖拽脚本自动放行行内按钮/输入类交互元素，双击空白区切换最大化，见 tauri 注入的 drag.js）。
+          macOS 用系统红绿灯（overlay 标题栏，行左 80px 让位，.mac .titlebar）；
+          Windows 去掉原生边框后行右自绘 最小化/最大化/关闭 三钮。 */}
+      <div className="topbar titlebar" ref={titlebarRef} data-tauri-drag-region="deep">
         {has("fullscreenBtn") && (
           <button
             className="logo"
@@ -5204,6 +5223,17 @@ export default function App() {
             <span className="logo-name">SheetPi</span>
           </button>
         )}
+        {/* 工作簿列表按钮（0.2.1 主人定稿）：SheetPi 图标之后、第一个页签之前。
+            悬停弹出全部打开的工作簿列表（沿用工具栏悬停弹层参数：enter 立即弹出，移出按钮与列表经
+            hoverCloseDelay 收起，Esc/点外部收起）；页签被挤出视野时显示小圆点角标；
+            点击按钮本身开合（兜底，触屏/键盘可达）。 */}
+        <button
+          className={"icon-btn doc-list-btn" + (docTabsOverflow ? " has-more" : "") + (pop?.kind === "docList" ? " on" : "")}
+          title={tr("app.tip.docList")}
+          aria-label={tr("app.tip.docList")}
+          onMouseEnter={(e) => openPop("docList", e.currentTarget)}
+          onClick={(e) => (pop?.kind === "docList" ? closePop() : openPop("docList", e.currentTarget))}
+        ><Icon name="toc" /></button>
         <div className="doc-tabs">
           {docs.map((d) => (
             <div key={d.key} className={"doc-tab" + (d.key === activeKey ? " active" : "")} title={d.name}>
@@ -5272,6 +5302,21 @@ export default function App() {
         <button className="icon-btn settings-gear" title={tr("app.tip.settings")} onClick={() => { logFeature("settings.open"); setShowSettings(true); }}>
           <IconSettings size={18} stroke={1.7} />
         </button>
+        {/* Windows 端自绘窗口三钮（0.2.1：原生标题栏已并入页签行）。macOS 用系统红绿灯，不渲染。
+            关闭钮走 close() → Rust CloseRequested：与原生 X 完全同一条路（关到托盘 / 未保存握手都复用） */}
+        {isTauri && !IS_MAC && (
+          <div className="win-controls">
+            <button className="win-btn" title={tr("app.tip.minimize")} onClick={() => void getCurrentWindow().minimize()}>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10" stroke="currentColor" fill="none" /></svg>
+            </button>
+            <button className="win-btn" title={tr("app.tip.maximizeRestore")} onClick={() => void getCurrentWindow().toggleMaximize()}>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" fill="none" /></svg>
+            </button>
+            <button className="win-btn win-close" title={tr("app.tip.close")} onClick={() => void getCurrentWindow().close()}>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" fill="none" /></svg>
+            </button>
+          </div>
+        )}
       </div>
 
       {largeFileNotice && (
@@ -6182,6 +6227,28 @@ export default function App() {
       )}
 
       {pop && pop.kind === "sheets" && <SheetsManagerPopover ctx={sheetsManagerPopoverCtx} />}
+
+      {/* 工作簿列表（0.2.1）：全部打开的工作簿，当前项高亮；点选切换（activeKey 变化后既有 effect 会把页签条滚到它）。
+          行样式复用 sheet-mgr；切换后弹层保持打开（与工作表管理一致），移出后经悬停延迟收起 */}
+      {pop && pop.kind === "docList" && (
+        <Popover anchor={pop.anchor} onClose={closePop} width={280}>
+          <div className="popover-title">{tr("app.tip.docList")}</div>
+          <div className="sheet-mgr-list">
+            {docs.map((d) => {
+              const active = d.key === activeKey;
+              return (
+                <div className={"sheet-mgr-row" + (active ? " active" : "")} key={d.key}>
+                  <button className="sheet-mgr-name" title={d.name} onClick={() => void switchDoc(d.key)}>
+                    {(active ? dirty : d.dirty) && <span className="doc-dot">●</span>}
+                    <span className="doc-name">{d.name}</span>
+                  </button>
+                  {active && <span className="sheet-mgr-tag active-tag">{tr("sheetMgr.tagActive")}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </Popover>
+      )}
 
       {pop && pop.kind === "clear" && (
         <Popover anchor={pop.anchor} onClose={closePop} width={180}>

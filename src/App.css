@@ -688,6 +688,35 @@ body { background: var(--bg); }
   flex: none; overflow: hidden;
 }
 .titlebar .doc-tabs { flex: 1 1 auto; }
+/* 0.2.1 桌面端这行兼做窗口标题栏（见 App.tsx data-tauri-drag-region="deep"）。
+   macOS：overlay 标题栏，系统红绿灯浮在本行左上（默认位置），行左留出红绿灯区。
+   Windows：原生边框已去（Rust 端 set_decorations(false)），行右自绘窗口三钮，样式贴 Windows 标题钮：
+   方形、悬浮变色，关闭钮红底白叉 */
+.mac .titlebar { padding-left: 80px; }
+/* 工作簿列表按钮（0.2.1）：logo 后、页签前；有页签被挤出视野时右上角小圆点角标。
+   贴住 SheetPi 名字（主人反馈离 logo 太宽）：logo 的 margin-right 归零（它后面现在恒为列表按钮），
+   行 gap 用 -6px 抵消（两盒相接不重叠），按钮收窄到 24px——名字到图标 ≈15px（原 ≈34px） */
+.logo { margin-right: 0; }
+.doc-list-btn { position: relative; width: 24px; }
+.logo + .doc-list-btn { margin-left: -6px; }
+.doc-list-btn.has-more::after {
+  content: ""; position: absolute; top: 2px; right: 2px;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: var(--warn-text);
+}
+.doc-list-btn .icon-svg { font-size: 16px; }
+.win-controls { display: flex; align-items: center; flex: none; }
+.win-controls .win-btn {
+  width: 42px; height: var(--btn-size, 30px);
+  margin: 0; padding: 0; border: none; border-radius: 0;
+  background: transparent; color: var(--text-2);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: default;
+}
+.win-controls .win-btn:hover { background: var(--surface-2); color: var(--text-1); }
+.win-controls .win-btn:active { background: var(--surface-3); color: var(--text-1); }
+.win-controls .win-btn.win-close:hover { background: #e81123; color: #fff; }
+.win-controls .win-btn.win-close:active { background: #c50f1f; color: #fff; }
 /* 2026-12-24：工具栏内行——单行永不换行，overflow hidden 无滚动条（scrollLeft 由 JS 驱动）。
    底边框移到外层 .tb-wrap（见下），让按钮列与内行共用同一条线 */
 .actionbar {

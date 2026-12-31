@@ -428,6 +428,12 @@ fn placement_within_screen(screen: (f64, f64), window: (f64, f64)) -> ((f64, f64
 /// 用户之后照常可以拖拽缩放。
 fn fit_main_window(app: &tauri::App) {
     let Some(win) = app.get_webview_window("main") else { return };
+    // 0.2.1（追加范围）：Windows 端也把原生标题栏并进页签行——去掉原生边框，页签行右上角用前端自绘三钮。
+    // 这里不能写进 tauri.conf.json 的 decorations:false：那份配置 macOS 也生效，会把红绿灯一起去掉；
+    // macOS 走 titleBarStyle Overlay（红绿灯浮在页签行左侧），Windows 端运行时单独去边框。
+    // 窗口此刻还不可见（visible=false），show 之前改完不闪边框。边缘 resize 由 tao 的 WM_NCHITTEST 自带。
+    #[cfg(target_os = "windows")]
+    let _ = win.set_decorations(false);
     let want = app
         .config()
         .app
