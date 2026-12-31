@@ -215,6 +215,20 @@ export function PivotFieldPanel({ data, onClose, onDirty, showToast }: PivotFiel
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cfg, autoApply]);
 
+  // 主人反馈（2026-12-20）：点修改/新增后编辑器在面板底部，视口没滚下去看起来像没反应——
+  // 编辑器一打开就把面板滚动区滚到底，让编辑器进入视野
+  useEffect(() => {
+    if (!calcEditor) return;
+    // 等 React 提交编辑器 DOM 后再滚：scrollIntoView 让浏览器自己找真正的滚动祖先（split 布局里可能是内层列）
+    const t = window.setTimeout(() => {
+      const ed = rootRef.current?.querySelector(".pivot-calc-editor");
+      ed?.scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
+      const body = rootRef.current?.querySelector(".pivot-panel-body");
+      if (body) body.scrollTop = body.scrollHeight;
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [calcEditor]);
+
   const calcBlock = (
     <div className="pivot-calc-block">
       <div className="pivot-calc-title">{t("pivot.pv2.calcTitle")}</div>

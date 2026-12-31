@@ -55,3 +55,23 @@ export const nativePage = (path: string, sheet: string, offset: number, limit = 
  *  url 为完整 chat/completions 地址；body 是已序列化的 JSON 字符串；返回响应体原文。 */
 export const localChat = (url: string, apiKey: string, body: string) =>
   invoke<string>("sheetpi_local_chat", { url, apiKey, body });
+
+/** 关闭按钮最小化到系统托盘（Ask 2026-12-24）：把 uiPrefs.closeToTray 推给 Rust；仅桌面版可用，Web 端调用静默忽略 */
+export async function setCloseToTray(enabled: boolean): Promise<void> {
+  if (!nativeAvailable()) return;
+  await invoke("sheetpi_set_close_to_tray", { enabled });
+}
+
+/** 客户端联网搜索（Ask 2026-12-24）：桌面版走原生命令绕 CORS；Web 端返回错误回执（模型改用已知知识） */
+export interface WebSearchResult { title: string; url: string; snippet: string }
+export async function nativeWebSearch(query: string): Promise<WebSearchResult[]> {
+  if (!nativeAvailable()) throw new Error("联网搜索仅桌面版可用（Web 版没有这个通道）");
+  return invoke<WebSearchResult[]>("sheetpi_web_search", { query });
+}
+
+/** 读网页正文（Ask 2026-12-24）：http/https + 内网黑名单 + HTML 转文本（≤30k 字符） */
+export interface ReadUrlResult { text: string; truncated: boolean }
+export async function nativeReadUrl(url: string): Promise<ReadUrlResult> {
+  if (!nativeAvailable()) throw new Error("读网页仅桌面版可用（Web 版没有这个通道）");
+  return invoke<ReadUrlResult>("sheetpi_read_url", { url });
+}

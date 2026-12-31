@@ -331,7 +331,7 @@ function testWiring() {
   const toolRunner = src("../src/agent/toolRunner.ts");
   assert(toolRunner.includes('name === "range_batch_op"'), "接线：toolRunner 有 range_batch_op 分支");
   assert(toolRunner.includes('|| name === "range_batch_op"'), "接线：skipRangeExpand 跳过 range_batch_op");
-  assert(toolRunner.includes('runBatchOp(String(args?.action ?? ""), args, { api, mark })'), "接线：toolRunner 把参数转发给 runBatchOp");
+  assert(toolRunner.includes('runBatchOp(String(args?.action ?? ""), args, {') && toolRunner.includes("writeBlocked: (sheet, rect) => sheetWriteBlocked(sheet"), "接线：toolRunner 把参数转发给 runBatchOp（env 带 writeBlocked 预查谓词，round 9 保护拦截如实报错）");
   const taskRunner = src("../src/features/taskRunner.ts");
   assert(taskRunner.includes('case "clear-range": return runAgentTool("range_batch_op", { action: "clear", ...p });'), "接线：taskRunner 有 clear-range case");
   assert(taskRunner.includes('case "copy-range": return runAgentTool("range_batch_op", { action: "copy", ...p });'), "接线：taskRunner 有 copy-range case");

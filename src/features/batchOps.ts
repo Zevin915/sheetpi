@@ -209,7 +209,14 @@ export function sameRect(a: Rect, b: Rect): boolean {
 /* 执行器段                                                                    */
 /* ========================================================================== */
 
-export interface BatchEnv { api: any; mark(): void }
+export interface BatchEnv {
+  api: any;
+  mark(): void;
+  /** 写入预查谓词（round 9；由调用方注入 sheetWriteBlocked——本模块刻意不静态依赖 appHelpers/univer）。
+   *  rect 省略时按表级（工作表保护/工作簿只读）判定。返回三态：true=拒 / false=可写 / null=状态不可读
+   *  （真值判断下 null 按「可写」放行，与 F3 口径一致）。 */
+  writeBlocked?(sheet: any, rect?: Rect): boolean | null;
+}
 
 function listSep(): string {
   return t("common.listSeparator");
@@ -419,6 +426,12 @@ async function runClear(args: any, env: BatchEnv): Promise<Record<string, unknow
   }
   const area = resolveArea(api, args?.sheet, args?.range, "range");
   const { sheet, rect, rangeA1, sheetName } = area;
+
+  // round 9：受保护表的清除先如实报保护原因——否则引擎的拒绝被吞成 res===false，
+  // 落到下面的 bo.engineRefused，用户看到的是通用文案而不是「保护拦截」
+  if (env.writeBlocked?.(sheet, rect)) {
+    throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sheetName }));
+  }
 
   const hidden = hiddenRowsIn(sheet, [rect]);
   if (hidden.length) {
@@ -638,6 +651,10 @@ async function runCopy(args: any, env: BatchEnv): Promise<Record<string, unknown
     ? args.sourceSheet : args?.sheet;
   const srcArea = resolveArea(api, sourceSheetParam, args?.source, "source");
   const tgtArea = resolveArea(api, args?.sheet, args?.target, "target");
+  // round 10（复审 residual）：copy 只写目标——源表只读不拦，目标表受保护即如实拒
+  if (env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true) {
+    throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: tgtArea.sheetName }));
+  }
   const srcRect = srcArea.rect;
   const srcW = srcRect.c2 - srcRect.c1 + 1;
   const sourceDisplay = srcArea.wholeForm ?? srcArea.rangeA1;
@@ -873,6 +890,14 @@ async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown
   if (by === "cells") {
     const ctx = moveCellsContext(api, args);
     const { srcArea, tgtArea, srcRect, dstRect, sourceDisplay, rangeDisplay, samePos } = ctx;
+    // round 10（复审 residual）：move 双端都写（源清空 + 目标落格）——源或目标受保护即如实拒。
+    // round 11（复审 finding 1）：报错点名**实际**受保护的那张表（跨表移动时源被拦不能再报目标名）
+    const blockedMoveArea = env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true
+      ? srcArea
+      : (env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true ? tgtArea : null);
+    if (blockedMoveArea) {
+      throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: blockedMoveArea.sheetName }));
+    }
     const srcId = String(srcArea.sheet.getSheetId());
     const tgtId = String(tgtArea.sheet.getSheetId());
     if (samePos) {
@@ -938,6 +963,10 @@ async function runMove(args: any, env: BatchEnv): Promise<Record<string, unknown
   // by=rows / cols：整行 / 整列换位置
   const sheet = sheetOf(api, args?.sheet);
   const sheetName = String(sheet?.getSheetName?.() ?? "");
+  // round 10（复审 residual）：整行/整列移动会清源带 + 写目标带，受保护即如实拒
+  if (env.writeBlocked?.(sheet) === true) {
+    throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sheetName }));
+  }
   const s = parseLineArg(args?.source, "source", by, sheetName);
   const tgtSpan = parseLineArg(args?.target, "target", by, sheetName);
   const maxRows = Number(sheet?.getMaxRows?.() ?? 0);
@@ -1048,6 +1077,10 @@ async function runShift(args: any, env: BatchEnv): Promise<Record<string, unknow
   const api = env.api;
   const area = resolveShiftArea(api, args?.sheet, args?.range);
   const { sheet, sheetName, rect, rangeA1 } = area;
+  // round 10（复审 residual）：插入/删除单元格会推移区域内外的数据，受保护即如实拒
+  if (env.writeBlocked?.(sheet, rect) === true) {
+    throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sheetName }));
+  }
 
   const opRaw = args?.op;
   if (opRaw === undefined || opRaw === null || String(opRaw).trim() === "") {
@@ -1191,6 +1224,10 @@ async function runAutofill(args: any, env: BatchEnv): Promise<Record<string, unk
 
   const srcArea = resolveArea(api, args?.sheet, args?.source, "source");
   const tgtArea = resolveArea(api, args?.sheet, args?.target, "target");
+  // round 10（复审 residual）：autofill 向目标带写内容/格式，源或目标受保护即如实拒
+  if (env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true || env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true) {
+    throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: tgtArea.sheetName }));
+  }
   const { sheet, sheetName } = srcArea;
   const srcRect = srcArea.rect;
   const tgtRect = tgtArea.rect;

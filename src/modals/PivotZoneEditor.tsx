@@ -247,6 +247,8 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
   const zonesBlock = (
     <>
       {/* 四个投放区：筛选 / 列 / 行 / 值 */}
+      {/* 主人反馈（2026-12-20）：四区区域上面补一个小标题 */}
+      <div className="pivot-zones-title">{t("pivot.pv2.zonesTitle")}</div>
       <div className="pivot-zones">
         <div className="pivot-zone">
           <span className="pivot-zone-label">{t("pivot.info.filters")}</span>
@@ -410,7 +412,10 @@ export function PivotZoneEditor({ fields, fieldTypes, cfg, onChange, state, grid
                           ? "·"
                           : cell?.style?.numFmt === PIVOT_PERCENT_NUMFMT && typeof v === "number"
                             ? `${(v * 100).toFixed(2)}%`
-                            : String(v);
+                            : typeof v === "number"
+                              ? // 主人反馈（2026-12-20）：预览别裸吐浮点尾巴（1453426.59999999999）——按 2 位小数千分位展示
+                                v.toLocaleString("zh-CN", { maximumFractionDigits: 2 })
+                              : String(v);
                         return (
                           <td key={c} style={{
                             fontWeight: cell?.style?.bold ? 600 : undefined,

@@ -1,6 +1,15 @@
 import { t, tf } from "./i18n";
 import { getAPI } from "./univer";
-import { IUndoRedoService } from "@univerjs/presets";
+import { IUndoRedoService, IPermissionService } from "@univerjs/presets";
+import {
+  SheetPermissionCheckController,
+  WorkbookEditablePermission,
+  WorksheetSetCellValuePermission,
+  WorksheetEditPermission,
+  RangeProtectionPermissionEditPoint,
+  getAllWorksheetPermissionPoint,
+  getAllWorksheetPermissionPointByPointPanel,
+} from "@univerjs/preset-sheets-core";
 import { LIMITS } from "./limits";
 import type { FileRef } from "./files";
 import { colLetter, inferResizeTarget, parseA1Range, parseColSpan, parseRowSpan, parseDateCell } from "./cellRef";
@@ -193,6 +202,122 @@ export function rangeText(r: any): string {
   return `${colLetter(r.startCol)}${r.startRow + 1}:${colLetter(r.endCol)}${r.endRow + 1}`;
 }
 
+/**
+ * 读当前活动选区——应用统一姿势（summary.ts / sort.ts / get_context 同款）。
+ * 1.4.0 的 FSelection 公开面是 getActiveRangeList()（FRange[]）/ getActiveRange()（含主格的那段选区），
+ * FRange 上才有 getRow/getColumn/getWidth/getHeight；直取选区的旧写法（getSelection 上调 getRange）
+ * 在该版本**不存在**（e2e R2 实测：find-replace 旧写法恒 undefined → selBounds 恒 null → scope=selection 永远按整表）。
+ * 返回 range（第一段选区）与 count（选区段数；多段时调用方自行决定如何标注）。取不到返回 null。
+ */
+export function activeSelectionInfo(): { range: any; count: number } | null {
+  try {
+    const sheet = (getAPI() as any).getActiveWorkbook()?.getActiveSheet?.();
+    const sel = sheet?.getSelection?.();
+    let range: any = null;
+    let count = 0;
+    try {
+      const list = sel?.getActiveRangeList?.();
+      if (Array.isArray(list)) count = list.length;
+      if (count > 0) range = list[0];
+    } catch { /* ignore */ }
+    if (!range) range = sel?.getActiveRange?.() ?? null;
+    if (!range) return null;
+    return { range, count: Math.max(count, 1) };
+  } catch { return null; }
+}
+
+/**
+ * 该工作表当前是否拒绝写入（工作表保护 / 工作簿只读等鉴权点）。
+ * 引擎对写命令的鉴权检查（SheetPermissionCheckController）抛 CustomCommandExecutionError 后
+ * 会被 CommandService.syncExecuteCommand 吞成 false——facade setValues 不看返回值，
+ * 于是「被拒」表现为**静默 no-op**，上层回执若按入参计数就会谎报 written:N（round 8 根因）。
+ * 这里按引擎同口径（workbook editable + worksheet SetCellValue/Edit，范围规则 Edit 点）预查。
+ *
+ * 返回三态（round 10）：true=拒；false=可写；**null=保护状态不可读**（规则判定本身抛错且探针也没跑成）。
+ * 现有调用方都用真值判断（null 按 falsy 放行，F3 口径不变）；find-replace 按 null 保守拦下该表并如实标注。
+ */
+export function sheetWriteBlocked(sheet: any, range?: { row: number; col: number; rows: number; cols: number }): boolean | null {
+  // 规则优先，且独立于探针（F3 确定性）：规则在 ⇒ 拒，探针抛错也改变不了这个判定；
+  // 规则判定本身抛错 ⇒ 状态不可读（null 候选）；探针抛错且规则确实不在 ⇒ 按可写处理
+  // （引擎本就不拦无规则表的写入；宁可少报不可误拦）。
+  let hasRule: boolean | null = false;
+  try { hasRule = sheet?.getWorksheetPermission?.()?.isProtected?.() === true; } catch { hasRule = null; }
+  if (hasRule === true) return true;
+  // F4：这支探针只覆盖「表级（单元格级）保护」语义——写入被拒的原因若在目标区域之外
+  //（如公式引用了别的受保护区域、将来若引入区域级保护语义），探针不会报拒，回执仍可能漏报。
+  try {
+    const api = getAPI() as any;
+    const wb = api.getActiveWorkbook?.();
+    const injector = api._injector;
+    if (!wb || !injector) return false;
+    const cc = injector.get?.(SheetPermissionCheckController);
+    if (!cc?.permissionCheckWithRanges) {
+      // 拿不到检查控制器：退回 facade 的 Edit 点（保守口径，宁误拒不误放）
+      return sheet?.getWorksheetPermission?.()?.canEdit?.() === false;
+    }
+    const r0 = range ?? { row: 0, col: 0, rows: 1, cols: 1 };
+    const sel = [{ startRow: r0.row, endRow: r0.row + Math.max(1, r0.rows) - 1, startColumn: r0.col, endColumn: r0.col + Math.max(1, r0.cols) - 1 }];
+    return cc.permissionCheckWithRanges(
+      {
+        workbookTypes: [WorkbookEditablePermission],
+        worksheetTypes: [WorksheetSetCellValuePermission, WorksheetEditPermission],
+        rangeTypes: [RangeProtectionPermissionEditPoint],
+      },
+      sel,
+      String(wb.getId?.() ?? ""),
+      String(sheet?.getSheetId?.() ?? ""),
+    ) === false;
+  } catch {
+    // 探针抛错：规则已知不在 ⇒ 放行（F3）；规则状态不可读 ⇒ 返回 null（round 10），
+    // 真值判断的调用方维持 F3 放行口径，需要区分的调用方（find-replace）自行保守拦下。
+    return hasRule;
+  }
+}
+
+/**
+ * 重新收紧当前工作簿里所有「有保护规则的表」的工作表权限点（全部置 false，与引擎快照重载路径同款）。
+ * 为什么需要：应用切簿会 disposeUnit + createWorkbook（同一 unitId）。disposeUnit 会**清掉**该簿的
+ * 保护规则与权限点模型；规则靠应用保存链路的快照资源（wb.save() 的 snapshot.resources）在重建时
+ * 回灌，而权限点在 unit 重加时用默认值（true，放行）重建 → 重载后「规则在（资源回灌）、点已放行」，
+ * 写入真的能穿过（round 8 实测）。在 applyDoc 建簿后调用一次即可恢复「规则在 ⇒ 点拒绝」的会话内一致状态。
+ */
+export function retightenProtectedSheets(api?: any): void {
+  try {
+    const a = api ?? (getAPI() as any);
+    const wb = a.getActiveWorkbook?.();
+    const ps = a._injector?.get?.(IPermissionService);
+    if (!wb || !ps) return;
+    const unitId = String(wb.getId?.() ?? "");
+    if (!unitId) return;
+    for (const sh of wb.getSheets?.() ?? []) {
+      if (sh?.getWorksheetPermission?.()?.isProtected?.() !== true) continue;
+      const subUnitId = String(sh.getSheetId?.() ?? "");
+      for (const F of [...getAllWorksheetPermissionPoint(), ...getAllWorksheetPermissionPointByPointPanel()]) {
+        const inst = new F(unitId, subUnitId);
+        inst.value = false;
+        if (ps.getPermissionPoint(inst.id)) ps.updatePermissionPoint(inst.id, false);
+        else ps.addPermissionPoint(inst);
+      }
+    }
+  } catch { /* 鉴权层不可用就保持现状；写入路径另有 sheetWriteBlocked 规则优先的兜底 */ }
+}
+
+/**
+ * 助手通路的弹窗守卫（round 5 saveAs 同款推广为共享助手，round 13）：系统保存/导出对话框
+ * 45 秒无结果即如实超时（错误消息带 label），不再永久挂死。确认/门卡的挂死治理走 appConfirm 的
+ * gateWatchdog（分「未渲染 45s」与「渲染后 10 分钟」两档），不走这里。
+ */
+export async function withDialogTimeout<T>(p: Promise<T>, label: string, ms = 45_000): Promise<T> {
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_, rej) => {
+    timer = window.setTimeout(() => rej(new Error(`${label}（${Math.round(ms / 1000)} 秒无响应）`)), ms);
+  });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    if (timer) window.clearTimeout(timer);
+  }
+}
 
 /** 空白工作簿快照：真实的多行多列空 sheet（不是只有一个单元格） */
 export function blankSnapshot(sheetName = "Sheet1") {

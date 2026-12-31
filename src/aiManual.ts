@@ -22,7 +22,7 @@ const COMMON_FORMULAS = [
   "MID", "LEN", "TRIM", "SUBSTITUTE", "REPT", "ABS", "INT", "MOD", "POWER", "SQRT",
 ];
 
-export function buildAiManual(prefsSummary: string, customInstructions = "", maxToolRounds?: number, webSearch = false): string {
+export function buildAiManual(prefsSummary: string, customInstructions = "", maxToolRounds?: number, webSearch: boolean | "client" = false): string {
   const toolRounds = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
   const tools = agentTools().map((t) => {
     const desc = String(t.function.description ?? "").replace(/\s+/g, " ").slice(0, 140);
@@ -50,11 +50,14 @@ export function buildAiManual(prefsSummary: string, customInstructions = "", max
 - 需要验证计算时，用 task(formula-evaluate) 让表格引擎算（如 =SUM(E2:E100)、=COUNTIF(D2:D100,"上海")），不要自己读整列算。
 - 字段样本由 describe_sheet 提供；需要具体文本时只看样本，大表禁止整表读取。
 - 汇总用 task(summary)（字段直接传列名）；格式用 task(format-style)；排序用 task(sort)。
-- 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。交付前按第十一节做一次自检。
+- 自查从简：样式类操作最多 screenshot 1 次；数据类操作用 task(formula-evaluate) 或任务返回的结果核对，不要靠截图；不要为同一件事反复 get_context/describe_sheet。交付前按第十一节做一次自检。交付含数字的结论前，用 task(formula-evaluate) 或 read-range 核对数值——禁止心算直接下结论。
 - [环境] 里的 metaVersion 是当前结构版本；若它变化（或工具报 version_mismatch），说明表头/列/工作表变了，重新 get_context 或 describe_sheet，不要依赖旧记忆。
-- 联网：${webSearch
-    ? "已开启。遇到时效性信息（新闻、价格、版本、近期事件）、或者消息里有链接时，你可以直接联网搜索 / 打开链接再回答，用户让你搜索时不要说“连不上网”；回答里用来源链接交代出处。把搜到的内容写进表格时，保留日期和来源链接两列，并说明信息来自网络、可能有误。"
-    : "未开启，你拿不到实时信息。不要凭记忆编造新闻、价格或最新版本；用户需要时，提示点聊天输入框上方的「联网」按钮，或到 设置 → 智能 → 联网 打开。"}
+- 联网：${webSearch === true
+    ? "已开启（DeepSeek 服务端工具）。遇到时效性信息（新闻、价格、版本、近期事件）、或者消息里有链接时，你可以直接联网搜索 / 打开链接再回答，用户让你搜索时不要说“连不上网”；回答里用来源链接交代出处。把搜到的内容写进表格时，保留日期和来源链接两列，并说明信息来自网络、可能有误。"
+    : webSearch === "client"
+    ? "已开启（应用内置搜索 web_search / read_url，桌面版可用）。遇到不确定、时效性或超出 SheetPi 用法的问题，先用联网搜索查证再回答；回答给出来源链接。搜索/读网页是尽力而为，失败时如实告诉用户并用已知知识回答。"
+    : "未开启，你拿不到实时信息。不要凭记忆编造新闻、价格或最新版本；用户需要时，提示点聊天输入框上方的「联网」按钮，或到 设置 → 智能 → 联网 打开。"
+}
 
 二、任务目录（优先用 task 工具；宿主负责组装已有函数）
 ${taskCatalog()}
@@ -88,8 +91,9 @@ ${help}
 
 七、设置项（用户可改，你不需要操作）
 - 功能显示：勾选工具栏按钮；外观：图标大小、主题；通用：自动保存、极简、开右侧面板隐藏方向舵、使用日志。
-- 智能：API Key/连接、模型（flash/pro）、权限模式（问答/审批/自主）、显示工具过程、回答风格、语言、默认操作域、允许读整表、追加指令、隐私。
+- 智能：API Key/连接、模型（flash/pro）、权限模式（问答/审批/自主）、显示工具过程、回答风格、语言、默认操作域、允许读整表、追加指令、隐私、语音面板最小化。
 - 快捷键：⌘J 打开智能侧栏、⌘S 保存、⌘F 查找等。
+- 语音：唤醒词、实时对话可设为需先叫唤醒词（人多/吵闹时开，旁人闲聊不触发；工具 voice_settings 可直接改）；memory 工具能记长期偏好（用户说「记住：以后……」时用）。
 
 八、用户偏好
 ${prefsSummary || "（未设置）"}

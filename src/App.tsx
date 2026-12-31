@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { initUniver, getAPI } from "./univer";
+import { TB_BTN_DWELL_MS, TB_ANIM_MS, easeOutCubic, targetScroll, isOverflowing, reduceTbHover, type TbHoverState, type TbHoverEvent, type TbHoverAction } from "./toolbarHoverScroll";
 import { IUndoRedoService } from "@univerjs/presets";
 import { darkBlueTheme, defaultTheme } from "@univerjs/themes";
 import {
@@ -7,10 +8,11 @@ import {
   listRecents, addRecent, removeRecent, type RecentEntry, type FileRef,
   saveBackup, getBackup, clearBackup, saveSession, loadSession, isCsvRef, isTauri, type SessionDoc,
   cacheSnapshot, loadCachedSnapshot, dropCachedSnapshot, SESSION_MAX_DOCS, FILE_CHANGED_CODE,
-  sheetToCsv, exportCsvFile, autoSumTargets, sessionSnapshotTooLarge,
+  sheetToCsv, exportCsvFile, exportHtmlFile, autoSumTargets, sessionSnapshotTooLarge,
 } from "./files";
 import { loadSearchOptions, saveSearchOptions, type SearchOptions, type ReplacementPlan } from "./search";
 import { installAssistantApi, type AgentApiBus } from "./assistantApi";
+import { setCloseToTray } from "./native";
 import { runAgentToolWith, type AgentToolCtx } from "./agent/toolRunner";
 import { appConfirm, setConfirmHost, type AppConfirmRequest } from "./appConfirm";
 import { setPromptHost, type AppPromptRequest } from "./appPrompt";
@@ -75,7 +77,7 @@ import {
   ICON_SIZES,
   type UiPrefs, DEFAULT_UI, loadUiPrefs,
 } from "./uiPrefs";
-import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor } from "./appHelpers";
+import { blankName, parseA1Range, type ChartField, validateSheetName, requireColor, expandWholeRange, runUndoGrouped, dropImportedChartRaw, colLetter, blankSnapshot, snapshotHasContent, FONT_OPTIONS, SIZE_OPTIONS, NUMFMT_OPTIONS, type FeatureKey, ALL_ON, loadFeatures, type SearchHit, snapshotFingerprint, type Doc, isLargeDoc, docKeyFor, activeSelectionInfo, retightenProtectedSheets, sheetWriteBlocked, withDialogTimeout } from "./appHelpers";
 import { Popover, HOVER_DELAYS, setHoverCloseDelay } from "./ui/Popover";
 import { ChartModal, type ChartModalCtx } from "./modals/ChartModal";
 import { SettingsModal, type SettingsModalCtx } from "./modals/SettingsModal";
@@ -272,6 +274,9 @@ export default function App() {
   const [pop, setPop] = useState<{ kind: PopKind; anchor: HTMLElement } | null>(null);
   const openPop = (kind: PopKind, anchor: HTMLElement) => setPop({ kind, anchor });
   const closePop = () => { setPop(null); setSheetSel([]); };
+  // 工具栏溢出（2026-12-23）：折叠模式下从左侧起能放下多少个条目 + 容器尺寸抖动 tick
+  const titlebarRef = useRef<HTMLDivElement>(null);
+  const actionbarRef = useRef<HTMLDivElement>(null);
 
   const sheetMgr = () => sheetMgrWith(opsCtx);
   const painterRef = useRef<any>(null);
@@ -712,8 +717,16 @@ export default function App() {
   useEffect(() => {
     document.body.classList.toggle("agent-open", showAgent);
     document.body.classList.toggle("meta-open", showMeta);
-    return () => { document.body.classList.remove("agent-open"); document.body.classList.remove("meta-open"); };
-  }, [showAgent, showMeta]);
+    // 修复 2026-12-23：--agent-w 同步到 body——portal 到 body 的导航元素取不到 .app 根上的内联变量。
+    // F1：只在侧栏打开时挂载，关闭时清掉，不在 body 上留无主残值
+    if (showAgent) document.body.style.setProperty("--agent-w", `${aiPrefs.agentWidthPx}px`);
+    else document.body.style.removeProperty("--agent-w");
+    return () => {
+      document.body.classList.remove("agent-open");
+      document.body.classList.remove("meta-open");
+      document.body.style.removeProperty("--agent-w");
+    };
+  }, [showAgent, showMeta, aiPrefs.agentWidthPx]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1482,6 +1495,11 @@ export default function App() {
     api.createWorkbook(normalized);
     // 从快照还原筛选条件（createWorkbook 不会还原筛选；用户自己建的筛选和从 xlsx 读进来的都在 sheet.autoFilter 里）
     try { restoreSheetFilters(api, doc.snapshot); } catch { /* 还原失败不影响打开 */ }
+    // round 8：切簿会 disposeUnit + createWorkbook（同一 unitId）——disposeUnit 清掉规则与权限点
+    // 模型，规则靠保存链路的快照资源（snapshot.resources）在重建时回灌，而权限点在 unit 重加时用
+    // 默认值（放行）重建 → 重载后「规则在、点已放行」。这里对有保护规则的表重新收紧权限点，
+    // 恢复「规则在 ⇒ 写入被拒」的会话内一致状态。
+    retightenProtectedSheets(api);
     // 深色主题下新建/导入/恢复的文档也要用浅色字（浅色主题下会清掉快照里残留的深色默认字）
     applyCanvasTextTone(themeRef.current === "dark");
     restoreScrollPos(doc.key);
@@ -3297,6 +3315,12 @@ export default function App() {
 
   useEffect(() => { setHoverCloseDelay(HOVER_DELAYS[uiPrefs.hoverSpeed]); }, [uiPrefs.hoverSpeed]);
 
+  /* 关闭按钮最小化到系统托盘（2026-12-24）：把 uiPrefs.closeToTray 推给 Rust——启动与每次变更都推，改动即时生效；
+     Web 版无 Tauri，native.setCloseToTray 直接忽略。localStorage 的 uiPrefs 仍是唯一真源 */
+  useEffect(() => {
+    void setCloseToTray(uiPrefs.closeToTray);
+  }, [uiPrefs.closeToTray]);
+
   /* 深色主题同步 Univer 画布；其他主题保持默认画布 */
   useEffect(() => {
     try {
@@ -3403,6 +3427,24 @@ export default function App() {
       window.removeEventListener("keydown", onKey, true);
     };
   }, []);
+
+  /* 修复 2026-12-23（问题3）：助手宽度变化后画布跟随——宽度走 CSS 变量即时生效，
+     但 Univer 画布尺寸只在自身容器 resize 事件里重算；侧栏宽度变化不触发 window resize，
+     补发一次 resize 事件让引擎重排 viewport，再强制重绘一次，消除画布与侧栏之间的残留缝隙。
+     只在宽度真的变了且侧栏可见时触发（拖拽过程中每像素一次，代价与滚动重绘同量级） */
+  const prevAgentWRef = useRef(aiPrefs.agentWidthPx);
+  useEffect(() => {
+    const prev = prevAgentWRef.current;
+    prevAgentWRef.current = aiPrefs.agentWidthPx;
+    if (prev === aiPrefs.agentWidthPx || !showAgent) return;
+    // 拖拽时每像素都会进来一次：尾缘防抖 120ms 合并，停下来才真正重排+重绘
+    const timer = window.setTimeout(() => {
+      // F4：带 agentWidth 标记——引擎照常收到 resize，Popover 等据此跳过关闭逻辑
+      window.dispatchEvent(new CustomEvent("resize", { detail: { agentWidth: true } }));
+      forceUniverRepaint(getAPI() as any);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [aiPrefs.agentWidthPx, showAgent]);
 
   /* 切换配置标签时左栏回到顶部，避免沿用上一种布局的滚动位置 */
   useEffect(() => {
@@ -3586,20 +3628,20 @@ export default function App() {
     }
   };
 
-  const onSaveAs = async () => {
+  const onSaveAs = async (): Promise<Record<string, any> | null> => {
     logEvent({ type: "file.saveAs", actor: "user", action: tr("app.status.savingAs") });
     const key = activeKeyRef.current;
     const doc = docsRef.current.find((d) => d.key === key);
-    if (!doc) return;
-    if (saveLocksRef.current.has(key)) { showToast(tr("app.toast.saveInProgress")); return; } // 同一文档不并发写
-    if (doc.sparse) { showToast(tr("app.err.sparseNoSaveAs")); return; }
+    if (!doc) return null;
+    if (saveLocksRef.current.has(key)) { showToast(tr("app.toast.saveInProgress")); return { savedAs: null, note: tr("app.toast.saveInProgress") }; } // 同一文档不并发写
+    if (doc.sparse) { showToast(tr("app.err.sparseNoSaveAs")); return { savedAs: null, note: tr("app.err.sparseNoSaveAs") }; }
     const oldIdentity = docIdentityRef.current.get(key) ?? null;
     saveLocksRef.current.add(key);
     try {
       await commitEditorForSave();
       const seq0 = editSeqRef.current;
       const snap = await getSnapshot();
-      if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return; }
+      if (!snap) { showToast(tr("app.err.saveAsFailedNoSnapshot")); return null; }
       const edited = !!doc.dirty;
       // PV2-4 摘旧接新（同 doSave 主路径）：预检 + 摘旧，计划按摘旧后的集合算
       const saveUnitId = String((getAPI() as any)?.getActiveWorkbook?.()?.getId?.() ?? snap.__pivotUnitId ?? snap.id ?? "");
@@ -3620,13 +3662,14 @@ export default function App() {
       const preservePivot = decision.preserve;
       if (!(await confirmPivotLoss(doc, false, preservePivot, decision.dropReasons))) {
         if (dropNotes.length) showToast(dropNotes.join("；"));
-        return;
+        return null;
       }
       const { __pivotRaw: _ignoredPivotRaw, ...snapWithoutPivot } = snap;
       const snapForSave = preservePivot
         ? { ...snapWithoutPivot, __pivotRaw: droppedImported.replaced.length ? droppedImported.raw : doc.pivotRaw, __pivotEdited: edited }
         : snapWithoutPivot;
       const r = await saveAsNew(snapForSave, doc.name);
+      if (!r) return null;   // I6：用户取消了保存对话框——如实返回
       if (r?.kind === "saved") {
         const newEdits = editSeqRef.current !== seq0;
         const pv = applyPivotSaveResult(key, doc, decision, snapWithoutPivot, snapForSave, { name: r.name, ref: r.ref, dirty: newEdits });
@@ -3655,6 +3698,7 @@ export default function App() {
           }
         }
         await addRecent(r.name, r.ref); refreshRecents();
+        return { savedAs: r.name };
       } else if (r?.kind === "downloaded") {
         const report = consumePivotSaveReport();
         const created = applyCreatedPivotSaveResult(key, snapForSave, {});
@@ -3671,9 +3715,11 @@ export default function App() {
           setStatus("k:app.toast.downloaded");
           showToast(composeSaveToast(trf("app.toast.downloadedOneFind", { name: r.name }), notes));
         }
+        return { savedAs: r.name, downloaded: true };
       }
+      return { savedAs: null, note: tr("app.err.saveAsFailed") };
     } catch (e: any) {
-      showToast(tr("app.err.saveAsFailed") + (e?.message ?? e));
+      return { savedAs: null, note: tr("app.err.saveAsFailed") + (e?.message ?? e) };
     } finally {
       saveLocksRef.current.delete(key);
     }
@@ -3733,7 +3779,8 @@ export default function App() {
       const snap = await getSnapshot();
       if (!snap) throw new Error(tr("app.err.noSnapshot"));
       const base = (docsRef.current.find((d) => d.key === activeKeyRef.current)?.name ?? tr("app.fallback.sheet")).replace(/\.(csv|xlsx)$/i, "");
-      const r = await exportCsvFile(sheetToCsv(snap, sheetName || undefined), snapshotSheetCount(snap) > 1 ? `${base}-${sheetName || tr("app.fallback.currentSheet")}.csv` : `${base}.csv`);
+      // round 13：导出对话框挂 gate 守卫（saveAs 同款）——45s 无响应如实超时，不再永久挂死
+      const r = await withDialogTimeout(exportCsvFile(sheetToCsv(snap, sheetName || undefined), snapshotSheetCount(snap) > 1 ? `${base}-${sheetName || tr("app.fallback.currentSheet")}.csv` : `${base}.csv`), "导出超时");
       if (!r) return null;
       logEvent({ type: "file.exportCsv", actor: "ai", action: tr("app.btn.exportCsv") });
       return { name: r.name };
@@ -4743,9 +4790,241 @@ export default function App() {
   };
 
   const chartWizardCtx: ChartWizardCtx = { activeDocIsSparse, activeKey, activeKeyRef, aiCreateChart, chartAggregate, chartCategoryCol, chartComboSwap, chartGrouping, chartHorizontal, chartKind, chartRangeObj, chartRangeText, chartSeparateSheet, chartSeriesLabels, chartSourceSheetName, chartStyle, chartTitle, chartValueCols, chartsRef, computeExpandedChartRange, dirtyRef, docsRef, editingChartId, ensureSummarySelection, insertQueryResult, markUserEdited, placeChartAnchor, readChartFields, setChartAggregate, setChartAxis2Decimals, setChartAxis2Format, setChartAxisDecimals, setChartAxisFormat, setChartAxisX, setChartAxisY, setChartAxisY2, setChartBarDataLabels, setChartBarLabelDecimals, setChartBarLabelFormat, setChartBarLabelPos, setChartCategoryCol, setChartComboSwap, setChartDataLabelPos, setChartDataLabels, setChartFields, setChartGrouping, setChartHorizontal, setChartKind, setChartLabelDecimals, setChartLabelFormat, setChartLegend, setChartLegendBorder, setChartLineDataLabels, setChartLineLabelDecimals, setChartLineLabelFormat, setChartLineLabelPos, setChartLinkFormat, setChartPalette, setChartRangeObj, setChartRangeText, setChartSeparateSheet, setChartSeriesLabels, setChartShowAxisTitles, setChartShowAxisX, setChartShowAxisXTitle, setChartShowAxisY, setChartShowAxisY2, setChartShowAxisY2Title, setChartShowAxisYTitle, setChartSourceSheetName, setChartSubtitle, setChartTab, setChartTitle, setChartValueCols, setChartVersion, setDataQuery, setDirty, setEditingChartId, setNativeSummary, setShowChart, setShowSummary, setStatus, setSumCfg, setSummaryFieldTypes, setSummaryFieldsState, setSummaryHeaderLooksData, setSummarySourceData, setTypeOverrides, showToast, sparseRef, sumCfg, summaryColEstimate };
-  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
-    exportCsv: exportCsvForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
+  // 页面导出（Ask 2026-12-24）：task(page-export) 弹系统保存对话框，把页面自包含 html 写成 .html 文件；取消返回 null
+  const exportPageForAI = useCallback(async (page: PageDoc): Promise<{ name: string } | null> => {
+    const safeBase = (page.title || "页面").replace(/[\\/:*?"<>|]/g, "_").slice(0, 60);
+    try {
+      // round 13：导出对话框挂 gate 守卫（saveAs 同款）——45s 无响应如实超时，不再永久挂死
+      const r = await withDialogTimeout(exportHtmlFile(page.html, safeBase + ".html"), "导出超时");
+      if (!r) return null;
+      logEvent({ type: "page.export", actor: "ai", action: "page-export" });
+      return { name: r.name };
+    } catch (e: any) {
+      showToast(trf("overlay.exportFailed", { msg: String(e?.message ?? e) }));
+      throw e;   // ⑦：让 task 回执区分「用户取消」（null）与真实失败（NotAllowedError 等）
+    }
+  }, []);
+
+
   const searchCtx: SearchFeatureCtx = { activeKeyRef, applySnapshotReplacement, armReplaceUndo, captureActive, collectSearchHits, docsRef, groupsRef, jumpToHit, jumpToHitLight, loadingRef, markUserEdited, nextHitIndex, patchDoc, readLiveCell, replaceUndoRef, runSearch, searchFormula, searchLinkRef, searchOpts, searchPos, searchQ, searchReplace, searchRestoreRef, searchResults, searchScope, setGroupVersion, setSearchActive, setSearchPos, setSearchResults, setShowSearch, setStatus, showToast, snapshotCellOf, snapshotCellWrite, switchDoc, writeLiveReplacement };
+  // 查找替换（Ask 2026-12-24，R3；2026-12-24 第二轮修 B2/I2/NEW-1/NEW-3）：
+  //  - tmpCtx.collectSearchHits 直连本函数的 collectSearchHitsWith——且**选区过滤在收集内部**，
+  //    所以 replace-all 的二次收集也拿到过滤后的命中（NEW-1：此前只在本地列表过滤，替换全表）；
+  //  - 计数器只计成功写入（writeLiveReplacement 返回 false 不计）；
+  //  - showToast 拦截 noAutoReplaceableHits 提示 → nothingToReplace（NEW-3a：与用户取消区分开）；
+  //  - 无可替换命中时不弹确认卡直接如实回执（reason=nothing-to-replace）；
+  //  - 用户在确认卡取消 → cancelled:true。
+  // scope 语义（I2）：selection=当前选区内；sheet=活动表；workbook=活动工作簿全部表（不跨簿）。
+  const findReplaceForAI = useCallback(async (params: { find: string; replace?: string; all?: boolean; scope?: string; case?: boolean; wholeCell?: boolean; wildcard?: boolean }): Promise<Record<string, any>> => {
+    const find = String(params.find ?? "").trim();
+    if (!find) throw new Error(tr("search.enterKeywordFirst"));
+    const scope = params.scope === "workbook" ? "book" : "sheet";   // I2：workbook=活动工作簿；selection 在收集内部后过滤
+    const opts = { ...searchOpts, caseSensitive: params.case === true, wholeCell: params.wholeCell === true, wildcard: params.wildcard === true };
+    // I2：选区边界先取好（收集与写入共用同一判定）
+    let selBounds: { row: number; col: number; rows: number; cols: number } | null = null;
+    let selInfo: { range: any; count: number } | null = null;
+    if (params.scope === "selection") {
+      try {
+        // round 7：改读应用统一姿势 activeSelectionInfo()（getActiveRangeList/getActiveRange，
+        // summary/sort/get_context 同款）。直取选区的旧写法（getSelection 上调 getRange）在该
+        // Univer 版本不存在（e2e R2 实测根因）→ 恒 undefined → selBounds 恒 null → 永远按整表执行。
+        selInfo = activeSelectionInfo();
+        const r = selInfo?.range;
+        if (r) {
+          const rows = Number(r.getHeight?.() ?? 0), cols = Number(r.getWidth?.() ?? 0);
+          if (rows > 0 && cols > 0) selBounds = { row: Number(r.getRow?.() ?? 0), col: Number(r.getColumn?.() ?? 0), rows, cols };
+        }
+      } catch { /* 取不到选区：selBounds 保持 null，此时 selection 退化为整表并在回执里如实标注 */ }
+    }
+    const inSelection = (h: { row: number; col: number }) =>
+      !selBounds || (h.row >= selBounds.row && h.row < selBounds.row + selBounds.rows && h.col >= selBounds.col && h.col < selBounds.col + selBounds.cols);
+    const tmpCtx: SearchFeatureCtx = { ...searchCtx, searchQ: find, searchReplace: String(params.replace ?? ""), searchOpts: opts, searchScope: scope } as SearchFeatureCtx;
+    tmpCtx.collectSearchHits = async () => {
+      const collected = await collectSearchHitsWith(tmpCtx);
+      return collected.filter(inSelection);
+    };
+    const hits = await tmpCtx.collectSearchHits();
+    // 回执 note 合并（round 7 nit）：两条 note 统一进 notes 按序拼接——capNote 永远不可能覆盖
+    // fallback note（旧写法 { ...fallbackNote, ...capNote } 的覆盖顺序隐患在此根除）
+    // sheet-fallback 标注（第三轮修）：选区不可读时按整表执行——无论有无命中，回执都要如实标注
+    // e2e bug #3：selBounds 读取失败 → 按整表执行，note 必须在所有分支出现且写明「按整表」
+    // ②（2026-12-25 第三轮）：专用键说明「选区不可读，按整表执行」——不再复用求和文案
+    const notes: string[] = [];
+    if (params.scope === "selection" && !selBounds) notes.push(tr("search.selectionFallback"));
+    // round 8 nit a：多段选区只处理第一段——回执里如实说明，不静默收窄
+    if (params.scope === "selection" && selInfo && selInfo.count > 1) notes.push(tr("search.selectionMultiRangeNote"));
+    if (hits.length >= 2000) notes.push(trf("search.replaceAll.capNote", { n: 2000 }));
+    const noteField: Record<string, any> = notes.length ? { note: notes.join(" ") } : {};
+    // round 9→10：命中按所在表分级——可写表照常替换（一次撤销），受保护/状态不可读表跳过并如实回执；
+    // 只有**全部**命中表都不可写时才整单中止（回执 all blocked）。不再像 round 9 那样在第一张
+    // 受保护表上整单抛错（复审 finding 1：工作簿级替换会连可写表的命中一起被拦）。
+    const sheetStates = new Map<string, { blocked: boolean; unreadable: boolean; name: string }>();
+    if (hits.length) {
+      const seen = new Set<string>();
+      for (const h of hits as any[]) {
+        const sid = String(h.sheetId ?? "");
+        if (!sid || seen.has(sid)) continue;
+        seen.add(sid);
+        const shHit = (getAPI() as any).getActiveWorkbook()?.getSheetBySheetId?.(sid);
+        if (!shHit) {
+          // 表解析不到＝状态不可读：按拦下处理并如实标注
+          sheetStates.set(sid, { blocked: true, unreadable: true, name: sid });
+          continue;
+        }
+        const st = sheetWriteBlocked(shHit, { row: 0, col: 0, rows: 1, cols: 1 });   // true=拒 / false=可写 / null=不可读
+        sheetStates.set(sid, { blocked: st !== false, unreadable: st === null, name: String(shHit.getSheetName?.() ?? sid) });
+      }
+    }
+    const writableSids = new Set([...sheetStates.entries()].filter(([, s]) => !s.blocked).map(([sid]) => sid));
+    const blockedSheets = [...sheetStates.entries()]
+      .filter(([, s]) => s.blocked)
+      .map(([sid, s]) => ({ sheet: s.name, hits: (hits as any[]).filter((h) => String(h.sheetId ?? "") === sid).length, reason: s.unreadable ? "unreadable" : "protected" }));
+    if (hits.length && writableSids.size === 0) {
+      // 全部命中表都不可写：整单中止，回执如实「全部被拦」
+      const names = blockedSheets.map((b) => b.sheet).join("、");
+      return {
+        found: hits.length, replaced: 0, scope: params.scope ?? "sheet", all: params.all !== false,
+        allBlocked: true, blockedSheets,
+        note: [...blockedSheets.filter((b) => b.reason === "protected").length ? [trf("tr.sheetProtectedWriteBlocked", { sheet: names })] : [], ...blockedSheets.filter((b) => b.reason === "unreadable").map((b) => trf("tr.sheetUnreadableBlocked", { sheet: b.sheet })), ...notes].join(" "),
+      };
+    }
+    if (!hits.length) return { replaced: 0, found: 0, scope: params.scope ?? "sheet", ...noteField };
+    // 可写表的命中才进入替换：二次收集（replace-all 内部）同样按 writableSids 过滤
+    tmpCtx.collectSearchHits = async () => {
+      const collected = await collectSearchHitsWith(tmpCtx);
+      return collected.filter(inSelection).filter((h: any) => writableSids.has(String(h.sheetId ?? "")));
+    };
+    let replaced = 0;
+    let nothingToReplace = false;
+    const replacedBySheetId = new Map<string, number>();
+    const noAutoToast = tr("search.noAutoReplaceableHits");
+    const countingCtx: SearchFeatureCtx = {
+      ...tmpCtx,
+      writeLiveReplacement: (sheetId: string, row: number, col: number, next: any) => {
+        const ok = tmpCtx.writeLiveReplacement(sheetId, row, col, next);
+        if (ok) {
+          replaced += 1;   // NEW-3b：只计成功写入
+          replacedBySheetId.set(sheetId, (replacedBySheetId.get(sheetId) ?? 0) + 1);
+        }
+        return ok;
+      },
+      applySnapshotReplacement: (snap: any, hit: any, next: any) => {
+        replaced += 1;
+        const sid = String(hit?.sheetId ?? "");
+        if (sid) replacedBySheetId.set(sid, (replacedBySheetId.get(sid) ?? 0) + 1);
+        tmpCtx.applySnapshotReplacement(snap, hit, next);
+      },
+      showToast: (msg: string) => {
+        if (String(msg) === noAutoToast) nothingToReplace = true;   // NEW-3a：区分无可替换与用户取消
+        tmpCtx.showToast?.(msg);
+      },
+    } as SearchFeatureCtx;
+    if (params.all !== false) {
+      await replaceAllHitsWith(countingCtx);
+    } else {
+      // 2026-12-24 第三轮修：注入刚收集的新鲜命中——否则搜索面板里残留的旧结果列表会让
+      // replaceOneWith 改到旧列表上的格子（错格或 no-op 被误标 cancelled）
+      // round 10：只注入可写表的命中（单处替换也不会落在受保护表上）
+      const replaceable = (hits as any[]).filter((h) => writableSids.has(String(h.sheetId ?? "")));
+      await replaceOneWith({ ...countingCtx, searchResults: replaceable, searchPos: 0 });
+    }
+    const nameOfSheetId = (sid: string) => sheetStates.get(sid)?.name ?? sid;
+    const replacedPerSheet = [...replacedBySheetId.entries()].map(([sid, n]) => ({ sheet: nameOfSheetId(sid), replaced: n }));
+    const receipt: Record<string, any> = {
+      found: hits.length,
+      replaced,
+      scope: params.scope ?? "sheet",
+      all: params.all !== false,
+      ...(replacedPerSheet.length > 1 ? { perSheet: replacedPerSheet } : {}),
+      ...(blockedSheets.length ? { blockedSheets } : {}),
+      ...(blockedSheets.length ? {
+        note: [
+          ...blockedSheets.filter((b) => b.reason === "protected").length ? [trf("tr.sheetProtectedWriteBlocked", { sheet: blockedSheets.filter((b) => b.reason === "protected").map((b) => b.sheet).join("、") })] : [],
+          ...blockedSheets.filter((b) => b.reason === "unreadable").map((b) => trf("tr.sheetUnreadableBlocked", { sheet: b.sheet })),
+          ...notes,
+        ].join(" "),
+      } : noteField),
+    };
+    if (nothingToReplace) receipt.reason = "nothing-to-replace";
+    // round 11（复审 finding 2）：混合 blocked/writable 下用户取消确认卡也要保留 cancelled 标记——
+    // 只看「没写成」这一事实（blockedSheets 解释受拦部分），模型才能区分「用户拒绝」和静默中止
+    else if (replaced === 0) receipt.cancelled = true;   // 确认卡被用户取消（或管线中止）——没有写入发生
+    // round 11（复审 finding 3）：替换管线的面板刷新用了 writable 过滤的收集，会把受保护表的命中从面板
+    // 悄悄丢掉——它们没被替换、仍然匹配。这里**直接调 collectSearchHitsWith**（round 12 修正：
+    // 上一版调 tmpCtx.collectSearchHits，拿到的是已被 writable 过滤的覆盖版，等于没修）——
+    // blocked-sheet 命中保留在面板列表，被替换的命中自然不再命中。
+    if (blockedSheets.length) {
+      try {
+        const freshAll = (await collectSearchHitsWith(tmpCtx)).filter(inSelection);
+        tmpCtx.setSearchResults?.(freshAll);
+        tmpCtx.setSearchPos?.(freshAll.length ? 0 : -1);
+      } catch { /* 面板刷新失败不影响回执 */ }
+    }
+    return receipt;
+  }, [searchCtx, searchOpts, activeKeyRef]);
+
+  const openRecentFromAI = useCallback(async (ref: string | number): Promise<Record<string, any>> => {
+    const list = recents;
+    if (!list.length) throw new Error(tr("app.recents.empty1"));
+    let hit: RecentEntry | null = null;
+    const num = Math.trunc(Number(ref));
+    if (Number.isFinite(num) && num >= 1) hit = list[num - 1] ?? null;
+    if (!hit) {
+      const q = String(ref ?? "").trim().toLowerCase();
+      hit = list.find((r) => r.name.toLowerCase().includes(q)) ?? null;
+    }
+    if (!hit) throw new Error(trf("app.recents.notFound", { ref: String(ref) }));
+    const before = docsRef.current.map((d) => d.name).join("|");
+    await onRecent(hit);
+    return { opened: hit.name, docsBefore: before };
+  }, [recents, onRecent]);
+
+  // 另存为（R3；2026-12-24 修 I6）：onSaveAs 返回结构化结果——取消/守卫返回 null 或带 note 的对象，回执如实
+  const saveAsForAI = useCallback(async (): Promise<Record<string, any>> => {
+    const withTimeout = async <T,>(p: Promise<T>): Promise<T> => {
+      let timer: number | undefined;
+      const timeout = new Promise<never>((_, rej) => { timer = window.setTimeout(() => rej(new Error("另存为超时（45 秒无响应）")), 45000); });
+      try { return await Promise.race([p, timeout]); } finally { if (timer) window.clearTimeout(timer); }
+    };
+    const r = await withTimeout(onSaveAs()).catch((e: any) => ({ savedAs: null, note: String(e?.message ?? e) }));
+    if (r === null) return { savedAs: null, cancelled: true };
+    if (r.savedAs === null) return { savedAs: null, note: r.note ?? tr("app.toast.saveInProgress") };
+    return r;
+  }, []);
+
+  // 关闭当前工作簿（R3；2026-12-24 第二轮修 I5）：**单一 gate**——closeDoc 自带「保存/放弃/取消」三选，
+  // 这里不再预弹一次（上一版双弹且 closed:true 无条件）。回执：closeDoc 之后工作簿仍在 docsRef
+  // = 用户取消或保存中止 → {closed:false, cancelled:true}；真正关掉 → {closed:true, wasDirty}。
+  const closeWorkbookForAI = useCallback(async (): Promise<Record<string, any>> => {
+    const key = activeKeyRef.current;
+    const doc = docsRef.current.find((d) => d.key === key);
+    const name = doc?.name ?? "";
+    const wasDirty = dirtyRef.current || !!doc?.dirty;
+    // ④ hang guard（2026-12-25 第三轮）：closeGate 弹窗不渲染时 closeDoc 的 gate promise 永不 resolve——
+    // 与 saveAsForAI 同款 45s 超时兜底，保证助手通路永远有回执
+    let timer: number | undefined;
+    const gateTimeout = new Promise<never>((_, rej) => {
+      timer = window.setTimeout(() => rej(new Error("关闭工作簿超时（45 秒无响应）")), 45000);
+    });
+    const guarded = (p: Promise<any>) => Promise.race([p, gateTimeout]);
+    const done = () => { if (timer) window.clearTimeout(timer); };
+    try {
+      await guarded(closeDoc(key));
+      done();
+    } catch (e: any) {
+      done();
+      const msg = String(e?.message ?? e);
+      if (/超时/.test(msg)) return { closed: false, workbook: name, wasDirty, error: msg };
+      throw e;
+    }
+    const stillThere = docsRef.current.some((d) => d.key === key);
+    if (stillThere) return { closed: false, workbook: name, wasDirty, cancelled: true };
+    return { closed: true, workbook: name, wasDirty };
+  }, []);
+  const taskCtx: TaskRunnerCtx = { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup,
+    findReplace: findReplaceForAI, openRecent: openRecentFromAI, saveAs: saveAsForAI, closeActiveWorkbook: closeWorkbookForAI,
+    exportCsv: exportCsvForAI, exportPage: exportPageForAI, collectCharts, autoSum: autoSumForAI, zoomToSelection: zoomToSelectionForAI };
+
   const opsCtx: OpsCtx = { DARK_CANVAS_TEXT, activeKey, activeKeyRef, activePageId, activeRange, aiPrefs, canvasTextOriginalsRef, closePop, colorScaleMarkRef, companionCtlRef, dirtyRef, docsRef, formulaFocus, groupRangeLabel, groupsRef, headerPrevRef, isDarkCanvasText, pagesRef, painterOn, painterRef, persistPages, persistSession, selectionNumeric, setAddr, setDirty, setFmt, setFormulaText, setGroupVersion, setPainterOn, setSheetSel, setSheetTick, setStatus, setUiPrefs, sheetSel, showToast, suspendFmtRef, themeStyleApplyingRef, tocRef, uiPrefs };
   // AI 提供方：DeepSeek 云端（Key 必填、支持服务端联网搜索）或 OpenAI 兼容本地服务（Key 可空、无服务端工具）
   const aiProvider: AiProviderConfig = aiPrefs.provider === "openai"
@@ -4792,12 +5071,125 @@ export default function App() {
   const sizeDialogCtx: SizeDialogCtx = { applySizeDialog, setSizeDlg, sizeDialogFor, sizeDlg: sizeDlg! };
   const formulaConfirmModalCtx: FormulaConfirmModalCtx = { formulaConfirm: formulaConfirm!, formulaWriteValues, setFormulaConfirm, setFormulaWriteValues, showToast };
   const sheetsManagerPopoverCtx: SheetsManagerPopoverCtx = { closePop, pop: pop!, setSheetSel, setSheetTick, sheetMgr, sheetSel, sheetTick };
+  /* ---------- 工具栏钉住式「更多按钮」（2026-12-24 主人定稿，替代右缘热区悬停）----------
+     布局：[可滚内行 overflow hidden 无滚动条] + [钉在最右的更多按钮（在滚动内容之外，永不被裁）]，按钮只在溢出时出现。
+     悬停按钮 TB_BTN_DWELL_MS 平滑滚到最右（TB_ANIM_MS ease-out）；点击在 最右/最左 间切换；
+     指针离开整条工具栏无条件平滑回 0（滚轮滚过的也一样）；工具栏弹窗开着时冻结自动滚动（关掉后补回位）。
+     判定与迁移逻辑在 src/toolbarHoverScroll.ts（纯函数，Node 可测）。 */
+  const tbWrapRef = useRef<HTMLDivElement>(null);
+  const tbHoverRef = useRef<TbHoverState>({ overflowing: false, popoverOpen: false, inside: false, right: false });
+  const tbDwellRef = useRef(0);
+  const tbAnimRef = useRef(0);
+  const [tbOverflowing, setTbOverflowing] = useState(false);
+  const [tbRight, setTbRight] = useState(false);
+  function tbCancelDwell() { if (tbDwellRef.current) { window.clearTimeout(tbDwellRef.current); tbDwellRef.current = 0; } }
+  function tbCancelAnim() { if (tbAnimRef.current) { cancelAnimationFrame(tbAnimRef.current); tbAnimRef.current = 0; } }
+  function tbAnimateTo(to: "end" | "start") {
+    const bar = actionbarRef.current;
+    if (!bar) return;
+    tbCancelAnim();
+    const from = bar.scrollLeft;
+    const toPx = targetScroll(to, bar.scrollWidth, bar.clientWidth);
+    if (Math.abs(toPx - from) < 1) return;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const el = actionbarRef.current;
+      if (!el) return;
+      const t = Math.min(1, (now - t0) / TB_ANIM_MS);
+      el.scrollLeft = from + (toPx - from) * easeOutCubic(t);
+      tbAnimRef.current = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    tbAnimRef.current = requestAnimationFrame(step);
+  }
+  function tbDispatch(e: TbHoverEvent) {
+    const prev = tbHoverRef.current;
+    const r = reduceTbHover(prev, e);
+    tbHoverRef.current = r.state;
+    if (r.state.overflowing !== prev.overflowing) setTbOverflowing(r.state.overflowing);
+    if (r.state.right !== prev.right) setTbRight(r.state.right);
+    tbApply(r.action);
+  }
+  function tbApply(a: TbHoverAction) {
+    if (a.dwell === "cancel") tbCancelDwell();
+    if (a.dwell === "start") {
+      tbCancelDwell();
+      tbDwellRef.current = window.setTimeout(() => { tbDwellRef.current = 0; tbDispatch({ type: "dwellDone" }); }, TB_BTN_DWELL_MS);
+    }
+    if (a.anim === "cancel") tbCancelAnim();
+    if (a.anim === "end") tbAnimateTo("end");
+    if (a.anim === "start") tbAnimateTo("start");
+  }
+  function tbSyncOverflow() {
+    const bar = actionbarRef.current;
+    if (!bar) return;
+    const ov = isOverflowing(bar.scrollWidth, bar.clientWidth);
+    if (tbHoverRef.current.overflowing !== ov) tbDispatch({ type: "overflow", value: ov });
+  }
+  const tbOnEnter = () => { tbSyncOverflow(); tbDispatch({ type: "enter" }); };
+  const tbOnLeave = () => tbDispatch({ type: "leave" });
+  const tbOnBtnEnter = () => tbDispatch({ type: "btnHover" });
+  const tbOnBtnLeave = () => tbDispatch({ type: "btnLeave" });
+  const tbOnBtnClick = () => tbDispatch({ type: "btnClick" });
+  // 弹层开/关：开着时冻结自动滚动（取消停留与进行中的动画），关掉后若指针已离开则补一次回位
+  useEffect(() => {
+    tbDispatch({ type: "popover", open: !!pop });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pop]);
+  // 滚轮转横向滚动（preventDefault 需要非 passive 监听）；窗口尺寸变化时同步溢出标记
+  useEffect(() => {
+    const bar = actionbarRef.current;
+    if (!bar) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      if (!isOverflowing(bar.scrollWidth, bar.clientWidth)) return;
+      e.preventDefault();
+      bar.scrollLeft += e.deltaY;
+      tbDispatch({ type: "wheel" });
+    };
+    const onResize = () => tbSyncOverflow();
+    bar.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("resize", onResize);
+    return () => {
+      bar.removeEventListener("wheel", onWheel);
+      window.removeEventListener("resize", onResize);
+      tbCancelDwell();
+      tbCancelAnim();
+    };
+  }, []);
+  // 溢出标记跟随 功能开关/语言/图标大小：这些变化只改内行内容宽度、不改条盒尺寸，ResizeObserver 不触发
+  const tbSig = `${getLang()}|${uiPrefs.iconSize}|${Object.keys(ALL_ON).map((k) => (features[k] !== false ? "1" : "0")).join("")}`;
+  useEffect(() => {
+    tbSyncOverflow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tbSig]);
+
+  // 顶栏真实底边 → --agent-top（侧栏/元数据面板的 fixed top 跟随实际标题栏+工具栏高度；极简模式无工具栏时自动落到标题栏底）
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const titleEl = titlebarRef.current;
+    const barEl = tbWrapRef.current;
+    const sync = () => {
+      const a = barEl?.getBoundingClientRect();
+      const t = titleEl?.getBoundingClientRect();
+      const bottom = a && a.height > 0 ? a.bottom : (t ? t.bottom : 0);
+      if (bottom > 0) root.style.setProperty("--agent-top", `${Math.round(bottom)}px`);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    if (titleEl) ro.observe(titleEl);
+    if (barEl) ro.observe(barEl);
+    window.addEventListener("resize", sync);
+    return () => { ro.disconnect(); window.removeEventListener("resize", sync); };
+  }, [uiPrefs.minimal, uiPrefs.iconSize]);
+
+
   return (
     // zoomCtl / gridlineBtn 控制的是 Univer 自己渲染的底栏控件（缩放滑块、网格线切换按钮），不是我们的 JSX，
     // 所以用根节点类 + CSS 隐藏（选择器见 App.css 的 .hide-zoom-ctl / .hide-gridline-btn）
-    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}>
+    <div className={"app" + (uiPrefs.minimal ? " minimal" : "") + (showAgent ? " agent-open" : "") + (showMeta ? " meta-open" : "") + (!has("zoomCtl") ? " hide-zoom-ctl" : "") + (!has("gridlineBtn") ? " hide-gridline-btn" : "")}
+      style={{ "--agent-w": `${aiPrefs.agentWidthPx}px` } as React.CSSProperties}>
       {/* ---------- 第一行：标题（Logo + 工作簿标签 + 状态） ---------- */}
-      <div className="topbar titlebar">
+      <div className="topbar titlebar" ref={titlebarRef}>
         {has("fullscreenBtn") && (
           <button
             className="logo"
@@ -4995,7 +5387,10 @@ export default function App() {
       )}
 
       {/* ---------- 第二行：全部功能按钮 ---------- */}
-      <div className="formatbar actionbar">
+      {/* 2026-12-24：单行永不换行；溢出时右侧钉住「更多按钮」（在滚动内容外不被裁）：悬停/点击平滑滚动，离开回最左，见 toolbarHoverScroll.ts */}
+      <div className="tb-wrap" ref={tbWrapRef} onPointerEnter={tbOnEnter} onPointerLeave={tbOnLeave}>
+        <div className="formatbar actionbar" ref={actionbarRef}>
+
         {has("new") && <button className="icon-btn" title={tr("app.menu.new")} onClick={onNew}><Icon name="new" /></button>}
         {has("open") && <button className="icon-btn" title={tr("app.menu.open")} onClick={onOpen}><Icon name="open" /></button>}
         {has("save") && <button className="icon-btn" title={tr("app.menu.save")} onClick={() => doSave()}><Icon name="save" /></button>}
@@ -5179,6 +5574,11 @@ export default function App() {
         {has("search") && (
           <button className="fb-btn" title={tr("app.menu.find")} onClick={() => { setSearchActive(false); setShowSearch(true); }}><Icon name="search" /></button>
         )}
+        </div>
+        {tbOverflowing && (
+          <button className="tb-more-btn" title={tr("app.toolbar.more")} aria-label={tr("app.toolbar.more")}
+            onPointerEnter={tbOnBtnEnter} onPointerLeave={tbOnBtnLeave} onClick={tbOnBtnClick}>{tbRight ? "«" : "»"}</button>
+        )}
       </div>
 
       {/* ---------- 第三行：公式栏（可展开；formulaBar 开关关掉时隐藏，单元格内仍可直接输入） ---------- */}
@@ -5250,7 +5650,7 @@ export default function App() {
       {/* 通用确认弹窗（appConfirm，Windows 测试 ⑨）：window.confirm 被 Tauri dialog 插件垫成
           async 函数，同步调用点拿到 Promise 恒真值等于自动点「确定」。点遮罩 = 取消。 */}
       {confirmGate && (
-        <div className="modal-mask" onClick={() => settleConfirm(false)}>
+        <div className="modal-mask" data-app-confirm="1" onClick={() => settleConfirm(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             {confirmGate.opts.title ? <div className="modal-title">{confirmGate.opts.title}</div> : null}
             <div className="modal-hint">{confirmGate.message}</div>
@@ -5539,6 +5939,8 @@ export default function App() {
       )}
       {(showAgent || showVoice) && (
         <AgentSidebar
+          agentWidth={aiPrefs.agentWidthPx}
+          onAgentWidthResize={(px: number) => updateAiPrefs({ agentWidthPx: px })}
           apiKey={agentKey}
           provider={aiProvider}
           prefsSummary={prefsPrompt(aiPrefs)}
@@ -5555,6 +5957,15 @@ export default function App() {
           voicePitch={aiPrefs.voicePitch}
           ttsVoice={aiPrefs.ttsVoice}
           voiceSensitivity={aiPrefs.voiceSensitivity}
+          voicePanelMinimized={aiPrefs.voicePanelMinimized}
+          realtimeRequireWake={aiPrefs.realtimeRequireWake}
+          onPrefsChange={updateAiPrefs}
+          onUiPrefsChange={updateUiPrefs}
+          onAutoSaveChange={updateAutoSave}
+          toggleFeature={toggleFeature}
+          featuresSnapshot={features}
+          aiPrefsSnapshot={aiPrefs}
+          uiPrefsSnapshot={uiPrefs}
           onOpenSettings={() => { setShowAgent(false); setShowVoice(false); setShowSettings(true); setSettingsTab("ai"); }}
           model={aiProvider.model}
           mode={aiPrefs.permissionMode}
@@ -5639,7 +6050,7 @@ export default function App() {
 
       {/* 语音助手悬浮球：voice 开关只控制这个按钮显隐（不要与 navBall 方向盘混淆）；探针只检查它在不在 DOM，绝不点击它 */}
       {!showVoice && !showAgent && has("voice") && (
-        <button className={"siri-orb " + voiceStatus} title={tr("app.tip.voice")} aria-label={tr("app.tip.openVoice")}
+        <button className={"siri-orb " + voiceStatus + (aiProvider.kind === "openai" ? " local-voice" : "")} title={aiProvider.kind === "openai" ? tr("sb.voiceLocalUnsupported") : tr("app.tip.voice")} aria-label={tr("app.tip.openVoice")}
           onClick={() => { setShowAgent(false); setShowVoice(true); }}>
           <span className="siri-orb-ring" />
           <IconMicrophone size={20} stroke={1.8} />
@@ -5809,6 +6220,8 @@ export default function App() {
           <button className="popover-item" onClick={describeSelection}>{tr("app.toolbar.describe")}</button>
         </Popover>
       )}
+
+
 
       {toast && <div className="toast">{toast}</div>}
     </div>

@@ -1,11 +1,13 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { getAPI } from "../univer";
+import { resolvePage } from "../pages";
 import { IUndoRedoService } from "@univerjs/presets";
 import { BLANK_PAGE_HTML, createPage, type PageDoc } from "../pages";
 import { createAnim, type AnimSpec } from "../animations";
 import { DataStore } from "../dataStore";
-import { colLetter, parseA1Range, runUndoGrouped } from "../appHelpers";
+import { colLetter, parseA1Range, runUndoGrouped, sheetWriteBlocked } from "../appHelpers";
 import { readRangeBlocks } from "../cellRead";
+import { t, tf } from "../i18n";
 import type { CollectChartsResult } from "./chartWizard";
 
 type Group = { id: string; kind: "row" | "col"; start: number; count: number; label: string; collapsed: boolean; sheetId?: string; level?: number };
@@ -30,6 +32,7 @@ export type TaskRunnerCtx = {
   markUserEdited: () => void;
   onNewRef: RefObject<() => void | Promise<void>>;
   openPage: (id: string | null) => void;
+  setShowPages: (v: boolean) => void;
   pagesRef: RefObject<Record<string, PageDoc[]>>;
   removeGroup: (id: string) => void;
   runAgentTool: (name: string, args: any) => Promise<any>;
@@ -42,6 +45,16 @@ export type TaskRunnerCtx = {
   /** 2026-12-03 第一批：把界面已有的能力接给 AI */
   /** 导出当前工作表为 CSV：会弹系统保存对话框，用户选位置；取消返回 null */
   exportCsv: () => Promise<{ name: string } | null>;
+  /** 导出一个页面为独立 .html 文件：弹系统保存对话框；取消返回 null */
+  exportPage: (page: PageDoc) => Promise<{ name: string } | null>;
+  /** 2026-12-24 R3：查找替换（任务参数直连管线，不走搜索栏 state） */
+  findReplace: (params: { find: string; replace?: string; all?: boolean; scope?: string; case?: boolean; wholeCell?: boolean; wildcard?: boolean }) => Promise<Record<string, any>>;
+  /** 打开最近工作簿（按名字模糊或 1 起序号） */
+  openRecent: (ref: string | number) => Promise<Record<string, any>>;
+  /** 另存为 xlsx：弹系统对话框 */
+  saveAs: () => Promise<Record<string, any>>;
+  /** 关闭当前工作簿：走 closeGate 三选 */
+  closeActiveWorkbook: () => Promise<Record<string, any>>;
   /** 把所有图表整理到「图表集合」表（每行两张、480×300）；每个分支都返回结构化结果（QA 01） */
   collectCharts: () => Promise<CollectChartsResult>;
   /** 自动求和：在选区下方（放不下时右侧）写入 =SUM()，返回写了几个 */
@@ -52,7 +65,7 @@ export type TaskRunnerCtx = {
 
   /** 任务层：模型选任务，宿主组装已有函数执行（AI能力设计 §26） */
 export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: any): Promise<any> {
-  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, collectCharts, autoSum, zoomToSelection } = ctx;
+  const { activeKey, activePageId, activeSheetId, aiCreateChart, aiDeleteChart, aiListCharts, aiScrollTo, aiUpdateChart, animationsRef, buildToc, clearColorScale, colorScale, groupsOf, markPagesEdited, markUserEdited, onNewRef, openPage, setShowPages, pagesRef, removeGroup, runAgentTool, saveGroups, savePagesNow, selectionNumeric, setAnimVersion, setPagesVersion, toggleGroup, exportCsv, exportPage, findReplace, openRecent, saveAs, closeActiveWorkbook, collectCharts, autoSum, zoomToSelection } = ctx;
 
     const p = params ?? {};
     switch (taskId) {
@@ -235,11 +248,11 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         return { id: hit.id, title: hit.title, updated: true };
       }
       case "page-open": {
-        const id = String(p.id ?? "");
-        const hit = (pagesRef.current[activeKey] ?? []).find((x) => x.id === id);
-        if (!hit) throw new Error(`找不到页面「${id}」`);
-        openPage(id);
-        return { opened: hit.title };
+        // 2026-12-24：目标支持 id 或 index（都给时 id 优先；index 按 page-list 顺序 1 起）——“打开第 2 个页面”一次就能打开
+        const hit = resolvePage(pagesRef.current[activeKey] ?? [], p.id, p.index);
+        if (!hit) throw new Error(p.id ? `找不到页面「${p.id}」` : "找不到指定序号的页面（可先 page-list 看看有哪些）");
+        openPage(hit.id);
+        return { opened: hit.title, id: hit.id };
       }
       case "page-delete": {
         const id = String(p.id ?? "");
@@ -251,6 +264,33 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         markPagesEdited();
         savePagesNow();
         return { deleted: id };
+      }
+      // ---- 2026-12-24：页面操作补齐（返回表格 / 画廊面板 / 导出页面）----
+      case "page-close": {
+        if (!activePageId) return { changed: false, note: "当前没有打开的页面" };
+        openPage(null);
+        return { changed: true };
+      }
+      case "pages-panel": {
+        const action = String(p.action ?? "open");
+        if (action === "close") { setShowPages(false); return { panel: "closed" }; }
+        setShowPages(true);
+        return { panel: "open", pages: (pagesRef.current[activeKey] ?? []).length };
+      }
+      case "page-export": {
+        const hit = resolvePage(pagesRef.current[activeKey] ?? [], p.id, p.index);
+        if (!hit) throw new Error(p.id ? `找不到页面「${p.id}」` : "找不到指定序号的页面（可先 page-list 看看有哪些）");
+        try {
+          const r = await exportPage(hit);
+          if (!r) return { exported: false, page: hit.title, note: "用户取消了保存对话框" };
+          return { exported: true, name: r.name, page: hit.title };
+        } catch (e: any) {
+          // ⑦：区分「选择器被拒」（NotAllowedError）与「用户取消」——错误如实进回执
+          if (e?.name === "SheetPiPermissionError" || /需要文件系统授权/.test(String(e?.message ?? e))) {
+            return { exported: false, error: String(e?.message ?? e) };
+          }
+          throw e;
+        }
       }
       case "animate-delete": {
         const id = String(p.id ?? "");
@@ -296,6 +336,117 @@ export async function runTaskWith(ctx: TaskRunnerCtx, taskId: string, params: an
         const r = zoomToSelection();
         if (!r) return { zoomed: false, note: "没有选区" };
         return { zoomed: true, ratio: r.ratio };
+      }
+      // ---- 2026-12-24 R3：功能任务补齐 ----
+      case "find-replace": return await findReplace(p);
+      case "open-recent": return await openRecent(p.ref ?? p.name ?? p.index);
+      case "save-as": return await saveAs();
+      case "close-workbook": return await closeActiveWorkbook();
+      case "fullscreen": {
+        try {
+          if (document.fullscreenElement) { await document.exitFullscreen(); return { fullscreen: false }; }
+          await document.documentElement.requestFullscreen();
+          return { fullscreen: true };
+        } catch (e: any) { return { error: String(e?.message ?? e), note: "全屏 API 需要用户手势或被浏览器拒绝" }; }
+      }
+      case "sheet-tab-color": {
+        // R3：标签颜色——通过 getAPI 活工作簿解析工作表（taskRunner 作用域没有 sheetByName/wb）
+        const name = String(p.name ?? "");
+        const api = getAPI() as any;
+        const wbk = api.getActiveWorkbook?.();
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
+        if (!sh) throw new Error(`找不到工作表「${name}」`);
+        // round 9：受保护表的写通道先如实拒（同 write/clear——引擎吞错成 false，不预查就谎报成功）
+        if (sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 })) {
+          throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh.getSheetName?.() ?? "" }));
+        }
+        const COLOR_WORDS: Record<string, string> = { "红": "#e5484d", "橙": "#f76b15", "黄": "#f5a524", "绿": "#22c55e", "蓝": "#2f6bff", "紫": "#a855f7", "灰": "#8a8f98", "无颜色": "", "none": "", "red": "#e5484d", "orange": "#f76b15", "yellow": "#f5a524", "green": "#22c55e", "blue": "#2f6bff", "purple": "#a855f7", "gray": "#8a8f98", "grey": "#8a8f98" };
+        const raw = String(p.color ?? "").trim();
+        const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : (COLOR_WORDS[raw] ?? COLOR_WORDS[raw.toLowerCase()] ?? undefined);
+        if (color === undefined) throw new Error(tf("settingsTools.unknownColorWord", { word: raw }));
+        // ①（2026-12-25）：id 改为 1.4.0 已注册的 sheet.command.set-tab-color（SetTabColorCommand，参数 { value }）——原 set-worksheet-tab-color 未注册，e2e #6 每次抛 not registered
+        await api.executeCommand("sheet.command.set-tab-color", { unitId: String(wbk.getId()), subUnitId: String(sh.getSheetId()), value: color || null });
+        return { sheet: sh.getSheetName?.(), color: color || null };
+      }
+      case "sheet-protect": {
+        // round 7/8（执行不一致根因链，均已实测证实）：
+        // ① AddWorksheetProtectionMutation 的 addRule 只发 "add" 事件，WorksheetPermissionService._initRuleChange
+        //    对 "add" 是 no-op（只有 "set"/"delete" 刷新工作表权限点）——刚加的保护不拦写入；
+        // ② 会话里「第一个簿拦、后面不拦」的假象其实是两层：引擎对被保护的簿**一律**拦截，但拦截是
+        //    「吞错成 false」的静默 no-op（CustomCommandExecutionError → syncExecuteCommand 返回 false，
+        //    facade setValues 不看返回值），写入工具按入参计数谎报 written:N——A 簿是模型先问后写
+        //    （没实际写），B 簿是模型直接写（被静默吞掉却报成功）；
+        // ③ 切簿 disposeUnit+createWorkbook（同一 unitId）后：disposeUnit 清掉规则与权限点模型，
+        //    规则靠保存链路的快照资源（snapshot.resources）在重建时回灌，而权限点在 unit 重加时用
+        //    默认值（放行）重建 → 重载后「规则在、点已放行」（applyDoc 里 retightenProtectedSheets 已补）。
+        // 修法：走 Univer facade 公开面 FWorksheetPermission.protect()（先在鉴权层注册拿真 permissionId
+        // 再加规则；注意本应用 UI 没有保护入口，之前「UI 同款」的说法不准确）+ setReadOnly()（权限点
+        // 全部置 false、View 保留）；enforced 不再无条件 true——用 sheetWriteBlocked（规则 + 引擎同口径
+        // 鉴权点）实测后回填。facade 不可用/失败回退 round 6 裸命令（规则仍写入），回执 note 按主人口径
+        // 如实说明（鉴权注册情况决定本机是否拦截）。附带事实：保护突变会触发引擎清空撤销栈（note 已写）。
+        const name = String(p.name ?? "");
+        const api = getAPI() as any;
+        const wbk = api.getActiveWorkbook?.();
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
+        if (!sh) throw new Error(`找不到工作表「${name}」`);
+        const unitId = String(wbk.getId());
+        const subUnitId = String(sh.getSheetId?.());
+        const probeRange = { row: 0, col: 0, rows: 1, cols: 1 };
+        const perm = typeof sh.getWorksheetPermission === "function" ? sh.getWorksheetPermission() : null;
+        if (perm?.isProtected?.()) {
+          // 已保护：不重复加规则（facade protect() 对已保护表会 throw），如实回执
+          return { protected: true, sheet: sh.getSheetName?.(), alreadyProtected: true, enforced: sheetWriteBlocked(sh, probeRange) === true, note: t("tr.protectNote") };
+        }
+        let enforced = false;
+        if (perm?.protect) {
+          try {
+            await perm.protect({ name: "助手开启的工作表保护" });
+            await perm.setReadOnly?.();
+            // nit c：enforced 必须实测——规则注册成功且写入确实会被拒（引擎同口径鉴权点查证）。
+            // round 10：sheetWriteBlocked 三态后只在实测为「拒」时宣称 enforced（null=不可读不冒领）
+            enforced = sheetWriteBlocked(sh, probeRange) === true;
+          } catch { /* facade 路径失败 → 裸命令兜底，规则仍写入 */ }
+        }
+        if (!enforced && !perm?.isProtected?.()) {
+          await api.executeCommand("sheet.command.add-worksheet-protection", {
+            unitId,
+            rule: {
+              permissionId: "sheetPermission-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+              description: "助手开启的工作表保护",
+              unitType: 2,
+              unitId,
+              subUnitId,
+              viewState: "othersCanView", // ViewStateEnum.OthersCanView——facade protect() 默认
+              editState: "onlyMe",        // EditStateEnum.OnlyMe——facade protect() 默认
+            },
+          });
+          enforced = sheetWriteBlocked(sh, probeRange) === true;
+        }
+        return { protected: true, sheet: sh.getSheetName?.(), enforced, note: t("tr.protectNote") };
+      }
+      case "sheet-unprotect": {
+        // ①（2026-12-25 R6）：delete-worksheet-protection 的 payload 顶层必须带 subUnitId——
+        // DeleteWorksheetProtectionCommand 读 { rule, unitId, subUnitId }，把顶层 unitId/subUnitId 原样
+        // 转给读 { unitId, subUnitId } 的 DeleteWorksheetProtectionMutation（deleteRule(unitId, subUnitId)）；
+        // 顶层漏了 subUnitId 就成了 deleteRule(unitId, undefined) 的 no-op。rule 只用于撤销回灌
+        // （AddWorksheetProtectionMutation）；这里拿不到现有规则的 permissionId，撤销后该占位规则
+        // permissionId 为空、面板视同未保护。
+        const name = String(p.name ?? "");
+        const api = getAPI() as any;
+        const wbk = api.getActiveWorkbook?.();
+        const sh = (wbk?.getSheets?.() ?? []).find((x: any) => x.getSheetName?.() === name);
+        if (!sh) throw new Error(`找不到工作表「${name}」`);
+        const unitId = String(wbk.getId());
+        const subUnitId = String(sh.getSheetId?.());
+        await api.executeCommand("sheet.command.delete-worksheet-protection", {
+          unitId,
+          subUnitId,
+          rule: { permissionId: "", description: "助手开启的工作表保护", unitType: 2, unitId, subUnitId, viewState: "othersCanView", editState: "onlyMe" },
+        });
+        // round 8/10：回执带实测的可写状态（删除只动本 unitId+subUnitId 的规则与权限点，其它簿不受影响；
+        // 实测口径与写入路径同一把尺子 sheetWriteBlocked；null=不可读按未实测处理，不宣称 writable）
+        const wState = sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 });
+        return { protected: false, sheet: sh.getSheetName?.(), ...(wState === false ? { writable: true } : wState === true ? { writable: false } : {}) };
       }
       case "sheet-copy": return runAgentTool("sheet_op", { action: "copy", name: p.name, to: p.to });
       case "sheet-move": return runAgentTool("sheet_op", { action: "move", name: p.name, position: p.position, before: p.before, after: p.after, toFirst: p.toFirst, toLast: p.toLast });

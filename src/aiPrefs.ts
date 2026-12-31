@@ -6,7 +6,6 @@ import { getLang } from "./i18n";
  * 用途：设置页读写 + 注入 system prompt（回答风格/语言/确认级别）。
  * 迁移：首次加载读取旧键 sheetpi.agent.model / mode / remember，之后以本结构为准。
  */
-export type AiConfirmMode = "confirm" | "danger" | "silent";
 export type PermissionMode = "ask" | "approve" | "auto";
 export type AiReplyStyle = "concise" | "detailed";
 export type AiLanguage = "auto" | "zh" | "en";
@@ -15,8 +14,6 @@ export type AiContextScope = "selection" | "focus" | "sheet";
 export interface AiPrefs {
   /** 偏好结构版本，用于迁移 */
   __v?: number;
-  /** AI 入口是否显示（顶栏 AI/结构） */
-  enabled: boolean;
   /** 提供方：DeepSeek 云端 / OpenAI 兼容本地服务 */
   provider: "deepseek" | "openai";
   model: string;
@@ -28,13 +25,7 @@ export interface AiPrefs {
   localVision: boolean;
   /** 权限模式：ask=问答只读 / approve=审批 / auto=自主 */
   permissionMode: PermissionMode;
-  /** @deprecated 旧字段，仅迁移用 */
-  confirmMode: AiConfirmMode;
   rememberKey: boolean;
-  /** 本地显示名（不做账号注册） */
-  nickname: string;
-  /** 头像色相 0–360 */
-  avatarHue: number;
   replyStyle: AiReplyStyle;
   language: AiLanguage;
   showToolCalls: boolean;
@@ -65,6 +56,10 @@ export interface AiPrefs {
   ttsVoice: "stella" | "tide";
   /** 语音识别敏感度：high 轻声也收 / standard 标准 / low 过滤远处与环境声 */
   voiceSensitivity: "high" | "standard" | "low";
+  /** 语音面板最小化（右下角只显示状态圆点；确认/选项卡出现时自动展开） */
+  voicePanelMinimized: boolean;
+  /** 实时对话需要先叫唤醒词（人多/嘈杂不误触发；只影响实时模式） */
+  realtimeRequireWake: boolean;
   /** 单次任务工具轮数上限 */
   maxToolRounds: number;
   /** 压缩后保留的最近消息条数 */
@@ -73,6 +68,8 @@ export interface AiPrefs {
   customInstructions: string;
   /** AI 伴随：鼠标停着不动时，在对象旁给一排可点的建议 */
   companion: CompanionPrefs;
+  /** 助手侧栏宽度（px，280–560；设置预设或拖左缘调整） */
+  agentWidthPx: number;
   /** 语音唤醒词的“同音写法”：模型生成一次后存下来（语音识别偶尔会把唤醒词写错），同一个唤醒词不重复请求 */
   wakeVariants?: { word: string; list: string[] };
 }
@@ -99,22 +96,19 @@ export const DEFAULT_COMPANION: CompanionPrefs = {
 const LS_KEY = "sheetpi.ai.prefs.v1";
 
 export const DEFAULT_AI_PREFS: AiPrefs = {
-  enabled: true,
   provider: "deepseek",
   model: "deepseek-flash",
   localBaseUrl: "http://127.0.0.1:8901/v1",
   localModel: "local/qwen4",
   localVision: true,
   permissionMode: "auto",
-  confirmMode: "danger",
   rememberKey: true,
-  nickname: "我",
-  avatarHue: 222,
   replyStyle: "concise",
   language: "auto",
   showToolCalls: true,
   contextScope: "selection",
   allowWholeSheet: false,
+  agentWidthPx: 392,
   keepHistory: true,
   webSearch: false,
   autoCompact: true,
@@ -126,6 +120,8 @@ export const DEFAULT_AI_PREFS: AiPrefs = {
   voicePitch: 1,
   ttsVoice: "stella",
   voiceSensitivity: "standard",
+  voicePanelMinimized: true,
+  realtimeRequireWake: false,
   maxToolRounds: 30,
   compactKeep: 10,
   customInstructions: "",
@@ -155,6 +151,15 @@ export function loadAiPrefs(): AiPrefs {
   prefs.localBaseUrl = String(prefs.localBaseUrl ?? "").trim() || DEFAULT_AI_PREFS.localBaseUrl;
   prefs.localModel = String(prefs.localModel ?? "").trim() || DEFAULT_AI_PREFS.localModel;
   prefs.localVision = prefs.localVision !== false;
+  // 语音面板最小化是后加字段：旧存档缺省=开启（新默认）；存过 false 的尊重用户选择
+  prefs.voicePanelMinimized = prefs.voicePanelMinimized !== false;
+  // 实时对话唤醒门控是后加字段：旧存档缺省=关（保持现状）
+  prefs.realtimeRequireWake = prefs.realtimeRequireWake === true;
+  // 助手栏宽度是后加字段：非法/缺省回到 392（宽），夹取 280–560
+  {
+    const w = Number(prefs.agentWidthPx);
+    prefs.agentWidthPx = Number.isFinite(w) && w > 0 ? Math.min(560, Math.max(280, Math.round(w))) : DEFAULT_AI_PREFS.agentWidthPx;
+  }
   // AI 伴随是后加的字段：旧存档里没有，或者只有一部分，都按默认值补齐
   const storedCompanion: any = prefs.companion || {};
   const storedObjects: any = storedCompanion.objects || {};
@@ -174,8 +179,9 @@ export function loadAiPrefs(): AiPrefs {
   };
   // 旧版本迁移：过去默认“每次确认”导致每个工具都弹，改为“仅危险”
   if (!stored || Number(stored.__v ?? 0) < 3) {
-    // 旧版：confirm→审批，danger/silent→自主
-    if (!prefs.permissionMode) prefs.permissionMode = prefs.confirmMode === "confirm" ? "approve" : "auto";
+    // 旧版：confirm→审批，danger/silent→自主（confirmMode 字段已删，从旧存档原样读）
+    const oldConfirmMode = (stored as any)?.confirmMode;
+    if (!prefs.permissionMode) prefs.permissionMode = oldConfirmMode === "confirm" ? "approve" : "auto";
   }
   if (!stored || Number(stored.__v ?? 0) < 4) {
     // 旧默认 12 偏保守；未被自定义（<=12）时提升到 30
@@ -198,7 +204,8 @@ export function loadAiPrefs(): AiPrefs {
     const oldRemember = localStorage.getItem("sheetpi.agent.remember");
     if (!localStorage.getItem(LS_KEY)) {
       if (oldModel) prefs.model = oldModel;
-      if (oldMode === "confirm" || oldMode === "danger" || oldMode === "silent") prefs.confirmMode = oldMode;
+      const oldConfirm = oldMode === "confirm" || oldMode === "danger" || oldMode === "silent" ? oldMode : null;
+      if (oldConfirm && !prefs.permissionMode) prefs.permissionMode = oldConfirm === "confirm" ? "approve" : "auto";
       if (oldRemember === "0") prefs.rememberKey = false;
     }
   } catch { /* ignore */ }

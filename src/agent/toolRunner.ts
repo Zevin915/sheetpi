@@ -7,7 +7,7 @@ import { getMeta, invalidateMeta, resolveSheet, META_MAX_COLS } from "../meta";
 import {
   parseColSpan, parseRowSpan, parseA1Range, inferResizeTarget,
   validateSheetName, requireColor, expandWholeRange, formulaRefHasFormat,
-  runUndoGrouped, runUndoGroupedAsync, colLetter,
+  runUndoGrouped, runUndoGroupedAsync, colLetter, sheetWriteBlocked,
   type Doc,
 } from "../appHelpers";
 import { measureText, runLayoutCheck } from "../features/layoutCheck";
@@ -57,7 +57,7 @@ export type AgentToolCtx = {
     sortSelection: typeof sortSelection;
     buildSummary: typeof buildSummary;
     doSave: (silent?: boolean) => Promise<void>;
-    onSaveAs: () => Promise<void>;
+    onSaveAs: () => Promise<Record<string, any> | null>;
   }>;
   companionCtlRef: RefObject<CompanionHost["ctl"]>;
   describeSelection: () => { sheetName: string; columns: number; range: string } | null;
@@ -360,6 +360,12 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const index = Number.isFinite(Number(args.index)) ? Math.max(0, Number(args.index)) : (rg0 ? (isRows ? rg0.row : rg0.col) : NaN);
       if (!Number.isFinite(index)) throw new Error(ti("tr.needRangeOrIndex"));
       const count = Math.max(1, Math.min(2000, Number(args.count ?? (rg0 ? (isRows ? rg0.rows : rg0.cols) : 1))));
+      // round 9：受保护表的行列结构操作同样被引擎静默吞掉（吞错成 false）——先如实报错。
+      // round 10（复审 finding 2 口径）：hide/show-(rows|cols) 也是**变更**（改可见性），一并预查拦下；
+      // 读数/列表类通道（read_range、describe、filter-info 等）不在本分支、也从不预查——只读不受影响。
+      if (sheetWriteBlocked(sh0, { row: index, col: 0, rows: 1, cols: 1 })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh0.getSheetName?.() ?? "" }));
+      }
       if (action === "insert-rows") sh0.insertRows?.(index, count);
       else if (action === "delete-rows") sh0.deleteRows?.(index, count);
       else if (action === "insert-cols") sh0.insertColumns?.(index, count);
@@ -398,6 +404,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       // asText: true 时本次所有字符串都按文本写。转换是纯函数（src/writeValues.ts），可单测
       const asText = args.asText === true;
       const conv = convertWriteValues(values, { asText });
+      // round 8：保护/鉴权拦截在引擎里是「吞错成 false」的静默 no-op——先按引擎同口径查鉴权点，
+      // 拒绝就如实报错。否则 facade setValues 不看返回值，下面的回执会按入参谎报 written:N
+      if (sheetWriteBlocked(sh, { row: startRow, col: startCol, rows: values.length, cols: values[0].length })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh.getSheetName?.() ?? "" }));
+      }
       sh.getRange(startRow, startCol, values.length, values[0].length).setValues(conv.cells);
       mark(); invalidateMeta();
       const written = `${colLetter(startCol)}${startRow + 1}:${colLetter(startCol + values[0].length - 1)}${startRow + values.length}`;
@@ -408,7 +419,7 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const notes: string[] = [];
       if (keptCells.length) notes.push(tf("tr.textKeptNote", { cells: keptCells.join(ti("common.listSeparator")) }));
       if (likeCells.length) notes.push(tf("tr.formulaLikeNote", { cells: likeCells.join(ti("common.listSeparator")) }));
-      return {
+            return {
         written: values.length * values[0].length,
         range: written,
         sheet: sh.getSheetName?.(),
@@ -422,6 +433,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const t = resolveTarget({ sheet: args.sheet, range: args.range }, cctx());
       const rows = t.bounds.r2 - t.bounds.r1 + 1;
       const cols = t.bounds.c2 - t.bounds.c1 + 1;
+      // round 8：同 write——被拒时如实报错，而不是静默 no-op 后谎报 cleared
+      if (sheetWriteBlocked(t.sheet, { row: t.bounds.r1, col: t.bounds.c1, rows, cols })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: t.sheet.getSheetName?.() ?? "" }));
+      }
       t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setValues(Array.from({ length: rows }, () => Array(cols).fill(null)));
       mark(); invalidateMeta();
       return { cleared: targetA1(t) };
@@ -437,7 +452,13 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     throw new Error(tf("tr.unsupportedRangeOp", { action: action }));
   }
   if (name === "range_batch_op") {
-    const out = await runBatchOp(String(args?.action ?? ""), args, { api, mark });
+    // round 9：把写入预查谓词传进 batchOps（该模块刻意不静态依赖 appHelpers/univer，见其文件头）——
+    // clear-range 先查保护，被拒时报保护原因而不是引擎通用拒绝文案
+    const out = await runBatchOp(String(args?.action ?? ""), args, {
+      api,
+      mark,
+      writeBlocked: (sheet, rect) => sheetWriteBlocked(sheet, rect ? { row: rect.r1, col: rect.c1, rows: rect.r2 - rect.r1 + 1, cols: rect.c2 - rect.c1 + 1 } : undefined),
+    });
     if (out.changed !== false) { mark(); invalidateMeta(); } // 没有改动就不置脏，和回执保持一致
     return out;
   }
@@ -1154,6 +1175,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
     }
     if (action === "resize") {
       if (!sh) throw new Error(ti("tr.sheetMissing"));
+      // round 13（polish e2e #1x）：受保护表的行高列宽此前会弹引擎保护模态、静默吞掉改动、回执谎报
+      // 成功（after 停留原值）——先如实拒，模态不再出现
+      if (sheetWriteBlocked(sh, { row: 0, col: 0, rows: 1, cols: 1 })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: sh.getSheetName?.() ?? "" }));
+      }
       const rangeText = String(args.range ?? "").trim();
       // 改行高还是改列宽：明说了按明说的，没说按 range 的写法判断（17:17 是行、A:AN 是列）。
       // 不再“没说就按列”：那会把整行写法 17:17 当成 A17:C17，结果改了列宽还回“成功”
@@ -1249,8 +1275,11 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       return { zoom: got };
     }
     if (action === "theme") {
-      const theme = args.theme === "dark" ? "dark" : "light";
-      updateUiPrefs({ theme });
+      // 2026-12-24：主题枚举扩到全部 6 个（与设置页/外观工具一致）
+      const allowed = ["light", "dark", "spring", "summer", "autumn", "winter"] as const;
+      const t = String(args.theme ?? "").toLowerCase();
+      const theme = (allowed as readonly string[]).includes(t) ? t : "light";
+      updateUiPrefs({ theme: theme as UiPrefs["theme"] });
       return { theme };
     }
     if (action === "minimal") {
@@ -1444,8 +1473,10 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
       const maxCol = Math.max(0, Number(sh.getMaxColumns?.() ?? 0) - 1);
       const row = Math.min(maxRow, Math.max(0, Number(used?.endRow ?? 0) + 5));
       const col = Math.min(maxCol, Math.max(0, Number(used?.endColumn ?? 0) + 5));
-      // 临时格求值（写在撤销分组里，读完立刻清掉）：用于取“写进单元格后看到的显示值”
-      const scratchEval = async () => {
+      // 兜底求值（2026-12-24 可选修 1 改版）：优先用**隐藏 scratch 表**上的临时格——不再落在用户表的
+      // 已用区域右下（消除"数据贴着表底被覆盖"的边角），也不再依赖 20×60ms 轮询之外的清理风险；
+      // scratch 表建不出来时才退回旧的临时格路径（旧行为原样保留，链路不会断）。
+      const legacyTempCellEval = async () => {
         const cell = sh.getRange(row, col, 1, 1);
         const wasDirty = dirtyRef.current;
         try {
@@ -1470,6 +1501,61 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
           });
         } finally {
           if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus(ti("app.status.ready")); }
+        }
+      };
+      const scratchEval = async () => {
+        try {
+          const wasDirty = dirtyRef.current;
+          try {
+            return await runUndoGroupedAsync(async () => {
+              let cell: any = null;
+              let scratch: any = null;
+              let created = false;
+              try {
+                const SCRATCH = "__sheetpi_calc";
+                scratch = (wb.getSheets?.() ?? []).find((x: any) => x.getName?.() === SCRATCH);
+                if (!scratch) {
+                  scratch = wb.insertSheet?.(SCRATCH);
+                  if (!scratch) throw new Error("scratch sheet 创建失败");
+                  created = true;
+                  // 建完立刻隐藏（与 rows-cols 隐藏同一 command id）：标签里不可见
+                  try {
+                    await (getAPI() as any).executeCommand?.("sheet.command.set-worksheet-hidden", {
+                      unitId, subUnitId: String(scratch.getSheetId?.()), hidden: 1,
+                    });
+                  } catch { /* 隐藏失败不影响求值 */ }
+                }
+                cell = scratch.getRange(0, 0, 1, 1);
+                cell.setFormula(formula);
+                let value: any = null;
+                let display: any = null;
+                for (let i = 0; i < 20; i++) {
+                  await new Promise((res) => setTimeout(res, 60));
+                  const raw = cell.getValue?.();
+                  const disp = cell.getDisplayValue?.();
+                  const text = disp === null || disp === undefined ? "" : String(disp).trim();
+                  if (text !== "" && text !== "#VALUE!" && text !== "#NAME?") { value = raw; display = disp; break; }
+                  if (text.startsWith("#")) { value = text; display = text; break; }
+                }
+                return { formula, cell: null, value, display };
+              } finally {
+                // 读完清掉公式；本次新建的 scratch 表用完即删（I4：不再驻留工作簿/保存文件）
+                try { cell?.setValues?.([[null]]); } catch { /* ignore */ }
+                if (created) {
+                  try {
+                    await (getAPI() as any).executeCommand?.("sheet.command.remove-worksheet", {
+                      unitId, subUnitId: String(scratch?.getSheetId?.()),
+                    });
+                  } catch { /* 删除失败时至少它仍是隐藏表 */ }
+                }
+              }
+            });
+          } finally {
+            if (!wasDirty) { dirtyRef.current = false; setDirty(false); setStatus(ti("app.status.ready")); }
+          }
+        } catch {
+          // scratch 不可用（创建失败等）：退回旧临时格路径
+          return legacyTempCellEval();
         }
       };
       // 首选不落单元格的批量求值：不写临时格，也就不占撤销步
@@ -1504,9 +1590,27 @@ export async function runAgentToolWith(ctx: AgentToolCtx, name: string, args: an
         ? args.values
         : Array.from({ length: rows }, (_, ri) =>
             Array.from({ length: cols }, (_, ci) => shiftFormula(formula, ri, ci)));
+      // round 8：同 write——被拒时如实报错，而不是静默 no-op 后谎报 written
+      if (sheetWriteBlocked(t.sheet, { row: t.bounds.r1, col: t.bounds.c1, rows, cols })) {
+        throw new Error(tf("tr.sheetProtectedWriteBlocked", { sheet: t.sheet.getSheetName?.() ?? "" }));
+      }
       t.sheet.getRange(t.bounds.r1, t.bounds.c1, rows, cols).setFormulas?.(vals);
       mark(); invalidateMeta();
-      return { written: rows * cols, formula, range: targetA1(t) };
+      // 可选修 2（2026-12-24 计算批次本意，e2e #8 修正错位）：写完立即用引擎离格求值左上角公式，
+      // 让模型当场看到引擎算出的值（失败如实缺失，不阻塞回执）
+      let engineEval: { formula: string; value: any } | null = null;
+      try {
+        const unitId = String(wb.getId?.() ?? "");
+        const sheetId = String(t.sheet.getSheetId?.() ?? "");
+        const engine = (getAPI() as any).getFormula?.();
+        // 引擎不可用时不挂 engineEval 字段（value:null 与真实求值 null 无法区分——缺失即"不可用"）
+        if (engine?.executeFormulas) {
+          const res = await engine.executeFormulas({ [unitId]: { [sheetId]: { [t.bounds.r1]: { [t.bounds.c1]: [vals[0]?.[0] ?? formula] } } } }, 15000);
+          const item = res?.[unitId]?.[sheetId]?.[t.bounds.r1]?.[t.bounds.c1]?.[0];
+          engineEval = { formula: vals[0]?.[0] ?? formula, value: item ? (item.value ?? null) : null };
+        }
+      } catch { /* 引擎求值不可用就不带字段，如实缺失 */ }
+      return { written: rows * cols, formula, range: targetA1(t), ...(engineEval ? { engineEval } : {}) };
     }
     throw new Error(tf("tr.unsupportedFormulaOp", { action: action }));
   }

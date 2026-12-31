@@ -2,7 +2,7 @@ import { getLang } from "./i18n";
 /** DeepSeek OpenAI-compatible client + SheetPi tool definitions.
  * 原则：模型只看到任务（task）与少量只读工具；原子工具不暴露，避免自行拼凑。 */
 import { TASKS } from "./tasks";
-import { DEEPSEEK_SERVER_TOOLS, type ServerToolEvent } from "./webSearch";
+import { CLIENT_WEB_TOOL_NAMES, DEEPSEEK_SERVER_TOOLS, type ServerToolEvent } from "./webSearch";
 import { DEEPSEEK_BASE_URL, chatCompletionsUrl, authHeaders, type AiProviderConfig } from "./provider";
 import { nativeAvailable, localChat } from "./native";
 
@@ -109,6 +109,154 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   {
     type: "function",
     function: {
+      name: "voice_settings",
+      description: "查看或修改语音设置（立即生效）。适用场景：用户说“人多/太吵，实时对话总被旁边人的话触发”——把 realtimeRequireWake 打开（set），实时对话就只有叫了唤醒词才响应，旁人闲聊不再触发；action=get 看当前值。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          realtimeRequireWake: { type: "boolean", description: "set 时可选：实时对话是否需要先叫唤醒词（人多/吵闹环境建议开）" },
+          wakeWord: { type: "string", description: "set 时可选：唤醒词文本（实时门控认的名字）" },
+          voiceName: { type: "string", description: "set 时可选：朗读用系统声音名（空串=自动挑中文声音）" },
+          voiceRate: { type: "number", description: "set 时可选：朗读语速 0.6–1.4（超出自动夹取）" },
+          voicePitch: { type: "number", description: "set 时可选：朗读音调 0.7–1.3（超出自动夹取）" },
+          ttsVoice: { type: "string", enum: ["stella", "tide"], description: "set 时可选：DeepSeek 合成音色（stella 女声 / tide 男声）" },
+          voiceSensitivity: { type: "string", enum: ["high", "standard", "low"], description: "set 时可选：识别敏感度（high 轻声也收 / low 过滤环境声）" },
+          voicePanelMinimized: { type: "boolean", description: "set 时可选：语音面板是否最小化成状态圆点" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "memory",
+      description: "管理用户的长期偏好/指令（存在 customInstructions：每行一条、拼进系统提示词、下一轮生效、上限 500 字）。action=list 拿编号清单；action=add 追加一条（用户说“记住：以后……”时用）；action=remove 按编号删除（先 list 拿编号；删除会弹确认卡）。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["list", "add", "remove"] },
+          entry: { type: "string", description: "add 时必填：要记住的一条指令/偏好（一句话）" },
+          index: { type: "number", description: "remove 时必填：list 里的条目编号（1 起）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "appearance_settings",
+      description: "查看或修改外观设置（立即生效）：图标大小 iconSize（small/normal/large/xlarge）、主题 theme（light/dark/spring/summer/autumn/winter）、菜单收起速度 hoverSpeed（slow/normal/fast）、助手栏宽 agentWidthPx（280–560，300/344/392 是档位）。action=get 看当前值；action=set 修改。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          iconSize: { type: "string", enum: ["small", "normal", "large", "xlarge"] },
+          theme: { type: "string", enum: ["light", "dark", "spring", "summer", "autumn", "winter"] },
+          hoverSpeed: { type: "string", enum: ["slow", "normal", "fast"] },
+          agentWidthPx: { type: "number", description: "助手侧栏宽度 280–560 像素" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "reply_settings",
+      description: "查看或修改回答偏好（下一轮对话生效）：回答风格 replyStyle（concise 简洁 / detailed 详细）、回答语言 language（auto 跟随用户 / zh 中文 / en 英文——不是界面语言）、是否显示工具过程 showToolCalls。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          replyStyle: { type: "string", enum: ["concise", "detailed"] },
+          language: { type: "string", enum: ["auto", "zh", "en"] },
+          showToolCalls: { type: "boolean" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "companion_settings",
+      description: "查看或修改 AI 伴随（鼠标停在对象旁浮出建议）的设置（立即生效）：触发时机 trigger（off 关 / instant 立即 / 2s 停留2秒 / 5s 停留5秒）、对哪些对象生效 objects（chart/image/page/range/header/button 六个布尔，只改给到的）、要不要把停留位置告诉 AI tellAi。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          trigger: { type: "string", enum: ["off", "instant", "2s", "5s"] },
+          objects: {
+            type: "object",
+            properties: {
+              chart: { type: "boolean" }, image: { type: "boolean" }, page: { type: "boolean" },
+              range: { type: "boolean" }, header: { type: "boolean" }, button: { type: "boolean" },
+            },
+          },
+          tellAi: { type: "boolean" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "autosave_settings",
+      description: "查看或修改自动保存与使用日志（立即生效）：autoSave（true 开自动保存 / false 关——关闭会先和用户确认）、logEnabled（使用日志，只记操作类型与耗时，不记内容）。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          autoSave: { type: "boolean" },
+          logEnabled: { type: "boolean" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "conversation_settings",
+      description: "查看或修改对话与成本设置（每次修改都会先弹确认卡）：自动压缩历史 autoCompact、压缩阈值 compactPercent（50/65/80）、摘要上限 summaryMaxChars（3000/5000/8000）、保留条数 compactKeep（2–50）、默认操作域 contextScope（selection 选区 / focus 焦点表 / sheet 整表）、是否允许读取整表 allowWholeSheet。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          autoCompact: { type: "boolean" },
+          compactPercent: { type: "number", enum: [50, 65, 80] },
+          summaryMaxChars: { type: "number", enum: [3000, 5000, 8000] },
+          compactKeep: { type: "number", description: "2–50" },
+          contextScope: { type: "string", enum: ["selection", "focus", "sheet"] },
+          allowWholeSheet: { type: "boolean", description: "true 会先经用户确认：允许读取整表数据" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "feature_toggles",
+      description: "查看功能显示开关，或修改纯显示类开关（立即生效，只隐藏按钮——对应任务仍然可用，用 feature_toggles 或设置页可随时改回）。可改：formulaBar/footerSum/zoomCtl/status/gridlineBtn/edgeNav/navBall/helpBtn/fullscreenBtn/minimalBtn。智能助手/语音/技能/结构/页面这些入口不允许助手自己关。action=get / set。",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["get", "set"] },
+          key: { type: "string", description: "set 时必填：要切换的开关 key" },
+          enabled: { type: "boolean", description: "set 时必填：目标状态（显示=true）" },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "screenshot",
       description: "截取当前表格视口或指定图表，返回图片供你检查样式、颜色、对齐、遮挡。只能截到当前工作表、当前屏幕范围内的内容：截不到不等于不存在（图是否存在以 chart-list 为准）。target=chart 可带 id 只截这一张；当前页面没有可见图表时回退表格视口并说明。zoom 可以指定缩放比例（0.4–2.5，放大看细节、缩小看布局，由你判断），或填 fit 缩到刚好装下已用区域；只影响这一次截图，截完恢复用户原来的缩放和滚动位置。",
       parameters: {
@@ -123,6 +271,34 @@ export const AGENT_TOOLS: AgentToolDef[] = [
           purpose: { type: "string" },
         },
         required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description: "客户端联网搜索（桌面版可用；解析搜索结果页是尽力而为，改版可能失败——失败时如实告诉用户，并改用你已知的知识回答）。适合时效性/事实性问题：新闻、价格、版本、近期事件。query 用 2-6 个关键词。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "搜索关键词（2–6 个词，太长搜不准）" },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_url",
+      description: "读一个网页的正文文本（桌面版可用；复杂页面可能抽不全——抽不出时如实说明）。配合 web_search 用：搜到来源后挑 1-2 个最相关的页面读再回答。",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "http/https 网页地址" },
+        },
+        required: ["url"],
       },
     },
   },
@@ -233,11 +409,24 @@ export const AGENT_SYSTEM_PROMPT = `你是 SheetPi 的表格助手。get_context
 4. 当前表没有字段时，列出 sheets 里有数据的表请用户指定，不要自动切表。
 5. task 返回后检查 ok/error/verify；失败按错误修正一次，仍失败说明原因。
 6. 任务目录没有的能力，如实说“暂不支持，需要界面操作”，不要用底层工具凑。
-7. 回答简洁，语言跟随应用界面语言偏好（设置中文时用中文，设置英文时用英文，默认中文）；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。`;
+7. 回答简洁，语言跟随应用界面语言偏好（设置中文时用中文，设置英文时用英文，默认中文）；修改后说明工作表/区域/影响范围。不要声称执行了未调用的操作。
+8. 连续同类小操作尽量合并为一次调用或一个批量任务（write-range / formula-write / format-style / resize / copy-range / clear-range / autofill-range 等支持批量）。
+9. 遇到不确定、超出 SheetPi 用法范围、或时效性/事实性的问题，先用联网搜索工具查证再回答；回答时给出来源。
+10. 数值计算一律走公式或 formula-evaluate，让表格引擎计算；要告诉用户的任何中间数字，必须先用 formula-evaluate 求值或写公式后 read-range 读回确认，禁止心算直接下结论。
+11. 受保护的工作表不得自行取消保护来完成任务；确需取消保护必须先向用户确认。`;
 
 
 /** 英文工具描述（只覆盖 description，结构仍用 AGENT_TOOLS）。中文版保持原样不动。 */
 const TOOL_DESC_EN: Record<string, string> = {
+  "voice_settings": "View or change voice settings (takes effect immediately). Use case: the user says it is crowded/noisy and realtime keeps reacting to bystanders - set realtimeRequireWake so realtime only responds when addressed by the wake word. action=get to read; action=set to change.",
+  "appearance_settings": "View or change appearance settings (applies immediately): iconSize, theme (light/dark/spring/summer/autumn/winter), hoverSpeed, agent width (280-560). action=get / set.",
+  "reply_settings": "View or change reply preferences (effective next round): replyStyle (concise/detailed), answer language (auto/zh/en - not the UI language), show tool calls. action=get / set.",
+  "companion_settings": "View or change AI companion settings (applies immediately): trigger (off/instant/2s/5s), which object types it works on (six booleans, only provided ones change), tellAi. action=get / set.",
+  "conversation_settings": "View or change conversation and cost settings (every change shows a confirm card first): autoCompact, compactPercent (50/65/80), summaryMaxChars (3000/5000/8000), compactKeep (2-50), contextScope (selection/focus/sheet), allowWholeSheet. action=get / set.",
+  "feature_toggles": "View the feature toggles, or switch PURE-DISPLAY toggles (applies immediately, buttons only - the tasks stay available and can be re-enabled anytime): formulaBar/footerSum/zoomCtl/status/gridlineBtn/edgeNav/navBall/helpBtn/fullscreenBtn/minimalBtn. The assistant entry toggles (assistant/voice/skills/meta/pages) cannot be switched by the assistant. action=get / set.",
+  "autosave_settings": "View or change auto save and the usage log (applies immediately). Turning autoSave OFF asks the user for confirmation first. action=get / set.",
+  "memory": "Manage the user long-term preferences/instructions (stored in customInstructions: one per line, merged into the system prompt, effective next round, 500-char cap). action=list for a numbered list; action=add to append one (use when the user says remember this going forward); action=remove by entry number (a confirm card is shown).",
+
   "get_context": "Get the workbook, active sheet, selection, and a row/column and field summary for each sheet. Call it first to see which sheet you're on and which fields exist.",
   "describe_sheet": "Return the fields of a given sheet (column name / letter / type / samples), its header row and used range.",
   "task": "Run a SheetPi task (the only way to change anything). Anything the task catalog covers must go through task; don't try to call low-level tools or assemble formulas yourself. Pass parameters as column names or ranges, as the task catalog describes.",
@@ -268,7 +457,11 @@ Rules:
 4. When the current sheet has no fields, list the sheets that do have data and ask the user to choose one; don't switch sheets on your own.
 5. After task returns, check ok/error/verify; correct once from the error, and if it still fails, explain why.
 6. For anything outside the task catalog, say plainly "not supported yet — this needs the UI"; don't work around it with low-level tools.
-7. Answer concisely, in the app's interface language (Chinese by default, English when the UI is set to English); after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.`;
+7. Answer concisely, in the app's interface language (Chinese by default, English when the UI is set to English); after a change, state the sheet / range / scope affected. Never claim to have run something you didn't call.
+8. For consecutive similar small operations, prefer one call or one batch task (write-range / formula-write / format-style / resize / copy-range / clear-range / autofill-range support batching).
+9. When unsure, outside SheetPi usage scope, or for time-sensitive/factual questions, verify with the web search tools before answering; cite sources.
+10. All numeric computation goes through formulas or formula-evaluate - let the engine compute it. Any intermediate number you tell the user must first be evaluated via formula-evaluate or confirmed by writing the formula and reading the range back; never conclude from mental math.
+11. Never unprotect a protected worksheet yourself to complete a task; if unprotection is truly needed, ask the user for confirmation first.`;
 
 /** 按语言取工具定义：英文时替换所有 description（函数名 / 参数结构 / required 全部不变）。
  *  传了 provider 且 vision=false（本地没带 mmproj）时，过滤掉截图/看图类工具。 */
@@ -422,8 +615,10 @@ export async function deepseekChatStream(opts: {
   messages: AgentChatMessage[];
   signal?: AbortSignal;
   onDelta?: (text: string) => void;
-  /** 开启 DeepSeek 服务端的联网搜索和阅读链接（模型自己决定什么时候用） */
+  /** 开启 DeepSeek 服务端的联网搜索和阅读链接（模型自己决定什么时候用；仅 deepseek-flash） */
   webSearch?: boolean;
+  /** 开启应用内置的客户端联网工具（web_search / read_url；本地 provider 或不支持服务端搜索的模型用） */
+  clientWebSearch?: boolean;
   /** 流式过程中每来一条搜索事件就回调一次（界面显示“正在搜什么、搜到了什么”） */
   onServerTool?: (event: ServerToolEvent) => void;
   /** 不传时保持 DeepSeek 旧行为 */
@@ -433,7 +628,7 @@ export async function deepseekChatStream(opts: {
   const kind = provider?.kind ?? "deepseek";
   // 服务端联网工具只有 DeepSeek 支持；本地/第三方 OpenAI 兼容服务不下发
   const tools = [
-    ...agentTools(undefined, provider),
+    ...agentTools(undefined, provider).filter((t) => opts.clientWebSearch || !CLIENT_WEB_TOOL_NAMES.has(t.function.name)),
     ...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : []),
   ];
   const ep = endpointFor(provider, opts);

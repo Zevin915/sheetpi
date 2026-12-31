@@ -1,5 +1,7 @@
 import { taskLabel } from "./tasks";
-import { appConfirm } from "./appConfirm";
+import { addMemoryEntry, listMemoryEntries, removeMemoryEntry, voiceSettingsPatch } from "./memoryTool";
+import { appearancePatch, autosavePatch, companionPatch, conversationPatch, featureToggleRequest, findNeverKeys, replyPatch, scopeWidened, voiceExtrasPatch } from "./assistantTools";
+import { appConfirm, gateWatchdog } from "./appConfirm";
 import { getMeta, resolveSheet } from "./meta";
 import { getAPI } from "./univer";
 import { correctByPinyin } from "./homophone";
@@ -12,17 +14,19 @@ import { scanMergeDiscards } from "./mergeDiscard";
 import { batchOpConfirmNote } from "./features/batchOps";
 import { loadBalanceCache, saveBalanceCache, type BalanceCache } from "./balance";
 import { VoiceListener, MIC_ONE_SHOT_TIMEOUT_MS } from "./voiceListener";
-import { isVoiceNoise, matchWakeWord, parseWakeVariants } from "./voiceGateway";
+import { gateRealtimeHeard, isVoiceNoise, matchVoiceUiCommand, matchWakeWord, parseWakeVariants } from "./voiceGateway";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "./voiceSpeech";
 import { loadSkills, skillsPrompt, skillByName, upsertSkill, saveSkills } from "./skillStore";
-import { loadAiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
+import { loadAiPrefs, type AiPrefs, type PermissionMode , defaultWakeWord } from "./aiPrefs";
+import type { UiPrefs } from "./uiPrefs";
 import type { CompanionAction } from "./companion";
 import { listConversations, getConversation, putConversation, deleteConversation, type StoredConversation } from "./chatStore";
 import { buildAiManual } from "./aiManual";
 import { logEvent } from "./logger";
 import { Markdown, CopyBtn } from "./Markdown";
 import { IconArrowsMinimize, IconTrash, IconScreenshot, IconPaperclip, IconMicrophone, IconMicrophone2, IconWaveSine, IconRepeat, IconEar, IconWorld } from "@tabler/icons-react";
-import { foldServerEvents, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
+import { foldServerEvents, summarizeServerTools, webSearchMode, withCitations, withServerTools, type ServerToolEvent, type WebSource } from "./webSearch";
+import { nativeReadUrl, nativeWebSearch } from "./native";
 import type { AiProviderConfig } from "./provider";
 import type { AgentApiBus } from "./assistantApi";
 import { pickConversationForDoc } from "./assistantApiStore";
@@ -55,6 +59,9 @@ export interface AgentContextInfo {
 }
 
 interface Props {
+  /** 助手侧栏宽度（px）：设置档位或拖左缘调整 */
+  agentWidth?: number;
+  onAgentWidthResize?: (px: number) => void;
   apiKey: string;
   /** 当前提供方：DeepSeek 云端 / OpenAI 兼容本地服务。所有真实模型调用都要带上 */
   provider: AiProviderConfig;
@@ -78,6 +85,25 @@ interface Props {
   voicePitch?: number;
   ttsVoice?: "stella" | "tide";
   voiceSensitivity?: "high" | "standard" | "low";
+  /** 语音面板最小化（右下角只显示状态圆点；确认/选项卡出现时自动展开） */
+  voicePanelMinimized?: boolean;
+  /** 实时对话需先叫唤醒词（人多/嘈杂不误触发；每句heard即时生效） */
+  realtimeRequireWake?: boolean;
+  /** 设置类工具（voice_settings / memory）写 aiPrefs 的回调（= App 的 updateAiPrefs） */
+  onPrefsChange?: (patch: Partial<AiPrefs>) => void;
+  /** 设置类工具写 uiPrefs 的回调（= App 的 updateUiPrefs） */
+  onUiPrefsChange?: (patch: Partial<UiPrefs>) => void;
+  /** 自动保存开关的回调（= App 的 updateAutoSave） */
+  onAutoSaveChange?: (v: boolean) => void;
+  /** 当前自动保存状态（autosave_settings 的 get/回执用） */
+  autoSave?: boolean;
+  /** feature_toggles：切换功能显示开关（= App 的 toggleFeature） */
+  toggleFeature?: (k: string) => void;
+  /** 当前功能显示快照（feature_toggles 的 get 用） */
+  featuresSnapshot?: Record<string, boolean>;
+  /** 设置类工具的当前值快照（get / 回执 old→new 用） */
+  aiPrefsSnapshot?: AiPrefs;
+  uiPrefsSnapshot?: UiPrefs;
   autoCompact: boolean;
   compactPercent: number;
   summaryMaxChars: number;
@@ -314,9 +340,11 @@ const ECHO_TAIL_MS = 900;
 /** 播报看门狗：一句最多念这么久（按字数放宽；朗读大约每秒 3–4 个字），过了还没结束就当念完了 */
 const SPEAK_WATCHDOG_MIN_MS = 15000;
 const SPEAK_WATCHDOG_MS_PER_CHAR = 600;
+/** Ask1（2026-12-24）：同一条消息里念过 ≥N 种任务后，本条消息内停止语音进度播报（气泡继续、每步 beep("step")），danger 类不受此限 */
+const VOICE_ANNOUNCE_MAX_KINDS = 3;
 
 export function AgentSidebar(props: Props) {
-  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus } = props;
+  const { apiKey, provider, model, mode, onMode, voiceMode, onSwitchMode, onStatus, wakeWord, wakeVariants, onWakeVariants, voiceName, voiceRate, voicePitch, ttsVoice, voiceSensitivity, voicePanelMinimized, realtimeRequireWake, onPrefsChange, onUiPrefsChange, onAutoSaveChange, aiPrefsSnapshot, uiPrefsSnapshot, autoCompact, compactPercent, summaryMaxChars, maxToolRounds, compactKeep, runTool, runTask, locateTool, getContext, onUndo, onClose, prefsSummary, customInstructions, connected, onOpenSettings, onSkillsChanged, catalog, apiBus, agentWidth, onAgentWidthResize, autoSave, toggleFeature, featuresSnapshot } = props;
   // 语音（识别/合成）、余额、服务端联网是 DeepSeek 服务端能力：本地提供方一律不可用
   const isDeepSeek = provider.kind === "deepseek";
   // 组件里的 t：这个文件里很多局部变量也叫 t（定时器、归一化后的文本），取个别名免得互相遮蔽
@@ -330,7 +358,10 @@ export function AgentSidebar(props: Props) {
   // App 没接保存回调时才退回本组件的状态。只有 deepseek-flash 支持这两个服务端工具；本地提供方没有服务端工具，强制关闭
   const [webLocal, setWebLocal] = useState<boolean>(false);
   const webSearch = props.onWebSearchChange ? !!props.webSearch : (webLocal || !!props.webSearch || !!storedPrefs?.webSearch);
-  const webOn = isDeepSeek && webSearch && modelSupportsWebSearch(model);
+  // 联网可用性（Ask 2026-12-24）：server=DeepSeek 服务端工具（仅 deepseek-flash）；client=应用内置搜索（本地 provider / 其他模型）；off=都不开
+  const webMode = webSearchMode(webSearch, provider.kind, model);
+  const webOn = webMode === "server";
+  const clientSearch = webMode === "client";
   const toggleWeb = () => {
     const next = !webSearch;
     if (props.onWebSearchChange) props.onWebSearchChange(next);
@@ -348,6 +379,8 @@ export function AgentSidebar(props: Props) {
   const [pendingImages, setPendingImages] = useState<string[]>([]);
   const [pendingFiles, setPendingFiles] = useState<{ name: string; size: number; type: string; text?: string; dataUrl?: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 主人反馈（2026-12-20）：助手宽度拖拽——hook 必须在 voiceMode 早退之前声明（否则 hook 数量随模式变化，React 崩树）
+  const dragBaseRef = useRef(0);
   const [capturing, setCapturing] = useState(false);
   const [captureRect, setCaptureRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const captureStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -386,6 +419,14 @@ export function AgentSidebar(props: Props) {
   const createdRef = useRef(Date.now());
   const abortRef = useRef<AbortController | null>(null);
   const confirmRef = useRef<((ok: boolean) => void) | null>(null);
+  /** 确认卡诞生时所在工作簿（round 9：跨簿残留治理——切走后这张卡就作废） */
+  const confirmDocIdRef = useRef<string>("");
+  /** 确认卡是否因「切换工作簿」被自动作废（round 10 nit 4：取消原因如实区分，不再一律「用户取消」） */
+  const confirmDiscardSwitchRef = useRef(false);
+  /** 确认卡看门狗的超时原因（round 13：工具回执如实区分「没弹出来」和「用户没响应」，不再一律「用户取消」） */
+  const confirmTimeoutRef = useRef<string | null>(null);
+  /** 确认卡看门狗取消函数（answer/卸载时取消，避免误触发） */
+  const confirmWatchdogCancelRef = useRef<(() => void) | null>(null);
   // 选项卡（ask_user）挂着时的选项列表：handleHeard 要在 busy 期间也能看到它，state 闭包会旧
   const askOptionsRef = useRef<string[] | null>(null);
   const askRef = useRef<((v: any) => void) | null>(null);
@@ -430,15 +471,37 @@ export function AgentSidebar(props: Props) {
   const [micInfo, setMicInfo] = useState("");
   /** 语音面板里的非错误提示（“我理解为…”这类），几秒后自动消失 */
   const [voiceNote, setVoiceNote] = useState("");
-  const voiceTips = Array.from(new Set([
+  // 语音面板最小化（Ask3，2026-12-24）：pref 关掉时永远全面板；开着时确认/选项卡自动展开（自动回合），
+  // 手动展开钉住到手动收起或下一个自动回合，回合中手动收起则本回合保持收起
+  const [manualPanelOpen, setManualPanelOpen] = useState(false);
+  // 设置类工具（R1/⑥）：set 过的值在本回合 get 时立即读回——不依赖下一渲染的 props 快照
+  const lastSetRef = useRef<{ voice?: Record<string, any>; appearance?: Record<string, any>; reply?: Record<string, any>; companion?: Record<string, any>; conversation?: Record<string, any>; autosave?: Record<string, any> }>({});
+  const [episodeDismissed, setEpisodeDismissed] = useState(false);
+  const episodeActive = !!(pending || pendingAsk);
+  const prevEpisodeRef = useRef(false);
+  useEffect(() => {
+    if (episodeActive && !prevEpisodeRef.current) setManualPanelOpen(false);   // 新的自动回合：清掉手动展开
+    if (!episodeActive && prevEpisodeRef.current) setEpisodeDismissed(false);  // 回合结束：清掉本回合收起
+    prevEpisodeRef.current = episodeActive;
+  }, [episodeActive]);
+  /** 面板开合（Ask3）：orb 点击与语音口令共用。hide 在自动回合里=本回合保持收起（回合结束自动恢复自动行为） */
+  function applyVoiceUiCommand(cmd: "hide" | "show") {
+    if (cmd === "show") { setManualPanelOpen(true); setEpisodeDismissed(false); return; }
+    if (episodeActive) setEpisodeDismissed(true);
+    else setManualPanelOpen(false);
+  }
+  // Ask2（2026-12-24）：本地提供方下语音不可用——localUnsupported/引导置顶并放宽到 4 条，面板里给「去设置」按钮
+  const tipList = [
     error,
     voiceNote,
-    !connected ? tr("agent.notConnectedShort") : "",
     !isDeepSeek ? tr("voiceErrors.localUnsupported") : "",
+    !isDeepSeek ? tr("voiceErrors.localVoiceHint") : "",
+    !connected ? tr("agent.notConnectedShort") : "",
     mode === "ask" ? tr("agent.askModeTip") : "",
     micInfo,
     wakeMode ? tf("voice.tipSayWake", { word: wakeWord || "呱呱" }) : "",
-  ].filter(Boolean))).slice(0, 3);
+  ].filter(Boolean);
+  const voiceTips = Array.from(new Set(tipList)).slice(0, !isDeepSeek ? 4 : 3);
   /** 用户开口打断了当前这条播报：他这句话由监听器接着收，收完送去识别 */
   const bargeFiredRef = useRef(false);
   /** 上一次播报是什么时候停的：刚停播的一小段里收到的“语音段”多半是扬声器漏进来的 */
@@ -478,7 +541,7 @@ export function AgentSidebar(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.companionAction]);
 
-  function beep(kind: "done" | "ask") {
+  function beep(kind: "done" | "ask" | "step") {
     try {
       const Ctx = (window as any).AudioContext || (window as any).webkitAudioContext;
       if (!Ctx) return;
@@ -491,7 +554,7 @@ export function AgentSidebar(props: Props) {
       const g = ctx.createGain();
       o.connect(g); g.connect(ctx.destination);
       o.type = "sine";
-      o.frequency.value = kind === "ask" ? 880 : 660;
+      o.frequency.value = kind === "ask" ? 880 : kind === "step" ? 520 : 660;
       g.gain.setValueAtTime(0.0001, ctx.currentTime);
       g.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
@@ -537,6 +600,24 @@ export function AgentSidebar(props: Props) {
     waitingRef.current = !!(pending || pendingAsk);
     syncListenerPause();
   }, [busy, speaking, pending, pendingAsk]);
+
+  // 确认卡跨簿残留治理（round 9 / re-pass #3b）：挂起确认卡期间用户切走工作簿 → 卡已不属于当前簿，
+  // 自动作废（等同取消），运行中的工具循环按「切换工作簿中止」收尾、busy 归零——下一次发送不再被
+  // 吃掉。与 lastSetRef 每条消息重置同一「状态随上下文失效」的思路。轮询只在挂起期间跑，空闲零开销。
+  useEffect(() => {
+    if (!pending) return;
+    const born = confirmDocIdRef.current;
+    if (!born) return;
+    const timer = window.setInterval(() => {
+      const now = activeDocId();
+      if (now && now !== born) {
+        confirmDiscardSwitchRef.current = true;   // round 10 nit 4：工具回执的取消原因按真实原因给
+        add({ id: nextId(), kind: "status", text: tr("sb.confirmDiscardedWorkbookSwitched") });
+        answer(false);
+      }
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [pending]);
 
   const speakSeqRef = useRef(0);
 
@@ -813,6 +894,8 @@ export function AgentSidebar(props: Props) {
   const lastSendRef = useRef<{ key: string; at: number } | null>(null);
   /** 本轮对话里已经跑过的工具数（进度播报用） */
   const toolCountRef = useRef(0);
+  /** Ask1（2026-12-24）：进度播报去重——本条消息内已念过语音的任务种类；每条消息随 toolCountRef 一起清零 */
+  const announcedKindsRef = useRef<Set<string>>(new Set());
   function correctHeard(text: string): string {
     heardFixRef.current = null;
     try {
@@ -830,6 +913,9 @@ export function AgentSidebar(props: Props) {
   }
 
   async function handleHeard(mode: "auto" | "wake" | "mic" | "realtime", text: string) {
+    // 语音面板口令（Ask3）：命中直接本地开合面板，不进模型上下文
+    const uiCmd = matchVoiceUiCommand(text);
+    if (uiCmd) { applyVoiceUiCommand(uiCmd); return; }
     // 近音纠正（2026-12-03 V2）：语音识别把字段名写成同音字（“账龄段”→“藏林段 / 降临段”）。
     // 用当前表的字段名 + 表名当词典按拼音纠正；改了就记一笔，发出去时附一句“我理解为 X”，回复里也会念出来
     text = correctHeard(text);
@@ -860,6 +946,13 @@ export function AgentSidebar(props: Props) {
       if (!isVoiceNoise(text, wakeWord)) setError(tf("voiceErrors.optionNotHeard", { n: opts.length }));
       return;
     } else if (isVoiceNoise(text, wakeWord)) return;
+    // Ask（2026-12-24）：实时对话唤醒门控——人多/嘈杂时不叫名字就不响应（确认/选项分支在前，不受门控）。
+    // 每句 heard 现读 pref（props 实时更新），设置改动无需重启监听
+    if (mode === "realtime") {
+      const gated = gateRealtimeHeard(text, realtimeRequireWake === true, (wakeWord || defaultWakeWord()).trim(), wakeVariantsRef.current);
+      if (!gated.send) return;
+      text = gated.text;
+    }
     if (mode === "realtime" && busyRef.current && !waitingRef.current) {
       // AI 还在写回复、或在跑工具（这时没有出声）：先让它停下（和点「停止」一样），停了再发这一句
       abortRef.current?.abort();
@@ -1210,7 +1303,30 @@ export function AgentSidebar(props: Props) {
   function askConfirm(name: string, args: any, note?: string): Promise<boolean> {
     return new Promise((resolve) => {
       confirmRef.current = resolve;
+      confirmDocIdRef.current = activeDocId();   // 记下确认卡所在的工作簿（跨簿作废用）
+      confirmDiscardSwitchRef.current = false;   // round 10 nit 4：每次新卡重置取消原因
+      confirmTimeoutRef.current = null;          // round 13：每次新卡重置超时原因
       setPending({ name, args, note });
+      // round 13（polish e2e 严重观察）：确认卡挂死治理——「保护这张表」曾 14 分钟无卡无回执无错。
+      // 45s 内从未渲染 ⇒ 卡没弹出来，如实超时；渲染后 10 分钟无响应 ⇒ 等用户的宽限到顶，如实超时。
+      // 两类都按取消收尾，原因写进工具回执（confirmTimeoutRef）。覆盖 sheet-protect/unprotect、
+      // clear-range、delete 等所有 danger/confirm 任务；close-workbook/saveAs 另有各自的 45s 守卫。
+      confirmWatchdogCancelRef.current?.();
+      confirmWatchdogCancelRef.current = gateWatchdog({
+        isRendered: () => {
+          try { return !!document.querySelector(".agent-confirm"); } catch { return false; }
+        },
+        onNeverRendered: () => {
+          confirmTimeoutRef.current = tr("sb.confirmNeverRenderedTimeout");
+          add({ id: nextId(), kind: "status", text: confirmTimeoutRef.current });
+          answer(false);
+        },
+        onUserWaitTimeout: () => {
+          confirmTimeoutRef.current = tr("sb.confirmWaitTimeout");
+          add({ id: nextId(), kind: "status", text: confirmTimeoutRef.current });
+          answer(false);
+        },
+      });
     });
   }
 
@@ -1255,6 +1371,8 @@ export function AgentSidebar(props: Props) {
   }
 
   function answer(ok: boolean) {
+    confirmWatchdogCancelRef.current?.();   // round 13：卡被正常应答/作废即撤看门狗
+    confirmWatchdogCancelRef.current = null;
     confirmRef.current?.(ok);
     confirmRef.current = null;
     setPending(null);
@@ -1285,6 +1403,8 @@ export function AgentSidebar(props: Props) {
 
   function isWriteCall(name: string, args: any): boolean {
     if (name === "ask_user" || name === "screenshot" || name === "get_context" || name === "describe_sheet" || name === "read_page_image" || name === "capture_page") return false;
+    // 设置类/联网类工具不改表格：问答模式下也可用（voice_settings/memory 的写入自带确认或即时生效）
+    if (name === "voice_settings" || name === "memory" || name === "web_search" || name === "read_url" || name === "appearance_settings" || name === "reply_settings" || name === "companion_settings" || name === "autosave_settings" || name === "conversation_settings" || name === "feature_toggles" || name === "fullscreen" || name === "open-recent") return false;
     if (name === "task") return taskRisk(String(args?.task ?? ""), args?.params ?? {}) !== "read";
     if (name === "skill_op") return String(args?.action ?? "") !== "list";
     if (READ_ONLY.has(name)) return false;
@@ -1305,7 +1425,7 @@ export function AgentSidebar(props: Props) {
 
   /** 统一模型调用：真实流式；e2e 可注入 __SHEETPI__.agentMock（非流式） */
   type ModelOut = { content: string; tool_calls: any[] | null; usage?: UsageInfo; server_tool_calls?: any[]; annotations?: any[] };
-  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void, web = false, onServerTool?: (ev: ServerToolEvent) => void): Promise<ModelOut> {
+  async function callModel(list: AgentChatMessage[], onDelta: (t: string) => void, web = false, onServerTool?: (ev: ServerToolEvent) => void, clientSearch = false): Promise<ModelOut> {
     const mock = (window as any).__SHEETPI__?.agentMock;
     if (mock) {
       const res = await mock({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, webSearch: web });
@@ -1318,7 +1438,7 @@ export function AgentSidebar(props: Props) {
         ...(Array.isArray(msg.annotations) && msg.annotations.length ? { annotations: msg.annotations } : {}),
       };
     }
-    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, onServerTool, provider });
+    return deepseekChatStream({ apiKey: apiKey.trim(), model, messages: list, signal: abortRef.current?.signal, onDelta, webSearch: web, clientWebSearch: clientSearch, onServerTool, provider });
   }
 
   function updateSuggest(value: string, pos: number) {
@@ -1482,6 +1602,8 @@ export function AgentSidebar(props: Props) {
       stopRecordingSilently();
       // 关闭侧栏：中止还在跑的 AI 任务，并解开挂起的确认/提问，防止后台继续改表、Promise 永久挂起
       abortRef.current?.abort();
+      confirmWatchdogCancelRef.current?.();   // round 13：撤确认卡看门狗
+      confirmWatchdogCancelRef.current = null;
       confirmRef.current?.(false);
       confirmRef.current = null;
       askRef.current?.(null);
@@ -1787,6 +1909,8 @@ export function AgentSidebar(props: Props) {
     historyRef.current = list;
     try {
       toolCountRef.current = 0;   // 每轮对话重新数（进度播报：第一个任务不念，之后每个都念）
+      announcedKindsRef.current = new Set();   // Ask1：播报去重状态随消息一起重置
+      lastSetRef.current = {};   // ⑥ 重置策略（2026-12-25）：每条用户消息清空——设置类工具的 get 回落实时快照，面板改动不被影子化
       let runDocId = activeDocId();   // 本轮绑定的工作簿：运行中切换标签后中止，防止工具作用到别的表
       const roundLimit = Math.max(4, Math.min(999, Number(maxToolRounds) || 30));
       for (let round = 0; round < roundLimit; round++) {
@@ -1832,7 +1956,7 @@ export function AgentSidebar(props: Props) {
         } : undefined;
         try {
           // 稳定 system 前缀：能力手册 + 偏好（同会话内不变，可命中缓存）
-          const manual = buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn);
+          const manual = buildAiManual(prefsSummary, customInstructions, maxToolRounds, webMode === "server" ? true : webMode === "client");
           const skillText = skillsPrompt(loadSkills());
           const voiceHint = voiceMode
             ? "\n\n[语音模式] 用户在用语音对话。回答必须简短、口语化，只给结论和关键信息，不超过 80 字；不要 Markdown/表格/代码/列表符号；详细结果留在屏幕上，不要逐条念。"
@@ -1843,7 +1967,7 @@ export function AgentSidebar(props: Props) {
             streamed += t;
             setMessages((prev) => prev.map((m) => (m.id === streamId && m.kind === "assistant" ? { id: streamId, kind: "assistant", text: streamed } : m)));
             if (voiceMode && listenModeRef.current === "realtime") speakWhileStreaming(speech, streamed);
-          }, webOn, onServerTool);
+          }, webOn, onServerTool, clientSearch);
         } catch (e) {
           setMessages((prev) => prev.filter((m) => m.id !== streamId));
           throw e;
@@ -1918,7 +2042,11 @@ export function AgentSidebar(props: Props) {
               const confirmNote = name === "task" ? taskConfirmNote(String(args?.task ?? ""), args?.params) : undefined;
               const ok = await askConfirm(name, resolvedDisplayArgs(args), confirmNote);
               if (!ok) {
-                list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: "用户取消" }) }];
+                // round 10 nit 4 + round 13：跨簿自动作废 / 看门狗超时 / 用户取消——原因如实区分
+                const cancelReason = confirmDiscardSwitchRef.current
+                  ? tr("sb.stoppedWorkbookSwitched")
+                  : (confirmTimeoutRef.current ?? "用户取消");
+                list = [...list, { role: "tool", tool_call_id: call.id, content: JSON.stringify({ cancelled: true, reason: cancelReason }) }];
                 historyRef.current = list;
                 add({ id: nextId(), kind: "tool", name, args, result: tr("sb.cancelledShort") });
                 continue;
@@ -1950,15 +2078,22 @@ export function AgentSidebar(props: Props) {
                   throw new Error(tf("sb.unknownSkillAction", { action }));
                 }
               } else if (name === "task") {
-                // 长任务进度播报（2026-12-03 V7）：语音模式下每个任务开始前念一句“正在…”，
-                // 多步任务才念（这一轮已经跑过至少一个工具）——用户不会觉得“怎么不说话了”
+                // 长任务进度播报（2026-12-03 V7；2026-12-24 Ask1 去重改版）：语音模式下每个任务开始前念一句“正在…”，
+                // 普通任务每条消息内每种只念第一次；danger 类每步都念；念满 VOICE_ANNOUNCE_MAX_KINDS 种后本条消息转静默——
+                // 屏幕气泡每次都留，静默期每步 beep("step") 心跳，最终回复照常整段念
                 const taskId = String(args.task ?? "");
-                if (voiceMode && round > 0 || (voiceMode && toolCountRef.current > 0)) {
-                  const label = taskLabel(taskId);
-                  const say = tf("sb.workingOn", { label });
+                const say = tf("sb.workingOn", { label: taskLabel(taskId) });
+                add({ id: nextId(), kind: "status", text: say });
+                const risk = taskRisk(taskId, args.params ?? {});
+                const silenced = announcedKindsRef.current.size >= VOICE_ANNOUNCE_MAX_KINDS;
+                const announce = voiceMode && (round > 0 || toolCountRef.current > 0)
+                  && (risk === "danger" || (!announcedKindsRef.current.has(taskId) && !silenced));
+                if (announce) {
                   setVoiceNote(say);
-                  add({ id: nextId(), kind: "status", text: say });
+                  announcedKindsRef.current.add(taskId);
                   void speakProgress(say);
+                } else if (voiceMode && silenced && (round > 0 || toolCountRef.current > 0)) {
+                  beep("step");   // 静默期心跳：不用语音也能感到“还在一步步做”
                 }
                 toolCountRef.current += 1;
                 out = await runTask(taskId, args.params ?? {});
@@ -1977,6 +2112,255 @@ export function AgentSidebar(props: Props) {
                 }
               }
               else if (name === "ask_user") out = { chosen: await askUser(String(args.question ?? ""), parseAskOptions(args.options)) };
+              else if (name === "voice_settings") {
+                // 设置类工具（Ask：助手可自己改语音设置；语音/侧栏同一管线）。get 只读；set 即时生效（同一 aiPrefs 管线）
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  // ⑥：set 过的值本回合 get 立即读回（lastSetRef 不依赖渲染时序）
+                  const lv = lastSetRef.current.voice ?? {};
+                  out = {
+                    realtimeRequireWake: lv.realtimeRequireWake ?? (realtimeRequireWake === true),
+                    wakeWord: lv.wakeWord ?? (wakeWord || defaultWakeWord()).trim(),
+                    voiceRate: lv.voiceRate ?? aiPrefsSnapshot?.voiceRate,
+                    voicePitch: lv.voicePitch ?? aiPrefsSnapshot?.voicePitch,
+                    ttsVoice: lv.ttsVoice ?? aiPrefsSnapshot?.ttsVoice,
+                    voiceSensitivity: lv.voiceSensitivity ?? aiPrefsSnapshot?.voiceSensitivity,
+                    voicePanelMinimized: lv.voicePanelMinimized ?? aiPrefsSnapshot?.voicePanelMinimized,
+                    realtimeListening: listening,
+                    voiceMode,
+                    providerClass: provider.kind === "openai" ? "local" : "cloud",
+                  };
+                } else if (action === "set") {
+                  const patch = { ...(voiceSettingsPatch(args as any) ?? {}), ...(voiceExtrasPatch(args as any) ?? {}) };
+                  const blocked = findNeverKeys(patch);
+                  if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else if (!Object.keys(patch).length) out = { error: tf("voiceSettings.noFields", {}) };
+                  else {
+                    const old = {
+                      realtimeRequireWake: realtimeRequireWake === true,
+                      wakeWord: (wakeWord || defaultWakeWord()).trim(),
+                      voiceRate: aiPrefsSnapshot?.voiceRate, voicePitch: aiPrefsSnapshot?.voicePitch, ttsVoice: aiPrefsSnapshot?.ttsVoice,
+                      voiceSensitivity: aiPrefsSnapshot?.voiceSensitivity, voicePanelMinimized: aiPrefsSnapshot?.voicePanelMinimized,
+                    };
+                    onPrefsChange?.(patch);
+                    lastSetRef.current.voice = { ...lastSetRef.current.voice, ...patch };
+                    out = {
+                      ok: true,
+                      realtimeRequireWake: patch.realtimeRequireWake ?? old.realtimeRequireWake,
+                      wakeWord: patch.wakeWord ?? old.wakeWord,
+                      voiceRate: patch.voiceRate ?? old.voiceRate,
+                      voicePitch: patch.voicePitch ?? old.voicePitch,
+                      ttsVoice: patch.ttsVoice ?? old.ttsVoice,
+                      voiceSensitivity: patch.voiceSensitivity ?? old.voiceSensitivity,
+                      voicePanelMinimized: patch.voicePanelMinimized ?? old.voicePanelMinimized,
+                      note: tr("voiceSettings.applied"),
+                    };
+                  }
+                } else out = { error: tf("voiceSettings.unknownAction", {}) };
+              }
+              else if (name === "memory") {
+                // 记忆工具（Ask：长期偏好/指令写进 customInstructions，每行一条，下一轮生效；删除有确认卡）
+                const action = String(args.action ?? "list");
+                const ci = customInstructions ?? "";
+                if (action === "list") {
+                  const entries = listMemoryEntries(ci);
+                  out = { count: entries.length, entries: entries.map((e, i) => ({ index: i + 1, entry: e })), note: entries.length ? "" : tr("memory.empty") };
+                } else if (action === "add") {
+                  const r = addMemoryEntry(ci, String(args.entry ?? ""));
+                  if (!r.ok) out = { error: r.note };
+                  else {
+                    onPrefsChange?.({ customInstructions: r.text });
+                    out = { ok: true, entry: String(args.entry ?? "").trim().replace(/\r?\n+/g, " "), total: listMemoryEntries(r.text).length, note: tr("memory.effectiveNextRound") };
+                  }
+                } else if (action === "remove") {
+                  const entries = listMemoryEntries(ci);
+                  const idx = Math.trunc(Number(args.index));
+                  if (!(idx >= 1 && idx <= entries.length)) {
+                    out = { error: tf("memory.badIndex", { n: entries.length }) };
+                  } else {
+                    const ok = await askConfirm("memory", { action: "remove", index: idx, entry: entries[idx - 1] }, tf("memory.removeConfirm", { entry: entries[idx - 1] }));
+                    if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                    else {
+                      const r = removeMemoryEntry(ci, idx);
+                      onPrefsChange?.({ customInstructions: r.text });
+                      out = { ok: true, removed: r.removed, total: listMemoryEntries(r.text).length };
+                    }
+                  }
+                } else out = { error: tf("memory.unknownAction", {}) };
+              }
+              else if (name === "appearance_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  const la = lastSetRef.current.appearance ?? {};
+                  out = { iconSize: la.iconSize ?? uiPrefsSnapshot?.iconSize, theme: la.theme ?? uiPrefsSnapshot?.theme, hoverSpeed: la.hoverSpeed ?? uiPrefsSnapshot?.hoverSpeed, agentWidthPx: la.agentWidthPx ?? agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
+                } else {
+                  const patch = appearancePatch(args as any);
+                  const blocked = patch ? findNeverKeys({ ...patch.ui, agentWidthPx: patch.agentWidthPx }) : [];
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else {
+                    const old = { iconSize: uiPrefsSnapshot?.iconSize, theme: uiPrefsSnapshot?.theme, hoverSpeed: uiPrefsSnapshot?.hoverSpeed, agentWidthPx: agentWidth ?? aiPrefsSnapshot?.agentWidthPx };
+                    if (Object.keys(patch.ui).length) onUiPrefsChange?.(patch.ui);
+                    if (patch.agentWidthPx !== undefined) onPrefsChange?.({ agentWidthPx: patch.agentWidthPx });
+                    lastSetRef.current.appearance = { ...lastSetRef.current.appearance, ...patch.ui, agentWidthPx: patch.agentWidthPx ?? old.agentWidthPx };
+                    out = { ok: true, ...old, agentWidthPx: patch.agentWidthPx ?? old.agentWidthPx, note: tr("settingsTools.applied") };
+                  }
+                }
+              }
+              else if (name === "reply_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  const lr = lastSetRef.current.reply ?? {};
+                  out = { replyStyle: lr.replyStyle ?? aiPrefsSnapshot?.replyStyle, language: lr.language ?? aiPrefsSnapshot?.language, showToolCalls: lr.showToolCalls ?? aiPrefsSnapshot?.showToolCalls };
+                } else {
+                  const patch = replyPatch(args as any);
+                  const blocked = patch ? findNeverKeys(patch) : [];
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else {
+                    const old = { replyStyle: aiPrefsSnapshot?.replyStyle, language: aiPrefsSnapshot?.language, showToolCalls: aiPrefsSnapshot?.showToolCalls };
+                    onPrefsChange?.(patch);
+                    lastSetRef.current.reply = { ...lastSetRef.current.reply, ...patch };
+                    out = { ok: true, ...old, ...patch, note: tr("settingsTools.nextRound") };
+                  }
+                }
+              }
+              else if (name === "companion_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  const lc = lastSetRef.current.companion ?? {};
+                  out = { trigger: lc.trigger ?? aiPrefsSnapshot?.companion.trigger, objects: lc.objects ?? aiPrefsSnapshot?.companion.objects, tellAi: lc.tellAi ?? aiPrefsSnapshot?.companion.tellAi };
+                } else {
+                  const cur = aiPrefsSnapshot?.companion;
+                  if (!cur) { out = { error: tf("settingsTools.noSnapshot", {}) }; }
+                  else {
+                  const patch = companionPatch(args as any);
+                  const blocked = patch ? findNeverKeys(patch) : [];
+                  if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else {
+                    const old = { trigger: cur.trigger, objects: cur.objects, tellAi: cur.tellAi };
+                    const merged = {
+                      trigger: patch.trigger ?? old.trigger,
+                      objects: { ...old.objects, ...(patch.objects ?? {}) },
+                      tellAi: patch.tellAi ?? old.tellAi,
+                    };
+                    onPrefsChange?.({ companion: merged });
+                    lastSetRef.current.companion = merged;
+                    out = { ok: true, ...merged, note: tr("settingsTools.applied") };
+                  }
+                  }
+                }
+              }
+              else if (name === "autosave_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  const la = lastSetRef.current.autosave ?? {};
+                  out = { autoSave: la.autoSave ?? autoSave, logEnabled: la.logEnabled ?? uiPrefsSnapshot?.logEnabled };
+                } else {
+                  const patch = autosavePatch(args as any);
+                  const blocked = patch ? findNeverKeys(patch) : [];
+                  if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                  else if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                  else {
+                    // 关自动保存要先和用户确认（数据安全习惯）；开与日志开关静默
+                    if (patch.autoSave === false && autoSave) {
+                      const ok = await askConfirm("autosave_settings", { autoSave: false }, tf("settingsTools.autoSaveOffConfirm", {}));
+                      if (!ok) { out = { cancelled: true, reason: tr("sb.cancelledShort") }; }
+                      else {
+                        onAutoSaveChange?.(false);
+                        if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
+                        lastSetRef.current.autosave = { ...lastSetRef.current.autosave, ...patch };
+                        out = { ok: true, autoSave: false, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
+                      }
+                    } else {
+                      if (patch.autoSave !== undefined) onAutoSaveChange?.(patch.autoSave);
+                      if (patch.logEnabled !== undefined) onUiPrefsChange?.({ logEnabled: patch.logEnabled });
+                      lastSetRef.current.autosave = { ...lastSetRef.current.autosave, ...patch };
+                      out = { ok: true, autoSave: patch.autoSave ?? autoSave, logEnabled: patch.logEnabled ?? uiPrefsSnapshot?.logEnabled, note: tr("settingsTools.applied") };
+                    }
+                  }
+                }
+              }
+              else if (name === "conversation_settings") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  const lc = lastSetRef.current.conversation ?? {};
+                  out = { autoCompact: lc.autoCompact ?? aiPrefsSnapshot?.autoCompact, compactPercent: lc.compactPercent ?? aiPrefsSnapshot?.compactPercent, summaryMaxChars: lc.summaryMaxChars ?? aiPrefsSnapshot?.summaryMaxChars, compactKeep: lc.compactKeep ?? aiPrefsSnapshot?.compactKeep, contextScope: lc.contextScope ?? aiPrefsSnapshot?.contextScope, allowWholeSheet: lc.allowWholeSheet ?? aiPrefsSnapshot?.allowWholeSheet };
+                } else {
+                  const cur = aiPrefsSnapshot;
+                  if (!cur) { out = { error: tf("settingsTools.noSnapshot", {}) }; }
+                  else {
+                    const patch = conversationPatch(args as any);
+                    const blocked = patch ? findNeverKeys(patch) : [];
+                    if (!patch) out = { error: tf("settingsTools.noFields", {}) };
+                    else if (blocked.length) out = { error: tf("settingsTools.blockedKeys", { keys: blocked.join(", ") }) };
+                    else {
+                      // 每一次修改都过确认卡（成本/行为变化）；读取范围放宽在卡里显式标注
+                      const notes: string[] = [];
+                      if (patch.contextScope && scopeWidened(cur.contextScope, patch.contextScope)) notes.push(tf("settingsTools.scopeWidened", { scope: patch.contextScope }));
+                      if (patch.allowWholeSheet === true && !cur.allowWholeSheet) notes.push(tf("settingsTools.allowWholeSheetNote", {}));
+                      const ok = await askConfirm("conversation_settings", { ...patch }, notes.length ? notes.join(" ") : tr("settingsTools.conversationConfirm"));
+                      if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                      else {
+                        onPrefsChange?.(patch);
+                        // ⑥（2026-12-25 R6）：与 voice/reply 等组一致——set 过的值写 lastSetRef，本回合 get 立即读回
+                        lastSetRef.current.conversation = { ...lastSetRef.current.conversation, ...patch };
+                        out = {
+                          ok: true,
+                          autoCompact: patch.autoCompact ?? cur.autoCompact,
+                          compactPercent: patch.compactPercent ?? cur.compactPercent,
+                          summaryMaxChars: patch.summaryMaxChars ?? cur.summaryMaxChars,
+                          compactKeep: patch.compactKeep ?? cur.compactKeep,
+                          contextScope: patch.contextScope ?? cur.contextScope,
+                          allowWholeSheet: patch.allowWholeSheet ?? cur.allowWholeSheet,
+                          note: tr("settingsTools.applied"),
+                        };
+                      }
+                    }
+                  }
+                }
+              }
+              else if (name === "feature_toggles") {
+                const action = String(args.action ?? "get");
+                if (action === "get") {
+                  out = { features: featuresSnapshot ?? {} };
+                } else {
+                  const req = featureToggleRequest(String(args.key ?? ""), args.enabled === true);
+                  if (!req) out = { error: tf("settingsTools.badToggleKey", {}) };
+                  else if (req.excluded) out = { error: tf("settingsTools.excludedToggle", { key: req.key }) };
+                  else {
+                    const current = featuresSnapshot?.[req.key] !== false;
+                    if (current === req.enabled) {
+                      out = { ok: true, key: req.key, enabled: req.enabled, changed: false, note: tf("settingsTools.alreadyInState", {}) };
+                    } else {
+                      const ok = await askConfirm("feature_toggles", { key: req.key, enabled: req.enabled }, tf("settingsTools.toggleConfirm", { key: req.key, on: req.enabled ? tr("settingsTools.onShow") : tr("settingsTools.onHide") }));
+                      if (!ok) out = { cancelled: true, reason: tr("sb.cancelledShort") };
+                      else {
+                        toggleFeature?.(req.key);
+                        out = { ok: true, key: req.key, enabled: req.enabled, changed: true, note: tr("settingsTools.togglesHideOnly") };
+                      }
+                    }
+                  }
+                }
+              }
+              else if (name === "web_search") {
+                // Ask（2026-12-24）：客户端联网搜索——桌面版走原生命令绕 CORS；失败给 {error} 回执，模型改用自身知识回答
+                try {
+                  const results = await nativeWebSearch(String(args.query ?? ""));
+                  out = { query: String(args.query ?? ""), count: results.length, results, note: results.length ? "" : tf("webSearch.noResults", {}) };
+                } catch (e: any) {
+                  out = { error: String(e?.message ?? e), note: tf("webSearch.fallbackNote", {}) };
+                }
+              }
+              else if (name === "read_url") {
+                try {
+                  const page = await nativeReadUrl(String(args.url ?? ""));
+                  out = { url: String(args.url ?? ""), text: page.text, truncated: page.truncated, note: page.truncated ? tf("webSearch.truncated", {}) : "" };
+                } catch (e: any) {
+                  out = { error: String(e?.message ?? e), note: tf("webSearch.fallbackNote", {}) };
+                }
+              }
               else out = await runTool(name, args);
             }
             catch (e: any) { out = { error: e?.message ?? String(e) }; }
@@ -2005,6 +2389,12 @@ export function AgentSidebar(props: Props) {
               historyRef.current = list;
               logEvent({ type: "ai.tool", actor: "ai", action: name, detail: `err=result packaging: ${String(e?.message ?? e).slice(0, 80)}` });
             }
+          }
+          // round 10 nit 5：被跨簿作废的确认卡若是本批最后一个调用，上面循环里没有「剩余调用」会触发
+          // docChanged 中止——批末补一道检查，工作簿被切走就不进下一轮模型调用（不再多跑一轮）
+          if (!!runDocId && activeDocId() !== runDocId) {
+            add({ id: nextId(), kind: "status", text: tr("sb.stoppedWorkbookSwitched") });
+            return;
           }
           continue;
         }
@@ -2169,12 +2559,37 @@ export function AgentSidebar(props: Props) {
     // 等待确认优先于“工作中”（同 onStatus：确认卡挂着时 busy 必为 true）
     const dotClass = (pending || pendingAsk) ? "asking" : speaking ? "speaking" : busy ? "working" : "idle";
 
+    // Ask3（2026-12-24）：最小化态——右下角一个状态圆点（四态颜色 + 聆听呼吸圈 + 出错红）。
+    // 确认/选项卡（自动回合）自动展开成完整面板；点圆点/口令可手动开合。
+    const minimized = !!voicePanelMinimized && !(episodeActive ? !episodeDismissed : manualPanelOpen);
+    if (minimized) {
+      const orbTitle = error
+        ? error
+        : (pending || pendingAsk) ? tr("sb.awaitConfirm") : speaking ? tr("sb.speaking") : busy ? tr("sb.working") : tr("sb.idle");
+      return (
+        <div className="voice-assistant minimized">
+          <button
+            className={"voice-orb " + dotClass + (listening ? " listening" : "") + (error ? " error" : "")}
+            aria-label={tr("sb.voiceAssistant")}
+            title={orbTitle}
+            onClick={() => { setManualPanelOpen(true); setEpisodeDismissed(false); }}
+          >
+            <span className={"voice-orb-dot " + dotClass} />
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div className="voice-assistant" aria-label={tr("sb.voiceAssistant")}>
         <div className="voice-panel">
           <div className="voice-head">
             <span className="voice-title">{tr("sb.voiceTitle")}</span>
             <div className="voice-head-actions">
+              {voicePanelMinimized && (
+                <button className="voice-icon-btn" title={tr("sb.minimizePanel")} aria-label={tr("sb.minimizePanel")}
+                  onClick={() => { if (episodeActive) setEpisodeDismissed(true); else setManualPanelOpen(false); }}>▾</button>
+              )}
               <button className="voice-icon-btn" title={tr("sb.expandSidebar")} onClick={() => onSwitchMode?.(false)}>☰</button>
               <button className="voice-icon-btn" title={tr("sb.close")} onClick={onClose}>×</button>
             </div>
@@ -2194,6 +2609,9 @@ export function AgentSidebar(props: Props) {
                   <div key={i} className={"voice-tip" + (i === 0 && error ? " warn" : "")}>{t}</div>
                 ))}
               </div>
+            )}
+            {!isDeepSeek && onOpenSettings && (
+              <button className="voice-tip-link" onClick={() => onOpenSettings()}>{tr("sb.localVoiceOpenSettings")}</button>
             )}
           </div>
           {pending && (
@@ -2252,8 +2670,32 @@ export function AgentSidebar(props: Props) {
     );
   }
 
+  // 主人反馈（2026-12-20）：助手宽度可自由拉伸——左缘拖拽把手（280–560 夹取，实时生效并持久化）
+  const onDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragBaseRef.current = agentWidth ?? 392;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onDragPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragBaseRef.current) return;
+    const w = Math.min(560, Math.max(280, Math.round(window.innerWidth - e.clientX)));
+    if (Math.abs(w - dragBaseRef.current) >= 1) {
+      dragBaseRef.current = w;
+      onAgentWidthResize?.(w);
+    }
+  };
+  const onDragPointerUp = () => { dragBaseRef.current = 0; };
+
   return (
     <aside className="agent-sidebar" aria-label={tr("sb.assistant")}>
+      <div
+        className="agent-drag-handle"
+        title="拖拽调整宽度"
+        onPointerDown={onDragPointerDown}
+        onPointerMove={onDragPointerMove}
+        onPointerUp={onDragPointerUp}
+        onPointerCancel={onDragPointerUp}
+      />
       <div className="agent-sidebar-head">
         <div className="agent-orb">✦</div>
         <div className="agent-sidebar-title">

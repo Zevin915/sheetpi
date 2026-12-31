@@ -61,8 +61,11 @@ export const TASKS: TaskDef[] = [
   { id: "page-create", label: "创建页面", description: "创建一个 HTML 页面（与表格并列，iframe 沙箱渲染）。html 必须自包含（内联 CSS/JS，不联网），可写 canvas/requestAnimationFrame；适合任意动画、演示、交互报告。", params: "title html", examples: ["做一个太阳系演示页"], risk: "write" },
   { id: "page-list", label: "列出页面", description: "列出当前文档的 HTML 页面（id/title）。", params: "无", examples: ["有哪些页面"], risk: "read" },
   { id: "page-update", label: "更新页面", description: "修改已有 HTML 页面的标题或内容（html 自包含，不联网）。用户说“改一下这个页面/换种动画”时用它。", params: "id 必填 html? title?", examples: ["把这个页面改成火星轨道"], risk: "write" },
-  { id: "page-open", label: "打开页面", description: "打开指定页面（全区域 iframe 显示）。", params: "id 必填", examples: ["打开太阳系页面"], risk: "read" },
+  { id: "page-open", label: "打开页面", description: "打开指定页面（全区域 iframe 显示）。目标用 id 或 index（都给时 id 优先）；index 按 page-list 顺序 1 起，所以“打开第 2 个页面”一次就能打开。", params: "id 或 index 二选一（都给时 id 优先）", examples: ["打开太阳系页面", "打开第 2 个页面"], risk: "read" },
   { id: "page-delete", label: "删除页面", description: "按 id 删除页面（不可撤销）。", params: "id 必填", examples: ["删掉演示页"], risk: "danger" },
+  { id: "page-close", label: "返回表格", description: "关闭当前打开的页面，回到表格视图。没有打开的页面时什么也不做（回执如实说明）。", params: "无", examples: ["返回表格", "切回表格", "关闭页面"], risk: "read" },
+  { id: "pages-panel", label: "打开页面画廊", description: "打开页面画廊面板（列出全部页面，可逐个打开/管理）。action=close 关闭面板。", params: "action?（open | close，缺省 open）", examples: ["打开画廊", "打开页面面板"], risk: "read" },
+  { id: "page-export", label: "保存页面", description: "把一个页面导出成独立的 .html 文件（自包含，可直接双击打开）。会弹系统保存对话框让用户选位置——要告诉用户去选；用户取消不会导出。默认文件名用页面标题。目标用 id 或 index（都给时 id 优先）。", params: "id 或 index 二选一（都给时 id 优先）", examples: ["把页面保存到桌面", "下载这个页面"], risk: "write" },
   { id: "animate-list", label: "列出动画", description: "列出当前工作簿的动画浮层（id/title/kind）。", params: "无", examples: ["现在有哪些动画"], risk: "read" },
   { id: "animate-delete", label: "删除动画", description: "按 id 删除动画浮层（不可撤销）。", params: "id 必填", examples: ["删掉正弦动画"], risk: "danger" },
   { id: "chart-list", label: "列出图表", description: "列出当前工作簿的图表：id/title/kind/range/sheet/anchor/width/height（anchor 是左上角的格子，width / height 是表上像素），以及每张是否在当前表、是否在可视范围内、页面上画出来没有。判断图是否存在以它为准。", params: "无", examples: ["现在有哪些图表"], risk: "read" },
@@ -91,6 +94,15 @@ export const TASKS: TaskDef[] = [
   { id: "chart-collection", label: "图表集合", description: "把当前工作簿里的所有图表整理到一张「图表集合」表：同表每行两张、统一 480×300。", params: "无", examples: ["把图都收到一起"], risk: "write" },
   { id: "auto-sum", label: "自动求和", description: "对当前选区的每列在下方（放不下时右侧）写入 =SUM() 公式，和底栏 Σ 按钮一样。先用 range 选中再调。", params: "无（用当前选区）", examples: ["给这几列加个合计"], risk: "write" },
   { id: "zoom-to-selection", label: "缩放到选区", description: "把当前选区放大 / 缩小到刚好装满屏幕，并滚到位（“带我看合计那行”）。", params: "无（用当前选区）", examples: ["带我看合计那行"], risk: "read" },
+  // ---- 2026-12-24 R3：功能任务补齐 ----
+  { id: "fullscreen", label: "全屏切换", description: "切换窗口全屏（进入 / 退出，用浏览器的全屏 API）。", params: "无", examples: ["全屏"], risk: "read" },
+  { id: "find-replace", label: "查找替换", description: "在选区 / 当前表 / 整个工作簿范围里查找并替换（写回单元格原文：数值替换后仍是数字，公式里命中就改公式重新计算）。scope=selection|sheet|workbook；all=false 只替换当前一处（默认全部替换）；选项 case 区分大小写 / wholeCell 整个单元格 / wildcard 通配符。全部替换可一次撤销。", params: "find 必填 replace? scope? all? case? wholeCell? wildcard?", examples: ["把“合计”全部替换成“总计”"], risk: "write" },
+  { id: "open-recent", label: "打开最近工作簿", description: "按名字（含模糊包含）或 1 起序号打开最近打开过的工作簿。会切换当前工作簿——后续任务作用到新簿。", params: "ref 必填（名字或序号）", examples: ["打开最近打开的第 1 个"], risk: "read" },
+  { id: "save-as", label: "另存为", description: "把当前工作簿另存为 xlsx：弹系统保存对话框让用户选位置——要告诉用户去选；用户取消不会保存。另存后助手切到新副本。", params: "无", examples: ["把这个工作簿另存一下"], risk: "write" },
+  { id: "close-workbook", label: "关闭工作簿", description: "关闭当前工作簿标签：有未保存修改时走三选（保存 / 放弃 / 取消，会弹确认），未保存直接关。", params: "无", examples: ["关掉这个工作簿"], risk: "danger" },
+  { id: "sheet-tab-color", label: "工作表标签颜色", description: "给工作表标签设颜色（xlsx 往返保留）。color 用 #RRGGBB 或口语（红/橙/黄/绿/蓝/紫/灰/无颜色）。", params: "name 必填 color 必填", examples: ["给销售表标签上个红色"], risk: "write" },
+  { id: "sheet-protect", label: "保护工作表", description: "开启工作表保护（无密码版）：保护后写入将被拒绝，防止误改。会先弹确认卡。", params: "name 必填", examples: ["保护这张表"], risk: "danger" },
+  { id: "sheet-unprotect", label: "取消保护", description: "取消工作表保护。带密码保护的表需要用户在界面上操作（工具不支持密码）。会先弹确认卡（danger）：取消保护会让表恢复可写，须用户确认。", params: "name 必填", examples: ["取消这张表的保护"], risk: "danger" },
 
   // ---- 区域批量操作（docs/plan-20261215-batch-ops.md）----
   { id: "clear-range", label: "清除区域", description: "把一块区域清空，行和列都留着：what=content 只清内容和公式（默认）|formats 只清格式（连同区域里的合并单元格）|all 全清。会丢数据，需确认。要删掉整行整列用 rows-cols。", params: "range 必填 what? sheet?", examples: ["清空 C2:C20 的内容，格式留着", "把 D 列的格式清掉"], risk: "danger" },
@@ -338,15 +350,33 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
   },
   "page-open": {
     label: "Open page",
-    description: "Open the given page (full-area iframe).",
-    params: "id required",
-    examples: ["Open the solar system page"],
+    description: "Open the given page (full-area iframe). Target by id or index (id wins when both given); index is 1-based in page-list order, so opening the 2nd page is one call.",
+    params: "id or index (id wins)",
+    examples: ["Open the solar system page", "Open the 2nd page"],
   },
   "page-delete": {
     label: "Delete page",
     description: "Delete a page by id (cannot be undone).",
     params: "id required",
     examples: ["Delete the demo page"],
+  },
+  "page-close": {
+    label: "Back to the sheet",
+    description: "Close the currently open page and return to the sheet view. Does nothing if no page is open (receipt says so).",
+    params: "none",
+    examples: ["Back to the sheet", "Close the page"],
+  },
+  "pages-panel": {
+    label: "Open the pages gallery",
+    description: "Open the pages gallery panel (lists all pages, open/manage them). action=close closes the panel.",
+    params: "action? (open | close, default open)",
+    examples: ["Open the gallery", "Open the pages panel"],
+  },
+  "page-export": {
+    label: "Save page",
+    description: "Export a page as a standalone .html file (self-contained, double-click to open). A system save dialog asks where to save - tell the user to pick; if they cancel, nothing is exported. Default file name comes from the page title. Target by id or index (id wins).",
+    params: "id or index (id wins)",
+    examples: ["Save the page to my desktop", "Download this page"],
   },
   "animate-list": {
     label: "List animations",
@@ -498,6 +528,14 @@ export const TASKS_EN: Record<string, Pick<TaskDef, "label" | "description" | "p
     params: "none (uses the current selection)",
     examples: ["Show me the total row"],
   },
+  "fullscreen": { label: "Toggle fullscreen", description: "Toggle window fullscreen (enter / exit via the Fullscreen API).", params: "none", examples: ["Go fullscreen"] },
+  "find-replace": { label: "Find and replace", description: "Find and replace inside selection / sheet / whole workbook (cells keep their type; formula hits are rewritten and recalculated). scope=selection|sheet|workbook; all=false replaces only the current hit (default: replace all); options case / wholeCell / wildcard. Replace-all is one undo step.", params: "find required replace? scope? all? case? wholeCell? wildcard?", examples: ["Replace 合计 with 总计 everywhere"] },
+  "open-recent": { label: "Open a recent workbook", description: "Open a recently opened workbook by name (fuzzy contains) or 1-based index. Switches the active workbook - later tasks apply to it.", params: "ref required (name or index)", examples: ["Open the 1st recent workbook"] },
+  "save-as": { label: "Save as", description: "Save the current workbook as xlsx: a system save dialog asks where - tell the user to pick; if they cancel, nothing is saved. The assistant switches to the new copy afterwards.", params: "none", examples: ["Save this workbook as"] },
+  "close-workbook": { label: "Close the workbook", description: "Close the active workbook tab: with unsaved changes it goes through the three-choice gate (save / discard / cancel).", params: "none", examples: ["Close this workbook"] },
+  "sheet-tab-color": { label: "Sheet tab color", description: "Set a sheet tab color (preserved in xlsx round-trip). color as #RRGGBB or a spoken word (red/orange/yellow/green/blue/purple/none).", params: "name required color required", examples: ["Make the sales tab red"] },
+  "sheet-protect": { label: "Protect sheet", description: "Turn on sheet protection (no-password version): writes are rejected while protected. A confirm card is shown first.", params: "name required", examples: ["Protect this sheet"] },
+  "sheet-unprotect": { label: "Unprotect sheet", description: "Turn off sheet protection. Password-protected sheets need the user to do it in the UI (tools do not support passwords). A confirm card is shown first (danger): unprotecting makes the sheet writable again and needs the user's confirmation.", params: "name required", examples: ["Unprotect this sheet"] },
   "clear-range": { label: "Clear range", description: "Empty a region; rows and columns stay. what=content clears values and formulas only (default) | formats clears formatting only (including merged cells in the region) | all clears everything. Data loss, needs confirmation. To delete whole rows/columns use rows-cols.", params: "range required what? sheet?", examples: ["Clear C2:C20, keep the formatting", "Clear the formatting in column D"] },
   "copy-range": { label: "Copy range", description: "Paste source onto target without using the clipboard. what=all with formatting and merged cells (default) | values pastes the computed values only, turning formulas into numbers (to turn a formula column into a plain-value column, use the same range for source and target; pasting to a different position does not inherit the source column's number formats — dates will show as numbers) | formulas | formats | colWidths. A single-cell target means \"paste starting at this cell\"; existing content on the target is overwritten.", params: "source required target required what? sheet? sourceSheet?", examples: ["Copy B2:B10 to F2", "Turn the formulas in C2:C7 into values"] },
   "move-region": { label: "Move region", description: "Move source to target; the original place is emptied. by=cells moves a block (default; target is the top-left cell of the destination) ; by=rows / cols moves whole rows / columns (target means \"move before it\"). If the destination already has content nothing happens and the receipt lists those cells; add overwrite: true once the user confirms (asks for confirmation).", params: "source required target required by? overwrite? sheet? targetSheet?", examples: ["Move C2:D10 to F2", "Move row 3 above row 1", "Move column C before column A"] },
@@ -611,6 +649,8 @@ const TOOL_RESULT_MAX = 8000;
 const TOOL_RESULT_BUDGET = 7000;
 /** read_range 的 display / formulas 与 values 按行对齐：裁 values 时同步裁齐（QA 2026-12-15） */
 const ROW_ALIGNED_KEYS = ["display", "formulas"];
+/** find-replace 回执的按表明细（round 11）：blockedSheets 随工作表数线性增长，先裁它再裁 perSheet */
+const TRIM_ARRAY_KEYS = ["rows", "columns", "items", "data", "charts", "values", "blockedSheets", "perSheet"];
 
 /**
  * 工具结果写回模型历史前截断：始终返回合法 JSON，避免模型把半截 JSON 当完整数据。
@@ -624,7 +664,7 @@ export function truncateToolResult(content: string): string {
   let parsed: any = null;
   try { parsed = JSON.parse(content); } catch { parsed = null; }
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const key = ["rows", "columns", "items", "data", "charts", "values"].find((k) => Array.isArray(parsed[k]));
+    const key = TRIM_ARRAY_KEYS.find((k) => Array.isArray(parsed[k]));
     if (key) {
       const arr: any[] = parsed[key];
       const rest = { ...parsed };

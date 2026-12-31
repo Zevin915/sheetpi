@@ -1,4 +1,5 @@
 mod assistant_api;
+mod web_search;
 mod native;
 mod sparse;
 #[cfg(feature = "test-hooks")]
@@ -8,6 +9,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, State};
+
+/// 关闭到托盘（2026-12-24）：前端把 uiPrefs.closeToTray 推过来（启动 + 每次变更）；true 时点 X 只隐藏窗口，
+/// 助手本地 API 继续跑；托盘菜单「退出」才是真退出。默认 true 与前端默认一致（前端启动即推送覆盖）。
+static CLOSE_TO_TRAY_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// 关闭窗口前的握手状态。前端用 `sheetpi_close_guard(true)` 注册“关闭前检查”，
 /// 之后窗口关闭 / 应用退出（Cmd+Q、菜单退出）都会被拦下来、改发 `sheetpi://close-requested` 事件给前端；
@@ -62,6 +67,16 @@ impl CloseGuard {
 }
 
 /// 关闭/退出请求要不要先交给前端处理：注册了关闭前检查、且这次还没被前端放行。
+/// 托盘「打开 SheetPi」/ 左键单击：恢复主窗口（取消最小化、显示、置前）
+#[cfg(target_os = "windows")]
+fn restore_main_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
 fn should_block_close(armed: bool, allowed: bool) -> bool { armed && !allowed }
 
 /// 把关闭前检查交给前端（事件名与前端约定，见汇报）。
@@ -70,6 +85,12 @@ const CLOSE_EVENT: &str = "sheetpi://close-requested";
 /// 注册/注销关闭前检查（前端有未保存内容要处理时传 true）。
 #[tauri::command]
 fn sheetpi_close_guard(armed: bool, guard: State<'_, CloseGuard>) { guard.set_armed(armed); }
+
+/// 关闭按钮最小化到系统托盘（Ask 2026-12-24）：前端启动/每次变更时推送；仅 Windows 生效（macOS 保持标准关闭行为）
+#[tauri::command]
+fn sheetpi_set_close_to_tray(enabled: bool) {
+    CLOSE_TO_TRAY_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 /// 前端处理完关闭前的事情（保存或明确放弃）：现在真正关窗或退出应用。
 /// 关窗口用 destroy 而不是 close：绕过这次拦截，避免又收到一次 CloseRequested；
@@ -266,6 +287,8 @@ pub fn run() {
         .manage(OpenQueue::default())
         .manage(assistant_api::AssistantApiState::default())
         .invoke_handler(tauri::generate_handler![
+            web_search::sheetpi_web_search,
+            web_search::sheetpi_read_url,
             native::native_xlsx_info,
             native::native_xlsx_query,
             native::native_open,
@@ -276,6 +299,7 @@ pub fn run() {
             sparse::sparse_save,
             sheetpi_close_guard,
             sheetpi_confirm_close,
+            sheetpi_set_close_to_tray,
             sheetpi_take_open_paths,
             sheetpi_open_external,
             sheetpi_local_chat,
@@ -294,6 +318,39 @@ pub fn run() {
             // 助手本地 API（127.0.0.1 回环）：随 app 起服务，起不来只降级不崩（见 assistant_api.rs）
             assistant_api::start(app.handle().clone());
             fit_main_window(app);
+            // 系统托盘（Ask 2026-12-24，仅 Windows）：左键恢复窗口；右键菜单 打开 SheetPi / 退出（唯一真退出入口，仍走未保存握手）
+            #[cfg(target_os = "windows")]
+            {
+                use tauri::menu::{MenuBuilder, MenuItemBuilder};
+                use tauri::tray::TrayIconBuilder;
+                let open_item = MenuItemBuilder::with_id("sheetpi-tray-open", "打开 SheetPi").build(app)?;
+                let quit_item = MenuItemBuilder::with_id("sheetpi-tray-quit", "退出").build(app)?;
+                let menu = MenuBuilder::new(app).items(&[&open_item, &quit_item]).build()?;
+                let icon = app.default_window_icon().cloned().ok_or("缺窗口图标，无法创建托盘")?;
+                let tray = TrayIconBuilder::with_id("sheetpi-main-tray")
+                    .icon(icon)
+                    .tooltip("SheetPi")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_tray_icon_event(|tray, event| {
+                        if let tauri::tray::TrayIconEvent::Click {
+                            button: tauri::tray::MouseButton::Left,
+                            button_state: tauri::tray::MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            restore_main_window(tray.app_handle());
+                        }
+                    })
+                    .on_menu_event(|app, event| match event.id().as_ref() {
+                        "sheetpi-tray-open" => restore_main_window(app),
+                        "sheetpi-tray-quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .build(app)?;
+                // TrayIcon 被 drop 会移除托盘：交给 app 管理，进程生命周期内常驻
+                app.manage(tray);
+            }
             // 测试包：把测试脚本注入主窗口（没设环境变量时什么都不做）
             #[cfg(feature = "test-hooks")]
             test_hooks::install(app.handle().clone());
@@ -301,6 +358,13 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // 关闭到托盘（Ask 2026-12-24，仅 Windows）：点 X 只隐藏窗口，真退出走托盘菜单「退出」；
+                // 隐藏不碰 CloseGuard 握手状态，窗口状态原样保留，托盘「打开」恢复
+                if cfg!(target_os = "windows") && CLOSE_TO_TRAY_ENABLED.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    return;
+                }
                 let guard = window.state::<CloseGuard>();
                 if should_block_close(guard.is_armed(), guard.is_allowed()) {
                     // 这次是关窗口（不是退出应用）：前端确认后要 destroy

@@ -1,7 +1,8 @@
 // 语音助手纯函数测试：确认判定（classifyVoiceConfirm，审计 5.1）+ 自动对话最低限度过滤（isVoiceNoise，审计 5.7/O3）
 // 运行：pnpm tsx scripts/test-voice.ts
 import { classifyVoiceConfirm, matchVoiceOption } from "../src/agent";
-import { isVoiceNoise, collapseRepeat, matchWakeWord, parseWakeVariants } from "../src/voiceGateway";
+import { gateRealtimeHeard, isVoiceNoise, collapseRepeat, matchWakeWord, parseWakeVariants, matchVoiceUiCommand } from "../src/voiceGateway";
+import { listMemoryEntries, addMemoryEntry, removeMemoryEntry, voiceSettingsPatch, MEMORY_MAX_CHARS } from "../src/memoryTool";
 import { matchByPinyin, correctByPinyin } from "../src/homophone";
 import { cleanForSpeech, nextSpokenSentence, spokenSummary, SPEAK_MAX_CHARS, SPEAK_MAX_SENTENCES } from "../src/voiceSpeech";
 import { readFileSync } from "node:fs";
@@ -12,6 +13,59 @@ function assert(cond: any, msg: string) {
   if (cond) { ok++; console.log("ok:", msg); }
   else { fail++; console.error("FAIL:", msg); }
 }
+
+// ---- Ask3：语音面板口令（matchVoiceUiCommand，2026-12-24）----
+assert(matchVoiceUiCommand("隐藏面板") === "hide", "面板口令：隐藏面板 → hide");
+assert(matchVoiceUiCommand("收起面板") === "hide", "面板口令：收起面板 → hide");
+assert(matchVoiceUiCommand("最小化面板吧") === "hide", "面板口令：最小化面板吧（口语尾缀）→ hide");
+assert(matchVoiceUiCommand("展开面板") === "show", "面板口令：展开面板 → show");
+assert(matchVoiceUiCommand("显示面板") === "show", "面板口令：显示面板 → show");
+assert(matchVoiceUiCommand("打开面板。") === "show", "面板口令：打开面板。（标点剥离）→ show");
+assert(matchVoiceUiCommand("Hide the panel") === "hide", "面板口令：hide the panel → hide");
+assert(matchVoiceUiCommand("show panel") === "show", "面板口令：show panel → show");
+assert(matchVoiceUiCommand("Hide voice panel, please") === "hide", "面板口令：please 尾缀 → hide");
+assert(matchVoiceUiCommand("收起这个分组") === null, "非口令：真指令不误触发");
+assert(matchVoiceUiCommand("隐藏 B 列") === null, "非口令：隐藏列不是面板口令");
+assert(matchVoiceUiCommand("面板") === null, "非口令：只有「面板」两个字不算");
+assert(matchVoiceUiCommand("") === null, "面板口令：空 → null");
+
+// ---- Ask：实时对话唤醒门控（gateRealtimeHeard，2026-12-24）----
+assert(gateRealtimeHeard("把 B 列求和", false, "呱呱", []).send && gateRealtimeHeard("把 B 列求和", false, "呱呱", []).text === "把 B 列求和", "门控关：原样放行");
+assert(gateRealtimeHeard("呱呱，把 B 列求和", true, "呱呱", []).send && gateRealtimeHeard("呱呱，把 B 列求和", true, "呱呱", []).text === "把 B 列求和", "门控开+句首唤醒词：剥词发余下");
+assert(gateRealtimeHeard("好的呱呱帮我排序", true, "呱呱", []).send && gateRealtimeHeard("好的呱呱帮我排序", true, "呱呱", []).text === "好的 帮我排序", "门控开+句中唤醒词：去掉出现、其余照发");
+assert(gateRealtimeHeard("今天天气真好", true, "呱呱", []).send === false, "门控开+没叫唤醒词：丢弃（旁人闲聊）");
+assert(gateRealtimeHeard("呱呱", true, "呱呱", []).send === false, "门控开+只叫名字：剥完为空 → 丢弃");
+assert(gateRealtimeHeard("卦卦把 C 列求和", true, "呱呱", ["卦卦"]).send && gateRealtimeHeard("卦卦把 C 列求和", true, "呱呱", ["卦卦"]).text === "把 C 列求和", "门控开+同音变体：句首剥词放行");
+assert(gateRealtimeHeard("呱把 D 列求和", true, "呱呱", []).send && gateRealtimeHeard("呱把 D 列求和", true, "呱呱", []).text === "把 D 列求和", "门控开+叠字塌缩单字：与唤醒模式同口径，单字也算（matchWakeWord 既有行为）");
+assert(gateRealtimeHeard("呱呱帮我排序", true, "", []).send === true, "门控开但没设唤醒词：放行（无从门控）");
+
+// ---- Ask：memory 工具纯逻辑（customInstructions 条目）----
+assert(JSON.stringify(listMemoryEntries("第一条\n第二条\n")) === JSON.stringify(["第一条", "第二条"]), "memory：list 按行拆、去空行");
+{
+  const r = addMemoryEntry("已有条目", "以后汇报用万元");
+  assert(r.ok && r.text === "已有条目\n以后汇报用万元", "memory：add 追加一条");
+  const dup = addMemoryEntry("以后汇报用万元", "以后汇报用万元");
+  assert(!dup.ok && dup.note, "memory：add 重复条目拒绝");
+  const long = addMemoryEntry("".padEnd(MEMORY_MAX_CHARS, "记"), "超了");
+  assert(!long.ok && long.note, "memory：add 超 500 字上限拒绝");
+  const r2 = addMemoryEntry("第一条\n第二条", "第三条");
+  const rm = removeMemoryEntry(r2.text, 2);
+  assert(rm.ok && rm.removed === "第二条" && rm.text === "第一条\n第三条", "memory：remove 按编号删除");
+  assert(!removeMemoryEntry(r2.text, 9).ok, "memory：remove 序号越界拒绝");
+  assert(!removeMemoryEntry("", 1).ok, "memory：空列表 remove 拒绝");
+}
+
+// ---- Ask：voice_settings set 参数 → patch（纯函数）----
+assert(voiceSettingsPatch({ realtimeRequireWake: true }).realtimeRequireWake === true, "voice_settings：boolean on");
+assert(voiceSettingsPatch({ realtimeRequireWake: "off" }).realtimeRequireWake === false, "voice_settings：字符串 off → false");
+assert(voiceSettingsPatch({ realtimeRequireWake: "开" }).realtimeRequireWake === true, "voice_settings：中文 开 → true");
+{
+  const p = voiceSettingsPatch({ wakeWord: "  小简  " });
+  assert(p?.wakeWord === "小简", "voice_settings：wakeWord 去空白");
+}
+assert(voiceSettingsPatch({}) === null, "voice_settings：没有合法字段 → null");
+assert(voiceSettingsPatch({ realtimeRequireWake: "maybe" }) === null, "voice_settings：非法值忽略 → null");
+
 
 // ---- 5.1：确认/取消/无法判断（与探针 V5 的六句话一致）----
 assert(classifyVoiceConfirm("确定") === "confirm", "确认：确定 → confirm");

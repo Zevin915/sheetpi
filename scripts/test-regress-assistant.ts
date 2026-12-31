@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { classifyVoiceConfirm } from "../src/agent";
 import { AGENT_DESTRUCTIVE, isAgentToolName } from "../src/agent";
 import { taskRisk, taskUndoable, taskCatalog } from "../src/tasks";
+import { resolvePage } from "../src/pages";
 import { DEEPSEEK_SERVER_TOOLS, modelSupportsWebSearch, summarizeServerTools, withCitations, withServerTools, type ServerToolEvent } from "../src/webSearch";
 import { inferResizeTarget } from "../src/cellRef";
 import { CHART_UPDATE_KEYS } from "../src/chartGeometry";
@@ -44,6 +45,8 @@ function testTaskRisk() {
 
   assert(taskRisk("no-such-task") === "write", "任务风险：未知任务保守按 write");
   assert(taskRisk("clear-range") === "danger", "任务风险：clear-range = danger");
+  // round 9（re-pass #3a）：模型曾自行取消保护来完成任务——unprotect 必须 danger（自主模式也每次确认）
+  assert(taskRisk("sheet-unprotect") === "danger", "任务风险：sheet-unprotect = danger（不得自行取消保护，每次确认）");
   const cat = taskCatalog();
   assert(cat.includes("dedup（标记/删除重复·write；remove=true 时 danger）"), "任务目录：dedup 标出 remove=true 时 danger");
   assert(cat.includes("rows-cols（行列操作·write；delete-rows/delete-cols 时 danger）"), "任务目录：rows-cols 标出 delete 时 danger");
@@ -215,6 +218,22 @@ function testResizeAndLayout() {
   assert(taskCatalog().includes("read-range（读取区域·read）"), "任务目录：有 read-range");
   assert(taskCatalog().includes("startRow / startCol 时注意是从 0 开始") && taskCatalog().includes("返回值里的 range 是实际写入的区域"), "任务目录：write-range 说清起点是 0 基、并回实际写入区域");
   assert(taskCatalog().includes("layout-check（版面自检·read）"), "任务目录：有 layout-check");
+
+// ---- 页面操作补齐（2026-12-24）：page-open 支持 index / page-close / pages-panel / page-export ----
+assert(taskCatalog().includes("page-open（打开页面·read）") && taskCatalog().includes("打开第 2 个页面"), "任务目录：page-open 支持 index（打开第 2 个页面）");
+assert(taskCatalog().includes("page-close（返回表格·read）") && taskCatalog().includes("例：返回表格"), "任务目录：page-close（返回表格/关闭页面）");
+assert(taskCatalog().includes("pages-panel（打开页面画廊·read）") && taskCatalog().includes("打开画廊"), "任务目录：pages-panel（打开页面画廊）");
+assert(taskCatalog().includes("page-export（保存页面·write）") && taskCatalog().includes("把页面保存到桌面"), "任务目录：page-export（保存页面/下载页面）");
+{
+  const list = [
+    { id: "p1", title: "太阳系" },
+    { id: "p2", title: "火星轨道" },
+  ];
+  assert(resolvePage(list, "p2")?.title === "火星轨道", "页面目标解析：id 命中");
+  assert(resolvePage(list, undefined, 1)?.id === "p1" && resolvePage(list, undefined, 2)?.id === "p2", "页面目标解析：index 1 起按顺序");
+  assert(resolvePage(list, "不存在", 2)?.id === "p2", "页面目标解析：id 不命中回落 index");
+  assert(resolvePage(list, undefined, 9) === null && resolvePage(list) === null, "页面目标解析：越界/都缺 → null");
+}
   const runner = src("../src/agent/toolRunner.ts");
   assert(!runner.includes('const target = args.target === "row" ? "row" : "col";'), "行高列宽：不再默认按列");
   assert(runner.includes("inferResizeTarget(rangeText, args.target)"), "行高列宽：按写法判断行 / 列");
@@ -267,16 +286,36 @@ function testWebSearch() {
 
   // aiManual 会加载引擎依赖，不能在这里导入：按源码断言（开关两种状态各有一句说明，默认关闭）
   const manualSrc = src("../src/aiManual.ts");
-  assert(manualSrc.includes("maxToolRounds?: number, webSearch = false") && manualSrc.includes("联网：${webSearch"), "手册：按联网开关状态说明，默认关闭");
-  assert(manualSrc.includes("已开启。遇到时效性信息") && manualSrc.includes("不要说“连不上网”"), "手册：开着时告诉模型可以直接搜");
+  assert(manualSrc.includes("webSearch: boolean | \"client\" = false") && manualSrc.includes("联网：${webSearch === true"), "手册：联网按三态说明（off / server / client，I7）");
+  assert(manualSrc.includes("已开启（DeepSeek 服务端工具）。遇到时效性信息") && manualSrc.includes("不要说“连不上网”"), "手册：开着时告诉模型可以直接搜");
+  assert(manualSrc.includes("已开启（应用内置搜索 web_search / read_url，桌面版可用）"), "手册：client 模式告诉模型用应用内置搜索（I7）");
   assert(manualSrc.includes("未开启，你拿不到实时信息") && manualSrc.includes("不要凭记忆编造"), "手册：关着时告诉模型拿不到实时信息、不要编造");
 
   const agent = src("../src/agent.ts"), sidebar = src("../src/AgentSidebar.tsx"), prefs = src("../src/aiPrefs.ts");
+  // B1：R2 工具必须在 AGENT_TOOLS 里声明（否则白名单 gate 全拒）
+  assert(agent.includes(`name: "conversation_settings"`) && agent.includes(`name: "feature_toggles"`), "B1：conversation_settings / feature_toggles 已声明");
+  assert(sidebar.includes(`name === "conversation_settings"`) && sidebar.includes(`name === "feature_toggles"`) && sidebar.includes(`name === "conversation_settings" || name === "feature_toggles"`), "B1：isWriteCall 放行（问答模式可用）");
   assert(agent.includes("choice?.server_tool_event") && agent.includes("delta.server_tool_calls") && agent.includes("delta.annotations"), "联网：流式解析搜索事件、完整记录和引用");
   assert(agent.includes('...(opts.webSearch && kind === "deepseek" ? DEEPSEEK_SERVER_TOOLS : [])'), "联网：开关打开时才声明服务端工具（仅 deepseek，kind 门控）");
   assert((sidebar.match(/withServerTools\(\{ role: "assistant" as const/g) ?? []).length === 2, "联网：两条进入历史的回复（带工具调用的、最终回答）都带上搜索记录");
-  assert(sidebar.includes("buildAiManual(prefsSummary, customInstructions, maxToolRounds, webOn)"), "联网：手册按开关状态说明");
-  assert(sidebar.includes("modelSupportsWebSearch(model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；不支持的模型不声明");
+  assert(sidebar.includes("maxToolRounds, webMode === \"server\" ? true : webMode === \"client\""), "联网：手册按 webMode 三态说明（I7）");
+  const runner = src("../src/features/taskRunner.ts"), appSrc = src("../src/App.tsx");
+  assert(runner.includes("resolvePage(pagesRef.current[activeKey]") && runner.includes('case "page-close"') && runner.includes('case "pages-panel"') && runner.includes('case "page-export"'), "页面操作：taskRunner 有 page-open(index)/page-close/pages-panel/page-export");
+  assert(runner.includes("setShowPages: (v: boolean) => void") && runner.includes("exportPage: (page: PageDoc) => Promise<{ name: string } | null>"), "TaskRunnerCtx 带画廊开关与页面导出回调");
+  assert(appSrc.includes("exportPageForAI") && appSrc.includes("exportHtmlFile(page.html"), "App 侧：页面导出走系统保存对话框（files.exportHtmlFile）");
+  // I5（第二轮）：closeWorkbookForAI 单一 gate——不再调 askCloseGate（closeDoc 自带三选），回执按 closeDoc 后状态
+  assert(appSrc.includes("await guarded(closeDoc(key));") && appSrc.includes("const stillThere = docsRef.current.some((d) => d.key === key);"), "I5：close-workbook 用 closeDoc 的 gate（45s 超时兜底），回执按关闭后状态判断");
+  // 第三轮（cc49c7ba 复审）：单处替换注入新鲜命中（搜索面板残留列表不再决定替换目标）
+  assert(appSrc.includes("await replaceOneWith({ ...countingCtx, searchResults: replaceable, searchPos: 0 })"), "单处替换：把刚收集的新鲜命中注入 ctx（round 10：只注入可写表的命中，searchResults/searchPos:0），面板残留列表不决定替换目标");
+  // 第三轮：sheet-fallback 标注进所有分支（选区不可读 + 有命中时也标注，不再只在无命中分支）
+  // round 7：notes 合并（capNote 永不覆盖 fallback note）+ 选区读取改应用统一姿势；
+  // round 8 nit a：多段选区只处理第一段时回执如实标注
+  assert(appSrc.includes("activeSelectionInfo()") && appSrc.includes("if (params.scope === \"selection\" && !selBounds) notes.push(tr(\"search.selectionFallback\"))") && appSrc.includes("notes.join(\" \")") && appSrc.includes("notes.push(tr(\"search.selectionMultiRangeNote\"))"), "sheet-fallback 标注：选区不可读按整表执行如实标注；notes 合并（capNote 不覆盖 fallback）；选区读取走 activeSelectionInfo（getActiveRangeList/getActiveRange）；多段选区只处理第一段时如实标注");
+  // round 8 nit b：禁止直取选区的死模式回潮（该版本 FSelection 无 getRange；旧写法恒 undefined → 永远按整表）
+  assert(!appSrc.includes(".getSelection().getRange") && !appSrc.includes(".getSelection?.()?.getRange?.()") && !appSrc.includes(".getRows?.() ?? 0"), "选区读取：getSelection 上直调 getRange/getRows 的死模式不得回潮（1.4.0 无这些方法，恒 undefined）");
+  assert(!(appSrc.split("closeWorkbookForAI = useCallback")[1] ?? "").includes("askCloseGate"), "I5：closeWorkbookForAI 内无预弹 askCloseGate（双 gate 消除）");
+  assert(appSrc.includes('setShowPages, pagesRef') || appSrc.includes("setShowPages,"), "App 把画廊开关接进 taskCtx");
+  assert(sidebar.includes("webSearchMode(webSearch, provider.kind, model)") && sidebar.includes("props.onWebSearchChange(next)"), "联网：按钮开关；可用性走 webSearchMode 纯函数（不支持的模型不声明服务端工具、走应用内置搜索）");
   // 曾经用“本地覆盖值”记住按钮状态：点过一次之后就一直压过设置页的值，设置页勾选后按钮不跟着变
   assert(!sidebar.includes("webOverride") && sidebar.includes("props.onWebSearchChange ? !!props.webSearch"), "联网：开关以 App 传来的偏好为准，设置页的改动会同步");
   assert(prefs.includes("prefs.webSearch = prefs.webSearch === true;") && zhPack.includes("联网搜索与阅读链接"), "联网：旧存档按关闭处理；设置页有开关");
@@ -417,7 +456,90 @@ function testPivotTasks() {
   }
 }
 
+/**
+ * R6（2026-12-25）：工作表保护走 Univer 1.4.0 UI 同款命令与真实载荷；conversation_settings 的 set 立即读回。
+ * 对照 node_modules 里 @univerjs/sheets 1.4.0 的命令/突变定义：
+ *  - AddWorksheetProtectionCommand 读 { unitId, rule }，转发 { unitId, rule, subUnitId: rule.subUnitId } 给读 { unitId, rule } 的突变；
+ *  - DeleteWorksheetProtectionCommand 读 { rule, unitId, subUnitId }，顶层 unitId/subUnitId 原样转给读 { unitId, subUnitId } 的突变；
+ *  - UnitObject.Worksheet = 2（@univerjs/protocol：Workbook = 1）。
+ */
+function testProtectionAndConvWiring() {
+  const runner = runnerSrc();
+  // 保护：add-worksheet-protection（UI 新增保护用的命令）+ rule 全字段（IWorksheetProtectionRule）
+  assert(runner.includes('"sheet.command.add-worksheet-protection"'), "保护：走 add-worksheet-protection（1.4.0 UI 新增保护同款命令；set-worksheet-protection 只改已有规则且参数错位）");
+  assert(!runner.includes('"sheet.command.set-worksheet-protection"'), "保护：不再发 set-worksheet-protection（命令发 newRule、突变读 rule，对全新规则是静默 no-op）");
+  const protectBlock = runner.slice(runner.indexOf('case "sheet-protect"'), runner.indexOf('case "sheet-unprotect"'));
+  assert(protectBlock.includes("unitType: 2"), "保护：rule.unitType = 2（UnitObject.Worksheet；1 是 Workbook）");
+  assert(["permissionId", "unitId", "subUnitId", "viewState", "editState"].every((k) => protectBlock.includes(k)), "保护：rule 带 permissionId/unitId/subUnitId/viewState/editState（IWorksheetProtectionRule 全字段）");
+  assert(/add-worksheet-protection",\s*\{\s*unitId,\s*rule: \{/.test(protectBlock), "保护：载荷是命令实际读取的 { unitId, rule }");
+  // round 7/8：会话内执行一致化——facade protect()（鉴权层注册真 permissionId，手搓 id 从未被注册、
+  // AuthzIoLocalService 对未注册 objectID 本地放行）+ setReadOnly()（权限点置 false）；enforced 必须
+  // 用 sheetWriteBlocked 实测（round 8 nit c，不再无条件 true——引擎拦截是吞错成 false 的静默 no-op，
+  // 只有回执层实测才算数）；App.applyDoc 调 retightenProtectedSheets 补切簿重建后的点重置；
+  // 回执按主人口径如实标注
+  assert(protectBlock.includes("getWorksheetPermission") && protectBlock.includes(".setReadOnly?.()") && protectBlock.includes("tr.protectNote"), "保护：facade protect()+setReadOnly 注册鉴权并收紧权限点，回执带 tr.protectNote 如实标注");
+  assert(protectBlock.includes("sheetWriteBlocked(sh") && protectBlock.includes("enforced = sheetWriteBlocked(sh, probeRange)"), "保护：enforced 用 sheetWriteBlocked 实测回填（规则 + 引擎同口径鉴权点），不再无条件 true");
+  assert(src("../src/App.tsx").includes("retightenProtectedSheets(api)"), "切簿重建（disposeUnit+createWorkbook 同 unitId）后权限点被重置为放行——applyDoc 里 retightenProtectedSheets 恢复「规则在⇒拒绝」");
+  // 取消保护：delete-worksheet-protection 顶层 subUnitId（突变直接读顶层，缺了是 no-op）
+  const unprotectBlock = runner.slice(runner.indexOf('case "sheet-unprotect"'), runner.indexOf('case "sheet-copy"'));
+  assert(unprotectBlock.includes('"sheet.command.delete-worksheet-protection"'), "取消保护：走 delete-worksheet-protection");
+  assert(/delete-worksheet-protection",\s*\{\s*unitId,\s*subUnitId,/.test(unprotectBlock), "取消保护：payload 顶层带 subUnitId（缺了 deleteRule(unitId, undefined) 是 no-op）");
+  assert(unprotectBlock.includes("unitType: 2"), "取消保护：rule.unitType = 2");
+  assert(unprotectBlock.includes("const wState = sheetWriteBlocked(sh") && unprotectBlock.includes("wState === false ? { writable: true }"), "取消保护：回执带实测 writable（三态后只在实测可写时宣称；null=不可读不冒领；只动本 unitId+subUnitId，其它簿不受影响）");
+  // round 9（re-pass #3 观察）：剩余写通道 + 确认卡跨簿残留 + 提示词护栏
+  const tabColorBlock = runner.slice(runner.indexOf('case "sheet-tab-color"'), runner.indexOf('case "sheet-protect"'));
+  assert(tabColorBlock.includes("sheetWriteBlocked(sh") && tabColorBlock.includes("tr.sheetProtectedWriteBlocked"), "标签颜色：受保护表先如实拒（引擎对样式命令吞错成 false，不预查就谎报成功）");
+  assert(src("../src/tasks.ts").includes('examples: ["取消这张表的保护"], risk: "danger"'), "取消保护：目录风险 = danger（确认卡每次都弹）");
+  const sidebar2 = src("../src/AgentSidebar.tsx");
+  assert(sidebar2.includes("confirmDocIdRef.current = activeDocId()") && sidebar2.includes("confirmDiscardedWorkbookSwitched"), "确认卡：诞生时记工作簿，切走后自动作废（跨簿残留不再吞掉下一次发送）");
+  assert(src("../src/agent.ts").includes("受保护的工作表不得自行取消保护来完成任务；确需取消保护必须先向用户确认"), "提示词：不得自行取消保护来完成任务的规则在（3a）");
+  // round 9：写入路径的回执诚实——引擎对被保护表的写命令抛 CustomCommandExecutionError 后被
+  // CommandService 吞成 false（静默 no-op），facade setValues 不看返回值；写入工具必须先用
+  // sheetWriteBlocked（引擎同口径）预查并如实报错，否则 written:N 是谎报
+  const toolRunnerSrc = src("../src/agent/toolRunner.ts");
+  assert((toolRunnerSrc.match(/sheetWriteBlocked\(/g) ?? []).length >= 4 && toolRunnerSrc.includes("tr.sheetProtectedWriteBlocked") && toolRunnerSrc.includes("writeBlocked: (sheet, rect) => sheetWriteBlocked(sheet"), "写入：write/clear/formula-write/rows-cols 四通道先查 sheetWriteBlocked 并向 batchOps 注入预查谓词，被拒时如实报错（不再谎报 written:N / cleared）");
+  const batchOpsSrc = src("../src/features/batchOps.ts");
+  assert(batchOpsSrc.includes("env.writeBlocked?.(sheet, rect)") && batchOpsSrc.includes("tr.sheetProtectedWriteBlocked"), "clear-range：清除前先查保护，被拒报保护原因（不再是引擎通用拒绝文案）");
+  const appSrcR9 = src("../src/App.tsx");
+  assert(appSrcR9.includes("sheetWriteBlocked(shHit") && appSrcR9.includes("tr.sheetProtectedWriteBlocked"), "find-replace：命中所在表逐表预查（不再谎报 replaced:N）");
+  // round 10（复审 finding 1）：find-replace 按命中所在表部分执行——可写表照常替换、受保护/不可读表
+  // 跳过并如实回执（blockedSheets + 保护消息），只有全部命中表都不可写才整单中止（allBlocked）；
+  // round 9 的「第一张受保护表整单抛错」必须消失
+  const findReplaceBlockR10 = appSrcR9.slice(appSrcR9.indexOf("const findReplaceForAI = useCallback"), appSrcR9.indexOf("const openRecentFromAI = useCallback"));
+  assert(findReplaceBlockR10.includes("writableSids") && findReplaceBlockR10.includes("allBlocked: true") && findReplaceBlockR10.includes("blockedSheets") && findReplaceBlockR10.includes("tr.sheetUnreadableBlocked"), "find-replace：按命中表部分执行（可写表照常替换、受保护表回执 blockedSheets、全拦才中止 allBlocked、不可读表保守拦下并如实标注）");
+  assert(!findReplaceBlockR10.includes('throw new Error(trf("tr.sheetProtectedWriteBlocked"'), "find-replace：不再在第一张受保护表上整单抛错（round 9 的 over-block 消失）");
+  assert(src("../src/appHelpers.ts").includes("): boolean | null {") && src("../src/appHelpers.ts").includes("return hasRule;"), "sheetWriteBlocked：三态（true/false/null=状态不可读），真值判断调用方口径不变");
+  // round 10（复审 residual）：batchOps 其余四条写通道补预查——copy 只拦目标，move/shift/autofill 源或目标都拦
+  assert(batchOpsSrc.includes("env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true"), "copy-range：目标表受保护即如实拒（源表只读不拦）");
+  assert(batchOpsSrc.includes("env.writeBlocked?.(srcArea.sheet, srcArea.rect) === true || env.writeBlocked?.(tgtArea.sheet, tgtArea.rect) === true"), "move/autofill：源或目标受保护即如实拒");
+  assert(batchOpsSrc.includes("env.writeBlocked?.(sheet) === true") && batchOpsSrc.includes("env.writeBlocked?.(sheet, rect) === true"), "move 整行整列路径与 shift：所在表受保护即如实拒");
+  // round 10 nits：取消原因如实区分 + 批末切簿检查
+  assert(sidebar2.includes("confirmDiscardSwitchRef.current = true") && sidebar2.includes('confirmDiscardSwitchRef.current') && sidebar2.includes('sb.stoppedWorkbookSwitched') && sidebar2.includes('confirmTimeoutRef.current ?? "用户取消"'), "确认卡：跨簿自动作废的取消原因如实回执（round 13 起区分 跨簿作废/超时/用户取消，不再一律「用户取消」）");
+  assert(sidebar2.includes("if (!!runDocId && activeDocId() !== runDocId) {\n            add(") || sidebar2.includes("批末补一道检查"), "工具批末：切簿后不再多跑一轮模型调用（最后一个调用被作废的边界）");
+  // round 11（0b3305ea 复审四条 minor）
+  assert(batchOpsSrc.includes("blockedMoveArea") && batchOpsSrc.includes('{ sheet: blockedMoveArea.sheetName }'), "move：报错点名实际受保护的那张表（跨表移动源被拦不再误报目标名）");
+  assert(appSrcR9.includes("else if (replaced === 0) receipt.cancelled = true;"), "find-replace：混合 blocked/writable 下用户取消保留 cancelled 标记（不再被 blockedSheets 吞掉）");
+  assert(appSrcR9.includes("const freshAll = (await collectSearchHitsWith(tmpCtx)).filter(inSelection);") && appSrcR9.includes("tmpCtx.setSearchResults?.(freshAll)"), "find-replace：面板列表刷新直调 collectSearchHitsWith（round 12：绕过 writable 过滤覆盖版才真正生效）——受保护表的命中不再从面板悄悄消失");
+  assert(src("../src/tasks.ts").includes('"blockedSheets", "perSheet"'), "工具回执截断：blockedSheets/perSheet 进可裁键（大工作簿回执不再退化成半截 JSON 预览）");
+  // round 13（polish e2e #1x + 严重观察）：resize 护栏 + 确认卡挂死看门狗
+  const toolRunnerSrc13 = src("../src/agent/toolRunner.ts");
+  assert(toolRunnerSrc13.includes("行高列宽此前会弹引擎保护模态") && (toolRunnerSrc13.match(/sheetWriteBlocked\(/g) ?? []).length >= 5, "resize：受保护表行高列宽先如实拒（不再弹引擎保护模态+谎报成功）");
+  const appConfirmSrc = src("../src/appConfirm.ts");
+  assert(appConfirmSrc.includes("export function gateWatchdog") && appConfirmSrc.includes("onNeverRendered") && appConfirmSrc.includes("renderedCapMs ?? 600_000"), "gateWatchdog：共享看门狗（45s 未渲染如实超时 / 渲染后 10 分钟封顶）");
+  assert(appConfirmSrc.includes("APP_CONFIRM_SELECTOR") && src("../src/App.tsx").includes('data-app-confirm="1"'), "appConfirm：弹窗挂看门狗（DOM 标记探测渲染）");
+  assert(sidebar2.includes("gateWatchdog({") && sidebar2.includes("confirmNeverRenderedTimeout") && sidebar2.includes("confirmWaitTimeout") && sidebar2.includes("confirmTimeoutRef.current ?? \"用户取消\""), "确认卡：挂双档看门狗，超时原因如实进工具回执（不再无限挂死）");
+  const zhPack13 = src("../src/i18n/zh-CN.ts"), enPack13 = src("../src/i18n/en-US.ts");
+  assert(zhPack13.includes("确认卡未能弹出（45 秒无渲染），已超时取消") && enPack13.includes("no render within 45s"), "i18n：确认卡未渲染超时文案 zh+en");
+  assert(zhPack13.includes("确认等待超时（10 分钟无操作），已自动取消") && enPack13.includes("10 minutes of inactivity"), "i18n：确认等待超时文案 zh+en");
+  assert(src("../src/App.tsx").includes("withDialogTimeout(exportCsvFile") && src("../src/App.tsx").includes("withDialogTimeout(exportHtmlFile"), "导出对话框：CSV/页面导出挂 45s 守卫（saveAs 同款）");
+  // conversation_settings：set 后立即写 lastSetRef.current.conversation（set-then-get 当回合生效）
+  const sidebar = src("../src/AgentSidebar.tsx");
+  const convBlock = sidebar.slice(sidebar.indexOf('else if (name === "conversation_settings") {'), sidebar.indexOf('else if (name === "feature_toggles") {'));
+  assert(convBlock.includes("lastSetRef.current.conversation = { ...lastSetRef.current.conversation, ...patch };"), "⑥：conversation_settings set 分支写 lastSetRef.current.conversation（set-then-get 立即读回）");
+}
+
 testPivotTasks();
+testProtectionAndConvWiring();
 testTaskRisk();
 testUndoable();
 testToolWhitelist();
